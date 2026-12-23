@@ -61,11 +61,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 1 placed a stochastic model inside a runtime-closed loop. Before scaling memory, tools, or multi-turn recovery, the course opens that loop's smallest unit, a single model call. Every call returns a token-bounded proposal across an untrusted boundary, so the runtime must check each reply while output length and resent input govern its time and price. Lecture 2 traces that unit through the repair agent's first inspection call, \cd{read\_file("src/pool.py")}, executed on a real 0.5B-parameter open model.
+  Lecture 1 placed a model inside a loop that the runtime controls. The model proposes, and the runtime checks, acts, and reports back. Today we open the smallest piece of that loop, a single call to the model. We ask what a call returns, how far the reply can be trusted, and what it costs. One example runs through the lecture. The repair agent from Lecture 1 wants to read \cd{src/pool.py}, and we follow that request from the text that is sent to the time and tokens it uses. To see real replies, mistakes included, we ran the request on a small open model with 0.5 billion parameters.
 
-  \notecue{Teach}{The full lecture runs 70.5 minutes; omitting the six optional slides yields a complete 61.5-minute core lecture, so fitting a fifty-minute class also trims selected core activities.}
-
-  \notecue{Next}{Revisit a 2025 production postmortem showing why identical prompts and unchanged weights still require runtime checks.}}
+  \notecue{Teach}{The full lecture runs 70.5 minutes. Omitting the six optional slides leaves 61.5 minutes, so a fifty-minute class must also trim some core activities.}}
 \mlsystitle{The Foundation Model}{A model call is a token-bounded proposal across an untrusted boundary, so the runtime checks it, and output length and resent input set its time and price.}{cover_processor_blueprint.png}
 
 \begin{frame}{Which check would have noticed three serving bugs?}
@@ -77,15 +75,11 @@
   \mlsyscredit{Dates and shares redrawn from Anthropic, ``A postmortem of three recent issues,'' September 2025 (anthropic.com/engineering). The Foundation Model, War Story 2.1.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Lecture 0 previewed Anthropic's September 2025 postmortem, where three serving defects degraded replies while prompts and weights stayed unchanged. Between August and early September 2025, a routing bug first sent short requests to long-context servers, hitting 0.8\% of one model's requests, peaking at 16\%, and reaching roughly 30\% of active coding-agent users. Second, a defective low-level accelerator compute routine (kernel) boosted low-probability tokens. Third, a miscompiled approximate top-k routine, meant to keep the $k$ highest-scoring tokens, dropped high logits, the raw scores for candidate tokens. Choose which check would notice.
+  We start with three failures in which neither the requests nor the model had changed. In August and early September 2025, replies from Anthropic's Claude models became worse at irregular moments, as Lecture 0 mentioned. The timeline has one bar for each bug. The first sent some requests to servers set up for long prompts. The second let misconfigured servers give unlikely tokens too much probability. The third was a compiler error in the step that picks out the highest-scoring tokens, so the best candidate was sometimes lost. All three were in the serving system, the machines and software that run the model. Decide which of the four checks would have noticed.
 
-  \notecue{Check}{The answer is C, a test of the output. Tempting answers are A (schema validation) and B (HTTP status), which pass because corrupted tokens arrive in well-formed replies. Temperature 0 (D) cannot fix logits already skewed on the serving path.}
+  \notecue{Check}{The answer is C. The damaged replies arrived with a normal HTTP status and in the right format, so A and B would both have passed. Temperature 0 makes the system always take the highest-scoring token, which does not help when the scores, or the routine that ranks them, are wrong. Only a test of the output itself can notice.}
 
-  \notecue{Watch for}{These were fluent, schema-valid wrong replies, not crashes. The closing synthesis returns with the full audit checklist.}
-
-  \notecue{Teach}{Take a vote on A through D before revealing C, and hold back the full audit checklist until the closing synthesis.}
-
-  \notecue{Next}{Before dissecting one call, retrieve Lecture 1's two trajectory equations and locate a single call in H$\cdot$S$\cdot$A space.}}
+  \notecue{Teach}{Take a vote on A through D before revealing C, and hold back the full list of records until the closing slide.}}
 \end{frame}
 
 \begin{frame}{What does a 30-step repair cost to finish?}
@@ -104,32 +98,28 @@
   \mlsyscredit{Lecture 1: horizon compounding (Napkin Math 1.1) and cost per accepted task (Napkin Math 1.2). Locator: The Foundation Model, \S2.1.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Those silent serving bugs matter because unchecked per-step errors compound across a trajectory. Retrieve Lecture 1's two trajectory equations, horizon compounding and cost per accepted task, and compute both values from memory before reading on. On the right, Lecture 1's H$\cdot$S$\cdot$A (horizon, state, authority) locator places a single model call at the origin, with one turn, zero carried state, and zero ambient authority.
+  A bad reply does more harm to an agent than to a person in a chat, because every later step builds on it. Lecture 1 gave two formulas for that effect. One gives the chance that a run of many steps finishes without an error. The other gives the cost of an accepted task once the failed attempts are paid for. Work out both numbers for this repair from memory. The drawing places today's topic among the three exposures from Lecture 1, which are horizon, state, and authority. A single call sits at the origin. It is one turn, it carries nothing forward, and it can change nothing by itself.
 
-  \notecue{Check}{Across $H = 30$ unchecked turns at per-step error $\epsilon = 1\%$, horizon compounding gives $(1-\epsilon)^H = 0.99^{30} = 74.0\%$. Cost per accepted task divides expected attempt spend by acceptance probability, yielding $C_{\text{eff}} = \$2.10 / 0.40 = \$5.25$. A tempting error is treating failure as additive across turns or reporting the \$2.10 attempt cost without dividing by acceptance. Consider what can fail inside one call that the enclosing loop must intercept.}
+  \notecue{Check}{All 30 steps must be right, so the chances multiply, and $0.99^{30}$ is 74.0\%. Adding up thirty separate 1\% errors overstates the failures, because a run with two errors is counted twice. For the cost, only 40\% of attempts are accepted, so each accepted repair must also pay for the failed ones. Dividing \$2.10 by 0.40 gives \$5.25.}
 
-  \notecue{Teach}{Have students write both numbers from memory before revealing the answers, then ask what can fail inside a single call.}
-
-  \notecue{Next}{Frame the driving question and map those failure points onto four concrete engineering skills for this lecture.}}
+  \notecue{Teach}{Have students write both numbers from memory before revealing the answers, then ask what can fail inside a single call.}}
 \end{frame}
 
 \begin{frame}{Why does a capable model need a contract per call?}
-  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
+  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.1cm}
     \item Separate what the model proposes from what the runtime executes, and admit a request by its token count.
     \item Show how temperature and top-p reshape candidates, and why only a recorded call replays.
     \item Read the call's status first, and name the one property each check certifies.
     \item Estimate a call's time from its output length, and the input a trajectory resends.
   \end{enumerate}\endgroup
-  \vspace{0.3cm}
+  \vspace{0.12cm}
   {\footnotesize\textcolor{midgray}{Running case: the repair agent's inspection call, read\_file("src/pool.py"), run on a real 0.5B model.}}\\[0.1cm]
   \hsathread{adds no exposure; one call sits at the origin}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Because a single call sits at the H$\cdot$S$\cdot$A origin yet still drives every turn's error rate and bill, the driving question asks why even a capable model needs a precise contract around every call. Four thumbnail rows preview the lecture's skills across its segments, covering proposal boundaries and token-measured admission, decoding and replayability, invocation status and verification layers, and output latency plus trajectory resend. Throughout, the running case is Lecture 1's repair agent inspecting \cd{src/pool.py}, run locally on a laptop CPU using Qwen2.5-Coder-0.5B-Instruct, a 0.5B-parameter open code model, so that every serialized wire format, logit distribution, and mistake is measured rather than simulated.
+  Both of those numbers depend on how often a single call goes wrong, and that raises the question for today. Why does even a capable model need a contract around every call, an explicit agreement about what is sent, what comes back, and what is checked? The four goals follow one call in order. We look first at what is sent and who acts on the reply, then at how the reply is generated, then at how the runtime checks it, and last at what it costs. The example request ran on a laptop with Qwen2.5-Coder-0.5B-Instruct, a small open model for code. The request text, probabilities, and mistakes on the slides come from that run.
 
-  \notecue{Watch for}{A 0.5B model errs more often than a frontier model. This lecture uses it solely to inspect concrete artifacts arriving at the runtime boundary.}
-
-  \notecue{Next}{Section 1 opens at that boundary, asking who acts on model output and whether a serialized request fits.}}
+  \notecue{Watch for}{A model this small makes more mistakes than a large one. We use it because every step inside it can be inspected, and its error rate says nothing about larger models.}}
 \end{frame}
 
 % =============================================================================
@@ -137,9 +127,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Before asking how tokens are sampled, verified, or priced, Section 1 separates model text from runtime authority and enforces token-measured admission against the context window, the maximum token length a call can hold.
-
-  \notecue{Next}{Trace the three-stage handoff dividing the foundation model and inference service, the agent runtime, and the isolated sandbox.}}
+  The first question is who acts on what the model writes, and the second is whether the request fits. A model can handle only a limited number of tokens in one call, a limit called its context window. We take the question of action first, because it explains why a reply needs checking at all.}
 \mlsysdivider{Who acts on a model's output, and does the request fit?}{The Foundation Model, \S2.2 and \S2.3}
 \section{Boundary}
 
@@ -149,11 +137,9 @@
   {\footnotesize Inference service: the system that hosts the weights and samples tokens.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Recall from Lecture 1 that the proposal boundary leaves a model call with zero ambient authority. Definition 2.1 formalizes model output as a proposal, and the architecture separates the handoff into three stages. First, the foundation model and its inference service, which hosts weights and samples tokens, emit only a text proposal, \cd{read\_file("src/pool.py")}. Second, the agent runtime checks the schema (a string path with no extra fields) and checks authorization against the task grant, rejecting directory traversals like \cd{../../etc/passwd}. Third, an isolated sandbox runs the tool and appends the resulting file excerpt as an observation for the next prompt. Because the model is stateless, it sees that file only when the runtime resends it.
+  A model produces text and nothing else. When the repair agent needs a file, the model writes \cd{read\_file("src/pool.py")}, and at that moment no file has been opened. We call this text a proposal. On the left of the picture, the inference service runs the model and returns the proposal. Everything in the purple box is decided by the agent runtime, the ordinary software around the model. It checks that the request has the expected fields, and then that the task is allowed to read that path. A request for \cd{../../etc/passwd} has a valid form and would be stopped at this second check. Only then is the file read, inside an isolated sandbox. Its contents, called an observation, go into the next prompt. The dashed arrow is needed because the model keeps no memory between calls. It knows what the file said only if the runtime sends the text again.
 
-  \notecue{Watch for}{A rejected proposal still bills one model call into $C_{\text{eff}}$ without changing the world. Logging a model's tool request as an executed action mistakes fluent text for evidence, a boundary Lecture 7 develops into full tool mediation, checking every tool call before execution.}
-
-  \notecue{Next}{Inspect the actual structured JSON output produced when this exact request ran on Qwen2.5-Coder-0.5B-Instruct.}}
+  \notecue{Watch for}{A log that records the model's request as a completed action is wrong. The proposal shows what the model asked for, and only the observation shows what happened.}}
 \end{frame}
 
 \begin{frame}{A real model proposed a well-formed read of the wrong file}
@@ -183,13 +169,11 @@
   \mlsyscredit{Qwen2.5-Coder-0.5B-Instruct (revision ea3f247), Hugging Face transformers 5.20.1, CPU; request = the chapter's Listing 1. Script: images/run\_model.py.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  To see why the runtime checks every field even after a clean stop, inspect the actual greedy reply (picking the highest-scoring token) from Qwen2.5-Coder-0.5B-Instruct on Chapter 2's Listing 1 request for \cd{src/pool.py} using one declared tool, \cd{read\_file}. Generation stopped normally at end-of-sequence, the finish token, after 35 tokens with valid JSON and the right function name. Yet the model invented a nonexistent path, \cd{/path/to/repair/workspace/file.txt}, inside a Markdown fence instead of the template's \cd{<tool\_call>} tags. That live trace illustrates Lecture 1's fail-plausible fault, where strict parsing catches the wrapper, schema checks pass the path, and only authorization and the filesystem reject the target.
+  So much checking may seem excessive for one file read, so here is what our small model replied. We asked it to inspect \cd{src/pool.py}. It returned valid JSON, chose the right tool, and stopped normally. The path, however, is not the one we asked for. The model made it up. It also wrapped the call in a Markdown code fence, although its instructions asked for \cd{<tool\_call>} tags. A strict parser would notice the wrong wrapper. A schema check would accept the path, because the schema asks only for a string. The mistake comes to light when the runtime compares the path with the task's permissions or looks for the file. Lecture 1 called this a fail-plausible fault, a wrong result that looks right.
 
-  \notecue{Watch for}{Larger models name \cd{src/pool.py} more reliably, yet the runtime must still validate every field because serving bugs can corrupt any model's tokens.}
+  \notecue{Watch for}{A larger model would make this mistake less often. The runtime still checks every field, because the opening bugs show that any model's output can be damaged by the system that serves it.}
 
-  \notecue{Teach}{For a 50-minute class, skip this slide, state that the 0.5B model emitted valid JSON with an invented path (\cd{/path/to/repair/workspace/file.txt}), and advance to wire-token overhead.}
-
-  \notecue{Next}{Compare the human-written message length against the full serialized token count sent on the wire.}}
+  \notecue{Teach}{For a 50-minute class, skip this slide and say that the 0.5B model returned valid JSON with an invented path.}}
 \end{frame}
 
 \begin{frame}{The wire request holds 176 tokens; the messages hold 23}
@@ -230,11 +214,9 @@
   \mlsyscredit{Real serialized request: Qwen2.5-Coder-0.5B-Instruct chat template with tools=[read\_file] (excerpt; [...] marks elided text; lines wrapped). Counts by the model's own tokenizer. images/run\_model.py.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Before checking whether the inspection request fits the context window, the runtime must count what actually crosses the wire rather than only the human-written messages. Here, the model's chat template, the wrapper formatting roles and tool schemas, expands 23 authored tokens (10 in the system message and 13 in the user message, shown in purple) into 176 wire tokens under the model's tokenizer, which splits text into integer token IDs. The gray framing adds 153 tokens, or 87\%, from role delimiters, tool schemas, and formatting instructions, so estimating request size from visible message text alone undercounts by 7.7$\times$ here.
+  Before any of this can happen, the request has to fit, and the runtime must count the right text to find out. The two messages we wrote, shown in purple, come to 23 tokens. The model receives everything in the box, which comes to 176. The gray part is added automatically. It marks who is speaking, describes the tool that the model may call, and explains the format of the reply. For messages as short as ours, this framing is most of the request. A runtime that measured only the messages would be wrong by a factor of more than seven. It has to count the complete text, and it has to use the tokenizer of the model it is calling, since the tokenizer is what cuts text into tokens.
 
-  \notecue{Watch for}{Remote APIs may prepend hidden provider wrappers, so runtimes should use the provider's token-counting endpoint rather than local character estimates. Token admission counts the entire wire sequence, while Lecture 4 decides which instructions and observations enter the prompt's working set.}
-
-  \notecue{Next}{See why even short source code lines and file paths defy fixed character-per-token estimates.}}
+  \notecue{Watch for}{A hosted service may add instructions that the caller never sees. In that case the runtime should use the provider's own token-counting service.}}
 \end{frame}
 
 \begin{frame}{Four spaces of indentation change the token sequence}
@@ -244,13 +226,11 @@
   \mlsyscredit{Real tokenizer output: tiktoken 0.14.0, cl100k\_base byte-pair encoding (BPE). The Foundation Model, \S2.3.1 and figure 2.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Even inside the visible message text, character heuristics mislead because subword tokenizers slice code differently from a compiler lexer. Under the \texttt{tiktoken} tokenizer library and its widely used \texttt{cl100k\_base} byte-pair encoding (BPE) vocabulary (\S2.3.1), frequent training fragments merge into single tokens whose boundaries diverge from program identifiers. The path \cd{src/pool.py} is one argument to a tool yet 4 tokens to the model. Flush \cd{def get\_user\_id():} takes 5 tokens starting with \cd{def} (token 755), whereas indenting by four spaces yields 6 tokens because three spaces form token 262 and the fourth fuses into \cd{" def"} (token 711).
+  A quicker method would be to count characters and divide, and this slide shows why that fails for code. Both rows hold the same line of Python, first at the left margin and then indented by four spaces. A compiler finds the same keyword in each. The tokenizer does not. It learned its pieces from fragments that were common in its training text, so it groups three of the spaces into one token and joins the fourth to the word \cd{def}. The indented line has one more token and opens with two that the first line does not contain. The file path at the bottom is cut into four pieces in the same way, although the tool receives it as one argument. Indentation, escape characters, and unusual names all change the count, and no fixed ratio predicts by how much.
 
-  \notecue{Watch for}{Fixed characters-per-token ratios fail on code because indentation, escaping, and rare identifiers shift token counts, and vocabularies differ across model families.}
+  \notecue{Watch for}{Each model family has its own tokenizer, so a count made for one model does not carry over to another.}
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and note that the previous slide already establishes counting full serialized tokens.}
-
-  \notecue{Next}{Turn serialized token counts into the formal admission inequality that reserves room for the reply.}}
+  \notecue{Teach}{For a 50-minute class, skip this slide. The previous one already shows that the full text must be counted.}}
 \end{frame}
 
 \begin{frame}{Admission counts the prompt and reserves the reply}
@@ -261,11 +241,9 @@
   \mlsyscredit{The Foundation Model, equation 1, \S2.3.2 and \S2.3.3 (scenario values).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Counting the full serialized prompt is only half of admission, because a prompt that fills the context window leaves no room for the reply. Equation 1 therefore enforces $S \le S_{\max} - K_{\max}$, where $S$ is the serialized prompt, $S_{\max}$ is the context window, and $K_{\max}$ is the reserved output budget. In Chapter 2's scenario ($S_{\max} = 8{,}192$, $K_{\max} = 1{,}024$), the input ceiling is 7,168 tokens, leaving 1,168 spare tokens after a 6,000-token prompt. Attaching a dashboard screenshot, which a vision front-end encodes as 2,048 context positions inside that same budget, pushes demand to 9,072 tokens, 880 over the window, so admission rejects the request before sending it.
+  A correct count of the prompt is still only half of the test, because the reply needs room too. The prompt and the reply share one window. If the prompt fills it, the model can be cut off in the middle of a tool call. The rule at the top therefore sets aside space for the reply before it compares. In the first bar, the prompt and the reserve fit with 1,168 tokens to spare. In the second, the agent attaches a screenshot of a failing dashboard. The service turns the image into tokens as well, and they come out of the same window. The total is now 880 tokens too long, so the runtime does not send the call. Stopping here is useful, because no model time has been spent and the prompt can still be shortened.
 
-  \notecue{Watch for}{Reasoning models spend intermediate hidden reasoning tokens out of $K_{\max}$ before visible text, so a short answer can exhaust a generous reserve. Failed admission triggers compaction, file trimming, image downscaling, or a wider window. Lecture 5 prices the key-value (KV) cache memory holding saved attention state for admitted tokens.}
-
-  \notecue{Next}{Test this admission rule on a proposed workaround that halves the reply reserve.}}
+  \notecue{Watch for}{Some models write hidden reasoning before the visible answer, and those tokens also use up the reserve. Even a three-line answer can run out of room.}}
 \end{frame}
 
 \begin{frame}{Does halving the reply reserve admit the image?}
@@ -290,15 +268,15 @@
   \mlsyscredit{The Foundation Model, Checkpoint 2.1. Derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To rescue that rejected request in Checkpoint 2.1, a teammate suggests halving the output reserve from 1,024 to 512 tokens so the 6,000-token prompt and 2,048-token screenshot fit an 8,192-token window. Work the arithmetic before reading on to see whether it fits and by how many tokens it clears or exceeds the ceiling.
+  Shortening the prompt takes work, so a teammate proposes a shortcut. Cut the reserve in half, from 1,024 tokens to 512, and keep the image. Add up the three parts and compare the total with the window.
 
-  \notecue{Check}{It still fails admission. Summing prompt, image, and halved reserve gives $6{,}000 + 2{,}048 + 512 = 8{,}560$, remaining 368 tokens over the ceiling. A tempting mistake is checking only prompt plus image and forgetting the remaining reserve, missing the 368-token overflow. Even if halving fit, shrinking $K_{\max}$ risks truncating a tool call mid-argument.}
+  \notecue{Check}{The request is still rejected. The parts add up to 8,560 tokens, which is 368 more than the window holds. The prompt and the image alone do fit, so anyone who stops adding there will think that the plan works. The reply needs its space as well. The smaller reserve also brings a new danger, because a reply that runs out of room can stop partway through a tool call.}
 
-  \notecue{Watch for}{Cutting $K_{\max}$ trades a clean pre-send rejection for a truncated failure. Narrow file slices, downscale the image at the cost of fine text, or route to a larger window instead.}
+  \notecue{Watch for}{Being refused before the call is better than being cut off during it. Sending a shorter piece of the file or a smaller image leaves the reserve whole.}
 
   \notecue{Teach}{Pause for learners to compute the overflow before revealing the arithmetic and the truncation warning.}
 
-  \notecue{Next}{Section 1 fixed the proposal boundary and token-measured admission; Section 2 now enters the inference service to ask why repeated calls differ and what replays exactly.}}
+  \notecue{Next}{We know what to send and who acts on the answer, so the next question is whether the same request brings the same answer twice.}}
 \end{frame}
 
 % =============================================================================
@@ -306,9 +284,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Passing admission guarantees that a prompt fits, yet identical admitted prompts can still yield different replies on a live endpoint. Section 2 traces how decoding turns logits into candidate tokens without testing them and shows why shared hardware can keep even greedy calls from replaying identically.
-
-  \notecue{Next}{Inspect real next-token probabilities from the 0.5B inspection call under changing temperature and top-$p$ filtering.}}
+  A request that fits can still get a different answer each time it is sent. That makes failures hard to reproduce, so we need to know where the differences come from. Some come from the way each token is chosen, and others come from the machines that compute the scores.}
 \mlsysdivider{Why do repeated calls differ, and what replays exactly?}{The Foundation Model, \S2.4}
 \section{Generation}
 
@@ -319,11 +295,9 @@
   \mlsyscredit{Real next-token probabilities: Qwen2.5-Coder-0.5B-Instruct on the chapter's Listing 1 request (images/run\_model.py; top 8 of 151,936 tokens).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  On the inspection request for \cd{src/pool.py}, the 0.5B model invented the path \cd{/path/to/repair/workspace/file.txt}; to see whether tuning sampling can fix that mistake, inspect how decoding picks each token. At every step, the model scores all 151,936 vocabulary tokens with logits and applies temperature-scaled softmax (Equation 3), dividing logits by temperature before converting them into probabilities. Right after \cd{"path": "} at $T = 1$, the 0.5B run puts 34.6\% probability on \cd{path} (the invented prefix), 16.3\% on \cd{C}, and 11.3\% on \cd{src} (the requested directory). Halving temperature to $T = 0.5$ lifts \cd{path} to 69.2\% while cutting \cd{src} to 7.4\%, sharpening what the model already favors rather than moving mass toward truth. At $T = 1$, top-$p = 0.90$, nucleus filtering that keeps the shortest top-probability prefix reaching at least $p$, retains 32 tokens here because the distribution is flat.
+  Our small model invented a file path, and one natural idea is to make its choices less random. To see whether that helps, we look at the moment it went wrong, right after it wrote \cd{"path": "}. The model gives every token in its vocabulary a score, called a logit, and the softmax function turns the scores into probabilities. In each pair of bars, the left one shows the result. The token \cd{path}, which begins the invented name, leads. The token \cd{src}, which begins the right one, is third. Temperature divides the scores before softmax, so a lower temperature widens the gaps between them. The orange bars show the effect. The wrong token doubles its share, and the right one loses some. Top-$p$ sampling, the other common setting, keeps only the likeliest tokens, as few as are needed to reach a total probability of $p$. It also favors what the model already prefers.
 
-  \notecue{Watch for}{High next-token probability reflects training-distribution preference, not task correctness. Neither temperature setting is ``more accurate'' until measured by task acceptance.}
-
-  \notecue{Next}{Quantify how sharply halving temperature collapses the non-top probability tail on a five-token example.}}
+  \notecue{Watch for}{A high probability means that the token fits patterns from training. It does not mean that the file exists.}}
 \end{frame}
 
 \begin{frame}{How much mass does halving temperature move?}
@@ -344,13 +318,11 @@
   \mlsyscredit{The Foundation Model, Napkin Math 2.1 (hypothetical logits). Derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To isolate how sharply temperature compresses non-top alternatives, Napkin Math 2.1 holds five hypothetical logits $[12, 10.5, 9, 6, 3]$ fixed so only decoding changes. At $T = 1$, $p(v_1) = 78.4\%$, $p(v_2) = 17.5\%$, and all four non-top tokens hold 21.6\%. Before reading on, choose what share $p(v_1)$ reaches at $T = 0.5$.
+  The size of that effect is easier to see with five tokens than with a whole vocabulary. These scores are made up, and they stay fixed throughout. At temperature 1 the top token holds 78.4\% of the probability. Predict its share when the temperature is cut in half.
 
-  \notecue{Check}{The answer is B, 95\%. Halving $T$ to 0.5 doubles every logit gap in the exponent, raising $p(v_1)$ to 95.0\% and cutting the tail 4.3$\times$ to 5.0\% while keeping every token positive. Choice C (100\%) confuses low temperature with argmax ($T \to 0$), picking only the top token; choice A (80\%) underestimates exponential scaling. By contrast, top-$p = 0.90$ at $T = 1$ retains two tokens ($p(v_1) + p(v_2) = 0.9589$), renormalized to 0.8176 and 0.1824, shrinking when probability mass is concentrated, unlike the flat 32-token nucleus earlier.}
+  \notecue{Check}{The answer is B. Dividing the scores by 0.5 doubles every gap between them. Softmax is exponential, so a doubled gap has a large effect, and the top token rises to 95.0\%. This is why 80\% is too small a change. The other four tokens still share 5.0\%, so C is wrong too. They disappear only when the temperature reaches zero, a setting called greedy decoding that always takes the top token. The probability left on the other tokens is what makes repeated calls differ, and Lecture 3 will put that variety to use.}
 
-  \notecue{Teach}{Take a vote on A, B, or C before revealing B and the tail reduction.}
-
-  \notecue{Next}{Lecture 3 spends that tail diversity across parallel candidates. First, inspect how task-blind a real top-$p$ filter is in framework code.}}
+  \notecue{Teach}{Take a vote on A, B, or C before revealing B and the tail reduction.}}
 \end{frame}
 
 \begin{frame}{The top-p filter reads token scores, never the task}
@@ -371,11 +343,9 @@
   \mlsyscredit{Hugging Face transformers 5.20.1, src/transformers/generation/logits\_process.py, TopPLogitsWarper.\_\_call\_\_ (lines 543 to 555; type hints and two comments dropped, two lines wrapped).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Why can sampling never verify task correctness? The actual twelve-line \texttt{TopPLogitsWarper.\_\_call\_\_} method from Hugging Face \texttt{transformers}, a widely used Python library for running language models, makes the reason concrete. It sorts logits ascending, computes cumulative softmax probabilities, masks the low-probability tail below $1 - p$ to $-\infty$ so those tokens receive zero probability, and returns the filtered scores. Its sole inputs are numeric logits and a scalar threshold, with zero visibility into filesystems, task grants, or tests, which enter only during runtime validation and tool observations afterward.
+  Neither temperature nor top-$p$ asked whether the file exists, and the code shows why they could not. This is the top-$p$ filter from Hugging Face \texttt{transformers}, a widely used Python library for running language models. It sorts the scores, adds up the probabilities, and finds the tokens in the unlikely tail. The highlighted call sets the scores of those tokens to minus infinity, so they can never be chosen. The function works from the token scores and a threshold. Nobody passes it the file system, the task's permissions, or the result of a test. A filter that sees only scores can change which replies are likely, but it has no means of knowing which one is right. That has to come from checks made on the reply.
 
-  \notecue{Teach}{For a 50-minute class, skip this code slide and note that the previous two slides already show how top-$p$ filters candidates without verifying correctness.}
-
-  \notecue{Next}{Even with temperature set to zero, real hardware measurements show why shared batching still moves logits.}}
+  \notecue{Teach}{For a 50-minute class, skip this slide and note that the previous two already show top-$p$ and temperature reshaping candidates without testing them.}}
 \end{frame}
 
 \begin{frame}{Sharing a batch changed 98.8\% of one request's logits}
@@ -402,11 +372,9 @@
   \mlsyscredit{Measured: Qwen2.5-Coder-0.5B-Instruct, CPU, alone vs.\ left-padded batch of 2 (images/run\_model.py). Sums: 64-bit floats in Python. The Foundation Model, \S2.4.3.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  If randomness came only from sampling, setting temperature to zero would replay a call identically. Testing that claim on Qwen2.5-Coder-0.5B-Instruct runs the exact 176-token request alone, then left-padded with filler tokens inside a batch of two alongside a 471-token request. In 32-bit float, 150,078 of 151,936 logits shifted, or 98.8\%, by up to $3.9 \times 10^{-5}$. In bfloat16 (bf16), 140,555 logits shifted by up to 0.25, though the top token held in this run. Because floating-point addition is non-associative, changing batch shape alters the reduction order in which partial sums combine (\S2.4.3). Whenever two candidates nearly tie, that drift flips greedy argmax and diverges every subsequent token.
+  If the random choice of tokens were the only reason that calls differ, then always taking the top token would make them repeat. We tested this on our small model. We computed its scores for one request twice, first alone and then in a batch beside a longer request, which is how a busy server works. The request did not change, apart from padding to match the longer one, yet 98.8\% of the scores came out slightly different. The sums on the right show how this can happen. A computer rounds after every addition, so adding the same numbers in a different order can change the last digit. A different batch adds in a different order. In this run the top token stayed the same. When two tokens are almost tied, a tiny change can swap them, and every later token follows the new choice.
 
-  \notecue{Watch for}{Fixing a random seed controls only sampler draws, not batch reduction order from concurrent tenant traffic sharing the server. Log model revision and serving settings, and replay the recorded response rather than resending live requests, which Lecture 11 builds into durable replay across crashes and restarts.}
-
-  \notecue{Next}{Beyond normal floating-point drift on healthy hardware, real serving kernels can fail outright, as in the third bug from the opening timeline.}}
+  \notecue{Watch for}{Fixing the random seed does not help. The seed controls how a token is drawn, and here the scores themselves have moved. To study a failure, save the reply and replay the saved copy, as Lecture 11 will do.}}
 \end{frame}
 
 \begin{frame}{A miscompiled top-k kernel dropped the largest logit}
@@ -437,11 +405,9 @@
   \mlsyscredit{Reproduction code: Anthropic, ``A postmortem of three recent issues,'' 2025 (excerpted). Photo: Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons. The Foundation Model, War Story 2.1.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Reproducing Anthropic's third 2025 serving bug, the script builds 12,000 zeros with a single 1.0 at index $i$ and compares the low-level approximate routine \cd{lax.approx\_max\_k} against exact \cd{lax.top\_k}. It is written in JAX, an array-computing library where \cd{jnp} builds numerical arrays and \cd{lax} calls compiled accelerator primitives. On the accelerator serving path (illustrated by the Tensor Processing Unit, or TPU v4, board on the right), the miscompiled approximate kernel dropped the 1.0 for every index $i \ge 10{,}240$, silently excluding the highest-scoring token from sampling. Engineers fixed the defect by switching to exact 32-bit top-k at a modest throughput cost.
+  Those differences were tiny and came from hardware that worked as designed. The third bug from the opening was a real fault, and this short script reproduces it. It is written in JAX, a Python library for array computing. The script makes a list of 12,000 zeros and places a single 1.0 in it. It then asks two routines for the largest values, one exact and one approximate but faster, and compares their answers. Finding the 1.0 should be easy, but whenever it sat at position 10,240 or later, the approximate routine missed it. In a language model, the missing value would be the score of the best token. The system would lose its first choice and carry on fluently with another, and nothing in the reply would say so. The engineers went back to an exact routine in 32-bit arithmetic and accepted slightly slower serving.
 
-  \notecue{Watch for}{Because the defect sat in the serving kernel while weights and output schemas looked clean, retraining could not fix it. Only serving telemetry, operational metrics and configuration logs from the service, paired with external output tests surfaces it.}
-
-  \notecue{Next}{Test this reasoning on a true-or-false check about greedy replay.}}
+  \notecue{Watch for}{The weights were never at fault, so retraining would not have helped. The photograph illustrates an accelerator board and does not identify the hardware that was affected.}}
 \end{frame}
 
 \begin{frame}{True or false: greedy decoding replays a call?}
@@ -455,13 +421,13 @@
   \mlsyscredit{The Foundation Model, \S2.10 (fallacy: greedy decoding makes a served call reproducible).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  With both batching drift and serving defects in view, evaluate the common claim that setting temperature to 0 makes a failed agent run reproducible by resending the same prompt. Before reading on, decide whether this statement is true or false.
+  Both of those slides bear on a claim that engineers often make about debugging. The agent failed, the temperature was 0, and so sending the same request again should produce the same failure. Decide whether the claim is true.
 
-  \notecue{Check}{The answer is False. Greedy selection is deterministic only for a fixed logit vector, whereas the serving path computes those logits. Shared batching shifted 98.8\% of logits on healthy hardware, and serving-path bugs altered up to 16\% of requests at peak. A tempting answer is True, because it imagines an isolated single-request machine. In hosted serving, record the serialized prompt, model and tokenizer IDs, sampling settings, routing metadata, raw reply, stop reason, and usage, then replay the recorded response locally.}
+  \notecue{Check}{The claim is false. It is right about one step, since greedy decoding picks the same token from the same scores. It overlooks that the scores are computed afresh for every request. We saw them move when another request shared the batch. The server can change as well, as it did for the 16\% of one model's requests that were misrouted in the worst hour of the 2025 bug. The dependable method is to record the full request, the model version, the settings, and the reply, and then to replay the recorded reply. That tests how the runtime behaved without asking the model again.}
 
   \notecue{Teach}{Have the class vote true or false before revealing False.}
 
-  \notecue{Next}{Section 2 showed that sampling shapes candidates without testing them and only recorded responses replay; Section 3 asks how the runtime knows a whole candidate arrived at all.}}
+  \notecue{Next}{So far we have assumed that the whole reply arrived, and the next section asks how the runtime can know that.}}
 \end{frame}
 
 % =============================================================================
@@ -469,9 +435,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Token-by-token decoding can stop early at a token ceiling, timeout, or refusal, leaving raw text that looks finished. Section 3 builds the invocation contract, reading normalized call status before touching any payload.
-
-  \notecue{Next}{See why an unchecked truncated reply can look completely valid while doing far more harm than intended.}}
+  A model writes one token at a time, so its reply can stop at any token. It may reach the length limit, run out of time, or decline to answer. The text left behind can still look finished. The runtime has to learn which of these happened before it uses the text.}
 \mlsysdivider{How does the runtime know a whole candidate arrived?}{The Foundation Model, \S2.5}
 \section{Contract}
 
@@ -482,11 +446,7 @@
   \mlsyscredit{The Foundation Model, \S2.5 and \S2.5.2.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Suppose the model begins generating a cleanup command targeting \cd{/tmp/scratch/cache\_dir}, and generation hits the output token cap right after \cd{/tmp/scratch}. The truncated prefix is still a syntactically valid shell command, yet executing it wipes the entire parent directory alongside the cache. Parsing the text alone cannot separate an intended short path from a cut-off path.
-
-  \notecue{Watch for}{Syntax checks cannot distinguish these two strings. The runtime must inspect the call's termination status before treating text as an executable candidate.}
-
-  \notecue{Next}{Examine the seven normalized invocation statuses and the host quarantine rule.}}
+  A reply that stops early sounds harmless, as if the worst outcome were a missing ending. This example shows something worse. The agent is cleaning up, and the model begins to write the command on the left, which deletes only \cd{cache\_dir}. Suppose that the reply reaches its length limit a few characters too soon. What remains is the command on the right. It is a valid command, and it deletes the whole \cd{scratch} folder, results included. The model never meant to propose that. A parser cannot catch the problem, because the text contains no error. A short path that was intended and a long path that was cut off look exactly alike. The difference lies in how the call ended. The service knows that, so the runtime must get it from the service and not from the text.}
 \end{frame}
 
 \begin{frame}{The runtime reads the status before the payload}
@@ -520,11 +480,9 @@
   \mlsyscredit{The Foundation Model, Definition 2.2, table 2, and Listing 3 (variable renamed and message shortened to fit).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To keep how a call ended attached to what it returned, Definition 2.2 pairs each request record with a normalized response envelope, a standard wrapper carrying status, payload, and metadata translated by the runtime's adapter layer. Across all seven statuses, only \cd{COMPLETED} enters candidate checks, certifying nothing about syntax, authorization, or truth. Every other status stays quarantined. \cd{TRUNCATED} marks a token-ceiling stop, \cd{REFUSED} marks a decline, \cd{FAULTED} marks a reported service execution error, \cd{CANCELED} marks a policy or operator abort, and \cd{REJECTED} marks client-side early rejection during reception (detailed next). \cd{TRANSPORT\_FAILURE} marks an unknown remote outcome because a timeout cannot separate a lost request from a lost reply, a limit Birrell and Nelson established for remote procedure calls in 1984. Listing 3 enforces this quarantining rule by rejecting any non-\cd{COMPLETED} status.
+  The remedy is to attach to every reply a record of how the call ended. Providers report this in different words, so the runtime translates them into the seven statuses in the table. \cd{COMPLETED} means that the model finished what it was writing, and \cd{TRUNCATED} means that it ran into a limit. \cd{TRANSPORT\_FAILURE} is the least certain of the seven. It covers a call that timed out, and a timeout cannot tell us whether the request was lost or only the answer. Birrell and Nelson described the same uncertainty for remote procedure calls in 1984. The function on the right turns the table into a rule. Unless the status is \cd{COMPLETED}, the text goes no further. This is the contract that the lecture asked about at the start. A request with its limits is paired with a reply and its status.
 
-  \notecue{Watch for}{Never auto-repair truncated JSON by closing dangling braces, because that fabricates arguments the model never completed. Lecture 12 specifies recovery policies per status.}
-
-  \notecue{Next}{When replies stream token by token, the runtime can quarantine malformed outputs early rather than waiting for thousands of tokens.}}
+  \notecue{Watch for}{\cd{COMPLETED} says only that the reply is whole. Its syntax, its permissions, and its truth are still unchecked.}}
 \end{frame}
 
 \begin{frame}{The runtime can reject early; only the server can stop}
@@ -534,11 +492,9 @@
   \mlsyscredit{The Foundation Model, \S2.5.3 and figure 3 (interactive on mlsysbook.ai); time at the 21.075 ms per token reference floor.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Waiting for a 4,096-token reply before validating wastes accelerator time once an early token breaks the schema. Streaming delivers tokens as generation runs, letting the runtime validate prefixes incrementally and catch an unrecoverable schema breach at token 96. The host then marks status \cd{REJECTED}, distinct from policy \cd{CANCELED} or timeout \cd{TRANSPORT\_FAILURE}, quarantines the fragment locally, and sends a cancel signal. Local non-dispatch is guaranteed immediately, whereas sparing the remaining 4,000 steps, or 84.3 s at the 21.075 ms per-token decode floor derived in Section 5, depends on the remote serving engine honoring cancellation. Each unbatched decode step streams 70.6 GB of 8-bit weights across 3.35 TB/s of accelerator memory bandwidth, setting that reference lower bound.
+  Waiting until the end for a status wastes time when a reply goes wrong near its beginning. Many services stream the reply, sending pieces as they are generated, so the runtime can read along. In this example, a field that the schema does not allow appears at token 96 of a possible 4,096. No later token can repair that. The runtime marks the reply \cd{REJECTED}, discards it, and asks the service to stop. Two results follow, and only one is certain. The bad reply will never be acted on, because the runtime controls that itself. Whether the other 4,000 tokens are generated is up to the service. If it honors the request, it saves up to about 84 s of work on the reference hardware that we meet in the last section. If it does not, it may finish the reply and charge for it.
 
-  \notecue{Watch for}{Closing a client Transmission Control Protocol (TCP) socket does not guarantee that the remote server stops decoding or billing. Local quarantine is certain, whereas remote compute savings are conditional.}
-
-  \notecue{Next}{Inspect a real call from the 0.5B model cut cleanly at 24 tokens to see why closing braces invents a bad call.}}
+  \notecue{Watch for}{Closing the connection does not prove that the server has stopped. \cd{CANCELED} is a different status, for a reply with no detected fault that the runtime or an operator chose to abandon.}}
 \end{frame}
 
 \begin{frame}{A real call cut at 24 tokens still looks like a tool call}
@@ -573,13 +529,11 @@
   \mlsyscredit{Real outputs, same request, greedy, two output limits (fence lines omitted; break added at the path). Qwen2.5-Coder-0.5B-Instruct; images/run\_model.py.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Running the identical greedy request twice on Qwen2.5-Coder-0.5B-Instruct illustrates truncation in live output. At \cd{max\_new\_tokens = 128}, generation finishes at end-of-sequence after 35 tokens with status \cd{COMPLETED}. At \cd{max\_new\_tokens = 24}, the prefix matches identically through token 24 and stops mid-path at \cd{"/path/to} with status \cd{TRUNCATED}. The hazard is that a lenient repair parser closing dangling quotes and braces fabricates \cd{read\_file("/path/to")}, turning a file read into a directory call nobody proposed.
+  The deletion command was an invented example, so here is a real reply cut short. Both columns show the same request to our small model. On the left, the model had room for 128 tokens and finished after 35. On the right we allowed it only 24, and it stopped in the middle of the path. The two replies agree exactly up to that point. Some parsers try to help by adding the missing quotation mark and braces. Here that would produce a tidy request to read \cd{/path/to}, a path that the model never finished writing. The parser would have made its own proposal and presented it as the model's.
 
-  \notecue{Watch for}{Retrying the same request under the same 24-token limit truncates again. Recover by raising the reserve or tightening the output format.}
+  \notecue{Watch for}{Sending the same request with the same limit would cut it off again. The limit has to rise, or the format has to get shorter.}
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and note that the \cd{rm -rf} example already demonstrates why truncated prefixes cannot be repaired or dispatched.}
-
-  \notecue{Next}{Diagnose four real invocation symptoms by mapping each to its status and proper recovery action.}}
+  \notecue{Teach}{For a 50-minute class, skip this slide. The deletion example already shows why a truncated reply cannot be repaired or run.}}
 \end{frame}
 
 \begin{frame}{Which status, and which next action?}
@@ -596,13 +550,13 @@
   \mlsyscredit{The Foundation Model, table 2 and \S2.10 (pitfall: collapsing every unsuccessful outcome into the same retry).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  To practice routing on status rather than payload text, map these four symptoms to a normalized status from the seven-status table (Table 2) and a safe recovery action before reading on.
+  A status also helps the runtime decide what to do next. The table lists four calls that did not give the agent what it needed. For each one, name the status, and then choose a next action that deals with the cause.
 
-  \notecue{Check}{Row 1 (15 s deadline expiry) is \cd{TRANSPORT\_FAILURE}, leaving the remote outcome unknown and requiring reconciliation before resending because the server may still bill or execute. Row 2 (hitting \cd{max\_output\_tokens}) is \cd{TRUNCATED}, fixed by raising the allowance or shortening the format. Row 3 (safety refusal) is \cd{REFUSED}, routed to refusal policy without blind retries. Row 4 (valid JSON naming a missing file) is \cd{COMPLETED}, because generation succeeded; the file lookup fails downstream and recovery gathers a fresh observation such as listing the directory. A tempting mistake on row 4 is blaming the model call, confusing generation status with task validity. Blind retries repeat the cause in rows 2 to 4.}
+  \notecue{Check}{In row 1 the deadline passed in silence, so the status is \cd{TRANSPORT\_FAILURE}. The server may still be working, and charging, so the runtime checks before it sends the request again. Row 2 is \cd{TRUNCATED} and needs more room or a shorter format. Row 3 is \cd{REFUSED}, and repeating the question leaves the policy behind the refusal unchanged. Row 4 causes the most disagreement. The file does not exist, so the call feels like a failure, but the model finished its reply and the status is \cd{COMPLETED}. The failure comes afterward, when the runtime looks for the file. Listing the directory gives the model the fact that it lacked.}
 
   \notecue{Teach}{Give learners time to diagnose all four rows before revealing the status column and the retry pitfall.}
 
-  \notecue{Next}{Section 3 established that status confirms only whether a complete candidate arrived; once status is \cd{COMPLETED}, Section 4 asks what each downstream check proves.}}
+  \notecue{Next}{Row 4 shows that a completed reply can still be wrong, so the next section asks what each further check can prove.}}
 \end{frame}
 
 % =============================================================================
@@ -610,9 +564,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  A \cd{COMPLETED} payload still carries unchecked syntax, permissions, and semantics, yet no single test certifies all of them at the same cost. Section 4 stages verification layers from cheap to costly, quantifies residual risk under imperfect checkers, and isolates what grammar masking guarantees.
-
-  \notecue{Next}{Trace the four-layer verification ladder from the cheapest syntax check up to execution tests.}}
+  A completed reply is ready to be checked, and nothing more has been established. It may still be badly formed, forbidden, or wrong. Different checks answer those questions, and they differ widely in cost. For each one we ask what it proves and what it leaves open.}
 \mlsysdivider{What does each check on a candidate prove?}{The Foundation Model, \S2.6 and \S2.7}
 \section{Checks}
 
@@ -622,11 +574,9 @@
   \mlsyscredit{The Foundation Model, table 3 and \S2.6.3.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Running sandboxed tests on every malformed proposal wastes compute, so Chapter 2 stages four verification layers from cheapest to most expensive. First, parsers and schema validators verify field names and types, letting the 0.5B \cd{read\_file} call pass with its invented path intact. Second, authorization checks target paths against task grants on every access, applying Lecture 1's complete mediation rule, though permission cannot prove that the read helps fix the bug. Third, compilers and linters, static analyzers that check code without running it, prove only what their static flags cover. Fourth, tests certify only exercised inputs, so a passing single-threaded test misses a concurrency race condition in \cd{src/pool.py}'s connection pool. An inspection read needs rows 1 and 2 before dispatch, while a code patch needs all four inside a sandbox.
+  Because the checks differ in cost, the runtime runs the cheap ones first. The picture lists four, from cheap at the top to costly at the bottom. A schema check confirms that the fields and types are right, and our small model's invented path would pass it. Authorization confirms that the task may touch the file, though not that reading it will help. A compiler, or a linter that looks for suspicious code without running it, confirms only the properties it was built to analyze. Tests run the code, but only on the cases that someone wrote. The bug in the connection pool appears when several threads compete, so a test with one thread can pass while the bug remains. The action decides how many checks are needed. Reading a file needs the first two, while a change to the code needs all four.
 
-  \notecue{Watch for}{Running cheap checks first saves compute, yet each layer certifies an independent property rather than acting as a stronger copy of the layer below, matching Lecture 1's closure evidence levels.}
-
-  \notecue{Next}{Examine empirical evidence on whether asking a model to double-check itself substitutes for external checks.}}
+  \notecue{Watch for}{A later check is not a stronger version of an earlier one. Each answers its own question, so passing the tests says nothing about permission.}}
 \end{frame}
 
 \begin{frame}{Self-review without new evidence lowered GPT-4's accuracy}
@@ -636,13 +586,11 @@
   \mlsyscredit{Huang et al., ``Large Language Models Cannot Self-Correct Reasoning Yet,'' ICLR 2024, Table 3 (intrinsic self-correction) and Table 2 (oracle labels), GPT-4 rows.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Teams often ask whether prompting a model to double-check itself replaces external tests. Huang et al. (ICLR 2024) evaluated GPT-4 without new evidence across three benchmarks, GSM8K (grade-school math), CommonSenseQA (commonsense questions), and HotpotQA (multi-hop question answering). Compared with single-pass accuracy (gray), two rounds of intrinsic self-review (red) lowered scores everywhere, from 95.5\% to 89.0\% on GSM8K, 82.0\% to 80.0\% on CommonSenseQA, and 49.0\% to 43.0\% on HotpotQA. Resampling the same weights and prompt preserves flawed assumptions while flipping right answers wrong. External oracle feedback (green), ground-truth labels marking right answers, lifted scores to 97.5\%, 85.5\%, and 59.0\%, showing external evidence drives the gain.
+  All four checks are made outside the model. Asking the model to check its own work would be simpler, and Huang and colleagues measured what happens when it does. They gave GPT-4 three sets of questions. The gray bars show its first answers. The red bars show its answers after it had reviewed and revised them twice with no new information. Accuracy fell on all three. The reviewer was the same model with the same knowledge, so it tended to keep its mistakes, and it changed some right answers to wrong ones. The green bars show the scores when the revision was guided by an answer key. Those scores rose. The gain came from information that the model did not already have.
 
-  \notecue{Watch for}{Deployed agents lack oracle labels and rely on compilers, tests, and file observations. Learned judges, separate models scoring another model's output, are evaluated in Lecture 13.}
+  \notecue{Watch for}{A working agent has no answer key. Compilers, tests, and the files themselves have to supply the outside information.}
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and rely on the next slide's opening to state that self-review adds no external evidence.}
-
-  \notecue{Next}{Use Bayes' rule to compute how many defective patches slip past an imperfect external check.}}
+  \notecue{Teach}{For a 50-minute class, skip this slide and state that self-review adds no outside evidence.}}
 \end{frame}
 
 \begin{frame}{How many passing patches are still defective?}
@@ -667,15 +615,13 @@
   \mlsyscredit{The Foundation Model, Systems Perspective 2.1 and equation 4 (assumed rates). Derived.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Self-review resamples the same weights without new evidence and adds no check, yet even an external check can miss defects. In Systems Perspective 2.1, 18\% of patches are defective (82\% valid), while a weak check accepts 65\% of defective ones (false-accept rate FA = 0.65) and 85\% of valid ones. Before reading on, compute the posterior share of passing patches that remain defective.
+  Evidence has to come from outside the model, but an outside check can also be wrong. Suppose that 18\% of the patches an agent writes are defective, and that the check is a weak one. It passes 65\% of the defective patches, and it passes 85\% of the valid ones. Among the patches that pass, estimate the share that is still defective.
 
-  \notecue{Check}{By Bayes' rule (Equation 4), $\Pr(\text{Def}\mid\text{PASS}) = (0.65 \times 0.18) / (0.65 \times 0.18 + 0.85 \times 0.82) = 14.4\%$ (exact 14.37\%), barely below 18\%. A tempting answer is 11.7\% ($0.65 \times 0.18$), the joint probability of defective-and-passing without dividing by all passes. Halving FA from 0.65 to 0.325 cuts residual defects to 7.7\%, whereas rerunning the same check buys nothing because its errors repeat.}
+  \notecue{Check}{The answer is 14.4\%, only a little better than the 18\% we began with. Multiplying $0.65 \times 0.18$ gives 11.7\%, and it is easy to stop there. That figure is the share of all patches that are defective and pass. The question is about passing patches only, so we divide by everything that passes, defective and valid together. A check that wrongly passed half as many defective patches would bring the share down to 7.7\%. Repeating the same check gives no such assurance, because it tends to miss the same defects again.}
 
-  \notecue{Watch for}{False acceptances also inflate the apparent acceptance probability $p_{\text{acc}}$ in $C_{\text{eff}}$. Lecture 3 extends verifier precision, the share of passing candidates that are truly valid, to multi-candidate pools.}
+  \notecue{Watch for}{Defective patches that pass are counted as accepted, so they make the cost per accepted task look lower than it is.}
 
-  \notecue{Teach}{Pause for learners to compute the posterior before revealing Bayes' rule and the halved FA result.}
-
-  \notecue{Next}{Examine whether grammar-constrained decoding removes the need for those downstream checks.}}
+  \notecue{Teach}{Pause for learners to compute the share before revealing Bayes' rule and the result for the better check.}}
 \end{frame}
 
 \begin{frame}{A grammar mask keeps every legal token, including wrong paths}
@@ -685,11 +631,11 @@
   \mlsyscredit{Candidates and probabilities: the real call (images/run\_model.py). The Foundation Model, Definition 2.3, equation 5, and table 4.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Every check on the ladder inspects text after generation finishes, so syntax errors force a retry. Grammar-constrained decoding (Definition 2.3, Equation 5) prevents syntax failures in completed replies by compiling a flat schema into a finite-state automaton, a state machine tracking legal next transitions, that adds 0 to logits preserving a valid prefix and $-\infty$ to illegal tokens. Inside the real 0.5B call's JSON path string, all eight top candidates remain legal, including \cd{path} leading to the invented file; only control characters and invalid escapes are masked out. Masking pulls Layer 1 (syntax) into generation while leaving authorization, compilation, and testing untouched.
+  Each of these checks reads text that the model has already written, so a missing quotation mark costs a whole new call. Syntax can be enforced earlier. The schema determines what may come next at each point, so the service can rule out every token that would break the format before one is chosen. It does this by setting the scores of those tokens to minus infinity, which is called a grammar mask. The slide shows our small model choosing its path. A raw line break or tab is not allowed inside a JSON string, so those tokens are removed. The eight likeliest tokens are legal text and stay, including the one that begins the invented path. The mask guarantees the form of a completed reply. It knows nothing about files or permissions, so the other checks are still needed.
 
-  \notecue{Watch for}{A masked call cut off mid-string is still \cd{TRUNCATED} and must never dispatch. Include an explicit ``unknown'' schema branch so that forced syntax does not compel the model to invent missing arguments.}
+  \notecue{Watch for}{A masked reply can still be cut off by its length limit. Also, a schema that demands a path forces the model to supply one, so it should offer a way to answer ``unknown.''}
 
-  \notecue{Next}{Section 4 showed that each check certifies one property, self-review adds none, and masks guarantee syntax only for completed replies; Section 5 asks what sets a call's time and what a trajectory resends.}}
+  \notecue{Next}{The reply has been generated and checked, and what remains is the cost of the call.}}
 \end{frame}
 
 % =============================================================================
@@ -697,9 +643,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every contract check and output format carries a serving bill. Section 5 derives hardware prefill and decode floors, showing why output tokens dominate single-call latency while re-sent input from append-only history grows quadratically with horizon.
-
-  \notecue{Next}{Derive the hardware prompt-processing (prefill) and token-generation (decode) latency floors from model weights and high-bandwidth memory (HBM) bandwidth.}}
+  Every call takes time, and an agent makes many of them. Reading a prompt and writing a reply have different costs, because they are limited by different parts of the hardware. We work out both for one call and then add up the calls of a whole run.}
 \mlsysdivider{What sets a call's time, and what does a trajectory resend?}{The Foundation Model, \S2.8 and \S2.9}
 \section{Cost}
 
@@ -720,11 +664,9 @@
   \mlsyscredit{Photo: AMD Fiji package, C. Spille/pcgameshardware.de, CC BY-SA 4.0, Wikimedia Commons. Floors: The Foundation Model, equations 7 and 8, \S2.8.2.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Prompt reading and output generation hit opposite limits on an accelerator package, where a central silicon compute chip (die) sits beside four high-bandwidth memory (HBM) stacks holding weights. Prefill processes the prompt in parallel, amortizing one weight read across thousands of tokens and performing about $2P$ floating-point operations per token (one multiply and one add per parameter). At the reference 70.6B-parameter 8-bit deployment ($R_{\text{peak}} = 1{,}979\text{ TFLOP/s}$, trillion floating-point operations per second), prefill takes $\tau_{\text{prefill}} \approx 2P/R_{\text{peak}} = 71.35\,\mu\text{s}$ per token. Unbatched decode emits one token per pass, streaming all 70.6 GB across 3.35 TB/s of memory bandwidth for $\tau_{\text{decode}} \ge Pb/BW = 21.075\text{ ms}$ per token. Equation 8 divides these floors, showing one output token costs roughly 295 prompt tokens, independent of model size. On the repair agent's first turn, 8,000 prompt tokens take 0.571 s while 200 output tokens take 4.215 s, making output 2.4\% of tokens yet 88.1\% of time.
+  The photograph helps to explain why reading and writing differ. The processor is the large chip in the center, and the model's weights are kept in the four memory stacks beside it. To process a token, the processor must fetch the weights and do arithmetic with them. When it reads a prompt, a phase called prefill, it fetches the weights once and applies them to thousands of tokens together, so the arithmetic sets the pace. When it writes, a phase called decode, it produces one token at a time, because each token depends on the one before. It has to fetch all the weights again for every token, so the memory sets the pace. On the reference system, one output token takes as long as about 295 prompt tokens. On the repair agent's first turn, 200 output tokens take 4.215 s, while the prompt of 8,000 tokens takes only 0.571 s.
 
-  \notecue{Watch for}{These are unbatched latency floors. Batching concurrent requests amortizes weight reads across users, as derived in the Inference Cost Foundations appendix.}
-
-  \notecue{Next}{See why client-observed time to first token exceeds server prefill time alone.}}
+  \notecue{Watch for}{These are lower limits for one request served alone. When a server batches many requests, they share each reading of the weights.}}
 \end{frame}
 
 \begin{frame}{The first token takes longer to arrive than to compute}
@@ -734,11 +676,9 @@
   \mlsyscredit{The Foundation Model, \S2.8.1 and figure 5 (interactive on mlsysbook.ai); schematic timeline, distances not to scale.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Those hardware floors price only accelerator execution, whereas a caller waiting on a remote service also pays network transit and queueing. The timeline compares three views of a streamed request. First, server prefill alone processes the prompt and produces logits for token 1. Second, client time to first token (TTFT) spans the wider interval covering request upload, network transit, server queueing, prefill, first-token sampling, and first-token delivery. Third, only the remaining $K - 1$ tokens require later decode passes, so total streamed latency adds client TTFT and $K - 1$ intervals without double-counting token 1. Because gateways often buffer several tokens into one network chunk, client chunk arrivals do not reveal per-step server decode timing.
+  Those times cover only the work on the processor, and a caller waits longer than that. The upper row of the picture is the server, and the lower row is the runtime that made the call. The request has to travel, and then it may wait in a queue. Only after that does prefill begin. The first token is then chosen and sent back. The bracket at the bottom covers all of this and is called the time to first token, or TTFT. Prefill is only one part of it. Because prefill already leads to the first token, a reply of $K$ tokens needs $K - 1$ further decode steps. The last box in the lower row is a warning about measurement. Networks often deliver several tokens in one piece, so arrival times do not show how fast the server was decoding.
 
-  \notecue{Watch for}{A sudden doubling of client TTFT on a fixed prompt does not prove that prefill slowed down. Server queue congestion can consume an entire deadline before prefill begins, so latency diagnosis requires server-side timestamps.}
-
-  \notecue{Next}{Return to the hardware prefill-versus-decode floors and test that output-bound asymmetry against real CPU measurements and a production code-completion trace.}}
+  \notecue{Watch for}{If TTFT doubles for the same prompt, prefill may not have changed at all. The queue may have grown, and only timestamps from the server can tell the two apart.}}
 \end{frame}
 
 \begin{frame}{Real traffic is mostly input tokens; time goes to output}
@@ -757,11 +697,9 @@
   \mlsyscredit{Left: images/run\_model.py, CPU float32, batch 1, medians of 5 and 3 runs. Right: Azure LLM inference trace 2023, code (Patel et al., ISCA 2024), CC BY 4.0; time share derived.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Two measured datasets test whether output-bound latency holds outside idealized floors. On the left, running the 0.5B model on a laptop CPU at batch 1 prefilled 2,048 tokens in 2.05 s ($\approx 1.0\text{ ms/token}$) and decoded at 35.1 ms/token, so one output token equaled roughly 35 prompt tokens (25 to 41 across runs). That ratio sits below 295 because CPU prefill runs below peak FLOP/s. On the right, a 2023 production cloud-serving trace from Azure, published by Patel et al. (ISCA 2024), captures 8,819 code-completion requests with a median of 1,469 input tokens and 13 output tokens. Input accounted for 98.7\% of tokens, yet output still consumed 80\% of service time at the reference floors.
+  The claim that writing costs more than reading came from a formula, so we compare it with real data. On the left is our small model on a laptop. An output token took about 35 times as long as a prompt token. The ratio is below 295 because a laptop processor reads prompts well below its peak arithmetic rate, but the direction is the same. On the right is a record of code-completion requests served by Microsoft's Azure cloud in 2023. A typical request sent 1,469 tokens and received 13, so nearly all the traffic was input. When we price those tokens at the reference rates, output still takes about 80\% of the time. Both charts use logarithmic scales, so the gaps are larger than the bars suggest.
 
-  \notecue{Watch for}{Trimming reply verbosity usually cuts latency faster than trimming prompts unless queueing or very long prompts dominate, though agent trajectories differ in shape from single-turn code completion.}
-
-  \notecue{Next}{Scale from one call to a full trajectory by predicting how much resent input grows when turns double.}}
+  \notecue{Watch for}{The 80\% is calculated from the recorded token counts and our reference rates. It was not timed on Azure's machines.}}
 \end{frame}
 
 \begin{frame}{How does re-sent input grow when turns double?}
@@ -788,15 +726,13 @@
   \mlsyscredit{The Foundation Model, Napkin Math 2.2 and equation 9 (scenario values); reference floors from equations 7 and 8. Derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Unlike single-turn completion, an append-only agent calling a stateless model resends growing history every turn (Lecture 1's quadratic resend). In Napkin Math 2.2 (Equation 9), starting at $S_0 = 8{,}000$ tokens and appending $\Delta = 1{,}500$ per turn resends $S_{\text{sent}} = H S_0 + \Delta H(H-1)/2 = 892{,}500$ tokens over 30 turns. Choose how much resent input grows at 60 turns.
+  A code completion ends after one call, but an agent keeps going. The model remembers nothing between calls, so the runtime sends the whole history every time, and the history keeps growing. In this example, 30 turns send 892,500 tokens of input. Predict how many times larger the total is after 60 turns.
 
-  \notecue{Check}{The answer is B, 3.5$\times$. At 60 turns, resend hits 3,135,000 tokens because the triangular sum grows 4.07$\times$ while $H S_0$ doubles. Choice A (2$\times$) assumes linear growth; C (4$\times$) ignores $H S_0$. Prefix reuse, keeping cached KV attention state across turns, leaves 51,500 fresh tokens at 30 turns (17.3$\times$ less) and 96,500 at 60 turns (1.9$\times$). At reference floors, 30-turn prefill falls from 63.68 s to 3.67 s, leaving 126.45 s of decode dominant.}
+  \notecue{Check}{The answer is B. Doubling the turns doubles the number of times the first prompt is sent, and A would be right if nothing else were sent. The added history grows about fourfold, because there are twice as many turns and each carries about twice as much, and that is where C comes from. The total falls between the two. The green line shows a way to avoid the repeated work. With prefix reuse, a service keeps what it computed for the unchanged part of the prompt, so only new tokens need prefill. That work grows 1.9$\times$.}
 
-  \notecue{Watch for}{Prefix reuse demands an exact match from position 0, so an early timestamp forces fresh prefill onward. Lectures 4, 5, and 19 own layout, caching, and pricing.}
+  \notecue{Watch for}{Reuse lasts only while the start of the prompt stays exactly the same. A timestamp near the top forces everything after it to be processed again.}
 
-  \notecue{Teach}{Take a vote on A, B, or C before revealing B and the prefix-reuse curve.}
-
-  \notecue{Next}{Apply output-bound latency to comparing whole-file rewrites against localized diffs.}}
+  \notecue{Teach}{Take a vote on A, B, or C before revealing B and the prefix-reuse curve.}}
 \end{frame}
 
 \begin{frame}{A whole-file edit misses a 15 s deadline that a diff meets}
@@ -816,11 +752,11 @@
   \mlsyscredit{The Foundation Model, Napkin Math 2.3 and table 5 (scenario values, reference floors). Derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Because decode still dominates single-call work after prefix reuse, edit granularity can decide whether a call fits its deadline. Napkin Math 2.3 compares two patch interfaces on an 8,000-token context against a 15 s deadline. A whole-file rewrite adds 350 instruction tokens and generates 1,850 output tokens, taking 39.58 s at reference floors (98.5\% in decode) and missing the deadline by 24.6 s. A localized edit adds 120 instruction tokens and generates 80 output tokens, finishing in 2.27 s, 17.5$\times$ faster with 6.6$\times$ headroom. Local edits still need exact anchor text in the file; if 95\% apply and 60\% of those pass tests, overall trial acceptance is $0.95 \times 0.60 = 57\%$, feeding directly into $C_{\text{eff}}$.
+  Prefix reuse saves reading and does nothing for writing, so the length of the reply still matters. Here the agent has found its fix and has 15 s to deliver it. It can return the whole file or only the lines that change. The two prompts are almost the same length and take little time. The whole file needs 1,850 output tokens, mostly code that has not changed, and that takes 39.6 s. The local edit needs 80 tokens and takes 2.3 s. Speed does not settle the matter, though. A local edit has to find its place in the file, and in this scenario only 95\% of edits can be applied. Of those, 60\% pass the tests, so 57\% of all trials succeed.
 
-  \notecue{Watch for}{Under a relaxed 60 s deadline, applicability can tip the balance back toward whole-file output. Fair interface comparisons hold model, tools, tests, and limits fixed and keep timed-out or unparsable trials in the denominator (Lecture 13).}
+  \notecue{Watch for}{A fair comparison counts every trial, including those that timed out. Under a longer deadline the whole file could win, because it does not have to find its place.}
 
-  \notecue{Next}{Section 5 priced decode latency, quadratic resend, and format trade-offs; now return to the opening 2025 serving postmortem to see which runtime records catch each bug.}}
+  \notecue{Next}{With both the checks and the costs worked out, we can return to the three bugs from the opening.}}
 \end{frame}
 
 % =============================================================================
@@ -839,15 +775,11 @@
   \mlsyscredit{Timeline: Anthropic 2025 postmortem. The Foundation Model, War Story 2.1 and \S2.4.3.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  With the full call contract built, return to Anthropic's 2025 serving timeline and the driving question of why a capable model needs a contract per call. Before reading on, list what each of the five runtime records (status envelope, schema check, serving log, external tests, and recorded reply) would show, and compare against your opening prediction.
+  We began with three bugs that changed the replies while the requests and the model stayed the same, and we asked which check would have noticed. The lecture has since added other records that a runtime can keep. For each of the five listed here, say what it would have shown during those weeks, and compare the result with the opening vote.
 
-  \notecue{Check}{Status (\cd{COMPLETED}) and schema checks (valid syntax) report nothing wrong, the hallmark of a fail-plausible fault. A tempting error is assuming status or schema checks flag silent corruption. Serving logs recording model revision and routing metadata trace which serving path handled failing calls. External compilers and tests detect corrupted tokens, and recorded replies enable exact local replay when resending hits another path. Anthropic added continuous production canary evaluations, automated probe checks on production fleets, as an external provider check.}
+  \notecue{Check}{The status would have said \cd{COMPLETED} and the schema check would have passed, because the damaged replies were whole and well formed. Tests of the output would have shown that something was wrong. The serving log, which holds the model version and any routing details the provider reports, would have helped to trace the bad replies to one serving path. The recorded reply would have let an engineer study the failure again, even if a new request reached a healthy server. Each record does a different job, so the runtime needs all of them. Anthropic drew a similar conclusion and began testing output quality continuously on its production servers.}
 
-  \notecue{Watch for}{None of these records makes the model infallible; together they make silent failures observable and replayable under the contract.}
-
-  \notecue{Teach}{Have learners list what all five records show before revealing the table, then compare with the opening vote.}
-
-  \notecue{Next}{Consolidate Lecture 2's five segments, from proposal boundary through serving cost, into the closing takeaways.}}
+  \notecue{Teach}{Have learners list what all five records show before revealing the table, then compare with the opening vote.}}
 \end{frame}
 
 \begin{frame}{Takeaways}
@@ -860,11 +792,9 @@
   \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Together, Lecture 2's five segments answer the driving question, showing why even a capable model needs a contract per call. Proposals cross an untrusted boundary into runtime validation and execution. Sampling reshapes candidates without certifying them, and only recorded responses replay. Status precedes payload, and each check certifies one named property. Finally, output tokens ($\approx 295\times$ prompt tokens) plus quadratic resend drive serving cost.
+  We can now answer the question the lecture opened with. Even a capable model needs a contract around every call, because what it returns is a proposal that may be incomplete, forbidden, or wrong, and a wrong proposal can look just like a right one. The five lines follow the call in order. The model proposes and the runtime acts. Sampling changes the reply but never tests it. The status is read before the text. Each check proves one thing. The last line concerns cost. Long replies make a single call slow, and growing histories make a long run expensive.
 
-  \notecue{Teach}{Focus on the first and last lines when wrapping up quickly.}
-
-  \notecue{Next}{Three open questions highlight active trade-offs across provider transparency, masking overhead, and hidden reasoning budgets.}}
+  \notecue{Teach}{Focus on the first and last lines when wrapping up quickly.}}
 \end{frame}
 
 \begin{frame}{Open questions}
@@ -876,11 +806,9 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Reflect on three open trade-offs from Chapter 2. The first extends War Story 2.1 and \S2.5.1 on mutable model aliases, names whose backing model or serving path can change silently, versus pinned revisions. The second adapts Exercise 6, comparing latency under post-hoc validation (checking only after generation finishes), streaming rejection, and grammar masking. The third ties hidden reasoning tokens (\S2.3.2) to output-reserve admission and billing.
+  The chapter leaves some questions without a settled answer, and three of them are worth discussing. The first comes from the opening bugs. A provider can change its servers without changing the model's name, so an agent may have no way to tell that anything is different. The second compares two ways of handling a malformed reply. A mask prevents the error but adds work to every token, while streaming rejection pays only when an error appears. The third concerns hidden reasoning tokens. They use up the reserve and add to the bill, although the caller never sees them, and it is unclear who should limit them.
 
-  \notecue{Teach}{Use these prompts for short class discussion, or for a 50-minute class skip this slide and assign one question alongside the Chapter 2 reading.}
-
-  \notecue{Next}{Review the primary chapter sections and systems papers supporting these derivations.}}
+  \notecue{Teach}{Use these prompts for short class discussion, or for a 50-minute class skip this slide and assign one question alongside the Chapter 2 reading.}}
 \end{frame}
 
 \begin{frame}{Read and explore}
@@ -896,9 +824,7 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Consolidate the lecture by reading Chapter 2 (\S2.2 to \S2.9), working Checkpoints 2.1 to 2.4, Napkin Math 2.1 to 2.3, and Exercises 1, 4, and 9 (which applies truncation hazards to remediation flags like \cd{--replicas=1}), and exploring both interactive figures on \texttt{mlsysbook.ai}. The cited papers deepen these topics. Birrell and Nelson (1984) introduced remote procedure calls (RPCs) and their unknown-outcome failure semantics, while Huang et al. (2024) measured self-correction limits. Holtzman et al. (2020) analyzed why likelihood-maximizing decoding falls into repetitive loops and introduced adaptive nucleus sampling. Willard and Louf (2023) compiled regular patterns into vocabulary-indexed finite-state automata, adding pushdown parsing for nested grammars, for low-overhead masking. Pope et al. (2023) developed the Transformer serving cost model separating compute-bound prefill from memory-bandwidth-bound decode. Running \texttt{images/run\_model.py} reproduces the wire request and logit shifts locally.
-
-  \notecue{Next}{Lecture 3 builds directly on one model call by asking when spending additional test-time compute pays off.}}
+  The chapter gives the full derivations behind this lecture, and its three Napkin Math examples are best worked by hand. Exercise 9 takes up the danger of truncated commands again in an operations setting. The two interactive figures cover early rejection and the time to first token. Among the papers, Birrell and Nelson explain why a caller cannot always know whether a remote call ran. Holtzman and colleagues introduced top-$p$ sampling after finding that always choosing the likeliest text leads to repetition. Willard and Louf show how to build grammar masks efficiently. Pope and colleagues develop the prefill and decode costs in full. Huang and colleagues tested whether models can correct their own reasoning.}
 \end{frame}
 
 \begin{frame}[c]
@@ -913,9 +839,9 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 2 ended at one completed candidate from one model call, yet a valid candidate can still act on a flawed diagnosis.
+  This lecture ended with one call and one completed reply. That reply can pass its checks and still rest on a wrong diagnosis of the bug. The agent could spend more on the problem, by letting the model reason longer, by asking it several times, or by running a test.
 
-  \notecue{Next}{Lecture 3 (Test-Time Compute) evaluates spending extra tokens, parallel samples, or executed checks before committing, and proves why only an executed check supplies a new fact.}}
+  \notecue{Next}{Lecture 3 asks when that extra spending is worth its cost, and why only an executed check brings in a new fact.}}
 \end{frame}
 
 \end{document}

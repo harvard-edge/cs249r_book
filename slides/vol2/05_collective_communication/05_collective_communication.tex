@@ -57,11 +57,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 4 moved data between storage and the fleet. This lecture opens Part II by analyzing how accelerators exchange gradients and activations with one another on every training step. A collective defines a contract on what each rank, meaning each participating worker process, holds afterward. Its runtime follows the $\alpha$-$\beta$ cost model, where $\alpha$ is fixed startup latency and $\beta$ is per-direction link bandwidth, paid once per communication round on each chunk.
+  In the last lecture, storage fed data to the fleet and saved its checkpoints. That traffic is occasional. The traffic we study today happens on every training step, when accelerators exchange gradients and activations with one another. An exchange in which a whole group takes part is called a collective, and each worker process in the group is called a rank. A collective promises what every rank will hold when it finishes. How long it takes depends on two properties of the link, the startup time $\alpha$ and the bandwidth $\beta$, and on how many rounds of messages the exchange needs.
 
-  \notecue{Teach}{Read the subtitle thesis aloud. Full notes total 70 minutes, and skipping the Optional slides (12 minutes) leaves a 58-minute Core lecture adaptable to a 50-minute session.}
-
-  \notecue{Next}{Moving up the fleet stack from Part I's hardware layers, Section 1 asks which traffic a training step must send between accelerators.}
+  \notecue{Teach}{Read the subtitle aloud and return to it at the end. The full notes run 70 minutes. Skipping the Optional slides saves 12 minutes and leaves a 58-minute Core lecture that can be tightened to 50.}
 }
 \mlsystitle{Collective Communication}{A collective is a contract on what each rank holds afterward, and its time is the $\alpha$-$\beta$ price paid once per round on a chunk.}{cover_collective_communication_blueprint.png}
 
@@ -70,9 +68,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  Part I built the fleet's physical layers across accelerators (Lecture 2), fabrics (Lecture 3), and storage (Lecture 4). Part II enters the Distributed Execution layer, where logical model splits become network traffic charged to the Fleet Law's communication term $T_{\text{comm}}(N)$ and credited to $T_{\text{overlap}}$ when hidden behind compute. This opening section asks which data must cross between accelerators on each training step and which collective contract each exchange requires.
-
-  \notecue{Next}{Why can the exact same GPUs and wires deliver half their ideal speed under one communication design?}
+  Part I of the course built the physical fleet, with its accelerators, its network, and its storage. Part II begins one layer up, where a model that has been split across machines turns into traffic between them. This first section asks which data has to move and what each worker must receive. It starts with a case where the method of exchange decided how well the hardware was used.
 }
 \mlsysdivider{Which data must cross between accelerators, and who must agree on it?}{Collective Communication, \S5.1, \S5.3, and \S5.4}
 \section{Traffic}
@@ -87,13 +83,13 @@
   \mlsyscredit{Sergeev and Del Balso 2018 (Horovod), Figure 6, redrawn; bar heights read from the figure. Collective Communication, War Story 5.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    In 2017, Alexander Sergeev and Mike Del Balso's team at Uber needed to scale training in the TensorFlow framework across many GPUs on Uber's Michelangelo ML platform (War Story 5.1; Sergeev and Del Balso, 2018). TensorFlow's stock parameter-server scheme funneled every gradient through a central tier. On 128 Pascal GPUs over 25 Gb Ethernet (25 GbE), ideal scaling reaches $128\times$ one-GPU throughput on two image-classification models, Inception V3 and ResNet-101. Before reading on, predict which share of ideal throughput from A through D TensorFlow achieved.
+    In 2017 a team at Uber wanted to train image models on many GPUs at once. They used TensorFlow, whose standard method was a parameter server. Every GPU sent its gradient to a central server, the server added the gradients together, and every GPU fetched the result. The dashed outlines show ideal scaling, in which 128 GPUs process images 128 times as fast as one. How much of that ideal would you expect the real system to reach?
 
-    \notecue{Check}{The answer is choice C, about 50\%. The measured bars show Inception V3 at about 53\% and ResNet-101 at about 41\%, losing roughly half of the 128 GPUs to gradient communication overhead and port concentration. Tempting answers of 70 to 90\% assume fast GPUs stay busy, while blaming 25 Gb Ethernet overlooks what the same wires achieve next.}
+    \notecue{Check}{The answer is C, about half. The bars read about 53\% for the Inception V3 model and 41\% for ResNet-101. A or B seems reasonable if each GPU simply does its own work, but that view leaves out the server. Every gradient must pass through its links, so adding GPUs adds traffic at the one place that is already full, and the GPUs wait.}
 
-    \notecue{Teach}{Poll choices A through D before revealing the measured bars, and hold off blaming link bandwidth because the next slide keeps the identical 128 GPUs and 25 GbE wires.}
+    \notecue{Teach}{Take a vote on A through D before showing the bars. If someone blames the slow Ethernet, write the idea down and leave it open, because the next slide tests it.}
 
-    \notecue{Next}{How much of that lost throughput did Uber recover by changing only the collective algorithm on the exact same hardware?}
+    \notecue{Next}{Was the network too slow, or was it used badly?}
   }
 \end{frame}
 
@@ -116,9 +112,11 @@
   \mlsyscredit{Sergeev and Del Balso 2018: Figure 6 (25GbE TCP), \S8 (88\%), Listing 1 (abridged). Photo: FritzchensFritz, CC0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To remove that central bottleneck without forcing model authors to rewrite training code, Uber open-sourced Horovod in 2017, adopting Baidu's ring AllReduce algorithm behind a lightweight wrapper. On the identical 128 Pascal GPUs (the GP100 die is shown) and the same 25 GbE network running TCP, Horovod lifted scaling efficiency to 88\% on both models, nearly doubling throughput. Wrapping the optimizer in \texttt{hvd.DistributedOptimizer} and broadcasting initial weights from rank 0 replaced the parameter server with a peer-to-peer ring AllReduce, where workers pass and sum gradients directly around a loop. Hardware and total gradient volume stayed identical, yet removing port concentration doubled performance. The closing synthesis returns to Horovod's three published measurements in all, adding Tensor Fusion and RDMA alongside this ring result.
+    The network was not the problem. Uber kept the same 128 GPUs and the same 25 Gb Ethernet, and changed only how the gradients were added together. The orange bars show the result, 88\% of ideal on both models.
 
-    \notecue{Next}{To explain quantitatively why a peer-to-peer ring beat a central server, we first need our single-link cost model and bandwidth tiers in hand.}
+    The new method, called ring AllReduce, has no server. The workers form a loop, and each one passes pieces of the gradient to its neighbor, adding as it goes. Every worker's link now carries an equal share of the traffic, so no single one is overloaded. Uber took the algorithm from earlier work at Baidu and released it in a library named Horovod (Sergeev and Del Balso, 2018). The highlighted line of code shows why it spread quickly. A model author wraps the existing optimizer and leaves the rest of the training code almost unchanged.
+
+    The same hardware gave very different results under two communication designs. The rest of the lecture explains why, and at the end we return to Horovod to account for each of its gains.
   }
 \end{frame}
 
@@ -133,15 +131,11 @@
   \mlsyscredit{Collective Communication, \S5.5 and \S5.7.1.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Before pricing any collective schedule, recall Lecture 3's single-link transfer model and Lecture 2's DGX H100 bandwidth tiers. Before reading on, write from memory the time to send one message of $n$ bytes over one link, along with the per-GPU bandwidth inside a DGX H100 node and across nodes.
+    To explain why the ring won, we have to be able to say what a message costs. Lecture 3 gave us the formula for one message on one link, and Lecture 2 gave us the bandwidths of a DGX H100 node. Write both from memory before looking at the answer.
 
-    \notecue{Check}{The transfer time is $T(n) = \alpha + n/\beta$. On InfiniBand NDR (Lecture 3), fixed startup latency is $\alpha \approx 1.5$ \textmu s and link rate is $\beta = 50$ GB/s per direction per port. That rate sits $9\times$ below intra-node NVLink (Lecture 2) at 450 GB/s per direction. Common mistakes are swapping $\alpha$ and $\beta$ or forgetting the per-direction basis by quoting 900 GB/s bidirectional NVLink, which misprices every collective equation ahead.}
+    \notecue{Check}{Sending $n$ bytes takes $T(n) = \alpha + n/\beta$. The first term is a fixed startup cost, paid even for a tiny message. The second is the time for the bytes to cross the link. On InfiniBand NDR, the network between our nodes, $\alpha$ is about 1.5 \textmu s and $\beta$ is 50 GB/s. Inside a node, NVLink gives each GPU 450 GB/s, which is nine times more. Anyone who wrote 900 GB/s for NVLink used the datasheet figure, which adds both directions together. A message travels in one direction, so our formulas need the one-way number.}
 
-    \notecue{Watch for}{Throughout this course, $\alpha$ always denotes startup latency and $\beta$ denotes one-way sustained bandwidth.}
-
-    \notecue{Teach}{Give 60 seconds of silent writing before revealing the formula and the 450 versus 50 GB/s DGX H100 pair.}
-
-    \notecue{Next}{With startup latency and both DGX H100 bandwidth tiers recalled, we can now frame the lecture's driving question and running scoreboard.}
+    \notecue{Teach}{Give 60 seconds of silent writing before showing the formula and the two bandwidths.}
   }
 \end{frame}
 
@@ -165,11 +159,11 @@
   \fleetterm{$T_{\text{comm}}(N)$ and $T_{\text{overlap}}$}{Communication ($C_2$)}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    This lecture asks how long $N$ accelerators take to agree on a gradient and which algorithm they should use. Four goals trace the answer, moving from mapping parallelism to collective contracts, to pricing rounds with $\alpha + n/\beta$, to choosing ring, tree, or hierarchical schedules, and finally to evaluating compression and overlap. The running scoreboard prices a 1 GB reference buffer across 64 DGX H100 GPUs arranged as $8 \times 8$, using 450 GB/s NVLink inside nodes and 50 GB/s NDR across nodes, while a 70B model's 140 GB BF16 gradient serves as the large case. Along the Communication ($C_2$) axis, every mechanism here acts on $T_{\text{comm}}(N)$ and $T_{\text{overlap}}$.
+    One message is easy to price. The question for today is harder. How long do $N$ accelerators take to agree on a gradient? The four goals follow the order in which we will answer it. We first find out which exchange each kind of parallel training needs. We then price that exchange round by round, compare algorithms that carry it out, and finally ask how much of the remaining time a training step can avoid.
 
-    \notecue{Watch for}{The 140 GB 70B example isolates communication arithmetic. Fitting a 70B model across GPUs through sharding and model splits belongs to Lecture 6.}
+    Two examples will stay with us. The first is a 1 GB buffer shared by 64 GPUs, in eight nodes of eight. The second is the 140 GB gradient of a 70-billion-parameter model, which shows what the same arithmetic means at full size. In the terms of the Fleet Law from Lecture 1, everything today changes either the communication time or the part of it hidden by overlap.
 
-    \notecue{Next}{Before pricing any collective schedule, we must see which traffic each way of splitting a model puts onto the wire.}
+    \notecue{Watch for}{The 140 GB example prices communication only. Whether such a model fits in GPU memory is a question for Lecture 6.}
   }
 \end{frame}
 
@@ -179,9 +173,11 @@
   \mlsyscredit{Collective Communication, table 1 (\S5.3), abridged.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Previewing the parallelism strategies of Lecture 6, five ways of splitting a model map onto the \texttt{torch.distributed} primitives, named \texttt{all\_reduce}, \texttt{all\_gather\_into\_tensor}, \texttt{reduce\_scatter\_tensor}, \texttt{send}, \texttt{recv}, and \texttt{all\_to\_all\_single} in PyTorch v2.4.0. Data parallelism replicates weights and synchronizes full gradients with AllReduce, making it bandwidth-limited. Sharded data parallelism, such as PyTorch's Fully Sharded Data Parallel (FSDP) and Stage 3 of the Zero Redundancy Optimizer (ZeRO-3), shards weights, gradients, and optimizer state across ranks to save memory, splitting synchronization into many per-layer AllGather and ReduceScatter calls. Tensor parallelism splits weight matrices inside a layer and must sum partial outputs with AllReduce before the next layer can run, placing that collective on the critical path and typically keeping it on fast intra-node links such as NVLink. Pipeline parallelism hands small activations between layer stages with point-to-point Send and Recv, where latency dominates. Expert or embedding parallelism routes Mixture-of-Experts (MoE) tokens or recommender lookups with AllToAll, limited by routing skew and fabric bisection bandwidth, the capacity across the narrowest cut dividing the network in half (Lecture 3).
+    Uber's jobs copied the whole model onto every GPU, but that is only one way to divide the work. Each way sends different data over the network. The table lists five. Lecture 6 designs these splits, so here we need only their traffic.
 
-    \notecue{Next}{What exact result must each of the four main collectives leave on every rank afterward?}
+    In data parallelism, every GPU has a full copy of the model, and the copies must add their gradients together. Fully sharded training, or FSDP, gives each GPU only a slice of the weights, so it must gather a layer before using it and scatter the gradients afterward. Tensor parallelism splits the arithmetic inside a layer. The next layer cannot start until the partial results are summed, so this exchange usually stays on fast NVLink. A pipeline passes activations from one stage to the next, one sender to one receiver. In a mixture of experts, each token travels to whichever GPU holds the expert chosen for it, and a popular expert can become a bottleneck.
+
+    \notecue{Next}{What exactly does each of these named exchanges promise to deliver?}
   }
 \end{frame}
 
@@ -191,11 +187,13 @@
   \mlsyscredit{Collective Communication, \S5.4 and figure 2. Ranks R0 to R3; color marks the source rank; numbers in AllToAll cells are chunk indices.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Once a split selects a primitive, that collective specifies a mathematical outcome across participating ranks R0 to R3, independent of the wire schedule used to achieve it. In AllReduce, every rank contributes a full tensor and receives the identical global sum. In AllGather, each rank starts with one shard and finishes holding all shards. In ReduceScatter, every rank contributes a full tensor and rank $i$ retains only the $i$-th summed shard; notice that running ReduceScatter followed by AllGather equals AllReduce. Finally, AllToAll performs a distributed transpose in which rank $i$ sends chunk $j$ to rank $j$. Broadcast, where one rank sends to all, and Reduce, where all ranks aggregate data to one root, round out the core six primitives.
+    Each name in that table is defined by its result. In every panel, the top grid shows what the four ranks hold before the exchange, and the bottom grid shows what they hold after it.
 
-    \notecue{Watch for}{A collective defines a data-dependency contract rather than a strict barrier. Ranks can enter asynchronously, and a late rank stalls only the ranks waiting on its chunks.}
+    With AllReduce, each rank brings a full tensor and every rank leaves with the same sum. With AllGather, each rank brings one piece and every rank leaves with all the pieces. ReduceScatter adds the tensors as AllReduce does, but each rank keeps only one piece of the sum. AllToAll adds nothing. Each rank sends a different piece to every other rank, so the rows of the top grid become the columns of the bottom one.
 
-    \notecue{Next}{Next, an optional slide shows why sharded data parallelism decomposes AllReduce into separate AllGather and ReduceScatter calls.}
+    None of these pictures says which messages are sent or in what order. That freedom is what lets a ring and a central server deliver the same result at very different speeds.
+
+    \notecue{Watch for}{A collective is not a barrier. Ranks may enter at different times, and a rank is delayed only when it needs data that has not arrived.}
   }
 \end{frame}
 
@@ -216,13 +214,11 @@
   \mlsyscredit{Collective Communication, \S5.4.1 (large group, equal layer sizes; call counts derived).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    That ReduceScatter-plus-AllGather split lets PyTorch's FSDP and ZeRO-3 store $1/N$ of each layer's weights per rank, running AllGather before compute and ReduceScatter after backward. Section 2 derives why AllReduce sends $\approx 2M$ bytes per rank ($\approx M$ per half). Each collective call pays its own startup across its rounds. Whole-gradient data parallelism reduces the full gradient of size $M$ in 1 AllReduce call; standard FSDP moves about $M/L$ bytes per call across $2L$ calls (one AllGather and one ReduceScatter per layer) for the same $\approx 2M$ bytes. Resharding after forward frees and re-gathers weights for backward, sending $\approx 3M$ bytes in $3L$ calls (96 calls for 32 layers, derived). Sharding trades memory (Lecture 6) mainly by multiplying startup calls rather than wire bytes.
+    Look again at two of those panels. ReduceScatter leaves each rank with one finished piece of the sum, and AllGather hands every rank all the pieces. Running one after the other therefore gives AllReduce. Each half sends about $M$ bytes per rank for a gradient of $M$ bytes, for a total of about $2M$. The next section shows where that figure comes from.
 
-    \notecue{Watch for}{Calling AllReduce when each rank updates only its own shard wastes half the bytes assembling data every rank discards.}
+    Fully sharded training uses the two halves separately. It gathers a layer's weights just before computing with them, and it scatters the summed gradients after the backward pass. The bytes come to about the same total, but there are now two calls for every layer instead of one for the whole model. If the weights are also freed after the forward pass to save memory, they must be gathered again, which makes three calls per layer and about $3M$ bytes. Every call pays its own startup time, so the memory saved by sharding is paid for mostly in extra calls.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide; the next slide's vote reinforces the four core primitives directly.}
-
-    \notecue{Next}{How do you match a concrete training exchange to the narrowest primitive it needs?}
+    \notecue{Teach}{For a 50-minute class, skip this slide. Say only that AllReduce is a ReduceScatter followed by an AllGather, because the ring uses that fact.}
   }
 \end{frame}
 
@@ -243,13 +239,13 @@
   \mlsyscredit{Collective Communication, \S5.3 and \S5.4.1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    The design rule is to select the narrowest collective contract whose output satisfies the next computation. Before reading on, match each of the four training exchanges in the table to the collective primitive it requires.
+    A good rule is to ask for no more than the next computation needs, because anything extra is sent and then thrown away. The table describes four moments in training. For each one, decide what the rank must hold afterward, and then name the collective that delivers exactly that.
 
-    \notecue{Check}{Replicated gradient averaging requires AllReduce. Updating only a local weight shard on row 2 requires ReduceScatter. Assembling sharded layer weights requires AllGather. Dispatching tokens to destination-specific MoE experts on row 4 requires AllToAll. A tempting mistake on row 2 is choosing AllReduce, which wastes half the bytes because each rank discards every shard except its own. A tempting mistake on row 4 is choosing AllReduce for MoE routing, because AllReduce sums matching positions across ranks and cannot route distinct tokens to distinct destinations.}
+    \notecue{Check}{Replicas that all apply the same update need the whole sum, so they use AllReduce. A rank that updates only its own shard needs one piece of the sum, which is ReduceScatter. AllReduce would also give a correct answer there, but half of its bytes would deliver pieces that the rank discards. A layer that needs its full weights uses AllGather, since the pieces only have to be collected. Tokens on their way to experts use AllToAll. AllReduce cannot do that job, because it adds matching positions together, and here different tokens must reach different places intact.}
 
-    \notecue{Teach}{Have students write one primitive per row and compare with a neighbor before revealing the second column.}
+    \notecue{Teach}{Have students write one answer per row and compare with a neighbor before the second column appears.}
 
-    \notecue{Next}{Section 1 fixed what each rank must hold afterward; Section 2 now asks what one collective costs and which term dominates.}
+    \notecue{Next}{We know what each exchange must deliver, so what does it cost to deliver it?}
   }
 \end{frame}
 
@@ -258,18 +254,20 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Knowing which collective contract a split requires does not yet tell us how long it takes or which hardware limit binds it. This section applies Lecture 3's $\alpha$-$\beta$ model round by round to ring AllReduce, locates the crossover where startup overtakes bandwidth, and shows why a parameter server stalls beside a bandwidth-optimal ring.
-
-  \notecue{Next}{How do startup rounds and per-round chunk transfers combine into one formula for ring AllReduce time?}
+  We can now name the exchange a training step needs, but a name does not tell us how long it takes. This section prices one collective, the ring AllReduce that Uber adopted. We will find that its time has two parts, that either part can dominate, and that the parameter server loses for a reason we can calculate.
 }
 \mlsysdivider{What does one collective cost, and which term dominates?}{Collective Communication, \S5.5, \S5.6.1 to \S5.6.3}
 \section{Pricing}
 
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  Because AllReduce decomposes into ReduceScatter followed by AllGather, a logical ring splits an $M$-byte tensor into $N$ chunks of size $M/N$ and runs $N-1$ ReduceScatter rounds clockwise to finish one chunk per rank, then $N-1$ AllGather rounds to circulate those sums, giving $2(N-1)$ rounds in all (traced concretely in Example 5.1 ahead). Each round pays startup latency $\alpha$ plus one chunk transfer at rate $\beta$, giving Lecture 1's $T_{\text{comm}}$ for one gradient synchronization. The latency term $2(N-1)\alpha$ grows linearly with $N$, whereas the bandwidth term $2\frac{N-1}{N}\frac{M}{\beta}$ approaches $2M/\beta$ regardless of cluster size. Every optimization ahead targets round count, chunk size, or the link rate $\beta$ used per round.
+  This equation is the price of a ring AllReduce, and it is the one-message formula applied once per round. The gradient of $M$ bytes is cut into $N$ equal chunks, one for each rank. In every round, each rank sends one chunk to its neighbor.
 
-  \notecue{Next}{When does a ring round spend more time starting the transfer than sending its chunk?}
+  It takes $N-1$ rounds to add up the chunks, which is the ReduceScatter half, and another $N-1$ to pass the finished sums around, which is the AllGather half. That gives $2(N-1)$ rounds. Each round pays one startup, which gives the first term. Each round also sends one chunk of $M/N$ bytes, which gives the second.
+
+  The two terms behave very differently as the cluster grows. The startup term rises with every rank we add. The byte term barely moves, because more ranks means more rounds but smaller chunks, and it settles near $2M/\beta$.
+
+  \notecue{Next}{When does the startup term become the larger of the two?}
 }
 \mlsysfocus{Ring AllReduce time}{%
 $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}} \;+\; \underbrace{2\,\frac{N-1}{N}\,\frac{M}{\beta}}_{\text{one chunk per round}}$\\[0.4cm]
@@ -282,11 +280,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, table 4 (vendor latency and bandwidth ranges, midpoints) and Napkin Math 5.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To see which term of the ring equation dominates, compare each round's chunk against the link's critical chunk size $n^* = \alpha\beta$, where startup and transfer cost the same (Table 4 midpoints across five interconnects). Below $n^*$, startup latency dominates; above $n^*$, bandwidth dominates. InfiniBand NDR crosses at $1.5\text{ \textmu s} \times 50\text{ GB/s} = 75\text{ KB}$, whereas high-bandwidth NVLink stays latency-bound up to about 0.7 MB. Applying Napkin Math 5.1 to a 25 MB gradient bucket shows how group size shifts the regime. In a 64-GPU ring, each chunk is $25\text{ MB} / 64 = 390.6\text{ KB}$, which sits above 75 KB and is bandwidth-bound. In a 1,024-GPU ring, each chunk shrinks to 24.4 KB, falling below 75 KB into the latency-bound regime where faster links barely help.
+    In any single round, we are comparing one startup with the time to send one chunk. The two are equal when the chunk holds $\alpha\beta$ bytes, and each bar on this chart shows that size for one kind of link. A chunk smaller than the bar spends most of its round starting up. A chunk larger than the bar spends most of it sending bytes.
 
-    \notecue{Watch for}{Classify a collective by its per-round chunk size $M/N$ rather than the whole-tensor size $M$. A 25 MB bucket is $333\times$ larger than 75 KB yet becomes latency-bound at 1,024 ranks.}
+    Now take a 25 MB piece of a gradient on InfiniBand NDR, where the balance point is 75 KB. With 64 ranks, each chunk is about 390 KB, well above the balance point, so bandwidth decides the time. With 1,024 ranks, the same 25 MB is cut into chunks of about 24 KB. Those fall below the balance point, and startup decides the time instead. A faster link would hardly help.
 
-    \notecue{Next}{The next slide computes the exact 3.5$\times$ slowdown of that 25 MB bucket at 1,024 GPUs and names the latency levers.}
+    \notecue{Watch for}{Judge a collective by its chunk, $M/N$, not by the whole tensor. At 1,024 ranks, a 25 MB tensor behaves like a small message.}
   }
 \end{frame}
 
@@ -307,9 +305,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Napkin Math 5.1 ($\alpha = 1.5~\mu$s, $\beta = 50$ GB/s), \S5.5.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Pricing that 25 MB bucket round by round in Napkin Math 5.1 (InfiniBand NDR, $\alpha = 1.5$ \textmu s, $\beta = 50$ GB/s) shows the cost of dropping below 75 KB. At 64 GPUs, 126 rounds of 9.3 \textmu s take 1.2 ms in total, including 1.0 ms for bytes. At 1,024 GPUs, the byte term stays at 1.0 ms, yet 2,046 rounds of 1.5 \textmu s add 3.1 ms of startup. Total time rises to 4.1 ms, which is $3.5\times$ slower from unrounded values (derived). Three levers address latency-bound traffic, namely fusion, fewer rounds via trees, and hierarchy. Fusion packs 100 transfers of 4 KB together, cutting $100\alpha = 150$ \textmu s down to $\alpha + 400\text{ KB}/\beta = 9.5$ \textmu s, about 16$\times$ faster, as used in Horovod Tensor Fusion and PyTorch buckets. The \texttt{all\_reduce\_perf} sweep from NCCL's benchmark suite, run as \texttt{./build/all\_reduce\_perf -b 8 -e 128M -f 2 -g 8}, isolates fixed $\alpha$ at small sizes, where compression cannot help.
+    This table puts times on the two cases from the chart. The byte term is 1.0 ms in both rows, as the formula predicted. The difference is the number of rounds. At 64 GPUs there are 126 startups, which add little. At 1,024 GPUs there are 2,046, and at 1.5 \textmu s each they add about 3 ms. The total goes from 1.2 ms to 4.1 ms.
 
-    \notecue{Next}{The next slide places the ring on the 64-GPU, 1 GB scoreboard beside Uber's parameter server.}
+    When startup is the problem, the remedy is to start fewer times. One way is fusion, which packs many small messages into one. A hundred separate 4 KB messages pay a hundred startups, or 150 \textmu s. Packed together, they pay one startup and finish in 9.5 \textmu s. The next section covers the other two, algorithms with fewer rounds and algorithms that follow the hierarchy of the machine. Compression does not help, because bytes are not what we are waiting for.
+
+    \notecue{Next}{What happens in the opposite case, when the buffer is large and bytes decide everything?}
   }
 \end{frame}
 
@@ -330,11 +330,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, \S5.6.1 and \S5.6.2. 1 GB buffer, 64 workers, 50 GB/s. Server time $N M/\beta$ derived; ring byte term 39.4 ms; tree 240 ms (\S5.6.4). Photo: ChrisDag, CC BY 2.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    On large, bandwidth-bound payloads, topology sets the byte ceiling, explaining why Uber's parameter server stalled. On the 64-worker, 1 GB scoreboard over 50 GB/s ports, a single parameter server must receive 64 GB and return 64 GB through one port. That takes $64\text{ GB} / 50\text{ GB/s} = 1{,}280\text{ ms}$ each way (derived), setting a 1,280 ms one-direction bottleneck even if receive and send overlap on a full-duplex link. That is $32.5\times$ slower (near $N/2 = 32$) than the ring's $2\frac{N-1}{N}M/\beta = 39.4\text{ ms}$ byte term, alongside a simple tree at 240 ms (derived in Section 3). Combining $N$ tensors and distributing the result requires moving at least $2(N-1)M$ bytes across all ranks, so at least one rank must send $2\frac{N-1}{N}M$ bytes. The ring meets this full-duplex lower bound, whereas the star topology funnels all traffic through one port.
+    We can now explain Uber's result in numbers. Take our 1 GB buffer on 64 workers, where bytes dominate. A parameter server must receive 1 GB from each worker, 64 GB in all, through one port. At 50 GB/s that takes 1,280 ms. Sending the results back takes as long again, but we allow it to overlap with the receiving. The ring needs 39.4 ms.
 
-    \notecue{Watch for}{Sharding parameter servers reduces port concentration only by adding extra server ports, whereas a peer-to-peer ring uses every worker's port automatically.}
+    The total traffic is similar in the two designs, but the server pushes all of it through one port, while the ring spreads it evenly over 64. The line at the bottom says that the ring cannot be beaten on bytes. For any algorithm, at least one rank must send $2\frac{N-1}{N}M$ bytes, and in a ring every rank sends exactly that. The simple tree falls in between, for reasons we will see shortly.
 
-    \notecue{Next}{How does a peer-to-peer ring actually reach that $2\frac{N-1}{N}M$ byte bound step by step?}
+    \notecue{Watch for}{Adding more parameter servers does relieve the crowded port, but only because it adds ports. A ring uses the ports that the workers already have.}
+
+    \notecue{Next}{How does a ring get every sum to every rank while sending so little?}
   }
 \end{frame}
 
@@ -344,9 +346,15 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Example 5.1 and table 5 (interactive Explore figure: Ring AllReduce). Chunks a to d are the four elements.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Example 5.1 traces how four GPUs hit that lower bound on four chunks (a to d), starting from $[1, 5, 3, 7]$, $[2, 6, 4, 8]$, $[3, 7, 5, 9]$, and $[4, 8, 6, 10]$ on GPUs 0 through 3, summing to $[10, 26, 18, 34]$. In ReduceScatter rounds 1 and 2, each GPU sends one chunk clockwise and adds its incoming value, so chunk a grows $1 \to 3 \to 6$ across GPUs 0 to 2 before adding 4 on GPU 3. Round 3 finishes ReduceScatter ($N-1 = 3$ rounds, $0.75M$ bytes sent per GPU), leaving each GPU one complete sum, namely $b=26$ on GPU 0, $c=18$ on GPU 1, $d=34$ on GPU 2, and $a=10$ on GPU 3. Next, $N-1 = 3$ AllGather rounds circulate those finished sums without arithmetic until every GPU holds $[10, 26, 18, 34]$. Across $2(N-1) = 6$ steps, every GPU sends and receives concurrently, sending $1.5M$ bytes total, yet one half-speed GPU paces the entire ring.
+    Four GPUs are enough to see how. Each starts with its own four numbers, one per chunk, and we want every GPU to end with the four sums.
 
-    \notecue{Next}{How long does that ring formula predict for a 70B model's 140 GB BF16 gradient on 64 GPUs?}
+    Follow chunk a. GPU 0 holds 1 and sends it to GPU 1, which adds its own 2 to make 3. GPU 2 adds 3 to make 6, and GPU 3 adds 4 to make 10. After three steps the sum is complete, and it sits on GPU 3. The other three chunks have been traveling at the same time, each starting from a different GPU, so every GPU now holds one finished sum. This is the ReduceScatter half.
+
+    In the last three steps nothing is added. The finished sums go around the loop until everyone has all four. This is the AllGather half.
+
+    In every step, all four GPUs send and receive at once. That is why no port sits idle, and also why a single slow GPU holds back the whole ring.
+
+    \notecue{Next}{What does this cost for the gradient of a large language model?}
   }
 \end{frame}
 
@@ -373,15 +381,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Napkin Math 5.2 (communication-only baseline; each rank reduces the full gradient).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Napkin Math 5.2 tests that formula at 70B scale ($\beta = 50$ GB/s, $\alpha = 1.5$ \textmu s). Compute payload, byte term, startup term, total time, and useful levers. Recall Lecture 3's bus bandwidth: \texttt{nccl-tests} scales algorithm bandwidth (\texttt{algbw}, size over time) by $2(n-1)/n$ so healthy rings match link rate.
+    It is time to use the formula on our large example. A model with 70 billion parameters stores its gradient in BF16, at two bytes per value, and 64 GPUs in one ring must add their copies together. Work out the size of the gradient, then the byte term, then the startup term. Decide which one matters before you add them.
 
-    \notecue{Check}{Payload is $M = 70 \times 10^9 \times 2\text{ B} = 140\text{ GB}$. Bytes take $2 \cdot \frac{63}{64} \cdot \frac{140}{50}\text{ s} = 5{,}512.5\text{ ms}$ and startup takes $126 \times 1.5\text{ \textmu s} = 0.2\text{ ms}$ (0.0034\%), about 5.5 s per step. Halving exposed time saves 4,900 GPU-hours over 100,000 steps. Only byte levers help, such as compression, overlap, hierarchical shard rings over parallel links (Section 3), or model partitioning (Lecture 6); fusion is tempting yet saves little against 0.2 ms of 5,513 ms.}
+    \notecue{Check}{The gradient is 140 GB, and its byte term is about 5.5 s. Startup adds only 0.2 ms. Fusion helped small messages, but here it would only shrink that 0.2 ms. At this size, the useful remedies send fewer bytes, use more ports at once, or hide the transfer behind computation. If the step waits for the whole transfer, halving it saves about 4,900 GPU-hours over 100,000 steps.}
 
-    \notecue{Watch for}{This communication-only baseline assumes every rank reduces the full 140 GB gradient. Lecture 6 splits large models into smaller shards.}
+    \notecue{Watch for}{NVIDIA's \texttt{nccl-tests} benchmark reports two rates. Buffer size over time gives roughly half the link speed on a healthy ring, because a ring sends the buffer almost twice. Bus bandwidth, introduced in Lecture 3, corrects for this.}
 
-    \notecue{Teach}{Give 90 seconds to compute both terms before revealing the arithmetic, then ask which levers help.}
-
-    \notecue{Next}{Section 2 priced a flat ring; Section 3 asks which schedules beat it across scales and fabric tiers.}
+    \notecue{Teach}{Allow 90 seconds for both terms before showing the arithmetic, then ask which remedies would help.}
   }
 \end{frame}
 
@@ -390,9 +396,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  A flat ring hits the byte floor yet carries two structural weaknesses, paying $2(N-1)$ startup rounds on large groups and crawling at the speed of its slowest off-node link. This section answers when trees beat rings on round count, how hybrid schedules keep both logarithmic rounds and $2M$ bytes, and how hierarchy keeps heavy traffic on intra-node NVLink.
-
-  \notecue{Next}{How sharply do startup rounds drop when a binary tree replaces a flat ring at 1,024 GPUs?}
+  The ring sends as few bytes as possible, yet it has two weaknesses. It needs many rounds, which hurts when chunks are small. It also moves at the speed of its slowest link, which hurts when links differ. This section answers the first with trees and the second with a schedule that follows the shape of the machine.
 }
 \mlsysdivider{Which AllReduce schedule wins, and when?}{Collective Communication, \S5.6.4 to \S5.6.7 and \S5.7}
 \section{Algorithms}
@@ -412,13 +416,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, \S5.6.4 (round count redrawn). Photo: Marco Abram, CSCS, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    To cut the ring's linear round count, a binary tree reduces pairs up to a root in $\log_2 N$ rounds and broadcasts back down in $\log_2 N$ rounds. At 1,024 GPUs, that cuts 2,046 ring rounds down to 20, about 100$\times$ fewer. The trade-off in a simple tree is byte volume, because each level forwards the entire message $M$. That inflates the byte term to $2\log_2 N \cdot M/\beta$, which takes 240 ms on the 64-GPU, 1 GB scoreboard against 39.4 ms for the ring. Simple trees therefore excel on small control and scalar payloads where rounds dominate.
+    A ring needs many rounds because the data visits the ranks one after another. A tree lets many pairs work in parallel. In the first round, half the ranks send to the other half. In the next, half of those remaining do the same, and the full sum reaches one rank after $\log_2 N$ rounds. The same number of rounds sends it back out. At 1,024 ranks, a tree needs 20 rounds and a ring needs 2,046.
 
-    \notecue{Watch for}{``Tree'' names a broad family of algorithms. Recursive halving-doubling and NCCL's double binary trees combine logarithmic rounds with ring-optimal $2M$ byte volume.}
+    The tree gives up the ring's small chunks. At every level a rank forwards the whole message, so the bytes are paid again at each level. That is why the simple tree took 240 ms on our 1 GB buffer and the ring took 39.4 ms. A simple tree suits small messages, where the rounds are what we pay for.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide; state the tree's $2\log_2 N$ rounds and $2\log_2 N \cdot M/\beta$ bytes before polling on the next slide.}
-
-    \notecue{Next}{Given fewer rounds but heavier per-level byte traffic, does a ring or a simple tree win on 1 MB across 64 GPUs?}
+    \notecue{Teach}{For a 50-minute class, skip this slide. Before the next vote, say that a tree needs $2\log_2 N$ rounds but sends the whole message in each one.}
   }
 \end{frame}
 
@@ -452,15 +454,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Napkin Math 5.3 and \S5.6.7. Curves: the chapter's two cost models.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    A ring pays $2(N-1)$ startups and sends $\approx 2M$ bytes, whereas a simple tree uses $2\log_2 N$ rounds but forwards the full payload each level ($2\log_2 N \cdot M/\beta$). Napkin Math 5.3 tests both for $N = 64$, $M = 1$ MB, $\alpha = 10$ \textmu s, and $\beta = 10$ GB/s. Before reading on, predict which finishes faster.
+    A ring saves bytes and a tree saves rounds, so the better choice depends on the size of the message. Here is a case near the boundary, a 1 MB buffer on 64 GPUs. The network is slower than ours, with 10 \textmu s to start a message and 10 GB/s of bandwidth. Which one finishes first?
 
-    \notecue{Check}{The simple tree wins. The ring takes $1{,}260 + 196.9 = 1{,}457$ \textmu s against the tree's $120 + 1{,}200 = 1{,}320$ \textmu s (about 9\% faster), because 126 startups outweigh 12 transfers. Picking ring is tempting for 1 MB, yet equating both times gives $M^* \approx N\alpha\beta / \log_2 N$, yielding 1.1 MB here and 7.7 MB on 1,024 NDR GPUs. Tree wins below $M^*$ and ring above. NCCL chooses dynamically among ring, tree, and NVSwitch-assisted (\texttt{NVLS}) schedules, while \texttt{NCCL\_ALGO} overrides it.}
+    \notecue{Check}{The tree wins, by about 9\%. A megabyte sounds large enough to favor the ring, but the ring pays 126 startups and the tree pays only 12. The tree then spends about six times as long on bytes and still finishes first. The curves in the plot cross at about 1.1 MB, and beyond that size the ring wins. On 1,024 GPUs with our NDR network, the crossing moves up to about 7.7 MB.}
 
-    \notecue{Watch for}{Treat analytical crossovers as benchmark hypotheses; keep \texttt{NCCL\_ALGO} overrides only if measured step time improves.}
+    \notecue{Watch for}{NVIDIA's collective library, NCCL, makes this choice automatically. A formula like ours suggests what to test. Override the library only when the measured step time improves.}
 
-    \notecue{Teach}{Poll ring versus tree before revealing the table and crossover plot.}
-
-    \notecue{Next}{Can a schedule keep logarithmic rounds without paying the simple tree's byte penalty?}
+    \notecue{Teach}{Vote on ring or tree before showing the table, and show the plot last.}
   }
 \end{frame}
 
@@ -482,11 +482,15 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, table 6 and \S5.6.5 to \S5.6.6.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Simple trees pay a $\log_2 N$ byte penalty, yet two production schedules avoid that inflation. Recursive halving-doubling, also called a butterfly schedule, pairs rank $i$ with the partner found by flipping bit $k$ of its rank index (bitwise exclusive-OR, $i \oplus 2^k$) while halving exchanged chunks each round. For power-of-two $N$, it achieves $2\log_2 N$ rounds and the optimal $2\frac{N-1}{N}M$ bytes, although wide steps such as round 3 at distance 4 on 4-GPU nodes pair distant racks across the fabric. NCCL's double binary tree instead pipelines small chunks across two complementary trees so that interior nodes in one tree act as leaves in the other, reaching $\approx 2\log_2 N$ rounds and $\approx 2M$ bytes.
+    After that comparison, it is natural to ask for the tree's few rounds and the ring's few bytes together. The last two rows of the table show that both are possible.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and note orally that NCCL selects automatically among ring, tree, and pipelined double-tree schedules.}
+    In halving-doubling, ranks trade data in pairs and change partners every round. The amount they exchange is cut in half each time, so the total stays as low as the ring's. The difficulty is that some of those partners are far apart, and many long-distance pairs then compete for the same network links.
 
-    \notecue{Next}{Flat schedules assume uniform link speed; what happens when intra-node NVLink is 9$\times$ faster than an off-node port?}
+    The double binary tree, used in NCCL, repairs a different waste. In a single tree, half the ranks are leaves, and a leaf uses its link in only one direction at a time. The remedy is to run two trees at once, each carrying half the data, arranged so that a leaf in one is an interior rank in the other.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide. Say that better schedules combine few rounds with few bytes, and that NCCL chooses among them.}
+
+    \notecue{Next}{All of these schedules assume that every link is equally fast, so what if that is not true?}
   }
 \end{frame}
 
@@ -506,11 +510,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Photo: Pokiiri, CC BY-SA 4.0, Wikimedia Commons (HGX B200; numbers use H100). Bandwidths: Collective Communication, \S5.7.1.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Every flat ring or tree so far ignored that bandwidth cliff from Lectures 2 and 3, shown beside an eight-GPU HGX B200 baseboard. Inside a DGX H100 node, NVLink delivers 450 GB/s per direction (quoted as 900 GB/s bidirectional on datasheets), against 50 GB/s per InfiniBand NDR port outside. Crossing the external fabric also consumes about 35 pJ/bit, which amounts to about 5.6 kJ per 1 GB ring at 10,000 ranks. Because a flat 64-GPU ring across 8 nodes must traverse InfiniBand on at least some hops, the whole ring slows to 50 GB/s, taking about 40 ms for 1 GB while leaving intra-node NVLink and seven of each node's eight uplinks largely idle.
+    Inside a real cluster, the links are far from equal. The photo shows eight GPUs on one board, joined by NVLink. On a DGX H100, NVLink gives each GPU 450 GB/s in each direction. The moment data leaves the node, it moves to an InfiniBand port at 50 GB/s.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and state the 450 versus 50 GB/s NVLink-to-NDR ratio directly on the hierarchical slide.}
+    A single ring through all 64 GPUs has to cross between nodes somewhere. All ranks in a ring move in step, so every one of them slows to 50 GB/s, including the GPUs that sit side by side on the same board. Most of the NVLink capacity goes unused. If the ring leaves each node only once, most of the node's InfiniBand ports are idle too.
 
-    \notecue{Next}{How does three-phase hierarchical AllReduce put both NVLink and all eight uplinks to work?}
+    \notecue{Teach}{For a 50-minute class, skip this slide and state the ratio of 450 to 50 GB/s at the start of the next one.}
+
+    \notecue{Next}{Can a schedule keep every one of these links busy?}
   }
 \end{frame}
 
@@ -521,11 +527,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, \S5.7.1, figure 7, and Napkin Math 5.4 (interactive Explore figure: Hierarchical AllReduce). Drawn with 4 nodes of 4.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    A flat multi-node ring runs at one 50 GB/s uplink (about 40 ms for 1 GB) while leaving 450 GB/s NVLink mostly idle. To use both tiers and all $G = 8$ GPUs per node (with one uplink each), hierarchical AllReduce splits Napkin Math 5.4's $8 \times 8$ DGX H100 exchange (drawn as $4 \times 4$) into three phases. First, intra-node NVLink ReduceScatter sends 875 MB ($\frac{7}{8}$ GB) per GPU in 1.94 ms, leaving each GPU a $1/G$ (125 MB) shard. Second, eight parallel inter-node InfiniBand rings, one per GPU rail (linking matching GPUs across nodes), each reduce 125 MB across 8 nodes, moving $2 \cdot \frac{7}{8} \times 125\text{ MB}$ at 50 GB/s plus startup in 4.40 ms. Third, NVLink AllGather finishes in 1.94 ms. Total time falls from about 40 ms to $1.94 + 4.40 + 1.94 = 8.3\text{ ms}$ ($4.8\times$ faster). For Lecture 1's Archetype A dense-LLM model, a 350 GB gradient on 1,024 GPUs drops from about 14.0 s to 3.1 s.
+    A flat ring runs at the speed of one InfiniBand port and takes about 40 ms for our 1 GB buffer. A hierarchical schedule sends most of its bytes over the fast links instead. The drawing shows four nodes of four, and the times are for eight nodes of eight.
 
-    \notecue{Watch for}{If all eight GPUs shared one uplink, the eight shard rings would serialize and nearly eliminate the speedup.}
+    First, the GPUs in each node add their gradients over NVLink, and each keeps one eighth of the sum. Second, each GPU joins the GPUs in the same position on the other nodes, and that group adds its shard over InfiniBand. Eight such rings run side by side, each on its own port with a 125 MB shard. Third, the GPUs in each node share their finished shards over NVLink. In all this takes 8.3 ms, which is 4.8 times faster.
 
-    \notecue{Next}{What physical wiring keeps those eight inter-node shard rings from colliding?}
+    \notecue{Watch for}{The gain comes from using eight ports at once. If all eight GPUs shared one uplink, most of the gain would disappear. A library can also run one flat ring per port, and hierarchy then helps mainly by needing fewer rounds between nodes.}
+
+    \notecue{Next}{What ensures that each ring really gets a port of its own?}
   }
 \end{frame}
 
@@ -536,13 +544,15 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, \S5.7.4 and table 8. One node of eight GPUs; worst-case misplacement.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    The inter-node phase of hierarchical AllReduce reaches full speed only when logical rank numbering matches Lecture 3's physical rail wiring. GPU $k$ on every node connects through NIC $k$ to rail switch $k$, keeping all eight shard rings independent. If the job scheduler misplaces ranks (Lecture 8), all eight rings can collide onto one NIC, collapsing injection bandwidth, the rate a node pushes bytes into the fabric, to $1/8$ even while standalone \texttt{nccl-tests} benchmarks look healthy. Record rank, GPU, NIC, node, and rail mapping together before trusting a measurement. For two further schedules, see \S5.7.2 for dimension-by-dimension reduction on wrap-around torus links and \S5.7.3 for NVIDIA's Scalable Hierarchical Aggregation and Reduction Protocol (SHARP), which sums partial gradients inside InfiniBand switches.
+    The hierarchical schedule assumed that the eight rings between nodes never meet. The wiring from Lecture 3 makes that possible. Each GPU has its own network card, or NIC, and all the cards in the same position connect to the same switch. Such a group is called a rail.
 
-    \notecue{Watch for}{Contiguous rank numbering on each host does not guarantee rail alignment across nodes.}
+    The software has to number its ranks to match. On the left, each ring uses its own card. On the right, the ranks are numbered badly, and all eight rings go through one card at one eighth of the bandwidth. Nothing is broken, and a separate benchmark may look healthy, so this fault is hard to find. Record which rank ran on which GPU, card, and node before trusting any measurement.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and transition directly to non-uniform AllToAll traffic.}
+    Other fabrics call for other schedules. The chapter covers torus networks in \S5.7.2 and switches that do the adding themselves in \S5.7.3.
 
-    \notecue{Next}{Section 3 cut rounds with trees and protected slow links with hierarchy and aligned rails; what breaks when traffic is no longer uniform?}
+    \notecue{Watch for}{Numbering ranks in order within each node does not guarantee that they line up across nodes.}
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and go straight to AllToAll.}
   }
 \end{frame}
 
@@ -551,9 +561,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every AllReduce schedule so far assumed identical tensor shapes and symmetric exchanges across ranks. This section examines AllToAll, where data-dependent expert routing sends different tokens to different GPUs, and establishes which physical limit can stall AllToAll before AllReduce does.
-
-  \notecue{Next}{Start with uniform MoE token dispatch across 8 GPUs to establish the four-term AllToAll bound before skew enters.}
+  Every algorithm so far has carried out an AllReduce, where each rank contributes the same amount and receives the same amount. AllToAll offers no such balance. When a model sends tokens to experts, the data decides who receives how much. This section asks what limits that exchange, first when the load is even and then when it is not.
 }
 \mlsysdivider{Why can AllToAll stall before AllReduce does?}{Collective Communication, \S5.8}
 \section{AllToAll}
@@ -576,9 +584,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Napkin Math 5.5 and Systems Perspective 5.1 (uniform routing, InfiniBand NDR). Code: PyTorch v2.4.0 distributed\_c10d.py.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Napkin Math 5.5 models an MoE layer with 64 experts across 8 GPUs linked by 50 GB/s InfiniBand NDR ports (8 experts per GPU; Lecture 6 designs expert parallelism). Each GPU holds 512 BF16 tokens of 4.096 KB each. Under uniform routing, a gating router keeps 64 tokens local and sends 64 to each of the 7 peer GPUs, or $7 \times 64 = 448$ remote tokens ($448 \times 4.096\text{ KB} = 1.835\text{ MB}$ per GPU) before a second AllToAll combines outputs. Because all seven sends share one 50 GB/s port rather than $7 \times 50$ GB/s, transfer time is at least $1.835\text{ MB} / 50\text{ GB/s} = 36.7\text{ \textmu s}$. In general, AllToAll ends at the largest of four bounds, namely startup, maximum per-rank sent bytes over port rate (injection), maximum per-rank received bytes over port rate (reception), and cross-cut bytes over fabric bisection bandwidth, which can bind on oversubscribed fabrics. PyTorch's \texttt{all\_to\_all\_single} accepts split-size lists for non-uniform routing.
+    We begin with the even case. A mixture-of-experts layer has 64 experts spread over 8 GPUs, and each GPU holds 512 tokens. If the tokens spread evenly, each GPU sends 64 to every GPU, including itself. The highlighted row shows this for GPU 0, which keeps 64 tokens and sends the other 448 away.
 
-    \notecue{Next}{What happens to that 36.7 \textmu s bound when real data routes $1.5\times$ the tokens to one popular GPU?}
+    Those tokens come to 1.835 MB. Seven transfers leave at once, but they share one port, so the GPU has 50 GB/s in total and not 50 GB/s for each destination. Sending therefore takes at least 36.7 \textmu s.
+
+    Sending is only one of four possible limits. The exchange may instead wait on startup, on a GPU that must receive a great deal, or on the narrowest part of the network between two halves of the cluster. The largest of the four sets the time. The PyTorch call at the bottom accepts a separate size for each destination, because in practice the sizes differ.
+
+    \notecue{Next}{What happens when one GPU holds the experts that everyone wants?}
   }
 \end{frame}
 
@@ -592,13 +604,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Napkin Math 5.6 (assumed skew on one rank; 50 GB/s receive port).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Unlike the uniform baseline, real MoE routing is data-dependent. In Napkin Math 5.6, one popular GPU receives 672 remote tokens instead of 448, or $1.5\times$ the average. Before reading on, judge whether the layer finishes sooner because the other seven GPUs receive fewer tokens, or how long dispatch takes overall.
+    Real tokens do not spread evenly, because the model chooses an expert from the content of each token. Suppose one GPU holds popular experts and receives 672 tokens from the others, not 448. The other seven GPUs receive a little less than before. Does the layer finish sooner, later, or at about the same time?
 
-    \notecue{Check}{The whole layer takes $1.5\times$ longer, stretching dispatch from 36.7 \textmu s to 55.1 \textmu s. The hot receiver must ingest $672 \times 4.096\text{ KB} = 2.75\text{ MB}$ through one 50 GB/s port while downstream layers wait and its expert compute becomes a straggler. Averaging across all 8 GPUs is tempting, yet misses the maximum-over-receivers bound. Variable-size AllToAll avoids padded zeros (a 1.25 capacity factor, sizing fixed expert buffers, costs about $1.25\times$ bytes if padded) and hierarchical AllToAll coalesces small messages, yet only balancing the MoE gating router removes this bottleneck.}
+    \notecue{Check}{It finishes later, by the same factor of 1.5. The busy GPU must take in 2.75 MB through one 50 GB/s port, and that needs 55.1 \textmu s, compared with 36.7 \textmu s in the even case. The total number of tokens has not changed, so an average over the eight GPUs would show no delay. But the next layer needs the outputs of every expert, so it waits for the last GPU to finish. The busy GPU also has more expert computation to do. Only more balanced routing removes this delay.}
 
-    \notecue{Teach}{Ask whether the layer finishes sooner because the other seven GPUs receive fewer tokens, then reveal the hot-receiver bar.}
-
-    \notecue{Next}{Section 4 showed that AllToAll finishes only when its hottest receiver or narrowest cut does; once the schedule is set, how can a step wait for less of the remaining communication?}
+    \notecue{Teach}{Ask whether the layer finishes sooner now that seven GPUs have less to receive. Take a vote, then show the second bar.}
   }
 \end{frame}
 
@@ -607,9 +617,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Once the collective contract and schedule are chosen, only two levers cut exposed communication time further. A system can send fewer bytes through gradient compression or hide transfers behind backward computation, and this section tests when either lever shortens wall-clock training time.
-
-  \notecue{Next}{When does compressing a gradient save more network time than encoding and decoding cost?}
+  We have now chosen the right collective and a good schedule for it, and some communication time still remains. Two ways of reducing it are left. We can send fewer bytes by compressing the gradient, or we can send the bytes while the GPU is busy with other work. Both can fail to help, so this section also asks how to tell.
 }
 \mlsysdivider{How much of the remaining communication must the step wait for?}{Collective Communication, \S5.9 to \S5.11}
 \section{Exposed Time}
@@ -621,9 +629,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Napkin Math 5.7 (assumed 8$\times$ effective, 2 ms codec).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Because compression shrinks only the bandwidth term, it helps large payloads well above $\alpha\beta$ and never 4 KB control packets. It pays off only when compression and decompression overhead, called codec time, satisfies $t_{\text{codec}} < T_{\text{comm}}(1 - 1/r)$. In Napkin Math 5.7, compressing the 40 ms flat ring by an effective $8\times$ with a 2 ms codec cuts time to $5 + 2 = 7$ ms, which is $5.7\times$ faster. On a 1 ms NVLink collective, that same 2 ms codec makes the step slower. Headline ratios of $4\times$ for INT8 integer quantization, $50\times$ for keeping Top-1\% values plus indices, and $32\times$ for 1-bit sign encoding are measured against single-precision FP32; against the BF16 gradients used in this lecture they halve to $2\times$, $25\times$, and $16\times$ (table 12). PyTorch's Distributed Data Parallel (DDP) \texttt{fp16\_compress\_hook} provides a $2\times$ FP32-to-FP16 half-precision cast.
+    Compression makes the transfer shorter, but the GPU must encode the gradient before sending it and decode it afterward. The question is whether the time saved is greater than the time added.
 
-    \notecue{Next}{Even when compression passes that per-step codec test, can slower convergence still turn a speedup into a slowdown?}
+    The chart shows a case where it is. A 40 ms transfer shrinks by a factor of eight to 5 ms, encoding and decoding add 2 ms, and the total falls to 7 ms. Now imagine the same 2 ms of extra work on a fast NVLink transfer that takes only 1 ms. Compression would then cost more than the whole transfer. The rule under the chart states this in general. It also tells us that compression suits large, bandwidth-limited transfers, because it does nothing for startup time.
+
+    \notecue{Watch for}{Published ratios are usually measured against 32-bit gradients. Storing values as 8-bit integers (INT8) is quoted as a saving of $4\times$, but against the 16-bit gradients in this lecture it saves only $2\times$.}
+
+    \notecue{Next}{If compression makes every step faster, does training always finish sooner?}
   }
 \end{frame}
 
@@ -637,13 +649,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, \S5.9.5 (serial compute plus communication; scenario inputs).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Even after passing the codec test, lossy compression can slow convergence. The run-level scenario in \S5.9.5 takes 100,000 baseline steps with 300 ms of compute per step. Compression cuts communication $4\times$, yet requires 10\% more steps (110,000) to reach the same validation quality. Before reading on, predict whether compression shortens total training on a slow network (200 ms communication) versus a fast one (30 ms).
+    A faster step does not guarantee a faster run. Compression changes the gradient slightly, and a model trained on altered gradients may need more steps to reach the same quality. In this scenario, INT8 compression of a 32-bit gradient makes communication four times faster but adds 10\% more steps. Predict what happens to the whole run on a slow network, where communication takes 200 ms per step, and on a fast one, where it takes 30 ms.
 
-    \notecue{Check}{Compression wins on the slow network ($100\text{k} \times 500\text{ ms} = 50{,}000\text{ s}$ uncompressed against $110\text{k} \times 350\text{ ms} = 38{,}500\text{ s}$ compressed, 23\% faster) and loses on the fast one (33,000 s against $110\text{k} \times 307.5\text{ ms} = 33{,}825\text{ s}$, 2.5\% slower), because a 6.8\% step saving ($22.5 / 330$) cannot offset 10\% extra steps. The compressed runs use INT8 with error feedback, which preserves dropped rounding residuals to limit step inflation, explained next. Judging by the $4\times$ communication speedup rather than wall-clock time to matched quality is a tempting error.}
+    \notecue{Check}{Compression helps on the slow network and hurts on the fast one. On the slow network, each step drops from 500 ms to 350 ms, and the run finishes 23\% sooner despite the extra steps. On the fast network, communication was already a small part of the step. Each step drops only from 330 ms to 307.5 ms, about 7\%, and that does not cover 10\% more steps. The run takes 2.5\% longer. The factor of four applied only to communication, and what matters is the time to reach the same quality.}
 
-    \notecue{Teach}{Ask students to predict both networks before revealing the two pairs of bars.}
-
-    \notecue{Next}{How does error feedback keep aggressive rounding from erasing small gradients altogether?}
+    \notecue{Teach}{Ask for a prediction on each network separately before showing either pair of bars.}
   }
 \end{frame}
 
@@ -672,11 +682,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, \S5.9.3, tables 10 and 11.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To keep aggressive compression from adding extra steps or stalling learning, error feedback carries dropped values forward instead of discarding them. The trace in \S5.9.3 tests an integer-rounding compressor in which any gradient below 0.5 rounds to zero. Across five steps whose values ($0.4, 0.3, 0.2, 0.4, 0.3$) sum to 1.6, naive rounding sends 0 every step and prevents learning. Error feedback retains the dropped residual $e = +0.4$ locally at step 1, so adding $e$ pushes $g + e$ past 0.5 at steps 2 and 5, firing transmitted green pulses of 1. For a constant 0.3 gradient, roughly three 1s fire every ten steps. At every step, the transmitted total plus the stored residual conserves the true sum, giving $2 + (-0.4) = 1.6$.
+    Extra steps are needed because compression loses information, so we should look at what is lost. Take a very crude compressor that rounds each gradient value to a whole number. Our five values are all below 0.5, so each one rounds to zero. The true total is 1.6, and nothing at all is sent.
 
-    \notecue{Watch for}{Error feedback is not automatic inside generic quantization hooks. The runtime must allocate memory to store and accumulate residuals per parameter.}
+    Error feedback repairs this by keeping the remainder, called the residual. In step 1, the value 0.4 rounds to zero, but the rank saves 0.4 as its new $e$. In step 2, it adds that to the new value, 0.3. The sum is 0.7, which rounds to 1, and this time something is sent. Sending 1 is slightly too much, so the rank carries $-0.3$ forward to correct for it. After five steps, 2 has been sent and $-0.4$ is still held back, and together they make 1.6. Nothing is lost, only delayed.
 
-    \notecue{Next}{Next, an optional slide shows measured throughput gains from Microsoft's DeepSpeed 1-bit Adam using error feedback.}
+    \notecue{Watch for}{A compressor does not do this by itself. The training system must store a residual for every parameter, and that takes memory.}
   }
 \end{frame}
 
@@ -699,11 +709,13 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Tang et al. 2021 (1-bit Adam), via Collective Communication, \S5.9.4. Config: DeepSpeed v0.14.0.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Error feedback alone is not enough for adaptive optimizers. Because the Adam optimizer divides momentum by the square root of a running variance, raw 1-bit gradient noise destabilizes early training. Microsoft's DeepSpeed distributed training library addresses this with 1-bit Adam (Tang et al., 2021), running uncompressed Adam during an initial warmup phase controlled by \texttt{freeze\_step: 23000} until variance settles, then freezing the variance and compressing momentum to 1-bit signs plus a scale with local error feedback. Across up to 256 GPUs, Tang et al. measured up to $5\times$ less total communication volume, below the raw $32\times$ ratio because of warmup and uncompressed traffic, with up to $3.3\times$ higher throughput on BERT-Large pretraining and 2.9$\times$ on Stanford Question Answering Dataset (SQuAD) fine-tuning at matched convergence. Lecture 11 extends update compression to phone uplinks.
+    Error feedback works well when the optimizer simply follows the gradient. The widely used Adam optimizer also divides by a running estimate of how much each gradient varies. Noise from heavy compression spoils that estimate, and training can become unstable.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and move directly to hiding communication behind backward compute.}
+    Microsoft's DeepSpeed team noticed that the estimate settles early in training. Their method, 1-bit Adam, begins with ordinary uncompressed Adam. After the number of steps set by \texttt{freeze\_step}, it fixes the estimate and from then on sends little more than the sign of each value, with error feedback. Tang et al.\ (2021) measured up to five times less communication over the whole run, on up to 256 GPUs, and training converged as fast as before. The saving is far below the factor of 32 that one bit suggests, partly because the opening phase is not compressed.
 
-    \notecue{Next}{The next slide quantifies how overlapping AllReduce behind the backward pass shrinks exposed time.}
+    \notecue{Teach}{For a 50-minute class, skip this slide and move on to overlap.}
+
+    \notecue{Next}{We have been sending fewer bytes, so can we also avoid waiting for the bytes we do send?}
   }
 \end{frame}
 
@@ -714,11 +726,15 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, Napkin Math 5.9 and \S5.10.4 (interactive Explore figure: Communication-Compute Overlap). 487.6 ms derived from 9 buckets/layer $\times$ 0.85 ms.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Once payload size is set, overlap hides transfers behind ongoing backward compute, which flows from output to input so ready layers can communicate while earlier layers compute. Napkin Math 5.9 models a 7B model on 64 GPUs with 32 layers of 15 ms backward compute each; 9 buckets of 100 MB at 3 ms per bucket take 27 ms per layer. Sequential execution adds 480 ms compute to $32 \times 27\text{ ms}$ communication for 1,344 ms. Launching each reduction immediately leaves a 12 ms backlog per layer ($27 > 15$ ms) plus the final reduction, totaling $480 + 27 + 31 \times 12 = 879$ ms (34.6\% faster). A hierarchical schedule speeds each 100 MB bucket from 3 ms to 0.85 ms, or 7.6 ms per layer under 15 ms compute. Only the final 7.6 ms stays exposed, giving 487.6 ms total (derived) and maximizing $T_{\text{overlap}}$.
+    Overlap leaves the bytes alone and changes when they are sent. The backward pass works from the last layer to the first. As soon as one layer's gradient is ready, its reduction can start, while the GPU computes the next layer.
 
-    \notecue{Watch for}{Even with ideal overlap, at least the final bucket and its fixed launch overhead remain exposed after backward finishes.}
+    The top row waits for the whole backward pass and then communicates, which takes 1,344 ms. The middle row starts each reduction as soon as it can and finishes in 879 ms. It cannot hide everything, because each layer computes for 15 ms and communicates for 27 ms. The reductions fall 12 ms further behind with every layer.
 
-    \notecue{Next}{How do runtimes bucket gradients in code, and what overhead remains in a live trace?}
+    In the bottom row, a faster schedule such as the hierarchical one brings each reduction down to 7.6 ms. Now each fits inside the next layer's computation, and only the last one shows.
+
+    \notecue{Watch for}{Overlap never hides everything. The last gradient has no computation left to hide behind, and the processor must still spend time launching each transfer.}
+
+    \notecue{Next}{What do overlap and fusion look like in a real training system?}
   }
 \end{frame}
 
@@ -746,11 +762,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Code: PyTorch v2.4.0, torch/nn/parallel/distributed.py, lines 793 to 799 (comment line split for the slide). Trace: Sergeev and Del Balso 2018, Figure 5, redrawn (phase edges read to about 2 ms).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    To overlap without paying one startup per parameter tensor, PyTorch \texttt{DistributedDataParallel} fuses ready gradients into default 25 MiB (mebibytes) buckets. Larger buckets pay fewer $\alpha$ startups while smaller buckets start overlap earlier, though one late gradient stalls its whole bucket. Even with bucketing, non-transfer overhead remains. Horovod's measured timeline (Sergeev and Del Balso, 2018, Figure 5) separates rank-readiness negotiation (violet), GPU wait (gray), and NCCL transfer (amber). Across tensors 2 to 4 (325 ms total), negotiation takes 131 ms while the 184 ms AllReduce bracket spans post-negotiation wait and just 19 ms of NCCL byte transfer (about 6\% of the 325 ms total, derived). Passing PyTorch's non-blocking flag \texttt{async\_op=True} to \texttt{dist.all\_reduce} only returns control to Python; processor overhead (term $o$ in \S5.10's LogP model, unlike network transit) cannot hide behind compute. Lecture 9 analyzes full step timelines.
+    The code on the left is PyTorch's answer to a choice we have met from both sides. Sending each gradient alone starts transfers early but pays many startups. Waiting to send them all together pays one startup but leaves nothing to overlap. PyTorch collects gradients into buckets of up to 25 MiB and sends each bucket once all of its gradients are ready.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide; the synthesis slide two frames ahead still shows the Horovod timeline banner.}
+    The trace on the right shows what one real run did with its time. It comes from Horovod, and each row is one gradient tensor. In the lower rows, the violet bar is time spent confirming that every rank is ready, the gray is waiting, and the small orange pieces at the end are the actual transfer. Bytes move for 19 of 325 ms. A faster network would shorten only those pieces, so look at a trace before deciding what to improve. Lecture 9 returns to traces in detail.
 
-    \notecue{Next}{Section 5 judged compression and overlap by exposed step time and time to quality; Section 6 now tests the full cost model.}
+    \notecue{Teach}{For a 50-minute class, skip this slide. The same trace returns on the Horovod summary slide in the wrap-up.}
   }
 \end{frame}
 
@@ -759,9 +775,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every piece of the communication cost model is now in place, from contracts and per-round pricing to hierarchy, AllToAll bounds, compression, and overlap. We close by testing four common misconceptions against our numbers and returning to Uber's 128-GPU Horovod run to see which cost term each speedup moved.
-
-  \notecue{Next}{Which four rules of thumb from \S5.12 break down under the numbers we just computed?}
+  We began with 128 GPUs doing the work of about half that many, and we now have the tools to say why. Before returning to Uber, we test those tools on four statements that sound reasonable and are often repeated.
 }
 \mlsysdivider{What decides how long $N$ accelerators take to agree?}{Collective Communication, \S5.12 and \S5.13}
 \section{Wrap-Up}
@@ -783,13 +797,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Collective Communication, \S5.12 (Fallacies and Pitfalls).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Decide whether each statement below is true or false, and name the number from this lecture that settles it before reading on.
+    Each of these statements is something an engineer might say in a design meeting. Decide whether each is true or false, and support your answer with a number from this lecture.
 
-    \notecue{Check}{All four claims are false. First, a 25 MB bucket split across 1,024 ranks becomes 24.4 KB chunks, below the 75 KB NDR crossover and latency-bound; treating it as bandwidth-bound ignores per-round chunk size. Second, rounding without error feedback dropped 100\% of the 1.6 signal in the \S5.9.3 trace, ignoring residual conservation. Third, asynchronous overlap still leaves the last bucket exposed (and 7.6 ms for the final layer under \S5.10.4's faster hierarchical buckets) along with LogP processor launch overhead. Fourth, a flat multi-node ring runs at one port's speed, taking 40 ms against 8.3 ms for hierarchical AllReduce. A bonus claim that rank-to-GPU mapping does not matter is also false, because misplacing ranks collapses eight parallel uplinks onto one NIC ($1/8$ bandwidth).}
+    \notecue{Check}{All four are false. Bandwidth is not the only thing that matters, because at 1,024 ranks a 25 MB bucket travels in chunks of about 24 KB, and startup takes most of each round. Compression without error feedback is not safe, because our rounding example sent none of a true total of 1.6. An asynchronous collective does not hide all of its cost, because launching it takes processor time and the last bucket has no computation to hide behind. A flat ring is not good enough across nodes, because it runs at the speed of one port and takes 40 ms where the hierarchical schedule takes 8.3 ms. Each statement is right in some setting, and the mistake is to apply it everywhere.}
 
-    \notecue{Teach}{Have students vote on all four statements before revealing the verdicts; raise the rank-to-GPU mapping bonus claim if time permits.}
-
-    \notecue{Next}{With those pitfalls cleared, how do these cost terms account for every speedup Uber measured on 128 Pascal GPUs?}
+    \notecue{Teach}{Vote on all four before showing any verdict. If time allows, add a fifth claim, that rank placement does not matter, and ask for the number that refutes it (one eighth of the bandwidth).}
   }
 \end{frame}
 
@@ -810,9 +822,11 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Sergeev and Del Balso 2018, Sections 7 and 8 (128 Pascal GPUs; Tensor Fusion on TCP; RDMA against 25GbE TCP) and Figure 5 (ResNet-101 timeline, redrawn).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    In Uber's Horovod study (Sergeev and Del Balso, 2018, on 128 Pascal GPUs), three published speedups each moved one distinct term of the cost model. First, replacing parameter servers with ring AllReduce lifted scaling from about 50\% to 88\% by removing single-port concentration, illustrating the same bottleneck as the 1,280 ms versus 39.4 ms scoreboard. Second, adding 64 MB Tensor Fusion addressed the long negotiation and wait spans on small ResNet-101 tensors shown in the timeline banner, cutting $\alpha$ startups for gains of up to 65\% over TCP. Third, enabling RDMA (Lecture 3's kernel-bypass transport) lowered per-message cost, accelerating compute-heavy ResNet-101 by only 3 to 4\% while speeding the byte-heavy VGG-16 model by 30\%, because only VGG-16 had communication on its critical path.
+    We can now return to Uber and explain each gain that the Horovod team reported on 128 GPUs. The ring came first. It raised efficiency from about 50\% to 88\% because gradients no longer crowded through one server.
 
-    \notecue{Next}{What core rules stay with you from this cost model when designing any distributed training run?}
+    The trace at the top explains the second gain. Small tensors spent most of their time negotiating and waiting, not moving data. Horovod's Tensor Fusion packs them into one buffer, so those fixed costs are paid once, and throughput rose by as much as 65\%.
+
+    The third gain came from RDMA, the network transport from Lecture 3 that bypasses the operating system. It lowers the cost of every message. ResNet-101 improved by only 3 to 4\%, because it spends most of its time computing. VGG-16 has far more gradient data to send for its computation, and it improved by 30\%. The same upgrade helped one model far more than the other, so we find the largest cost first and then choose the remedy.
   }
 \end{frame}
 
@@ -827,9 +841,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Five takeaways answer the driving question of how long $N$ accelerators take to agree on a gradient and which algorithm to choose. Pick the narrowest collective contract, price $2(N-1)$ ring rounds on $M/N$ chunks, cut rounds with trees and each port's slow-tier payload to $M/G$ with hierarchy (where $G$ is the number of GPUs per node, assuming one port per GPU), bound AllToAll by its hottest receiver or narrowest cut, and judge compression and overlap by wall-clock time to matched quality.
-
-    \notecue{Next}{Where do today's collective mechanisms still leave unresolved design tensions across switches, routers, and memory?}
+    The question today was how long $N$ accelerators take to agree on a gradient. The answer depends on five choices, and these are the points to remember. Ask only for the result that the next computation needs. Price the exchange one round at a time, using the size of the chunk. When rounds are the problem, use a tree, and when slow links are the problem, use a hierarchy. When the load is uneven, look for the busiest receiver or the narrowest part of the network. Compress or overlap what remains, and judge the result by how soon training reaches its target.
   }
 \end{frame}
 
@@ -842,11 +854,9 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
-    Three open engineering trade-offs extend the mechanisms of this lecture. The first weighs in-switch SHARP reduction, which aggregates contributions as packets traverse network switches, against operator and precision limits and limited switch memory for active reduction trees (\S5.7.3). The second asks whether auxiliary load-balancing losses, extra training penalties that encourage balanced token routing, should reshape MoE models to protect the network (Lecture 6). The third balances the memory cost of in-flight overlap buffers against saved step time.
+    Three questions remain open, and each begins from something we saw today. Some network switches can already add gradients as they pass through, a technique NVIDIA calls SHARP (\S5.7.3). It relieves the GPUs, but a switch has little memory and supports only certain operations. The second question asks who should deal with popular experts. A router trained to balance its load helps the network, but it may send tokens to experts that suit them less well. The third concerns overlap. A transfer in progress needs memory for its buffers, and the model may need that memory more.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide or assign one prompt as a brief reflection.}
-
-    \notecue{Next}{The next slide lists Chapter 5 reading, practice exercises, and primary papers.}
+    \notecue{Teach}{For a 50-minute class, skip this slide or assign one question as a short written reflection.}
   }
 \end{frame}
 
@@ -862,9 +872,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Read Chapter 5 (\S5.3 to \S5.10) and work through the self-checks. For practice, redo Napkin Math 5.3 for a 10 MB payload, run \texttt{nccl-tests} on two GPUs to fit $\alpha$ and $\beta$, and explore \emph{Ring AllReduce}, \emph{Hierarchical AllReduce}, and \emph{Communication-Compute Overlap} online. The four primary papers cover Horovod (Sergeev and Del Balso), ring optimality (Patarasuk and Yuan), error feedback (Karimireddy et al.), and PyTorch DDP bucketing (Li et al.).
-
-    \notecue{Next}{The closing slide hands these collective prices to Lecture 6 to design full distributed training plans.}
+    Read \S5.3 to \S5.10 and try the self-check questions. For practice, repeat the ring and tree comparison with a 10 MB buffer and see whether the winner changes. With access to two GPUs, run NVIDIA's \texttt{nccl-tests} at several message sizes and estimate $\alpha$ and $\beta$ from the results. The interactive figures let you step through the ring, the hierarchy, and overlap. Of the papers, begin with Horovod, which tells the story that opened this lecture.
   }
 \end{frame}
 
@@ -877,9 +885,9 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \mlsyscredit{Photo: a TPU v4 board; Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    This lecture took the model partition as given and priced its collectives. Lecture 6 chooses the parallelism split itself across data, sharded, tensor, pipeline, and expert axes, using these prices to test when each split pays back its wire cost. The Google TPU v4 board shown here recalls Lecture 3's 3D torus and the dimension-by-dimension torus reductions of \S5.7.2.
+    Throughout this lecture, someone else had already decided how to split the model, and we worked out what the resulting traffic would cost. In the next lecture we make that decision ourselves. A model too large for one node can be split by data, by layer, by tensor, or by expert, and each split creates some of the collectives we have just priced. The photo shows a board from Google's TPU v4, whose chips are wired in the torus network we met in Lecture 3.
 
-    \notecue{Next}{Lecture 6 opens with Goyal et al.'s one-hour ImageNet run and asks why adding GPUs can slow training or hurt accuracy.}
+    \notecue{Next}{Lecture 6 opens with a team that trained an image model in one hour on 256 GPUs, and asks why adding GPUs can slow training down or make the model worse.}
   }
 \end{frame}
 

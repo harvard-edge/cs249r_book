@@ -71,11 +71,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Earlier lectures treated an accelerator as a single peak compute rate and a single memory bandwidth. This lecture opens the hardware layer to show why moving a byte from off-chip memory costs far more time and energy than computing on it, and how on-chip memory, arithmetic arrays, and the roofline model govern real workloads. Lecture 11b (Part 2) follows with dataflows (how operands move through buffers and arrays), tiling, and compilers.
+  Through ten lectures we have described an accelerator with two numbers, how fast it computes and how fast its memory delivers bytes. Today we open the chip and ask where those numbers come from. The answer runs through the whole lecture. Arithmetic has become cheap, and bringing the data to it has not, so a good chip is mostly an arrangement for keeping data close to the arithmetic. This part covers what the chip can do at best. Lecture 11b covers how software gets it there.
 
-  \notecue{Teach}{Read the thesis aloud once to open the hardware layer. The full lecture totals 72 minutes; skipping the Optional slides leaves a complete 49-minute Core lecture.}
-
-  \notecue{Next}{Begin with Google's 2013 voice-search crisis and the first Tensor Processing Unit.}
+  \notecue{Teach}{Read the thesis aloud once. The full lecture totals 72 minutes; skipping the Optional slides leaves a complete 49-minute Core lecture.}
 }
 \mlsystitle{Hardware Acceleration, Part~1}{Accelerators win by keeping data close to arithmetic. A byte from off-chip memory costs far more than the operation it feeds.}{cover_hw_acceleration_blueprint.png}
 
@@ -105,15 +103,13 @@
   \mlsyscredit{Photos: Visitor7 (CC BY-SA 3.0), Wikimedia Commons; Jouppi et al., ISCA 2017, figure 3 (Google). Hardware Acceleration, Examples 11.1 and 11.2.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    In 2013, Google projected that three minutes of daily voice search per user on CPUs would require doubling its datacenter footprint. Google responded in 2015 with TPU v1, the inference chip from Lecture 2, on a drive-bay PCIe card (Jouppi et al. 2017, Figure 3). Across six production inference workloads, it delivered 15 to 30 times the throughput and 30 to 80 times the performance per watt of contemporary CPUs and GPUs, including NVIDIA's K80, a programmable GPU built for broader graphics and compute work. The TPU ran at about 700 MHz. Before reading on, choose among A through D.
+    In 2013 Google worked out what would happen if every user spoke to voice search for three minutes a day. Running the speech models on ordinary processors would have required doubling its datacenters. Google built a chip instead. The first Tensor Processing Unit, or TPU, was in service by 2015, and the card in the middle is small enough to fit in a server's disk drive slot.
 
-    \notecue{Check}{The answer is C, a 256 by 256 8-bit array with on-chip buffers. A tempting choice is A, a faster clock, which fails because the chip ran at only 700 MHz.}
+    The chart compares it with the CPUs and GPUs of the time on six of Google's own workloads. It did 15 to 30 times the work per second, and 30 to 80 times the work per watt. Yet its clock ran at only about 700 MHz, which is slow for a processor. Which option best explains the gain?
 
-    \notecue{Watch for}{The 15 to 30 times and 30 to 80 times ratios apply strictly to those six 2015 workloads and baselines (Example 11.1).}
+    \notecue{Check}{The answer is C, and the rest of the lecture explains why. A faster clock is the usual reason one chip beats another, but this clock was slow. More transistors help only if they are kept busy, and a compiler cannot exceed what the hardware offers.}
 
-    \notecue{Teach}{Have students vote A through D by fingers and leave the answer open until the synthesis slide.}
-
-    \notecue{Next}{Revisit Lecture 10b's batch-size puzzle for INT8 ResNet-50 on an H100.}
+    \notecue{Teach}{Have students vote A through D by fingers. Leave the answer open until the synthesis slide near the end.}
   }
 \end{frame}
 
@@ -128,15 +124,13 @@
   \mlsyscredit{Model Compression, table 13: batch one modeled from an engine profile; large batch from MLPerf Inference against a modeled FP32 rate.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    That same puzzle of where hardware speed comes from closed Lecture 10b, which profiled ResNet-50 on an H100 using INT8 weights. The same chip and weights cut batch-one latency by only 1.3 times, from 0.38 to 0.30 ms, yet raised large-batch throughput by roughly 5.9 times. Before reading on, recall why INT8 helps far more at large batch than at batch one.
+    We already have a hardware puzzle of our own, left over from Lecture 10b. There we converted ResNet-50 to 8-bit integers and ran it on an H100. With one image at a time, the pass became only 1.3 times faster. With large batches, throughput rose 5.9 times. The chip and the weights were the same in both cases. Before reading on, recall what might make the difference.
 
-    \notecue{Check}{The two batch sizes hit different hardware limits on the same chip. Assuming INT8 speeds up every run equally fails because fewer weight bytes and faster integer arithmetic pay off only when the resource they relieve sets the limit. Section 3 and the closing synthesis place both points against those limits quantitatively.}
+    \notecue{Check}{A change speeds up a program only if it relieves whatever the program is waiting for. INT8 offers faster arithmetic and fewer bytes. At large batch the chip is waiting for those things, and at batch one it is mostly waiting for something else. We will name both limits by the end of the lecture.}
 
-    \notecue{Watch for}{Lecture 10b noted that the 5.9 times ratio divides a measured MLPerf Inference INT8 rate by a modeled FP32 rate. Focus on the wide gap between batch-one and large-batch behavior.}
+    \notecue{Watch for}{The 5.9 divides a measured INT8 rate by a modeled FP32 rate, so treat it as approximate. The wide gap between the two bars is what matters here.}
 
-    \notecue{Teach}{Give 30 seconds of closed-note recall on why INT8 helps more at large batch, and hold the complete diagnosis for the Roofline section and synthesis.}
-
-    \notecue{Next}{Preview the driving question and four learning outcomes for this lecture.}
+    \notecue{Teach}{Give 30 seconds of closed-note recall. Hold the full diagnosis for the synthesis slide.}
   }
 \end{frame}
 
@@ -152,9 +146,11 @@
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Both puzzles, TPU v1's efficiency at 700 MHz and ResNet-50's batch-size gap, point to today's driving question, why moving a byte costs more than computing on it and how an accelerator keeps its arithmetic units fed. The four outcomes map onto the lecture's four sections, tracing reuse-driven chip design and memory feeding first, then per-format ridge points and roofline placement for individual layers, and finally whole-job Amdahl bounds and per-workload bottlenecks. The bottom strip marks Seconds per FLOP on the machine axis of the iron law, alongside the fast-enough half of the dual mandate.
+    Both puzzles lead to one question. Why does moving a byte cost more than computing on it, and what does a chip do about it?
 
-    \notecue{Next}{Open Section 1 to look inside an ML accelerator die.}
+    The four goals follow the four sections of the lecture. We first look inside the chip to see why it is built to reuse data. We then ask how memory keeps the arithmetic supplied, which gives us a number called the ridge point. Next we place real layers against that number and decide what would speed each one up. Last, we step back to the whole job, where a fast chip can help less than expected.
+
+    The strip at the bottom locates us in the iron law from Lecture 1. Data selection and compression reduced the amount of work. Today we study the last factor, the seconds each operation takes.
   }
 \end{frame}
 
@@ -163,9 +159,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Beneath the ML frameworks of Lecture 7 sits the physical silicon of the hardware layer. Section 1 asks what sits inside an accelerator and why ML systems build specialized chips instead of relying on general-purpose CPUs.
-
-  \notecue{Next}{Compare accelerator die allocation against CPU design using the H100 and TPU v1.}
+  In the stack on the right, we have reached the bottom layer. Everything above it, from the application down to the framework, ends up as work for this hardware. We begin with what is on the chip, and why anyone would build a special one when a CPU can already run any program.
 }
 \mlsysdivider{What is inside an accelerator, and why build one?}{Hardware Acceleration, \S11.1 to \S11.4}
 \section{The Chip}
@@ -187,13 +181,15 @@
   \mlsyscredit{Photo: Geekerwan (CC BY 3.0), Wikimedia Commons. Floor plan: Jouppi et al., ISCA 2017, figure 2 (Google). Hardware Acceleration, Definition 11.1 (Choquette 2023).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    CPUs spend hundreds of picojoules (trillionths of a joule) of control overhead to issue a few-picojoule operation (\S11.2.2). Our reference accelerator from earlier lectures, the NVIDIA H100 (about 80 billion transistors), devotes far more silicon to parallel arithmetic than to CPU control logic (branch prediction and out-of-order scheduling) and large caches (Definition 11.1). On TPU v1's floor plan (Jouppi et al. 2017, Figure 2), the 65,536 MAC 8-bit matrix unit takes 24 percent of the die and the unified activation buffer 29 percent. By function, buffers take 37 percent, compute 30 percent, I/O 10 percent, and control 2 percent, so buffers outweigh arithmetic. For dense FP16 math, an H100 delivers 989 TFLOP/s versus 1 to 2 TFLOP/s on the chapter's reference CPU (490 to 990 times higher).
+    A CPU is built to run any program well, and that flexibility is expensive. Fetching, decoding, and scheduling one instruction can take hundreds of picojoules, or trillionths of a joule, while the arithmetic itself takes only a few. An accelerator gives up some flexibility and spends its silicon elsewhere.
 
-    \notecue{Watch for}{NVIDIA publishes no H100 floor plan, so do not assume its die is ``mostly arithmetic.'' The area breakdown is TPU v1, while the throughput contrast compares H100 against the CPU.}
+    The drawing on the right shows where. This is the floor plan of the first TPU. The yellow block at the top is the matrix unit, which does the multiplying. The blue block beside it is a buffer that holds data, and it is even larger. Control logic, in red, takes only 2 percent of the chip. The surprise is that memory takes more area than arithmetic.
 
-    \notecue{Teach}{In a 50-minute class, skip this die-area comparison; the next diagram introduces the four hardware blocks.}
+    The line at the bottom shows what such a trade can buy. On dense 16-bit matrix arithmetic, an H100 is rated several hundred times faster than the chapter's reference CPU.
 
-    \notecue{Next}{Map the four universal blocks shared by every ML accelerator.}
+    \notecue{Watch for}{The floor plan belongs to the TPU, not to the H100. NVIDIA does not publish one, so we should not assume the same percentages.}
+
+    \notecue{Teach}{Skip in a 50-minute class, and say that the first TPU gave more area to buffers than to arithmetic.}
   }
 \end{frame}
 
@@ -203,9 +199,13 @@
   \mlsyscredit{After Hardware Acceleration, figure 1 (anatomy of an accelerator).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Every ML accelerator is built around the same four universal blocks, expanding the machine schematic from Lecture 0. First come thousands of compute units. On an H100, these include 16,896 CUDA cores for general math and 528 Tensor Cores for matrix tiles (\S11.7.1). Second is small, fast on-chip SRAM right beside arithmetic. Third is HBM, stacked DRAM inside the package that holds weights and activations. Fourth is the host CPU and its DRAM connected over an external link. GPUs, TPUs, and mobile NPUs combine these four blocks in different ratios. What ML changes is how many times each fetched byte is reused before returning to memory. Chapter 11 Figure 1 shows finer detail.
+    GPUs, TPUs, and phone accelerators look different, but they are assembled from the same four parts. We met this picture in Lecture 0, and we can now say why each part is there.
 
-    \notecue{Next}{Compare the energy cost of crossing each tier from arithmetic out to DRAM.}
+    The orange squares are the compute units, and there are thousands of them. An H100 has 16,896 general-purpose cores and 528 Tensor Cores, which multiply small matrices. Next to them is on-chip memory, called SRAM, which is fast but small. Below is HBM, a much larger memory that sits in the same package and holds the model's weights. On the left is the host computer, reached over a slower link.
+
+    Follow a weight through the picture. It starts in HBM, moves into SRAM, and then reaches a compute unit. The trip is the same length whether the weight is used once or a hundred times when it arrives. That is why these chips are designed around reuse.
+
+    \notecue{Next}{How expensive is that trip compared with the arithmetic at the end of it?}
   }
 \end{frame}
 
@@ -220,15 +220,13 @@
   \mlsyscredit{Hardware Acceleration, figure 4 and \S11.2.3, after Horowitz 2014 (45 nm estimates).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Why keep small SRAM beside arithmetic? Horowitz's 45 nm (nanometer) energy ladder from Lecture 6 answers on a log scale of 10 times per grid line (1 pJ, picojoule, equals $10^{-12}$ J). An INT8 add costs 0.03 pJ, an FP32 add 0.9 pJ, an FP32 multiply 3.7 pJ, and an 8 KB SRAM 32-bit read 5 pJ. Predict whether a 32-bit DRAM read costs 2, 20, or 200 FP32 multiplies.
+    We can put a price on the trip. In 2014 Mark Horowitz of Stanford published energy estimates for the basic steps of computing, and we first used them in Lecture 6. Each grid line on this chart is a factor of ten. An FP32 multiply costs 3.7 picojoules, and reading a value from a small on-chip SRAM costs about the same. Now predict the cost of reading that value from off-chip DRAM. Is it closest to 2, 20, or 200 multiplies?
 
-    \notecue{Check}{The closest answer is 200. A 32-bit DRAM read costs 640 pJ, about 173 FP32 multiplies and 128 SRAM reads. Guessing 20 is tempting after 5 pJ for SRAM, yet off-chip DRAM is far costlier. In Google's 7 nm update (Jouppi et al. 2021, Table 2), FP32 multiply fell 2.8 times (3.7 to 1.31 pJ) while 64-bit DRAM I/O stayed 1,300 pJ.}
+    \notecue{Check}{It is closest to 200. One DRAM read costs 640 picojoules, as much as 173 multiplies. Since SRAM costs about one multiply, 20 seems a generous guess for the next memory out. But DRAM is on another chip, and leaving the chip is the expensive part.}
 
-    \notecue{Watch for}{The 173 times ratio compares against an FP32 multiply, whereas Lecture 6 quoted 139 times against a 45 nm FP32 multiply-add; 7 nm 1,300 pJ is per 64-bit I/O.}
+    \notecue{Watch for}{Lecture 6 gave this ratio as 139, because it compared the read with a multiply and an add together.}
 
-    \notecue{Teach}{Take a show of hands among 2, 20, and 200 before revealing the DRAM bar.}
-
-    \notecue{Next}{Match ML primitives to the three specialized execution units inside an accelerator.}
+    \notecue{Teach}{Take a show of hands on 2, 20, and 200 before showing the DRAM bar.}
   }
 \end{frame}
 
@@ -246,13 +244,15 @@
   \mlsyscredit{Hardware Acceleration, \S11.3 and \S11.4.2; footnote 12 (NVIDIA 2017).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Because fetching operands costs so much energy, accelerators match each primitive to a silicon unit built for its reuse pattern. Vector units handle elementwise work like ReLU and residual additions; matrix units run GEMMs behind convolutions and linear projections; special-function units approximate exponentials, the Gaussian Error Linear Unit (GELU) activation, and reciprocal square roots. ResNet-50 calls special functions only at its final 1,000-way softmax, whereas GPT-2 XL calls them every block for softmax and GELU. NVIDIA's Tensor Cores (Lectures 7 and 8b) debuted on the 2017 Volta V100, lifting peak FP16 roughly 6 times over the earlier Pascal P100's vector arithmetic (21.2 to 125 TFLOP/s). A GPU executes one Tensor Core instruction cooperatively across thirty-two execution threads (parallel lanes), completing 2,048 MACs at once instead of 64 scalar fused multiply-adds (FMAs) per thread.
+    If a fetched value is that expensive, the chip should do as much as possible with it. How much it can do depends on the kind of operation, so accelerators have three kinds of units.
 
-    \notecue{Watch for}{Every peak rate belongs to a named numerical precision. INT8 doubles throughput again, as Section 3 quantifies.}
+    The vector unit handles elementwise work such as ReLU, where each value is used once and there is little to reuse. The matrix unit handles convolutions and projections, where each value takes part in many products. Most of the arithmetic in our models is of this kind. The special-function unit handles exponentials and square roots, which would otherwise take many ordinary instructions. ResNet-50 needs it only for its final softmax, while GPT-2 XL needs it at every step.
 
-    \notecue{Teach}{Skip the Tensor Core comparison if short on time; leave warps and SIMT to the reading.}
+    The chart shows what a matrix unit is worth. NVIDIA's P100 did its 16-bit arithmetic in vector units. A year later, the V100 added matrix units called Tensor Cores, and peak speed rose about 6 times.
 
-    \notecue{Next}{Look inside a systolic array to see how silicon reuses each fetched operand across an entire row.}
+    \notecue{Teach}{If time is short, skip the Tensor Core comparison. Leave GPU threads and warps to the reading.}
+
+    \notecue{Next}{How does a matrix unit use one value so many times without fetching it again?}
   }
 \end{frame}
 
@@ -275,11 +275,13 @@
   \mlsyscredit{After Hardware Acceleration, figure 5 and \S11.4.4; Kung 1982; Jouppi et al. 2023. Photo: Jouppi et al. (CC BY 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    While GPU Tensor Cores reuse small tiles inside one instruction, Google's TPUs wire their matrix units into a systolic array, a grid formalized for parallel matrix math by Kung and Leiserson (Kung 1982) where data pulses between neighboring cells in lockstep with the clock. In this weight-stationary array, each cell holds one weight and performs one MAC per cycle. Activations enter along the left edge and move rightward one cell per cycle, so a single operand loaded into an $N\times N$ array is reused $N$ times across its row. Partial sums flow downward one cell per cycle, accumulating products and exiting the bottom as finished outputs. Short neighbor-to-neighbor wires replace register-file and memory reads. TPU v4's 128 by 128 array completes 16,384 MACs per cycle, while TPU v1 used 256 by 256.
+    Google's answer is a design called a systolic array, introduced by H. T. Kung and Charles Leiserson in the late 1970s. The name compares it to a heartbeat, because data moves through the grid one step on every clock tick.
 
-    \notecue{Watch for}{This schematic omits temporal skew. In hardware, each row enters one cycle after the row above, creating fill and drain phases that Lecture 11b traces cycle by cycle.}
+    Look at the first row. Each cell already holds one weight. The input $x_1$ enters from the left, is multiplied by the first weight, and then passes to the next cell, which multiplies it by the second. It is fetched once and used by every cell in the row. Meanwhile, each cell adds its product to a running sum coming from above and passes the sum down. Finished outputs leave at the bottom.
 
-    \notecue{Next}{Compute how much energy systolic reuse saves per multiply-accumulate compared with naive DRAM fetches.}
+    Nothing returns to memory along the way. Each value travels only as far as the neighboring cell. This drawing has 4 cells on a side. A TPU v4 array has 128, so each input is used 128 times for one fetch.
+
+    \notecue{Watch for}{In a real array, each row starts one cycle after the row above it, so that the sums line up. Lecture 11b follows this cycle by cycle.}
   }
 \end{frame}
 
@@ -308,15 +310,13 @@
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.1 (a deliberately naive baseline).}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
-    How much energy does pulsing operands across 128 neighbors save? Using Horowitz's 640 pJ DRAM access and about 1 pJ MAC cost (Napkin Math 11.1), compare a naive design loading two operands and a partial sum plus writing back per MAC against a 128-wide systolic array loading two edge operands per 128 MACs. Compute both energies per MAC before reading on.
+    We can now estimate what this reuse is worth. Suppose a DRAM access costs 640 picojoules and one multiply-accumulate, or MAC, costs about 1. The naive design keeps nothing on the chip. For every MAC it loads two inputs and the running sum, and then writes the sum back. The systolic array is 128 cells wide, so it loads two values and uses them for 128 MACs. Work out the energy per MAC for each design.
 
-    \notecue{Check}{Naive execution uses 4 accesses, costing $4\times 640 + 1 = 2{,}561$ pJ per MAC. A tempting error is omitting the write-back, counting 3 accesses instead of 4. The systolic array costs $(2/128)\times 640 + 1 = 11$ pJ per MAC, 232.8 times less energy with the same multiplier. That closes Section 1, showing accelerators win through high reuse in arrays and adjacent storage.}
+    \notecue{Check}{The naive design makes 4 accesses per MAC, which comes to 2,561 picojoules. If you got less, check that you counted the write as well as the 3 loads. The systolic array spreads 2 accesses over 128 MACs, which adds 10 picojoules to the 1 for arithmetic. The multiplier is the same in both, so the whole 233-fold difference comes from moving less data.}
 
-    \notecue{Watch for}{The naive baseline omits caches and registers to isolate locality, so real CPUs have smaller gaps.}
+    \notecue{Watch for}{Real processors do better than this baseline, because they have caches and registers. The ratio shows the value of reuse, not the advantage of a TPU over a CPU.}
 
-    \notecue{Teach}{Give two minutes in pairs before showing the math. In a 50-minute class, skip this calculation; the ladder and systolic diagram already establish reuse.}
-
-    \notecue{Next}{Enter Section 2 to examine why off-chip memory cannot feed these arrays directly.}
+    \notecue{Teach}{Give pairs two minutes before showing the math. Skip in a 50-minute class, and say that reuse across the array saves almost all of the DRAM energy.}
   }
 \end{frame}
 
@@ -325,9 +325,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 showed that wide arrays make arithmetic cheap when operands are reused, yet a fast matrix array sits idle unless operands arrive on time. Section 2 asks why memory cannot feed these arrays directly, revisiting Lecture 2's memory wall and tracing the multi-tier hierarchy that feeds compute.
-
-  \notecue{Next}{Compare historical growth in dense model parameters against single-chip memory bandwidth.}
+  An array makes arithmetic cheap, provided its operands arrive on time. When they are late, thousands of multipliers sit idle. This section asks whether memory can keep up, and what the chip puts between the two when it cannot.
 }
 \mlsysdivider{Why can memory not feed the arrays directly?}{Hardware Acceleration, \S11.5.1, \S11.5.3, \S11.5.4}
 \section{Feeding It}
@@ -357,13 +355,15 @@
   \mlsyscredit{Hardware Acceleration, figure 7; Gholami et al. 2024 and model papers. Ratio 3,900 / 33 $\approx$ 118$\times$ (derived). Open marker: sparse expert model, total parameters.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Lecture 2 showed the supply side of the memory wall, with server-chip compute outpacing DRAM bandwidth over twenty years (Gholami et al. 2024). Measuring the demand side from 2014 onward on a log scale shows why feeding arrays keeps getting harder. Dense model parameter counts grew roughly 3,900 times while single-accelerator memory bandwidth grew only 33 times, opening a derived 118-fold gap. That gap hits autoregressive inference, where a model generates one token at a time, because GPT-2 XL rereads all 3 GB of FP16 weights for every generated token.
+    The pressure on memory has been growing for years. In Lecture 2 we saw that processors have become faster much more quickly than memory. This chart looks at the other side, which is how much data the models need.
 
-    \notecue{Watch for}{The open red marker (DeepSeek-V3) is a sparse Mixture-of-Experts model plotted at total parameters. It is excluded from the dense trend because per-token traffic depends on active experts rather than total parameters.}
+    Both lines start from the same point in 2014, and each step up the vertical axis is a factor of ten. The red dots are models, whose parameter counts grew about 3,900 times. The blue dots are accelerators, whose memory bandwidth grew 33 times. Divide one by the other and the gap is about 118.
 
-    \notecue{Teach}{In a 50-minute class, skip this historical plot and move straight into the H100 operand-supply hierarchy.}
+    GPT-2 XL shows why this matters. It writes one token at a time, and for each token it must read all 3 GB of its weights again.
 
-    \notecue{Next}{Trace the H100's four memory tiers outward and verify the latency cliffs with real measurements.}
+    \notecue{Watch for}{DeepSeek-V3, the open marker, is left out of the trend. It uses only some of its parameters for each token, so its total size overstates its traffic.}
+
+    \notecue{Teach}{Skip in a 50-minute class, and say that model size has grown about 118 times more than memory bandwidth since 2014.}
   }
 \end{frame}
 
@@ -388,11 +388,13 @@
   \mlsyscredit{H100 values: Hardware Acceleration, Lighthouse 11.1 (45 nm energies), Napkin Math 11.2, \S11.5.4. Measured curve: data labels from Chips and Cheese, 2023.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To bridge the memory wall, an H100 stages operands across four progressively slower tiers (Lecture 7 covered host transfers). Registers respond in a few cycles at about 0.1 pJ per access. Each streaming multiprocessor (SM) holds 228 KB of program-managed shared memory (about 17 nanoseconds, ns), backed by 50 MB of L2 cache (about 150 ns). HBM holds 80 GB at 3.35 TB/s, yet a dependent access (each read awaiting the prior address) takes about 273 ns (546 cycles at 2 GHz, above the chapter's ``100+'' note) and about 160 pJ per byte. In 2023, independent hardware-benchmarking site Chips and Cheese ran pointer-chasing (chained dependent-read) tests on an H100 PCIe card, measuring L1 at 22.4 ns, L2 at 159.7 ns, far-half L2 (the remote half of the split L2) at 294 ns, and HBM at 377.9 ns (17 times L1). Latency jumps when active data (the working set) spills past a tier.
+    No memory is both large and fast, so a chip uses several. We can walk outward from the arithmetic. Registers sit inside the compute units and answer in a few cycles. Each processor block, or SM, has 228 KB of shared memory, which answers in about 17 ns. The whole chip shares 50 MB of L2 cache, at about 150 ns. HBM holds 80 GB and takes about 273 ns, which is 546 clock cycles. Every step gives more room and a longer wait.
 
-    \notecue{Watch for}{Chips and Cheese tested a PCIe H100 (114 SMs, about 2 TB/s), not the higher-power SXM server module; energies remain 45 nm estimates.}
+    The chart on the right checks this on a real card. The website Chips and Cheese timed reads in which each address depends on the previous one, so no two can overlap. As the data grows, it stops fitting in one memory and spills into the next, and the latency jumps. From the first level to HBM, it rises 17 times.
 
-    \notecue{Next}{Calculate why HBM alone cannot feed H100 FP16 Tensor Cores without reuse.}
+    \notecue{Watch for}{The measured HBM latency, 377.9 ns, differs from our 273 ns. The test used the lower-power PCIe card, not the server version. The pattern is the same.}
+
+    \notecue{Next}{Many reads can overlap to hide this wait. Would HBM alone then be enough?}
   }
 \end{frame}
 
@@ -421,15 +423,13 @@
   \mlsyscredit{Hardware Acceleration, equation 3 (\S11.6.3) and Napkin Math 11.2. The 295$\times$ is derived; it is the FP16 ridge again.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Those latency cliffs show why single reads stall, and bandwidth widens the mismatch. By Equation 3, required bandwidth equals compute rate divided by arithmetic intensity (FLOPs per byte moved). An H100 delivers 989 TFLOP/s at FP16 with 3.35 TB/s of HBM3. With no reuse (1 FLOP/byte), compute required bandwidth and the shortfall ratio before reading on.
+    Latency can be hidden by asking for many values at once. Bandwidth cannot, because it limits how many bytes arrive per second in total. So we ask whether HBM could feed the H100 on its own.
 
-    \notecue{Check}{Dividing 989 TFLOP/s by 1 FLOP/byte yields 989 TB/s, 295 times above 3.35 TB/s. Assuming 3.35 TB/s is ample fails because any kernel reusing bytes fewer than 295 times waits on HBM. At 2 GHz, one cycle is 500 picoseconds (ps), so an HBM read stalls roughly 546 cycles. Kernels must therefore stage tiles in SRAM and registers for about 295 times reuse.}
+    The bandwidth we need is the compute rate divided by the arithmetic intensity, the number of operations done with each byte. Suppose there is no reuse, so each byte supports about one operation. The H100 can do 989 trillion operations per second. How much bandwidth would that take, and how does it compare with the 3.35 TB/s it has?
 
-    \notecue{Watch for}{The 295 times ratio is derived from Equation 3 rather than printed in Chapter 11, and equals Section 3's FP16 ridge point.}
+    \notecue{Check}{It would take 989 TB/s, which is 295 times more than HBM provides. A rate of 3.35 TB/s sounds like plenty, and for most computers it would be. Here it keeps the arrays busy less than 1 percent of the time. To close the gap, each byte must be used about 295 times once it arrives. That means holding it in SRAM and registers while the work is done.}
 
-    \notecue{Teach}{Give one minute in pairs to compute required bandwidth and the shortfall ratio before revealing 989 TB/s and 295 times.}
-
-    \notecue{Next}{See how bandwidth drops steeply across links off the package, from on-package HBM out to host memory and the network.}
+    \notecue{Teach}{Give pairs one minute to compute the bandwidth and the shortfall. Ask them to remember 295, because it returns in the next section.}
   }
 \end{frame}
 
@@ -451,15 +451,13 @@
   \mlsyscredit{Photo: FritzchensFritz (CC0), Wikimedia Commons. After Hardware Acceleration, \S11.5.4 and its margin figure (H100 class). The 52$\times$ is derived.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Stepping off the package drops bandwidth even further. On this opened 2016 NVIDIA Tesla P100 package (GP100 die), the GPU sits millimeters from four HBM2 stacks via thousands of short wires on a shared silicon base (interposer), matching the H100's co-packaged HBM3 layout. On an H100-class node, HBM delivers 3,350 GB/s, NVLink up to 450 GB/s in one direction across the GPU’s links, PCIe 64 GB/s to host DRAM, and the network about 50 GB/s (Lecture 7 covered overlapping host transfers; multi-node scaling lies outside this single-machine course). When a model exceeds HBM and offloads weights to host memory, predict which link carries them.
+    HBM is too slow for the arrays, and yet it is the fastest memory outside the chip. The photograph shows why. Four stacks of HBM sit right beside the GPU in this 2016 package, joined to it by thousands of short wires. Everything else is farther away.
 
-    \notecue{Check}{The answer is PCIe at 64 GB/s, a derived 52 times below HBM. Confusing NVLink (GPU-to-GPU) with PCIe (host-to-GPU) overstates one-way bandwidth about sevenfold. Section 2 thus shows why local reuse is essential before Section 3 combines both ceilings.}
+    The chart gives the rate of each connection on an H100-class machine, on a logarithmic scale. NVLink joins one GPU to another. PCIe joins the GPU to the host computer. The network joins one machine to the next. Now suppose a model does not fit in HBM, and some of its weights are kept in host memory. Which link must they cross?
 
-    \notecue{Watch for}{These are peak link rates; focus on the steep bandwidth drops across links rather than exact achieved bandwidth.}
+    \notecue{Check}{They cross PCIe, at 64 GB/s, which is 52 times slower than HBM. NVLink is faster, but it connects GPUs to each other and does not reach the host's memory.}
 
-    \notecue{Teach}{Ask for the prediction before revealing PCIe. In a 50-minute class, skip this taper and proceed to the Roofline section.}
-
-    \notecue{Next}{Enter Section 3 to combine peak compute and HBM bandwidth into the roofline model.}
+    \notecue{Teach}{Ask for the prediction before showing the answer. Skip in a 50-minute class, and say that weights kept in host memory arrive 52 times more slowly than from HBM.}
   }
 \end{frame}
 
@@ -468,20 +466,20 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 established the accelerator's arithmetic ceiling and Section 2 established its memory-bandwidth ceiling. Section 3 combines them to answer which ceiling limits any given neural network layer and which lever moves it.
-
-  \notecue{Next}{Recall the roofline equation from Lecture 2 and extend its ridge point across precisions.}
+  We now have two ceilings. The arrays limit how fast the chip can compute, and memory limits how fast it can be fed. A given layer will reach one of them first. This section finds out which, and what can be done about it.
 }
 \mlsysdivider{Which ceiling sets the limit: arithmetic or bytes?}{Hardware Acceleration, \S11.6}
 \section{Roofline}
 
 \mlsysnote{%
   \mlsysnotemeta{2 min}{Core}%
-  Recall from Lecture 2 that the roofline model of Williams et al. (2009) bounds attainable performance by $\min(R_{\text{peak}}, \text{BW} \times I)$, with its bandwidth slope and compute ceiling meeting at the ridge point $I_{\text{ridge}} = R_{\text{peak}} / \text{BW}$ (153 FLOP/byte on an A100 at 312 TFLOP/s over 2.04 TB/s). Here we quantify the H100 and extend that single-curve preview across number formats. Because each precision runs on its own datapath with a distinct $R_{\text{peak}}$, one chip carries a separate ridge per format. Below a path's ridge, kernels are bandwidth bound and gain only from fewer bytes or higher reuse; above it, they are compute bound and gain only from faster arithmetic.
+  The roofline from Lecture 2 puts both ceilings into one formula. A kernel can run no faster than the peak rate of the arithmetic. It also can run no faster than the bandwidth multiplied by $I$, the operations it performs per byte. Whichever is smaller is the limit.
 
-  \notecue{Watch for}{The roofline sets an upper bound. A kernel sitting well below both lines is stalled by launch overhead, latency, or poor parallelism, which profiling diagnoses (Lecture 12).}
+  The two are equal at the ridge point, which is the peak divided by the bandwidth. A kernel with fewer operations per byte than the ridge is bandwidth bound. It gets faster only if it moves fewer bytes or uses each byte more. A kernel above the ridge is compute bound, and only faster arithmetic helps.
 
-  \notecue{Next}{Plot all three H100 precision roofs and ridges on one log-log chart.}
+  In Lecture 2 we drew one roofline for an A100, with a ridge of 153. That was a simplification. A chip has different circuits for different number formats, and each has its own peak. One chip therefore has several ridges.
+
+  \notecue{Watch for}{The roofline says how fast a kernel could run, not how fast it does. A kernel far below both limits is being held back by something else, such as the cost of launching it.}
 }
 \mlsysfocus{The Roofline}{%
   $\displaystyle \text{Attainable} = \min\left(\Rpeak,\ \text{BW} \times I\right)$\\[0.6cm]
@@ -495,11 +493,13 @@
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.6 and 11.10, \S11.12 (Choquette 2023). Log-log axes.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Because narrower formats raise arithmetic throughput without widening HBM, one H100 SXM chip produces three roofs off the same 3.35 TB/s blue bandwidth slope on this log-log chart. At FP32 on general CUDA cores, peak throughput is 67 TFLOP/s, placing the ridge at about 20 FLOP/byte. At dense FP16 on Tensor Cores, the ceiling rises to 989 TFLOP/s, pushing the ridge to 295.2 FLOP/byte. At dense INT8, peak throughput reaches 1,979 TOPS, doubling the ridge to 590.7 ops/byte. Notice that a 100 FLOP/byte kernel is compute bound at FP32 yet bandwidth bound at both FP16 and INT8.
+    Here are the rooflines of one H100. The blue slope is its memory bandwidth, and all formats share it because they share the same HBM. The flat lines are the peaks. FP32 runs on the general-purpose cores and peaks at 67 TFLOP/s. FP16 runs on the Tensor Cores and reaches 989. INT8 doubles that again.
 
-    \notecue{Watch for}{Dense FP16 sits about 15 times above FP32 on the exact same chip. Comparing a kernel against the wrong precision's peak misclassifies its regime and distorts utilization (\S11.12).}
+    Each time the flat line rises, it meets the slope farther to the right, so the ridge moves from 20 to 295 to 591. Faster arithmetic therefore demands more reuse before it can be kept busy.
 
-    \notecue{Next}{Trace how the FP16 ridge has doubled across GPU generations and what that shift does to an unchanged kernel.}
+    Take a kernel that performs 100 operations per byte. In FP32 it is above the ridge and limited by arithmetic. In FP16 the same intensity is below the ridge, and it is limited by memory. The chip and the byte rate are the same, but the thing worth improving has changed.
+
+    \notecue{Watch for}{Always compare a kernel with the peak of the format it runs in. FP16 and FP32 peaks differ by about 15 times on this chip, so the wrong one gives the wrong diagnosis.}
   }
 \end{frame}
 
@@ -519,15 +519,13 @@
   \mlsyscredit{After Hardware Acceleration, figure 10 and Napkin Math 11.3; dense FP16 peaks and bandwidths from vendor datasheets (MLSysIM).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    The ridge climbs across GPU generations as well as precisions. From 2017 to 2024 across four NVIDIA generations, dense FP16 grew 18 times while HBM bandwidth grew 8.9 times, raising the ridge from 139 (V100) and 153 (A100) to 295 (H100) and 281 (B200). Move an unchanged 200 FLOP/byte FP16 kernel from A100 to H100 (3.2 times peak, 1.6 times bandwidth). Predict 3.2 times, 1.6 times, or in between.
+    The ridge also moves from one chip generation to the next. From 2017 to 2024, NVIDIA's FP16 arithmetic became 18 times faster and its memory bandwidth 8.9 times faster, so the ridge roughly doubled.
 
-    \notecue{Check}{The answer is in between, about 2.1 times. At $I = 200$, the kernel clears 153 on A100, compute bound at 312 TFLOP/s. On H100 it falls below the 295 ridge onto the attainable bandwidth slope at $3.35\text{ TB/s} \times 200 = 670$ TFLOP/s, leaving 989 TFLOP/s unreachable; switching ceilings gives $670/312 \approx 2.15$ times. Guessing 3.2 times assumes compute stays limiting; 1.6 times holds only below both ridges.}
+    Consider what that does to a program nobody has changed. Our kernel performs 200 operations per byte, the dashed line. We move it from an A100 to an H100, which has 3.2 times the peak and 1.6 times the bandwidth. Predict how much faster it runs.
 
-    \notecue{Watch for}{The gain lands between the 1.6 times bandwidth ratio and the 3.2 times compute ratio (Napkin Math 11.3) because the kernel changes ceilings between the two chips.}
+    \notecue{Check}{It runs about 2.1 times faster, between the two ratios. On the A100 the ridge is 153, so the kernel is above it and runs at the full 312 TFLOP/s. On the H100 the ridge is 295, and the kernel is now below it. Bandwidth allows it only 670 of the 989 TFLOP/s. Expecting 3.2 assumes that arithmetic is still the limit, and expecting 1.6 assumes that bandwidth always was.}
 
-    \notecue{Teach}{Give one minute to vote before plotting the kernel. In a 50-minute class, skip this chart; the H100's three ridges already teach ridge shifts.}
-
-    \notecue{Next}{Check whether this divergence holds across 53 accelerators from all vendors.}
+    \notecue{Teach}{Give one minute to vote before showing the kernel's line. Skip in a 50-minute class, and say that the FP16 ridge has doubled since 2017.}
   }
 \end{frame}
 
@@ -546,11 +544,13 @@
   \mlsyscredit{Hardware Acceleration, figure 11; data from Epoch AI, Machine Learning Hardware, 2026.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Is that rising ridge unique to NVIDIA, or industry-wide? Widening the view to 53 ML accelerators released since 2017 (Epoch AI 2026), normalized to Google's 2017 TPU v2, the earliest chip in the set with a 16-bit tensor rate, confirms the same split. Best dense FP16 throughput climbed roughly 55 times, steeper than NVIDIA alone because TPU v2's 16-bit baseline was modest, while best HBM bandwidth rose only 11 times. Since early 2025, top bandwidth plateaued near 8 TB/s, and new silicon shifted toward 8-bit and 4-bit floating-point (FP8 and FP4) arithmetic. Any kernel with fixed reuse loses achievable utilization every hardware generation.
+    Perhaps this is only one company's design choice. To find out, this chart covers 53 accelerators from every major vendor since 2017. Each line follows the best chip available at the time, compared with Google's TPU v2 from 2017. The red line, for 16-bit arithmetic, reaches about 55 times that starting point. The blue line, for memory bandwidth, reaches about 11 times.
 
-    \notecue{Teach}{In a 50-minute class, skip this industry survey and proceed directly to placing five real layers on the H100 roofline.}
+    So the gap is a property of the industry. Arithmetic is easier to add to a chip than bandwidth. Both lines have been flat since early 2025, and new designs now put their effort into 8-bit and 4-bit formats. Those raise the arithmetic peak again, and the ridge along with it. Software that does not find more reuse will leave more of each new chip idle.
 
-    \notecue{Next}{Compute arithmetic intensities for five layers against the H100's 295 FLOP/byte ridge.}
+    \notecue{Watch for}{The best arithmetic and the best bandwidth at a given date may belong to different chips, so the two lines do not give the ridge of any one device.}
+
+    \notecue{Teach}{Skip in a 50-minute class, and say that the gap between arithmetic and bandwidth appears across all vendors.}
   }
 \end{frame}
 
@@ -573,15 +573,13 @@
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.4, 11.5, 11.7, 11.8, 11.10.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Now apply the H100's 295 FLOP/byte FP16 ridge to five real layers from GPT-2 XL and ResNet-50. Divide FLOPs by bytes, compare against 295 FLOP/byte, and find each bandwidth-bound layer's peak fraction before reading on.
+    We can now use the ridge on real layers. The table lists five of them, with the operations each performs and the bytes it moves. For each one, divide operations by bytes and compare the result with 295. For the layers that fall below, multiply their intensity by 3.35 TB/s to find the fastest they could run.
 
-    \notecue{Check}{Only two layers clear 295 and run compute bound. GPT-2 XL QKV prefill (batch 8) reaches 1,046.7 FLOP/byte, and ResNet-50 stage-3 3x3 convolution (batch 32) reaches 563.1 by reusing each filter across every spatial position. Below 295, ceilings equal $3.35\text{ TB/s} \times I$. The fully connected (FC) head (30.5) reuses weights only across the batch, capping near 102 TFLOP/s (10.3 percent). LayerNorm (2.0, about 8 ops per element read and written) caps at 6.7 TFLOP/s (0.7 percent), and batch-one decode (1) at 3.4 TFLOP/s (0.3 percent). Assuming every matrix multiply is compute bound fails when reuse is low.}
+    \notecue{Check}{Only the first two are compute bound. The convolution applies one small filter at every position in the image, so its weights are used many times. The QKV projection reuses its weights across 8 prompts of 1,024 tokens each. The other three are below the ridge. The fully connected layer reuses its weights only across the 32 images in the batch, and can reach about 10 percent of peak. LayerNorm does little work on each value, and can reach 0.7 percent. Decoding uses each weight once per token, and can reach 0.3 percent. Decoding is almost all matrix multiplication, so the type of operation does not settle the question. Reuse does.}
 
-    \notecue{Watch for}{These numbers are analytical bounds derived from stated traffic models, not measured profiles.}
+    \notecue{Watch for}{These are upper limits computed from counted bytes, not measured speeds.}
 
-    \notecue{Teach}{Give three minutes in pairs to divide FLOPs by bytes, classify each layer, and compute peak fractions below 295.}
-
-    \notecue{Next}{Plot all five calculated operating points onto the H100 FP16 roofline.}
+    \notecue{Teach}{Give pairs three minutes to divide, classify, and compute the fraction of peak for the layers below 295.}
   }
 \end{frame}
 
@@ -591,13 +589,13 @@
   \mlsyscredit{Hardware Acceleration, figure 12 and Napkin Math 11.4 to 11.10 (interactive Explore figure: H100 Roofline Lighthouses). Bounds derived from traffic models (unmeasured).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Placing those five operating points on one H100 FP16 roofline reveals a single chip spanning more than two orders of magnitude of attainable speed. From left to right, decode sits at 0.3 percent of peak and LayerNorm at 0.7 percent, followed by the FC head at 10.3 percent, while stage-3 convolution reaches the compute ceiling and QKV prefill sits far along the flat roof. Each bandwidth-bound layer on the sloped side of the ridge (both the red low-intensity layers and the blue FC head) calls for a byte-saving lever. Kernel fusion (Lecture 7) keeps LayerNorm intermediates on chip, just as FlashAttention tiled roughly 0.75 FLOP/byte softmax through shared memory in Lecture 8b. Narrower precision halves weight bytes, and batching raises reuse.
+    Plotting the five layers shows how far apart they are. The same chip can run the two layers on the flat roof at up to its full speed, and can run decoding at only 0.3 percent of it.
 
-    \notecue{Watch for}{Fusion pays off only while the fused kernel fits inside registers and shared memory without collapsing occupancy, the active thread supply that hides latency.}
+    A layer's position also tells us what to try. The three on the slope need fewer bytes per operation. LayerNorm can be fused with its neighbors, as in Lecture 7, so that values stay on the chip between operations. FlashAttention in Lecture 8b did the same for softmax. The fully connected layer and decoding can use larger batches, which use each weight more often, or narrower weights, which take fewer bytes to read. The two on the roof already have enough reuse. For them, only faster arithmetic raises the limit.
 
-    \notecue{Teach}{In a 50-minute class, skip this plotted recap; the preceding table already derived every operating point.}
+    \notecue{Watch for}{Fusion has a limit of its own. The combined kernel must still fit in registers and shared memory. If it needs too much of them, the GPU can run fewer threads at once and loses speed.}
 
-    \notecue{Next}{Compare this analytical roofline against a real kernel plotted by NVIDIA Nsight Compute.}
+    \notecue{Teach}{Skip in a 50-minute class, because the table has already given every point on this plot.}
   }
 \end{frame}
 
@@ -627,13 +625,13 @@
   \mlsyscredit{Screenshot: NVIDIA, Nsight Compute Profiling Guide, Roofline Charts (documentation v2026.3.1). GPU and kernel not named in the guide.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Those five points were analytical ceilings, not measurements. To see where real code actually lands, engineers plot measured kernels under the same roofs using a GPU kernel profiler such as NVIDIA Nsight Compute. Here the measured kernel dot sits inside the memory-bound region, with the vertical arrow up to the roof marking headroom to improve. Notice that the dot sits more than two orders of magnitude below the memory roof while DRAM utilization reports just 0.34 percent of peak. Bandwidth is therefore not limiting this kernel yet; too little parallelism, launch overhead, or latency holds it down. The roofline sets the ceiling, the profiler reveals the gap, Lecture 11b shows how to close it, and Lecture 12 measures real workloads.
+    Those five points were calculated. To see where real code lands, engineers use a profiler, which measures a kernel as it runs. This is a screen from NVIDIA's profiler, Nsight Compute, and it draws the same roofline. The sloped line is memory bandwidth, the flat lines are arithmetic, and the blue dot is one measured kernel.
 
-    \notecue{Watch for}{This documentation screenshot shows an unnamed GPU and kernel, not one of the five layers analyzed above.}
+    The dot is under the slope, so we might conclude that memory limits it. But it uses only 0.34 percent of the available bandwidth, so more bandwidth would not help. Something else is holding it back, such as too little parallel work or the cost of launching it. The orange arrow shows how much faster it could run. The roofline tells us what is possible, and the profiler tells us how far away we are.
 
-    \notecue{Teach}{In a 50-minute class, skip this profiler chart and move straight to batching's effect on arithmetic intensity.}
+    \notecue{Watch for}{This kernel is not one of our five. Its 0.34 percent is a share of bandwidth, while the 0.3 percent for GPT-2 decoding was a share of peak arithmetic.}
 
-    \notecue{Next}{Once a kernel actually reaches the memory roof vertically, see how batching slides it rightward across the H100 ridge.}
+    \notecue{Teach}{Skip in a 50-minute class, and say that a profiler shows how far real kernels fall below the roofline.}
   }
 \end{frame}
 
@@ -652,15 +650,13 @@
   \mlsyscredit{Hardware Acceleration, equation 5 and Napkin Math 11.9. Crossing near 415 derived from equation 5.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Once a dense kernel reaches the memory roof vertically, batching slides it rightward along the slope. Take a $2048\times 2048$ FP16 linear layer ($n = 2048$) facing the 295 FLOP/byte H100 ridge (Napkin Math 11.9). Equation 5 divides operations ($2Bn^2$) by two bytes each for $n\times n$ weights, $B\times n$ inputs, and $B\times n$ outputs, giving $Bn/(n + 2B)$. At batch 1, intensity is about 1. Predict what batch clears the ridge.
+    For a kernel on the slope, we need more operations per byte, and batching is one of the simplest ways to get them. This example is a dense layer with a 2,048 by 2,048 weight matrix. With one input, each weight is read and used once, so the intensity is about 1. With two, the same read serves twice the work. As long as weights make up most of the traffic, the intensity is about equal to the batch size. Predict the batch size that clears the H100's ridge of 295.
 
-    \notecue{Check}{Solving Equation 5 for $I = 295.2$ yields a crossing near $B \approx 415$ (derived here, not in the chapter), verified at batch 512 (341.3). While weights dominate, $I \approx B$ (about 1 at batch 1, 31 at batch 32), so guessing 32 underestimates tenfold. At large $B$, input and output bytes bend the curve.}
+    \notecue{Check}{It crosses near 415. Our rule would suggest 295, but that falls short, because every input also has to be read and every output written. At large batches those bytes add up, and the curve bends.}
 
-    \notecue{Watch for}{Batching queues requests to build reuse, the throughput-latency trade-off of Lecture 13.}
+    \notecue{Watch for}{Requests must wait while a large batch fills. Lecture 13 takes up that trade.}
 
-    \notecue{Teach}{Ask for a crossing-batch guess before revealing the curve. In a 50-minute class, skip this chart and state the 1, 31, 341 progression in one sentence.}
-
-    \notecue{Next}{Quantify how INT8 helps twice on hardware by halving bytes and doubling multipliers.}
+    \notecue{Teach}{Ask for a guess before showing the curve. Skip in a 50-minute class, and say that intensity rises from about 1 to 31 to 341 at batches of 1, 32, and 512.}
   }
 \end{frame}
 
@@ -679,9 +675,11 @@
   \mlsyscredit{Hardware Acceleration, \S11.4.5, Lighthouse 11.1, footnote 17 (Choquette 2023). Floors are 8.2 GFLOP over each peak.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Batching raises reuse at fixed precision; narrowing values from FP16 to INT8 brings two distinct advantages in silicon. First, smaller 8-bit multipliers pack twice as many units into the same die area, doubling the H100's dense roof from 989 TFLOP/s at FP16 to 1,979 TOPS at INT8. Meanwhile, each value shrinks to 1 byte, so the same 3.35 TB/s of HBM moves twice as many values while the dense INT8 ridge doubles to 591. Applying those roofs to ResNet-50's 8.2 GFLOP per image lowers the compute floor from about 8 microseconds at FP16 to about 4 microseconds at INT8, far below actual single-image latency as the synthesis revisits. Finally, 2:4 sparse Tensor Cores double throughput again to 3,958 TOPS INT8 exclusively for 2:4-pruned weights (Lecture 10).
+    Another way up the slope is to make each value smaller, and this brings us back to INT8. It helps in two separate ways. A value takes one byte instead of two, so the same memory delivers twice as many values. An 8-bit multiplier is also smaller than a 16-bit one, so the chip fits more of them, and the peak doubles from 989 to 1,979 trillion operations per second.
 
-    \notecue{Next}{Look inside the hardware multiplexer that lets a 2:4 sparse Tensor Core reach that sparse ceiling.}
+    On the right we divide the 8.2 billion operations in one ResNet-50 image by each peak. At full speed, the arithmetic would take 8 microseconds in FP16 and 4 in INT8. Remember how short those times are. In our opening puzzle, one image took about 0.3 milliseconds, so arithmetic cannot be where most of that time went.
+
+    \notecue{Watch for}{The smaller values help only if the kernel really computes in INT8. If it unpacks them to a wider format first, it still pays for the wider arithmetic.}
   }
 \end{frame}
 
@@ -692,11 +690,13 @@
   \mlsyscredit{Hardware Acceleration, \S11.4.5 (interactive Explore figure: 2:4 Structured Sparsity GEMM). H100 sparse INT8 peak: 3,958 TOPS.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    To reach that 3,958 TOPS sparse ceiling on Lecture 10's 2:4 structured sparsity without sparse-index slowdowns, the Tensor Core routes operands in fixed-width silicon. Start with an 8-element weight vector holding two 4-element groups, each with two nonzeros, paired against dense activations $x = [1..8]$. Dense execution runs 8 MACs to produce 73. The compressed 2:4 encoding instead packs the weights into 4 values $[2, 3, 4, 5]$ plus 2-bit within-group indices $[00, 11, 01, 10]$. Those indices drive a compact 4-to-2 hardware multiplexer (MUX) that selects the matching activations $[1, 4, 6, 7]$ without scattered memory reads. The Tensor Core then executes 4 MACs instead of 8 for the exact sum 73. Unstructured 50 percent sparsity misses this 2 times speedup because varying nonzero counts per group break fixed-width multiplexer routing and leave lanes idle.
+    The last slide mentioned one more doubling, from sparsity. In Lecture 10 we pruned weights in a two-of-four pattern, which keeps at most two nonzero weights in every group of four. This is how the hardware uses that pattern.
 
-    \notecue{Teach}{In a 50-minute class, skip the sparse MUX walkthrough and proceed directly to the INT8 ridge diagnosis.}
+    At the top left are eight weights, and half of them are zero. Ordinary hardware would multiply all eight. Here only the four nonzero weights are stored, each with a 2-bit tag that gives its position in the group. A small selector circuit, called a multiplexer or MUX, reads the tags and picks the four inputs that match. Four multiplications then give the same sum, 73.
 
-    \notecue{Next}{Return to dense INT8 and diagnose why quantizing ResNet-50 can drop a compute-bound convolution below the ridge.}
+    The fixed pattern is what makes this work. Every group sends exactly two weights to the multipliers, so the wiring never changes and no multiplier waits. If half the weights were zero in random places, some groups would have four values and others none, and most of the gain would be lost.
+
+    \notecue{Teach}{Skip in a 50-minute class, and say that a selector circuit lets the chip skip zeros when they follow a fixed pattern.}
   }
 \end{frame}
 
@@ -711,13 +711,13 @@
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.6 (batch 32, one read of input and weights, one write of output).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Because dense INT8 lifts the ridge from 295 to 591 at fixed bandwidth, a layer can fall below the roof. Consider three ResNet-50 layers at batch 32 (Napkin Math 11.6). At FP16, only stage-3 3x3 convolution (563 FLOP/byte) clears 295; after INT8 conversion, the profiler flags it bandwidth bound. Diagnose why and name the fix.
+    INT8 doubles the peak and leaves the bandwidth alone, so the ridge moves from 295 to 591. A layer that was above the old ridge can end up below the new one. The top group of bars is the stage-3 convolution from our table. In FP16 it stood at 563, and arithmetic limited it. After the model is converted to INT8, a profiler reports that memory limits it. What happened, and how would you fix it?
 
-    \notecue{Check}{INT8 doubled peak compute at fixed HBM bandwidth. If weights turn INT8 while activations stay FP16 between layers, intensity rises only to about 569 (below 591), because at batch 32 input and output activations dwarf the tiny shared 3x3 weights. Keeping activations INT8 halves all bytes, raising intensity to 1,126 and restoring compute-bound execution. Blaming slow INT8 hardware fails; FP16 activation traffic causes the drop. Stage-2 3x3 sits below both ridges (287, 574), and stage-2 1x1 channel expansion stays far below (51, 102). Section 3 thus shows intensity must match each precision's ridge (part of Lecture 10b's 5.9 times gain).}
+    \notecue{Check}{The weights were converted, but the activations passed between layers stayed in FP16. This filter is small, and at batch 32 nearly all of the bytes are activations. Shrinking only the weights barely changes the traffic, so the intensity rises to 569 while the ridge rises to 591. The INT8 hardware is not slow. It is waiting for data. The fix is to keep the activations in INT8 as well, which halves all of the bytes and raises the intensity to 1,126.}
 
-    \notecue{Teach}{Give two minutes in pairs to explain the regression and propose the fix.}
+    \notecue{Watch for}{Not every layer in a compute-bound model is compute bound. The two stage-2 layers are below the ridge in both formats.}
 
-    \notecue{Next}{Enter Section 4 to bound whole-job speedups under Amdahl's law and compare all five lighthouses.}
+    \notecue{Teach}{Give pairs two minutes to explain the change and propose a fix.}
   }
 \end{frame}
 
@@ -726,9 +726,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 3 bounded one layer at a time on the roofline. Section 4 steps back to ask how much a faster chip can speed up the whole job, which resource each workload exhausts first, and how power envelopes constrain mobile silicon.
-
-  \notecue{Next}{Apply Amdahl's law to ResNet-50 and GPT-2 decode on an H100.}
+  So far we have looked at one layer at a time. Nobody waits for a layer, though. They wait for the whole job, which includes work the accelerator never sees. This section asks how much a faster chip helps the job, and what else can limit it.
 }
 \mlsysdivider{How much can a faster chip speed up the whole job?}{Hardware Acceleration, \S11.1, \S11.6 (Lighthouse 11.2), \S11.10, \S11.11}
 \section{The Limit}
@@ -751,11 +749,13 @@
   \mlsyscredit{After Hardware Acceleration, figure 2 and equation 1; Lighthouse 11.2 (an illustrative scenario: 1,979 TOPS against about 8 TOPS).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Even a 247-fold faster matrix path never speeds up an entire job by 247 times. Applying Lecture 1's Amdahl's law to Chapter 11 Lighthouse 11.2 plots accelerated gain $G$ on a log horizontal axis against accelerated fraction $p$ vertically. For ResNet-50 with $p = 0.95$ and $G = 247$ (1,979 INT8 TOPS versus an assumed 8 TOPS CPU), whole-job speedup is $1/(0.05 + 0.95/247) = 18.6$ times. Past $G \approx 100$, contours flatten because the unaccelerated 5 percent (data loading and preprocessing) caps speedup at 20 times, so shrinking that 5 percent beats buying faster matrix units. For GPT-2 decode with $p = 0.80$, even $G = 247$ reaches only 4.9 times against a 5 times ceiling. Because decode is bandwidth bound, its actual gain is the 16.8 times bandwidth ratio (3.35 TB/s HBM over 200 GB/s server DRAM), pulling speedup down to 4.0 times.
+    Amdahl's law, from Lecture 1, answers the first question. Let $p$ be the share of the time that the accelerator speeds up, and $G$ how much it speeds it up. Suppose the H100 multiplies matrices 247 times faster than a CPU, and that this covers 95 percent of ResNet-50's time. The job becomes only 18.6 times faster. The other 5 percent, such as loading and preparing images, takes as long as before, and it caps the speedup at 20 however fast the chip is.
 
-    \notecue{Watch for}{The 8 TOPS CPU is the chapter's illustrative scenario baseline rather than a single measured processor.}
+    GPT-2 decoding has more work outside the matrix path, so its cap is 5. It also has a second problem. We know that memory limits it, so faster arithmetic is not the gain it receives. Its gain is the ratio of the two memory bandwidths, which is 16.8, and its speedup falls to 4.0.
 
-    \notecue{Next}{Compare which hardware resource each of the five course lighthouses exhausts first on one H100.}
+    On the chart, moving right means buying a faster chip. Past a certain point the bands turn flat, and only moving up, to a larger accelerated share, helps.
+
+    \notecue{Watch for}{The 247 assumes a CPU that does about 8 trillion INT8 operations per second, which is an illustration and not a measurement.}
   }
 \end{frame}
 
@@ -778,9 +778,13 @@
   \mlsyscredit{Hardware Acceleration, table 17 (\S11.11).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    ResNet-50 and GPT-2 decode already hit two different ceilings on the same H100. Comparing all five course lighthouses on one H100 (Table 17) turns that contrast into a selection rule. First, ResNet-50 exhausts arithmetic once batched, rewarding INT8 Tensor Cores. Second, MobileNetV2 is small enough that kernel launch overhead and memory bandwidth on its depthwise convolution layers limit it on an H100, making a phone NPU a better match. Third, GPT-2 XL decode rereads 3 GB of FP16 weights per token and exhausts HBM bandwidth. Fourth, DLRM holds 100 GB of FP32 embedding tables (50 GB at FP16) that overflow the H100's 80 GB capacity before compute or bandwidth even engage, so only added memory capacity helps. Fifth, keyword spotting (400 KB FP16, 20 million FLOPs, or MFLOP) wastes an H100 and belongs on a milliwatt microcontroller. Choose hardware by the resource a workload exhausts first; on their target phone and microcontroller chips, MobileNetV2 and keyword spotting live under tight power budgets.
+    We have now met several different limits, and our five lighthouse models show that each can come first. Imagine running all five on the same H100.
 
-    \notecue{Next}{Step down from 700 W datacenter GPUs to the tight power budget of mobile chips.}
+    ResNet-50 is limited by arithmetic in its large convolutions, so INT8 helps it. MobileNetV2 is so small that launching its kernels takes much of the time, and its depthwise layers have little reuse. GPT-2 XL reads every weight for every token and is limited by bandwidth. DLRM, the recommendation model, has 100 GB of tables in FP32, and the chip holds 80 GB. It runs out of room before speed matters, so it needs more memory or narrower values. Keyword spotting barely touches the chip at all.
+
+    No single number on a specification sheet would have told us this. The way to choose a chip is to find the resource the workload runs out of first, and buy more of that.
+
+    \notecue{Next}{MobileNetV2 and keyword spotting were built for much smaller devices. What limits a chip there?}
   }
 \end{frame}
 
@@ -801,11 +805,11 @@
   \mlsyscredit{Hardware Acceleration, \S11.10 (Heterogeneous SoC Design; CMOS dynamic power scaling). Photo: Sonic8400 (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Unlike a 700 W server accelerator, mobile silicon like Lecture 10's Apple A12 system-on-chip (SoC) packs a CPU, GPU, NPU, and image signal processor (ISP) on one die sharing one low-power memory (LPDDR) bus inside a fanless 3 to 5 W sustained envelope (10 to 15 W burst only). Recall from Lecture 2's power wall that dynamic complementary metal-oxide-semiconductor (CMOS) power follows $P_{\text{dyn}} = \alpha C V^2 f \propto f^3$ when voltage $V$ scales proportionally with clock $f$, with switching activity $\alpha$ (fraction of gates switching per cycle) and capacitance $C$. Doubling $f$ costs about 8 times the power, and cutting $f$ 20 percent saves far more than 20 percent power, explaining wide arrays at moderate clocks like TPU v1 at 700 MHz. Under sustained load, thermal governors apply dynamic voltage and frequency scaling (DVFS) to cut $V$ and $f$ (measured in Lecture 12), while CPU fallbacks force cache flushes (writing cached data back to DRAM), layout transposes (reordering tensor elements in memory), and shared-bus contention.
+    On a phone the first limit is heat. A server accelerator can draw 700 watts because fans or liquid carry the heat away. A phone has no fan and can sustain only 3 to 5 watts, for everything on the chip in this photograph. The CPU, the graphics processor, the neural processor, and the camera processor share that power, and they share one path to memory as well.
 
-    \notecue{Watch for}{Short burst benchmarks hide DVFS throttling; sustained power defines mobile throughput.}
+    Power depends on the square of the voltage times the clock speed. A faster clock also needs a higher voltage, so power grows roughly with the cube of the clock. Doubling the clock doubles the speed and costs about 8 times the power. Adding multipliers at the same clock also raises the peak speed, and the power grows only in proportion. This is why accelerators prefer wide arrays at moderate clocks, and it is one reason the first TPU could run at 700 MHz.
 
-    \notecue{Next}{Put Amdahl's law, the roofline, and precision peaks to work on three hardware claims.}
+    \notecue{Watch for}{A short benchmark can finish before the phone heats up. After that the phone lowers its clock, so the sustained speed is the one users get.}
   }
 \end{frame}
 
@@ -832,13 +836,11 @@
   \mlsyscredit{Hardware Acceleration, equation 1; Lighthouse 11.2 (illustrative scenario); \S11.12. Table quoted from nvidia.com/en-us/data-center/h100, retrieved 2026-10-19.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Judge the three statements on the left beside NVIDIA's H100 SXM spec table on the right as true or false before reading on.
+    These three claims all sound reasonable, and each one can be checked with an idea from this lecture. Decide whether each is true or false. The specification table on the right will help with the third.
 
-    \notecue{Check}{All three are false. First, a 247 times faster matrix path gives ResNet-50 only 18.6 times when 5 percent stays unaccelerated (assuming an 8 TOPS CPU). Second, although an A100 has 4.8 times the FP16 peak of a smaller NVIDIA T4 inference GPU (312 versus 65 TFLOP/s), batch-one inference is bandwidth bound; ceilings differ by 6.4 times (2.04 TB/s HBM2e versus 320 GB/s graphics DRAM, GDDR6), so peak compute adds nothing. Claim 2 fails because batch one sits on the bandwidth slope. Third, H100 peaks span 15-fold (989 dense FP16 versus 67 FP32), and starred rows assume 2:4 sparsity, halving 1,979 FP16 to 989 dense. That closes Section 4, uniting Amdahl, bandwidth, precision, and power limits.}
+    \notecue{Check}{All three are false. The first forgets the 5 percent of ResNet-50's time that the chip does not speed up, which holds the gain to 18.6. The second uses the wrong ratio. At batch one these chips wait for memory, so we compare bandwidths. The A100 has 6.4 times the bandwidth of the T4, a smaller GPU for inference, and its extra arithmetic adds nothing. The third ignores the number format. The H100's FP16 peak is about 15 times its FP32 peak. The table adds a trap, because the starred rows assume two-of-four sparsity. For ordinary dense work, the 1,979 becomes 989.}
 
-    \notecue{Teach}{Run peer instruction by having students vote individually, discuss one minute, and revote before revealing the answers. In a 50-minute class, skip this vote or cover claim 2 alone.}
-
-    \notecue{Next}{Return to Google's TPU and Lecture 10b's INT8 puzzle to synthesize every hardware mechanism.}
+    \notecue{Teach}{Vote individually, discuss for one minute, then vote again before showing the answers. In a 50-minute class, skip this slide or use the second claim alone.}
   }
 \end{frame}
 
@@ -860,11 +862,13 @@
   \mlsyscredit{Photo: Jouppi et al., ISCA 2017, figure 3 (Google). Hardware Acceleration, Example 11.1, footnotes 2 and 6, \S11.8.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Everything built across Sections 1 through 4 now answers our driving question and resolves both opening puzzles. For the TPU question, shown beside the first TPU card, the answer is C. Because a 32-bit DRAM read costs 173 FP32 multiplies, TPU v1 held activations inside a 24 MB on-chip buffer and reused each operand 256 times across its 256 by 256 systolic array, keeping dense above-ridge layers fed at just 700 MHz. For Lecture 10b's ResNet-50 puzzle, which compared INT8 against an FP32 baseline rather than half precision, the two batch sizes sit in different regimes. At large batch, ResNet-50 sits near the compute roof, where the faster INT8 Tensor Core datapath yields the 5.9 times throughput ratio (measured INT8 against modeled FP32). At batch one, INT8 math takes only about 4 microseconds inside a pass of about 0.3 ms dominated by launch overhead and memory traffic, leaving only a 1.3 times gain.
+    We can now answer both opening questions. The first TPU won with option C. A read from DRAM costs as much energy as 173 multiplies, so the chip was designed to avoid such reads. It kept activations in a 24 MB buffer beside the arithmetic, and its array used each value 256 times before letting it go. A slow clock was no handicap, because 65,536 multipliers were working on every tick.
 
-    \notecue{Teach}{After confirming C, ask who switched their opening vote away from A.}
+    The second question was why INT8 helped ResNet-50 so much more at large batch. With many images, the large convolutions sit near the arithmetic ceiling, and INT8 raises that ceiling. With one image, the arithmetic takes about 4 microseconds out of a pass of 0.3 milliseconds. Most of the rest is the fixed cost of launching kernels. That cost does not depend on the number format, so INT8 can do little about it.
 
-    \notecue{Next}{Consolidate the four core takeaways from Part 1.}
+    Both answers have the same form. A chip delivers its speed only when its arithmetic is what the work is waiting for.
+
+    \notecue{Teach}{After confirming C, ask who has changed their opening vote.}
   }
 \end{frame}
 
@@ -877,11 +881,11 @@
   \end{enumerate}\endgroup
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    These four principles weave the lecture's four sections into one diagnostic habit for today's driving question. First, the opening chip and memory-feeding sections showed through the energy ladder, the first TPU's systolic array, and HBM's bandwidth shortfall that moving bytes dominates arithmetic, so silicon wins through local reuse. Second, the roofline section's multi-precision ceilings and generational curve showed that peak compute over bandwidth sets a separate, climbing ridge for each number format. Third, placing real vision and language layers across that ridge separated byte-saving levers (fusion, narrower formats, batching) from faster matrix paths, while warning that narrower math can strand a layer if activations stay wide. Fourth, the closing section's Amdahl bounds and five-lighthouse comparison showed that unaccelerated work and the first exhausted resource (arithmetic, bandwidth, capacity, or power) govern whole-job speedup.
+    These four points answer the question we began with. Moving a byte costs more than computing on it because the byte has to come from far away, and accelerators respond by using it many times once it arrives.
 
-    \notecue{Teach}{Ask students which slide taught each takeaway; if tight on time, stress the first (reuse over movement) and third (which lever works below versus above the ridge).}
+    The second point turns that into a number. The ridge is how much reuse a chip needs, and it depends on the number format. The third says what to do with it. We compare a layer with the ridge before choosing an improvement, because the improvements that help on one side do nothing on the other. The fourth is a reminder to look beyond the layer. Work outside the accelerator limits the job, and different models run out of different things, whether arithmetic, bandwidth, memory capacity, or power.
 
-    \notecue{Next}{Consider three open architectural questions.}
+    \notecue{Teach}{Ask which slide taught each point. If time is short, stress the first and the third.}
   }
 \end{frame}
 
@@ -894,9 +898,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Those four principles leave three open architectural questions with no single answer. First, should designers chase higher arithmetic intensity or spend silicon on bandwidth, a trade-off Lecture 12 revisits? Second, across the five lighthouses, should one general accelerator serve all regimes, or should each regime get a specialized chip? Third, how should engineers weigh single-vendor software speed against ecosystem lock-in?
-
-    \notecue{Next}{Review the Chapter 11 reading, interactive figures, and foundational architecture papers.}
+    Engineers still disagree about these three questions. The first asks who should respond to the rising ridge, the people who design models or the people who design chips. The second asks whether one chip can serve workloads that run out of such different things. The third is about software. A mature set of tools saves everyone time, and it also makes it hard to leave the vendor who provides it.
   }
 \end{frame}
 
@@ -912,9 +914,11 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Read Chapter 11 (\S11.1 to \S11.6, \S11.10, and \S11.11), work Checkpoints 11.3 and 11.5 alongside Napkin Math 11.1, 11.5, 11.6, 11.9, and 11.10 by hand, and try the three interactive explorers. Each listed paper backs one pillar of this lecture. Jouppi et al. cover the 2017 TPU and the 2021 7 nm update, Williams et al. introduce the Roofline model, Sze et al. survey neural-network dataflows and data reuse, and Horowitz lays out the energy ladder. Complete the TinyTorch acceleration modules if assigned.
+    The chapter sections listed here cover this lecture. The five worked examples are worth doing by hand, because they are the calculations we did in class. The interactive figures let you step through the systolic array, the sparse selector, and the H100 roofline.
 
-    \notecue{Next}{Continue to Lecture 11b on mapping computations onto chips to reach these ceilings.}
+    Among the papers, Jouppi and colleagues describe the first TPU, and Williams and colleagues introduce the roofline. Sze and colleagues survey the ways chips reuse data, which prepares you for the next lecture. Horowitz is the source of the energy figures.
+
+    \notecue{Teach}{If the TinyTorch acceleration module is assigned, pair it with this reading.}
   }
 \end{frame}
 
@@ -930,9 +934,9 @@
   \end{columns}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    A hardware ceiling does not guarantee delivered speed. Part 1 established the roofline ceilings; Lecture 11b (Part 2) examines how kernels and compilers actually reach them by choosing loop traversal order, tiling data into on-chip buffers, and matching tensor shapes to hardware tile sizes.
+    The roofline tells us that this convolution could run at 989 TFLOP/s. It does not tell us how. A careless program on the same chip can do the same arithmetic and refetch its data again and again, and it will run far below the line.
 
-    \notecue{Next}{Lecture 11b (Hardware Acceleration, Part 2) dissects why the exact same matrix multiply runs 75 times faster on one GPU under an optimized memory mapping than under a naive kernel.}
+    \notecue{Next}{Lecture 11b asks how software arranges the work, choosing what to keep on the chip and in what order to compute, so that a kernel comes close to its roofline.}
   }
 \end{frame}
 

@@ -75,11 +75,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 4 (Part 1) built and released a dataset that a team can trust. Part 2 asks two operational questions. First, does that release reach the accelerator as fast as the hardware computes? Second, do live inputs still match the training distribution? Two running systems carry the lecture. ResNet-50 on one NVIDIA A100 accelerator, both familiar from earlier lectures, anchors data delivery. The keyword spotter from Part 1 anchors drift and data debt, the accumulated cost of implicit coupling and missing documentation across a data stack.
+  Part 1 of this lecture ended with a dataset that a team can trust. That dataset is still sitting on a disk. Today we follow it out into use, and two things can go wrong there. The first is speed, because the data has to reach the accelerator as fast as the accelerator can compute. The second is time, because the world keeps changing after the dataset is finished. We study the first problem with ResNet-50, the image classifier from earlier lectures, training on one NVIDIA A100. We study the second with the keyword spotter from Part 1. In both cases the hard part is that nothing raises an error.
 
-  \notecue{Teach}{The full lecture runs 71 minutes. Skipping the optional slides yields a 50.5-minute core path.}
-
-  \notecue{Next}{Begin with two silent production failures, data-stalled training runs and a six-month wake-word regression.}
+  \notecue{Teach}{The full lecture runs 71 minutes. Skipping the optional slides leaves a 50.5-minute core path.}
 }
 \mlsystitle{Data Engineering, Part~2}{A released dataset must still reach the accelerator as fast as it computes and stay close to the data the world now sends; neither failure raises an error.}{cover_data_engineering_blueprint.png}
 
@@ -95,15 +93,15 @@
   \mlsyscredit{Left: Mohan et al., ``Analyzing and Mitigating Data Stalls in DNN Training,'' VLDB 2021. Right: Data Engineering, \S4.12 (illustrative scenario).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Neither of these two systems crashed, yet both failed silently in production. In a measured VLDB 2021 study across nine vision and audio models, Mohan et al. found that data-fetching and preprocessing stalls dominated training. Coordinating caching and loading cut training time by up to $5\times$ on identical models and accelerators. Beside it sits the illustrative keyword spotter from Part 1. Six months after launch, detection sits four points below the 98\% target with zero code changes. Decide which metric would have exposed each failure, and when.
+    Here are two systems that had serious problems and reported no error. On the left, researchers measured nine vision and audio models and found that training often spent much of its time waiting for data. A better data loader made training up to five times faster on the same accelerators. On the right, in an invented scenario, is the keyword spotter from Part 1. It launched at 98\% detection. Six months later it had fallen four points below that target, although no one had changed the model.
 
-    \notecue{Check}{For stalled training, track the per-step input wait share against compute time, which appears immediately during training. For the keyword spotter, track live input distributions paired with fresh labeled detection rates after launch.}
+    Someone has to be watching the right number to notice either one. For each system, decide what that number is and when it would have shown the problem.
 
-    \notecue{Watch for}{Training loss curves, which track the training objective over steps, and held-out test accuracy seem like natural checks, but neither helps. A stalled run still converges, only slower in wall-clock time, and a static test set reflects only launch-day data.}
+    \notecue{Check}{For the slow training run, measure the share of each step spent waiting for input, which is visible within the first few steps. For the keyword spotter, compare live inputs with the training data, and keep checking detection on freshly labeled audio after launch.}
+
+    \notecue{Watch for}{Training loss hides the first failure, because a starved run still learns and only takes longer. Test accuracy hides the second, because the test set was fixed on launch day.}
 
     \notecue{Teach}{Give pairs two minutes to discuss before sharing.}
-
-    \notecue{Next}{Recall the Part 1 release fields that make post-launch regressions traceable.}
   }
 \end{frame}
 
@@ -127,13 +125,13 @@
   \mlsyscredit{Data Engineering, \S4.8 (table 5).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Diagnosing a silent regression like the wake-word drop requires the release record built before launch. Before reading the safeguards, recall two fields the Part 1 keyword spotter (KWS) release stores for every clip and the failure each prevents. An audio content hash stops duplicate clips from crossing splits. A split derived from a hash of the speaker key keeps every voice inside one split. A label paired with its rubric version separates rule edits from data shifts. Recording the feature configuration and code commit stops training-serving skew, where live preprocessing diverges from training. Segment 5 uses these exact fields to isolate a live regression.
+    When a deployed model gets worse, the first question is what went into it. Part 1 answered that question in advance by writing a record for every clip in the keyword spotting (KWS) release. Try to name two of the recorded fields, and say what would go wrong without each one, before you read the table.
 
-    \notecue{Check}{Verify that each field you named matches its specific failure mode. A tempting mix-up is pairing the audio content hash with speaker leakage, when only the speaker-key hash prevents one voice from appearing in both training and test.}
+    \notecue{Check}{The content hash identifies the audio itself, so the same clip cannot sit in both training and test. The hash of the speaker key decides the split, so one person's voice stays on one side. These two are easy to confuse, since both keep test data separate, but the first catches repeated clips and the second catches repeated people. The rubric version says which labeling rules were in force. The feature configuration and code commit let us rebuild the exact preprocessing, which guards against training-serving skew, where the live system computes features differently from training.}
 
-    \notecue{Teach}{Give one minute of solo recall, or run it orally if short on time, before revealing the table.}
+    \notecue{Teach}{Give one minute of solo recall before showing the table, or run it orally if time is short.}
 
-    \notecue{Next}{Preview today's four engineering goals and the two running systems that carry them.}
+    \notecue{Next}{We will need these fields again at the end of the lecture, when we debug the keyword spotter.}
   }
 \end{frame}
 
@@ -164,9 +162,11 @@
   \threadstrip{1}{1}{1}{0}{0}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    With that trusted release in hand, today's driving question asks how to verify that a data pipeline keeps pace with both the accelerator and the outside world. Four learning outcomes organize the five segments across two running systems. For data delivery, ResNet-50 on one A100 accelerator sustains 3,200 images/s at 150 KB per compressed JPEG image, stressing storage, decoding, and transfer far harder than 1-second audio clips. For drift and data debt, the keyword spotter from Part 1 carries the second half. Along the bottom, the course thread strip highlights both halves of the dual mandate on the Data factor of the iron law.
+    The two failures give the lecture its two halves. In the first half we keep pace with the accelerator. We ask what it costs to move data, which stage of the input pipeline is slowest, and how to make each sample smaller. ResNet-50 is a good test case because it consumes thousands of images every second, so any weakness in the data path shows quickly.
 
-    \notecue{Next}{Enter Segment 1 to price moving a dataset across regions and match storage tiers to access patterns.}
+    In the second half we keep pace with the world. We ask how to notice that live data has changed, and then how to find out why the model got worse. The keyword spotter is the test case there, because we already know how its dataset was built.
+
+    The strip at the bottom places the lecture in the course. We are working on the data term of the iron law, and we care about both parts of the dual mandate, being right and being fast enough.
   }
 \end{frame}
 
@@ -175,9 +175,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Delivery starts before training even runs, because large datasets behave as if they have physical mass. Moving bytes across regions or storage tiers costs time, energy, and egress fees, the cloud charges for transferring data out of a region. This segment answers where computation should run and which storage tier holds each stage of a pipeline.
-
-  \notecue{Next}{Calculate the transfer time and cloud egress bill to move one petabyte coast to coast.}
+  Before any training starts, the data has to be somewhere near the accelerators. Moving it takes time, and cloud providers also charge for it. The charge for sending data out of a region is called an egress fee. In this segment we work out how large those costs are, and then decide what kind of storage each job needs.
 }
 \mlsysdivider{What does it cost to move a dataset?}{Data Engineering, \S4.9, \S4.10.1, and \S4.10.2}
 \section{Moving Data}
@@ -215,15 +213,15 @@
   \mlsyscredit{Data Engineering, \S4.9 (data gravity). Egress: AWS inter-region rate, 2024. Photos: Theodore Christopher (CC0); Tedder (CC BY 4.0); Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Estimate the transfer time and egress cost for 1 PB ($10^6$ GB) over 100 Gb/s at \$0.02/GB before reading on. At 12.5 GB/s ($\div 8$), transferring $10^6$ GB at line rate takes 80,000 s, or about 22 hours. AWS egress at \$0.02/GB costs \$20,000, roughly 5,000 TPU v4 hours. A 10 Gb/s link takes 9.3 days against a 20-hour training run, quantifying Lecture 2's data gravity principle that large data pulls compute to it. Movement also dominates energy. Compared with an FP32 multiply, one 32-bit DRAM access costs roughly 173 times the energy, and a 32-bit network transfer costs roughly 10,811 times as much. Lecture 11 develops this energy ladder, and Lecture 9 cuts moved bytes by pruning redundant samples.
+    Suppose the dataset is on the East Coast and the free accelerators are on the West Coast. The dataset is one petabyte, which is a million gigabytes. Copying it across seems natural until we work out the cost. Use the four numbers on the slide to estimate the time and the bill.
 
-    \notecue{Check}{The answer is 22 hours and \$20,000. A tempting error skips dividing by 8 and mixes gigabits with gigabytes when dividing $10^6$ GB.}
+    \notecue{Check}{The transfer takes about 22 hours and costs \$20,000. The step to be careful with is the first one. Network links are rated in bits and files are measured in bytes, so 100 gigabits per second carries only 12.5 gigabytes per second. The program that will train on this data is tiny by comparison, so it is far cheaper to send the program to the data. Lecture 2 called this effect data gravity.}
 
-    \notecue{Watch for}{Wire transfer time is the optimistic floor. Full migrations also carry pipelines, contracts, access controls, and warm caches holding frequently read data.}
+    \notecue{Watch for}{Twenty-two hours is the best case, with the link full the whole time. A real move also has to bring along access rules, pipelines, and contracts.}
 
-    \notecue{Teach}{Give one minute to estimate before revealing the calculation.}
+    \notecue{Teach}{Give one minute to estimate before showing the calculation.}
 
-    \notecue{Next}{Trace nearly seventy years of storage prices to see why tier gaps persist.}
+    \notecue{Next}{If the data stays where it is, the next choice is what kind of storage to keep it on.}
   }
 \end{frame}
 
@@ -233,15 +231,13 @@
   \mlsyscredit{Data Engineering, \S4.10.2 (figure 17, redrawn); data from Our World in Data, after McCallum.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Even after decades of falling prices, placing compute near data still forces a tier choice. In constant 2020 dollars per terabyte, with each logarithmic grid line marking $100{,}000\times$, DRAM, solid-state drives (SSDs), and hard disk drives (HDDs) all fell steeply. Hard disks dropped roughly ten orders of magnitude, from \$88 billion/TB in 1956 to \$10.6/TB in 2023. Yet the tier gaps never closed. In 2023, DRAM still cost $42\times$ as much as an SSD, and an SSD cost $2.4\times$ as much as an HDD.
+    Storage has become so cheap that the choice of tier may seem not to matter. The chart shows why it still does. Each line is the lowest price of one terabyte in a given year, after adjusting for inflation. The hard disk line starts at \$88 billion per terabyte in 1956 and ends near \$10 in 2023.
 
-    \notecue{Check}{Why does tier selection still matter when raw storage looks nearly free? No single tier combines low cost with fast access, so choosing the tier still sets the cost of feeding data to compute.}
+    Now look at the space between the lines. All of them fell, but since the 1980s they have not come together. In 2023 a terabyte of main memory still cost 42 times as much as a terabyte of solid-state drive. The faster medium remains the more expensive one, so a team still has to decide which data deserves it.
 
-    \notecue{Watch for}{Cheap storage capacity is not cheap bandwidth or low latency. Capacity and delivery speed are separate purchases.}
+    \notecue{Watch for}{A cheap terabyte tells us what it costs to keep data. It does not tell us how fast we can read the data back.}
 
-    \notecue{Teach}{In a 50-minute class, skip this slide and state orally that cheap storage capacity does not erase the price gap for fast delivery.}
-
-    \notecue{Next}{Compare storage tiers side by side across serving latency and training sequential bandwidth.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and say that storage became cheap while the price gap between fast and slow tiers remained.}
   }
 \end{frame}
 
@@ -260,11 +256,11 @@
   \mlsyscredit{Data Engineering, \S4.10 (margin figure), \S4.10.1, and \S4.10.2 (table 7).}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    Because tier price gaps persist, storage choice matches access pattern. Serving fetches per-request features within a 1 ms feature-lookup budget. Only DRAM (100 ns) and local NVMe (Non-Volatile Memory Express) flash (100 $\mu$s) qualify; remote SSDs cross the millisecond line, while object stores sit slower, from 20 ms warm same-region on the chart up to 100 to 200 ms until the first byte on Amazon S3, AWS's object store. Serving 10K req/s $\times$ 10 reads demands 100K random IOPS (input/output operations per second) from an online feature store. Training scans sequentially from an offline store at 100 to 500 MB/s per object-store connection, while local NVMe on the bandwidth chart reads far faster. Scanning the full 748.8 GB KWS corpus, larger than Part 1's evaluation stream, takes 7,488 s at the low object-store rate (\$17.2/mo) versus 149.8 s on NVMe (\$74.9 to \$224.6/mo). Large data pulls compute to it; access patterns split tiers by latency versus bandwidth.
+    To choose a tier, we need to know how each job reads its data. A serving system looks up a few small values for each request, and the user is waiting. At 10,000 requests per second with ten lookups each, that is 100,000 small reads every second. What matters is the delay of a single read. The left chart compares that delay with a budget of one millisecond. Main memory and a local NVMe drive, a fast solid-state drive inside the server, fit. A drive across the network and an object store, the cloud service that holds large files cheaply, do not.
 
-    \notecue{Check}{Where do raw archival audio and active training data belong? Keep raw archives in object storage and active multi-epoch data on local NVMe.}
+    Training reads the whole dataset from beginning to end, again and again. Here the delay before the first byte hardly matters. What matters is how many bytes arrive each second, which is the right chart. For the keyword corpus of Part 1, one object store connection needs 7,488 seconds to read everything, and a local NVMe drive needs about 150.
 
-    \notecue{Next}{Segment 2 tests whether storage and host CPUs can keep an A100 training ResNet-50 fed.}
+    \notecue{Check}{Where should raw recordings and active training data live? Raw recordings are read rarely, so they belong in the cheap object store. Data being read every epoch belongs on local NVMe.}
   }
 \end{frame}
 
@@ -273,9 +269,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Moving from one-time dataset transfer to per-epoch streaming, this segment asks whether storage and host CPUs can keep an accelerator fed, and which stage limits training when they fall behind. ResNet-50 on a single NVIDIA A100 anchors the three-stage pipeline from storage through the host CPU to the accelerator.
-
-  \notecue{Next}{Quantify how many images per second one A100 consumes at peak arithmetic versus sustained training.}
+  The data is now stored close to the accelerator, but training reads it again in every epoch. This segment asks whether storage and the host processor can deliver images as fast as one A100 uses them. If they cannot, we want to know which stage is holding the others back.
 }
 \mlsysdivider{Can storage keep the accelerator fed?}{Data Engineering, \S4.9.1, \S4.10.3, and \S4.10.4}
 \section{Feeding}
@@ -303,11 +297,11 @@
   \mlsyscredit{Data Engineering, \S4.9.1: 312 TFLOP/s $\div$ 24.6 GFLOP $=$ 12,682 img/s. Measured: NVIDIA DeepLearningExamples (2022), 1$\times$A100 80GB. Photo: Nvidia, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Sizing the input path starts with how fast the accelerator consumes images. Recall from Lecture 2 that one NVIDIA A100 peaks at 312 TFLOP/s in FP16 arithmetic. Dividing that peak by 24.6 GFLOP per ResNet-50 training image ($\approx 3\times$ inference, because training also computes parameter updates) gives an arithmetic ceiling of 12,682 img/s. After memory waits and synchronization, the chapter's tuned model sustains 3,200 img/s, or 25\% of that ceiling, close to NVIDIA's measured 2,470 img/s on one A100 80 GB (19\% of the ceiling and 77\% of the modeled rate). Before reaching the accelerator, the host CPU must decode and augment every JPEG, and storage must deliver enough MB/s to keep both stages busy.
+    We start at the end of the pipeline, because the accelerator sets the demand. An image leaves storage as a compressed JPEG file. The host CPU decodes it and augments it, for example by taking a random crop. Then the accelerator trains on it.
 
-    \notecue{Watch for}{It is tempting to assume that the expensive GPU must be the bottleneck. Lecture 1's overlapped iron law shows instead that the slowest stage in the pipeline governs overall throughput.}
+    How many images can the A100 use? Its peak arithmetic rate divided by the work in one training image gives 12,682 images per second. No real run reaches that figure, because the arithmetic units also wait for memory and for synchronization between steps. The chapter therefore assumes that a well-tuned run sustains 3,200 images per second, about a quarter of the ceiling. The gray bar is a reality check. NVIDIA published a measurement of 2,470 on a similar card, so 3,200 is a reasonable figure to plan with.
 
-    \notecue{Next}{Compute the storage bandwidth needed to sustain 3,200 images per second.}
+    \notecue{Watch for}{It is easy to assume that the most expensive part must be the slowest part. In a pipeline whose stages overlap, the slowest stage sets the pace, whatever it costs.}
   }
 \end{frame}
 
@@ -348,23 +342,23 @@
   \mlsyscredit{Data Engineering, \S4.9.1.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    With the A100 consuming 3,200 img/s, compute how much of that rate survives on a 250 MB/s cloud block volume, a network-attached virtual disk, before reading on. Multiplying sustained demand by file size gives $3{,}200\text{ img/s} \times 150\text{ KB} = 480\text{ MB/s}$. Dividing the 250 MB/s supply by 480 MB/s leaves 52\% of the training rate. The remaining 48\% is feeding loss, idling the A100 for nearly half of every step, which explains the data stalls Mohan et al. measured in the opening hook.
+    Now we can test a common setup. The images sit on a virtual disk attached over the cloud network, and it supplies 250 megabytes per second. That sounds fast. Work out how much the accelerator needs, and then what fraction of its rate survives.
 
-    \notecue{Check}{The answer is that 52\% of the training rate survives and 48\% is lost. A tempting slip is reporting 52\% lost by confusing the surviving fraction with the stalled fraction.}
+    \notecue{Check}{Each second the A100 wants 3,200 images of 150 kilobytes, which is 480 megabytes. The disk supplies 250, or 52\% of that. Training therefore runs at 52\% of its normal rate, and the other 48\% is lost. The two percentages are close enough to swap by accident, so say which one you mean. The loss has a name, feeding loss, and it is the kind of waiting that the study in our opening example measured.}
 
-    \notecue{Watch for}{This 48\% loss is measured against the sustained 3,200 img/s target rather than the 12,682 img/s theoretical peak.}
+    \notecue{Watch for}{The 48\% is a loss from the sustained rate of 3,200 images per second. Compared with the 12,682 ceiling, the run is much further behind.}
 
-    \notecue{Teach}{Give pairs one minute to compute the fraction before revealing the bars.}
+    \notecue{Teach}{Give pairs one minute to compute the fraction before showing the bars.}
 
-    \notecue{Next}{Generalize this calculation into the min-of-rates feeding law on the focus slide.}
+    \notecue{Next}{The same reasoning works for any model and any disk, so it is worth writing down once.}
   }
 \end{frame}
 
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  That 48\% shortfall is one case of a general feeding limit. Equations 3 and 4 express Lecture 1's overlapped iron law for input pipelines. Training throughput cannot exceed the minimum of the accelerator compute rate $R_{\text{compute}}$ and the data supply rate $BW_{\text{storage}}(1 - \text{overhead}) / (\text{bytes per sample})$, where overhead captures bandwidth lost to seeks, headers, and protocol work that the previous estimate folded into usable supply. Whenever data supply is smaller, buying a faster accelerator yields zero speedup. Raising throughput then requires either more effective storage bandwidth or fewer bytes per sample, which Segment 3 addresses.
+  In the last example the accelerator could process 3,200 images per second and the disk could supply about half of that, so training ran at the disk's pace. The formula states the general rule. Training throughput is at most the smaller of two rates, what the accelerator can compute and what the data path can supply.
 
-  \notecue{Next}{Test this feeding law on a common optimization that caches pre-decoded tensors instead of compressed JPEGs.}
+  The supply rate is a fraction. On top is the storage bandwidth, reduced by overhead such as file headers and protocol traffic. On the bottom is the number of bytes in one sample. When supply is the smaller rate, a faster accelerator changes nothing. We can only make the top larger with more bandwidth, or make the bottom smaller with fewer bytes per sample.
 }
 \mlsysfocus{Training runs at the slower of compute and data supply}{%
   $\displaystyle \text{Throughput} \;\le\; \min\Big(\underbrace{R_{\text{compute}}}_{\text{accelerator}},\;
@@ -382,15 +376,13 @@
   \mlsyscredit{Data Engineering, \S4.9.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Applying that law, suppose a team keeps the 250 MB/s disk and caches uncompressed FP32 tensors to spare the host CPU. Before reading on, predict whether training becomes faster (A), unchanged (B), or slower (C). Storing decoded tensors swells each image fourfold from 150 KB to 602 KB. Required bandwidth jumps from 480 MB/s to 1.9 GB/s, worsening the feeding loss from 48\% to 87\%. Caching tensors after augmentation also freezes one random crop for every epoch; caching only the decoded pixels does not, because the loader can still draw fresh crops.
+    The rule helps us judge ideas that sound good. Decoding JPEG files keeps the CPU busy, so a team decides to decode every image once and store the result as 32-bit numbers. The disk still supplies 250 megabytes per second. Predict whether training becomes faster, stays the same, or becomes slower.
 
-    \notecue{Check}{The answer is C, slower. A tempting choice is A, because pre-decoding removes CPU work. On a storage-bound pipeline, however, quadrupling bytes per sample worsens the limiting storage stage.}
+    \notecue{Check}{It becomes slower, so the answer is C. The team removed work from the CPU, but the CPU was not the stage holding them back. The disk was, and a decoded image is four times as large as its JPEG. The accelerator now needs 1.9 gigabytes per second, and the feeding loss grows from 48\% to 87\%.}
 
-    \notecue{Watch for}{Compression trades storage bandwidth for CPU decode work. The right trade always depends on which stage currently limits throughput.}
+    \notecue{Watch for}{Compression is a trade. It saves storage bandwidth and spends CPU time, so whether to keep it depends on which of the two is scarce. Caching images after a random crop has a second cost, because every epoch then sees the same crop.}
 
-    \notecue{Teach}{Take a vote before revealing C. In a 50-minute class, skip this slide and note orally that caching uncompressed tensors quadruples bytes per sample and slows storage-bound pipelines.}
-
-    \notecue{Next}{Compare storage tiers across one sustained A100, peak rate, and an eight-A100 server.}
+    \notecue{Teach}{Take a vote before showing C. In a 50-minute class, skip this slide and say that decoded tensors are four times larger, so they slow a pipeline that is limited by storage.}
   }
 \end{frame}
 
@@ -407,15 +399,15 @@
   \mlsyscredit{Data Engineering, Napkin Math 4.6 and \S4.10.1. Photo: User5515, CC0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    Because a 250 MB/s volume stalls 48\%, tier selection compares supply against today's 480 MB/s demand and future headroom. One 100 MB/s object-store stream needs parallel sharded streams, while a 500 MB/s Serial ATA (SATA) SSD yields 3,333 img/s and barely passes. Reaching the 12,682 img/s compute ceiling requires 1.9 GB/s of JPEGs; SATA caps utilization at 26\%, whereas 20 object streams or local NVMe at 5 to 7 GB/s cover it. Scaling to eight A100s at 25,600 img/s demands 3.8 GB/s as JPEG or 15.4 GB/s decoded.
+    Since the disk was the slowest stage, we now ask which storage would be fast enough. The orange bar at the top is what one A100 needs today, 480 megabytes per second. One connection to an object store falls short, and so does the attached volume from our example. A SATA SSD, an ordinary solid-state drive, supplies 500 and just passes.
 
-    \notecue{Check}{Why buy NVMe when a SATA drive covers one GPU today? Each fix uncovers the next bottleneck, so storage must match the speed ahead.}
+    That leaves little room. If better software pushes the same A100 toward its ceiling, it will need 1.9 gigabytes per second. Eight A100s at today's rate need 3.8. The SATA drive cannot supply either, while a local NVMe drive covers both. The dashed line marks eight A100s reading decoded images, which is beyond even NVMe.
 
-    \notecue{Watch for}{Small datasets such as ImageNet can fit in host RAM and serve after epoch 1 from the OS page cache, memory buffering recent disk reads. Disk limits govern larger-than-RAM corpora, shared hosts, and remote streams.}
+    \notecue{Check}{Would an NVMe drive speed up training today? No. The SATA drive already keeps up, so the extra bandwidth would sit idle. It is worth buying when demand is about to grow.}
+
+    \notecue{Watch for}{A dataset that fits in the server's memory is read from disk only in the first epoch. After that the operating system serves it from memory.}
 
     \notecue{Teach}{In a 50-minute class, skip this slide freely.}
-
-    \notecue{Next}{Inspect what happens once storage delivers 480 MB/s and host CPU decoding becomes the limit.}
   }
 \end{frame}
 
@@ -426,13 +418,13 @@
   \mlsyscredit{Data Engineering, \S4.10.4 (figure 18, redrawn; the dashed loader capacity stops at the figure's illustrative 3,500 images/s cap).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Once storage meets 480 MB/s, the host CPU must decode and augment 3,200 JPEGs per second. While CPU decode limits training, throughput climbs linearly at roughly 375 img/s per DataLoader worker, a host CPU process preparing batches in parallel, and extra GPUs add nothing. Near nine workers, throughput saturates at the 3,200 img/s sustained A100 rate, beyond which extra workers bring no gain. This crossing reflects Mohan et al.'s finding that CPU preparation frequently stalls vision and audio runs. Lecture 8 scales workers for H100s and overlaps prefetching, loading upcoming batches while the accelerator computes.
+    Suppose we buy enough storage. The images still have to pass through the host CPU, which must decode every JPEG. Frameworks spread this work over several worker processes. In this example each worker prepares 375 images per second.
 
-    \notecue{Check}{How many CPU workers do eight A100s on one node demand at 375 img/s each? When each of the eight A100s runs its own nine-worker loader, they need roughly 72 workers, exceeding many host core budgets and motivating dedicated hardware JPEG decoders that move decompression off the CPU.}
+    Follow the blue line from the left. With one worker the accelerator mostly waits. Each added worker raises throughput by the same amount. At about nine workers it meets the red line, which is the rate the accelerator can sustain. From there the line is flat, because more prepared images do not help an accelerator that is already busy. To the left of the crossing a faster accelerator would be wasted, and to the right more workers would be.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide because the next PyTorch Profiler trace demonstrates the DataLoader stall directly.}
+    \notecue{Check}{What would eight A100s in one server need? If each has its own nine workers, that is 72 worker processes, more than many servers can run well. For this reason some systems move JPEG decoding to dedicated hardware.}
 
-    \notecue{Next}{Read a PyTorch Profiler report that pinpoints a 58\% DataLoader stall and verifies the worker fix.}
+    \notecue{Teach}{In a 50-minute class, skip this slide, because the profiler example that follows shows a loader stall directly.}
   }
 \end{frame}
 
@@ -466,13 +458,13 @@
   \mlsyscredit{PyTorch tutorials, ``PyTorch Profiler With TensorBoard'' (pytorch/tutorials @45a5b17): exact printed summary values (Runtime 3,744 + Memcpy 1,852 + Memset 12 + Other 2,803 = 8,411\,\textmu s).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To see how profiling exposes a host-CPU input stall, Lecture 1's \texttt{torch.profiler} (PyTorch Profiler) traces a smaller classifier, ResNet-18, on one V100 GPU over the CIFAR-10 small-image benchmark resized to 224 px at batch size 32 (images per step). Under the default single-process DataLoader, PyTorch's host-CPU batch loader, 77,528 $\mu$s of each 132,827 $\mu$s step (58.4\%) sit waiting on input, so it advises raising \texttt{num\_workers}, the parallel CPU workers. With \texttt{num\_workers=4}, step time drops $1.74\times$, from 132.8 ms to 76.2 ms, as DataLoader falls to 1\%. Training runs at the slower of compute and data supply, and each fix exposes the next limiting stage.
+    On a real system we do not know in advance which stage is the slowest, so we measure. This report comes from PyTorch Profiler, which we met in Lecture 1, on a smaller classifier called ResNet-18. With the default setting, one process does all the loading. Of each 133-millisecond step, 58\% is spent in the row called DataLoader, which means the GPU is waiting for the next batch.
 
-    \notecue{Check}{Why did cutting 76.8 ms from DataLoader save only 56.7 ms overall? Non-loader time grew from 55.3 ms to 75.4 ms, with host CPU Exec rising 10.9 ms, as four workers compete for host cores.}
+    The tool suggests raising \texttt{num\_workers}, the number of processes that load data in parallel. The lower chart shows the result with four workers. The wait nearly disappears, and the step takes 76 milliseconds.
 
-    \notecue{Watch for}{GPU utilization rose only from 23.5\% to 40.5\%; utilization flags waiting while a step breakdown shows why. In lab, view \texttt{torch.profiler} traces in Perfetto because TensorBoard's plugin is deprecated.}
+    \notecue{Check}{The wait fell by about 77 milliseconds, yet the step became only about 57 milliseconds shorter. Where did the rest go? The other work in the step took longer. Four loader processes now share the host's cores with the training program, and its CPU time rose.}
 
-    \notecue{Next}{Enter Segment 3 to pull the second feeding lever by shrinking bytes per sample.}
+    \notecue{Watch for}{Low GPU utilization shows that the GPU is waiting, but it does not show what it is waiting for. The step breakdown does.}
   }
 \end{frame}
 
@@ -481,9 +473,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  When faster drives or extra workers are unavailable, shrinking the bytes each sample costs raises data supply directly. This segment examines how columnar layout, dictionary encoding, compression codecs, and sequential sharding cut bytes per sample to match the limiting stage.
-
-  \notecue{Next}{Quantify how columnar projection and dictionary encoding reduce tabular input and output (I/O) by 20 to 100 times.}
+  Sometimes a team cannot buy faster storage or add more workers. The formula still leaves the bottom of the fraction, the bytes per sample. In this segment we shrink it in three ways. We read only the columns we need, we compress what we store, and we pack many small files into large ones.
 }
 \mlsysdivider{How do we cut the bytes each sample costs?}{Data Engineering, \S4.10.5 and \S4.11}
 \section{Fewer Bytes}
@@ -501,15 +491,13 @@
   \mlsyscredit{Data Engineering, Napkin Math 4.7 (20 of 100 equal-size columns) and \S4.10.5.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Consider a fraud model reading 20 of 100 equal-size columns. Row-oriented files such as comma-separated values (CSV) pull all 100 columns off disk. Apache Parquet, a columnar storage format that stores each column contiguously, enables projection, reading only the needed columns to fetch one fifth of the bytes and multiply effective bandwidth $5\times$ (Equation 5). Because repeated values sit together inside a column, dictionary encoding stores each distinct string once and indexes each row, shrinking a 100M-row \texttt{country\_code} column with 200 distinct values by $20\times$ to $50\times$. Together, projection and compression cut I/O by $20\times$ to $100\times$ against uncompressed rows.
+    Consider a fraud model that uses 20 columns of a table with 100. A CSV file stores each row whole, so the reader must pull in all 100 columns, and four fifths of the disk's work is wasted. Parquet is a file format that stores each column together instead. The reader fetches 20 columns and leaves the rest on disk, which has the same effect as a disk five times faster.
 
-    \notecue{Check}{Why does columnar projection buy nothing when a model reads all 100 columns? Every column must still be fetched from disk, leaving only per-column compression gains.}
+    Storing a column together also helps compression, because similar values sit side by side. The country code column has 100 million rows but only 200 different values. We can store each value once in a dictionary and give every row a small index into it. Long runs of the same index can then be stored as one index and a count. Together these two encodings shrink the column by 20 to 50 times.
 
-    \notecue{Watch for}{Text formats such as CSV and JSON also spend hundreds of CPU cycles per sample parsing strings.}
+    \notecue{Check}{Does Parquet still help a model that reads all 100 columns? Only through compression, because there are no columns to skip.}
 
-    \notecue{Teach}{In a 50-minute class, skip this slide and move ahead to choosing compression codecs.}
-
-    \notecue{Next}{Inspect real Parquet column metadata on New York City taxi records to measure these savings directly.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and go to the choice of compression codec.}
   }
 \end{frame}
 
@@ -547,15 +535,15 @@
   \mlsyscredit{NYC TLC Trip Record Data (nyc.gov/tlc), yellow\_tripdata\_2024-01.parquet; output of pyarrow 25.0.0, run 2026-10-18.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    To verify those savings on real data, \texttt{pyarrow} 25.0.0, Python's library for the Apache Arrow in-memory columnar standard, inspects January 2024 NYC yellow-taxi trips spanning nearly 3M rows and 19 columns. In row group 0, the file's first horizontal block of 1,048,576 rows, \texttt{payment\_type} holds 4 distinct 8-byte integer (INT64) codes taking 8.4 MB raw. Applying \texttt{RLE\_DICTIONARY} (dictionary lookup plus run-length encoding of repeated values) cuts it to 258 KB ($32.6\times$), and ZSTD (Zstandard) compression reaches 143 KB, $58.5\times$ smaller at 1.09 bits/row. Projecting 3 of 19 columns reads 2.3 MB of 17.6 MB, or 13.2\%.
+    Those savings can be checked on a real file. This one holds the yellow taxi trips recorded in New York City in January 2024. The code reads its metadata with \texttt{pyarrow}, a Python library for Parquet files, and looks at one column, the payment type. Parquet divides a file into blocks of rows called row groups, and we inspect the first one, which has about a million rows.
 
-    \notecue{Check}{Which column in this file compresses worst? High-cardinality timestamps, which have many distinct values, compress poorly; the 581,764 distinct pickup timestamps still take roughly 4.5 MB for the column.}
+    Stored as plain 8-byte integers, the column would take 8.4 megabytes. It contains only four different codes, though. The dictionary and run-length encodings bring it down to 258 kilobytes, and a general-purpose compressor called ZSTD brings it to 143. That is about one bit per row. A plain index for four codes would need two bits, so the repetition in the data saved the rest.
 
-    \notecue{Watch for}{\texttt{total\_uncompressed\_size} reports bytes after dictionary encoding, not the raw INT64 size. Reproduce these numbers with \texttt{pip install pyarrow}.}
+    \notecue{Check}{Which columns would compress worst? Those where almost every value is different, such as the pickup time. A dictionary cannot save much when few values repeat.}
+
+    \notecue{Watch for}{The field \texttt{total\_uncompressed\_size} is misleading. It gives the size after the dictionary step, not the size of the raw integers.}
 
     \notecue{Teach}{In a 50-minute class, skip this slide freely.}
-
-    \notecue{Next}{Diagnose which compression codec wins under CPU-bound versus disk-bound data loaders.}
   }
 \end{frame}
 
@@ -584,15 +572,11 @@
   \mlsyscredit{Data Engineering, \S4.10.5.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Compression codecs trade stored file size against host CPU decoding speed. Here, dense gzip shrinks data $6\times$ to $8\times$ at 120 MB/s, whereas speed-oriented Snappy shrinks data $2\times$ to $3\times$ at 500 MB/s. Assign gzip or Snappy to each loader before reading on. For 100 GB per epoch, gzip spends 13.9 min/epoch in host CPU decode against Snappy's 3.3 min/epoch. Over 50 epochs, that gap totals 8.8 hours, rounded to 9 h. Only the limiting stage decides which trade wins.
+    Compression is the second way to shrink a sample. A codec is a method for compressing files and unpacking them again, and here we compare two. Gzip makes the data much smaller and is slow to unpack. Snappy saves less space and unpacks about four times faster. Two teams read the same 100 gigabytes. In one, the CPU is fully busy and the disk is idle. In the other, the disk is fully busy and the CPU is idle. Choose a codec for each.
 
-    \notecue{Check}{Loader 1 is CPU-bound at 100\% utilization, so it should use Snappy to cut decode time. Loader 2 is disk-bound, so it should use gzip, because fewer bytes per sample lift storage supply while extra CPU work hides behind disk waits. A tempting error picks gzip for both merely for smaller files.}
+    \notecue{Check}{The first loader is short of CPU time, so it should use Snappy. The chart shows why. Unpacking takes 13.9 minutes per epoch with gzip and 3.3 with Snappy, and over 50 epochs the difference is about nine hours of CPU time. The second loader is short of disk bandwidth, so it should use gzip. Smaller files let more samples through the same disk, and the extra unpacking runs on a CPU that had nothing to do. Gzip for both would make the smallest files, but it would slow the first loader further.}
 
-    \notecue{Watch for}{No single codec dominates everywhere. Always pick the codec that relieves whichever resource reads 100\% busy.}
-
-    \notecue{Teach}{Give pairs one minute to assign gzip or Snappy to each loader before revealing the chart.}
-
-    \notecue{Next}{See how sequential shards eliminate random small-file seeks and introduce shuffle-buffer trade-offs.}
+    \notecue{Teach}{Give pairs one minute to assign a codec to each loader before showing the chart.}
   }
 \end{frame}
 
@@ -627,13 +611,15 @@ pil_dataset = wds.WebDataset(url) \textbackslash
   \mlsyscredit{Shard and code: WebDataset README (github.com/webdataset/webdataset, v0.2.107; code split across lines); Data Engineering, \S4.10.5.}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
-    For vision and audio corpora, opening millions of small files wastes bandwidth on disk seeks. WebDataset, a sequential shard format using tar archives, packs them into streams; one 304 MB shard of PubLayNet, a document-layout dataset, holds 1,970 paired PNG and JSON files (985 samples). Because reading shards in storage order groups adjacent samples together, loaders shuffle shard order and mix records in an in-memory \texttt{shuffle\_buffer} of roughly 1,000 samples. Uneven partitions create stragglers, where one 180 ms oversized partition stalls seven 12 ms workers waiting to combine updates before the next step (Lecture 8). Co-designing format and loader, FFCV (Leclerc et al., CVPR 2023) trains ResNet-50 to 75\% on ImageNet in about 20 minutes, completing the delivery half.
+    Compression does not help with a different cost. Image datasets often arrive as millions of small files, and opening each one takes time. A shard solves this by packing many samples into one large file. The example, in the WebDataset format, holds 1,970 files, two for each sample, and the loader reads them in one pass.
 
-    \notecue{Check}{Do sharded sequential reads let a SATA SSD feed ResNet-50 today? Yes, at 3,333 img/s against 3,200 img/s sustained, until throughput rises toward peak.}
+    The cost is order. Training works best when samples arrive in random order, but a shard delivers neighbors together. The loader compensates by shuffling the list of shards and by mixing samples in a memory buffer, which is the highlighted line of code. If the buffer is too small, batches contain samples that are too much alike.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide and note orally that layout, codecs, and shards tune bytes per sample for the limiting stage.}
+    Shards must also be balanced. In the chart, seven workers load their batch in 12 milliseconds and one takes 180. All eight must finish before the next step begins, so everyone waits for the slowest.
 
-    \notecue{Next}{Segment 4 turns to detecting when live inputs drift away from the training distribution.}
+    \notecue{Check}{With shards, can a SATA drive feed ResNet-50? Yes. Read sequentially, it supplies about 3,333 images per second, and the accelerator needs 3,200.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and say that shards replace many small reads with one long one.}
   }
 \end{frame}
 
@@ -642,9 +628,7 @@ pil_dataset = wds.WebDataset(url) \textbackslash
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  Fast delivery solves only half the mandate; the second half monitors whether live inputs still match training data. Recall from Lecture 1 that on ImageNetV2, a freshly collected test set, accuracy fell 10.3 to 13.6 points across 64 neural networks with zero software errors. This segment answers how to classify distribution shift, measure it quantitatively, and recognize what input monitors miss.
-
-  \notecue{Next}{Classify distribution shift into covariate shift, label shift, and concept drift.}
+  The data now reaches the accelerator on time, which settles the first of our two failures. The second was the keyword spotter that got worse while nobody touched it. In Lecture 1, neural networks lost more than 10 points of accuracy on ImageNetV2, a freshly collected test set, with no software at fault. This segment shows how to detect such a change.
 }
 \mlsysdivider{How do we detect that the world has moved?}{Data Engineering, \S4.5.3, \S4.6.4, and \S4.12.1}
 \section{Drift}
@@ -655,13 +639,13 @@ pil_dataset = wds.WebDataset(url) \textbackslash
   \mlsyscredit{Data Engineering, \S4.12.1. Curves and bars are schematic.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Monitoring decomposes distribution shift into three probability terms, input prevalence $p(x)$, outcome prevalence $p(y)$, and the true relationship from inputs to labels $p(y \mid x)$. First, recall Lecture 1's covariate shift, where $p(x)$ moves while $p(y \mid x)$ holds, such as a new KWS microphone changing its frequency response (how strongly it captures low versus high sound pitches); input feature monitors catch it. Second, label shift moves $p(y)$, as in winter flu spikes, which shifts in the prediction mix reveal. Third, concept drift changes $p(y \mid x)$ as fraudsters adapt, which only delayed fresh labels expose.
+    Saying that the data changed is too vague to act on, so we first separate three kinds of change. Let $x$ be the input and $y$ the correct label.
 
-    \notecue{Check}{Which shift describes Lecture 1's ImageNetV2, and which shift is hardest to catch? ImageNetV2 is covariate shift, detectable in inputs before labels arrive. Concept drift is hardest to catch, because input statistics can look unchanged until outcomes arrive.}
+    In covariate shift, the inputs change and their meaning does not. A new microphone makes the same word sound different, but it is still the same word. We can catch this by comparing input features with the training data. In label shift, some answers become more common. In flu season more patients have flu, though flu looks the same as before. The mix of the model's predictions often shows it. In concept drift, the rule linking inputs to labels changes. Fraudsters change tactics, so behavior that used to be safe is now fraud.
 
-    \notecue{Watch for}{Keep external world drift separate from Part 1's internal training-serving skew, where serving preprocessing logic or fitted state diverges from training.}
+    \notecue{Check}{Which is hardest to detect? Concept drift, because the inputs can look exactly as before. Only fresh labels show that the right answer has changed, and labels take time.}
 
-    \notecue{Next}{Test this three-way rule by checking which probability term stays fixed for each operational symptom.}
+    \notecue{Watch for}{Training-serving skew from Part 1 is a different problem. There our own code computes a feature in two ways. In drift the code is correct and the world has moved.}
   }
 \end{frame}
 
@@ -688,13 +672,11 @@ pil_dataset = wds.WebDataset(url) \textbackslash
   \mlsyscredit{Photo: Raimond Spekking, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Apply that test to three fresh symptoms before reading the answers by asking which conditional relationship stays fixed. First, new medical guidelines change which label applies to the same symptoms, altering $p(y \mid x)$ directly, which is concept drift. Second, placing more smart speakers, such as the Echo Dot board beside the table, in noisy kitchens shifts acoustic inputs $p(x)$ while leaving spoken words tied to the same labels $p(y \mid x)$, which is covariate shift. Third, a bot wave using the same spam templates raises spam prevalence $p(y)$ while keeping message features per class $p(x \mid y)$ steady, which is label shift.
+    These definitions are harder to apply than to read, so we try them on three new cases. For each one, first ask what stayed the same, because that usually settles the answer. The photograph shows the microphone board of an Echo Dot smart speaker, the kind of device in the second case. Decide on all three before you check the answers.
 
-    \notecue{Check}{The answers are concept, covariate, and label. A tempting slip is matching each domain to the previous slide, calling the medical symptom label shift or the bot wave concept drift. Checking which conditional holds fixes both: unchanged symptoms under new guidelines alter $p(y \mid x)$, whereas unchanged spam templates keep $p(x \mid y)$ fixed.}
+    \notecue{Check}{The medical case is concept drift. The patients have the same symptoms, but the correct label for those symptoms is now different. The kitchen case is covariate shift. The audio is noisier, but a spoken word still means what it meant. The spam case is label shift. Each spam message looks as it did before, and there are three times as many. The subject of a case does not decide its type. Flu season changed how many patients were sick, while a new guideline changes what we call sick.}
 
-    \notecue{Teach}{Have students mark C, L, or K for each symptom, compare in pairs, and reveal the table row by row.}
-
-    \notecue{Next}{Quantify covariate shift on a continuous feature using the two-sample Kolmogorov-Smirnov test.}
+    \notecue{Teach}{Have students write C, L, or K for covariate, label, or concept, compare in pairs, and then show the table row by row.}
   }
 \end{frame}
 
@@ -716,13 +698,13 @@ pil_dataset = wds.WebDataset(url) \textbackslash
   \mlsyscredit{Data Engineering, \S4.5.3 and Napkin Math 4.5. The curves are illustrative; the numbers are the chapter's.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To test covariate shift on a continuous feature, return to Part 1's quiet batch, where 15\% of clips had microphone gain halved yet passed every schema check. First compute the empirical cumulative distribution function (CDF), the fraction of samples at or below each loudness value in dBFS (decibels relative to full scale, where values closer to 0 are louder), for the training baseline and 1,000 recent quieter clips. The Kolmogorov-Smirnov (K-S) statistic $D = 0.08$ measures the largest vertical gap between the two CDFs. Because $0.08$ exceeds the 5\% critical value $D_{\text{crit}} = 1.36\sqrt{2{,}000/10^6} = 0.061$, the threshold random sampling rarely crosses by chance, the test raises a flag.
+    Covariate shift can be measured without labels, so we start there. In Part 1, a batch of recordings passed every format check although some had become quieter. To catch such a change, we compare the loudness of recent clips with that of the training clips. Each curve gives the share of clips that are at most a certain loudness. Quieter clips push the red curve to the left, and a gap opens between the two.
 
-    \notecue{Check}{Should a K-S flag trigger automatic retraining? No. A flag launches an investigation and an outcome check first, because input shift alone does not prove accuracy fell or rule out an upstream data bug.}
+    The Kolmogorov-Smirnov test, or K-S test, uses the largest vertical gap, which here is 0.08. Two samples from the same source would also show some gap, by chance. The formula gives the gap that chance would exceed only about 5\% of the time. For 1,000 clips in each sample it is 0.061. Our gap is larger, so the test raises a flag.
 
-    \notecue{Watch for}{The K-S test applies to a single continuous feature. Categorical columns require comparing category frequencies instead.}
+    \notecue{Check}{Should a flag start retraining automatically? No. It says that the inputs differ. It does not say that accuracy fell, or whether the cause is a bug in our own pipeline. The flag should start an investigation.}
 
-    \notecue{Next}{See why pure statistical significance tests misfire once sample sizes reach 100,000 clips.}
+    \notecue{Watch for}{The K-S test handles one continuous feature at a time. For categories, compare how often each one appears.}
   }
 \end{frame}
 
@@ -747,13 +729,11 @@ pil_dataset = wds.WebDataset(url) \textbackslash
   \mlsyscredit{Data Engineering, Napkin Math 4.5 (100K uses same formula). Right: Evidently DataDriftPreset report (Apache 2.0) on UCI Bike Sharing, two of six columns.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    The K-S test behaves cleanly at 1,000 clips, but production streams run much larger windows. Because $D_{\text{crit}}$ shrinks as $1/\sqrt{n}$, the threshold drops from 0.061 at 1,000 clips to 0.006 at 100,000 clips. Statistical significance tests, which ask only whether a gap beats random sampling noise, therefore flag tiny, harmless fluctuations at high volume. Reliable monitors pair p-values (the chance of seeing a gap at least this large from random sampling alone) with effect-size thresholds measuring how much the distribution moved in practice. The per-column report from Evidently, the open-source drift-monitoring tool recalled from Lecture 0, illustrates this check by highlighting shifted \texttt{temp}.
+    A deployed system sees far more than 1,000 clips, and the threshold of the K-S test depends on that number. With more clips, chance explains less, so the critical value falls. It is 0.061 at 1,000 clips and 0.006 at 100,000. At that size the test can flag a change so small that it has no effect on the model.
 
-    \notecue{Watch for}{Statistical significance at large $n$ never implies practical engineering impact.}
+    The test is answering its own question correctly. It asks whether two distributions differ at all, and with enough data the answer is nearly always yes. We care about a different question, which is whether they differ enough to matter. A useful monitor therefore also measures the size of the change. The report on the right comes from Evidently, the open-source monitoring tool introduced in Lecture 0. It compares the two distributions column by column, and it has marked temperature as shifted.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide and mention on the K-S slide that $n=100{,}000$ flags trivial shifts.}
-
-    \notecue{Next}{Compute the Population Stability Index (PSI) to measure effect size across feature bins.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and mention on the K-S slide that very large samples flag trivial shifts.}
   }
 \end{frame}
 
@@ -764,13 +744,13 @@ pil_dataset = wds.WebDataset(url) \textbackslash
   \mlsyscredit{Data Engineering, \S4.12.1 (formula and bands). Bin shares are illustrative.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    To score shift magnitude independent of sample size, the Population Stability Index (PSI) bins training loudness into equal 20\% quintiles against recent bin shares of 30, 25, 20, 15, and 10\%. Each bin weights its share change by the natural log ratio; when a bin shrinks, both factors turn negative and their minus signs cancel, so every moved bin contributes positively. The quietest bin adds $0.10 \ln(1.5) = 0.041$, the loudest shrinks by half yet still adds $0.10 \ln(2) = 0.069$ after sign cancellation, and summing all bins yields 0.135. Heuristics treat values under 0.1 as stable, 0.1 to 0.25 as moderate, and above 0.25 as requiring action. Like the asymmetric Kullback-Leibler (KL) divergence, another log-ratio measure, PSI diverges on empty bins, so monitors smooth zero counts and fix KL's direction.
+    The population stability index, or PSI, measures the size of a shift, whatever the number of clips. We cut the training clips into five loudness groups of equal size, so each blue bar is 20\%. The red bars show where recent clips fall in the same groups. The quietest group has grown to 30\%, and the loudest has shrunk to 10\%.
 
-    \notecue{Check}{What does PSI equal when recent bin shares match training identically? It equals zero, because every share difference is zero and every log ratio is zero.}
+    For each group we multiply two things, the change in its share and the logarithm of the ratio between the new share and the old. If a group grows, both are positive. If it shrinks, both are negative, and their product is still positive. Every change therefore adds to the total. The five terms sum to 0.135. By common practice, a value below 0.1 is stable, 0.1 to 0.25 is a moderate shift, and anything above 0.25 calls for investigation.
 
-    \notecue{Watch for}{The 0.1 and 0.25 thresholds are conventions to calibrate per application rather than physical laws.}
+    \notecue{Check}{What is the PSI if the recent shares equal the training shares? Zero, because no share has changed.}
 
-    \notecue{Next}{Inspect how Evidently's source code switches automatically from K-S to an effect-size distance above 1,000 rows.}
+    \notecue{Watch for}{The limits are conventions, so each team should adjust them to its own data. An empty group makes the logarithm infinite, so monitors add a small count to it.}
   }
 \end{frame}
 
@@ -813,15 +793,15 @@ elif reference_data.shape[0] > 1000:
   \mlsyscredit{Evidently v0.7.23 (github.com/evidentlyai/evidently, Apache 2.0), src/evidently/legacy/calculations/stattests/. Shifts on the slide's illustrative loudness curves.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Production libraries encode this switch from significance testing to effect size directly. In \texttt{registry.py}, Evidently v0.7.23's default numeric selector runs the two-sample K-S test ($p \le 0.05$) at or below 1,000 reference rows. Above 1,000 rows, it switches to the Wasserstein distance, which measures how far probability mass must shift between distributions, divided by training standard deviation, flagging values $\ge 0.1$. On loudness curves with a 6 dB standard deviation at $n = 10^5$, a harmless 0.3 dB shift ($D = 0.020$) trips K-S yet stays quiet at 0.05 under normed Wasserstein, while a 1.2 dB shift ($D = 0.080$, normed Wasserstein 0.20) trips both.
+    We now have a test for whether data moved and a measure of how far, and a monitoring tool has to choose. This code is from the Evidently library. With up to 1,000 rows of training data, it uses the K-S test for a numerical column. Above 1,000 rows it switches to the Wasserstein distance, which measures how far values have moved on average. The library divides that distance by the standard deviation of the training data and flags the column at 0.1 or more.
 
-    \notecue{Check}{Why does Evidently divide Wasserstein distance by training standard deviation? Normalizing produces a dimensionless, unit-free threshold that applies across features measured in any units.}
+    The table shows both methods on 100,000 clips. A loudness shift of 0.3 decibels is harmless, but the K-S test flags it, while the Wasserstein distance does not. Both flag a shift of 1.2 decibels.
 
-    \notecue{Watch for}{Like PSI bands, 0.1 is a starting library default that each team must calibrate.}
+    \notecue{Check}{Why divide by the standard deviation? Without it the distance would be in decibels for loudness and in degrees for temperature, and each column would need its own threshold. Dividing removes the units.}
 
-    \notecue{Teach}{In a 50-minute class, skip this slide and note orally that production libraries switch from significance tests to effect-size distances at large sample sizes.}
+    \notecue{Watch for}{The 0.1 threshold is the library's default. Like the PSI limits, it is a starting point to adjust.}
 
-    \notecue{Next}{Identify three production failure modes that every input-distribution monitor misses.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and say that libraries switch from a significance test to a distance when samples are large.}
   }
 \end{frame}
 
@@ -843,15 +823,15 @@ elif reference_data.shape[0] > 1000:
   \mlsyscredit{Data Engineering, \S4.6.4 (illustrative campaign), \S4.12.1, and \S4.13.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Input-distribution tests such as K-S and PSI flag covariate shift cheaply, yet monitoring $p(x)$ alone leaves three blind spots. First, smart speakers upload audio only upon waking, so missed wake words leave no log and require consented recording studies. Second, label quality drift leaves audio features flat, as in Part 1 when annotator agreement $\kappa$ fell from 0.85 to 0.72; tracking agreement catches it. Third, concept drift moves $p(y \mid x)$ invisibly until fresh outcome labels arrive. Before reading on, judge whether production logs show every failure and whether flat input statistics guarantee healthy labels.
+    A drift monitor can run perfectly and still miss a failing model, because it sees only the inputs that reach it. The first row is about clips that never arrive. The speaker uploads audio only when it wakes, so a wake word that it misses leaves no recording. The second row is about labels. In Part 1 the annotators' agreement, measured by kappa, fell from 0.85 to 0.72 while the audio itself had not changed. The third row is concept drift, where the same inputs now deserve different answers.
 
-    \notecue{Check}{Both are false. A tempting answer is true because logs seem to capture live traffic, yet logs omit unuploaded misses and flat inputs miss decaying annotator agreement.}
+    Now judge the statement at the bottom of the slide. Do production logs show where the model fails?
 
-    \notecue{Watch for}{Retraining purely on production logs over-samples easy detections the model already catches while reinforcing blind spots.}
+    \notecue{Check}{They do not. Logs record what the system did, and the failures that matter here are the times it did nothing. To count those, a team must collect speech separately, with consent, and see how often the device stays silent.}
 
-    \notecue{Teach}{Take a thumbs-up or thumbs-down vote on the production-logs claim before revealing False, and follow with the flat-inputs question.}
+    \notecue{Watch for}{Retraining only on production logs repeats what the model already detects and leaves out what it misses.}
 
-    \notecue{Next}{Enter Segment 5 to debug the hook's four-point keyword-spotter regression using Part 1's release.}
+    \notecue{Teach}{Take a true-or-false vote on the statement before showing the answer.}
   }
 \end{frame}
 
@@ -860,9 +840,7 @@ elif reference_data.shape[0] > 1000:
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Detecting a live quality drop is only the start. This final segment answers why a pipeline decays when no one touches the model, how fixed-version comparisons against Part 1's release isolate the cause, and how measurable targets keep unrecorded data debt from compounding.
-
-  \notecue{Next}{Design controlled fixed-version comparisons to diagnose the wake-word regression.}
+  We can now detect that the keyword spotter got worse, but we do not yet know why. The model was never touched, so the cause must lie in something around it. This last segment shows how to find the cause with the release from Part 1, and how to stop such problems from piling up unnoticed.
 }
 \mlsysdivider{Why does a pipeline decay when no one touches it?}{Data Engineering, \S4.12.2 to \S4.12.5}
 \section{Debt}
@@ -887,15 +865,13 @@ elif reference_data.shape[0] > 1000:
   \mlsyscredit{Data Engineering, \S4.12 (illustrative scenario) and \S4.12.5.}
   \note{%
     \mlsysnotemeta{3.5 min}{Core}%
-    In the hook's four-point regression over six months, a new microphone, revised rubric, and metadata schema edit all shipped. Before reading on, pick the first comparison and what stays fixed. Rescoring fixed predictions under both rubrics tests labeling rules with zero new audio. Replaying raw audio through old and new preprocessing isolates a processing-path change, holding weights and fitted state fixed. Comparing microphones holds one pipeline, rubric, speakers, and rooms fixed. Because faults co-occur, also run the four checks of the chapter's Figure 19. Drift tests external shift, train-validation gaps flag candidate label noise or duplicates, validation-production signals candidate training-serving skew, and subgroup gaps flag candidate coverage loss; none works without Part 1's release.
+    We return to the keyword spotter from the opening. During the six months, three things changed around the model. Any of them could explain the lost four points, and so could a combination. The way to separate them is to change one thing and hold everything else fixed. Decide which comparison you would run first.
 
-    \notecue{Check}{Run the rubric check first on fixed predictions, needing zero new audio; testing microphones before checking the rubric and preprocessing risks confounding hardware gaps with rubric or pipeline edits.}
+    \notecue{Check}{Start with the rubric. Take predictions the model has already made and grade them under the old rules and the new rules. If the score changes, part of the drop comes from the grading, and the detector did not change at all. The check needs no new audio. Next, run the same raw recordings through the old and new preprocessing, which tests the software path. Compare microphones last, with matched speakers and rooms, because the result means little until the grading and the software are known to be sound.}
 
-    \notecue{Watch for}{Retraining immediately on fresh data is tempting, yet it can bake a broken rubric or preprocessing bug into the weights.}
+    \notecue{Watch for}{Retraining on recent data feels like action, but it can teach the model the bad labels or the broken preprocessing. Find the cause first.}
 
-    \notecue{Teach}{Give pairs one minute to choose the first comparison before revealing the table.}
-
-    \notecue{Next}{See this fixed-test-set discipline applied to Google Speech Commands v1 versus v2.}
+    \notecue{Teach}{Give pairs one minute to choose the first comparison before showing the table.}
   }
 \end{frame}
 
@@ -916,11 +892,11 @@ elif reference_data.shape[0] > 1000:
   \mlsyscredit{Warden, ``Speech Commands: A Dataset for Limited-Vocabulary Speech Recognition,'' arXiv:1804.03209, 2018 (\S6, \S7, \S7.3, Top-One table).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Recall Google Speech Commands (Warden, 2018) from Lecture 4, whose \texttt{which\_set()} function hashes the speaker-ID prefix of each file name to keep every speaker in the same split across releases. That stability let Warden compare one default model across v1 (64,727 clips, 1,881 speakers) and crowd-checked v2 (105,829 clips, 35 words, 2,618 speakers). Holding the v1 test set fixed, v2 training data lifts accuracy by $+4.3$ points, from 85.4\% to 89.7\%, from data alone. On the harder v2 test set, the v1 model falls 2.7 points to 82.7\%, while the v2 model scores 88.2\%. Comparing each model only on its own release's test set, the first and last bars (85.4\% against 88.2\%), confounds both shifts and hides 1.5 points of data gain.
+    The value of holding things fixed shows clearly in published results. Google released its Speech Commands dataset twice, and Pete Warden trained the same default model on each version. The two versions share a stable rule for assigning speakers to splits, so the comparison is fair.
 
-    \notecue{Check}{What went wrong if a teammate reports ``v2 is only 2.8 points better''? They changed the training data and the evaluation yardstick at the same time.}
+    Look at the left pair of bars first. Both models are tested on the version 1 test set. The model trained on version 2 data scores 4.3 points higher, and since nothing else changed, the gain comes from the data. The right pair uses the version 2 test set. There the older model scores 2.7 points lower than it did on version 1, although it is the same model. The new test is harder.
 
-    \notecue{Next}{Categorize the four recurring forms of data debt and attach a measurable target to each.}
+    \notecue{Check}{A teammate compares the first bar with the last and reports that version 2 is only 2.8 points better. What went wrong? The training data and the test set both changed between those two bars. The harder test hid part of the improvement. To measure a change in the data, keep the test fixed.}
   }
 \end{frame}
 
@@ -942,13 +918,13 @@ elif reference_data.shape[0] > 1000:
   \mlsyscredit{Data Engineering, \S4.12.2 and table 8 (example thresholds, not standards).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Unrecorded changes like those behind the KWS regression accumulate into data debt, the cost of hidden coupling and missing lineage (the recorded history of how a dataset was built). Unlike code crashes, data debt lets pipelines finish cleanly while outputs decay. All four debt types carry measurable indicators. Freshness tracks PSI at 0.1 and 0.25, Quality tracks label error rates at 1\% and 5\%, Schema counts parallel legacy schema variants maintained downstream at 3 and 10, and Documentation tracks coverage of data cards, Part 1's structured dataset cards, at 80\% and 50\%. A recorded release makes every row measurable, keeping backlogs from compounding at periodic growth rate $r$ across $n$ planning periods as $\text{Debt}_0 (1+r)^n$ and enabling fixed-version debugging.
+    Fixed comparisons find a cause after the damage is done. It would be better to notice unrecorded changes as they pile up. The chapter calls them data debt, because each shortcut is cheap today and must be paid for later. A bug in code often stops the program, but a pipeline with data debt keeps running and gives worse answers.
 
-    \notecue{Watch for}{Treat Table 8's warning and critical numbers as illustrative starting service-level objectives (SLOs), target values set for measured quantities, rather than universal standards.}
+    The table names four kinds and shows each one in our example. The training set no longer matches the new microphones, which is freshness debt. The labels follow rules that were never reconciled, which is quality debt. The metadata format changed without notice, which is schema debt. Nobody recorded any of it, which is documentation debt. The right-hand columns give each kind a number to watch. For schema debt, that number counts how many old formats the code still has to handle.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide while keeping the closing rule that fixed-version debugging requires a recorded release.}
+    \notecue{Watch for}{The warning and critical values are examples to start from. Each team should set its own according to what a failure would cost.}
 
-    \notecue{Next}{Return to both silent failures from the opening hook and synthesize their remedies.}
+    \notecue{Teach}{In a 50-minute class, skip this slide, but keep its closing point that debugging needs a recorded release.}
   }
 \end{frame}
 
@@ -968,15 +944,15 @@ elif reference_data.shape[0] > 1000:
   \mlsyscredit{Left: Mohan et al., VLDB 2021. Right: Data Engineering, \S4.12 (illustrative scenario).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Returning to the opening hook answers how to keep pace with hardware and the world. Mohan et al.'s stalled runs pair with per-step input wait share and Equation 3, guiding fixes across storage tier, codec, sharding, and workers. The keyword spotter's regression pairs with K-S and PSI over per-band audio statistics (energy levels across frequency bands) plus three fixed-version comparisons against Part 1's release. Testing both halves together, suppose accelerator utilization drops from 90\% to 50\% right after a data refresh. Decide which two numbers to check first before reading on.
+    We began with two systems that failed without an error, and asked which number would have exposed each one. For the slow training run, watch the share of each step spent waiting for data. If it grows, find the slowest stage and fix that one. For the keyword spotter, watch how far the live audio has moved from the training audio, using the K-S test and PSI. The devices can report summaries, such as the energy in each frequency band, without sending recordings. When something moves, use the three comparisons to find out why.
 
-    \notecue{Check}{Check two delivery numbers first, per-step DataLoader wait share and bytes per sample after the refresh, then compare storage supply against the workload's demand such as ResNet-50's 480 MB/s. A sudden drop in accelerator utilization points to input delivery rather than drift.}
+    Here is a new case. Accelerator utilization drops from 90\% to 50\% right after a data refresh. Choose the two numbers you would check first.
 
-    \notecue{Watch for}{Guessing ``drift'' conflates the two halves of the lecture. Utilization drops are a delivery symptom, whereas distribution drift hurts accuracy while leaving accelerator utilization intact.}
+    \notecue{Check}{Check the share of each step spent waiting for data, and the bytes per sample. If the refresh made the files larger, the same disk now supplies fewer samples per second.}
 
-    \notecue{Teach}{Give one minute on the final utilization question before taking answers.}
+    \notecue{Watch for}{The words ``data refresh'' suggest drift, but drift makes answers worse without making the accelerator idle. An idle accelerator points to delivery.}
 
-    \notecue{Next}{Consolidate the four core takeaways from Part 2.}
+    \notecue{Teach}{Give one minute on the final question before taking answers.}
   }
 \end{frame}
 
@@ -990,11 +966,9 @@ elif reference_data.shape[0] > 1000:
   \end{itemize}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Four engineering principles summarize how a pipeline keeps pace with both hardware and the world across the five segments. Moving a petabyte quantifies data gravity. Feeding an accelerator obeys the min-of-rates ceiling. Reducing bytes per sample must relieve the limiting stage. Finally, drift statistics flag changes while fixed-version release comparisons diagnose the cause.
+    Four ideas from today are worth keeping. The first is about place. Large data is expensive to move, so bring the computation to it. The second and third are about speed. Training can go no faster than its data arrives, and making samples smaller helps as much as buying bandwidth, provided it relieves the stage that is actually slowest. The last is about change. A drift statistic tells us that something moved, and only a careful comparison tells us what.
 
-    \notecue{Check}{A teammate sees wake-word detection drop months after launch while accelerator utilization stays flat and wants to retrain immediately. Which takeaway stops them? Hand them the final takeaway, because drift statistics only flag changes while controlled comparisons against a recorded release isolate whether inputs, rubrics, or preprocessing moved.}
-
-    \notecue{Next}{Weigh three open engineering trade-offs on headroom, alert latency, and data gravity.}
+    \notecue{Check}{A teammate sees wake-word detection drop months after launch and wants to retrain at once. Which idea applies? The last one. The drop could come from new microphones, a new rubric, or a preprocessing change, and retraining would be the wrong response to two of those three. Compare fixed versions first.}
   }
 \end{frame}
 
@@ -1007,11 +981,9 @@ elif reference_data.shape[0] > 1000:
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Applying those principles in production raises three open trade-offs. Pick one prompt for a brief reflection. Sizing storage headroom looks ahead to faster compute kernels, newer accelerators, and rising input wait shares. Deciding when to retrain on delayed labels trades live prediction error against unnecessary retraining and deployment work, a topic developed in Lectures 14 and 14b. Moving a petabyte pays off only for long-lived corpora reused heavily or requiring accelerators unavailable in the data's home region.
+    These questions have no single right answer, and each follows from something we worked out today. The first is about headroom. The SATA drive passes by a small margin, so watch for signs that demand is rising, such as faster software or a growing wait for data. The second is about acting before the labels arrive. Waiting leaves users with a worse model, while acting too soon may mean retraining for no reason. Lecture 14 develops that decision. The third turns our first example around. Paying to move a petabyte can make sense if the data will be reused for years, or if the accelerators it needs exist only somewhere else.
 
-    \notecue{Teach}{Assign one prompt as a brief reflection, or skip this optional slide when short on time.}
-
-    \notecue{Next}{Review the Chapter 4 Part 2 reading sections and four primary systems papers.}
+    \notecue{Teach}{Assign one question as a brief reflection, or skip this slide when time is short.}
   }
 \end{frame}
 
@@ -1027,9 +999,7 @@ elif reference_data.shape[0] > 1000:
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Read Data Engineering \S4.9 through \S4.12 together with Napkin Math 4.5, 4.6, and 4.7. The four papers anchor the lecture's major themes. Mohan et al. measure data stalls, Leclerc et al. demonstrate FFCV co-design, Recht et al. quantify the ImageNetV2 shift, and Sculley et al. frame technical and data debt.
-
-    \notecue{Next}{Preview Lecture 5, which opens the model box to count the 24.6 GFLOP of neural computation per image.}
+    The chapter sections listed here cover everything in this lecture, and the three Napkin Math boxes work through the drift test, the storage budget, and the file format calculation. The papers go deeper. Mohan and colleagues made the measurements behind our opening example. Leclerc and colleagues built FFCV, which redesigns the file format and the loader together and trains ResNet-50 to 75\% accuracy on ImageNet in about 20 minutes. Recht and colleagues collected ImageNetV2. Sculley and colleagues described hidden technical debt in machine learning systems, the idea behind data debt.
   }
 \end{frame}
 
@@ -1039,9 +1009,9 @@ elif reference_data.shape[0] > 1000:
   {\LARGE\bfseries What does a neural network\\actually compute?}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Today treated the model as a black-box consumer demanding 24.6 GFLOP per training image and asked whether storage could keep up. Lecture 5 opens that box to count the multiply-add operations, bytes, and training memory budgets by hand. Read Neural Computation before the next class.
+    Throughout this lecture the model was a box that consumed images, and we asked only whether we could keep it fed. We knew that each training image costs 24.6 billion operations, but not where that number comes from. In Lecture 5 we open the box and count the operations by hand. Please read the Neural Computation chapter before then.
 
-    \notecue{Next}{Lecture 5 opens with the Ariane 5 Flight 501 rocket failure to show how numbers overflowing their format's range break real systems even when the logic has no bugs.}
+    \notecue{Next}{Lecture 5 begins with a rocket that was lost because one number was too large for its format.}
   }
 \end{frame}
 

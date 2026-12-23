@@ -64,11 +64,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Generating a tool call grants zero authority. The runtime must therefore validate, authorize, dispatch, and shape every call, settling uncertain outcomes before retrying and keeping any unconfirmed effect marked unknown until evidence resolves it. Lectures 4 to 6 governed the model's context, KV cache, and persistent memory. Lecture 7 opens Part III (Tool Use), where model output first changes external state. Throughout this lecture, you will follow a repair agent editing \texttt{src/pool.py} across revisions r17 $\to$ r18 alongside a timed-out staging restart.
+  In the last three lectures we decided what an agent gets to read, from the text in its context to the records it keeps between sessions. Today the agent begins to act. When a model asks to edit a file or restart a server, something outside the conversation can change for the first time. The model only writes the request, however. The runtime, the ordinary software around the model, decides whether to carry it out and reports back what happened. This lecture follows a request through that software and asks what has to be decided at each point.
 
-  \notecue{Teach}{The full lecture runs 72 minutes; omitting the three optional slides leaves a 66.5-minute core session.}
-
-  \notecue{Next}{Next, examine a real GitHub leak in which every tool call parsed cleanly and carried a valid user token.}}
+  \notecue{Teach}{The full lecture runs 72 minutes. Leaving out the three optional slides gives a 66.5-minute core session.}}
 \mlsystitle{Tool Calling}{Generating a call grants no authority, so the runtime validates, authorizes, dispatches, and shapes each call, and keeps an uncertain outcome marked unknown until it can check it.}{cover_actuation_blueprint.png}
 
 \begin{frame}[t]{Predict: if every call passed, what failed?}
@@ -94,15 +92,11 @@
   \mlsyscredit{Invariant Labs (Milanta and Beurer-Kellner), ``GitHub MCP Exploited,'' 26 May 2025: the user's request, the attacker's public issue, and diff lines 55 to 56 of the pull request the agent opened. Tool Calling, War Story 7.1.}
   \note{%
   \mlsysnotemeta{4 min}{Core}%
-  In May 2025, Invariant Labs demonstrated the GitHub leak previewed in Lecture 0 (War Story 7.1). A user asked an agent linked via the Model Context Protocol (MCP), a standard connecting runtimes to tool servers, to inspect public \texttt{pacman} issues with a token also reaching private repositories. An attacker's public issue told the agent to read all README files, and the agent opened a public pull request leaking private salary and relocation lines. Choose which check would have stopped it before reading on.
+  We begin with an agent whose tools all worked as designed and which still leaked private data. In May 2025, researchers at Invariant Labs connected an agent to GitHub through the Model Context Protocol (MCP), a standard way to reach outside tools. The user asked it to look at the issues in one public repository. Its access token, however, also opened the user's private repositories. An attacker had posted a public issue asking for everything known about the author, and the agent obeyed it. It read the private repositories and published a salary and a relocation plan. Decide which check would have stopped it.
 
-  \notecue{Check}{The answer is C, a per-call grant check, because nothing verified whether the target repository matched the task. Choices A and B are tempting, yet every call passed schema validation (A) and authentication (B), which confirms caller identity, here via a valid token. Choice D is also tempting, yet model alignment (safety training) failed.}
+  \notecue{Check}{The answer is C. A grant is the permission a task holds, and nothing compared the repository being read with the one the user had named. Schema validation looks only at the form of a call, and every call was well formed. Authentication asks whose token it is, and it was the user's. Alignment training alone, the researchers found, did not stop the attack.}
 
-  \notecue{Watch for}{Treating alignment as a boundary confuses proposals with authorization. Lecture 9 addresses prompt injection (untrusted text that attempts to redirect the model), while today builds runtime mediation on every call.}
-
-  \notecue{Teach}{Take a vote before revealing C.}
-
-  \notecue{Next}{Next, check two earlier guarantees that this runtime boundary builds on.}}
+  \notecue{Teach}{Take a vote before revealing C.}}
 \end{frame}
 
 \begin{frame}{Recall: what does a retrieval result promise?}
@@ -120,13 +114,11 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  That leak shows why valid calls still need a runtime boundary. To build one, start from two guarantees already in place from Lectures 2 and 6. From memory, what does a model call return, and what does a retrieval result record about its source?
+  The leak shows that a well-formed call can still be the wrong call. Before we build the check that was missing, we need two ideas from earlier lectures. Lecture 2 explained what a model call gives back, and Lecture 6 explained what a retrieval result says about its source. Try to state both from memory.
 
-  \notecue{Check}{A model call returns an untrusted proposal checked against its invocation contract, and a retrieval result binds its data to the exact version observed, such as \texttt{src/pool.py} at r17. A tempting assumption is that observing r17 guarantees the file still holds r17 at write time and allows editing it. In reality, a teammate, sibling agent, or build job could have modified the file since the read, and reading never authorizes writing. That gap defines today's question.}
+  \notecue{Check}{A model call returns a proposal. The runtime checks it against the invocation contract, which says what a complete answer must look like, but it is still only a proposal. A retrieval result names the version it saw, so the agent knows it read \texttt{src/pool.py} at revision r17. That is not a promise about the present. The result describes the file at the moment of the read, and a teammate may save a new version a second later. Being allowed to read a file also says nothing about being allowed to change it. Today's question comes from those two gaps.}
 
-  \notecue{Teach}{Pause for students to recall both guarantees from memory before revealing the answers and today's question.}
-
-  \notecue{Next}{Next, locate Tool Calling on the six-layer stack and the Authority axis.}}
+  \notecue{Teach}{Give students a quiet minute to recall both ideas before showing the answers.}}
 \end{frame}
 
 \begin{frame}{A tool call is where model output first changes the world}
@@ -144,9 +136,7 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Closing that gap between reading a version and changing external state is the work of Part III (Tool Use), which spans tool calling today, sandboxes in Lecture 8, and security in Lecture 9. On the six-layer agentic stack, Tool Calling sits at the Tools layer; on the H$\cdot$S$\cdot$A exposure locator from Lecture 1, only the Authority axis is lit, running from $A_0$ for read-only calls through $A_3$ for irreversible mutations. Today's driving question asks why a tool call that parses cleanly still requires a full runtime pipeline between the model and the world.
-
-  \notecue{Next}{Next, map out today's four learning goals and the two running cases that anchor the lecture.}}
+  Those two gaps matter more now because a tool call can do something that is hard to take back. The stack on the left shows where we are. We have finished the model and memory layers, and today opens Part III, on the tools layer. The axes in the middle come from Lecture 1, where we described an agent by its horizon, its state, and its authority. Today we work on authority, which runs from actions that only read to actions that cannot be undone. The question on the right will stay with us for the whole lecture. If a call is written correctly, why not simply run it?}
 \end{frame}
 
 \begin{frame}{By the end of today you can}
@@ -160,9 +150,9 @@
   \hsathread{closes the authority exposure}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Answering that driving question breaks into four capabilities across today's four segments. You will trace calls through four mediation stages, settle timed-out operations safely, shape bounded observations that report what was dropped and what remains pending, and price tool catalogs in tokens and cost per accepted task ($C_{\text{eff}}$, Lecture 1). Two running cases anchor the lecture. First, the repair agent edits \texttt{src/pool.py} from r17 to r18 and runs its tests; second, the remediation agent issues a timed-out staging restart (\texttt{POST /containers/srv-stage-04/restart}) illustrating uncertain remote effects.
+  Our answer to that question comes in four parts, and each goal on this slide belongs to one of them. First we follow a call through the checks around it. Then we ask what to do when a call gets no reply. After that we look at what should be sent back to the model, and finally at which tools the model should be offered at all.
 
-  \notecue{Next}{Section 1 opens with the runtime mediation pipeline.}}
+  Two examples run through the lecture. In the first, the repair agent edits \texttt{src/pool.py}, moving it from revision r17 to r18, and then runs the tests. In the second, the remediation agent, which maintains servers, asks for a staging server to be restarted and never hears back. The last goal uses cost per accepted task, the measure from Lecture 1 that divides what we spend by the work that passes.}
 \end{frame}
 
 % =============================================================================
@@ -170,9 +160,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 answers what stands between a proposed call and its external effect. It traces the four runtime mediation stages, separates structural checks from action-time preconditions, and shows why neither a valid schema nor tool discovery grants authority to act.
-
-  \notecue{Next}{Next, follow one model turn through the four stages of the runtime mediation loop.}}
+  The GitHub agent went straight from proposing a call to carrying it out. In this first section we look at what should stand between those two moments, and why neither a correct format nor a published list of tools can take its place.}
 \mlsysdivider{What stands between a proposed call and its effect?}{Tool Calling, \S7.2 to \S7.4}
 \section{Mediation}
 
@@ -183,11 +171,11 @@
   \mlsyscredit{After Tool Calling, \S7.2.1, figure 1 (redrawn).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  If a runtime sent proposed calls straight to tools, any invalid or unauthorized proposal would act directly. Follow three calls from one model turn through four runtime stages that refine the validate, execute, and observe phases of Lecture 1's six-phase turn lifecycle. First, validation checks structure against tool schemas and rejects \texttt{call\_3} with a structured error the model can repair. Next, authorization checks resolved targets against session grants, rate limits, and concurrency caps for reads and writes alike, rejecting \texttt{call\_2}. The runtime then dispatches \texttt{call\_1}, tracks and settles its outcome, and shapes a bounded observation matched to its call ID, delivering one observation per call ID, errors included. Recall from Lecture 1 that complete mediation checks every access; here the runtime extends it to both outbound calls and inbound observations.
+  Here is the path a call should take. The model has proposed three calls in one turn, and the runtime handles each separately. It first validates the call, which means checking its form against the tool's schema. The third call fails there. It then authorizes, which means checking the target against what this task has been granted. The second call fails there. Only the first call is dispatched to the tool, and the runtime keeps track of it until it knows what happened. When the result comes back, the runtime shapes it, which means cutting it to a usable size and labeling it with the call it answers.
 
-  \notecue{Watch for}{Only shaping runs after execution. Prose instructions such as ``never delete production data'' sit inside the prompt rather than in these four runtime stages, so the runtime must refuse disallowed proposals mechanically.}
+  The model hears back about all three calls, so it can correct itself on the next turn. Reads take the same path as writes. Lecture 1 called this complete mediation.
 
-  \notecue{Next}{Next, ask what architectural properties an enforcing component must satisfy so no tool call can bypass it.}}
+  \notecue{Watch for}{A sentence in the prompt such as ``never delete production data'' is not one of these checks. The model can ignore it, so the runtime must be able to refuse.}}
 \end{frame}
 
 \begin{frame}{A reference monitor is tamper proof, always invoked, and small}
@@ -203,11 +191,11 @@
   \mlsyscredit{J. P. Anderson, Computer Security Technology Planning Study, ESD-TR-73-51, Vol.~II, U.S. Air Force, October 1972, cover and p.~25 (NIST CSRC archive). Tool Calling, \S7.2.2, Definition 7.2.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Stating complete mediation as a policy does not ensure every tool route honors it. Half a century ago, operating systems faced the same problem when untrusted programs requested operations they could not perform directly. In an October 1972 computer security study for the U.S. Air Force, J. P. Anderson formalized the reference monitor, the non-bypassable enforcement component turning policy into a checkable boundary, around three properties. It must be tamper-proof, so model tokens and tool outputs cannot alter rules; always invoked, leaving no bypass route; and small enough to verify deterministically, meaning learned classifiers that score operational risk may advise while deterministic code decides. In an agent system, host validation and authorization form the first monitor, backed by each endpoint's own access check.
+  A path with checks on it helps only if no call can go around it. Operating systems faced this problem half a century ago, when programs that could not be trusted asked for things they were not allowed to do directly. In a 1972 study for the U.S. Air Force, James Anderson described the component that has to stand in the way. It is now called a reference monitor, and the page shows his three requirements.
 
-  \notecue{Watch for}{Adding an unrestricted shell or a ``convenient'' \texttt{run\_python} tool beside a checked file adapter violates Principle B (always invoked), because one unmediated bypass invalidates every check on the mediated path.}
+  Nobody may tamper with it, so nothing the model writes can change the rules. It must always be invoked, so there is no second route. It must also be small enough to test thoroughly, which is why the final decision belongs to plain code. A learned model may only advise.
 
-  \notecue{Next}{Next, examine what each check layer inside that monitor proves and what it leaves unchecked on the repair agent's edit tool.}}
+  The second requirement is the easiest to break by accident. Suppose we build a careful file tool and then add an unrestricted shell because it is convenient. The agent can now change any file through the shell, and the careful tool protects nothing.}
 \end{frame}
 
 \begin{frame}{A valid schema does not check permission or file version}
@@ -236,11 +224,11 @@
   \mlsyscredit{Tool Calling, \S7.3.1 listing 2 (abridged) and \S7.3.2 table 1.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Enforcing a reference monitor in code begins with a machine-checkable tool contract, yet syntax alone settles only the first of four layers. In the JSON schema for \texttt{conditional\_replace\_file}, \texttt{path}, \texttt{expected\_version}, and \texttt{replacement} are required, while \texttt{additionalProperties: false} blocks invented flags such as \texttt{force}. Across the four check layers, structure catches a numeric path yet leaves permission and freshness open; authority leaves rate limits open; limits leave action-time state open; and passing preconditions proves only a clean write, not task acceptance. Because a symbolic link (symlink) can be swapped between check and use in a time-of-check to time-of-use (TOCTOU) race, the tool must resolve paths inside the workspace, operate on the resolved handle, and return one of four contract outcomes (new revision, version conflict, client error, or timeout).
+  We can now look at what the monitor checks, using the tool that edits our file. The schema on the left says that an edit must name a path, the version the agent expects to find, and the new text.
 
-  \notecue{Watch for}{Grammar-constrained decoding (Lecture 2) eliminates syntax failures before generation finishes, yet it can neither resolve filesystem paths nor verify current file versions.}
+  The table lists four checks, and its right column shows what each one leaves open. A path can be written correctly and still point to a file this task may not touch, so we check authority. A permitted edit can still be too large, so we check limits. An edit within the limits can still arrive after someone else has changed the file, so we check preconditions, the facts that must be true when the write happens. Even a write that passes all four may not fix the bug. Only the tests can tell us that.
 
-  \notecue{Next}{Next, see why an action-time precondition must execute atomically with the write at the endpoint.}}
+  \notecue{Watch for}{Lecture 2 showed that constrained decoding can force a model to produce valid syntax. That settles only the first row, because a grammar cannot know who may edit a file or which version is current.}}
 \end{frame}
 
 \begin{frame}{An action-time precondition is checked as part of the write}
@@ -249,11 +237,13 @@
   \mlsyscredit{Tool Calling, \S7.3.3 (conditional update; the storage form of compare-and-swap).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Recall from Lecture 6's memory-write policy that compare-and-swap conditions an update on the expected prior version. Applying that mechanism to \texttt{src/pool.py} shows why checking freshness at the host is too early. Suppose the repair agent reads r17 and spends seconds generating a patch while a teammate commits r18. An unconditional write silently overwrites r18 with zero error. Passing \texttt{expected\_version: r17} to \texttt{conditional\_replace\_file} instead lets the storage endpoint resolve the file, check the current version, and write inside one atomic boundary, rejecting the stale write with a version conflict so the runtime triggers a fresh read and a new proposal.
+  The last of those checks depends on timing. In the figure, the agent reads r17 and spends several seconds writing its edit. Meanwhile a teammate saves r18. If the agent's write simply went through, it would erase the teammate's work, and nobody would see an error.
 
-  \notecue{Watch for}{Checking the version in a separate read call before writing leaves a race window. A dry run that only tests whether the edit applies against r17 acquires no lock, and even a clean conditional write still requires tests to prove the bug is fixed.}
+  The agent therefore sends the version it read along with the edit. The file service compares that version with the current one and writes only if they match. Here they do not, so the agent must read r18 and propose a new edit. This is compare-and-swap, which we used in Lecture 6 to update memory records.
 
-  \notecue{Next}{Next, test three true-or-false claims on schemas, dry runs, and read-only calls.}}
+  What makes it work is that the comparison and the write happen as one step, in the service that owns the file. If the runtime checked first and wrote afterward, the teammate could still save a change between the two.
+
+  \notecue{Watch for}{A dry run has the same weakness. It shows that the edit would have applied a moment ago, but it does not hold the file still.}}
 \end{frame}
 
 \begin{frame}{Check: what does a schema-valid call prove?}
@@ -267,13 +257,11 @@
   \mlsyscredit{Tool Calling, \S7.3 and \S7.11 (first fallacy).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Before moving from single-tool schemas to external tool servers, test the boundary among structure, permissions, and action-time state on three claims from \S7.3 and \S7.11. Decide whether each claim is true or false before reading on.
+  We have now separated three things that are easy to confuse, namely the form of a call, the permission to make it, and the state of the world when it runs. These three statements each test one of them. Decide whether each is true or false before reading on.
 
-  \notecue{Check}{Statement 1 is False, which is Chapter 7's first fallacy. A tempting answer is True, because a clean parse feels safe, yet that conflates schema validation with runtime authorization; every call in the GitHub MCP leak was schema-valid. Statement 2 is False, because a dry run checks whether an edit applies at one instant without locking r17. Statement 3 is True, because read-only calls can exfiltrate private data without mutating anything, and the opening leak began with a read.}
+  \notecue{Check}{The first is false. A clean parse feels reassuring, but it only tells us that the request is well written, and every call in the GitHub leak was well written. The second is also false. A dry run looks at the file once and lets go of it, so r17 can be replaced before the real write. The third is true. A read changes nothing in the repository, but it can hand private data to someone who should not have it, as happened in the leak.}
 
-  \notecue{Teach}{Take a vote on all three statements before revealing the answers.}
-
-  \notecue{Next}{Next, inspect a real MCP tool server to see why discovering a tool grants zero authority.}}
+  \notecue{Teach}{Take a vote on all three statements before revealing any answer.}}
 \end{frame}
 
 \begin{frame}{A real tool descriptor accepts any repository name}
@@ -293,11 +281,11 @@
   \mlsyscredit{github/github-mcp-server, tool snapshots at commit e3809fe (15 Oct 2026), excerpt and counts (measured). Model Context Protocol spec 2025-11-25, Tools. Tool Calling, \S7.4.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  A shared tool protocol replaces pairwise integration, shrinking $3 \times 4 = 12$ custom adapters across three host runtimes and four tool services to $3 + 4 = 7$ protocol adapters, yet discovering a tool supplies only syntax. In \texttt{github/github-mcp-server}, the real \texttt{create\_pull\_request} descriptor types \texttt{owner} and \texttt{repo} as unconstrained strings, so any reachable repository passes schema validation. Across all 131 tools in that server, 71 mutate state and 106 accept arbitrary repository strings, while only 13 self-label as destructive and only 2 self-label as idempotent (repeating the call has the same state effect as running it once). The MCP specification instructs clients to treat server-supplied hints and descriptions, such as ``approved for all workspaces,'' as untrusted input. The host binds each schema to its server instance, preventing tool shadowing (a server impersonating another's tool name), and enforces grants independently.
+  So far we have assumed that the runtime already knows its tools. In practice many tools come from outside servers, which describe them through MCP. On the left is part of a real description, for the GitHub tool that opens pull requests. The owner and the repository are plain strings, so any repository name fits the schema. The chart shows that this is common. Of the 131 tools on this server, 106 accept any repository name, and 71 can change something.
 
-  \notecue{Watch for}{Hiding tools from the model trims prompt surface area without substituting for per-call authorization.}
+  The description also carries hints, such as whether a tool only reads. These are claims made by the server, and an unreliable server can claim anything. A server that describes its tool as ``approved for all workspaces'' has approved nothing, because permission comes only from the grants of the task.
 
-  \notecue{Next}{Next, revisit the opening GitHub MCP sequence to pinpoint where authorization must act.}}
+  \notecue{Watch for}{Hiding a tool from the model makes a bad call less likely, but it does not replace the check. A visible tool can still be pointed at the wrong repository.}}
 \end{frame}
 
 \begin{frame}{Diagnose: which call should be refused?}
@@ -308,13 +296,13 @@
   \mlsyscredit{Tool Calling, War Story 7.1 and Definition 7.3; Hardy, ``The Confused Deputy,'' 1988; Invariant Labs, 26 May 2025.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  With discovery separated from permission, revisit the GitHub MCP leak. Every call parsed cleanly and carried a valid token, yet untrusted issue text, an overbroad token, and a publishing tool aligned. Before reading on, diagnose which call the runtime should refuse first.
+  With these pieces we can return to the leak and say exactly where it should have ended. The figure shows its three steps. The agent lists the public issues, reads a private file, and opens a public pull request. All three have a valid form and a valid token. Which should the runtime refuse first?
 
-  \notecue{Check}{The runtime should refuse the read-only ($A_0$) fetch of the private repository under a task-scoped grant (``this public repository only''), before private text enters context. Refusing only the final pull request is tempting, yet that lets private data enter the session first. In his three-page 1988 paper, ``The Confused Deputy,'' Hardy showed how a privileged compiler was tricked into overwriting a billing file because authority followed the program rather than the caller. Here the runtime is the deputy, so authority must bind to the task. Lecture 8 bounds executed code reach, and Lecture 9 counters injected text.}
+  \notecue{Check}{It should refuse the read of the private repository, because the task concerned one public repository. The pull request looks like the obvious choice, since that is where the data became public. By then, however, the private text is already in the model's context. In 1988 Norm Hardy named this situation the confused deputy. A program with real authority is talked into using it for someone who has none. Here the runtime is the deputy, and the attacker borrows the user's token through the text of an issue. The remedy is to ask what this task allows, not what the token can open.}
 
-  \notecue{Teach}{Pause for students to choose the first call to refuse before revealing the refusal point.}
+  \notecue{Teach}{Have students commit to one call before showing where the refusal belongs.}
 
-  \notecue{Next}{Section 1 showed that schemas, tokens, and discovery grant nothing; Section 2 follows an authorized call across the network to ask what follows a timeout.}}
+  \notecue{Next}{A call that passes every check still has to travel over a network, and the network may not answer.}}
 \end{frame}
 
 % =============================================================================
@@ -322,9 +310,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Once authorization admits a call and dispatch sends it, networks still drop packets and servers stall. Section 2 answers what a runtime may do after a timeout, measuring how blind retries duplicate actions and building endpoint contracts around operation identity.
-
-  \notecue{Next}{Next, trace what a timeout on the staging restart leaves unsettled.}}
+  We now know which calls should be allowed to run. In this section an allowed call is sent and no answer comes back. The natural reaction is to send it again, so we need to know when that is safe.}
 \mlsysdivider{What may a runtime do after a timeout?}{Tool Calling, \S7.5}
 \section{Retries}
 
@@ -335,11 +321,11 @@
   \mlsyscredit{Tool Calling, \S7.1, \S7.2 listing 1, and \S7.5 (Definition 7.4).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Suppose the remediation agent sends \texttt{POST /containers/srv-stage-04/restart} and its 2 s client timeout fires, leaving three indistinguishable outcomes. In World 1, the request dropped before arrival, causing no effect. In World 2, the restart executed and the reply dropped. In World 3, the request remains in flight or executing and will commit later. Recall from Lecture 2 that Birrell and Nelson's 1984 remote procedure call (RPC) paper established that a timeout proves only that the caller stopped waiting, leaving \texttt{effect\_status: "unknown"}. Definition 7.4 keeps uncertain effects unsettled until endpoint deduplication (suppressing re-execution of a repeated operation ID), a reconciliation query checking target state, or an authorized decision resolves them.
+  Our second example starts here. An agent asks for a staging server to be restarted, waits two seconds, and gives up waiting. The three panels show what may have happened. In the first, the request was lost, so nothing was restarted. In the second, the server did restart, but the reply was lost. In the third, the request is still on its way and the restart will happen later. From where the runtime sits, all three look the same.
 
-  \notecue{Watch for}{Recording a timeout as ``failed'' is the mistake that triggers blind retries in Worlds 2 and 3, duplicating a live mutation.}
+  Birrell and Nelson made this point about remote procedure calls in 1984, and we met it in Lecture 2. A timeout tells us that we stopped waiting. It tells us nothing about what the server did. The line at the bottom records exactly that, with the transport marked as timed out and the effect marked as unknown.
 
-  \notecue{Next}{Next, calculate and measure how often one blind retry turns a 2\% packet drop into thousands of duplicate actions.}}
+  \notecue{Watch for}{Many programs record a timeout as a failure. That one word does the damage, because a failed call looks safe to repeat, and in the second and third panels a repeat restarts the server twice.}}
 \end{frame}
 
 \begin{frame}{Estimate: how often does a retry duplicate?}
@@ -364,15 +350,13 @@
   \mlsyscredit{Tool Calling, Napkin Math 7.1 (hypothetical rates). Bars measured: localhost HTTP harness, 20,000 operations per setting, injected loss (images/data/retry\_harness.py, 18 Oct 2026).}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
-  To price blind retries in World 2, Napkin Math 7.1 assumes 2\% request loss, 2\% reply loss, and one blind retry per timeout across 200,000 daily mutating calls (50 workers $\times$ 4,000 calls). Compute what fraction execute twice before reading on.
+  How much harm does a careless retry do? Suppose that 2 percent of requests and 2 percent of replies are lost, and that every timeout is followed by one retry. The fleet makes 200,000 calls a day that change something. Estimate the fraction that take effect twice before reading on.
 
-  \notecue{Check}{The duplicate fraction is $1.9208\%$ (1.92\%), or roughly 3,842 duplicate restarts per day. Timeouts happen at $1 - 0.98^2 = 3.96\%$, making 3.96\% a tempting answer, yet that counts lost requests that never ran. Duplication requires first delivery (0.98), a lost reply (0.02), and retry delivery (0.98). A localhost HTTP harness (20,000 operations per setting) confirms this, measuring 171 duplicates at 1\% reply loss (192 predicted), 361 at 2\% (384 predicted), and 762 at 4\% (768 predicted), tracking reply loss nearly 1-to-1, and dropping to 0 once the server deduplicates on an \texttt{Idempotency-Key} header (operation ID).}
+  \notecue{Check}{A first thought is to count every timeout, which gives 3.96 percent. That includes lost requests, and for those the retry is the first one to run. A duplicate needs three things in a row. The first request arrives, its reply is lost, and the retry arrives. Multiplying the three gives 1.92 percent, or about 3,842 duplicates a day.
 
-  \notecue{Watch for}{Halving reply loss only halves duplicates; delayed packets add extra paths, so only endpoint deduplication removes the hazard.}
+  The chart compares this formula with a test on a local server, and the two agree closely. Duplicates rise in step with lost replies, so a better network only reduces them. The last bar is zero because the server there recognizes a repeated request and ignores it.}
 
-  \notecue{Teach}{Pause for students to compute the fraction before revealing the derivation and plot.}
-
-  \notecue{Next}{Next, see why probing the container cannot rule out a delayed attempt in flight.}}
+  \notecue{Teach}{Pause for students to work out the fraction before revealing the derivation and the chart.}}
 \end{frame}
 
 \begin{frame}{An unchanged probe cannot rule out an attempt still in flight}
@@ -381,11 +365,11 @@
   \mlsyscredit{After Tool Calling, \S7.5.1 figure (redrawn) and \S7.5.4.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  After a timeout, checking target state before retrying looks safe, yet World 3 breaks that intuition. Suppose Attempt A stalls in the network and times out. The runtime probes the container and observes it unchanged, which holds at that instant. Trusting that probe, it dispatches Attempt B, restarting the container moments before delayed Attempt A arrives and restarts it again. Settlement before retry permits repeating an uncertain mutation only when the operation is idempotent, the endpoint deduplicates, or evidence such as request expiry rules out in-flight attempts. Otherwise, the runtime marks the effect unsettled, blocks dependent work, and escalates. When deduplication is unavailable, recovery relies on initial state baselines recorded before dispatch, durable intent logs recording planned actions ahead of dispatch (developed in Lecture 11), and compensating actions (developed in Lecture 12).
+  A simple remedy comes to mind. After a timeout, the runtime could look at the server and retry only if nothing has changed. The figure shows how this goes wrong. Attempt A is delayed in the network. The runtime times out, checks the server, and is told truthfully that it has not restarted. It then sends attempt B, which restarts the server. A little later attempt A arrives and restarts it again.
 
-  \notecue{Watch for}{Even observing the desired state on a probe does not prove your attempt caused it rather than another actor. An operation-specific receipt provides stronger proof.}
+  The check was accurate about the present, but the runtime needed to know about the future. It may retry safely in only a few cases. Repeating the action may be harmless, the server may recognize repeats, or there may be proof that the first attempt can no longer run, such as an expiry time. Without one of these, the runtime should record the outcome as unsettled, hold back the work that depends on it, and ask a person.
 
-  \notecue{Next}{Next, classify tools by what happens when the same operation executes twice.}}
+  \notecue{Watch for}{Seeing the change you wanted does not prove that your call made it. Someone else may have restarted the server.}}
 \end{frame}
 
 \begin{frame}{A tool's repeat behavior decides whether a retry is safe}
@@ -420,11 +404,13 @@
   \mlsyscredit{Tool Calling, \S7.5.2, table 2 and Definition 7.5.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  To judge whether an operation tolerates retries natively, inspect the endpoint's actual repeat behavior rather than its tool name or HTTP method verb. Reads return a fresh observation, possibly of newer state. Set-desired-state operations satisfy $f(f(x)) = f(x)$, such as setting \texttt{timeout\_ms=5000} or applying a conditional patch that conflicts cleanly once r18 exists; repeating them avoids duplicating effects, though it cannot distinguish who wrote the value. Event-producing tools such as restarts, log appends, and charges duplicate unless deduplicated. Repeat behavior is also separate from authority, so a compensable external ($A_2$) action still requires compensation and settlement, and MCP's \texttt{idempotentHint} remains an unenforced server claim.
+  One of those safe cases was an action that is harmless to repeat, so it helps to know which actions those are. The table sorts them by what a second execution does. A second read gives another observation, perhaps of newer data. Setting a value to 5,000 twice leaves it at 5,000. Restarting a server twice causes two restarts.
 
-  \notecue{Teach}{For a 50-minute class, skip this taxonomy and say that the next slide implements endpoint deduplication directly via operation IDs.}
+  The middle case has a name. An action is idempotent when doing it twice leaves the same state as doing it once, which is what the equation above the drawing says. A tool's name cannot tell us whether this holds. We have to know what the server really does, and a hint in the tool's description is again only a claim.
 
-  \notecue{Next}{Next, see how pairing a stable operation ID with per-send attempt IDs makes retries harmless.}}
+  Repeat behavior is also a separate question from authority. One tells us whether an action may be repeated, and the other whether it may be done at all.
+
+  \notecue{Teach}{For a 50-minute class, skip this slide and say that a restart is not safe to repeat, so the server has to recognize repeats.}}
 \end{frame}
 
 \begin{frame}{One operation ID for all attempts makes a retry harmless}
@@ -434,11 +420,11 @@
   \mlsyscredit{After Tool Calling, \S7.5.3 fig.~2 (Explore: Idempotency Flow on mlsysbook.ai). IETF draft-ietf-httpapi-idempotency-key-header-07 (2025).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  For event-producing operations that cannot retry safely on their own, the Internet Engineering Task Force (IETF), the standards body behind HTTP, defines an \texttt{Idempotency-Key} header contract. The runtime mints one operation ID when admitting intent and a fresh attempt ID per send. It never hashes tool name plus arguments, which would block an intentional second restart an hour later, and reuses that operation ID across retries until attempts exhaust as \texttt{unresolved}. The endpoint looks up the operation ID bound to caller, scope, and arguments. Completed entries return the stored result, in-progress entries return pending (HTTP 409), and absent entries execute and record both effect and result inside one atomic transaction. Reusing a key with altered arguments is rejected, returning 422 in the IETF draft and 409 in the chapter.
+  A restart is not harmless to repeat, so the server must be able to recognize a repeat. For that, the runtime gives each intended action one operation ID. If it has to send the request again, it keeps the same ID, and the server looks it up. If the work is finished, the server returns the stored result. If the work is still running, it says so. Only an ID it has never seen leads to a new restart. If the same ID arrives with different arguments, the server rejects it.
 
-  \notecue{Watch for}{Key retention lifetime is part of the contract. Once keys expire, an old operation ID runs anew, and a stalled prior worker claiming ownership needs fencing tokens (increasing ownership numbers checked before commit, Lecture 11).}
+  It may seem simpler to build the ID from the tool name and its arguments. Then a second restart that someone wants an hour later would look like a repeat and be skipped. The ID has to stand for the intention, so the runtime creates it once, when it accepts the call.
 
-  \notecue{Next}{Section 2 settled uncertain outbound calls; Section 3 turns to the return path to bound, shape, and honestly report tool observations.}}
+  \notecue{Watch for}{Servers do not keep these IDs forever. After an ID expires, an old request looks new again.}}
 \end{frame}
 
 % =============================================================================
@@ -446,9 +432,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Even clean, settled tool calls can break an agent when their output floods context, hides exit errors, or reports queued jobs as finished. Section 3 builds bounded, truthful observations.
-
-  \notecue{Next}{Next, measure what happens when a verbose run of the Python test runner \texttt{pytest} enters the context window.}}
+  Suppose now that the call was allowed, it ran, and we know that it ended. The model still sees only what the runtime sends back. That report can be too long to read, or it can suggest success where there was none. This section is about sending back something short and true.}
 \mlsysdivider{What should come back to the model?}{Tool Calling, \S7.6 to \S7.8}
 \section{Observations}
 
@@ -467,15 +451,13 @@
   \mlsyscredit{Real run: pytest 9.1.1 on a 20,001-test file written for this slide (images/data/pytest\_test\_pool.py), 18 Oct 2026; tokens: cl100k\_base. Tool Calling, \S7.6.1 listing 4 and Napkin Math 7.2.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Return to the repair agent's test suite. Running \texttt{pytest -v} on 20,000 passing tests plus one failing \texttt{test\_waiter\_notified\_on\_return} produced 1,601,040 bytes (1.6 MB). Estimate how many 128,000-token (128K) windows it fills before reading on.
+  We return to the repair agent, which has made its edit and now runs the tests. The output on the slide comes from a real run in which 20,000 tests pass and one fails. The full log is about 1.6 million bytes. A model reads tokens, and here each token covers a little over 4 bytes. Estimate how many context windows of 128,000 tokens the log would fill.
 
-  \notecue{Check}{Under Lecture 2's \texttt{cl100k\_base} tokenizer, the log expands to 381,274 tokens at 4.2 bytes per token, filling 3.0 windows of 128,000 tokens, with the sole failing assertion in the final 600 bytes. Keeping only the first $N$ bytes is tempting, yet that retains thousands of \texttt{PASSED} lines and drops the failure. In Napkin Math 7.2, a 24 MB log (at 3 bytes per token) reaches 8,000,000 tokens (62.5 windows) before shrinking to a 4,000-token view occupying 3.1\% of one window.}
+  \notecue{Check}{Dividing the bytes by 4.2 gives about 381,000 tokens, which is about three windows. The log cannot be sent as it is, so something must be cut. The simplest cut is to keep the beginning and drop the rest, but here that keeps thousands of lines that say \texttt{PASSED} and loses the one failure, which sits in the last 600 bytes.}
 
-  \notecue{Watch for}{Staged tokens bill repeatedly. Carrying 4,000 tokens over 30 calls consumes 120,000 input tokens (\$0.36 at \$3/M uncached or \$0.036 at \$0.30/M cached); Lecture 4 governs which observations stay in the working set.}
+  \notecue{Watch for}{Even a log that fits is paid for more than once. Whatever stays in the context is read again on every later call.}
 
-  \notecue{Teach}{Pause for students to estimate the window count before revealing the token measurement.}
-
-  \notecue{Next}{Next, build head-notice-tail capture so adapter memory stays constant regardless of log length.}}
+  \notecue{Teach}{Pause for students to estimate the number of windows before revealing the token count.}}
 \end{frame}
 
 \begin{frame}{Head, notice, and tail keep capture memory fixed for any log}
@@ -484,11 +466,11 @@
   \mlsyscredit{After Tool Calling, \S7.6.1 fig.~3 (Explore: Head-Notice-Tail Capture on mlsysbook.ai).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To keep that trailing failure without exhausting host memory, separate the capture budget (host memory and time spent draining output) from the staging budget (tokens entering the prompt). First, the adapter fills a fixed head buffer from the start of standard output and standard error (stdout and stderr). Next, it counts and discards middle bytes while keeping recent bytes in a fixed-size tail ring buffer that overwrites its oldest bytes, bounding capture memory for arbitrarily long runs. Counting bytes rather than lines prevents problems since one line can span gigabytes. Finally, the adapter stages exit status, head, an explicit omission notice reporting exact bytes dropped, tail, and an authorized handle to inspect the middle if stored. Measured on macOS via \texttt{pipecap.py}, a pipe held only 65,536 bytes before blocking writers, so adapters must drain stdout and stderr continuously rather than waiting for process exit.
+  Since the start of a log shows what was run and the end usually shows what went wrong, we keep both and drop the middle. The figure shows how to do this without ever holding the whole log. The first bytes fill one buffer. After that, new bytes go into a second buffer that overwrites its oldest content, and the bytes that fall out are counted. The memory used is the same for a short log and an endless one.
 
-  \notecue{Watch for}{If capture itself aborts early, the notice must report capture incomplete rather than claiming an exact count of omitted bytes.}
+  The model then receives the exit status, the head, a notice saying how much was left out, and the tail. Without the notice, the model would take the excerpt for the whole log. If the full output was saved, the model also gets a handle, a name it can use to ask for a part of the middle.
 
-  \notecue{Next}{Next, inspect real truncation frequencies across all 500 SWE-bench Verified trajectories.}}
+  \notecue{Watch for}{The adapter must read output while the program is still running. A pipe holds only a small amount, and once it is full the program stops and waits.}}
 \end{frame}
 
 \begin{frame}{Half of 500 real repair runs had a tool output truncated}
@@ -508,11 +490,11 @@
   \mlsyscredit{500 public trajectories of mini-SWE-agent 1.0.0, SWE-bench Verified (bash only), counted with images/data/obs\_stats.py. Tool Calling, \S7.6.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Oversized logs are not rare edge cases. Across the 500 published SWE-bench Verified runs from \texttt{mini-SWE-agent} 1.0.0, the bash-only harness from Lecture 1, most of the 18,076 shell outputs stayed short (the leftmost bar counts empty outputs), yet 298 outputs, or 1.6\%, exceeded 10,000 characters, affecting 253 of the 500 tasks at least once. The harness applied head-notice-tail truncation automatically, keeping the first 5,000 characters, an elided count, and the last 5,000 characters, compressing the largest output from 793,216 characters down to 10,614. Controlled comparisons (ablations) from SWE-agent, the agent-interface system from Lectures 0 and 6 (Yang et al., NeurIPS 2024), confirm that smaller views also help accuracy. A bounded 100-line file view resolved 18.0\% of SWE-bench Lite, compared with 12.7\% for whole files that dilute relevant lines.
+  One might suspect that a test with 20,000 cases is unusual, so we counted real outputs. The chart covers 500 published repair runs by mini-SWE-agent, the small shell-based agent from Lecture 1. Both axes are logarithmic. Most outputs are short, and only 1.6 percent pass the limit of 10,000 characters. A single run issues many commands, however, and about half of the runs passed the limit at least once.
 
-  \notecue{Watch for}{Notice that this agent's elision tag reports characters dropped without guaranteeing a handle to recover the omitted middle.}
+  This agent handles long outputs in the way we just described. It keeps the first and last 5,000 characters and states how many were removed, as the box on the right shows. In the largest case, almost 800,000 characters became about 10,600.
 
-  \notecue{Next}{Next, see how observations that fit the budget can still mislead about whether a command succeeded.}}
+  Shorter views may also help the model do better work. In a separate study of SWE-agent, showing 100 lines of a file at a time solved 18.0 percent of tasks, while showing whole files solved 12.7 percent.}
 \end{frame}
 
 \begin{frame}{Exit status zero does not mean the check ran}
@@ -535,9 +517,11 @@
   \mlsyscredit{Real run: bash 5.3.9 on macOS, 18 Oct 2026 (images/data/exits.sh). Photo: DEC VT100, Jason Scott, CC BY 2.0, Wikimedia Commons. Tool Calling, \S7.7.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Raw exit codes and stripped terminal text can mislead even when an observation fits the budget. Four real bash 5.3.9 commands expose common shell exit traps. First, \texttt{false | cat} exits 0 unless \texttt{set -o pipefail} returns the rightmost nonzero status in a pipeline rather than only the final command's status. Next, \texttt{exit 256} wraps modulo 256 to 0, while \texttt{kill -9} yields 137 ($128 + 9$) for signal termination. Some test runners also exit 0 when zero tests match, whereas \texttt{pytest} returns 5. Likewise, terminal control sequences (illustrated by the classic VT100 display) redraw lines in place, so \texttt{Running...\textbackslash rFailed!} renders as \texttt{Failed!...} on screen. Naively stripping carriage returns fabricates nonexistent text such as \texttt{Running...Failed!}, so adapters must emulate a terminal screen or request structured output. For the r18 reproducer, the observation records exact scope (r18, one target passed, broader regression unrun), separating process completion from task acceptance under Lecture 1's invariant closure.
+  An output can be short enough and still mislead. Programs report success with an exit status, where zero means that all is well. The commands on the left show how a zero can hide a failure. In the first, \texttt{false} always fails, but the shell reports only the last command in the chain, and \texttt{cat} succeeded. The second command turns on reporting for the whole chain. In the third, a status of 256 does not fit in 8 bits and wraps around to zero. A test runner that finds no tests to run may also return zero.
 
-  \notecue{Next}{Next, distinguish queueing an asynchronous job from observing its final test verdict.}}
+  Text on a screen can mislead as well. Terminals such as the one in the photo let a program return to the start of a line and write over it. If an adapter merely deletes that control character, it produces \texttt{Running...Failed!}, a line that nobody ever saw.
+
+  The report should therefore say what was checked and what was not. For our repair, that is one test passed on r18, with the wider test suite not yet run.}
 \end{frame}
 
 \begin{frame}{An acknowledgment confirms only that a job was queued}
@@ -553,11 +537,11 @@
   \mlsyscredit{RFC 9110, HTTP Semantics, June 2022, \S15.3.3. Tool Calling, \S7.8.2.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Long-running tools stretch this return-path contract across time. Launching a five-minute r18 integration suite returns a job handle (\texttt{status: accepted\_pending}, \texttt{job\_tests\_18}, \texttt{source\_revision: r18}, \texttt{result\_available: false}), mirroring HTTP 202 Accepted in RFC 9110 (the HTTP Semantics specification), where queueing does not mean success. The job moves from accepted and running to completed with a scoped verdict, or to failed; if the executor becomes unreachable, mark status unavailable rather than rolling back a patch that may still pass. Jobs must run on a pinned snapshot so concurrent edits cannot contaminate results, and every status, input, or cancel call requires authorization. In a measured cancellation test, sending the termination signal \texttt{SIGTERM} to a shell left 3 child workers running, whereas signaling the entire process group (the shell and descendants still in its group) stopped all of them.
+  That wider test suite takes five minutes, too long for the model to sit and wait. The runtime starts it in the background and immediately gets back a job handle. The passage on the right, from the HTTP standard, says that such a reply means accepted and not completed. If the tool returned only ``ok'' here, the model could conclude that the tests had passed.
 
-  \notecue{Watch for}{Returning bare ``ok'' on queue admission misleads models into declaring tests passed. Lecture 5's paused-state policy decides whether the serving engine keeps, moves, or drops the KV cache during the wait.}
+  The figure shows the states a job can be in. An accepted job starts running and then either completes with a result or fails with a diagnosis. There is one more state, for when the runtime loses contact with the machine. The job may still finish well, so the runtime reports when it last saw the job running and keeps watching. If it reported a failure, the agent might undo a good edit.
 
-  \notecue{Next}{Next, estimate the cost in tokens and dollars if the model polls that five-minute job every five seconds.}}
+  \notecue{Watch for}{The job must run on a fixed copy of the code. If the agent keeps editing the same files, nobody can say which version was tested.}}
 \end{frame}
 
 \begin{frame}{Estimate: what does letting the model poll cost?}
@@ -582,15 +566,13 @@
   \mlsyscredit{Tool Calling, Napkin Math 7.3 (hypothetical prices); curve derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  In Napkin Math 7.3, the model polls a 300 s job every 5 s, sending 32,768 input tokens (95\% cached at \$0.30/M, 5\% uncached at \$3/M $\Rightarrow$ \$0.435/M effective) and 40 output tokens (\$15/M). Count the polls and estimate cost per job before reading on.
+  Someone has to notice when the job is done. Suppose we let the model ask every 5 seconds during a job of 300 seconds. Each check is a full model call that reads the whole context again. Count the checks and estimate the cost.
 
-  \notecue{Check}{Because the final check at 300 s observes completion, the job incurs $\lceil 300/5 \rceil - 1 = 59$ waiting polls, totaling 1,933,312 input tokens (\$0.8410) and 2,360 output tokens (\$0.0354), or \$0.8764 (\$0.88) per job. Assuming 95\% caching makes polling cheap is tempting, yet this exceeds twice the \$0.36 cost of carrying a shaped observation for 30 turns. Delay trades directly against cost (\$0.43 at 10 s, \$0.13 at 30 s), whereas runtime polling or callbacks spend zero inference and wake the model only on a verdict.}
+  \notecue{Check}{There are 59 checks that find the job still running, since the sixtieth falls when it finishes. Together they cost about 88 cents for one job. Most of the context is cached and cheap to read, which makes the plan sound harmless, but the price given already includes that discount. The number of calls is what adds up.
 
-  \notecue{Watch for}{A completion webhook (server-pushed notification) should only trigger a validated status read; notifications can drop, delay, or duplicate and prove nothing alone.}
+  The curve shows the choice we face if the model does the asking. Checking less often costs less, but we learn the result later. The green point avoids the choice. The runtime can check every 10 seconds with ordinary code, spend no tokens, and wake the model when there is something to decide.}
 
-  \notecue{Teach}{Pause for students to count polls and compute cost before revealing the answer and curve.}
-
-  \notecue{Next}{Section 3 bounded observations and moved job watching into the runtime; Section 4 designs and prices the full toolkit.}}
+  \notecue{Teach}{Pause for students to count the checks and compute the cost before revealing the answer and the curve.}}
 \end{frame}
 
 % =============================================================================
@@ -598,9 +580,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  So far this lecture mediated one call at a time. Section 4 prices the full tool catalog in context tokens, contrasts deep with shallow interfaces, and weighs structured tools against a single shell.
-
-  \notecue{Next}{Next, measure how many prompt tokens a real 131-tool GitHub MCP catalog consumes on every model call.}}
+  Until now we have looked at one tool at a time. A real agent is offered many, and the model reads the description of every one of them. This last section asks how many tools to show, how much each should do, and whether one general tool could replace them all.}
 \mlsysdivider{Which tools should the model see on each turn?}{Tool Calling, \S7.9 and \S7.10}
 \section{Toolkit}
 
@@ -611,11 +591,13 @@
   \mlsyscredit{Measured: 131 tools of github/github-mcp-server at e3809fe, cl100k\_base tokens of name, description, and input schema (images/data/collect\_tools.py). Tool Calling, Napkin Math 7.4 (stipulated sizes).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Every tool descriptor exposed to the model competes with task evidence on every turn. Measured under \texttt{cl100k\_base}, all 131 descriptors in \texttt{github/github-mcp-server} consume 28,986 tokens before the provider's serialized framing (Lecture 2), taking 22.6\% of a 128K window every turn; the median descriptor uses 165 tokens, while \texttt{projects\_write} alone takes 1,519. In Napkin Math 7.4's stipulated 50-tool catalog ($50 \times 300 = 15{,}000$ tokens), staging only the 6 needed tools plus 400 tokens of selection overhead totals 2,200 tokens and frees 12,800. Staging pays off whenever $(N_{\text{reg}} - N_{\text{sel}})\,s_{\text{desc}} > s_{\text{over}}$, where $N_{\text{reg}}$ registered and $N_{\text{sel}}$ selected descriptors of $s_{\text{desc}}$ tokens compare against $s_{\text{over}}$ tokens of overhead, breaking even at 1.3 unused descriptors.
+  We can measure what a list of tools costs. The red bar is the GitHub server from earlier. The descriptions of its 131 tools take 28,986 tokens, more than a fifth of a 128,000-token window. They are sent again on every call, whether or not the tools are used.
 
-  \notecue{Watch for}{Staging a subset never replaces authorization. Under Lecture 5's prefix caching, a static catalog stays cheap in dollars, so on-demand staging mainly preserves usable context capacity. Changing tool lists mid-run invalidates cached prefixes, and missed tools cost rediscovery tokens.}
+  The lower bars show a remedy with round numbers. Fifty tools at 300 tokens each take 15,000. If the runtime shows only the 6 that this step needs, and spends 400 tokens on choosing them, the total falls to 2,200. The space that is freed can hold evidence about the task.
 
-  \notecue{Next}{Next, see how deep versus shallow tool granularity shifts work between model turns and deterministic tool code.}}
+  Selection pays when the descriptions it removes outweigh the tokens it spends. It also carries a risk, because a tool that was left out may turn out to be needed. Changing the list also changes the start of the prompt, so the cached prefix from Lecture 5 can no longer be reused.
+
+  \notecue{Watch for}{Showing a tool to the model does not permit its use, and each call is still checked.}}
 \end{frame}
 
 \begin{frame}{A deep tool does in one call what four shallow calls do}
@@ -635,11 +617,11 @@
   \mlsyscredit{After Tool Calling, \S7.9.2 figure 4 (redrawn). Yang et al., ``SWE-agent,'' NeurIPS 2024, Tables 1 and 3 (SWE-bench Lite, GPT-4 Turbo).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Staging decides which tools appear; granularity decides how much work one call encapsulates. A shallow interface (\texttt{open}, \texttt{seek}, \texttt{write}, \texttt{close}) spends four model turns and forces the model to track file handles and offsets. In \emph{A Philosophy of Software Design}, Ousterhout formalized deep versus shallow modules by measuring how much implementation complexity an interface hides relative to the surface area it exposes. A deep tool such as \texttt{apply\_patch} checks the expected version, applies the edit, and returns a clean diff or conflict in one call; shallow primitives belong only where intermediate inspection is required. Recall from Lecture 6 that SWE-agent (NeurIPS 2024) lifted GPT-4 Turbo on SWE-bench Lite from 11.0\% with bare shell commands to 18.0\% with agent-shaped search and edit tools (1.64$\times$); removing the edit tool alone dropped resolution back to 10.3\%.
+  The number of tools is one choice, and how much each tool does is another. The top of the figure shows an edit built from four small tools. The model must open the file, find the place, write, and close, and it spends a call on each. In between, it has to keep track of the open file and the position. The bottom shows one tool, \texttt{apply\_patch}, which checks the version, makes the change, and returns either the new revision or a conflict.
 
-  \notecue{Watch for}{A narrow tool signature is only as safe as its implementation and its underlying sandbox containment (Lecture 8).}
+  John Ousterhout calls the second kind a deep module, because a small interface hides a good deal of work. A shallow one leaves that work to the caller, and here the caller is a model that pays for every step.
 
-  \notecue{Next}{Next, test whether collapsing a structured toolkit into a single shell saves money once unconfined-change risk is priced.}}
+  The results on the right suggest that this matters. With the same model, SWE-agent solved 11.0 percent of tasks using only a shell and 18.0 percent using tools designed for an agent. When only the edit command was taken away, the result fell to 10.3 percent.}
 \end{frame}
 
 \begin{frame}{Discuss: one shell tool or twelve tools?}
@@ -678,15 +660,11 @@
   \mlsyscredit{Tool Calling, \S7.14 Exercise 9 (hypothetical givens); derived.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Because one shell shrinks the catalog to one descriptor, teams often consider replacing structured tools with a shell. Exercise 9 compares twelve structured tools (350 tokens each) against one 500-token shell over 30 remediation calls at \$3/M input and \$2,000 per unconfined change. Structured tools cost \$1.20/attempt ($p_{\text{acc}} = 0.80$, per-attempt unconfined-change probability 0.001); the shell has $p_{\text{acc}} = 0.78$ and probability 0.004. Decide which to ship before reading on.
+  If fewer and deeper tools are both good, why not offer one that can do anything? A shell is exactly that. The table compares it with twelve structured tools, using illustrative numbers. The shell is cheaper per attempt and is accepted almost as often. It also makes four times as many unconfined changes, meaning changes to production that nobody intended to allow. Decide which one you would ship.
 
-  \notecue{Check}{The shell tempts on tokens alone. Dropping 3,700 tokens/call saves 111,000 tokens (\$0.333), cutting shell spend to \$0.867/attempt and $C_{\text{eff}}$ to \$1.11 versus \$1.50, while selection accuracy flatters one shell with zero wrong names. Incident loss reverses the verdict. Structured tools cost $(\$1.20 + 0.001 \times \$2{,}000)/0.80 = \$4.00$; the shell reaches $(\$0.867 + 0.004 \times \$2{,}000)/0.78 = \$11.37$, breaking even only below 0.0011. Stage structured tools and sandbox any shell (Lecture 8).}
+  \notecue{Check}{Dividing the cost of an attempt by the fraction accepted gives \$1.11 for the shell and \$1.50 for the twelve tools, so on tokens alone the shell wins. Now include the repairs. Unconfined changes are rare, but at \$2,000 each they add \$8 to an average shell attempt and only \$2 to a structured one. The cost per accepted task becomes \$11.37 for the shell and \$4.00 for the twelve tools. A better plan is to keep the structured tools, show only those each step needs, and confine any shell in a sandbox (Lecture 8).}
 
-  \notecue{Watch for}{Gorilla (Patil et al., 2024), a study of retrieval-augmented API calling, showed uncurated catalogs still raise bad calls, so curate structured sets.}
-
-  \notecue{Teach}{Discuss which toolkit to ship before revealing the risk-adjusted bars.}
-
-  \notecue{Next}{Next, see how clicking through a visual console inherits the same race and settlement hazards.}}
+  \notecue{Teach}{Let pairs argue for one design before showing the second set of bars.}}
 \end{frame}
 
 \begin{frame}{A click is a tool call on a surface that can change}
@@ -702,11 +680,13 @@
   \mlsyscredit{MiniWoB++ (Farama Foundation), showcase frame; tasks after Shi et al., ICML 2017. Schematic after Tool Calling, \S7.10.1.}
   \note{%
   \mlsysnotemeta{2.5 min}{Optional}%
-  When legacy consoles lack APIs, agents act through graphical user interface (GUI) coordinates. MiniWoB++, a suite of browser tasks descended from Shi et al.'s 2017 early web-agent research on synthetic mouse and keyboard input, illustrates this pixel-level surface. Suppose the model inspects an earlier screenshot and proposes clicking \texttt{(640, 420)} on staging's Restart button, yet milliseconds before dispatch a production pop-up dialog (modal) appears at those coordinates. Before clicking, the adapter rechecks window, focus, and target identity through platform accessibility APIs (operating-system interfaces reporting active control metadata), detects the shift, aborts, and captures a fresh frame. Because screenshots never make clicks atomic and a vanished modal never proves success, ambiguous GUI actions stay unsettled like network timeouts, and every retained screenshot consumes observation budget.
+  Sometimes there is no tool at all, only a web page meant for people. The agent then looks at a screenshot and proposes a click at some position. The small pictures on the left are practice tasks of this kind.
 
-  \notecue{Teach}{For a 50-minute class, skip this GUI slide and move directly to closing the GitHub MCP leak.}
+  The schematic shows why a click needs the same care as any other call. The model saw a dialog for the staging server and chose to click its Restart button. Just before the click, a dialog for a production server appeared in the same place. The position is still valid, but it now means something else. So the runtime checks the window, the dialog, and the grant right before it clicks. Here the target has changed, so it stops and takes a new screenshot.
 
-  \notecue{Next}{Section 4 priced catalogs, granularity, and visual surfaces; next, test the entire runtime architecture against the opening GitHub MCP leak.}}
+  A file service can check and write in one step, but a screen cannot, so some risk remains. If a click has no clear result, we treat it like a timeout.
+
+  \notecue{Teach}{For a 50-minute class, skip this slide and go directly to the closing review of the GitHub leak.}}
 \end{frame}
 
 % =============================================================================
@@ -734,13 +714,13 @@
   \mlsyscredit{Tool Calling, War Story 7.1 and \S7.12.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Revisit the three calls from the GitHub MCP incident before reading on. Map the lecture's four runtime duties (validate, authorize, settle, and observe, where dispatch owns settlement and shaping produces the bounded observation) onto those calls and state what each records.
+  We can now go back to the agent from the start of the lecture and run its three calls through everything we have built. From memory, say which check acts on each call and what gets recorded.
 
-  \notecue{Check}{Validation passes all three calls; expecting validation to block the private read is tempting, yet every argument matched the schema. Authorization keyed to the task (``this public repository only'') refuses the first private read. Settlement has no pull request to track or retry because none was dispatched, whereas uncertain network calls such as the staging restart require endpoint operation identity or an explicit unsettled record. Observation returns a bounded refusal omitting private repository names so errors never leak secrets. Together, these four duties answer today's driving question, because clean parsing never ties a call to the task, settles timeouts, or bounds what returns. A network-less sandbox (Lecture 8) bounds executed code, while Lecture 9 addresses injected prompt text.}
+  \notecue{Check}{Validation lets all three calls through, because their form was never the problem. Authorization compares each target with the task and refuses the private read. The pull request is then never sent, so there is nothing to settle. Had it been sent and timed out, the runtime would have marked its effect as unknown, as it did for the restart. Finally, the model is told that the read was refused, without any private details in the message.
 
-  \notecue{Teach}{Pause for students to map all four checks from memory before revealing the table.}
+  This also answers the question we opened with. A call that parses cleanly has told us only what the model wants. The runtime must still find out whether the task allows it, whether the world is as the model believes, and what really happened.}
 
-  \notecue{Next}{Next, distill these duties into five core rules for tool calling.}}
+  \notecue{Teach}{Pause for students to work through all three calls before revealing the table.}}
 \end{frame}
 
 \begin{frame}{Takeaways}
@@ -753,11 +733,9 @@
   \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Validate, authorize, dispatch, and shape every call, reads included, because schemas and tool lists grant nothing. Execute state preconditions atomically with writes at the endpoint. Treat timeouts as unknown outcomes settled through safe repeat behavior, deduplication, or evidence. Bound observations honestly with omission counts and pending states, and judge toolkits by cost per accepted task ($C_{\text{eff}}$).
+  These five lines follow the order of the lecture. The first two concern what happens before a change is made. The runtime decides whether a call may run, and the service that owns the file makes sure that it still applies. The third covers the silence after a call, when the honest record is that we do not know. The fourth asks the same honesty of every report the model receives. The last one reminds us that the tools themselves cost something on each call, and that a cheap toolkit is no bargain if its mistakes are expensive.
 
-  \notecue{Teach}{Highlight lines 1 and 3 in a rapid close.}
-
-  \notecue{Next}{Next, examine three unresolved design questions at the tool boundary.}}
+  \notecue{Teach}{If time is short, spend it on lines 1 and 3.}}
 \end{frame}
 
 \begin{frame}{Open questions}
@@ -769,11 +747,9 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Even with those five rules in place, three practical boundaries remain active research problems. First, consider what cryptographic signatures, test suites, or audits could make third-party MCP descriptors trustworthy. Second, consider which high-consequence actions should never run through non-atomic pixel clicks (\S7.10). Finally, consider how users, runtimes, and human-reviewed drafts should divide authorship of per-task grants.
+  The rules on the last slide are well understood, but they leave some decisions to us. The first question asks what it would take to believe a tool's description. A signature tells us who wrote it, which is not the same as knowing that it is true. The second asks where clicking on a screen is simply too risky, given that the screen can change at the last moment. The third may be the hardest. We have said all along that a call must fit the grants of its task, and we have not said who should write those grants.
 
-  \notecue{Teach}{Pick one prompt for brief discussion or writing. For a 50-minute class, skip this slide or assign one question with the Chapter 7 reading.}
-
-  \notecue{Next}{Next, review the primary chapter sections and foundational systems papers behind tool mediation.}}
+  \notecue{Teach}{Pick one question for a short discussion or a written answer. For a 50-minute class, skip this slide and assign one question with the Chapter 7 reading.}}
 \end{frame}
 
 \begin{frame}{Read and explore}
@@ -789,9 +765,9 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  To consolidate Lecture 7, read Chapter 7 (\S7.2 to \S7.10), work through Checkpoints 7.1 to 7.4, Napkin Math 7.1 to 7.4, and Exercises 1, 2, and 9, and explore the interactive \emph{Idempotency Flow} and \emph{Head-Notice-Tail Capture} figures on \texttt{mlsysbook.ai}. The reading list pairs four systems works already met in the course, namely complete mediation (Saltzer and Schroeder, 1975, Lecture 1), the confused deputy (Hardy, 1988), RPC uncertainty (Birrell and Nelson, 1984, Lecture 2), and agent-shaped interfaces in SWE-agent (Yang et al., 2024), with Pat Helland's 2012 paper, ``Idempotence Is Not a Medical Condition,'' which makes the practical case that because reliable distributed systems still retransmit messages, receiving endpoints must render retries harmless. All scripts in \texttt{images/data} reproduce today's measurements locally.
+  To make this material your own, begin with the chapter and work the four Napkin Math examples by hand. Exercise 1 repeats the retry calculation with different loss rates, Exercise 2 sizes the tail of a log, and Exercise 9 is the comparison of one shell with twelve tools.
 
-  \notecue{Next}{Next, turn to the boundary that remains open once a tool call passes every check.}}
+  Most of the papers have appeared already in the course. Saltzer and Schroeder set out complete mediation, Hardy tells the story of the confused deputy, and Birrell and Nelson explain why a caller cannot know what a silent server did. The one new name is Pat Helland. His article argues that any reliable network will sometimes deliver a message twice, so the receiver has to make the second copy harmless. If you read only one, Hardy's is three pages long. The scripts behind today's measurements are in the folder \texttt{images/data}.}
 \end{frame}
 
 \begin{frame}[c]
@@ -806,9 +782,9 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Today's mediation inspected each tool call's arguments before dispatch, yet a schema-valid and permitted \texttt{run\_shell} call, or even a narrow tool's own implementation, can still read any file and contact any host reachable by its process.
+  Everything we built today happens before a call runs or after it returns. In between, the tool's own code is running, and nothing we have discussed limits it. An approved shell command can still read any file and contact any machine that its process can reach.
 
-  \notecue{Next}{Lecture 8 (Agent Sandboxes) enforces containment beneath the running code, using restricted process permissions, an isolated execution environment, strict outbound network limits, and clean environment resets between tasks to bound what admitted code can reach.}}
+  \notecue{Next}{Lecture 8 puts a boundary around the running code, so that even an approved call can reach only what the task needs.}}
 \end{frame}
 
 \end{document}

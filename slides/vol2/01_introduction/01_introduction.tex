@@ -64,11 +64,11 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 0 introduced the fleet, the C$^3$ taxonomy, and two open predictions about scaling speed and failure cadence. This first teaching lecture turns that overview into quantitative models, introducing scaling laws, the network wall, communication intensity, the Fleet Law equation, and the reliability gap. Leaving one machine is a discontinuity because the network, power, and routine failure replace local memory as the limiting factors, making the fleet the unit of engineering.
+  Lecture 0 showed why one model now needs a fleet of thousands of accelerators. It also left two questions open. How much faster does a job run on more machines, and how often does something break? Today we build the tools to answer both.
 
-  \notecue{Teach}{Read the subtitle thesis aloud. Full notes total 71.5 minutes. Skipping the Optional slides (14.5 minutes, starting with IsoFLOP curves, Llama 3 throughput, and efficiency measures) leaves a 57-minute Core lecture for a 50-minute session with concise debriefs.}
+  The lecture has one claim. On a single machine, memory usually sets the pace. Once a job leaves that machine, the network, the power supply, and routine failure take over. That is a break rather than a smooth continuation, so the engineer has to design the fleet as a whole.
 
-  \notecue{Next}{To feel that discontinuity immediately, test one 175-billion-parameter training step and predict how long it takes.}
+  \notecue{Teach}{Full notes total 71.5 minutes. Without the Optional slides (14.5 minutes) the Core lecture is 57 minutes, which fits a 50-minute class if the debriefs are short.}
 }
 \mlsystitle{Introduction}{Leaving one machine is a discontinuity, because the network, power, and routine failure take over from local memory and the fleet becomes the unit of engineering.}{cover_introduction_blueprint.png}
 
@@ -93,15 +93,13 @@
   \mlsyscredit{Photo: an InfiniBand switch and cables (older generation), ChrisDag, CC BY 2.0, Wikimedia Commons. Step times are modeled: Introduction, Example 1.1, \S1.5.5.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    This is the book's reference job, a 175-billion-parameter dense transformer trained on 1,536 sequences per step (Example 1.1). On 1,024 H100 GPUs, one modeled step takes 8.93 s, of which 7.25 s is local compute. The rest is time spent exchanging data between GPUs and time spent idle. Spread the same batch over 8,192 GPUs and predict the new step time before reading on.
+    We begin with a prediction. A model with 175 billion parameters is being trained on 1,024 H100 GPUs. Each training step, meaning one update of the parameters, takes 8.9 seconds. Most of that time goes to arithmetic. The rest goes to exchanging data between GPUs and to waiting. Now spread the same batch of training data over 8,192 GPUs, eight times as many. How long does one step take? Choose an answer before reading on.
 
-    \notecue{Check}{The answer is B (1.8 s, or 1.79 s before rounding). Compute falls by a factor of eight, from 7.25 s to 0.906 s, but the remaining time falls only from 1.68 s to 0.88 s, so the step is $8.93 / 1.79 = 5.0$ times shorter. The tempting answer is A (1.1 s), which divides the whole step by eight.}
+    \notecue{Check}{The answer is B, 1.8 seconds. Dividing 8.9 by eight gives choice A, and for the arithmetic that reasoning is right. Each GPU has one eighth of the work, so compute falls from 7.25 seconds to 0.91. Exchange and idle time, in orange, fall only from 1.68 seconds to 0.88, so the whole step is only five times shorter. The rest of the lecture explains where the missing speedup went.}
 
-    \notecue{Watch for}{These are modeled values, not measurements. The model uses full link rate and ignores slow workers. Section 3 opens the bars and names each part.}
+    \notecue{Watch for}{These times come from a model, not a measurement. It assumes full link speed and no slow workers.}
 
     \notecue{Teach}{Poll choices A through D before revealing B.}
-
-    \notecue{Next}{Before explaining the missing speedup, retrieve Lecture 0's C$^3$ axes and check Prediction 2.}
   }
 \end{frame}
 
@@ -123,13 +121,13 @@
   \mlsyscredit{Introduction, \S1.1, and Fault Tolerance, \S7.2 (assumed 50,000 h between failures of one GPU, independent failures). 16,384 GPUs: Llama 3 405B (Dubey et al. 2024), the job of Lecture 0's prediction 2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Lost speedup is only one fleet cost; failures run on a separate clock. From memory, name Lecture 0's three C$^3$ axes and check Prediction 2 on how often a 16,384-GPU job like Llama 3 405B stops, under an assumed 50,000-hour per-GPU mean time to failure (MTTF) and independent faults (\S7.2). The right card recalls single-machine basics from Lecture 0 and Appendix A, including the iron law, the roofline compute-versus-memory ceiling (Lecture 2), HBM, and 16 B/param state.
+    Lost speed is only half of the story, because a larger job also stops more often. Lecture 0 asked for a prediction of how often a job on 16,384 GPUs is interrupted, so check that card now. Also write the three C$^3$ axes from memory, since every cost we meet today belongs to one of them.
 
-    \notecue{Check}{The axes are Compute, Communication, and Coordination, and Prediction 2 is choice A, a few hours. Dividing MTTF by $N$ gives $50{,}000 / 16{,}384 = 3.05$ hours, roughly 7.9 times per day (derived). Because synchronous training needs every GPU healthy, any fault halts the job, shrinking the interval linearly with $N$. Guessing weeks or months evaluates one GPU alone rather than $N$ in series.}
+    The card on the right lists the single-machine ideas we build on. HBM is high-bandwidth memory, the fast memory beside the chip.
 
-    \notecue{Teach}{Give 60 seconds of silent writing before revealing the answers, then ask why the failure interval shrinks linearly with job size.}
+    \notecue{Check}{The axes are Compute, Communication, and Coordination. The job stops every few hours, which is choice A. We assume that one GPU runs for 50,000 hours on average before it fails, its mean time to failure (MTTF). That sounds very reliable. But a synchronous job on 16,384 GPUs stops when any one of them fails. If failures are independent, the average wait is 50,000 divided by 16,384, or 3.05 hours. Guessing weeks or months means picturing one GPU, not the whole group.}
 
-    \notecue{Next}{With lost speedup and frequent stops in view, set the driving question and 175B running case.}
+    \notecue{Teach}{Give 60 seconds of silent writing before revealing the answers.}
   }
 \end{frame}
 
@@ -154,9 +152,11 @@
   \fleetterm{all four}{all three}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Those two surprises pose the lecture's driving question, asking why adding machines does not divide the time and what the fleet charges in communication, coordination, and failure. The four goals span the five upcoming sections, covering scaling laws ($C \approx 6ND$), leaving one node, communication intensity and the Fleet Law, and the reliability gap ($a^N$) across all eight rows of the fleet stack. Lecture 0's Archetype A (\S1.6.1) anchors the lecture as a concrete running case, training a 175B dense transformer (where every parameter runs on every token) with 2.8 TB of mixed-precision Adam training state (16 B/param, recalled from Lecture 0) on 1,024 H100s. Its published counterpart is OPT-175B, Meta's Open Pre-trained Transformer trained on 992 80 GB A100s with a public engineering logbook (Zhang et al., 2022). Because this framework spans all four Fleet Law terms and all three C$^3$ axes, the footer lists all of them.
+    Both results lead to the question for today. Why do more machines not simply divide the time?
 
-    \notecue{Next}{Before pricing fleet overhead, Section 1 asks why organizations leave a single machine at all.}
+    The four goals build the answer in order. We first ask why teams outgrow one machine, which comes down to how much compute a better model costs. Next we look at what changes when a job leaves a single server. Then we write the Fleet Law, one equation that accounts for the time in a training step. Last, we work out what failures cost.
+
+    One running case holds this together, the 175-billion-parameter model from the prediction. Its training state is 2.8 TB, more than the GPUs of one server can hold. Because that job is modeled, we pair it with a real one of the same size. OPT-175B is Meta's Open Pre-trained Transformer, trained on 992 A100 GPUs, and the team published its logbook (Zhang et al., 2022).
   }
 \end{frame}
 
@@ -165,9 +165,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Two quantitative facts explain why teams pay fleet overhead instead of staying on one server. This first section decomposes historical growth in training compute across accelerator count, duration, and delivered rate per accelerator, and then examines what empirical scaling laws charge for each further drop in loss.
-
-  \notecue{Next}{Start with the historical record across 132 training runs to see what drove $4\times$ annual compute growth.}
+  A fleet is expensive and hard to run, so no team would choose one if a single server were enough. This section explains why it stopped being enough. We look first at how training compute has grown, and then at the scaling laws that make teams willing to pay for more.
 }
 \mlsysdivider{Why does one machine stop being enough?}{Introduction, \S1.1 and \S1.3}
 \section{Demand}
@@ -188,11 +186,13 @@
   \mlsyscredit{132 standalone runs, 2012 to September 2026: Epoch AI, Notable AI Models (2026), via MLSysIM; after Introduction, figure 1b. Photos (Commons): Fritzchens Fritz, CC0; Geekerwan, CC BY 3.0.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Higher delivered rates per accelerator supplied less than half of the historical climb in training compute. Using 132 standalone runs (2012 to September 2026) from Epoch AI's database of notable models that report all three factors, this chart splits the $4.0\times$ yearly compute growth into three multiplicative factors: accelerator count ($1.7\times$/yr), run duration ($1.4\times$/yr), and delivered rate per accelerator ($1.7\times$/yr). On a logarithmic scale the bar lengths add, and under the unrounded regression exponents, count and duration supplied 60\% of total growth. Recalling Lecture 0's endpoints, the photographs pair a GTX 580 die (representing AlexNet's 2 GPUs in 2012) with an H100 card (representing Llama 3's 16,384 GPUs in 2024, \S1.1). Even with flat chip speed, more chips running longer would still roughly double compute each year if the fleet can sustain it.
+    The historical record shows where the extra compute came from. This chart covers 132 training runs whose records, collected by Epoch AI, report all the numbers we need. The gray bar is total training compute, which grew about four times every year.
 
-    \notecue{Watch for}{The delivered-rate bar folds in faster silicon and higher utilization together, not raw datasheet peak alone.}
+    A run's compute is the number of accelerators, times the hours they run, times the rate each one delivers. The three lower bars show how fast each of those factors grew. The two blue bars together supplied 60\% of the growth, because teams used more accelerators and ran them for longer. The photographs mark the change, from two GPUs for AlexNet in 2012 to 16,384 for Llama 3 in 2024.
 
-    \notecue{Next}{Why do organizations keep paying for that annual fleet expansion? Power-law scaling gives the demand curve.}
+    \notecue{Watch for}{The orange bar is the rate each accelerator actually delivered, so it includes better utilization as well as faster chips. The bars use a logarithmic scale, so their lengths add while the factors multiply.}
+
+    \notecue{Next}{Why were teams willing to keep paying for larger fleets?}
   }
 \end{frame}
 
@@ -215,11 +215,13 @@
   \mlsyscredit{Introduction, \S1.3.3, theorem 1.1. Curve: parameter term of Hoffmann et al. 2022, eq.~10 ($A = 406.4$, $\alpha = 0.34$), via MLSysIM; 7.7$\times$ derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Organizations keep buying larger fleets because loss falls predictably with scale, though each equal gain grows steeper in price. The power law $L(R) = A R^{-\alpha} + L_{\infty}$ models loss falling in resource $R$ (parameters, tokens, or compute) toward an irreducible floor $L_{\infty}$ that extra scale cannot remove. In DeepMind's Chinchilla scaling study, which showed that proportional parameter and token scaling outperforms larger undertrained models (Hoffmann et al., 2022), the parameter curve has $\alpha = 0.34$. Halving the reducible term $A R^{-\alpha}$ always multiplies $R$ by $2^{1/\alpha}$, so at $\alpha = 0.34$ each halving requires $7.7\times$ as many parameters (derived), traced by the orange staircase steps. If $\alpha$ were 0.1, one halving would cost $2^{10} = 1{,}024\times$ the resource. Predictable returns make larger fleets worth buying, yet their steep price makes allocation critical.
+    Teams kept paying because the return was predictable. As a model grows, its training loss falls along a smooth curve called a scaling law. The equation splits that loss into two parts. One is a floor, $L_{\infty}$, that no amount of scale removes. The other is the reducible loss, $A R^{-\alpha}$, which shrinks as we add more of the resource $R$.
 
-    \notecue{Watch for}{The book denotes the irreducible floor as $C_L$, a fit constant unrelated to the C$^3$ axes. Lower pretraining loss also does not automatically guarantee downstream task gains (\S1.3.4).}
+    The plot shows only the reducible part, and here the resource is parameters. Each step of the staircase cuts the reducible loss in half, and each step costs the same multiple, 7.7 times as many parameters. The multiple stays fixed while the model keeps growing, so every gain costs far more than the one before. The curve comes from DeepMind's Chinchilla study (Hoffmann et al., 2022).
 
-    \notecue{Next}{Because each order of magnitude is expensive, how should a team split a fixed compute budget between parameters and tokens?}
+    \notecue{Watch for}{The book writes the floor as $C_L$, which has nothing to do with the C$^3$ axes.}
+
+    \notecue{Next}{If every gain is this expensive, how should a fixed budget be spent?}
   }
 \end{frame}
 
@@ -230,13 +232,13 @@
   \mlsyscredit{Curves drawn from the parametric fit of Hoffmann et al. 2022, eq.~10 ($E = 1.69$, $B = 410.7$, $\beta = 0.28$), via MLSysIM; after Introduction, figure 9a.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Splitting a fixed budget trades model size against tokens along $C \approx 6ND$ (2 FLOPs per parameter per token forward and 4 backward). Each IsoFLOP (constant-compute) curve holds $C$ fixed while sweeping parameters $N$, moving tokens $D = C/(6N)$ inversely. Small models saturate early and huge models undertrain, creating a loss-minimizing valley marked by orange dots. At the budget of Gopher, an earlier DeepMind language model, the projection places the optimum at 63B parameters on 1.4T tokens, about 22 tokens per parameter. That matches Chinchilla's proportional-scaling rule of about 20 tokens per parameter (Hoffmann et al., 2022; \S1.3.2).
+    A training budget can buy a larger model or more training data. For a dense transformer, where every token uses every parameter, compute is about six operations per parameter per token. That is two forward and four backward.
 
-    \notecue{Watch for}{IsoFLOP valleys optimize loss per training FLOP. A heavily served model often trains past 20 tokens per parameter to shrink serving memory and latency.}
+    Each curve on this chart holds the budget fixed. Moving right makes the model larger, which leaves fewer tokens to train it on. At the left end the model is too small for its data. At the right end it is large but has seen too little. The best choice is the orange dot between them. Hoffmann et al. (2022) found that model and data should grow together, at about 20 tokens for every parameter.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide. The next slide's worked estimate teaches the same $C \approx 6ND$ and 20-tokens-per-parameter rule.}
+    \notecue{Watch for}{The dot is the best use of the training budget alone. A model that will serve many users is often trained past 20 tokens per parameter, because a smaller model is cheaper to serve.}
 
-    \notecue{Next}{Put that rule to work by checking whether GPT-3 175B spent its budget compute-optimally.}
+    \notecue{Teach}{In a 50-minute class, skip this slide. The next one states the same rule and uses it.}
   }
 \end{frame}
 
@@ -266,15 +268,13 @@
   \mlsyscredit{Introduction, \S1.3.2 (Hoffmann et al. 2022). Table row: Brown et al. 2020, Table 2.1 (batch in tokens). 51B and 1.0T derived.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    A dense transformer costs $C \approx 6ND$ (two FLOPs per parameter per token forward, four backward). At fixed $C$, small models saturate and large ones undertrain, putting Chinchilla's valley near 20 tokens per parameter (Hoffmann et al., 2022; \S1.3.2). On GPT-3 from Lecture 0 (Brown et al., 2020, Table 2.1), with 175B parameters, 96 layers of width 12,288, a 3.2M-token batch, and 300B tokens, find $D/N$ and re-solve at $D/N = 20$ before reading on.
+    The 2022 Chinchilla study gave a simple rule for spending a budget, about 20 training tokens for each parameter. GPT-3 was trained before that rule was known, so we can ask how well its budget was split.
 
-    \notecue{Check}{Compute is $C = 6 \times 175\text{B} \times 300\text{B} = 3.15 \times 10^{23}$ FLOPs; $D/N = 300/175 = 1.7$ tokens per parameter, roughly $12\times$ below 20, so GPT-3 was undertrained. Setting $D = 20N$ gives $C = 120N^2$, or $N = \sqrt{C/120} \approx 51\text{B}$ parameters on $D \approx 1.0\text{T}$ tokens (derived). Keeping 175B parameters and adding tokens is a tempting error that breaks the fixed budget.}
+    The table, from the GPT-3 paper (Brown et al., 2020), gives the two numbers we need, the parameters and the tokens. Compute is about six operations per parameter per token, two forward and four backward. Find GPT-3's compute and its tokens per parameter. Then hold the compute fixed and find the model size that follows the rule.
 
-    \notecue{Watch for}{Compute-optimal allocation prices work (FLOPs), not hours; data-limited projects gain more from Lecture 4's pipelines than extra GPUs.}
+    \notecue{Check}{GPT-3 saw only 1.7 tokens per parameter, so it was too large for its data. To find the better split, put $D = 20N$ into $C = 6ND$. This gives $C = 120N^2$, so $N$ is about 51 billion parameters, trained on about 1.0 trillion tokens. Keeping 175 billion parameters and adding tokens instead would need about 12 times the compute, which breaks the fixed budget.}
 
-    \notecue{Teach}{Give pairs two minutes to find $D/N$ and re-solve at $D/N = 20$ before revealing.}
-
-    \notecue{Next}{Demand explains why jobs outgrow one server; Section 2 asks what changes when a job leaves the node.}
+    \notecue{Teach}{Give pairs two minutes to find $D/N$ and re-solve at 20 before revealing.}
   }
 \end{frame}
 
@@ -283,9 +283,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Predictable scaling returns push frontier runs beyond any single server. This section answers what crossing the node boundary costs in link speed, synchronous waiting, shared facility limits, and consistency under faults.
-
-  \notecue{Next}{Measure that boundary first by comparing bandwidth inside an eight-GPU server with bandwidth leaving it.}
+  Even a well-spent budget of this size is far beyond one server, so the job has to leave it. This section asks what changes when it does. Links become slower, workers have to wait for one another, the building sets limits of its own, and a lost connection forces a choice.
 }
 \mlsysdivider{What changes when a job leaves one machine?}{Introduction, \S1.2 and \S1.4.2}
 \section{Leaving}
@@ -304,13 +302,13 @@
   \mlsyscredit{Photo: NVIDIA HGX B200 baseboard, Pokiiri, CC BY-SA 4.0, Wikimedia Commons. Bandwidths: Introduction, \S1.2 (H100, per direction).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    The first shock of leaving one server is an abrupt drop in bandwidth. Inside the chapter's eight-GPU H100 node (illustrated here by an HGX B200 baseboard), Lecture 0's NVLink delivers 450 GB/s per accelerator in each direction. Leaving the H100 server through one newer NDR-generation 400 Gb/s InfiniBand port cuts bandwidth to 50 GB/s per direction, a $9\times$ cliff. Heavy layer-by-layer exchanges must therefore stay inside the node, a placement principle Lecture 2 builds across the full hierarchy.
+    The first thing to change is the speed of the links. The photograph shows the kind of board found inside one server, with eight accelerators wired directly to one another. In the H100 servers of our running case, that wiring is called NVLink. It lets each GPU send 450 GB every second to its neighbors in the same server.
 
-    \notecue{Watch for}{The $9\times$ drop is per accelerator. An eight-port node has $8\times$ total outbound bandwidth, yet each GPU still sees 50 GB/s.}
+    To reach a GPU in another server, the data must leave through a network port. That InfiniBand port carries 50 GB every second, so the same data takes nine times as long to move. For this reason, work that exchanges data constantly, such as one layer split across several GPUs, stays inside a server. Lecture 2 develops this into a general rule for placing work.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide; the next slide states the $9\times$ bandwidth cliff alongside the network wall.}
+    \notecue{Watch for}{The gap is per GPU. A server has eight such ports, so its total bandwidth is larger, but each GPU still gets only 50 GB/s.}
 
-    \notecue{Next}{See how that bandwidth cliff shifts the limiting constraint of the entire system, creating the scale moment.}
+    \notecue{Teach}{In a 50-minute class, skip this slide. The next note repeats the nine-times gap.}
   }
 \end{frame}
 
@@ -321,9 +319,13 @@
   \mlsyscredit{Redrawn after Introduction, \S1.1, figure 3. Blue: compute ($C_1$); amber: communication ($C_2$); violet: coordination ($C_3$).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Leaving an eight-GPU H100 server drops per-accelerator bandwidth from 450 GB/s inside over NVLink to 50 GB/s out through one newer 400 Gb/s NDR-generation InfiniBand port, a $9\times$ cliff. That cliff changes which physical wall limits performance. On one node, the usual ceiling is the memory wall, because local HBM must feed on-chip compute fast enough with no remote peers to wait on. Across a fleet joined by a shared fabric and scheduler, three shifts arrive together. The fabric becomes the limiting wall, bounded by speed-of-light latency and bisection bandwidth (capacity across the narrowest equal split of the fleet). Slow nodes delay peers, and hardware faults become routine. Together these shifts form the scale moment (\S1.1), while serving billions adds facility energy as a third wall. Adding workers alone cannot widen a saturated bisection cut (Lecture 3).
+    Slower links change what holds a job back. On the left is one server. Its usual limit is the memory wall, which means that memory cannot supply data fast enough to keep the arithmetic busy. There are no other machines to wait for.
 
-    \notecue{Next}{Why does a single slow node stall every peer here when classic batch systems tolerate slow tasks?}
+    On the right is a fleet, and several things change at once. Data between servers crosses links about nine times slower than those inside a server, so the network becomes the limit. The servers also share every step, so one slow server holds back the rest. And with this many machines, one of them is often broken, so software must replace it and restart the work.
+
+    The book calls this change the scale moment. A team that adds servers without planning for it buys arithmetic that then waits on the network. At the largest scale, energy becomes a third wall beside memory and the network.
+
+    \notecue{Next}{Why does one slow server hold back all the others?}
   }
 \end{frame}
 
@@ -334,11 +336,11 @@
   \mlsyscredit{Redrawn after Introduction, \S1.2.1, figure 5 (Dean and Ghemawat 2004; interactive Explore figure: Traditional vs.\ ML Fleet).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Independent-task batch frameworks such as MapReduce (Dean and Ghemawat, 2004) split input into map tasks and combine outputs in reduce tasks, so a failed or slow map task can retry alone while peer map tasks finish. Synchronous data-parallel training instead gives each GPU a model replica and a batch slice, requiring every worker to meet at an AllReduce barrier, which sums every worker's gradients and returns the sum to all, before updating weights. When one slow worker, or straggler (GPU 2), lags behind, GPUs 0 and 1 sit idle waiting for it. Under this synchronous tight coupling, one worker running 10\% slow on the critical path (the dependent chain setting step length) slows all 1,000 workers by nearly 10\%, and recovery must restore consistent model, optimizer, and data state together (Lecture 6).
+    Not every large system waits for its slowest machine. On the left is MapReduce, a framework for processing large data sets in batches (Dean and Ghemawat, 2004). Its map tasks are independent, so when one fails, the scheduler runs it again and the others finish as usual.
 
-    \notecue{Watch for}{MapReduce's speculative re-execution, which runs a backup copy of a slow task on a spare node, does not transfer cleanly to synchronous steps because every worker must exchange exact tensors at the barrier.}
+    On the right is synchronous training. Each GPU works on its own slice of the batch, and then all of them join an AllReduce. This operation adds up the gradients from every worker and gives the sum back to each one. The parameters cannot be updated until the last gradient arrives. Here GPU 2 is slow, so GPUs 0 and 1 finish early and wait. A worker that lags like this is called a straggler. If it runs 10\% slow, the whole job runs nearly 10\% slow, even with a thousand workers.
 
-    \notecue{Next}{When thousands of machines march in lockstep like this, what happens if we treat the entire data center as one computer?}
+    \notecue{Watch for}{Re-running one task on another machine does not carry over to training. All workers advance one shared model, so recovery must restore a consistent state on all of them.}
   }
 \end{frame}
 
@@ -361,11 +363,13 @@
   \mlsyscredit{Photo: Carl Lender, CC BY 2.0, Wikimedia Commons (server racks in a data center). Introduction, \S1.2.2 (Barroso et al. 2019).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Tight synchronous coupling forces engineers to treat the entire data center as a single machine, the warehouse-scale computer (WSC) perspective from Barroso, H\"olzle, and Ranganathan's book previewed in Lecture 0. In this mapping, the network fabric serves as the system bus, distributed storage serves as local disk, and the fleet orchestrator serves as the operating system. Once a training run spans dozens of racks, facility power delivery such as a 100 MW campus cap, cooling loops, and top-level optical network switches linking racks can limit throughput before any chip hits its arithmetic peak (Lectures 2, 3, 4, and 8).
+    When every machine waits for every other, it makes sense to treat the whole building as one computer. Barroso, H\"olzle, and Ranganathan call it the warehouse-scale computer.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide and state in one sentence that the fabric, storage, and orchestrator act as the fleet's bus, disk, and operating system.}
+    The table matches the parts. Inside one computer the system bus carries data between components, and in the building the network does that job. Distributed storage takes the place of the local disk. The orchestrator, the software that assigns machines to jobs, takes the place of the operating system.
 
-    \notecue{Next}{Treating the facility as one machine still leaves a logical hazard when a network fault isolates one worker mid-step. What must the runtime choose?}
+    This view tells us where to look for limits. A run that fills dozens of racks can be held back by the power the building supplies or the heat it can remove. It can also be held back by bisection bandwidth, the capacity across the narrowest cut that splits the machines into two equal halves. None of these appears on a chip's datasheet.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and say in one sentence that the network, storage, and orchestrator act as the fleet's bus, disk, and operating system.}
   }
 \end{frame}
 
@@ -386,15 +390,11 @@
   \mlsyscredit{Introduction, \S1.4.2 (Brewer 2000; Gilbert and Lynch 2002).}
   \note{%
     \mlsysnotemeta{2.5 min}{Optional}%
-    When a network partition (a fault making workers unreachable) isolates one mid-step, the runtime faces a forced choice. The Consistency, Availability, and Partition tolerance (CAP) theorem states a similar choice for replicated data, conjectured by Brewer (2000) and proved by Gilbert and Lynch (2002) for networks without timing bounds. It does not apply directly to training (\S1.4.2). Under a partition, no such system guarantees both atomic consistency (reads return the latest completed write) and availability (live nodes answer every request). Choose A, B, or C before reading on.
+    A slow worker only delays the step. A worker that goes silent raises a harder problem. Suppose the network splits in the middle of a step, as the red line shows, and worker 3 can no longer be reached. The software running the job has to do something. Choose A, B, or C before reading on.
 
-    \notecue{Check}{The answer is A or B. Synchronous training picks A, halting for one consistent model. Asynchronous and federated training pick B, continuing on stale or divergent state (Lectures 6 and 8). C is a tempting choice, assuming retries bridge the cut, yet a partition forces waiting or advancing without the isolated worker's state.}
+    \notecue{Check}{The answer is A or B, depending on the kind of training. Synchronous training waits, so every worker keeps the same model. Asynchronous training, where workers update without waiting for one another, carries on with updates computed from older models. Federated training also carries on, and lets each device's copy drift for a while. Choice C sounds possible if a retry could get through, but nothing crosses the split while it lasts. The others must either wait for worker 3 or go on without it. The CAP theorem describes a similar choice for replicated databases (Brewer, 2000; Gilbert and Lynch, 2002). It does not apply directly to training.}
 
-    \notecue{Watch for}{Partition tolerance is not a switchable option; it names the fault under which consistency and availability conflict.}
-
-    \notecue{Teach}{Poll A, B, or C before revealing the answer. In a 50-minute class, skip this slide and close Leaving by noting that cross-node jobs trade memory for slower links, barriers, and consistency.}
-
-    \notecue{Next}{Leaving the node buys capacity at the price of slower links, barriers, and consistency. Section 3 quantifies those cross-node transfers.}
+    \notecue{Teach}{Poll A, B, or C before revealing the answer. In a 50-minute class, skip this slide.}
   }
 \end{frame}
 
@@ -403,9 +403,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  The opening prediction showed eight times the GPUs giving only five times the speed. This section derives how many gradient bytes cross the wire per step, prices them in time and energy, and introduces communication intensity to predict when the network limits scaling.
-
-  \notecue{Next}{Start with the byte count by finding how much data each worker sends in a ring AllReduce.}
+  The opening prediction lost much of its speedup to exchange and idle time. We now know that exchanges cross slow links and that every worker waits for them. This section measures them. We count the bytes in one step, see what they cost in time, and find a ratio that shows when the network becomes the limit.
 }
 \mlsysdivider{How many bytes cross the network per step, and when do they limit the step?}{Introduction, \S1.2.3, \S1.2.4, \S1.5.5}
 \section{Communication}
@@ -424,13 +422,15 @@
   \mlsyscredit{Introduction, \S1.2.3 (175B parameters; 4 bytes per FP32 gradient, 2 per FP16). Photo: ChrisDag, CC BY 2.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    How much data does one step send? For a 175B-parameter model, one copy of FP32 gradients (4 B/param) weighs 700 GB. In a ring AllReduce across $N$ workers, each worker sends $\frac{2(N-1)}{N}$ times the gradient across a reduce phase and a distribute phase, approaching $2\times$, or 1,400 GB per worker in FP32, for large $N$. Mixed-precision training sends 16-bit gradients at 2 B/param, halving traffic back to roughly 700 GB per worker. In the reference job a worker is a replica spread over 64 GPUs, so each GPU sends about 10 GB. Doubling workers from 512 to 1,024 barely changes per-worker bytes while halving each worker's local compute.
+    We start by counting bytes. A gradient holds one number for every parameter. For 175 billion parameters at 4 bytes each, that is 700 GB, the first bar.
 
-    \notecue{Watch for}{The factor of 2 is not waste; Lecture 5 proves that ring AllReduce approaches the bandwidth lower bound, the minimum transfer volume per worker a host-to-host algorithm must sustain on its bottleneck link. The InfiniBand cable photograph is illustrative of older hardware.}
+    In a ring AllReduce, the workers pass pieces of the gradient around a circle. The pieces go around once to be added up and once more to share the result. Each worker therefore sends about twice the gradient, the second bar. Using 16-bit numbers instead of 32-bit halves the traffic and gives the third bar. In our running case a worker is one copy of the model spread over 64 GPUs, so each GPU sends only about 10 GB.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide. The next slide shows what the exchange costs in time.}
+    As the fleet grows, doubling the workers hardly changes what each one sends, but it halves what each one computes.
 
-    \notecue{Next}{See what that exchange does to the step by opening the hook's two bars (Example 1.1).}
+    \notecue{Watch for}{The factor of two is not waste. Lecture 5 shows that it is close to the least that such an exchange can send.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide. The next one shows what the exchange costs in time.}
   }
 \end{frame}
 
@@ -450,11 +450,13 @@
   \mlsyscredit{Introduction, Example 1.1 (\S1.5.5): 175B reference job, modeled. Exchange: tensor-parallel plus the exposed part of the gradient exchange. 1.6$\times$ derived.}
   \note{%
     \mlsysnotemeta{4 min}{Core}%
-    Example 1.1 opens the hook's two bars, each drawn at full width so the parts read as shares. On 1,024 GPUs, compute takes 7.25 s of 8.93 s (81\%), exchanges 1.09 s (0.93 s between the GPUs that split each layer and 0.15 s of exposed gradient exchange), and the pipeline bubble 0.60 s. The bubble is the time pipeline stages sit idle while the pipeline fills and drains. On 8,192 GPUs, compute drops to 0.906 s, but the bubble stays at 0.60 s and the full gradient exchange stays near 0.22 s, so compute is only 51\% of 1.79 s. The energy side follows. GPU-seconds per step rise from 9,148 to 14,642 for the same optimizer update, and a waiting GPU still draws power. Fleet energy productivity divides useful FLOPs by device, cooling, and network energy (equation 5), so it falls here. Compare designs only inside the same energy boundary (Lecture 15).
+    We can now open the two bars from the start of the lecture. Each is drawn at full width, so its parts are shares of a step. Compute fills 81\% of the step on 1,024 GPUs but only 51\% on 8,192.
 
-    \notecue{Watch for}{The model assumes full link rate and no slow workers, so a measured step can differ. The trend is the lesson.}
+    Most of that change is the purple part. The model is split into stages, like an assembly line, and GPUs sit idle while the line fills and drains. This idle time is 0.60 seconds at both sizes, so it is a small share of a long step and a third of a short one. The gradient exchange also stays nearly the same length, because each GPU still sends almost as many bytes as before.
 
-    \notecue{Next}{To predict when the exchange itself will limit a job, turn bytes sent per local FLOP into one ratio.}
+    The last line on the left gives the price. The larger fleet spends 1.6 times as many GPU-seconds on the same update. A waiting GPU still draws power, so the energy per update rises too.
+
+    \notecue{Next}{Can we tell in advance when the exchange will limit a job?}
   }
 \end{frame}
 
@@ -475,9 +477,11 @@
   \mlsyscredit{Introduction, \S1.2.4, equation 1 (curve schematic, transfer overlapped; modeled job). Balance: one 400 Gb/s port over H100 dense 16-bit peak.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    That ratio is communication intensity, $\text{CI} = \text{bytes sent} / \text{local FLOPs}$. Just as single-machine arithmetic intensity (FLOPs per byte from memory) tests a local operation (kernel) against the roofline ridge point (peak compute over memory bandwidth, recalled from Lecture 0), CI tests a distributed step against the fabric balance point, link bandwidth divided by peak compute rate. For an H100 peaking at 989 TFLOP/s in 16-bit arithmetic on one 50 GB/s port, that balance is $5.1 \times 10^{-5}$ B/FLOP. Below it compute limits the step; above it the network does. In the 1,024-GPU reference job, each worker is a replica spread over 64 GPUs. One GPU performs $3.2 \times 10^{15}$ FLOPs per step and sends 10.3 GB of its replica's gradient slice, giving $\text{CI} = 3.2 \times 10^{-6}$ B/FLOP, about 6\% of balance. This job is far from the network wall.
+    One ratio gives an early warning. Communication intensity (CI) is the number of bytes a GPU sends in a step divided by the operations it performs in that step. The hardware has a matching ratio, the fabric balance. It divides the speed of the network port by the peak arithmetic rate of the GPU, and the dashed line marks it.
 
-    \notecue{Next}{Spread the same batch over 8,192 GPUs and estimate how far the point moves.}
+    Suppose the exchange runs at the same time as the compute. To the left of the line, the exchange finishes first, so compute sets the step time. To the right, the network takes longer and sets it. This is the roofline idea from a single machine, with the network in place of memory. Our job on 1,024 GPUs, the orange dot, sits at about 6\% of the balance. The network is far from being its limit.
+
+    \notecue{Watch for}{The roofline counts operations per byte, so trouble lies on the left. This ratio counts bytes per operation, so trouble lies on the right.}
   }
 \end{frame}
 
@@ -502,15 +506,13 @@
   \mlsyscredit{Introduction, \S1.2.4 (175B reference job, modeled; global batch fixed at 1,536 sequences). Balance as on the previous slide.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Now spread the same batch over 8,192 GPUs. Each GPU gets one eighth of the FLOPs, while the bytes it sends barely change, from 10.3 GB to 10.9 GB. Compute the new CI and compare it with the balance of $5.1 \times 10^{-5}$ B/FLOP before reading on.
+    The dot on the last slide was the smaller job. Now spread the same batch over 8,192 GPUs. Each GPU performs one eighth of the operations, but the bytes it sends barely change. Work out the new communication intensity and compare it with the balance of $5.1 \times 10^{-5}$ before reading on.
 
-    \notecue{Check}{Each GPU performs $4.0 \times 10^{14}$ FLOPs, so $\text{CI} = 2.7 \times 10^{-5}$ B/FLOP, about $8.5\times$ higher and 53\% of balance. At peak rates the exchange now takes about half as long as the compute, so it must be hidden by overlap or it lengthens the step. A tempting answer is that CI stays the same because the job is the same, which forgets that the local work shrank.}
+    \notecue{Check}{The new ratio is $2.7 \times 10^{-5}$, or 53\% of the balance. The model and the batch are the same, so it may seem that the ratio should not move. But it describes one GPU, which now has an eighth of the work and almost all of its old traffic. At 53\%, the exchange takes about half as long as the compute, even at full link speed. It must either run while the GPU computes or make the step longer.}
 
-    \notecue{Watch for}{CI measures traffic demand, whereas real scaling also depends on achieved bandwidth, partitioning (how work is split across devices), and overlap.}
+    \notecue{Watch for}{This estimate uses peak rates. Where a real job sits also depends on the bandwidth it achieves, how the model is split, and how much of the exchange overlaps with compute.}
 
     \notecue{Teach}{Give pairs two minutes to compute the ratio before revealing the plotted point.}
-
-    \notecue{Next}{Check whether this shift shows up in production by inspecting Meta's measured Llama 3 405B scaling run.}
   }
 \end{frame}
 
@@ -530,13 +532,13 @@
   \mlsyscredit{Dubey et al., ``The Llama 3 Herd of Models,'' 2024, Table 4 and \S3.3.2 (Llama 3 405B, BF16, H100). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Llama 3 405B, Meta's 2024 run from Lecture 0, confirms that CI shift in production (Dubey et al., 2024, Table 4). Doubling 8,192 to 16,384 H100s at a fixed 16M-token batch doubled data parallelism from 64 to 128, halving tokens per GPU. Per-GPU throughput fell 7\%, from 430 to 400 TFLOP/s in 16-bit brain floating-point (BF16), or 43\% to 41\% model FLOPs utilization (MFU, the share of peak rate spent on model math). Local work halved while gradient bytes did not, raising CI. Two levers address this (Lectures 5 and 6): cutting bytes (16-bit gradients, sharded state, gradient compression that shrinks messages, smart placement) lowers CI directly, whereas overlapping transfers hides wire time only while enough compute remains.
+    Our job is only a model, so we should ask whether real training shows the same effect. Meta reported it for Llama 3 405B (Dubey et al., 2024). The team compared 8,192 GPUs with 16,384 and kept the number of tokens in each batch the same. On the larger fleet, each GPU had half the tokens to work on but about as many gradient bytes to exchange.
 
-    \notecue{Watch for}{Meta's full table also lists tensor and pipeline parallelism (the model splits from Lecture 0, developed in Lecture 6); here only data parallelism changed.}
+    The bars show the useful arithmetic each GPU delivered per second, which fell by about 7\%. The second label on each bar is model FLOPs utilization (MFU), the share of the peak rate that goes to the model's own math.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide and summarize the section in one line, that bytes per local FLOP against fabric balance decides when the network limits scaling.}
+    A loss of 7\% is small. Careful engineering can keep most of the speedup. Lectures 5 and 6 explain how, either by sending fewer bytes or by hiding the exchange behind compute.
 
-    \notecue{Next}{Communication intensity shows when wire bytes outgrow local math; Section 4 assembles compute, communication, coordination, and overlap into the Fleet Law.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and close the section in one line. Bytes per local operation, compared with the fabric balance, show when the network limits scaling.}
   }
 \end{frame}
 
@@ -545,9 +547,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Local compute, network transfer, and barrier waits all compete inside one training step. This section answers how profiler evidence separates them across the C$^3$ axes and turns them into one step-time equation, the Fleet Law.
-
-  \notecue{Next}{Begin by matching each C$^3$ axis to the profiler counters it moves.}
+  Compute, exchange, and waiting each take a share of the step. This section gives each of them a place in one equation, the Fleet Law, and shows how to recognize them in measurements of a real job. We can then say which fix is worth trying first.
 }
 \mlsysdivider{Where does a distributed step spend its time?}{Introduction, \S1.5}
 \section{Fleet Law}
@@ -559,11 +559,13 @@
   \mlsyscredit{Redrawn after Introduction, \S1.5.3, figure 14, with the evidence of \S1.5 (definition 1.2).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    An idle accelerator does not announce its bottleneck, so Lecture 0's C$^3$ taxonomy separates causes by measurable counters (\S1.5). Compute ($C_1$) covers intra-node kernels, HBM, and local data paths, tracked by kernel time, model FLOPs utilization (MFU, the fraction of peak compute spent on model math), and memory-bandwidth counters. Communication ($C_2$) covers inter-worker transfers, tracked by link utilization and collective timing (multi-worker exchanges such as AllReduce, developed in Lecture 5). Coordination ($C_3$) covers barriers, stragglers, scheduling, and recovery, tracked by barrier wait time and restart records. If doubling a cluster lengthens a step while kernel time falls, $C_1$ is ruled out and diagnosis turns to $C_2$ or $C_3$.
+    An idle GPU does not say why it is idle. It may be waiting for its own memory, for the network, or for another worker. The three C$^3$ axes help because each cause leaves different evidence.
 
-    \notecue{Watch for}{Coordination ($C_3$) is not storage, because storage supports all three axes. Fixing the limiting axis often shifts time onto another axis, so re-measure after every change.}
+    Compute covers work inside a server. It shows in the time spent running operations, in memory counters, and in model FLOPs utilization (MFU), the share of peak rate spent on the model's math. Communication shows in how busy the links are and how long each collective takes, meaning a group exchange such as AllReduce. Coordination shows in the time spent waiting at barriers and in the records of restarts.
 
-    \notecue{Next}{Trace where $C_1$, $C_2$, and $C_3$ appear line by line inside real PyTorch distributed training code.}
+    In the slide's question, if the batch stayed the same, each GPU has less work after the cluster doubled, so compute time should have fallen. Compute cannot explain a longer step. The counters to check are the links and the barrier waits.
+
+    \notecue{Watch for}{Fixing one axis often exposes a delay on another, so measure again after every change.}
   }
 \end{frame}
 
@@ -595,19 +597,23 @@ def average_gradients(model):
   \mlsyscredit{Code: PyTorch tutorials, ``Writing Distributed Applications with PyTorch'' (dist\_tuto), BSD 3-Clause. Excerpt; zero\_grad, imports, and data partitioning omitted.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Each C$^3$ axis maps directly onto specific lines of a training loop, shown here in an excerpt from PyTorch's distributed tutorial. The forward pass, loss, and \texttt{loss.backward()} run locally on each worker's batch slice (each worker is called a rank), which is Compute ($C_1$). Next, \texttt{average\_gradients} calls \texttt{dist.all\_reduce} once per parameter tensor, generating Communication ($C_2$). Because \texttt{all\_reduce} cannot return until every rank joins, waiting on any slow rank enters Coordination ($C_3$). In a 300-tensor model, this naive loop issues 300 sequential collectives with zero overlap. Production \texttt{DistributedDataParallel} instead creates a fourth piece, overlap, by fusing gradients into buckets and starting transfers during the backward pass (\S1.2.3).
+    The same three axes appear in a few lines of code, taken from a PyTorch tutorial. Each worker, which PyTorch calls a rank, runs this loop on its own slice of the data. The forward pass, the loss, and the backward pass use only local data, so they are compute. Then \texttt{average\_gradients} calls \texttt{all\_reduce} once for every parameter tensor, and that is communication.
 
-    \notecue{Next}{Combine those four pieces, compute, communication, coordination, and overlap, into one step-time equation, the Fleet Law.}
+    Coordination has no line of its own. A call to \texttt{all\_reduce} cannot return until every rank has joined it, so a slow rank appears here as waiting.
+
+    This simple version also wastes time. It sends nothing until the backward pass is finished, and then it sends the tensors one after another. PyTorch's own \texttt{DistributedDataParallel} groups the gradients and starts sending them while the backward pass is still running. That overlap hides part of the exchange, and it is the last piece our equation needs.
   }
 \end{frame}
 
 \mlsysnote{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Those four pieces assemble into the Fleet Law previewed in Lecture 0 (\S1.5.4, equation 3). First, $\Tcomp / N$ ($C_1$) is local compute divided across $N$ devices, the only term that shrinks as the fleet grows. Second, $\Tcomm(N)$ ($C_2$) is wire time for gradients, activations, and shards, which rarely shrinks and often grows with $N$. Third, $\Tsync(N)$ ($C_3$) captures barrier waits, stragglers, scheduling, and failure recovery. Fourth, subtracting $\Tover$ credits only communication or coordination hidden behind concurrent compute. Unlike single-machine iron-law time (Lecture 0 and Appendix A), which sums data over bandwidth, operations over rate, and fixed latency, the Fleet Law explicitly prices cross-node wire and waiting costs.
+  We can now write the time of one step as an equation. The first term is the compute divided by the number of devices, $N$. It is the only term that shrinks as a matter of course when we add devices.
 
-  \notecue{Watch for}{The Fleet Law is an accounting decomposition for a stated workload and configuration. Weak scaling (growing work alongside $N$) or algorithm changes alter the terms, and subtract only overlap confirmed on a profiler trace.}
+  The second term is communication, the time spent moving data between devices. It rarely shrinks and often grows with $N$. The third is coordination, which includes barrier waits, stragglers, and recovery from failures. The last term is subtracted. When a transfer runs while the GPU is computing, those seconds have been counted twice, so we take them out once.
 
-  \notecue{Next}{Test the equation by doubling $N$ and watching which bars shrink and which do not.}
+  This answers the question of the day in one line. Adding machines divides the first term, and only the first term.
+
+  \notecue{Watch for}{The law describes one job in one configuration. If the batch grows with the fleet, or the model is split differently, the terms must be measured again. Subtract only the overlap that a profiler trace confirms.}
 }
 \mlsysfocus{The Fleet Law}{%
 $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2} + \underbrace{\Tsync(N)}_{C_3} - \underbrace{\Tover}_{\text{hidden}}$%
@@ -620,9 +626,11 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Redrawn after Introduction, \S1.5.4, figure 15 (schematic; time units illustrative). Equations: \S1.5.4, equation 4.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Doubling the fleet closes Lecture 0's Prediction 1. Starting from 10 illustrative time units on $N$ devices, long local compute lets the gray overlap band hide much of the transfer. Doubling to $2N$ devices halves compute while communication persists, leaving less compute to hide transfers and yielding 8 units instead of the ideal 5. Choice A (exactly half) therefore fails; well-overlapped runs like Llama 3 land on choice B (a little more than half), whereas exposed transfers push jobs to choice C (much more than half, as here) or D (longer). Two metrics quantify that shortfall (Lecture 6). Absolute scaling efficiency is $\eta = T_1 / (N \times T_N)$; for a doubling from $N$ to $2N$, relative efficiency adapts to $(T_N / T_{2N}) / 2$, giving $(10/8)/2 = 0.625$, or 62.5\% of ideal, and equivalently the per-GPU throughput ratio $400/430 = 0.93$ for Llama 3 405B from 8,192 to 16,384 H100s (430 to 400 TFLOP/s, Dubey et al., 2024, Table 4). Compute fraction $f = (\Tcomp/N)/\Tstep(N)$ flags when overhead exceeds half the step.
+    We can test the equation by doubling the fleet in a drawing. The top row is a step on $N$ devices. Communication starts before compute has finished, and the whole step takes 10 units of time. In the lower row the number of devices has doubled. The compute box is half as long, but communication and waiting have not shrunk. The step takes 8 units, not the ideal 5.
 
-    \notecue{Next}{Put both the equation and $f$ to work by diagnosing a measured step profile and picking the first fix.}
+    This settles Prediction 1 from Lecture 0. The answer ``exactly half'' assumes that everything in the step divides. A well-tuned run such as Llama 3 comes close to half, and a job with exposed communication, like this one, falls well short.
+
+    The two formulas put numbers on the shortfall. Scaling efficiency compares the actual speedup with the ideal one. Between these two rows it is $(10/8)/2$, or 62.5\%. The compute fraction is the share of the step spent on compute. When it falls below one half, overhead takes more time than useful work.
   }
 \end{frame}
 
@@ -645,15 +653,11 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Illustrative profile. Compute fraction: Introduction, \S1.5.4, equation 4.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Suppose a profiler reports a 2.0 s step split into 0.8 s of compute, 1.0 s of communication, and 0.2 s of synchronization, giving $f = 0.8 / 2.0 = 0.40$. Choose which fix from A through D to apply first before reading on.
+    The compute fraction also tells us where to act. Suppose a profiler, a tool that records where the time goes, reports this step of 2.0 seconds. None of the communication overlaps with compute. Work out the compute fraction, and then choose the fix to try first.
 
-    \notecue{Check}{The answer is B. Overlapping AllReduce with the backward pass and auditing fabric bandwidth attack the dominant 1.0 s communication term, half the step, before buying new hardware. A tempting answer is A ($2\times$ faster chips), which halves only the 0.8 s compute bar and saves at most 0.4 s (20\%). Option C adds workers, shrinking compute further and lowering $f$. Option D (asynchronous updates) drops barriers without removing wire bytes while adding gradient staleness, where workers apply updates from older weights (Lecture 6).}
-
-    \notecue{Watch for}{Shrinking one axis often exposes time on another axis, an effect called overhead displacement.}
+    \notecue{Check}{The compute fraction is 0.40, and communication alone takes half the step, so the answer is B. Running the AllReduce during the backward pass can hide part of that second. Checking the network may reveal a link slower than it should be. Neither needs new accelerators. Faster accelerators, choice A, sound like the direct way to a faster step, but they act only on the 0.8 seconds of compute and save at most 0.4. More workers, choice C, also shrink only the compute. Choice D removes the wait at the barrier, but the bytes must still be sent, and workers then apply updates computed from older weights.}
 
     \notecue{Teach}{Give one minute alone and a quick pair check before revealing B.}
-
-    \notecue{Next}{Use that diagnosis to test two common claims about speedup.}
   }
 \end{frame}
 
@@ -675,15 +679,13 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Introduction, \S1.8 (first fallacy and last pitfall; 1,024-GPU reference job, modeled). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Buying faster chips and equating FLOP budgets with wall-clock speedups are two recurring traps, captured in Fallacy 1 and Pitfall 4 (\S1.8). Decide whether each claim is true or false before reading on.
+    The same reasoning tests two claims that come up whenever a team plans or buys hardware. One says that chips twice as fast will halve the step of our 1,024-GPU job. The other says that a plan for three times more speed will deliver it. Is either one true?
 
-    \notecue{Check}{Both statements are false. Faster accelerators shrink only $\Tcomp/N$, leaving exposed $\Tcomm$ and $\Tsync$ intact. On the 1,024-GPU reference job, doubling chip speed halves the 7.25 s of compute and shortens the idle time from 0.60 s to 0.33 s, but exposed exchanges stay near 1.1 s. The step falls from 8.9 s to about 5.1 s, a $1.8\times$ speedup. On statement (2), when overhead fills 40\% of the scaled step, the remaining compute fraction is $f = 0.6$, so a $3\times$ plan yields $3 \times 0.6 = 1.8\times$ speedup. A tempting answer of true on (2) assumes linear scaling without checking overhead. Scaling laws price total work; the Fleet Law prices wall-clock time.}
+    \notecue{Check}{Both are false. In the first, the faster chips halve the 7.25 seconds of compute and also shorten the pipeline's idle time. The exchanges stay near 1.1 seconds, because the links have not changed. The step falls to 5.1 seconds, which is 1.8 times faster. The second plan counts only arithmetic. If overhead takes 40\% of the step on the larger fleet, only 60\% of the planned speed remains. Scaling laws say how much work a model needs. The Fleet Law says how long that work takes.}
 
-    \notecue{Watch for}{Amdahl's 1967 strong-scaling bound caps speedup only when an unscaled serial fraction stays fixed; in a fleet, changing network topology (how switches wire nodes, Lecture 3), partitioning, or overlap can shift the non-scaling terms (Systems Perspective 1.1).}
+    \notecue{Watch for}{Amdahl's law may suggest that such overhead sets a fixed ceiling. It does so only if the overhead cannot change, and a better split, network, or overlap can reduce it.}
 
     \notecue{Teach}{Poll both statements before revealing the answers.}
-
-    \notecue{Next}{Published efficiency numbers can still look contradictory; see why four different figures answer four different questions.}
   }
 \end{frame}
 
@@ -694,13 +696,13 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Introduction, \S1.5.4: Patterson et al. 2021 (GPT-3); Narayanan et al. 2021 (Megatron-LM). Dubey et al. 2024, Table 4 (41\% MFU) and \S3.3.4 (more than 90\%).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Efficiency quotes mislead whenever the denominator or time window goes unnamed. Three arithmetic measures illustrate the difference. GPT-3 averaged roughly 20\% of peak across the run, including idle time (Patterson et al., 2021). In Narayanan et al.'s (2021) Megatron-LM study on 3,072 A100s, 52\% of peak counted all executed operations including recomputed activations (discarded values redone during backward passes to save memory). Llama 3 reached 41\% MFU on 16,384 H100s counting only model FLOPs (Dubey et al., 2024), yet the same run also reported over 90\% effective training time, a goodput measure of time not lost to crashes and restarts. Google's ML productivity goodput extends that idea to the fraction of fleet capacity doing useful work across scheduling, runtime, and program losses (Lecture 9).
+    Published efficiency figures often seem to disagree, and this chart shows why. Each bar measures something different.
 
-    \notecue{Watch for}{Test any bare ``95\% efficiency'' claim by asking what denominator it uses and what time interval it covers.}
+    The figure for GPT-3 is an average over the whole run, including idle time (Patterson et al., 2021). The one for Megatron-LM counts every operation the GPUs executed (Narayanan et al., 2021). Some of those operations recompute values that were discarded to save memory. The 41\% for Llama 3 counts only the operations the model itself needs, so it is a stricter measure.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide. Lecture 9 develops MFU and goodput in full.}
+    The last bar comes from the same Llama 3 run, yet it is above 90\%. It asks how much of the time the job was training instead of recovering from a failure. All four figures can be correct. A claim of ``95\% efficiency'' means little until we know what was measured and over what period.
 
-    \notecue{Next}{With the Fleet Law pricing step time and efficiency measures separated, Section 5 drops the healthy-fleet assumption and quantifies failure.}
+    \notecue{Teach}{In a 50-minute class, skip this slide. Lecture 9 develops these measures in full.}
   }
 \end{frame}
 
@@ -709,9 +711,7 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every step calculation so far assumed every node stays online. This final technical section answers what a synchronous job pays when it needs all $N$ components at once, checks that math against a real production logbook, and places every design choice on the fleet stack.
-
-  \notecue{Next}{Start by predicting the probability that 1,000 independent nodes are all up at the same instant.}
+  So far, every machine in our examples has stayed up. A job on 16,384 GPUs loses one every few hours, so we cannot keep that assumption. This section asks what failures cost a job that needs every machine, checks the answer against a real logbook, and places today's decisions on the fleet stack.
 }
 \mlsysdivider{What does a job that needs every component pay in failures?}{Introduction, \S1.4 and \S1.6}
 \section{Failure}
@@ -736,15 +736,13 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Introduction, \S1.4.1, equation 2 and figure 13 (illustrative 99.9\% per node, independent failures).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Earlier we timed failures as a rate; now measure the same series dependence as a probability. Suppose a synchronous job requires all $N$ independent nodes online at once, and each node has availability $a = 0.999$ (99.9\%). Predict how often all 1,000 nodes are up simultaneously before reading on.
+    We already know how often a large job is interrupted. Now we ask how likely it is, at any given moment, that every machine is working. Suppose each server is up 99.9\% of the time, which is good for one server. A synchronous job on 1,000 servers needs all of them at the same moment. Predict how often that happens.
 
-    \notecue{Check}{The answer is C (37\%). Joint availability is $A_{\text{job}} = a^N$ (\S1.4.1, equation 2), so $0.999^{1{,}000} = 0.368$ ($e^{-1} \approx 0.368$). A tempting answer is A (99.9\%), the single-node fallacy that overlooks faults compounding in series across all $N$ required nodes. At 10,000 nodes, availability collapses to 0.0045\% (choice D). Adding another nine to $a = 0.9999$, only 52.6 minutes down per year, shifts the curve $10\times$ right to 36.8\% at 10,000 nodes. This reliability gap forces automated recovery to replace failure prevention.}
+    \notecue{Check}{The answer is C, about 37\%. All the servers must be up together, so we multiply 0.999 by itself 1,000 times. Choice A is true of one server but not of the job, because each added server is one more thing that can be down. By 10,000 servers the chance is almost zero, as in choice D. Better servers, the orange curve, only move the same fall to a fleet ten times larger. This difference between reliable parts and an unreliable whole is the reliability gap.}
 
-    \notecue{Watch for}{Availability is a steady-state uptime fraction, not a failure count. Interruption frequency uses the MTTF/$N$ failure-rate model developed in Lecture 7.}
+    \notecue{Watch for}{This is a share of time, not a count of failures. The 3.05 hours from earlier measures how often the job stops.}
 
     \notecue{Teach}{Take a vote on A through D before revealing C and the two curves.}
-
-    \notecue{Next}{Check that exponential collapse against a real training run in Meta's public OPT-175B logbook.}
   }
 \end{frame}
 
@@ -768,11 +766,11 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Quote: Meta AI, OPT chronicles, 10\_percent\_update.md, metaseq (MIT). Counts: Zhang et al. 2022, \S2.5. Photo: Nvidia (CC BY-SA 4.0, A100 PCIe), Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    That reliability collapse appears directly in the logbook of OPT-175B, the published 175B counterpart trained on 992 A100 GPUs over roughly two months (Zhang et al., 2022, \S2.5). At 10\% through training, the team's notes cite hardware-driven restarts from missing GPUs, hangs after adding nodes, error-correcting code (ECC) memory errors, partial checkpoint uploads, CUDA GPU-runtime errors, and NCCL collective-communication errors. Across the run, the paper logs at least 35 manual restarts, an estimated 70 or more automatic restarts, and over 100 cycled-out hosts. At least 105 restarts in 60 days imply an upper-bound interval of roughly 14 hours between restarts (derived). At 16,384 GPUs, Llama 3 405B logged 419 unexpected interruptions in 54 days, or one every 3.1 hours (derived, Dubey et al., 2024), a similar cadence to Slide 3's 3.05-hour GPU-only estimate, though spanning software, network, host, and GPU faults. Manual restart cannot keep pace, making automated recovery mandatory (Lecture 7).
+    Those numbers rest on assumptions, so we turn to a real run. OPT-175B is the published counterpart of our running case. The quotation comes from the team's own notes, written 10\% of the way through training. All the recent restarts it lists were related to hardware. ECC errors are memory faults, CUDA errors come from the GPU's software layer, and NCCL errors come from the library that moves data between GPUs.
 
-    \notecue{Watch for}{Both OPT-175B restart counts are lower bounds and include software and network faults alongside hardware defects.}
+    Over the whole run, more than 100 servers were taken out, and the job restarted about every 14 hours. That was on fewer than 1,000 GPUs. Llama 3, on 16,384 GPUs, was interrupted about every 3.1 hours (derived from Dubey et al., 2024). No team can keep restarting a job by hand at that pace, so recovery has to be automatic. Lecture 7 shows how.
 
-    \notecue{Next}{With communication, coordination, and failure quantified, place fleet decisions onto the eight-row stack and test them across three archetypes.}
+    \notecue{Watch for}{The restart counts are minimums, so 14 hours is the longest the average interval could be. Llama 3's interruptions include software and network faults, while our 3.05-hour estimate counts only GPU failures.}
   }
 \end{frame}
 
@@ -795,9 +793,11 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Fleet stack: Introduction, \S1.6, figure 4 (kit drawing). Archetypes: \S1.6.1, table 3.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Lecture 0's eight-row fleet stack shows where each choice lives, while C$^3$ prices what it spends in time. Lower rows physically constrain upper ones, because facility power and bisection bandwidth bound parallelism plans, which in turn bound serving latency. At the top, governance acts as the fleet's control plane deciding what the fleet may run, defending against model extraction (stealing model behavior via API queries) and data poisoning (corrupting training data, Lecture 13), alongside audits tracing data and code provenance and responsible-AI invariants covering fairness, transparency, and accountability (Lecture 16). Lecture 0's three archetypes probe different C$^3$ axes. Archetype A (dense large language models, or LLMs, such as OpenAI's GPT-4 and Meta's Llama 3) probes Communication, Archetype B (DLRM at scale, Meta's Deep Learning Recommendation Model architecture with 10 TB+ embedding tables) probes Coordination, and Archetype C (Federated MobileNet, efficient vision models on 2 to 10 W phones) probes Compute per device. The reference job's exchange time originates in Fabric and Storage and surfaces in Distributed Execution.
+    We have now met limits that come from the building, the network, and failing hardware. The fleet stack shows where each belongs. Read it from the bottom. The building's power and the network's capacity are fixed first. They limit how a model can be split across GPUs, and that split limits what the rows above can do.
 
-    \notecue{Next}{With recovery and the stack in place, return to the opening 8,192-GPU step and map five candidate fixes to Fleet Law terms.}
+    The stack tells us where a decision is made, and C$^3$ tells us what it costs in time. The largest cost differs from job to job, so the book follows three workloads. Archetype A is our large language model, which stresses communication. Archetype B is a recommendation system, Meta's DLRM design. Its lookup tables are spread over hundreds of servers, and deciding where each request must go stresses coordination. Archetype C trains a small vision model on phones, where each device has little power to compute with.
+
+    \notecue{Watch for}{The table shows what each workload tends to stress. The largest cost in a real job can differ.}
   }
 \end{frame}
 
@@ -827,13 +827,13 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \mlsyscredit{Introduction, Example 1.1 (modeled) and \S1.5.4. Photo: ChrisDag, CC BY 2.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Every section now helps explain why eight times the GPUs gave five times the speed. Scaling laws pushed the job off one node. Spreading a fixed batch then shrank compute to 51\% of the 1.79 s step, while exchanges (16\%) and pipeline idle time (33\%) did not shrink with it, and the reliability gap adds restarts. Before reading on, map five fixes ($2\times$ faster chips, compressed gradients, overlap, a faster fabric, and checkpoint and restart) to Fleet Law terms.
+    We return to the question that opened the lecture. Eight times the GPUs made the step only five times faster, and we can now say why. The compute divided by eight. The exchanges shrank by less than that, and the pipeline's idle time did not shrink at all.
 
-    \notecue{Check}{Faster chips halve $\Tcomp/N$ and leave transfers alone. Compressed gradients cut CI and $\Tcomm$ by sending fewer bytes. Overlap grows $\Tover$ while compute remains to hide behind. A faster fabric cuts $\Tcomm$ per byte and raises the balance point. Checkpointing and automatic restart bound the failure losses in $\Tsync$. None of the five removes the pipeline idle time, which needs a different split of the work (Lecture 6).}
+    The table lists five things a team might do about it. For each one, name the term of the Fleet Law that it changes before reading on.
 
-    \notecue{Teach}{Give 90 seconds of solo retrieval before revealing the terms, then ask which part of the bar none of the five fixes removes.}
+    \notecue{Check}{Faster chips halve the compute term. Compressed gradients send fewer bytes, and a faster network sends each byte sooner, so both reduce communication. Overlap hides the exchange behind compute, so it raises the term we subtract. Checkpoints and restarts limit the time lost to failures, which counts as coordination. None of the five removes the pipeline's idle time, a third of this step. That calls for a different way of splitting the work, which Lecture 6 takes up.}
 
-    \notecue{Next}{Distill these findings into Lecture 1's five core takeaways.}
+    \notecue{Teach}{Give 90 seconds of solo retrieval before revealing the terms, then ask which part of the bar none of the fixes removes.}
   }
 \end{frame}
 
@@ -848,11 +848,11 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \end{itemize}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Together, these five rules answer the driving question across all five sections, linking scaling laws and accelerator-hour growth, the $9\times$ cross-node cliff and synchronous tight coupling, communication intensity against fabric balance, the Fleet Law rule that $N$ shrinks only $\Tcomp/N$, and the $a^N$ reliability gap.
+    We asked why adding machines does not divide the time, and these five points give the answer in order. Each gain in a model costs a fixed multiple of compute, so jobs outgrow one server. Outside that server, the links are slower and all the workers share one step. As more GPUs share the same batch, each has less to compute but almost as much to send, until the network can set the pace. The Fleet Law records this, because only its compute term is divided by $N$. And the more parts a job needs at once, the less often all of them are working, so the fleet must be built to recover.
 
-    \notecue{Teach}{If pressed for time, emphasize items 3 and 4 as the analytical backbone for Part II.}
+    One habit is worth keeping from today. When someone proposes a fix, ask which term it changes.
 
-    \notecue{Next}{Before closing, consider three open design questions where these constraints have no single formula.}
+    \notecue{Teach}{If time is short, spend it on items 3 and 4, which Part II builds on.}
   }
 \end{frame}
 
@@ -865,11 +865,13 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    These three questions carry the lecture's trade-offs into the semester ahead. Asking whether power, fabrics, failures, or data limits the next frontier run sets up Lectures 2 and 15. Weighing hardware prevention against fast recovery is quantified in Lecture 7, and tracing systemic harm when one large pretrained foundation model underpins thousands of products draws on \S1.4.3.
+    Some questions remain that no formula settles. The first asks what will stop the next large run, and the answer depends on which of today's limits a team meets first.
 
-    \notecue{Teach}{In a 50-minute class, skip this slide or assign one question as a brief post-lecture prompt.}
+    The second is about cost as much as engineering. Preventing failures and recovering from them both take money, and someone must decide how much lost work is acceptable. Lecture 7 supplies the arithmetic for that choice.
 
-    \notecue{Next}{Close with the Chapter 1 reading, interactive exploration, and primary sources behind today's numbers.}
+    The third has no arithmetic. A foundation model is one large pretrained model that many products build on. A flaw in it reaches all of them, and it is hard to say who is responsible. Section 1.4.3 of the chapter discusses this problem.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide or assign one question as a brief written response.}
   }
 \end{frame}
 
@@ -886,9 +888,9 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    To make these tools stick, work through Chapter 1 (\S1.1 to \S1.6 and \S1.8), complete its self-checks, recompute Example 1.1 by hand, and experiment with \emph{Traditional vs.\ ML Fleet}. Five primary sources (one book and four papers) anchor the evidence, covering Barroso et al. on the warehouse-scale computer, Kaplan et al. for the initial empirical power laws of language models, Hoffmann et al. on compute-optimal allocation, Zhang et al. on OPT-175B and its logbook, and Dubey et al. \S3.3 on Llama 3 infrastructure. If you need a single-machine review, read Appendix A.
+    The best way to keep these ideas is to work one example in full. Read the chapter sections listed here, and then redo Example 1.1 by hand. It contains the opening prediction and uses most of the Fleet Law. The interactive figure compares independent tasks with a shared training step.
 
-    \notecue{Next}{Next class moves to the bottom row of the fleet stack to test physical hardware limits.}
+    The other sources are for going further. Kaplan et al. measured the scaling laws of language models, and Hoffmann et al. showed how to split a training budget. Zhang et al. and Dubey et al. describe the two real runs we used, OPT-175B and Llama 3. The book by Barroso, H\"olzle, and Ranganathan is the source for treating a data center as one computer. Appendix A reviews the single-machine ideas.
   }
 \end{frame}
 
@@ -904,9 +906,9 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \end{columns}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Lecture 1 established the Fleet Law across every layer. Lecture 2 enters Facility and Accelerators, climbing from one chip through a node and rack to a 10,000-GPU pod (a tightly wired multi-rack cluster block) to ask which physical wall hits first at each scale.
+    Today we found that adding machines divides only the compute term. We took the speed of each device as given, but a device rarely delivers the rate printed on its datasheet. The next lecture asks why. It starts with one accelerator and moves outward to a server, a rack, and a pod, which is a block of many racks wired closely together.
 
-    \notecue{Next}{Lecture 2 opens with H100 memory bandwidth versus compute in single-user (batch-1) LLM decoding.}
+    \notecue{Next}{When one H100 writes text for a single user, which takes longer, the arithmetic or moving the data?}
   }
 \end{frame}
 

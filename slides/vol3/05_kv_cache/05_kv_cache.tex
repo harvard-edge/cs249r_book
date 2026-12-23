@@ -64,11 +64,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 4 decided which tokens enter each model call. Lecture 5 follows those tokens inside the serving node, where retained attention state, stored as a key-value (KV) cache, and the time it stays resident in accelerator memory set how many agent turns a machine can sustain. Every sizing calculation tracks our running repair agent from Lectures 1 and 4 on its revision r18 turn, served on an NVIDIA DGX H100 node with 8 GPUs running Meta's 16-bit Llama 3.1 70B model geometry.
+  In Lecture 4 we chose which tokens enter each model call. Today we follow those tokens into the machine that serves the model. For every token it processes, the model computes attention keys and values, and the server keeps them in a store called the key-value (KV) cache so that later tokens can use them. That store is large, and an agent holds on to it even while it waits. We will work with one case throughout, the repair agent from Lectures 1 and 4 at code revision r18, served by one NVIDIA DGX H100 node running Llama 3.1 70B.
 
-  \notecue{Teach}{The full lecture runs 70 minutes; omitting the seven optional slides yields a complete 60.5-minute core session.}
-
-  \notecue{Next}{Predict how much throughput that node recovers when it releases idle KV state during a 45-second test.}}
+  \notecue{Teach}{The full lecture runs 70 minutes; omitting the seven optional slides yields a complete 60.5-minute core session.}}
 \mlsystitle{KV Cache Management}{Retained attention state, and how long it stays resident, sets how many agent turns a serving node can sustain.}{cover_virtual_memory_blueprint.png}
 
 \begin{frame}{Predict: what do we gain by freeing idle memory?}
@@ -87,15 +85,13 @@
   \mlsyscredit{Image: NVIDIA, DGX H100/H200 User Guide. Scenario: KV Cache Management, Napkin Math 5.4 (illustrative; Llama 3.1 70B geometry, 16-bit).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  At revision r18, the repair agent hits Lecture 1's tool-wait problem, generating for 5 s and then pausing 45 s for an integration test (Napkin Math 5.4). On NVIDIA's eight-H100 GPU tray, high-bandwidth memory (HBM) fits 41 repair contexts. Keeping KV state resident through the test occupies each slot for 50 s, yielding $41 / 50 = 0.82$ turns/s. Estimate the turn-rate gain if the engine releases that state during the 45 s wait.
+  The repair agent spends most of its time waiting. In each turn the model generates for 5 seconds, and then an integration test runs for 45 seconds while the model does nothing. The machine in the picture has eight GPUs, and their high-bandwidth memory (HBM) has room for 41 of these agents. If each agent keeps its attention state in that memory during the test, its place is taken for the whole 50 seconds. Suppose the server frees the place as soon as generation ends. How many times more turns per second could the memory then support?
 
-  \notecue{Check}{The answer is choice C (10$\times$). Releasing state occupies each slot only for the 5 s of generation, lifting the memory bound to $41 / 5 = 8.2$ turns/s, a factor of $1 + 45/5 = 10$. A tempting choice is A, which assumes an idle agent consumes no resources, while D divides 45 by 1 instead of $(5 + 45)/5$.}
+  \notecue{Check}{The answer is C. When state is kept, each of the 41 places completes one turn every 50 seconds, which gives 0.82 turns per second. When it is released, each place is busy for only 5 seconds, which gives 8.2. Choice A would be right if an idle agent used no memory. Choice D takes the wait itself as the gain, when we need the whole turn compared with its busy part.}
 
-  \notecue{Watch for}{8.2 turns/s is a memory-capacity bound only. Prefill compute or PCIe (host-link) bandwidth can cap throughput earlier (Section 4). This lecture derives every number shown.}
+  \notecue{Watch for}{The 8.2 is what memory alone allows. Computation or the links to host memory may set a lower limit.}
 
-  \notecue{Teach}{Take a vote before revealing C.}
-
-  \notecue{Next}{Recall Lecture 4's prompt ordering and Lecture 2's resend numbers before tracking where reused state lives.}}
+  \notecue{Teach}{Take a vote before revealing C.}}
 \end{frame}
 
 \begin{frame}{Recall: what goes first in a prompt, and why?}
@@ -114,15 +110,13 @@
   \mlsyscredit{Lecture 4 (change-rate ordering); Lecture 2 (resend arithmetic, The Foundation Model, Napkin Math 2.2). Totals computed.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Prefix reuse is why a serving node holds attention state between turns at all. Before reading on, answer three questions from Lectures 2 and 4. Which part of a prompt goes first, how much input does a 30-turn trajectory resend without reuse, and where does that reused state sit physically between turns?
+  Why would a server keep state between turns at all? The reason comes from two earlier lectures. Try to say which part of a prompt goes first, and what a 30-turn trajectory costs if every turn processes its whole prompt again.
 
-  \notecue{Check}{Lecture 4 placed the stable root (instructions and tool schemas) first and the volatile leaf last so prefixes match across turns; placing volatile text earlier breaks reuse every turn. In Lecture 2's 30-turn example, starting at 8,000 tokens and appending 1,500 per turn, resending totals 892,500 input tokens. Prefix reuse leaves 51,500 fresh tokens, 17.3$\times$ less prefill. Physically, that saved prefix sits as attention keys and values in the serving node's HBM.}
+  \notecue{Check}{The stable part goes first, meaning the instructions and tool schemas, and the part that changes goes last. The model can reuse earlier work only up to the first token that differs, so a change near the front would spoil everything after it. The chart shows what that ordering is worth. In Lecture 2's example, processing the full prompt on every turn adds up to 892,500 input tokens. With reuse, the model processes each token once, which is 51,500 tokens, or 17.3 times less work.}
 
-  \notecue{Watch for}{Prefix reuse saves prefill only while the serving node keeps that state resident.}
+  \notecue{Watch for}{The saving lasts only while the server still holds the keys and values for that prefix. Good prompt order makes reuse possible, and memory is what pays for it.}
 
-  \notecue{Teach}{Give 1.5 minutes for retrieval before revealing the ordering summary and resend chart.}
-
-  \notecue{Next}{Set out the driving question and the four engineering goals that close the state exposure.}}
+  \notecue{Teach}{Give 1.5 minutes for retrieval before revealing the ordering summary and resend chart.}}
 \end{frame}
 
 \begin{frame}{Why can an idle agent exhaust its serving node?}
@@ -143,11 +137,11 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Holding saved prefixes in HBM raises this lecture's driving question, why an agent generating zero tokens can still exhaust its serving node. In the six-layer stack from Lecture 0, this work sits in the Memory layer and closes the state exposure of Lecture 1's H$\cdot$S$\cdot$A space. Four goals answer that question. First, size per-token KV footprint and node fit. Second, recover memory fragmentation with fixed-size paged blocks and copy-on-write sharing, which duplicates a shared block only on write. Third, reuse compatible prefixes through radix prefix trees without confusing a cache hit for current evidence. Fourth, apply Little's law, which links mean occupied slots to turn rate through residence time, to paused-state policies. Every calculation tracks the 32,768-token r18 repair turn on one DGX H100 node with 16-bit Llama 3.1 70B geometry.
+  So the server has a good reason to hold on to state, and yet holding it cost us a factor of ten in the opening example. That conflict is our question for today. How can an agent that is generating nothing still use up the machine that serves it?
 
-  \notecue{Watch for}{This lecture stays at agent-system altitude. Full prefill and decode hardware derivations live in the Inference Cost Foundations appendix.}
+  We answer it in four steps. First we measure how much memory one agent's state takes and how many agents fit. Then we see how a server wastes that memory and how fixed-size blocks and sharing recover it. Next we ask when a later turn may reuse state that an earlier turn left behind, and what such a match does not tell us. Finally we decide what to do with the state while a tool runs, and turn the number of places in memory into a number of turns per second.
 
-  \notecue{Next}{Section 1 computes the exact byte footprint of one retained agent context.}}
+  On the stack at the left, this work belongs to the Memory layer. Of the three exposures from Lecture 1, horizon, state, and authority, it addresses state.}
 \end{frame}
 
 % =============================================================================
@@ -155,9 +149,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Before managing or sharing attention state, we must measure how much memory it claims. This section answers how many bytes each retained token occupies in HBM and how many full agent contexts fit on one eight-accelerator node.
-
-  \notecue{Next}{Follow how Lecture 4's change-rate prompt zones flatten into uniform key and value tensors across all 80 layers.}}
+  We begin with size, because nothing else can be decided without it. This section finds how many bytes the server keeps for each token, and then how many complete agent contexts fit on one eight-GPU node.}
 \mlsysdivider{How much memory does one agent context hold, and how many fit?}{KV Cache Management, \S5.1 and \S5.2}
 \section{Footprint}
 
@@ -168,11 +160,13 @@
   \mlsyscredit{KV Cache Management, \S5.2 and its context figure (zone sizes); 10.7 GB computed.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  At the harness boundary, the r18 repair request splits its 32,768 tokens into Lecture 4's change-rate zones. Its invariant prefix accounts for 14,336 tokens, or 43.8\% of the request, combining 2,048 tokens of system prompt, 4,096 of tool schemas, and 8,192 of workspace state, followed by 16,384 tokens of turn history and 2,048 for the latest observation. Once the serving engine runs prefill, none of that semantic structure survives. Every token deposits one key vector and one value vector in each of the 80 transformer layers so later tokens can attend without recomputing those key and value vectors. At 327,680 bytes per token for Llama 3.1 70B, this single context claims 10.7 GB of HBM.
+  Here is the request whose size we want to know. It is the repair agent's prompt at revision r18, and the bar shows the zones that Lecture 4 taught us to arrange, with stable instructions and schemas on the left and the newest observation on the right. To the harness, the software that runs the agent loop, these zones mean different things.
 
-  \notecue{Watch for}{Peak footprint occurs at the end of decode because every generated output token appends its own keys and values. Because the KV cache is derived tensor state rather than compressed text, rebuilding it requires running the exact token sequence through identical weights.}
+  To the serving engine they do not. When the engine processes the prompt, a step called prefill, every token becomes one set of keys and one set of values at each of the model's 80 layers. A token of tool schema and a token of test output take exactly the same space. The size of the state therefore depends on how many tokens there are and not on what they say. For this request the total is 10.7 GB.
 
-  \notecue{Next}{Derive 327,680 bytes per token directly from the model's real \texttt{config.json} file.}}
+  \notecue{Watch for}{The cache keeps growing during generation, because each output token adds its own keys and values.}
+
+  \notecue{Next}{Where does the figure of 327,680 bytes per token come from?}}
 \end{frame}
 
 \begin{frame}[fragile]{One Llama 70B token keeps 327,680 bytes of attention state}
@@ -204,11 +198,13 @@
   \mlsyscredit{Meta Llama 3.1 70B config.json (Hugging Face, NousResearch mirror, retrieved 2026-10-18). KV Cache Management, equation 1 and Napkin Math 5.1.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Every factor in that per-token cost comes straight from the model's \texttt{config.json}, here for Meta's Llama 3.1 70B, via Equation 1. First, head dimension equals the hidden vector width (\texttt{hidden\_size}) divided by the 64 query attention heads (\texttt{num\_attention\_heads}), giving $8{,}192 / 64 = 128$. Next, multiply 2 (keys and values) $\times$ 80 layers $\times$ 8 key-value heads $\times$ 128 head dimension $\times$ 2 bytes per \texttt{bfloat16} element. The product is 327,680 bytes, about a third of a megabyte, per token, so $32{,}768 \times 327{,}680\text{ B} = 10.7\text{ GB}$. Halving precision to 1-byte FP8 or INT8 storage halves the footprint, though task accuracy must be validated.
+  We can work out the bytes per token from the model's own configuration file. The excerpt on the left is from Llama 3.1 70B, and the highlighted lines are the ones that matter.
 
-  \notecue{Watch for}{Count the 8 \texttt{num\_key\_value\_heads}, not the 64 query heads. Grouped-query attention shares each KV head across 8 query heads, shrinking the cache 8$\times$, whereas using 64 erroneously yields 2.6 MB/token. Llama 3 70B shares this exact geometry with an 8,192-token window, extended to 131,072 in Llama 3.1.}
+  Start with the width of one attention head. The model's hidden vector has 8,192 numbers divided among 64 heads, so each head works with 128. Now count what is stored for one token. There are two vectors, a key and a value. They are stored at 80 layers, for 8 heads at each layer, with 128 numbers per head and 2 bytes per number. Multiplied together, these give 327,680 bytes, about a third of a megabyte for a single token. Our request has 32,768 tokens, and that is how it reaches 10.7 GB.
 
-  \notecue{Next}{Use this 10.74 GB context size to estimate how many contexts fit on one 8-GPU DGX H100 node.}}
+  \notecue{Watch for}{The file lists two head counts, and the cache uses the smaller one. The model has 64 query heads, but every group of 8 shares one key-value head. Using 64 in this calculation would make the answer eight times too large.}
+
+  \notecue{Next}{If one context takes 10.7 GB, how many can one machine hold?}}
 \end{frame}
 
 \begin{frame}{Estimate: how many 32K contexts fit here?}
@@ -233,15 +229,13 @@
   \mlsyscredit{Image: NVIDIA, DGX H100/H200 User Guide (8$\times$ H100 GPU tray). KV Cache Management, Napkin Math 5.1 and table 1; exact byte basis derived.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  With one 32,768-token context at 10.74 GB (exact 10.737 GB), Napkin Math 5.1 finds how many fit on the DGX H100 node. Eight 80 GiB (binary gibibyte) HBM GPUs hold $8 \times 85.9 = 687.2\text{ GB}$ in decimal units. Subtract 141.2 GB for 16-bit weights ($70.6\text{B} \times 2\text{ B}$) and 20 GB reserved for activations and scratch buffers, then estimate the fit.
+  One context takes 10.74 GB, and the node has 687.2 GB of accelerator memory across its eight GPUs. Not all of that memory is available for contexts. Use the figures under the picture to estimate how many agents fit.
 
-  \notecue{Check}{The KV pool is 526.0 GB, fitting $\lfloor 526.0 / 10.74 \rfloor = 48$ raw contexts. Omitting weights and the reserve gives a tempting 64; treating 80 GiB as 80 decimal GB gives 44. Capacity scales inversely with length, fitting 195 at 8,192 tokens (2.684 GB), 48 at 32,768, and 12 at 131,072 (42.95 GB).}
+  \notecue{Check}{The answer is 48. The model's weights must be in memory before any request arrives, and the runtime needs working space, so we subtract 141.2 GB and 20 GB first. That leaves 526.0 GB, which we call the KV pool. Dividing the pool by 10.74 GB and rounding down gives 48 contexts. Anyone who divides the full 687.2 GB gets 64, which leaves no room for the model itself. The table repeats the division for other lengths. A context four times as long leaves room for about a quarter as many agents.}
 
-  \notecue{Watch for}{48 is an idealized ceiling assuming weights and KV state split evenly across all 8 GPUs. Output reserves, 16-token blocks, and 10\% headroom reduce it to 41 slots in Section 5.}
+  \notecue{Watch for}{This 48 is a ceiling. It assumes that memory divides evenly across the GPUs and leaves no room for new output. With those allowances the number becomes the 41 of the opening example, as Section 5 shows.}
 
-  \notecue{Teach}{Give 3 minutes for the arithmetic before revealing the pool, fit count, and table.}
-
-  \notecue{Next}{See on log-log axes why retained length sets capacity as strongly as model choice.}}
+  \notecue{Teach}{Give 3 minutes for the arithmetic before revealing the pool, fit count, and table.}}
 \end{frame}
 
 \begin{frame}{Four times the context means a quarter as many agents fit}
@@ -257,11 +251,11 @@
   \mlsyscredit{Llama 3.1 70B geometry, 16-bit, 526.0 GB pool. KV Cache Management, \S5.2 and \S5.9; curve derived.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Because resident fit equals pool size divided by tokens times bytes per token, doubling retained context halves capacity, producing a line of slope $-1$ on log-log axes. That inverse scaling refutes Chapter 5's first fallacy, that model parameter count alone determines serving concurrency. With weights fixed, growing context from 8,192 to 131,072 tokens cuts capacity from 195 to 12 contexts. Holding 100 resident contexts in this 526.0 GB pool therefore caps each context at $526.0\text{ GB} / 100 / 327{,}680\text{ B} = 16{,}052$ tokens, tying Lecture 4's working-set budget directly to node capacity.
+  The three rows of that table lie on a straight line. The horizontal axis is how many tokens each agent keeps, and the vertical axis is how many agents fit. Both scales are logarithmic, so a line that falls steadily means that doubling one quantity halves the other.
 
-  \notecue{Teach}{In a 50-minute class, skip this curve and note that the table on Slide 8 already shows the 195, 48, and 12 scaling.}
+  The model is the same at every point on this line. What moves us from 195 agents to 12 is only the length of the context. It is a common mistake to look at the size of the model and conclude how many users a machine can serve. The size of the model fixes how much memory is left over, but the length of each context decides how many agents share it. This is why the token budget we set in Lecture 4 is also a decision about the server.
 
-  \notecue{Next}{Compare how pretrained attention designs set the bytes-per-token rate.}}
+  \notecue{Teach}{In a 50-minute class, skip this curve and note that the table on Slide 8 already shows the 195, 48, and 12 scaling.}}
 \end{frame}
 
 \begin{frame}{Attention design, fixed in pretraining, sets bytes per token}
@@ -273,11 +267,13 @@
   \mlsyscredit{MLSysIM model registry, 16-bit KV (the chapter's attention-design figure).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  If retained length moves a deployment along that capacity line, attention architecture shifts the line up or down by fixing the bytes-per-token rate during pretraining. Across six published 16-bit geometries, GPT-3 uses full multi-head attention (MHA) with 96 KV heads and requires 4,719 KB/token, whereas Llama and Mixtral use grouped-query attention (GQA) to share KV heads. DeepSeek-V3, larger in parameter count than both GPT-3 and Llama 70B, uses multi-head latent attention (MLA) to compress each token's keys and values into a low-rank latent vector totaling 70.3 KB/token and reconstructs per-head tensors during attention, cutting state 67$\times$ below GPT-3 and 4.7$\times$ below Llama 70B (9.2 GB instead of 42.9 GB at 131,072 tokens). Section 1 thus fixes an idealized ceiling that no allocator can change by dropping heads; reaching that ceiling requires solving allocation waste.
+  Context length moves us along that line, and the design of the model's attention decides how high the line sits. This chart compares the bytes per token of six published models on a logarithmic scale.
 
-  \notecue{Teach}{In a 50-minute class, skip this chart, remark that pretraining fixes bytes per token, and move straight to Section 2 on paging.}
+  GPT-3 is at the top because each of its attention heads stores its own keys and values. The Llama and Mixtral models let groups of heads share them, as we saw in the configuration file, and need far less. DeepSeek-V3 stores one compressed vector per token and rebuilds the separate heads when it needs them. It has more parameters than GPT-3 and yet keeps 67 times less state per token, so the size of a model tells us little about the size of its cache.
 
-  \notecue{Next}{Section 2 asks why a naive contiguous allocator strands most of that 526 GB pool.}}
+  This choice is made when the model is trained. A server cannot remove heads later without changing what the model computes, so it has to make good use of the memory it is given.
+
+  \notecue{Teach}{In a 50-minute class, skip this chart, remark that pretraining fixes bytes per token, and move straight to Section 2 on paging.}}
 \end{frame}
 
 % =============================================================================
@@ -285,9 +281,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  The 48-context calculation assumed every byte of the KV pool holds active tokens. Section 2 shows how contiguous allocation wastes up to 80\% of the KV pool and how block tables and copy-on-write reclaim it.
-
-  \notecue{Next}{Examine measured memory utilization before PagedAttention from Kwon et al. (SOSP 2023).}}
+  Our count of 48 assumed that every byte of the pool holds the state of a real token. Early serving systems came nowhere near that. In this section we find out where the memory went, and how an idea from operating systems brought it back.}
 \mlsysdivider{Why does a naive allocator strand most of the pool, and how do blocks fix it?}{KV Cache Management, \S5.3 and \S5.4}
 \section{Paging}
 
@@ -298,11 +292,15 @@
   \mlsyscredit{Measured: Kwon et al., ``PagedAttention,'' SOSP 2023, Figure 2 (OPT-13B; Orca Max, Pow2, and Oracle; vLLM), redrawn. Scenario: KV Cache Management, \S5.3.1.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Because a serving engine does not know a request's final length at admission, early allocators reserved one contiguous buffer per sequence. In the SOSP 2023 paper introducing PagedAttention, Kwon et al. profiled Orca, an earlier continuous-batching serving engine using contiguous KV buffers, on the OPT-13B language model under three policies, reserving the model's maximum length (Max), the next power of two (Pow2), or even the exact final length known in advance (Oracle). Actual token state occupied only 20.4\% under Max, 26.8\% under Pow2, and 38.2\% under Oracle, losing the rest to reserved future slots, internal slack, and unusable external gaps. By contrast, vLLM, the open-source serving engine recalled from Lecture 4, reached 96.3\% utilization with paged blocks. In Chapter 5's scenario, requests capped at 32,768 tokens that finish at 2,048 tokens fill 6.25\% of their slots while still capping admission at 48.
+  The waste starts with something the server cannot know. When a request arrives, nobody can say how long its output will be. Early systems wanted each request's state in one unbroken stretch of memory, so they reserved that stretch in advance.
 
-  \notecue{Watch for}{Even Oracle wastes 62\% because contiguous pre-allocation locks future decode slots and leaves external gaps between uneven spans. These 2023 OPT-13B measurements show the structural waste rather than universal percentages.}
+  Kwon and colleagues measured the result in 2023, and each bar here is one way of reserving. The green part is memory that holds real token state. Reserving the maximum length leaves only 20.4\% in use, and most of the rest is never touched. Reserving the exact final length, which no real server could know, still reaches only 38.2\%. Their own system, vLLM, hands out memory in small blocks as tokens arrive, and it reaches 96.3\%.
 
-  \notecue{Next}{Separate internal fragmentation from external contiguity gaps.}}
+  The line below the chart shows the same loss for our node. A request that reserves 32,768 tokens and stops at 2,048 has used one sixteenth of its space.
+
+  \notecue{Watch for}{These percentages come from one model, OPT-13B, and one set of tests. The pattern carries over to other systems, but the exact values do not.}
+
+  \notecue{Next}{Why does knowing the exact length still leave most of the memory unused?}}
 \end{frame}
 
 \begin{frame}{Memory is lost inside reservations and in the gaps between them}
@@ -311,11 +309,13 @@
   \mlsyscredit{KV Cache Management, \S5.3.2 and table 2 (illustrative extents); Randell, CACM 1969.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  To see why even Oracle stranded most of the pool, separate the two storage losses Randell formalized in 1969 for multiprogrammed systems. First, internal fragmentation locks unused capacity inside an active allocation, stranding 30,720 slots when a 32,768-token reservation finishes at 2,048 tokens. Second, external fragmentation splits free memory into disconnected regions (extents). Three free 256-slot extents hold 768 slots in total, yet they reject a 512-slot request because a standard GPU attention kernel (the routine that computes attention) locates each token by stepping a fixed offset from one starting address, requiring one unbroken buffer. Knowing exact final lengths removes only internal over-allocation past the true end, while future-decode reservations and external gaps remain; on-demand fixed-size blocks remove those reservations and external gaps while shrinking internal waste to one partial tail block.
+  Even the exact length did not help enough, because memory is lost in two different ways. The upper drawing shows the first. A request reserves 32,768 slots and uses 2,048, and nobody else may use the remainder. The loss is inside the reservation, so it is called internal fragmentation. Knowing the exact length makes the reservation shorter, but the slots for tokens not yet generated still sit empty.
 
-  \notecue{Teach}{In a 50-minute class, skip this diagram and note that the measured breakdown on Slide 12 already shows both fragmentation losses.}
+  The lower drawing shows the second. Three gaps of 256 slots are free, 768 in all, and a new request needs only 512. It still fails, because no single gap is long enough. This is external fragmentation, and Randell described both kinds for shared computers in 1969.
 
-  \notecue{Next}{Connect KV paging to its 1962 virtual-memory ancestor, the Manchester Atlas computer.}}
+  The second loss exists because of how the attention code finds a token. It starts at one address and steps forward by a fixed amount, so the whole sequence must sit in one piece. If the code could look up where each piece is, the three gaps would be as good as one.
+
+  \notecue{Teach}{In a 50-minute class, skip this diagram and note that the measured breakdown on Slide 12 already shows both fragmentation losses.}}
 \end{frame}
 
 \begin{frame}{Paging solved the same problem for programs in 1962}
@@ -325,11 +325,9 @@
   \mlsyscredit{Photo: University of Manchester Atlas, January 1963. Iain MacCallum, CC BY 3.0, Wikimedia Commons. Kilburn et al., IRE Trans. Electronic Computers, 1962.}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Breaking the contiguity requirement was not a new problem. In 1962, when early programs outgrew physical core memory, the University of Manchester Atlas computer and its one-level store introduced paged virtual memory (Kilburn et al., 1962; photographed here in January 1963). A page table translated a program's contiguous logical addresses onto scattered fixed-size frames in physical core memory, freeing programmers from manual overlays and contiguous reservations. Sixty years later, PagedAttention applied that same indirection to KV caches.
+  Operating systems met this problem sixty years earlier. The machine in the photograph is the Atlas computer at the University of Manchester. Its designers divided memory into fixed-size pieces called pages and kept a table that recorded where each page was. A program saw one continuous range of addresses, while its pages could be anywhere. PagedAttention, the method behind vLLM, does the same for the KV cache.
 
-  \notecue{Watch for}{Unlike Atlas, a KV block table is a software structure read by the GPU attention kernel, the routine that computes attention, and the hardware memory management unit (MMU) page table is not involved.}
-
-  \notecue{Next}{Trace how a KV block table indexes tokens scattered across HBM.}}
+  \notecue{Watch for}{The hardware's own page table is not what changes here. The KV block table is kept by the serving software, and the attention code reads it.}}
 \end{frame}
 
 \begin{frame}{A block table maps token positions to blocks anywhere in HBM}
@@ -338,11 +336,15 @@
   \mlsyscredit{KV Cache Management, \S5.4.1 (Explore: PagedAttention on mlsysbook.ai; 4-token blocks). After Kwon et al., SOSP 2023.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To see that software indirection in action, consider 4-token blocks. A 10-token sequence splits into logical block 0 (tokens 0 to 3), logical block 1 (tokens 4 to 7), and logical block 2 (tokens 8 to 9, leaving two empty slots). The sequence's block table maps logical blocks 0, 1, and 2 onto non-contiguous physical blocks 3, 7, and 9 anywhere in HBM, letting a growing sequence claim any free block without copying or pre-reserving. To locate token 9, the attention kernel computes logical block $\lfloor 9/4 \rfloor = 2 \to$ physical block 9 at offset $9 \bmod 4 = 1$. Because any free block serves any request, external fragmentation vanishes. Worst-case internal tail waste stays under one block, at most 15 slots (4.92 MB) for 16-token blocks, or 20.64 MB (0.2\% of 32K) for 64-token blocks.
+  In a KV cache the pages are blocks of tokens, and the table belongs to one sequence. This drawing uses blocks of four tokens to keep the numbers small. Our sequence has ten tokens, so it fills two blocks and half of a third. The purple table says where each block really is, in physical blocks 3, 7, and 9.
 
-  \notecue{Watch for}{A mapped physical block provides capacity, yet only initialized slots contain valid keys and values.}
+  Follow the token at position 9. Dividing 9 by 4 gives 2, so it belongs to logical block 2. Entry 2 of the table says physical block 9. The remainder is 1, so the token is in slot 1 of that block.
 
-  \notecue{Next}{Predict how many shorter requests fit in the same 526 GB pool once allocation is paged.}}
+  With this lookup, a growing sequence can take any free block, and nothing has to be moved. Gaps between requests no longer matter, because every block is the same size. The only space left unused is the end of each sequence's last block.
+
+  \notecue{Watch for}{A block that has been assigned is not necessarily full. Only the slots that have been written may be read.}
+
+  \notecue{Next}{How many more requests does this bring into the same pool?}}
 \end{frame}
 
 \begin{frame}{Predict: how many fit once memory is paged?}
@@ -354,15 +356,13 @@
   \mlsyscredit{KV Cache Management, \S5.4.2 (capped exponential lengths, a modeling assumption; 16-token blocks waste 0.4\%). Computed with MLSysIM.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Holding the 526 GB pool and 32,768-token cap fixed, suppose final lengths follow a capped exponential distribution in the MLSysIM simulator, where most requests finish short and lengths stop at the cap, averaging 2,048 tokens. Before reading on, estimate how many times more completed request snapshots fit under paging, and decide whether a full-cap request like r18 gains the same boost.
+  We can now ask what paging gains on our own node. The pool is the same 526 GB, and requests may still grow to 32,768 tokens. Most of them stop much earlier, at 2,048 tokens on average. Estimate how many times more finished requests fit when memory is handed out in blocks. Then decide whether our r18 request, which does use the full length, gains anything.
 
-  \notecue{Check}{The multiplier is $\approx 16\times$, rising from 48 to 780 snapshots, close to $32{,}768 / 2{,}048$. With 16-token blocks, tail waste is 0.4\% of allocated memory, rising to 1.5\% for 64-token blocks. Because that 16$\times$ gain reflects how far typical requests fall below the cap, assuming a full-cap request like r18 gains resident capacity from paging alone fails; r18 gains zero.}
+  \notecue{Check}{About 16 times as many fit, 780 where there were 48. The old scheme charged every request for the maximum, and paging charges each one for what it uses, so the gain is close to the ratio of the maximum to the average. The r18 request uses the maximum, so its own footprint does not shrink. Paging recovers space that was reserved and never used, and r18 leaves none.}
 
-  \notecue{Watch for}{Completed-length snapshots overstate live admission capacity because active requests still grow and need output headroom. Even at full cap, r18 gains relocation-free growth and block sharing across forks.}
+  \notecue{Watch for}{The 780 counts requests at their final length. A live server must admit fewer, because running requests are still growing. The lengths are also a modeling assumption and not a measurement.}
 
-  \notecue{Teach}{Pause 1.5 minutes for estimates before revealing the 780-snapshot bar.}
-
-  \notecue{Next}{See how block tables enable copy-on-write sharing when Lecture 3's breadth allocation forks parallel candidates.}}
+  \notecue{Teach}{Pause 1.5 minutes for estimates before revealing the 780-snapshot bar.}}
 \end{frame}
 
 \begin{frame}{Forked candidates share prefix blocks and copy only a shared tail}
@@ -378,11 +378,11 @@
   \mlsyscredit{KV Cache Management, \S5.4.3 and table 3. Photo: DECSYSTEM-10 KL10, Joe Mabel, CC BY-SA 3.0, Wikimedia Commons. Bobrow et al., CACM 1972.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  When Lecture 3's breadth allocation forks four branches from a parent's 8,192-token prefix, giving each new branch its own contiguous copy writes 10.7 GB of redundant KV state beyond the parent's original. Paged forking copies only the block table. Candidates A and B point to physical blocks 3, 7, and 9, raising each block's reference count (the count of owners pointing to it) to 2 with zero tensor copies. When Candidate B next decodes token 10, writing into shared partial block 9 would corrupt A. The engine allocates block 14, copies the two valid entries from block 9, updates B's table, and writes token 10. Forking on a block boundary avoids even that tail copy. That rule adapts copy-on-write from the TENEX time-sharing system on the PDP-10 (Bobrow et al., 1972), where processes shared an address space and copied only pages they changed.
+  A block table has a second use, and this one does help the repair agent. In Lecture 3 we ran several candidate repairs from the same starting point. If each of four candidates copied an 8,192-token prefix, the server would write 10.7 GB of state that it already had. With block tables, each candidate copies only the table, and all of them point to the same blocks.
 
-  \notecue{Watch for}{Physical memory counts unique blocks rather than logical tokens, and discarding a branch frees only blocks whose reference count reaches zero.}
+  The difficulty comes when one candidate writes. In the drawing, A and B share blocks 3, 7, and 9, and block 9 is half full. If both wrote their next token there, one would overwrite the other. So the server gives B a new block, number 14, copies the two tokens already in block 9, and lets B continue in its own copy. Blocks 3 and 7 stay shared. This is called copy-on-write, and it comes from TENEX, an operating system described in 1972 that let programs share memory pages in the same way.
 
-  \notecue{Next}{Test three true-or-false claims about what paging changes and when blocks free.}}
+  \notecue{Watch for}{The server counts how many sequences use each block. Discarding one candidate frees only the blocks that nobody else is using.}}
 \end{frame}
 
 \begin{frame}{Check: what does paging change?}
@@ -396,13 +396,11 @@
   \mlsyscredit{KV Cache Management, \S5.4 and Checkpoint 5.1.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Before leaving paging, check its boundaries on three claims from Checkpoint 5.1. Does paging lower bytes per token, does a full-cap request like r18 gain no resident capacity, and does ending a request return all of its blocks to the free pool immediately?
+  Paging does several useful things, and it is easy to credit it with more than it does. Decide whether each of these three statements is true before reading the answers.
 
-  \notecue{Check}{Statement 1 is False because model geometry and precision set bytes per token. Statement 2 is True because paging's 16$\times$ gain comes from short requests avoiding cap reservations, leaving cap-length r18 unchanged. Statement 3 is False because a block frees only once its reference count reaches zero and all device kernels or transfers finish. A tempting error marks Statement 3 True, double-counting free memory whenever forked siblings, transfers, or prefix caches still hold those blocks. Paging thus reclaims reservation waste and shares known forks, without yet matching separate requests.}
+  \notecue{Check}{The first is false. The bytes per token come from the model's layers, heads, and number format, and paging changes none of them. The second is true. Paging gives back space that was reserved and not used, and a request that grows to the maximum uses all of its space. The third is false, and it is the one that causes trouble in practice. A block may still be used by another candidate, by a copy in progress, or by a cache that is saving it for later. It becomes free only when the last user is finished. A server that counts it as free too early will promise the same memory twice.}
 
-  \notecue{Teach}{Have the class vote on all three statements over 2 minutes before revealing the verdicts.}
-
-  \notecue{Next}{Section 3 moves from intra-request forks to finding and reusing cached prefixes across separate turns.}}
+  \notecue{Teach}{Have the class vote on all three statements over 2 minutes before revealing the verdicts.}}
 \end{frame}
 
 % =============================================================================
@@ -410,9 +408,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Forked candidates share state the scheduler knows belongs together, whereas the next turn of a trajectory arrives as a separate request. Section 3 explains how a serving engine indexes cached prefixes across turns and clarifies what a cache hit proves.
-
-  \notecue{Next}{See how a radix tree indexes cached prefixes for longest-prefix matching and leaf-first eviction.}}
+  So far, state has been shared among candidates that the server itself created, so it knew they were related. The agent's next turn is different, because it arrives as a new request with no such connection. This section explains how the server recognizes the old prefix, and what a match does and does not tell us.}
 \mlsysdivider{How does the next turn find the state the last turn left behind?}{KV Cache Management, \S5.5 and \S5.6}
 \section{Prefix Reuse}
 
@@ -422,11 +418,11 @@
   \mlsyscredit{KV Cache Management, \S5.5.2 to \S5.5.3 (Explore: Radix Cache on mlsysbook.ai). Zheng et al., ``SGLang,'' 2024.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To match prefixes across separate requests without one node per token, SGLang, the serving system from Lecture 4 (Zheng et al., 2024), stores a compressed run of tokens and its KV blocks on each edge of a radix tree, so index size scales with distinct prefixes rather than token length. An active repair path runs from the root through instructions, tools, history, and the latest test log, and a new turn walks from the root until the first differing token to locate the longest reusable prefix. Under memory pressure, the engine evicts the least recently used unlocked dormant leaves, such as a rejected branch or another task's final turn. Removing a leaf turns a childless parent into a newly evictable leaf, preserving causal ancestors because a suffix is unusable without every prior token.
+  To recognize a returning prefix, the server needs an index of everything it has kept. SGLang, the serving system we met in Lecture 4, uses a tree. Each node stands for a run of tokens and holds the blocks for them. When a request arrives, the server starts at the root and follows matching tokens downward until they differ. Everything on that path can be reused.
 
-  \notecue{Watch for}{Pure recency eviction can drop a widely shared system prompt during brief idle lulls even though it saves the most aggregate prefill work.}
+  The tree also decides what to remove when memory runs short. The green path belongs to a running request, so it stays. Among the idle nodes, the server may remove only leaves. In the drawing the other task's final turn has been removed, and now its parent is a leaf and may be next. The order matters because a later token's state depends on every token before it. If the server removed a parent first, the children would still take up memory and nobody could use them.
 
-  \notecue{Next}{Inspect SGLang's Python eviction loop for leaf-first cascading.}}
+  \notecue{Watch for}{SGLang removes the least recently used leaf. That is a reasonable guess about the future, but it can drop a shared system prompt during a short quiet period.}}
 \end{frame}
 
 \begin{frame}[fragile]{SGLang's evictor pops the oldest unlocked leaf, then its parent}
@@ -453,11 +449,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{SGLang, python/sglang/srt/mem\_cache/radix\_cache.py, tag v0.4.0, lines 165 to 186, two lines for a disabled cache omitted, signature wrapped (Apache 2.0).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  SGLang v0.4.0 (\texttt{radix\_cache.py}) implements that leaf-first cascade in twenty lines of Python. The loop collects leaves into a min-heap (a priority queue that pops the smallest key first, here ordered by last access time) and skips any leaf with \texttt{lock\_ref > 0} because a running request pins it. For each unlocked leaf, \texttt{evict\_callback} frees its KV blocks, deletes the leaf, and pushes its parent onto the heap once the parent loses its last child. Caller-supplied resume hints, such as a known 45-second test wait, would enter the heap ordering key, reflecting Belady's 1966 page-replacement result that optimal eviction drops the entry needed furthest in the future.
+  The rule is short enough to read in SGLang's own code. The function is asked to free a certain number of tokens. It collects the leaves and arranges them so that the one used longest ago comes out first.
 
-  \notecue{Teach}{In a 50-minute class, skip this code listing and note that the three-stage radix diagram on Slide 20 already explains leaf-first eviction.}
+  Then it takes the oldest leaf. If a running request is using that leaf, it moves on to the next one. Otherwise it frees the leaf's blocks and deletes it from the tree. It repeats this until enough is free. The last two highlighted lines do what we saw in the drawing. When a parent has lost its last child, it joins the list and can be removed in turn.
 
-  \notecue{Next}{Compare how much prefill time a prefix cache hit saves in hardware arithmetic and in production chat traffic.}}
+  The code looks only at the past. In 1966 Belady showed that the best choice is the item whose next use is furthest in the future, which a server normally cannot know. An agent harness sometimes does know, for example when it has started a 45-second test. A hint like that could improve on recency.
+
+  \notecue{Teach}{In a 50-minute class, skip this code listing and note that the three-stage radix diagram on Slide 20 already explains leaf-first eviction.}}
 \end{frame}
 
 \begin{frame}{A cache hit saves 169 ms by not recomputing 4,096 tokens}
@@ -474,11 +472,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, \S5.5.4 and equation 2; derived. Zheng et al., ``SGLang,'' arXiv 2312.07104, \S6 (Chatbot Arena deployment).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  A radix-tree hit turns a heavy prefill into a short suffix pass. On our 8-GPU Llama 3.1 70B node at 45\% of 16-bit peak (3,560 TFLOP/s), recomputing a 4,096-token system and tools prefix takes about 578 TFLOP for weights plus 22 TFLOP for attention, or 169 ms. Both hits and misses process the new 32-token suffix. Its weight-read floor is about 5 ms and excludes suffix attention and reads of the cached keys and values. Recall from Lecture 4 that SGLang's one-month production chat deployment (Chatbot Arena) measured 52.4\% and 74.1\% token-weighted hit rates across two models, cutting TTFT 1.7$\times$ on Vicuna-33B. Equation 2 defines the hit rate as prompt tokens reused divided by prompt tokens, measured after eviction, tenant-isolation checks separating customers, and block rounding; matching 10 tokens with 4-token full-block reuse credits 8 and prefills 2.
+  All this bookkeeping has to earn its place, so we ask what a match saves. The chart on the left takes a prefix of 4,096 tokens on our node. If the prefix is gone, the server must process it again, which takes 169 ms before the new tokens can start. If the prefix is still there, that work disappears, and the server handles only the 32 new tokens. The new tokens must be processed in either case, so the 169 ms is the saving.
 
-  \notecue{Watch for}{A sudden drop to zero cached tokens on a hosted API after a long tool wait suggests idle eviction, yet routing to another server or changing prompt serialization produces the same symptom (Lecture 19 prices hit rates in dollars).}
+  The chart on the right shows how often this happens in real use. These are measurements from a month of SGLang serving Chatbot Arena, a public chat site. For one model, about half of all prompt tokens came from the cache, and for the other almost three quarters did.
 
-  \notecue{Next}{Decide whether a prefix cache hit proves that the cached evidence is still current.}}
+  \notecue{Watch for}{The left chart is a calculation and the right chart is a measurement. The 5 ms is a lower bound, because it leaves out the time to read the cached keys and values.}
+
+  \notecue{Next}{A match saves work. Does it also tell us that the text is still true?}}
 \end{frame}
 
 \begin{frame}{Vote: does a cache hit prove the evidence is current?}
@@ -500,15 +500,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, \S5.5.1, definition 5.3, and \S5.9 (third fallacy).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Large prefill savings make high hit rates tempting, yet a hit carries a trap. Suppose the r18 turn hits a cached 24,576-token prefix (longer than the earlier invariant prefix because it includes turn history) whose workspace text still reports the r17 failure. Decide what that hit proves among choices A, B, and C.
+  A high match rate looks like good news, so consider a case where it is not. The agent's prompt still says that the test fails at revision r17. The code has since moved to r18, and nobody has updated the prompt. The next request begins with the same tokens, and the server finds them in its cache. Decide what that match proves.
 
-  \notecue{Check}{The answer is B. A hit proves only that tokens, weights, low-rank adaptation (LoRA) adapters (Lecture 16), positions, and attention masks (which tokens each token sees) match within one tenant. The cache inspects tokens, never the repository, returning exact KV tensors for stale text. Choice A mistakes a match for truth, while tempting choice C expects the engine to track revisions; only the harness keeps evidence current by rewriting invalid prompts (Lecture 4), accepting a miss for current evidence.}
+  \notecue{Check}{The answer is B. The server compares tokens and checks that the model and its settings are the same. It never looks at the repository. If the prompt repeats an old statement, the server returns the correct state for that old statement. That is why A fails. Choice C expects the cache to notice the new revision, but nothing has told it that one exists. Only the harness knows, and it must rewrite the prompt. The changed tokens then no longer match, and the server processes them again. That miss is the price of a correct prompt.}
 
-  \notecue{Watch for}{Never keep an obsolete observation to protect hit rate. Lecture 6 binds claims to sources of record, such as the live repository.}
+  \notecue{Watch for}{Never leave an outdated observation in the prompt to protect the match rate.}
 
-  \notecue{Teach}{Take a vote over 2.5 minutes before revealing B.}
-
-  \notecue{Next}{When uncached prefixes must be prefilled, see how chunked prefill protects ongoing decodes from long stalls.}}
+  \notecue{Teach}{Take a vote over 2.5 minutes before revealing B.}}
 \end{frame}
 
 \begin{frame}{Splitting a long prompt keeps the other streams moving}
@@ -518,11 +516,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, \S5.6.2 (Explore: Chunked Prefill on mlsysbook.ai); Agrawal et al., Sarathi-Serve, OSDI 2024. Derived.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Whenever a cache miss or fresh observation forces prefill, a long prompt can stall concurrent generation. Suppose a 4,096-token test log arrives alongside 32 decode streams taking $\approx 5\text{ ms}$ per step. Monolithic prefill spends 162 ms on weight arithmetic (versus 169 ms with attention on Slide 22), stalling every decode for 168 ms. Splitting it into eight 512-token chunks paired with the 32 decodes runs 544 positions per step in $\approx 22\text{ ms}$, finishing in 173 ms (+11 ms) while cutting decode gaps nearly 8$\times$. Agrawal et al.'s Sarathi-Serve scheduler (OSDI 2024) co-scheduled prompt chunks with decodes and raised capacity 2.6$\times$ to 5.6$\times$ under 99th-percentile (p99) inter-token service-level objectives (SLOs); a 25 ms budget allows larger chunks. Section 3 thus pairs radix reuse with chunking, leaving freshness to the harness.
+  Some tokens will always be new, and processing them can hold up everybody else. Suppose a 4,096-token test log arrives while 32 other requests are generating. In the upper bar the server processes the log in one piece. The other requests normally receive a token about every 5 ms, and now they wait 168 ms for the next one.
 
-  \notecue{Watch for}{Chunked prefill trades a small TTFT increment (+11 ms here) to bound tail inter-token latency for concurrent users.}
+  The lower bar divides the log into eight chunks. Each step processes one chunk and also produces one token for each of the 32 requests, so nobody waits longer than a single step of 22 ms. The new request pays a little for this. It finishes at 173 ms, which is 11 ms later, because every step now carries the other requests as well.
 
-  \notecue{Next}{Section 4 returns to the hook and asks what to do with 10.7 GB of KV state while a tool runs.}}
+  This method is called chunked prefill. Agrawal and colleagues built it into Sarathi-Serve in 2024.
+
+  \notecue{Watch for}{Smaller chunks are not always better. Each step has a fixed cost, so small chunks delay the new request without helping the others much.}}
 \end{frame}
 
 % =============================================================================
@@ -530,9 +530,7 @@ def evict(self, num_tokens: int,
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Once generation stops and an external tool begins, the problem shifts from active scheduling to idle memory. Section 4 measures real tool waits, compares keep, move, and drop policies, and examines burst reload bottlenecks alongside lossy eviction, which drops cached token state and can alter model outputs.
-
-  \notecue{Next}{See how widely real tool pauses vary across measured agent workloads.}}
+  Until now the server has been managing requests that are running. We return to the agent of the opening example, which has finished generating and is waiting for its test. Its 10.7 GB is still in memory. This section decides whether that state should stay, move somewhere cheaper, or be thrown away.}
 \mlsysdivider{What should the engine do with an agent's state while its tool runs?}{KV Cache Management, \S5.7}
 \section{Pauses}
 
@@ -543,11 +541,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{Measured: Abhyankar et al., ``InferCept,'' ICML 2024, Table 1 (mean interception time; chatbot and image partly estimated by the authors) and abstract. Round trip: KV Cache Management, \S5.7.3.}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Choosing what to do with paused state depends on how long the tool waits. In InferCept (ICML 2024), Abhyankar et al. studied tool-augmented LLM serving and measured mean pauses spanning five orders of magnitude, from 0.09 ms for a calculator, 90 ms for a virtual environment step, and 690 ms for Wikipedia question answering (QA) to 17 to 20 s for audio or image generation and 28.6 s for human replies. Against the 42 ms host-memory round trip for the 10.74 GB r18 context, derived shortly, the fastest calls end before offloading can even finish. Earlier engines that dropped KV state on every pause spent 37\% to 40\% of model forwarding time (total time in model forward passes) recomputing contexts.
+  The right choice depends first on how long the wait is, so we look at real tools. Abhyankar and colleagues collected these averages for a 2024 system called InferCept. The scale is logarithmic, and it has to be. A calculator answers in 0.09 ms, while a person takes 28.6 seconds to reply.
 
-  \notecue{Watch for}{Those figures are mean pauses. Real test suites have heavy tails, failing in one second on syntax errors or hanging for minutes.}
+  The dashed line at 42 ms is the time our node needs to copy one repair context out to host memory and back again, which we will work out shortly. To the left of it, the tool finishes before the copy could. To the right, there is time to spare, so no single rule suits every tool.
 
-  \notecue{Next}{Compare the three lossless options for handling paused KV blocks on a DGX H100 host.}}
+  The sentence below the chart shows what a poor rule costs. When the server threw state away at every pause, recomputing it took 37 to 40\% of the model's running time.
+
+  \notecue{Watch for}{These are averages, and the image and chat figures are partly the authors' estimates. A real test suite may stop after one second on a syntax error or hang for minutes, so the server is always working with a guess.}}
 \end{frame}
 
 \begin{frame}{A paused-state policy keeps, moves, or drops private blocks}
@@ -571,11 +571,15 @@ def evict(self, num_tokens: int,
   \mlsyscredit{Image: NVIDIA, DGX H100/H200 User Guide (motherboard tray). KV Cache Management, \S5.7.1 to \S5.7.2 and table 4.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  To avoid wasting forward-pass time on needless recomputation, a DGX H100 node pairs its GPUs with two host central processing units (CPUs) and 2 TB of host RAM modules (DIMMs) reached over PCIe as a staging tier for paused KV state. Three lossless policies apply to uniquely reclaimable private blocks, while shared prefixes and in-flight transfers stay pinned. Keep holds blocks in HBM with zero resume cost. Move copies blocks to host RAM, frees HBM once the copy lands, and reloads on resume. Drop frees blocks immediately and prefills again from the trajectory log (the durable record of prompts and tool outputs, developed in Lecture 11).
+  The server has three choices, and the table compares them. It can keep the state in GPU memory, which frees nothing and costs nothing on return. It can move the state to ordinary host memory, the 2 TB of modules in this photograph, and load it back later. Or it can drop the state and compute it again.
 
-  \notecue{Watch for}{Under invariant closure (Lecture 1), the serving engine decides eviction below the model using wait-duration hints from the harness (Lecture 10). Dropping state loses zero task evidence only because those durable tokens remain in the trajectory log.}
+  Dropping sounds dangerous, but no information is lost. The state was computed from the tokens, and the tokens are still in the agent's log. Running them through the same model produces the state again.
 
-  \notecue{Next}{Predict whether reloading 10.74 GB over host PCIe links beats recomputing prefill on 8 H100s.}}
+  The choice applies only to blocks that belong to this agent alone. If another request is using a shared prefix, those blocks stay where they are.
+
+  \notecue{Watch for}{The serving engine makes this decision, not the model. The model cannot see how full the memory is. The harness can help by saying how long the tool is likely to run.}
+
+  \notecue{Next}{If the state does leave the GPU, is it faster to load it back or to compute it again?}}
 \end{frame}
 
 \begin{frame}{Predict: is it faster to reload the state or recompute it?}
@@ -602,15 +606,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, \S5.7.3 and equation 4 (weight work only); derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Choosing Move over Drop turns on whether transferring state beats recomputing it. On a DGX H100, each GPU uses its own 64 GB/s PCIe link, giving $8 \times 64 = 512\text{ GB/s}$ aggregate bandwidth. Estimate both resume times for 10.74 GB (32,768 tokens) at 3,560 TFLOP/s and predict which wins.
+  Moving and dropping both free the memory, so we compare what they cost when the agent returns. To reload, the server copies 10.74 GB over eight links that together carry 512 GB per second. To recompute, it runs all 32,768 tokens through the model at 3,560 trillion operations per second. Estimate each time and decide which is shorter.
 
-  \notecue{Check}{Reload wins by 62$\times$. Reloading takes $10.74\text{ GB} / 512\text{ GB/s} = 21\text{ ms}$, while recomputing weight FLOPs ($2 \times 70.6\text{B} \times 32{,}768$) takes 1.3 s. At one-quarter bandwidth, reload still wins 15$\times$, independent of length because both scale linearly (Equation 4). Offloading frees HBM for 44.98 of 45 s instead of holding 483 GB-seconds of memory-time occupancy. A tempting error picks recompute, overlooking the 4.6 quadrillion FLOPs.}
+  \notecue{Check}{Reloading wins by a factor of 62. Dividing 10.74 GB by 512 GB per second gives 21 ms. Recomputing takes two operations for each of the model's 70.6 billion parameters, for every token, and that comes to 1.3 seconds. The processor is fast, but a long prompt is a great deal of work. A longer context does not change the result, because both times grow in proportion to its length. Even with the links at a quarter of their speed, reloading is 15 times faster.}
 
-  \notecue{Watch for}{Counting only weight FLOPs understates recompute time because attention adds more work, while PCIe contention slows reload.}
+  \notecue{Watch for}{The 1.3 seconds counts only the work with the weights. Attention adds more, so the real gap is somewhat wider when the links are free.}
 
-  \notecue{Teach}{Give 2.5 minutes for estimates before revealing the 21 ms and 1.3 s bars.}
-
-  \notecue{Next}{Map keep, move, and park or drop across wait time and context length.}}
+  \notecue{Teach}{Give 2.5 minutes for estimates before revealing the 21 ms and 1.3 s bars.}}
 \end{frame}
 
 \begin{frame}{Offloading pays only when the wait exceeds the round trip}
@@ -627,13 +629,15 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, \S5.7.3 and its regime figure (redrawn). Round trip computed.}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Plotting wait time against context length separates two pause regimes at the linear round-trip transfer duration ($2 \times \text{state}/\text{bandwidth}$, 42 ms for r18). For pauses shorter than that round trip, the tool finishes before state can move out and back, so keeping blocks in HBM wins. Beyond the round trip, offloading to host dynamic random-access memory (DRAM) frees HBM across nearly the entire wait, placing the 45 s r18 test in the move regime. No fixed wait marks where host memory runs out, because that depends on host capacity and on how fast paused trajectories arrive. Once it is full, as when many agents wait on human approval, the choice becomes parking on a solid-state drive (SSD) or dropping.
+  We now have what we need to draw the choice between keeping and moving. The horizontal axis is the expected wait, and the vertical axis is the length of the context. The blue line is the time to copy the state out and back, which is twice 21 ms for the repair agent. It leans to the right because a longer context takes longer to copy.
 
-  \notecue{Watch for}{Avoid offloading on every pause. Moving blocks when HBM already has free slots buys zero capacity and adds a needless 21 ms resume tax, so offload only under pressure.}
+  To its left, the tool returns before the copy could finish, so the state should stay. To the right, moving it frees the memory for most of the wait. Our 45-second test is far to the right.
 
-  \notecue{Teach}{In a 50-minute class, skip this regime map and note that Slide 28 already compares reload against recompute for r18.}
+  Host memory can also fill up, for example when many agents are waiting for a person to approve something. The state must then go to flash storage or be dropped.
 
-  \notecue{Next}{Diagnose why 32 agents resuming together stall far longer than 21 ms.}}
+  \notecue{Watch for}{If GPU memory has free space, moving the state gains nothing and still adds 21 ms on return.}
+
+  \notecue{Teach}{In a 50-minute class, skip this regime map and note that Slide 28 already compares reload against recompute for r18.}}
 \end{frame}
 
 \begin{frame}{Diagnose: why does the last resume stall?}
@@ -655,15 +659,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, \S5.7.4 (scenario); derived.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  The 21 ms reload assumes one agent uses the host links alone. Suppose 32 offloaded repair agents finish a parallel test wave together, and the last returning agent stalls far longer. Before reading on, identify the limiting resource.
+  A reload of 21 ms seems too short to worry about, and that figure assumes one agent has the links to itself. Now suppose 32 repair agents have moved their state to host memory, and all of their tests finish at the same moment. The last agent waits far longer than 21 ms. Work out which resource is holding it up.
 
-  \notecue{Check}{The shared PCIe host links limit throughput. Reloading $32 \times 10.74 = 344\text{ GB}$ at 512 GB/s takes at least 0.67 s, 32$\times$ one reload, and contention at the PCIe root complex (the bus-to-host controller) stretches the tail further. Tempting diagnoses blame decode or the test runner, forgetting one isolated reload takes 21 ms. Fleets and tree-search fan-outs trigger correlated returns, eased by pacing reloads (admission control), HBM headroom, prefetching (reloading ahead of return) via wait hints, and streaming later layers while earlier layers run.}
+  \notecue{Check}{The links between host and GPU memory are the limit. Together the agents need 344 GB, and at 512 GB per second that takes at least 0.67 seconds. The chart shows the queue. The first agent waits for one reload, the second for two, and the last for all 32. Someone might suspect the model or the test runner, but neither has any work to do until the state arrives. A server can soften the burst by letting agents return a few at a time, or by starting some reloads before their tests finish.}
 
-  \notecue{Watch for}{Summing per-link PCIe bandwidth assumes all links sustain full speed together without saturating a shared bus or memory controller.}
+  \notecue{Watch for}{Agents often return together, because one system launches many tests at once. Planning for the average return hides this.}
 
-  \notecue{Teach}{Give 2 minutes to diagnose the bottleneck before revealing the staircase plot and 0.67 s calculation.}
-
-  \notecue{Next}{Examine why lossy KV token eviction breaks agent tasks even when perplexity looks fine.}}
+  \notecue{Teach}{Give 2 minutes to diagnose the bottleneck before revealing the staircase plot and 0.67 s calculation.}}
 \end{frame}
 
 \begin{frame}{Dropping cached tokens to save memory can break the agent}
@@ -682,11 +684,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{Measured: Xiao et al., ``StreamingLLM,'' ICLR 2024, Tables 1 and 2 (PG19 text). KV Cache Management, \S5.7.5.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Keep, move, and drop cost bandwidth or prefill yet leave the next turn's computation lossless. Lossy schemes instead shrink memory in place by dropping low-attention tokens or keeping only a sliding window of recent tokens. In StreamingLLM (ICLR 2024), Xiao et al. showed why naive windows collapse on the PG19 text benchmark. Sliding windows drove perplexity (next-token prediction uncertainty; lower is better) to 5,158 on Llama-2-13B (using a 1,024-token window) and 3,360 on Llama-2-7B (using a wider window). Retaining the first 4 attention-sink tokens recalled from Lecture 4, where softmax parks leftover weight, restored perplexity to 5.40 and 9.59. Even with sinks preserved, three agent dependencies resist past-attention pruning, namely dormant turn-1 constraints needed at turn 30, once-quoted commit hashes, and tool-schema syntax. Section 4 thus separates lossless pause policies from lossy approximations.
+  Keeping, moving, and dropping all give the model the same state in the end. There is another way to save memory, which is to delete some tokens from the cache permanently, and that does change what the model computes.
 
-  \notecue{Watch for}{Average perplexity hides single-token failures that break a task. Validate any lossy KV policy strictly on end-to-end task acceptance.}
+  The chart shows how badly it can go. Perplexity measures how poorly the model predicts the next word, so lower is better. When the cache keeps only the most recent tokens, prediction collapses, as the red bars show. Keeping the first four tokens as well repairs it. These are the attention sinks from Lecture 4, where the model places attention it has no other use for.
 
-  \notecue{Next}{Section 5 turns resident slot capacity and pause duration into sustained agent turns per second.}}
+  The repaired scores look healthy, but an agent needs more than good average prediction. It may need a rule from turn 1 at turn 30, or a commit hash that appeared once. Such tokens receive little attention until the moment they matter, so a method that deletes unused tokens will delete them.
+
+  \notecue{Watch for}{Perplexity is an average, and one missing identifier hardly changes it. Test any such method on whether the agent completes its tasks.}}
 \end{frame}
 
 % =============================================================================
@@ -694,9 +698,7 @@ def evict(self, num_tokens: int,
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Resident fit counts how many slots a node holds, yet operators care about sustained agent turns per second. Section 5 converts slots into throughput, prices prefix sharing, and compares repair against support workloads.
-
-  \notecue{Next}{Apply Little's law to derive the exact residency tax of holding KV state across tool waits.}}
+  We know how many agents fit and what to do when they pause. The people who run the service ask a different question, which is how many turns the machine completes each second. This section connects the two and explains the numbers we began with.}
 \mlsysdivider{How many agent turns per second can a full pool sustain?}{KV Cache Management, \S5.8}
 \section{Capacity}
 
@@ -709,11 +711,11 @@ def evict(self, num_tokens: int,
   \mlsyscredit{Little, Operations Research, 1961. KV Cache Management, theorem 5.1 and \S5.8.2.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Converting resident slots into a turn rate requires dividing by how long each turn holds its slot. Little's law (1961), $L = \lambda W$, holds for any stable queueing system where items arrive, hold a slot, and leave, regardless of arrival distribution. Average occupied slots $L$ equal turn rate $\lambda$ times mean slot residence time $W$, giving $\lambda = L / W$. For one repair turn, keeping KV state across the 45 s test sets $W = 5 + 45 = 50\text{ s}$, whereas releasing state during the wait sets $W = 5\text{ s}$. Keeping paused state therefore imposes a residency tax of $1 + T_{\text{tool}}/T_{\text{model}} = 1 + 45/5 = 10$, and a 90 s test would impose a 19$\times$ tax.
+  The connection between places in memory and turns per second is Little's law, proved in 1961. A restaurant shows why it holds. If guests stay half as long, the same seats can serve twice as many people in an evening. In general, the number of seats in use equals the rate at which guests arrive multiplied by the time each one stays.
 
-  \notecue{Watch for}{Omitting idle tool waits from $W$ overstates memory-bounded throughput by $1 + T_{\text{tool}}/T_{\text{model}}$. Because Little's law governs averages, burst sizing requires separate headroom. Later lectures on sandboxes, harnesses, and economics reuse this relation.}
+  Here the seats are slots in the KV pool, and the guests are agent turns. If the state is kept through the test, a turn stays 50 seconds. If it is released, a turn stays 5. The same slots therefore serve ten times as many turns. We call that factor the residency tax, and it depends only on the ratio of waiting time to generating time. A longer test makes it worse.
 
-  \notecue{Next}{Combine Little's law with workspace prefix sharing to compute full node turn rates.}}
+  \notecue{Watch for}{The law describes averages. When many tests finish together, the server needs more room than the average suggests.}}
 \end{frame}
 
 \begin{frame}{Holding state through the test cuts the turn rate tenfold}
@@ -730,11 +732,15 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, Napkin Math 5.3 and 5.4 (derived).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Applying $\lambda = L / W$ to the 41 unshared slots (derived next after output reserves, block rounding, and 10\% headroom) reproduces the opening hook. Keeping state across the 45 s test sustains $41 / 50 = 0.82\text{ turns/s}$, whereas releasing it sustains $41 / 5 = 8.2\text{ turns/s}$. Sharing a common prefix expands capacity to 138 slots (also derived next) and lifts those memory-bounded rates to 2.76 kept and 27.6 released, showing that sharing and releasing multiply. At data center scale, Qin et al.'s Mooncake architecture (FAST 2025), pooling host memory (DRAM) and solid-state drives (SSDs) across cluster nodes into a shared KV cache, handled 75\% more Kimi requests. Kimi is Moonshot AI's production long-context language-model service.
+  With Little's law we can rebuild the opening example. There are 41 slots. Divided by 50 seconds they give 0.82 turns per second, and divided by 5 seconds they give 8.2. The top pair of bars shows this result.
 
-  \notecue{Watch for}{High memory occupancy is not high throughput. A full HBM pool packed with waiting contexts looks busy while sustaining 0.82 turns/s, inflating the effective cost per accepted task, $C_{\text{eff}}$ (Lecture 1). Both 8.2 and 27.6 remain memory bounds only.}
+  The lower pair adds the other idea from today. If the agents share a common prefix that is stored once, 138 of them fit in the same pool. That raises both bars by the same proportion. Sharing increases the number of slots, releasing shortens the stay, and the two gains multiply. Together they allow 27.6 turns per second.
 
-  \notecue{Next}{Derive the exact 41 unshared slots and 138 shared slots from Napkin Math 5.3.}}
+  The first bar deserves another look. In that case the pool is completely full, and a monitor would report a busy machine. Most of what fills it belongs to agents that are waiting. A full memory is not evidence of useful work.
+
+  \notecue{Watch for}{All four rates are limits set by memory. Computation and the host links may allow less.}
+
+  \notecue{Next}{Where do 41 and 138 come from, when our first estimate was 48?}}
 \end{frame}
 
 \begin{frame}{Storing the shared prefix once fits 3.4 times as many requests}
@@ -758,11 +764,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, Napkin Math 5.3 and equation 6 (32,768 input and 2,048 output tokens; 10\% of the pool held back); derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Napkin Math 5.3 derives both slot counts for a fleet sharing a 24,576-token prefix of instructions, schemas, workspace, and the turn history recorded before the fork (longer than the earlier invariant prefix) inside 32,768 input and 2,048 output tokens, with 16-token blocks (5.243 MB) and 10\% headroom. The usable pool holds $(525.99\text{ GB} \times 0.90) / 5.243\text{ MB} = 90{,}292$ blocks. Unshared requests need $(32{,}768 + 2{,}048)/16 = 2{,}176$ blocks, yielding $\lfloor 90{,}292/2{,}176 \rfloor = 41$ slots (down from 48 raw). Storing the prefix once takes 1,536 blocks plus 640 private blocks per worker, fitting $\lfloor (90{,}292 - 1{,}536)/640 \rfloor = 138$ slots, a 3.4$\times$ gain. Large-pool gain approaches $1/(1-f)$, yielding 3.4$\times$ at $f = 24{,}576/34{,}816 = 70.6\%$; on the next slide's raw 526 GB pool with 32,768-token contexts (no output reserve or headroom), sharing only 6,144 system-and-tools tokens ($f = 18.8\%$) yields a discrete 1.25$\times$ slot gain, slightly above $1/(1-f)$ from floor rounding.
+  The first estimate of 48 left out some things a real server must allow for. It must hold back part of the pool as a safety margin, here 10\%. It must also leave room for each request's output, 2,048 tokens on top of the 32,768 it starts with. Counted in blocks of 16 tokens, the pool then has 90,292 blocks, and each request needs 2,176. That gives 41.
 
-  \notecue{Watch for}{Lecture 4's change-rate ordering maximizes $f$, yet altering a single early token collapses sharing from 138 back to 41.}
+  Now suppose the requests are repair workers that started from one trajectory. Their first 24,576 tokens are identical, so the server stores those once, in 1,536 blocks. Each worker then needs only 640 blocks of its own, and 138 workers fit.
 
-  \notecue{Next}{Compare pause policies across two contrasting lighthouses, Repair and Support.}}
+  The curve shows the gain for any shared fraction. It rises slowly at first and steeply near the end, because what limits us is the part that is not shared. Our workers share 70.6\% and gain a factor of 3.4.
+
+  \notecue{Watch for}{The sharing depends on the prompt order from Lecture 4. One changed token near the front ends the match there, and most of the gain is lost.}}
 \end{frame}
 
 \begin{frame}{Estimate: can a support agent drop its paused state?}
@@ -793,13 +801,11 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, Lighthouse 5.1 and table 5 (full 526 GB pool, no output reserve or headroom; support values are scenario inputs); derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Sharing gain and pause policy shift with workload shape. Lighthouse 5.1 contrasts Repair (32K tokens, 5 s generation, 45 s wait) with Lecture 1's Support agent (8K tokens, 2 s generation, 20 s wait), both sharing a 6,144-token system-and-tools prefix on the raw 526 GB pool. Sharing boosts Support 4$\times$ ($f = 75\%$, 195 $\to$ 780), versus 1.25$\times$ for Repair (48 $\to$ 60). Compute Support's residency tax and decide whether it may drop paused state.
+  Not every agent looks like the repair agent. The support agent from Lecture 1 has short contexts, and at the end of its wait there is a customer. Here each agent shares only its system prompt and tool schemas. They fill most of a support context but little of a repair context, so sharing helps support far more. Work out the support agent's residency tax, and decide whether the server may drop its state during the wait.
 
-  \notecue{Check}{Support's residency tax is $(20 + 2)/2 = 11\times$, near Repair's $10\times$, so both gain from releasing idle HBM. A tempting answer drops state for both, ignoring user TTFT. Because a live customer feels a 0.32 s recompute immediately, Support favors Keep or Move (5 ms reload). Repair resumes behind a 45 s test where a 1.3 s recompute adds 2.6\%, making Drop safe under host pressure.}
+  \notecue{Check}{A support turn generates for 2 seconds and waits 20, so the tax is 1 plus 20 divided by 2, which is 11. That is close to the repair agent's 10, so the tax alone suggests treating them alike. The difference is who waits at the end. Recomputing the support state takes 0.32 seconds, and a customer sits through all of it, so the server should keep or move the state. For repair, 1.3 seconds after a 50-second turn is hardly noticed, so dropping is acceptable when host memory is short.}
 
-  \notecue{Teach}{Give 2.5 minutes to compute the $11\times$ tax and drop decision before revealing the right panel.}
-
-  \notecue{Next}{Define the four mutually exclusive telemetry states needed to detect KV pool thrashing.}}
+  \notecue{Teach}{Give 2.5 minutes to compute the $11\times$ tax and drop decision before revealing the right panel.}}
 \end{frame}
 
 \begin{frame}{Pool telemetry counts every block once, in exactly one state}
@@ -831,11 +837,13 @@ def evict(self, num_tokens: int,
   \mlsyscredit{KV Cache Management, \S5.8.3 and table 6; Denning, AFIPS 1968 (thrashing).}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Operating pause policies safely requires seeing what occupies the pool. A headline ``90\% occupancy'' metric hides whether HBM holds evictable dormant prefixes or pinned active requests with zero growth headroom. Counting each physical block once in exactly one of four states (active or pinned, reserved or in-flight, reclaimable dormant, and free) separates safe utilization from pressure, while source blocks stay pinned during offloading until the copy finishes. Churn, evicting blocks only to reload or recompute them soon after, alongside rising p99 latency signals thrashing, a working set larger than memory, recalled from Lecture 4 and Peter Denning's 1968 analysis. Admission control resolves it, while recomputed tokens and reloads per eviction track the churn, completing Section 5's bridge from slots to sustained throughput.
+  To follow any of these policies, the server has to know what is in its memory. A single figure such as ``90\% full'' does not say enough. If the pool is full of old prefixes that nobody is using, a new request can have space at once. If it is full of running requests, there is no space to give.
 
-  \notecue{Teach}{In a 50-minute class, skip this telemetry breakdown, note that occupancy alone hides pinned versus reclaimable blocks, and move to the synthesis slide.}
+  So the server puts every block in one of four groups, and the arrows show how a block moves among them. A free block is reserved, then filled and active. When its request ends it becomes reclaimable, still useful but available to others, and eviction makes it free again. A shared block is counted once.
 
-  \notecue{Next}{Return to the opening DGX H100 hook to combine all three throughput levers into one summary table.}}
+  The warning sign is a server that evicts blocks and soon has to load or compute them again. The agents then need more memory than the machine has, which is the thrashing we met in Lecture 4. The cure is to admit fewer agents.
+
+  \notecue{Teach}{In a 50-minute class, skip this telemetry breakdown, note that occupancy alone hides pinned versus reclaimable blocks, and move to the synthesis slide.}}
 \end{frame}
 
 % =============================================================================
@@ -864,19 +872,17 @@ def evict(self, num_tokens: int,
   \mlsyscredit{Image: NVIDIA, DGX H100/H200 User Guide (GPU tray). KV Cache Management, Napkin Math 5.1, 5.3, and 5.4 (illustrative scenario); derived.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  We can now answer the driving question behind the opening DGX H100 hook. Before reading on, recall the three levers governing this node's turns per second, what each changes, and which side of the boundary owns it.
+  We can now answer the question we started with. An idle agent exhausts its machine because its state stays in memory while it waits, and nobody else can use that space. Before looking at the table, name three things that would raise the number of turns per second, and say what each one changes.
 
-  \notecue{Check}{The three levers are retained tokens (bytes per slot), prompt layout (shared slots), and pause policy (residence time). Each 32,768-token context takes 10.7 GB, so 41 unshared slots held across a 45 s test sustain 0.82 turns/s. Releasing paused state lifts that 10$\times$ to 8.2 turns/s, while prefix sharing expands capacity to 138 slots (2.76 kept). Combining both reaches 27.6 turns/s, 34$\times$ the baseline. Treating every lever as an engine knob misses the boundary. The harness controls retained tokens and layout; the engine owns block allocation and pause policy, coordinated by wait-duration hints.}
+  \notecue{Check}{The first is to keep fewer tokens, which makes each context smaller. The second is to share a common prefix, which raises the slots from 41 to 138. The third is to release state during the test, which shortens each stay from 50 seconds to 5. The table combines the last two. Either one helps alone, and together they take the node from 0.82 turns per second to 27.6. The work is divided between two parties. The harness decides which tokens to keep and in what order, and the serving engine decides where the blocks go and what happens during a pause.}
 
-  \notecue{Watch for}{Every rate in the table remains a memory-capacity bound. Verify prefill compute and PCIe bandwidth before committing to an SLO.}
+  \notecue{Watch for}{The table gives memory limits. Check computation and link bandwidth before promising a rate to users.}
 
-  \notecue{Teach}{Give 2 minutes for retrieval before revealing the summary table.}
-
-  \notecue{Next}{Review the five distilled takeaways from Lecture 5.}}
+  \notecue{Teach}{Give 2 minutes for retrieval before revealing the summary table.}}
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.22cm}
+  \begingroup\normalsize\setstretch{1.0}\begin{enumerate}\setlength{\itemsep}{0.1cm}
     \item Each retained token costs a fixed number of bytes set by the model, so longer contexts leave room for fewer agents.
     \item Fixed blocks through a block table recover reservation waste; forks share blocks until one writes.
     \item A radix cache reuses compatible, resident, permitted prefixes; the harness alone keeps evidence current.
@@ -885,11 +891,9 @@ def evict(self, num_tokens: int,
   \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Five principles connect the serving mechanics back to the driving question. Model geometry sets bytes per token and raw fit, and fixed blocks recover reservation waste while forks share blocks via copy-on-write. Radix caches reuse compatible prefixes, yet only the harness keeps evidence current. For paused state, reload beats recompute while PCIe links stay free. Finally, Little's law divides turn rate by $1 + T_{\text{tool}}/T_{\text{model}}$ whenever idle waits hold HBM.
+  These five statements follow the path of the lecture. Every token we keep has a fixed price in memory, set by the model. Blocks stop the server from wasting memory on tokens that never arrive, and they let related requests share what they have in common. The prefix cache extends that sharing to later turns, although it cannot tell us whether the text is still true. When an agent pauses, its state can stay, move, or be dropped, and loading it back is much faster than computing it again as long as the links are free. The last statement ties the others together. What a machine can serve depends on how much each agent holds and also on how long it holds it.
 
-  \notecue{Teach}{Emphasize lines 1 and 5 in a rapid close.}
-
-  \notecue{Next}{Three open questions probe hosted cache retention contracts, validating lossy eviction, and hint accountability.}}
+  \notecue{Teach}{Emphasize lines 1 and 5 in a rapid close.}}
 \end{frame}
 
 \begin{frame}{Open questions}
@@ -901,11 +905,11 @@ def evict(self, num_tokens: int,
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Even with those five mechanisms established, three system boundaries remain unsettled. First, hosted API retention lifetimes (\S5.5.4, priced in Lecture 19) ask whether a harness should pay to pin idle prefixes or schedule around eviction. Second, it remains open whether any lossy KV eviction policy can reliably protect dormant multi-turn agent constraints (\S5.11). Third, when harness wait-duration hints miss Belady's ideal future-knowledge prediction, someone must bear the cost of the misprediction.
+  Some of what we discussed is not settled, and each of these questions concerns the boundary between the agent and the server. The first arises when somebody else runs the server and removes idle prefixes after a few minutes. The harness can pay to keep them or arrange its work around the limit.
 
-  \notecue{Teach}{Pick one prompt for brief discussion or written response. In a 50-minute class, skip this slide or assign one question with the Chapter 5 reading.}
+  The second returns to deleting tokens from the cache. A test would have to show that a rule nobody has used for dozens of turns is still obeyed, and it is not clear what test would be enough. The third concerns hints about waiting time. A good hint lets the server plan ahead, and a wrong one wastes memory that belongs to other users.
 
-  \notecue{Next}{Review the primary chapter sections and serving systems papers behind these mechanisms.}}
+  \notecue{Teach}{Pick one prompt for brief discussion or written response. In a 50-minute class, skip this slide or assign one question with the Chapter 5 reading.}}
 \end{frame}
 
 \begin{frame}{Read and explore}
@@ -921,9 +925,9 @@ def evict(self, num_tokens: int,
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  To consolidate these mechanisms, read Chapter 5 (\S5.2 to \S5.9), complete Checkpoints 5.1 and 5.2 along with Exercises 1, 5, and 6 (sizing sessions, burst reloads, and combined sharing plus residence), and inspect the interactive \emph{PagedAttention}, \emph{Radix Cache}, and \emph{Chunked Prefill} figures on \texttt{mlsysbook.ai}. Primary references cover PagedAttention (Kwon et al., 2023), SGLang (Zheng et al., 2024), InferCept (Abhyankar et al., 2024), StreamingLLM (Xiao et al., 2024), and Denning's 1970 virtual-memory survey, which unified paging, replacement, and locality into the discipline behind these allocators.
+  The best way to make this material your own is to redo the calculations. Read \S5.2 to \S5.9 of the chapter, and work Exercises 1, 5, and 6, which ask you to size sessions, handle a burst of returning agents, and combine sharing with release. The interactive figures let you watch blocks being assigned, a prefix tree losing its leaves, and a long prompt being divided into chunks.
 
-  \notecue{Next}{Follow the transition from disposable serving state to persistent cross-session memory in Lecture 6.}}
+  Among the papers, begin with Kwon et al.\ on PagedAttention. Denning's 1970 survey of virtual memory is worth reading beside it, because it explains the older ideas that these systems borrow.}
 \end{frame}
 
 \begin{frame}[c]
@@ -938,9 +942,9 @@ def evict(self, num_tokens: int,
   \end{columns}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every byte of KV cache in this lecture was derived and disposable. Drop it, and the serving engine rebuilds it from the token log. Once the session ends, however, the next repair session still needs the r17 failure, the r18 candidate, and the open checks.
+  Nothing we managed today was permanent. If the server loses a KV cache, it can compute the state again from the tokens. An agent also needs things that cannot be recomputed. When the repair agent starts a new session, it must still know that the test failed at r17, that r18 is the candidate, and which checks remain.
 
-  \notecue{Next}{Lecture 6 (Long-Term Memory) examines what survives across sessions, how stored claims stay bound to sources of record, and why full search can still surface stale facts.}}
+  \notecue{Next}{Lecture 6 asks how an agent should store such facts, and why one that can search all of them may still act on the wrong ones.}}
 \end{frame}
 
 \end{document}

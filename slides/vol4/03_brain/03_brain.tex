@@ -68,11 +68,11 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 2 priced what the physical body can deliver. Lecture 3 moves up to the learned proposers running on the robot's onboard processor. Two limits govern this layer. The memory bandwidth available to stream model weights caps how often a model can renew its plan, and predicting multi-step action chunks supplies smooth setpoints (joint targets) without making the underlying evidence any fresher.
+  Lecture 2 asked what the robot's body can deliver. It left one thing open, because nothing in the body knows which object on the conveyor is the mug. That knowledge comes from learned models running on the robot's own processor. This lecture asks what it costs to wait for them, and why a robot can recognize what to do and still act too late.
 
-  \notecue{Teach}{The full deck runs 70.5 minutes. Cutting the 10 minutes of Optional slides (classical-wall photos, cadence curve, KV ladder, token-halving estimate, confidence table, and open questions) yields a 60.5-minute Core lecture.}
+  \notecue{Teach}{The full deck runs 70.5 minutes. Skipping the six Optional slides (7, 9, 13, 17, 31, and 35) saves 9.5 minutes and leaves a 61-minute lecture.}
 
-  \notecue{Next}{Inspect a real Jetson AGX Orin execution log of OpenVLA-7B and predict how far the base travels during one answer.}
+  \notecue{Next}{How long does a real robot model take to give one answer?}
 }
 \mlsystitle{The Cognitive Brain}{A learned proposer renews only as fast as it streams its weights, and a chunk of setpoints keeps the arm moving without making its evidence any fresher.}{cover_brain_blueprint.png}
 
@@ -100,15 +100,13 @@
   \mlsyscredit{Log: Jetson AI Lab OpenVLA tutorial (Franklin 2024), Orin 64 GB, JetPack 6; one line, wrapped. Photo: Auledas, CC BY 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
-  That renewal limit shows up immediately in a single onboard evaluation. NVIDIA's Jetson AI Lab benchmark tutorial (Franklin 2024) profiled Lecture 1's open 7-billion-parameter vision-language-action model, OpenVLA-7B, with 4-bit integer (INT4) weights on our running machine's 64 GB Jetson AGX Orin module. Reading one camera image and text prompt to output 7 action values (position delta, rotation delta, gripper) took 336.2 ms, with a 336 ms mean and 2.97 frames per second (fps). Predict how far the base travels at 1.5 m/s during one answer.
+  We start with a measurement of one answer. OpenVLA is an open vision-language-action model with seven billion parameters. It reads one camera image and one instruction, and it returns seven numbers that say how the gripper should move, turn, and close. NVIDIA's Jetson AI Lab timed it on the processor our robot carries, a Jetson AGX Orin, with the model's weights compressed to four bits (INT4). The log records 336 ms for this answer. Suppose the base is driving at its speed limit when the model starts. How far has it gone when the answer arrives?
 
-  \notecue{Check}{The answer is C, 0.5 m. Computing $0.336\text{ s} \times 1.5\text{ m/s} = 504\text{ mm}$ (derived) shows the loaded base covers half a meter during one answer. Choices A and B are tempting because they match 1 kHz motor-drive loops rather than a 7B vision-language-action model.}
+  \notecue{Check}{The answer is C. Distance is speed times time, so a third of a second at 1.5 m/s is half a meter. Choices A and B would need a model that answers far sooner than the log shows.}
 
-  \notecue{Watch for}{The photo shows a desktop developer kit, whereas the robot embeds the Orin module inside its chassis. The closing synthesis splits 336 ms into compute and memory parts.}
+  \notecue{Watch for}{The photo shows a developer kit made for a desk. The robot carries the same module inside its chassis.}
 
-  \notecue{Teach}{Pause for a finger vote before revealing Choice C and the calculation.}
-
-  \notecue{Next}{Meet the conveyor mug-picking task and the reference machine's two-speed compute card.}
+  \notecue{Teach}{Take a vote by raised fingers before showing the answer and the calculation.}
 }
 \end{frame}
 
@@ -135,13 +133,11 @@
   \mlsyscredit{Photos: ER-FLEX, Auledas, CC BY 4.0; Franka Emika arm, Ims, CC BY-SA 4.0; Wikimedia Commons. Values: machine card (Lecture 1); Ch.\ 3, Napkin Math 3.1 to 3.3.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Covering half a meter per large-model evaluation forces a design choice for our running warehouse mobile manipulator (Lecture 0's ER-FLEX class, pairing a MiR250 base and UR16e arm, alongside the Franka Emika Panda arm class). Today it picks an unfamiliar ceramic mug off a 0.20 m/s conveyor within a 15 mm grasp tolerance to hand to a coworker. Its onboard Jetson AGX Orin delivers 43 trillion floating-point operations per second (TFLOP/s) in dense FP16 (16-bit floating point without sparsity shortcuts) and 204 GB/s of memory bandwidth. To bridge slow reasoning and fast motion, the design pairs a 7B intent model at 2 Hz with an 80M chunk policy at 20 Hz emitting 16 joint setpoints 25 ms apart, above an independent 1 kHz permission tick.
+  Half a meter is too far to travel on one decision, so our robot does not depend on a large model alone. It is the warehouse mobile manipulator we have followed since Lecture 0, an arm on a wheeled base. Today it picks an unfamiliar mug off a moving belt.
 
-  \notecue{Watch for}{The card pairs datasheet processor peaks (43 TFLOP/s, 204 GB/s) with chosen rate targets (2 Hz, 20 Hz, 1 kHz); later slides add sustained bandwidth and inference assumptions.}
+  The card shows that it carries two learned models. The large one, called the intent model, decides which object to take, and it revises that choice twice a second. The small one, called the chunk policy, turns the choice into motion. Twenty times a second it predicts a short run of joint targets, known as setpoints, for the arm to follow. Neither model commands the motors. Their proposals go to the permission path, which checks them on a one-millisecond tick.
 
-  \notecue{Teach}{Hold the question of why two learned models are needed until the Chunks segment.}
-
-  \notecue{Next}{Check which layer may command the drives and how long one observation of the moving mug stays fresh.}
+  \notecue{Watch for}{The processor's 43 TFLOP/s (trillion floating-point operations per second) and 204 GB/s are datasheet peaks. The model rates are design choices, and the rest of the lecture explains them.}
 }
 \end{frame}
 
@@ -161,13 +157,11 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Before reading on, recall two rules from Lectures 1 and 2. First, which side of the proposal boundary may command the drives? Second, when does a measurement stop being fresh enough to act on? Then apply the freshness rule to today's mug, where 3 mm of initial handle error leaves 12 mm of the 15 mm grasp tolerance on a 0.20 m/s belt.
+  Two rules from earlier lectures tell us what these models may do and how quickly they must do it. The first is about authority. Which side of the proposal boundary may command the motors? The second is about time. When does a measurement become too old to act on? Then apply the second rule to today's mug. The grasp tolerates 15 mm of error and the first estimate of the handle is already off by 3 mm, so 12 mm remain while the belt moves at 0.20 m/s.
 
-  \notecue{Check}{Lecture 1's proposal boundary places learned models above the line as proposers and keeps command authority strictly below it on the permission path and drives. A tempting mistake is to place the permission path above the boundary beside the policy, rather than below it on its own processor. Under Lecture 2's freshness deadline, a measurement remains valid only until target motion spends the remaining error allowance. For today's mug, $12\text{ mm} / 0.20\text{ m/s} = 60\text{ ms}$ (Napkin Math 3.3), leaving a wide gap against the 336 ms latency of the 7B intent model.}
+  \notecue{Check}{Only the permission path and the drives, which sit below the boundary, may command. The learned models sit above it and can only propose. A measurement is fresh until its growing error reaches the ceiling. The belt uses up the 12 mm in 60 ms. The large model needs 336 ms, so the mug has moved out of tolerance long before the answer arrives.}
 
-  \notecue{Teach}{Give 45 seconds of quiet writing before revealing the answers and the 60 ms calculation.}
-
-  \notecue{Next}{Review today's driving question and four segment goals.}
+  \notecue{Teach}{Give 45 seconds of quiet writing before showing the answers and the 60 ms calculation.}
 }
 \end{frame}
 
@@ -182,9 +176,11 @@
   {\footnotesize\textcolor{midgray}{Thread: the first law, irreversibility. Record: none of its own; its limits enter the handoff record.}}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  That wide gap between the mug's freshness window and a slow evaluation frames today's driving question, why a robot can recognize the right object yet act too late. Four segments answer it in sequence. First, we inspect what learned proposers read and what they cost on onboard silicon. Second, we price prefill (reading inputs) and decode (generating outputs) against the memory wall. Third, we separate action-chunk supply from evidence expiry, and fourth, we specify what makes a proposal refusable by the permission path. Part I's first law, irreversibility, anchors all four segments because stale or mistaken motion incurs physical costs once admitted. Lecture 3 adds no standalone record to the chain; its proposer timing limits enter Lecture 4's handoff record, which connects the Brain's timing to the body's limits.
+  The mug's position is good for 60 ms, yet the model that recognizes the mug takes several times as long. That gap is today's question, why a robot can recognize what to do and still act too late.
 
-  \notecue{Next}{Begin Section 1 by asking why the robot needs a learned proposer at all and what it costs to run one.}
+  We answer it in four parts. We first look at what a learned model reads and how long models take on the robot's processor. We then find where the time goes inside one answer. The third part shows how the robot keeps moving between answers, and how long it may trust the motion it was given. The last part turns to answers that arrive on time and are wrong.
+
+  The first law from Lecture 1, irreversibility, is behind all four parts, because a motion made on old or mistaken evidence cannot be taken back. The limits we find today go into the handoff record that Lecture 4 builds.
 }
 \end{frame}
 
@@ -193,9 +189,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 answers what a learned proposer reads and what it costs on the robot's module. We examine where classical scripted robotics hits its wall, how a vision-language-action model turns camera views into input slices called tokens, and how published models perform on the onboard processor.
-
-  \notecue{Next}{Compare a fixtured factory welding cell with an unstructured rescue arena.}
+  If these models are so slow, the first thing to ask is why the robot needs one at all. We then look at what a learned model takes in, and at how long real models take on the Orin.
 }
 \mlsysdivider{What does a learned proposer read, and what does it cost?}{The Cognitive Brain, \S3.2, \S3.3, and the opening of \S3.4}
 \section{Proposers}
@@ -214,13 +208,13 @@
   \mlsyscredit{Left: BMW Werk Leipzig body shop, CC BY-SA 2.0 DE. Right: Hector (TU Darmstadt), RoboCup German Open 2010, Mike1024, public domain. Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Why accept a slow learned model instead of scripting every robot motion by hand? Recall Lecture 0's KUKA robots at BMW Leipzig, which spot-weld car bodies held to sub-millimeter tolerances inside interlocked fixtures under controlled lighting, allowing engineers to script and verify trajectories from equations. Contrast that cage with Hector, a four-wheeled rescue robot from TU Darmstadt at the 2010 RoboCup German Open, which works over tilted ramps and unmodeled objects with no computer-aided design (CAD) templates. Outside fixtures, hand-crafted rules multiply faster than teams can test them, hitting the classical wall (\S3.2). Picking an unfamiliar, randomly oriented mug off a moving conveyor sits in that unstructured regime, motivating learned proposers trained on demonstrations.
+  For a long time, engineers built useful robots without any learned model. On the left are the welding robots from Lecture 0, in a BMW plant in Leipzig. Every car body is clamped in the same place to within a fraction of a millimeter, so an engineer can work out the robot's path once and repeat it.
 
-  \notecue{Watch for}{Learned proposers do not replace equation-based feedback loops. Low-level motor control still executes underneath while learning adds an upper proposal stage whose time cost this lecture prices.}
+  On the right is Hector, a rescue robot from the Technical University of Darmstadt, in a test arena of tilted ramps. Nothing there sits at a position known in advance. New situations arise faster than anyone can write and test a rule for each. The chapter calls this limit the classical wall. Our mug lies beyond it, because it is unfamiliar and can arrive at any angle. A learned model copes by learning from many examples instead of from written rules.
 
-  \notecue{Teach}{For a 50-minute class, skip these photos and state the classical wall in one sentence before inspecting OpenVLA's token configuration.}
+  \notecue{Watch for}{The learned model does not replace the feedback loops that drive the motors. Those loops still run beneath it.}
 
-  \notecue{Next}{Read OpenVLA-7B's actual configuration file to count the tokens entering each evaluation.}
+  \notecue{Teach}{For a 50-minute class, skip the photos and state the classical wall in one sentence.}
 }
 \end{frame}
 
@@ -253,11 +247,11 @@
   \mlsyscredit{huggingface.co/openvla/openvla-7b, config.json (excerpt; other keys omitted). Counts: Ch.\ 3, \S3.3. Photo: Niki Odolphie, CC BY 2.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Once unstructured tasks require a learned proposer, its input format sets the workload. OpenVLA-7B's \texttt{config.json} pairs a Llama 2 7B language-model transformer backbone in 16-bit brain floating point (bfloat16) with two vision encoders (DINOv2 and SigLIP, which turn $14 \times 14$-pixel patches into token vectors) on $224 \times 224$ images and 256 discrete action bins (output buckets). Slicing one view yields $224 / 14 = 16$ patches per side, or $16^2 = 256$ visual tokens. Three cameras (768 patches), 32 instruction tokens, and 16 state tokens sum to 816, rounded to 800. Their internal token embeddings occupy 6.55 MB ($800$ tokens $\times$ $4{,}096$ hidden width $\times$ $2$ bytes in 16-bit precision), whereas 16-bit weights take 14 GB, over 2,000$\times$ larger. Our one-view intent model feeds $256 + 32 = 288$ tokens. Token count governs compute per weight and the key-value (KV) cache storing past token state rather than embedding storage.
+  Our robot needs a learned model because no one can write rules for every mug. The next question is how much that model has to read. The excerpt comes from OpenVLA's published configuration file. Each image is 224 pixels on a side, and the model cuts it into patches 14 pixels wide, like the grid drawn over the mug. Each patch becomes one token, a list of numbers that stands for one small piece of the input. One image gives 256 tokens. The instruction adds about 32, so our intent model reads 288 tokens for every answer. A robot with three cameras would read about 800.
 
-  \notecue{Watch for}{A transformer mixes tokens through learned attention weights, which carry no calibrated metric geometry. See the machine learning appendix for transformer background.}
+  Storing the tokens takes only a few megabytes. They matter because the model must apply its weights to every one of them, so more tokens mean more arithmetic and a longer wait.
 
-  \notecue{Next}{Price the key-value cache cost if a robot model tried to retain multi-second visual history across frames.}
+  \notecue{Watch for}{A model can link the word ``handle'' to the right patch without knowing where the handle is in space. The robot still needs calibrated depth to reach it. (The machine learning appendix reviews transformers.)}
 }
 \end{frame}
 
@@ -268,13 +262,13 @@
   \mlsyscredit{Ch.\ 3, equation 1 and \S3.5.2: $2 \times 32 \times 4{,}096 \times 2$ B per token, 800 tokens per step; hypothetical history. Module: 64 GB ($64 \times 2^{30}$ B $=$ 68.7 GB).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Because token count governs the KV cache, keeping visual history across frames grows expensive quickly. To attend over past tokens without recomputing them, every transformer layer caches a key and value vector per token. Across 32 layers of width 4,096 in 16 bits, each token occupies $2 \times 32 \times 4{,}096 \times 2 = 524{,}288$ bytes, or about 0.52 MB, so one 800-token step adds 419 MB. Single-frame models like OpenVLA and our intent model rebuild context each frame and carry no cross-frame KV cache. Retaining 5 seconds of history at 10 Hz would consume 21.0 GB, exceeding the 14 GB of weights. Together they would take 35.0 GB, over half the Orin's 68.7 GB memory, while adding traffic to the same bus carrying camera frames without making answers fresher.
+  Those 288 tokens describe a single moment, so it is natural to ask whether the model could also remember the last few seconds. A transformer can do so by keeping two vectors, a key and a value, for each past token in every layer. This store is called the key-value (KV) cache, and each token takes about half a megabyte of it.
 
-  \notecue{Watch for}{This multi-second KV ladder is a chapter thought experiment sizing architectural tradeoffs rather than a measurement of a published OpenVLA checkpoint (saved weight set).}
+  The chart builds up from there. A single observation from three cameras takes 419 MB. Five seconds of history, at ten observations a second, takes 21 GB, which is more than the model's own weights.  Reading it would also occupy the memory bus that the cameras and the weights share. OpenVLA and our intent model avoid this cost by starting over with each new frame.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and move directly to measured MLPerf latencies on the Jetson AGX Orin.}
+  \notecue{Watch for}{The five-second history is a thought experiment from the chapter. OpenVLA as published does not keep one.}
 
-  \notecue{Next}{Predict which MLPerf Inference models finish within our 50 ms chunk period on the Orin.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and go straight to the measured latencies.}
 }
 \end{frame}
 
@@ -286,15 +280,13 @@
   \mlsyscredit{MLPerf Inference edge, single stream, p90; Jetson AGX Orin Developer Kit 64G (TensorRT); v3.1, v4.1 for GPT-J and SDXL; MLCommons via MLSysIM. Ch.\ 3, figure 9.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Before deriving bounds, inspect measured latencies on the 64 GB Jetson AGX Orin. The MLPerf Inference edge suite from MLCommons benchmarks a fixed set of reference models; here NVIDIA's published quantized TensorRT engines report single-stream 90th-percentile (p90) latencies, timing one query at a time to match live robotics. Against our 50 ms chunk and 500 ms intent periods, predict how many of the seven models clear 50 ms.
+  We know what a model reads, so we can ask how long real models take to answer. MLPerf Inference is a benchmark suite that times a fixed set of models on many machines. These results are for our robot's processor, answering one query at a time. Each value is a 90th percentile, so nine queries in ten finish at least this fast. Our chunk policy renews every 50 ms and our intent model every 500 ms. Of the seven models listed, how many do you expect to finish within 50 ms?
 
-  \notecue{Check}{Exactly 3 of 7 clear 50 ms (ResNet-50 classification 0.64 ms, question answering 5.7 ms, object detection 11.7 ms). Expecting most to pass fails because speech recognition takes 94 ms, the language model GPT-J 6B takes 4.2 s per summary (8.4$\times$ the intent period), and text-to-image SDXL takes 10.0 s, spanning roughly 16,000$\times$ from ResNet-50 across all seven. Onboard silicon limits 50 ms renewal to compact models.}
+  \notecue{Check}{Three do, all small beside a language model. Speech recognition misses 50 ms but fits within 500 ms. The other three take seconds, including GPT-J, a language model with six billion parameters. The processor's peak rating gave no hint of this, so we need to look at how a large model uses the chip.}
 
-  \notecue{Watch for}{GPT-J's 4.2 s covers a multi-token summary rather than 7 action tokens. An earlier 10.2 s submission on identical silicon shows runtime software matters too.}
+  \notecue{Watch for}{GPT-J's 4.2 s covers a whole written summary. Our robot's model writes only seven tokens.}
 
-  \notecue{Teach}{Pause for predictions on how many models clear 50 ms before revealing the bars.}
-
-  \notecue{Next}{Move to Section 2 to find the hardware limit behind these latencies.}
+  \notecue{Teach}{Collect predictions before showing the bars.}
 }
 \end{frame}
 
@@ -303,9 +295,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 showed that learned proposers buy coverage of unscripted objects, yet large models take hundreds of milliseconds or seconds on onboard silicon. Section 2 asks how often a 7B model can give a fresh answer on the Orin by pricing the bytes streamed and arithmetic computed per evaluation.
-
-  \notecue{Next}{Trace where a 7B model's weights live on the Jetson AGX Orin and derive the batch-1 (single-query) weight-streaming ceiling.}
+  The measurements show that a large language model takes seconds on the Orin, but they do not say why. This section follows one answer through the chip. We count the bytes it must move and the arithmetic it must do, and we see which of the two sets the pace.
 }
 \mlsysdivider{How often can a 7B model give a fresh answer on the Orin?}{The Cognitive Brain, \S3.4.1 (Definition 3.1, Napkin Math 3.1) and \S3.4.2}
 \section{Memory Wall}
@@ -327,11 +317,11 @@
   \mlsyscredit{Photo: Auledas, CC BY 4.0, Wikimedia Commons. Ch.\ 3, Definition 3.1 and Napkin Math 3.1: 70\% of the 204 GB/s peak sustained (illustrative).}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Why does the Jetson AGX Orin, rated at 43 TFLOP/s dense FP16, stall on a 7B model? Fast on-chip memory (SRAM) holds only megabytes, so 14 GB of 16-bit weights sit in off-chip low-power DRAM (LPDDR5, at 204 GB/s shared by CPU, GPU, and camera direct memory access, or DMA). Because those weights do not stay on chip, every fresh batch-1 evaluation must stream all 14 GB across the bus at least once. At an illustrative 70\% sustained bandwidth (142.8 GB/s), one weight sweep takes $t_{\text{sweep}} = 14\text{ GB} / 142.8\text{ GB/s} = 98.0\text{ ms}$. Fresh evaluations therefore top out at 10.2 Hz before vision encoding or multi-token output generation, 98$\times$ slower than the 1 kHz permission tick.
+  The Orin can do trillions of operations a second, and a large model still makes it slow. The diagram shows the first reason. The arithmetic happens in the GPU, which draws on a small, fast memory on the same chip, the SRAM. Our model's weights take 14 GB, far more than the SRAM can hold. They stay in DRAM, the large memory outside the chip, and every fresh answer has to bring all of them across the bus.
 
-  \notecue{Watch for}{Fewer weight bytes or higher memory bandwidth raises this ceiling more than faster arithmetic units. Heat from repeated DRAM sweeps also warms the enclosure, raising ambient temperature against Lecture 2's motor heat budget.}
+  On paper the bus moves 204 GB each second. We assume it sustains 70 percent of that, so one full pass over the weights, called a sweep, takes 98 ms. The robot therefore cannot get more than about ten fresh answers a second, however fast the GPU is. This limit is known as the memory wall.
 
-  \notecue{Next}{See how this ceiling falls across four orders of magnitude of parameter count for FP16 and INT4.}
+  \notecue{Watch for}{Ten answers a second is a ceiling and not a prediction. It counts one sweep of the weights and nothing else, and the 70 percent is an illustrative assumption.}
 }
 \end{frame}
 
@@ -342,13 +332,11 @@
   \mlsyscredit{Ch.\ 3, figure 2 and equation 2, redrawn: ceilings $= 142.8$ GB/s $/$ (parameters $\times$ 2 or 0.5 bytes). Rates: the machine card (chosen).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  That 10.2 Hz ceiling scales inversely with weight bytes, so plotting parameter count from 10 million to 100 billion against fresh evaluations per second on logarithmic axes at 142.8 GB/s sustained bandwidth reveals the gap across model sizes. At 2 bytes per parameter, FP16 sets the solid ceiling, while INT4 at 0.5 bytes per parameter raises it 4$\times$. Against the machine's chosen operating rates, the 80M chunk policy runs at 20 Hz, far below its nearly 900 Hz sweep ceiling. The 7B intent model runs at 2 Hz, beneath its 10.2 Hz FP16 and 40.8 Hz INT4 ceilings, because input prefill and multi-token decoding add work beyond a single sweep.
+  The sweep time depends on how many bytes the weights occupy, so the same calculation works for a model of any size. The plot shows the result. Each tenfold increase in parameters cuts the ceiling tenfold, which is why the lines fall steadily. The dashed line is for weights stored in four bits instead of sixteen. They take a quarter of the space, so the ceiling is four times as high.
 
-  \notecue{Watch for}{A weight-streaming ceiling is an upper bound. Actual measured cadence always lies strictly beneath it.}
+  The two dots are our robot's models. The small chunk policy could stream its weights nearly 900 times a second, and we run it at 20. The large intent model runs at 2, and even its INT4 ceiling is only about 41. Both dots sit below their lines because a real answer takes more work than one sweep.
 
-  \notecue{Teach}{For a 50-minute class, skip this plot because the preceding slide's 10.2 Hz bound already anchors the calculation.}
-
-  \notecue{Next}{Use the roofline model to separate compute-bound prefill from bandwidth-bound decode.}
+  \notecue{Teach}{For a 50-minute class, skip this plot. The ceiling of ten answers a second on the previous slide is enough to continue.}
 }
 \end{frame}
 
@@ -359,11 +347,11 @@
   \mlsyscredit{Ch.\ 3, \S3.4.1 and figure 10, with the Orin's numbers on the axes: ridge $=$ 43 TFLOP/s $/$ 204 GB/s. Intensities count weight traffic only (optimistic).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  A single weight sweep does not tell the whole latency story, because reading inputs and emitting outputs stress different hardware limits. Williams, Waterman, and Patterson (2009) introduced the roofline model to separate those regimes by plotting arithmetic intensity, floating-point operations (FLOPs) per off-chip memory byte (counting weight bytes only here), against attainable TFLOP/s. On the Orin, the slanted 204 GB/s bandwidth roof meets the flat 43 TFLOP/s compute roof at a ridge point of 210.8 FLOP/byte. During decode, each output token runs a matrix-vector multiply using each 2-byte weight for one multiply-add, or 1 FLOP/byte, capping throughput at 0.204 TFLOP/s, only 0.47\% of peak. During prefill, all 288 input tokens (256 image patches plus 32 instruction tokens) share every fetched weight at once, landing past the ridge in the compute-bound regime.
+  One sweep of the weights is the least an answer can cost. The full cost depends on the two phases in which a model answers. In the first, called prefill, it reads all 288 input tokens together. In the second, called decode, it writes its output one token at a time.
 
-  \notecue{Watch for}{Compressing weights with 4-bit quantization speeds up bandwidth-bound decode rather than compute-bound prefill. Dividing FLOPs by the 43 TFLOP/s peak overestimates batch-1 decode speed by two orders of magnitude. The systems appendix reviews rooflines.}
+  The roofline plot (Williams, Waterman, and Patterson 2009) shows why the phases behave so differently. Its horizontal axis is how much arithmetic the chip does for each byte it fetches. Decode fetches a weight, uses it for one token, and moves on. The GPU spends nearly all of its time waiting for the bus, and it reaches less than half a percent of its peak. Prefill fetches the same weight and uses it for all 288 tokens. The GPU stays busy, and arithmetic becomes the limit.
 
-  \notecue{Next}{Price one complete 7-token evaluation of the 7B intent model in both FP16 and INT4.}
+  \notecue{Watch for}{The two phases need different remedies. Storing each weight in fewer bytes speeds up decode and leaves prefill as it was. The systems appendix reviews rooflines.}
 }
 \end{frame}
 
@@ -388,15 +376,13 @@
   \mlsyscredit{Ch.\ 3, Napkin Math 3.1, eq.\ 4 (MLSysIM; 50\% peak, 70\% BW illustrative). Explore: Request-Local Prefill and Decode on mlsysbook.ai.}
   \note{%
   \mlsysnotemeta{4 min}{Core}%
-  With prefill compute-bound and decode bandwidth-bound, price one FP16 evaluation of the 7B model (288 input, 7 output tokens) at 50\% compute peak (21.5 TFLOP/s) and 70\% bandwidth (142.8 GB/s).
+  We can now price a whole answer by adding the two phases. Prefill is limited by arithmetic, so divide its operations by the rate the GPU achieves, which we take to be half its peak. Decode is limited by the bus, so count its sweeps. The model writes seven tokens. How long does one answer take with 16-bit weights?
 
-  \notecue{Check}{Prefill takes $2 \times 7\text{B} \times 288 \approx 4.05 \times 10^{12}$ FLOPs (including attention), or 188.5 ms (189 ms rounded), emitting token 1. The remaining 6 decode sweeps reread 14 GB of FP16 weights ($6 \times 98.0 = 588$ ms), totaling 777 ms (1.3 Hz), past the 500 ms period. Tempting errors count one 98 ms sweep, omit prefill (588 ms), or count 7 sweeps instead of 6 (875 ms). INT4 cuts weights to 3.5 GB (24.5 ms/sweep) while unpacking to FP16 arithmetic, keeping prefill at 189 ms and cutting decode to 147 ms, totaling 336 ms, matching the opening log.}
+  \notecue{Check}{Prefill takes 189 ms, and it produces the first output token as it finishes. The other six tokens need a sweep each, for 588 ms. The total is 777 ms, well over the 500 ms period. Counting seven sweeps forgets the token that prefill delivers. INT4 weights cut each sweep to a quarter, so decode falls to 147 ms while prefill stays the same. That gives 336 ms, the time in our opening log. Three answers a second would need 333 ms, so the robot settles for two.}
 
-  \notecue{Watch for}{Because 50\% compute and 70\% bandwidth are illustrative, agreement confirms the two-term structure rather than exact constants. The machine chooses 2 Hz because 3 Hz needs 333 ms.}
+  \notecue{Watch for}{The match supports the two-part structure, not the exact values of the two assumed factors.}
 
-  \notecue{Teach}{Give pairs two minutes with the card before revealing the FP16 and INT4 totals.}
-
-  \notecue{Next}{Compare these computed timings with measured Jetson AI Lab runtimes and robot accuracy across FP16, 8-bit, and INT4.}
+  \notecue{Teach}{Give pairs two minutes with the card before showing either total.}
 }
 \end{frame}
 
@@ -413,11 +399,11 @@
   \mlsyscredit{Measured: Jetson AI Lab (Franklin 2024); score $=$ 1 $-$ mean NRMSE, BridgeData V2. Kim et al., OpenVLA, 2024, Table 2 and \S5.3. Computed: Ch.\ 3, table 1.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Does the two-term formula hold across formats on real silicon, and what does compression cost? Against Jetson AI Lab measurements, it tracks runtime within 2.5\% for 8-bit (483 vs. 471 ms) and 0.1\% for INT4 (336 vs. 336 ms), underestimating FP16 by 7.5\% (777 vs. 840 ms on a slower runtime). INT4 runs 2.5$\times$ faster than FP16 yet cuts action score (one minus mean range-normalized root-mean-square error, or NRMSE, on training episodes from the BridgeData V2 robot-manipulation dataset) from 95.3\% to 90.1\%. In desktop real-robot trials (Kim et al. 2024), INT4 matched bfloat16 (71.9\% vs. 71.3\%), whereas an 8-bit integer (INT8) build fell to 58.1\% because dequantization (unpacking weights) slowed control to 1.2 Hz against 5 Hz training data. Every quantized checkpoint (saved weight set) therefore acts as a distinct model requiring its own naming, calibration, and evaluation.
+  Our estimate matched one log line, so we should test it on other formats and ask what the compression costs. The table sets computed times beside measured ones. They agree closely for 8-bit and INT4, while the FP16 run used a slower software runtime. The last column scores how closely the model's actions follow recorded robot demonstrations, and INT4 loses about five points.
 
-  \notecue{Watch for}{Even zero-byte weights leave the 189 ms compute-bound prefill untouched, capping this 7B backbone below 5.3 Hz under weight-only quantization.}
+  The line below reports a different test, which OpenVLA's authors ran on a real robot with a desktop GPU. There INT4 did as well as the 16-bit original, and the 8-bit build did worse. Extra work on the 8-bit weights had slowed the robot to 1.2 answers a second, while its training data was recorded at 5. The number of bits does not predict how a compressed model will behave, so each version has to be named and tested as a new model.
 
-  \notecue{Next}{Check whether halving input tokens lets the INT4 7B model hit a 200 ms (5 Hz) period.}
+  \notecue{Watch for}{Even weights that took no space would leave the 189 ms of prefill, so no weight compression can bring this model above 5.3 answers a second.}
 }
 \end{frame}
 
@@ -451,15 +437,11 @@
   \mlsyscredit{Ch.\ 3, Checkpoint 3.1 (prefill proportional to token count).}
   \note{%
   \mlsysnotemeta{2 min}{Optional}%
-  Because weight compression leaves the 189 ms prefill untouched, Checkpoint 3.1 tests the input lever. With 288 input tokens and 6 INT4 decode sweeps of 24.5 ms, check whether halving tokens fits a 200 ms period.
+  With the weights compressed, prefill is the larger part of the time. Prefill grows with the number of tokens the model reads, so the next idea is to read less. Suppose we halve the input. Would one answer then fit in 200 ms, which is what five answers a second requires?
 
-  \notecue{Check}{The answer is No. Halving tokens cuts prefill from 189 ms to about 94 ms, while 6 INT4 decode sweeps stay at 147 ms, giving $94 + 147 = 241$ ms, still 41 ms over 200 ms. Answering Yes is tempting if you halve the entire 336 ms total, forgetting that decode sweeps do not scale with input token count. Fitting 200 ms leaves 53 ms for prefill, roughly 28\% of tokens (about 81 tokens, fewer than one 256-patch view).}
+  \notecue{Check}{It would not. Prefill falls to about 94 ms, but decode still takes 147 ms, because the model writes as many tokens as before. The total is 241 ms. A student who halves the whole 336 ms will say yes, and the error is to shrink both parts when only one depends on the input. To fit, prefill would have to finish in 53 ms, which allows about 81 tokens. One camera view alone needs 256.}
 
-  \notecue{Watch for}{Neither integer prefill arithmetic nor dropping tokens (token pruning) brings a 7B model into the 50 ms chunk window, and smaller modules like the Orin NX hit the same two-term floor.}
-
-  \notecue{Teach}{Give 90 seconds of solo work before revealing the answer. For a 50-minute class, skip this slide and state 241 ms aloud before Section 3.}
-
-  \notecue{Next}{Move to Section 3 to see how action chunking keeps the arm supplied and how quickly its evidence expires.}
+  \notecue{Teach}{Give 90 seconds of individual work before showing the answer. For a 50-minute class, skip this slide and state the 241 ms result aloud.}
 }
 \end{frame}
 
@@ -468,9 +450,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 2 showed that one fresh evaluation of the 7B model costs compute-bound prefill plus bandwidth-bound decode (336 ms at INT4), leaving a wide gap to a 50 ms renewal period. Section 3 asks how action chunking keeps the arm supplied across that gap, and how physical drift limits how long the supply stays true.
-
-  \notecue{Next}{See how emitting 16 future setpoints per evaluation cuts weight traffic without shortening reaction latency.}
+  Compressing the weights brought one answer down to 336 ms, which is still far from the 50 ms at which our arm's motion is renewed. The robot has to keep moving between answers. This section shows how it does so, and how long it can trust a motion planned from an old picture.
 }
 \mlsysdivider{How does the arm stay supplied, and how long is the supply true?}{The Cognitive Brain, \S3.5.1 and \S3.5.2 (Napkin Math 3.2 and 3.3)}
 \section{Chunks}
@@ -489,11 +469,11 @@
   \mlsyscredit{Photo: ALOHA 2 Team, arXiv:2405.02292, CC BY 4.0. Ch.\ 3, Definition 3.2 and \S3.5.1: 40 setpoints/s $\times$ 14 GB; H $=$ 16.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Supplying setpoints 25 ms apart means 40 setpoints per second, so running the 7B FP16 model once per setpoint would demand $40 \times 14 = 560$ GB/s, or 3.9$\times$ the sustained bus. Action chunking, as in Action Chunking with Transformers (ACT, Zhao et al. 2023) trained on teleoperated demonstrations like Lecture 0's ALOHA 2 workcell, instead predicts a horizon of future setpoints from one observation. Emitting $H = 16$ setpoints per pass cuts that 7B FP16 average weight bandwidth 16-fold to 35 GB/s (24.5\% of sustained bandwidth). Reaction latency stays fixed, however. For our 20 Hz chunk policy, with a 50 ms renewal period and an illustrative 40 ms inference target, a world change right after capture waits up to 50 ms for the next capture plus 40 ms of inference, or 90 ms, before changing motion while the arm runs older setpoints.
+  The arm needs a new setpoint every 25 ms, or 40 a second. If the 16-bit model ran once for each setpoint, its weights alone would need 560 GB/s, about four times what the bus can sustain. The way out is to predict several setpoints at once. This is called action chunking. ACT, short for Action Chunking with Transformers (Zhao et al. 2023), learned to do it from people guiding robot arms on stations like the one in the photo. With sixteen setpoints per pass, the traffic falls to a sixteenth, and the bus can carry it.
 
-  \notecue{Watch for}{This mirrors receding-horizon control, where a planner predicts several steps ahead, executes only the opening steps, and replans from fresh state so the unexecuted tail is overwritten by the next admitted chunk.}
+  The arm does not react any sooner, however. Suppose the mug slips just after a picture is taken. Our chunk policy takes its next picture up to 50 ms later and then needs 40 ms to compute. For those 90 ms, the arm follows setpoints planned before the slip.
 
-  \notecue{Next}{Test whether faster action decoders let the 7B backbone itself renew a 16-step chunk inside 50 ms.}
+  \notecue{Watch for}{The sixteenfold saving assumes that every setpoint in a chunk is used. Our robot runs only the first part of each chunk before a newer one replaces the rest.}
 }
 \end{frame}
 
@@ -505,15 +485,11 @@
   \mlsyscredit{Ch.\ 3, \S3.5.1, computed with MLSysIM: INT4 7B backbone, 16 setpoints of 7 values. Pertsch et al.\ 2025; Kim et al.\ 2025; Black et al.\ 2024 ($\pi_0$).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Chunking cut average traffic, so test four decoders on the INT4 7B backbone (189 ms prefill) for 16 setpoints of 7 values. Autoregressive binned tokens emit one value at a time (112 sequential tokens, prefill plus 111 decode sweeps). FAST (Pertsch et al. 2025) compresses smooth trajectories with cosine transforms into about 30 sequential tokens. OpenVLA-OFT's parallel head (Kim et al. 2025) predicts all steps in one wider prefill, while $\pi_0$ (Black et al. 2024) runs a 600 MB flow-matching expert refining noise over 10 steps on cached context. Predict which fits 50 ms.
+  Chunks solve the supply problem, so perhaps the large model could produce fresh ones itself if it wrote its output faster. The chart compares four ways of writing a chunk, all on the same INT4 model. Binned tokens spell out one value at a time, as OpenVLA does. FAST (Pertsch et al. 2025) compresses the motion into about 30 tokens. A parallel head (Kim et al. 2025) produces every value in one pass. A flow expert (Black et al. 2024) is a small extra network that starts from random noise and refines it into a motion in ten steps. Which of them delivers a fresh chunk within 50 ms?
 
-  \notecue{Check}{The answer is D, none. Binned tokens take 2.9 s, FAST 899 ms, the parallel head 264 ms, and the flow expert 241 ms. Decoders span 12$\times$, yet the 189 ms prefill exceeds 50 ms by 3.8$\times$. Choice C tempts if the flow head seems to skip prefill.}
+  \notecue{Check}{None of them does, so the answer is D. The slowest takes 2.9 s and the fastest 241 ms, so the choice matters. But all four need the large model to read the new image first, and that prefill alone takes 189 ms. The flow expert's own network is small, yet it waits for the same prefill.}
 
-  \notecue{Watch for}{Decoders still matter for latency and multimodal demonstrations (multiple valid paths, Lecture 6), yet 20 Hz renewal requires a second, smaller model.}
-
-  \notecue{Teach}{Pause for a vote before revealing the bars and Choice D.}
-
-  \notecue{Next}{Price the two-speed brain (2 Hz intent model and 80M 20 Hz chunk policy) on the Orin bus.}
+  \notecue{Teach}{Take a vote before showing the bars.}
 }
 \end{frame}
 
@@ -532,11 +508,11 @@
   \mlsyscredit{Ch.\ 3, Napkin Math 3.2 and figure 1. Chunk policy sized after ACT (80M parameters, FP16).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Because no decoder lets the large backbone renew every 50 ms, Napkin Math 3.2 prices the two-speed split. Spreading, or amortizing, one 98.0 ms FP16 sweep across 16 setpoints yields 6.1 ms per setpoint, which sounds fast. Yet waiting for a fresh 336 ms intent evaluation still lags by $336 / 50 = 6.7$ renewal periods, because chunking supplies setpoints rather than freshness. Adding an 80M FP16 chunk policy (sized after ACT) requires only $0.16\text{ GB} / 142.8\text{ GB/s} = 1.12$ ms per weight sweep, or 2.2\% of its 50 ms period, leaving room for vision and decoding inside its 40 ms target. Average weight traffic combines $7 \times 3.5\text{ GB} \times 2\text{ Hz} = 49\text{ GB/s}$ (1 prefill plus 6 decode sweeps) with $0.16\text{ GB} \times 20\text{ Hz} = 3.2\text{ GB/s}$. The total is 52.2 GB/s, or 37\% of sustained bandwidth.
+  Because the large model cannot renew the motion in time, the robot carries a second, much smaller one. The diagram shows how the two work together. The large intent model takes 336 ms and passes down a target, along with the time of the picture it came from. The chunk policy has 80 million parameters, and one sweep of its weights takes about a millisecond. That leaves most of its 40 ms for reading camera images and computing the motion. It sends sixteen setpoints at a time to the permission path.
 
-  \notecue{Watch for}{A 37\% average hides bursty memory contention. During every 500 ms intent cycle, 147 ms of decode saturates the bus, so the 40 ms chunk target must be verified under simultaneous contention (Lecture 13).}
+  Both models use one memory bus, so we check that they fit. The intent model streams its weights seven times per answer and the chunk policy once. Together they use 37 percent of what the bus can sustain.
 
-  \notecue{Next}{See how deployed humanoid and manipulation systems adopt this same slow-above-fast split.}
+  \notecue{Watch for}{The 37 percent is an average. For 147 ms of every 500, the intent model's decode can fill the bus. The 40 ms target must therefore be measured with both models running (Lecture 13).}
 }
 \end{frame}
 
@@ -554,11 +530,11 @@
   \mlsyscredit{Ch.\ 3, table 2: Figure AI, Helix technical report, 2025; Bjorck et al., GR00T N1, arXiv:2503.14734, 2025. Rates as reported by each team on its own hardware. Photos: GR00T N1 paper, figure 8, CC BY 4.0.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Today's memory-wall arithmetic explains the two-speed rates we met in Lecture 1. Recall Figure AI's Helix, whose 7 to 9 Hz vision-language model (7B parameters) sits above an 80M visuomotor policy (mapping visual inputs to motion actions) at 200 Hz across 35 degrees of freedom (independent joint motions), a 22$\times$ to 29$\times$ fast-to-slow ratio. Recall NVIDIA's GR00T N1, which pairs its 10 Hz vision-language model with a 120 Hz flow-matching action transformer, a 12$\times$ ratio. Our reference machine runs 2 Hz above 20 Hz, a 10$\times$ ratio, on a smaller embedded Orin module. Absolute rates vary because each system uses different GPUs and token counts, yet that order-of-magnitude split is shared across all three.
+  Our robot is a reference design, so it is worth asking whether other teams arrived at the same split. Two humanoid systems from Lecture 1 did. Helix, from Figure AI, runs a 7-billion-parameter model 7 to 9 times a second above an 80-million-parameter policy that runs 200 times a second. GR00T N1, from NVIDIA, pairs a 10 Hz model with a 120 Hz policy, and the photos show it at work in a kitchen scene.
 
-  \notecue{Watch for}{Compare the fast-to-slow ratios across architectures rather than raw frequencies, because each team benchmarked on its own compute hardware.}
+  Each bar on the chart spans the gap between the slow model and the fast one. The rates differ widely, but in all three designs the fast policy runs at least ten times as often. The large model interprets the scene, and the small one keeps the motion current.
 
-  \notecue{Next}{Compute how long the physical evidence behind a tracked conveyor mug remains valid inside a 400 ms chunk.}
+  \notecue{Watch for}{Compare the ratios and not the rates, because each team reported its rates on its own hardware.}
 }
 \end{frame}
 
@@ -569,11 +545,11 @@
   \mlsyscredit{Ch.\ 3, Napkin Math 3.3 and equation 5. Belt 0.20 m/s, slip 0.50 m/s$^2$, initial error 3 mm (illustrative); tolerance 15 mm (chosen).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  The two-speed split supplies setpoints, yet every setpoint descends from one capture, so Napkin Math 3.3 prices how long that evidence holds. Without velocity tracking, the steady 0.20 m/s belt spends the 12 mm remaining margin (15 mm tolerance minus 3 mm initial error) in 60 ms, matching Lecture 2's freshness deadline and expiring before replacement at 90 ms. Adding a velocity tracker (Lecture 9) projects steady belt motion ahead, leaving only post-capture speed changes to drift the mug. An illustrative slip acceleration $a_{\text{slip}} = 0.50$ m/s$^2$ produces drift $\tfrac{1}{2} a_{\text{slip}} t^2$, stretching the evidence horizon to $\tau_{\text{ev}} = \sqrt{2 \times 12\text{ mm} / 0.5\text{ m/s}^2} = 219$ ms. Drift at 90 ms replacement is only 2.0 mm, whereas running the full 400 ms chunk open-loop (without fresh feedback) adds 40 mm of slip drift to the 3 mm initial error, reaching 43 mm total error.
+  The small model renews the motion every 50 ms, but each chunk still rests on a single moment of evidence. How long does that evidence stay true? The gray line shows the mug without tracking. The belt carries it 12 mm in 60 ms, and the first replacement comes only at 90 ms, which is too late.
 
-  \notecue{Watch for}{It is tempting to equate a chunk's 400 ms playback duration with its physical validity. Having 400 ms of buffered setpoints does not guarantee 400 ms of valid evidence.}
+  The robot therefore uses a tracker, which estimates the mug's speed and predicts where the mug will be. (Lecture 9 builds one.) Now only a change of speed matters, such as the mug slipping on the belt. A slip starts slowly and builds up, which is why the green curve bends upward. With the slip we assume, it uses up the 12 mm margin at 219 ms. This time is the evidence horizon. At 90 ms the drift is only 2 mm, so each replacement arrives with time to spare.
 
-  \notecue{Next}{See capture, inference, replacement, evidence horizon, and chunk tail on one unified timeline.}
+  \notecue{Watch for}{A chunk with 400 ms of setpoints is not 400 ms of permission. By its end, a slip could have moved the mug 40 mm.}
 }
 \end{frame}
 
@@ -584,11 +560,11 @@
   \mlsyscredit{Ch.\ 3, Napkin Math 3.3, figure 13. Explore: Action Chunk Horizon on mlsysbook.ai.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  Placing capture, replacement, and expiry on one clock from chunk 0's capture separates supply from permission (Napkin Math 3.3). Captures occur every 50 ms and inference takes 40 ms, so chunk 0 arrives at 40 ms, drives 2 setpoints across 50 ms, and gives way to chunk 1 at 90 ms. Because setpoints start at capture ($t = 0$), 40 ms elapses during inference, so spanning to 90 ms replacement needs at least $\lceil 90/25 \rceil = 4$ setpoints. Evidence holds within 12 mm until 219 ms, so the 16-setpoint, 400 ms chunk carries a 181 ms tail past valid evidence. Extra setpoints cushion slight arrival variation (jitter) only while evidence holds, never past 219 ms. Published horizons vary, from the ALOHA bimanual platform running ACT ($H = 100$ at 50 Hz) to Diffusion Policy, an iterative denoising policy running $T_a = 8$ steps at 10 Hz. Here $T_a$ is the executed action horizon, 8 of 16 predicted steps.
+  We now have a replacement time and an evidence horizon, and the timeline puts them on one clock. It starts when the camera takes the picture for chunk 0. Computing the chunk takes the first 40 ms. Chunk 0 then drives the arm until 90 ms, when chunk 1 replaces it. It is in force for only 50 ms, although it covers 400 ms of motion.
 
-  \notecue{Watch for}{A chunk's tail is never owed to the proposer because newer chunks overwrite it. If renewal stalls entirely, Lecture 4's time-bounded chunk lease cuts authority from the stopping budget regardless of chunk length.}
+  The rest is a reserve in case a replacement comes late. The light green stretch, up to 219 ms, can fill such a gap because its evidence still holds. The hatched stretch after it cannot, because the mug may no longer be where the chunk expects it. Reaching the normal replacement at 90 ms takes only four 25 ms steps, so sixteen setpoints are more than enough.
 
-  \notecue{Next}{Test how the evidence horizon responds when unexpected belt slip quadruples.}
+  \notecue{Watch for}{If replacements stop altogether, the length of the chunk does not decide how long the arm keeps moving. A time limit called the chunk lease does, and Lecture 4 works out its length.}
 }
 \end{frame}
 
@@ -622,15 +598,13 @@
   \mlsyscredit{Ch.\ 3, Checkpoint 3.2 and Napkin Math 3.3 sensitivity (10 Hz renewal: 140 ms, 6 setpoints).}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  That 219 ms horizon depended on an illustrative slip rate. In Checkpoint 3.2, slip acceleration rises fourfold from 0.50 to 2.0 m/s$^2$. Before reading on, recalculate the evidence horizon and check whether the 90 ms replacement age still fits.
+  The 219 ms horizon depends on how hard we assumed the mug could slip, so we should test a worse case. Suppose the slip acceleration is four times as large. How long does the evidence last now, and is a chunk still replaced in time at 90 ms?
 
-  \notecue{Check}{Yes, 90 ms still fits. Because $\tau_{\text{ev}} = \sqrt{2(r_{\text{tol}} - e_0)/a_{\text{slip}}} \propto 1/\sqrt{a_{\text{slip}}}$, quadrupling slip halves the horizon from 219 ms to 110 ms. A tempting error is to quarter the horizon by forgetting the square root. At 20 Hz renewal, the 90 ms replacement age fits with 20 ms to spare, while drift rises from 2.0 to 8.1 mm. Dropping renewal to 10 Hz pushes replacement age to 140 ms (6 minimum setpoints), which fit 219 ms yet violates 110 ms.}
+  \notecue{Check}{It is, with 20 ms to spare. Drift grows with the square of time, so four times the acceleration halves the horizon, from 219 ms to 110 ms. Dividing by four instead of two leads to the wrong conclusion, that the evidence expires before the chunk is replaced. If the policy renewed only ten times a second, the evidence would be 140 ms old at replacement. That fits the original horizon and misses the new one.}
 
-  \notecue{Watch for}{Because task margin, disturbance acceleration, and renewal cadence interact nonlinearly, the permission path must age every chunk dynamically rather than trusting a fixed duration.}
+  \notecue{Watch for}{No single age limit suits every condition. The permission path has to compare each chunk's age with the horizon that applies to the current task.}
 
-  \notecue{Teach}{Give one minute of individual work before revealing the 110 ms horizon and the 10 Hz comparison.}
-
-  \notecue{Next}{Inspect ACT's real temporal-ensembling code to see how blending overlapping chunks smooths seams and introduces new hazards.}
+  \notecue{Teach}{Give one minute of individual work before showing the new horizon and the 10 Hz case.}
 }
 \end{frame}
 
@@ -657,11 +631,11 @@
   \mlsyscredit{github.com/tonyzhaozh/act, commit 742c753, imitate\_episodes.py (indentation removed). Black, Galliker, and Levine, NeurIPS 2025. Ch.\ 3, \S3.5.1.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Replacing one chunk abruptly with another can inject velocity and acceleration jumps at seams, so ACT smooths transitions through temporal ensembling. Its \texttt{imitate\_episodes.py} code averages all overlapping chunks covering step $t$ with weights $e^{-k i}$ for $k = 0.01$. Index 0 is the oldest chunk, receiving 2.7$\times$ the newest chunk's weight across 100 overlapping chunks, whereas our machine overlaps $16 / 2 = 8$ chunks. Blending removes seam jumps yet introduces two hazards. Averaging two valid paths passing left and right of an obstacle creates a collision straight through it (mode averaging, Lecture 6), and a blend inherits its oldest kept capture time, so expired chunks must be dropped. Real-time chunking (Black, Galliker, and Levine 2025) avoids averaging by freezing setpoints running during inference and generating the new chunk's remainder to join them smoothly.
+  Replacing a chunk every 50 ms raises one more problem, because the end of one chunk and the start of the next rarely line up. Switching abruptly would jerk the arm. ACT's own code, shown here, smooths the change by averaging all the chunks that cover the current moment, with the oldest counting most. On our robot at most seven chunks overlap.
 
-  \notecue{Watch for}{Lecture 4 interpolates admitted setpoints across 1 ms bus ticks, and Lecture 11 joins trajectory segments smoothly within acceleration and torque limits.}
+  The drawing shows the danger. The older chunk passes the obstacle on the left and the newer one on the right. Each is a good plan, and their average runs straight into the obstacle. An average also mixes in old evidence, so expired chunks must be left out. Real-time chunking (Black, Galliker, and Levine 2025) avoids averaging. It keeps the setpoints that will run while the policy computes, and the policy completes the motion to fit them.
 
-  \notecue{Next}{With supply and freshness bounded, move to Section 4 to specify what every proposal must carry so the permission path can refuse an on-time wrong plan.}
+  \notecue{Watch for}{Averaging does not guarantee a smooth motion. Lecture 4 fills in the points between setpoints, and Lecture 11 keeps the joined motion within the arm's acceleration and torque limits.}
 }
 \end{frame}
 
@@ -670,9 +644,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  A fast policy keeps the arm supplied while evidence holds for 219 ms on the tracked mug. Section 4 addresses the harder failure of an on-time, smooth proposal that is physically wrong, and asks what fields make a proposal refusable.
-
-  \notecue{Next}{Compare three handoff representations between slow and fast models for geometric checkability and aging.}
+  So far the danger has been a proposal that arrives late or grows old. A proposal can also arrive on time, move smoothly, and still be wrong. Something other than the model has to catch it, and this section asks what a proposal must contain to make that possible.
 }
 \mlsysdivider{What must a proposal carry so the permission path can refuse it?}{The Cognitive Brain, \S3.5.3, \S3.5.4, and \S3.6}
 \section{Refusable}
@@ -689,11 +661,11 @@
   \mlsyscredit{Ch.\ 3, \S3.5.3 and table 2: Figure AI 2025; Bjorck et al.\ 2025; Black, Brown, et al.\ 2025; Gemini Robotics Team 2025a, 2025b.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Whether the permission path can audit the slow model's goal depends on what it hands the fast chunk policy. Latent vectors (Helix) and inner-layer token embeddings (GR00T N1) carry internal features only the paired network reads, preventing independent depth checks or physical aging. Natural-language subtasks, used by $\pi_{0.5}$ (decoding a text step before its flow expert) and Gemini Robotics 1.5 (an orchestrator sending step instructions), can be checked against allowed task predicates (admitted task conditions) yet specify no coordinates. A geometric target, such as scene points, boxes, or grasps in Gemini Robotics-ER (an embodied-reasoning model) or our 7-value pose plus capture time, can be checked against calibrated depth and keep-out zones and aged from capture. Because the 336 ms intent model outlasts the 219 ms horizon, it names which mug while the tracker supplies its current pose.
+  We begin with what the large model hands to the small one, because that is where the goal is stated. Some systems pass a latent vector, a list of numbers that only the receiving network can interpret. No outside check can tell whether it refers to the mug at all. Others pass a sentence such as ``pick up the mug,'' which gives no position to compare with measured depth. The third choice is a geometric target. Ours is a position and orientation with the time of the picture behind it, so it can be compared with depth and its age is known.
 
-  \notecue{Watch for}{Words feel checkable, yet the permission path cannot measure millimeters from text. Geometric handoffs give up tasks poorly captured by one pose, like folding cloth. Lecture 10 wraps this grounded target in an expiring intent lease.}
+  That target takes 336 ms to compute, and the mug has moved by the time it arrives. The intent model therefore says which mug to take, and the tracker says where that mug is now.
 
-  \notecue{Next}{Compare OpenVLA's raw README execution call with a structured proposal payload carrying timestamps and metadata.}
+  \notecue{Watch for}{A checkable target has a price. One pose cannot say how to fold a shirt, which a latent vector might convey. Lecture 10 gives the target its own expiry, the intent lease.}
 }
 \end{frame}
 
@@ -728,11 +700,11 @@
   \mlsyscredit{huggingface.co/openvla/openvla-7b, README usage example (two long lines wrapped). Fields: Ch.\ 3, \S3.5.4, table 3.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  A geometric goal is only half the contract; the chunk policy's own packet must also carry the fields needed for refusal. OpenVLA-7B's model-card snippet predicts a seven-degree-of-freedom (7-DoF) action and calls \texttt{robot.act(action, ...)} directly. That fits a bench script, whereas a live machine inserts the proposal boundary above that call. A refusable proposal stamps \texttt{t\_capture} from the oldest observation (Lecture 8) and sets expiry \texttt{t\_valid} $\le \texttt{t\_capture} + 219$ ms so stale chunks fail automatically. It declares \texttt{horizon\_H} $= 16$, \texttt{delta\_t} $= 25$ ms, and joint and end-effector (gripper-tip) setpoints for limit and keep-out checks, plus \texttt{model\_id} for exact quantized weights and calibration, qualified \texttt{confidence}, \texttt{lease\_id}, and a cyclic redundancy check (\texttt{crc32}) against corrupted bits. This payload requests motion and confers zero authority.
+  The goal can now be checked, and the motion needs the same treatment. On the left is the usage example from OpenVLA's published page. The model predicts an action, and the last line sends it straight to the robot. That is reasonable in a short example. On a moving machine, the permission path has to stand between those two steps, and it needs information that the bare action does not carry.
 
-  \notecue{Watch for}{Including \texttt{lease\_id} links a proposal to an existing authority grant. It never lets a proposer extend or issue its own lease.}
+  The card lists that information. The capture time says how old the evidence is. The expiry time says when to stop trusting it, here no later than 219 ms after capture. The setpoints can be checked against joint limits and forbidden areas. The model identifier says exactly which weights produced them, which matters because each compressed version is a different model.
 
-  \notecue{Next}{See how calibrated depth catches an on-time, smooth grasp aimed at a printed photograph of a mug.}
+  \notecue{Watch for}{Naming a lease does not grant one. The identifier points to a permission issued elsewhere, and a model can never extend its own.}
 }
 \end{frame}
 
@@ -751,11 +723,11 @@
   \mlsyscredit{Ch.\ 3, \S3.6.1 (semantic hallucination; illustrative profiles).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Even a well-formed packet that beats every deadline can propose a physical mistake. Consider a semantic hallucination in which a discarded carton carries a sharp printed photograph of a ceramic mug. The vision backbone attends to the texture and proposes closing the Franka-class gripper on the printed handle. The packet arrives within 40 ms, passes CRC checks, obeys joint limits, and is smooth. Independent geometry then refutes it. Calibrated depth along the grasp shows distinct 3D relief for a real handle versus flat cardboard within sensor resolution for the print, so the permission path refuses. Whenever depth drops out or the target is occluded (blocked from view), the grasp stays unverified and is not admitted.
+  A proposal can carry every one of those fields and still be mistaken. A carton near the belt has a photograph of a mug printed on it. The model recognizes the handle and proposes a grasp. The motion is smooth, within the joint limits, and on time. Nothing in the message shows that the handle is only ink.
 
-  \notecue{Watch for}{Schema and numerical bounds trap not-a-number (NaN) values and malformed arrays, never a physically wrong grasp plan. Only independent sensor geometry anchored by coordinate frame and capture time catches semantic hallucinations.}
+  The depth sensor does show it. The plots trace the measured surface along the proposed grasp. A real handle stands out from the surface, as on the left. The printed one is flat, as on the right, so the permission path refuses. It also refuses when depth is missing, because a grasp that cannot be checked must not be allowed to run.
 
-  \notecue{Next}{Check whether the proposer's own reported confidence score could have caught that error.}
+  \notecue{Watch for}{Checks on the format of a message catch missing or impossible numbers. They cannot catch a well-formed plan aimed at the wrong thing. That takes separate evidence about the physical scene.}
 }
 \end{frame}
 
@@ -773,13 +745,13 @@
   \mlsyscredit{Ch.\ 3, table 4 (illustrative). Guo et al., ICML 2017 (overconfidence); Hein et al., CVPR 2019 (ReLU networks far from the data).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Filtering hallucinations by uncalibrated confidence fails under shift, as the four illustrative regimes plotted here (Chapter 3, Table 4) show. In distribution, confidence (0.91) matches success (0.89) within 0.02. Near out of distribution (OOD, inputs shifted by glare or lens droplets), confidence stays 0.89 while success falls to 0.52; under degraded sensing it is 0.84 vs. 0.31, and far OOD it is 0.78 vs. 0.08. Softmax normalizes raw scores to sum to one by algebra, modern deep networks are often overconfident even in distribution (Guo et al. 2017), and rectified linear unit (ReLU) networks approach high confidence far from training data (Hein et al. 2019). Continuous chunk policies like ACT emit no softmax score, needing calibrated trajectory spread (dispersion), disagreement across separate models (ensembles), or conformal coverage cutoffs (thresholds, Lecture 10) tied to \texttt{model\_id}. Admitting scores at or above 0.78 passes all four regimes, accepting a 48\% near-OOD and 92\% far-OOD failure rate.
+  Perhaps the model could have warned us itself, since many models report how confident they are. The chart shows why that is not enough. On familiar inputs, confidence and success agree. As the inputs move away from the training data, through glare or a droplet on the lens, success falls while confidence stays high. In the last group, the model reports 0.78 and succeeds 8 times in 100.
 
-  \notecue{Watch for}{These four regime pairs are stipulated values clearly marked illustrative on the slide.}
+  The reason lies in how the score is made. The softmax function turns the model's raw outputs into values that add up to one. The result says which option the model prefers, not whether any option is good. A score becomes evidence only after it has been compared with real outcomes for that exact model, a step called calibration.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and emphasize overconfidence directly during the next true-or-false concept check.}
+  \notecue{Watch for}{These values are illustrative and were not measured. ACT and similar chunk policies produce no softmax score at all, so their confidence has to come from another method.}
 
-  \notecue{Next}{Put both failure modes to the test.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and make the point during the next question.}
 }
 \end{frame}
 
@@ -803,15 +775,13 @@
   \mlsyscredit{Ch.\ 3, \S3.7 (fallacies), Napkin Math 3.3, table 4.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  Judge two common assumptions. First, can a smooth, valid chunk run whenever it arrives? Second, does a 0.98 softmax (normalized model score) mean 98\% grasp success?
+  Two beliefs would undo much of what we have covered, and both sound reasonable. The first is that a smooth, valid chunk can run whenever it arrives. The second is about softmax, the function that turns a model's raw outputs into scores that add up to one. It holds that a score of 0.98 means a 98 percent chance of a good grasp. Is either true?
 
-  \notecue{Check}{Both are false. For Claim 1, scheduling delays, memory swapping, or bus congestion can stall a smooth, in-limit chunk until 3 mm initial error plus 40 mm of slip drift reaches 43 mm total error by 400 ms against a 15 mm tolerance, so timestamps must reject stale chunks. For Claim 2, reading softmax as probability is tempting, yet glare on a glass partition can fool a vision policy into reaching through glass at 0.98 confidence, and near out of distribution (OOD, shifted inputs) illustrative values (Ch.\ 3, Table 4) pair 0.89 confidence with 0.52 success. Permission rests on independent geometry, limits, and evidence age.}
+  \notecue{Check}{Both are false. A late chunk is as smooth as ever, but the mug has moved. By 400 ms the error could reach 43 mm, against a tolerance of 15 mm. The second belief fails because the score only compares the model's own options. When glare changes the input, the chapter's illustrative model reports 0.89 and succeeds about half the time. Permission has to rest on measured geometry, physical limits, and age.}
 
-  \notecue{Watch for}{Claim 1 reflects software habits where late results still succeed. Lecture 12's safety filter shows how minimal corrections preserve limits when proposals cross them.}
+  \notecue{Watch for}{The first belief comes from ordinary software, where a late result is usually still correct.}
 
-  \notecue{Teach}{Take an individual vote on both claims, allow one minute of neighbor discussion, and revote before revealing the answers and the closing line.}
-
-  \notecue{Next}{Tie all four limits together on the opening 336.2 ms OpenVLA log line.}
+  \notecue{Teach}{Vote individually on both claims, allow one minute of discussion with a neighbor, and vote again before showing the answers.}
 }
 \end{frame}
 
@@ -839,15 +809,13 @@
   \mlsyscredit{Log: Jetson AI Lab (Franklin 2024), excerpt of the hook's line. Figure: Ch.\ 3, Napkin Math 3.1 to 3.3 (computed).}
   \note{%
   \mlsysnotemeta{3.5 min}{Core}%
-  With all four limits in hand, revisit today's driving question through the 336.2 ms log. Write from memory where the 336 ms goes and what stops stale motion.
+  We can now explain the log line we began with. Where do the 336 ms go, and what keeps the arm from acting on old evidence in the meantime? Answer from memory before you look at the diagram.
 
-  \notecue{Check}{The 336 ms splits into 189 ms compute-bound prefill and 147 ms bandwidth-bound INT4 decode (6 sweeps), explaining why a large model recognizes the mug yet acts too late. Because 336 ms covers 504 mm at 1.5 m/s, the 2 Hz intent model names which mug while the tracker supplies its current pose. The 80M 20 Hz chunk policy renews every 50 ms, delivering each 16-setpoint chunk in 40 ms and replacing it at 90 ms evidence age, inside the 219 ms horizon, stamped with capture time and expiry for refusal below the proposal boundary. Fewer tokens, smaller weights, or wider bandwidth fix slow renewal; only independent refusal catches an on-time wrong proposal.}
+  \notecue{Check}{Prefill takes the first 189 ms, limited by arithmetic, and decode takes the other 147 ms, limited by the bus. That is why the robot can recognize the mug and still be too late. The arm does not wait. The small policy replaces each chunk when its evidence is 90 ms old, well inside the 219 ms horizon. The tracker keeps the mug's position current, and the permission path refuses whatever has expired. A faster processor would shorten the delay, but only an independent check catches a proposal that is on time and wrong.}
 
-  \notecue{Watch for}{At the pick station the base stands still while the arm moves, yet the same timing arithmetic governs both.}
+  \notecue{Watch for}{The 504 mm is for a moving base. At the pick station the base stands still while the arm moves, but the same timing applies.}
 
-  \notecue{Teach}{Give 90 seconds of quiet writing before revealing the synthesis diagram and closing line.}
-
-  \notecue{Next}{Review four takeaways across onboard latency, memory wall, chunk expiry, and refusal.}
+  \notecue{Teach}{Give 90 seconds of quiet writing before showing the diagram.}
 }
 \end{frame}
 
@@ -860,9 +828,9 @@
   \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  Four takeaways summarize why a learned proposer can recognize what to do yet arrive too late, and how the machine answers that limit. First, on onboard silicon only compact models fit 50 ms renewal. Second, batch-1 decode is weight-streaming bound while prefill is compute-bound, and INT4 creates a distinct model requiring its own evaluation. Third, action chunks supply setpoints without extending evidence past 219 ms. Fourth, proposals remain refusable only when carrying a geometric target, capture time, and expiry. Together they ground the Cognitive Brain in Part I's irreversibility law.
+  That explanation rests on four points worth keeping. Only small models answer within 50 ms on the robot's processor. A large model is slow for two separate reasons, and compressing its weights helps with only one of them. A chunk keeps the arm supplied, but the supply lasts longer than the evidence behind it. A proposal can be refused only if it says what it aims at, when its evidence was captured, and when it expires.
 
-  \notecue{Next}{Consider three open design questions on handoffs, bandwidth allocation, and quantized deployment evidence.}
+  The law from Lecture 1 is behind all four. Motion cannot be taken back, so the checking has to happen before the arm moves.
 }
 \end{frame}
 
@@ -884,11 +852,9 @@
   \mlsyscredit{Photo: 4300streetcar, CC BY 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Three open design questions turn today's bounds into unresolved engineering trade-offs. The first highlights \S3.9's central debate over trading checkable geometric handoffs for expressive latent embeddings. The second weighs spending doubled memory bandwidth on a larger intent model versus faster chunk renewal on embedded modules such as the Jetson Orin NX. The third asks what physical evidence earns release when INT4 loses 5.2 action-score points on the module yet holds desktop task success.
+  Some choices in this design remain open. The first question asks when it is worth giving up a target that can be checked, for example in a task such as folding cloth that one pose cannot describe. The second asks how to spend more memory bandwidth, since a larger model would recognize more and faster renewal would react sooner. The third returns to the compressed models, where INT4 lost points in one test and held its own in another. The two tests disagree, so what should a team have to show before the robot ships?
 
-  \notecue{Teach}{Select one prompt for brief discussion or a written response. For a 50-minute class, skip this slide and assign one prompt alongside the Chapter 3 reading.}
-
-  \notecue{Next}{Review the Chapter 3 exercises, interactive explorers, and foundational papers.}
+  \notecue{Teach}{Choose one question for a brief discussion or a written response. For a 50-minute class, skip this slide and assign one question with the Chapter 3 reading.}
 }
 \end{frame}
 
@@ -905,9 +871,7 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Read Chapter 3 (\S3.1 to \S3.8), work Checkpoints 3.1 to 3.3 and Napkin Math 3.1 to 3.3 by hand, and explore the two interactive figures on mlsysbook.ai. Each external paper grounds one core mechanism. Wulf and McKee (1995) named the memory wall, Williams et al. (2009) introduced the roofline, and Pope et al. (2023) analyzed transformer prefill and decode scaling. Zhao et al. (2023) released ACT and its code, and Kim et al. (2024) published OpenVLA alongside Jetson AI Lab's reproducible Orin benchmark.
-
-  \notecue{Next}{Look ahead to Lecture 4, which moves down to the Nervous System to ensure checks keep running when learned proposers stall.}
+  The chapter develops these ideas in more detail, and working its three Napkin Math calculations by hand is a good way to test your understanding. Each paper covers one idea from today. Wulf and McKee named the memory wall, and Williams and his colleagues introduced the roofline. Pope and colleagues analyze prefill and decode. Zhao and colleagues introduced ACT, and their code is public. Kim and colleagues describe OpenVLA, including the compressed versions we compared.
 }
 \end{frame}
 
@@ -923,9 +887,9 @@
   \end{columns}
   \note{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Today's proposers can stall, miss a renewal deadline, or misidentify a target, and any safety check that waits on the proposer fails alongside it. Lecture 4 isolates the permission path on independent hardware, derives each control loop's rate, sizes the chunk lease inside the stopping budget, and records those interface timing bounds in the handoff record alongside today's proposer limits (336 ms intent latency, 90 ms replacement age, and 219 ms evidence horizon).
+  Everything today relied on a permission path that refuses what is late or wrong. We have not yet said how that path keeps working when the learned model stalls. If the check had to wait for the model, both would stop together while the robot kept moving. Lecture 4 builds a path that never waits. It starts from the limits we found today, the 336 ms answer, the 90 ms replacement, and the 219 ms evidence horizon.
 
-  \notecue{Next}{Continue to Lecture 4, The Nervous System, opening on Mars Pathfinder's stalled bus task to ask why a moving machine must keep checking its commands when its learned model stops responding.}
+  \notecue{Next}{Lecture 4 opens on Mars, with a lander whose top-priority task still missed its deadline.}
 }
 \end{frame}
 

@@ -52,11 +52,11 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 3 judged network fabrics by collective completion time. This lecture asks what feeds that fleet from below and saves its progress, namely data storage. Storage must sustain streaming input bandwidth and absorb burst checkpoint writes, or faster accelerators wait at the same delivery rate. The running case is a 175B-parameter language model trained for 30 days on 256 eight-H100 nodes (2,048 GPUs). It reads 6 TB of tokens once and saves 2,450 GB every 10 minutes.
+  The last lecture connected the GPUs to one another. This lecture asks what feeds them. A training fleet reads its data from storage, and it saves its progress back to storage so that a failure does not erase weeks of work. If reading is too slow, the GPUs sit idle, and faster GPUs do not help because they wait for the same data. If saving is too slow, training stops for a long time at every save.
 
-  \notecue{Teach}{Read the subtitle thesis aloud. Full lecture notes total 71 minutes, and skipping the Optional slides (13 minutes) yields a 58-minute Core lecture adaptable to a 50-minute session.}
+  One job runs through the whole lecture. It trains a language model with 175 billion parameters for 30 days on 2,048 H100 GPUs, housed in 256 nodes of eight. We want to know how fast storage must feed and save that fleet.
 
-  \notecue{Next}{Section 1 opens by sizing the two directions of traffic across this 30-day run.}
+  \notecue{Teach}{The full lecture takes 71 minutes. Skipping the Optional slides saves 13 minutes and leaves 58 minutes of Core material, which needs further trimming for a 50-minute session.}
 }
 \mlsystitle{Data Storage}{Storage must deliver a streaming rate and absorb burst writes; when it cannot, faster accelerators only wait at the same delivery rate.}{cover_data_storage_blueprint.png}
 
@@ -65,9 +65,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Still on the Fabric and Storage row of the fleet stack, this opening section answers how much data a month-long training run moves, which direction dominates storage input and output (I/O), and how Lecture 3's networking mechanisms carry onto the storage path.
-
-  \notecue{Next}{First, predict whether reading the training corpus or writing checkpoints moves more bytes.}
+  We begin by counting bytes. Before choosing any storage device, we need to know how much data this month-long job moves and whether most of it flows toward the GPUs or away from them. The answer decides which half of the storage design deserves the most care.
 }
 \mlsysdivider{How much data does a training fleet move, and in which direction?}{Data Storage, \S4.1 and \S4.2}
 \section{Fuel Line}
@@ -96,13 +94,11 @@
   \mlsyscredit{Photo: Geekerwan, CC BY 3.0, Wikimedia Commons. Running case: Data Storage, \S4.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To test which direction dominates storage traffic, the running case trains a 175B-parameter model for 30 days on 2,048 H100s across 256 eight-GPU nodes, each holding four local Non-Volatile Memory Express (NVMe) flash drives. It reads 1.5 trillion tokens as 4-byte integer IDs once (6 TB) and every 10 minutes writes a 2,450 GB resumable checkpoint, a full snapshot of training state needed to restart after a failure. Before reading on, choose whether reading data (A), saving the model (B), or about the same (C) moves more bytes.
+    Our running job moves data in two directions. It reads its training text once, as 1.5 trillion tokens stored in 4 bytes each. It also writes a checkpoint every 10 minutes. A checkpoint is a full copy of the training state, so that the job can restart from it after a failure. Before reading on, decide which direction moves more bytes over the 30 days.
 
-    \notecue{Check}{The answer is B, saving the model. Saving every 10 minutes across 30 days produces 4,320 saves, totaling 10.6 PB (2,450 GB repeated 4,320 times) against 6 TB read once. Option A is tempting because one 6 TB corpus exceeds one 2.45 TB checkpoint, overlooking how often saves repeat.}
+    \notecue{Check}{The answer is B, saving the model. The training text is 6 TB, while one checkpoint is 2,450 GB, or 2.45 TB. If we compare one with one, reading looks larger, which is why A seems reasonable. The comparison leaves out repetition. The text is read once, but a save every 10 minutes for 30 days makes 4,320 saves, and together they write 10.6 PB.}
 
-    \notecue{Teach}{Poll A, B, or C and ask for one sentence of reasoning before moving on. If the room hesitates, prompt them to count how many 10-minute intervals sit inside 30 days (4,320).}
-
-    \notecue{Next}{The next slide plots this $1{,}764\times$ write-to-read ratio and contrasts it with vision workloads.}
+    \notecue{Teach}{Take a vote and ask for one sentence of reasoning. If the room is unsure, ask how many 10-minute intervals fit in 30 days.}
   }
 \end{frame}
 
@@ -114,11 +110,13 @@
   \mlsyscredit{Data Storage, \S4.1, \S4.6.2, and table 4 (30 days, one save per 10 minutes).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Choice B wins by more than three orders of magnitude. Writing 4,320 saves of 2,450 GB (14 B/param) moves 10.6 PB, whereas a single pass over 1.5T 4-byte tokens reads 6 TB. That $1{,}764\times$ write-to-read ratio requires a logarithmic axis because 6 TB would vanish on a linear scale. For single-epoch (one-pass) LLM pretraining, cluster storage acts primarily as a burst-write system. Multi-epoch vision jobs, such as reading uncompressed images 90 times, can flip demand back onto input reads. Lecture 1's compute-optimal scaling laws grow both bars as models and token counts scale together.
+    Here are the two totals side by side. The axis is logarithmic, so each labeled mark is ten times the one before it. On an ordinary axis the read bar would be too short to see.
 
-    \notecue{Watch for}{Writing $1{,}764\times$ more bytes does not mean checkpointing consumes most of the clock. Later slides show that tiered staging keeps the pause under 0.1\% of runtime.}
+    The gap comes from how often each transfer happens. The job makes a single pass over its data, called an epoch, and then it is done reading. The checkpoint is written again and again, and each copy holds the whole training state at 14 bytes per parameter. For this job, then, storage is mostly a place to write, and the writes arrive in large bursts.
 
-    \notecue{Next}{Next, recall how RDMA and shared-fabric contention from Lecture 3 carry over to storage paths.}
+    Other jobs can look different. A vision model that reads its images for many epochs may move far more input than ours does.
+
+    \notecue{Watch for}{More bytes does not mean more waiting. Later in the lecture we arrange the saves so that training pauses for less than 0.1\% of the run.}
   }
 \end{frame}
 
@@ -135,13 +133,13 @@
   \mlsyscredit{Network Fabrics: RDMA reliable delivery; fabric sharing and isolation.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Because those petabyte-scale checkpoint bursts and input reads ride on the same cluster network, two networking mechanisms from Lecture 3 carry directly onto storage paths. Before reading on, write down from memory what RDMA removes from the transfer path and why an unrelated traffic burst slows a collective operation.
+    These bytes have to travel, and much of what we learned about networks in Lecture 3 applies to storage as well. Two ideas will come back today. From memory, write down what remote direct memory access (RDMA) removes from a transfer, and why an unrelated burst of traffic can slow a collective operation.
 
-    \notecue{Check}{First, RDMA eliminates host CPU payload copies so NICs move bytes straight to memory, previewing NVIDIA's GPUDirect Storage, which bypasses host CPU payload copies for storage reads while keeping CPU control. Second, bursts sharing switch buffers delay the slowest flow at a synchronization barrier, previewing checkpoint storms, when every node writes model state at once. Both mechanisms reappear unchanged on the storage path because storage traffic rides over PCIe links and the same cluster switches. A partial recall might mention only the latency-bandwidth ($\alpha$-$\beta$) model, which misses host-copy bypass and shared-buffer contention.}
+    \notecue{Check}{RDMA removes the copies made by the host CPU. The network card (NIC) reads and writes memory directly, and the CPU no longer touches the payload. Storage has a similar shortcut, which we will meet as GPUDirect Storage.
 
-    \notecue{Teach}{Give 60 seconds of silent writing before showing the answers. Accept $\alpha$-$\beta$ recalls as well, while emphasizing host-copy bypass and shared-buffer contention.}
+    The second answer is about sharing. A burst fills buffers in the switches, so other flows through those switches wait. A collective finishes only when its slowest flow arrives, and one delayed flow therefore holds up every GPU. Checkpoints can cause such a burst when all nodes save at once over a network that also carries collectives.}
 
-    \notecue{Next}{The next slide states this lecture's driving question and four learning goals.}
+    \notecue{Teach}{Allow 60 seconds of silent writing. If students offer the latency and bandwidth model instead, accept it, then ask about CPU copies and shared buffers.}
   }
 \end{frame}
 
@@ -165,9 +163,11 @@
   \fleetterm{$T_{\text{sync}}(N)$}{Coordination ($C_3$)}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Section 1 established that a training fleet moves petabytes of burst checkpoint writes alongside continuous input reads over shared fabric paths. Those demands set the lecture's driving question, asking how fast storage must feed and save a fleet and what each tier costs on the Fabric and Storage layer. After mapping the storage tiers, four segments address input-bandwidth sizing, small-file metadata bottlenecks, sub-second checkpoint pauses, and total data-delivery cost. Because the Fleet Law assumes the next batch is already in HBM, unhidden input stalls add idle time while synchronous checkpoint pauses enter the Fleet Law's synchronization term $T_{\text{sync}}(N)$ along the Coordination ($C_3$) axis.
+    We can now state the question for the lecture. How fast must storage feed this fleet, and how fast must it save it?
 
-    \notecue{Next}{Section 2 begins with the physical storage hierarchy behind those four goals.}
+    The four goals take that question in parts. First we work out the bandwidth that input requires. Then we look at a file system that is fast on paper and still leaves GPUs waiting. After that we design a checkpoint that pauses training for less than a second. Finally we ask what all of this costs.
+
+    The bottom line connects storage to the Fleet Law, our equation for the time of one distributed training step. That equation assumes the next batch is already in GPU memory, so any wait for input is extra time on top of it. A checkpoint pause does have a place in the equation. Every GPU stops at the same moment, as at a barrier, so the pause belongs to the synchronization term $T_{\text{sync}}(N)$.
   }
 \end{frame}
 
@@ -176,9 +176,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This section asks why a faster accelerator eventually stops speeding up training. It contrasts full-corpus ML access patterns with conventional databases, maps the six physical storage tiers and their per-client bandwidth cliffs, and prices what cache misses cost.
-
-  \notecue{Next}{First, compare how pretraining reads and writes invert conventional database storage assumptions.}
+  The first thing to understand is why storage can hold back a fast accelerator at all. This section shows how the limit arises, then walks through the kinds of storage in a cluster and how much bandwidth each one gives to a single node or GPU.
 }
 \mlsysdivider{Why does a faster accelerator stop helping?}{Data Storage, \S4.2 and \S4.3}
 \section{Tiers}
@@ -208,13 +206,13 @@
   \mlsyscredit{Photo: Matthew Field, CC BY-SA 3.0, Wikimedia Commons. Data Storage, \S4.2 and table 1.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Storage engineered for databases breaks down under full-corpus pretraining because every access assumption inverts. Databases issue random 4 KB reads over a hot 10\% working set of repeatedly accessed records alongside continuous small writes. Pretraining instead streams large sequential files, called shards, once across the whole corpus, which defeats least-recently-used (LRU) caches that expect recent items to recur. It then bursts 2,450 GB checkpoints every 10 minutes and bulk-loads whole models for serving. Even modern NVMe flash drops from 7 to 14 GB/s sequentially down to about 0.5 GB/s on random 4 KB reads, so buying storage for random input/output operations per second (IOPS) wastes budget.
+    Storage systems were designed for databases long before they were used for training, so it helps to see how the two workloads differ. A database reads small pieces from random places. It also returns to the same popular rows, so a small cache answers most requests. Pretraining does the opposite. It reads large files from beginning to end, and it reads each one once. A cache of recent data is of little use when nothing is read again.
 
-    \notecue{Watch for}{This inversion holds for single-epoch pretraining. Fine-tuning, repeatedly revisiting difficult training samples, and recommender embedding tables do create hot working sets.}
+    The reading pattern matters even for flash drives. A modern NVMe drive, which is flash storage attached directly to the node, delivers 7 to 14 GB/s when read in order. With random 4 KB reads it falls to about 0.5 GB/s. Paying for fast random access is therefore wasted money for this job.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and open Section 2 directly with the I/O wall.}
+    \notecue{Watch for}{This describes one pass over a whole corpus. Fine-tuning and recommendation models do return to some data often, and caches help them.}
 
-    \notecue{Next}{Even with sequential streaming, a fixed storage path caps throughput no matter how fast accelerators become.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and open the section with the faster accelerator.}
   }
 \end{frame}
 
@@ -225,11 +223,13 @@
   \mlsyscredit{Data Storage, Systems Perspective 4.1 (normalized example); curve derived: throughput $=\min(s, 4)$.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    When storage delivery stays fixed while accelerators get faster, training hits the I/O wall (Systems Perspective 4.1). Suppose batch delivery takes one-quarter of the baseline compute time and overlaps computation, so step duration equals the slower of compute and delivery. Up to $4\times$ faster hardware, throughput climbs linearly until compute shrinks to match delivery time. Extending to $16\times$ faster hardware flattens throughput at $4\times$ ($\min(s, 4)$), leaving three-quarters of the faster chip idle. Deeper prefetch queues, which load upcoming batches ahead of time, cannot lift this plateau because the steady-state deficit recurs every step. Raising the ceiling requires faster storage, denser representations, or more parallel paths.
+    Suppose we replace our accelerators with faster ones and leave storage alone. This plot shows what happens to training speed. In the example, delivering a batch takes one quarter as long as computing on it, and the two overlap. Each step therefore lasts as long as the slower of the two.
 
-    \notecue{Watch for}{A larger model doing more FLOPs per input byte pushes the plateau higher. In Fleet Law terms, hitting the I/O wall creates idle time that no collective explains.}
+    At first, compute is the slower one, so doubling its speed doubles throughput. At four times the original speed, compute and delivery take equal time. Beyond that point the accelerator finishes early and waits for the next batch. A chip that is 16 times faster still trains only 4 times faster, and it sits idle for three quarters of each step. We call this limit the I/O wall, where I/O stands for input and output.
 
-    \notecue{Next}{Moving past the I/O wall requires matching data to the right storage layer, so the next slide maps all six physical tiers.}
+    Loading batches further ahead does not remove the wall, because the queue drains a little more at every step. We need faster storage, a more compact form of the data, or more paths working in parallel.
+
+    \notecue{Watch for}{A model that computes more on each batch gives storage more time, so its wall lies further to the right.}
   }
 \end{frame}
 
@@ -239,11 +239,13 @@
   \mlsyscredit{Data Storage, \S4.3, figure 1, and table 2.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    No single medium delivers both accelerator-speed bandwidth and petabyte capacity, so ML infrastructure stacks six storage tiers by physical distance from Tier 0 to Tier 5. They run from on-package HBM, through intra-node host DRAM and NVMe, to a rack-scale parallel file system (PFS), data-center object storage, and offline archive. Comparing tiers requires reading capacity, bandwidth, and latency alongside each tier's sharing scope. HBM delivers 3.35 TB/s to one GPU, DRAM supplies 200 GB/s across an eight-GPU node, and a 1 TB/s PFS serves the entire cluster. Memory latency stays in nanoseconds, at about 273 ns for HBM and about 100 ns for DRAM, before jumping roughly $1{,}000\times$ to about 100 \textmu s (microseconds) on NVMe. Because an aggregate 1 TB/s PFS exceeds local NVMe's 7 to 25 GB/s, tiers do not rank by raw aggregate bandwidth alone.
+    If storage sets the limit, we should know what storage we have. A cluster uses six kinds, stacked here by distance from the GPU. At the top is high-bandwidth memory (HBM) on the GPU package, which is very fast and small. At the bottom is an archive, which is very large and may take hours to answer. No single device is both fast and large, so every design moves data between tiers.
 
-    \notecue{Watch for}{Tier bandwidth ratios are not feed-rate requirements because HBM reuses weights and activations many times per batch. Section 3 derives exact feed demand.}
+    Read the bandwidth column with care, because the rows do not describe the same thing. The HBM figure is for one GPU. The figures for host memory (DRAM) and NVMe are for one node. The parallel file system, which spreads files over many servers, offers 1 TB/s in total, and every node shares it. It looks faster than local NVMe only until we divide it up.
 
-    \notecue{Next}{To compare tiers fairly, the next slide converts these aggregate specifications into per-client bandwidth.}
+    Latency changes sharply at one place. HBM and DRAM both answer in nanoseconds, while NVMe takes about 100 microseconds, roughly 1,000 times longer than DRAM.
+
+    \notecue{Watch for}{Storage does not have to match HBM bandwidth. The GPU uses HBM to reread weights and activations many times for each batch of input.}
   }
 \end{frame}
 
@@ -260,9 +262,11 @@
   \mlsyscredit{Data Storage, \S4.3.1 figure and Napkin Math 4.7 (1 TB/s $\div$ 256 nodes). Photo: Dmitry Nosachev, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Dividing shared tiers by client count produces a steep per-client staircase (\S4.3.1, Napkin Math 4.7). One GPU sees 3.35 TB/s from HBM. Host DRAM provides about 200 GB/s per node, which is $16.8\times$ less and shared by 8 GPUs. Four data-center NVMe drives striped together to split data across drives (about 7 GB/s each) provide 28 GB/s per node, a further $7.1\times$ drop. A 1 TB/s parallel file system split across 256 nodes delivers 3.9 GB/s per node, another $7.2\times$ lower. Recall from Lecture 2 that HBM requires separate capacity and bandwidth tests; every storage tier likewise requires both tests and an appropriately sized local DRAM or NVMe buffer.
+    To compare the tiers fairly, we ask what each client actually receives. One GPU has 3.35 TB/s from its own HBM. Below that, a whole node of eight GPUs shares 200 GB/s of host memory. Four NVMe drives, with data split across them so that all four work at once, give the node 28 GB/s. This arrangement is called RAID 0. The file system's 1 TB/s, divided among 256 nodes, leaves each node 3.9 GB/s.
 
-    \notecue{Next}{Because fast tiers rarely hold every petabyte, predict next what happens to effective bandwidth when 95\% of reads hit a fast tier and 5\% miss to a $100\times$ slower tier.}
+    After that division the order is clear, and every step down costs a factor of 7 to 17. This is why training clusters copy data to local drives before they need it. A node reading its own drives gets about seven times what it would get from its share of the file system. The drives act as a buffer between a slow shared tier and a fast consumer.
+
+    \notecue{Next}{Local drives cannot always hold the whole dataset, so we need to know what happens when a few reads must go to the slower tier.}
   }
 \end{frame}
 
@@ -275,15 +279,15 @@
   \mlsyscredit{Data Storage, \S4.3.1, equation 1 (5.95 $T_{\text{hot}}$), and \S4.4.3 (35 TB job). Curves derived from equation 1.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Modeling tiered storage as a cache with hit rate $h$ gives expected service time $\mathbb{E}[T] = h\,T_{\text{hot}} + (1 - h)\,T_{\text{miss}}$ (equation 1). Before reading on, compute $\mathbb{E}[T]$ when $h = 0.95$ and $T_{\text{miss}} = 100\,T_{\text{hot}}$, and choose A, B, or C.
+    Suppose 95\% of reads find their data on the fast tier. The other 5\% miss and take 100 times as long. The formula on the slide gives the average time per read, where $h$ is the fraction of hits. Work it out, then choose A, B, or C.
 
-    \notecue{Check}{The answer is C, about one-sixth (1/6). Computing $\mathbb{E}[T] = 0.95(1) + 0.05(100) = 5.95\,T_{\text{hot}}$ shows $0.05 \times 100 = 5.0$ dominates $0.95 + 5.0 = 5.95$. The 5\% misses cost five times the 95\% hits, cutting effective rate to 17\% of hot speed. Option A (95\%) wrongly averages speeds instead of service times. For a 35 TB multimodal job on 30.7 TB local NVMe, 88\% hits at 28 GB/s and 12\% misses at 4 GB/s ($7\times$ slower) yield about 16 GB/s (58\% of local rate).}
+    \notecue{Check}{The answer is C, about one sixth. Measure time in units of one hit. The hits contribute $0.95 \times 1 = 0.95$, and the misses contribute $0.05 \times 100 = 5$. The average read takes 5.95 units, so the system runs at about 17\% of full speed. Answer A treats a miss as a read that costs nothing. In fact the few misses take most of the time, because each one is so slow.
 
-    \notecue{Watch for}{Equation 1 gives a mean; clustered misses drain prefetch buffers faster than the average predicts, so check tail bursts too.}
+    The green curve shows a milder case, a 35 TB dataset that does not quite fit on a node's drives. Its misses are only 7 times slower, and it still keeps just 58\% of the full rate.}
 
-    \notecue{Teach}{Poll A, B, or C and give pairs one minute to compute $\mathbb{E}[T]$ before showing the curves.}
+    \notecue{Watch for}{This is an average. Misses that arrive close together can empty a queue that the average says is safe.}
 
-    \notecue{Next}{Tiers trade bandwidth for capacity at distinct scopes and help only as misses allow; Section 3 now derives required read bandwidth.}
+    \notecue{Teach}{Give pairs one minute to compute the average before showing the curves.}
   }
 \end{frame}
 
@@ -292,9 +296,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Every storage architecture starts from one number, the rate at which accelerators consume input bytes. This section answers how much bandwidth storage must deliver and where pipelines fall short, deriving the demand equation, checking it against measured storage benchmarks, and showing how overlapping stages (pipelining), prefetching, and direct paths keep GPUs fed.
-
-  \notecue{Next}{First, assemble the required input-bandwidth formula factor by factor.}
+  We know what each tier can supply, and now we ask how much the GPUs demand. This section derives the required bandwidth and checks it against measurements. It then follows a batch from storage to the GPU to see where time is lost along the way.
 }
 \mlsysdivider{How much bandwidth must storage deliver, and where does it fall short?}{Data Storage, \S4.3.1, \S4.4, and \S4.5}
 \section{Delivery}
@@ -311,11 +313,13 @@
   \mlsyscredit{Data Storage, \S4.4, equations 2 and 3.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Sizing a storage path starts by turning accelerator consumption into required bytes per second (equations 2 and 3). First, $N_{\text{GPU}}$ counts distinct batch consumers, so GPUs sharing one batch via tensor or pipeline parallelism count as one reader. Next, $\eta_{\text{target}}$ is the desired active compute-time fraction, typically 0.8 to 0.95, which differs from MFU. The ratio $D_{\text{vol,batch}} / T_{\text{compute}}$ then gives per-consumer demand. Faster chips shrink $T_{\text{compute}}$ and directly raise storage demand, while doubling consumers doubles total bandwidth. Finally, the pipeline law sets delivered throughput to the slowest stage across storage read, network, CPU decode, host copy, and PCIe. Because compression makes on-disk files smaller than decoded tensors, each stage must be expressed in a common unit, such as batches per second or decoded output bytes, before comparing rates.
+    The demand follows from how training works. Each GPU uses one batch, computes on it, and then needs another. The bytes in a batch divided by the time to compute on it give the rate for one GPU. Multiplying by the number of GPUs gives the rate for the fleet.
 
-    \notecue{Watch for}{Do not multiply by $\eta_{\text{target}}$ if the measured time already includes I/O stalls, because that double-counts the slowdown. Verify also whether heavier compression slows CPU decode more than it speeds disk reads.}
+    The factor $\eta_{\text{target}}$ is the fraction of time we want the GPUs to be computing, typically 0.8 to 0.95. Setting it to 1 means that we accept no waiting at all. The equation also shows why the I/O wall appears. A faster chip makes $T_{\text{compute}}$ smaller, so the required bandwidth goes up.
 
-    \notecue{Next}{Next, apply this equation to compare text and image bandwidth demand across 2,048 GPUs.}
+    The last line describes what the system delivers. A batch passes through several stages, from the storage read to the PCIe link into the GPU, and the slowest stage sets the pace. A fast drive cannot make up for a slow decoder.
+
+    \notecue{Watch for}{Count consumers, not chips. GPUs that split one batch among them count once. Also, use pure compute time in the denominator. A measured step that already includes waiting would count the waiting twice.}
   }
 \end{frame}
 
@@ -330,15 +334,15 @@
   \mlsyscredit{Data Storage, Napkin Math 4.1 (generic jobs sized to the running cluster) and \S4.3.1 (175B job average).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    To see how sharply batch representation shifts storage demand, Napkin Math 4.1 applies the equation to 2,048 GPUs running 200 ms steps with $\eta = 1$. Each text batch holds 4,096 4-byte tokens (16.4 KB), while each image batch holds 256 JPEGs at 115.44 KB (29.6 MB). Work out both required rates before reading on.
+    Let us try the equation on two jobs that use the same 2,048 GPUs and the same 200 ms of compute per step. The only difference is what a batch contains. One job reads text and the other reads images. Work out both rates.
 
-    \notecue{Check}{Text needs $2{,}048 \times 16.4\text{ KB} / 0.2\text{ s} = 168\text{ MB/s}$, whereas images need $303\text{ GB/s}$, roughly $1{,}800\times$ higher. That $1{,}800\times$ gap mirrors 29.6 MB against 16.4 KB per batch, and 1 MB video clips need $8.6\times$ more still. By contrast, the 175B running case averages 2.6 MB/s across its 26.8-day epoch (6 TB total), so checkpoints shape its storage. Tempting calculation slips mix KB, MB, and GB units or divide by 200 instead of 0.2 s.}
+    \notecue{Check}{For text, $2{,}048 \times 16.4\text{ KB} \div 0.2\text{ s}$ is 168 MB/s, which one file server can supply. For images, the same calculation with 29.6 MB gives 303 GB/s, about 1,800 times more. The usual slips are mixing KB with MB, or dividing by 200 instead of 0.2.
 
-    \notecue{Watch for}{These generic workloads run at a fast 200 ms step to isolate input pressure. Steps for the 175B model take much longer.}
+    The bottom bar is our own 175B job. It averages only 2.6 MB/s, because a large model does a great deal of computing on every token. Reading is easy for this job, which is why its checkpoints will need most of our attention.}
 
-    \notecue{Teach}{Give pairs two minutes to compute both rates before showing the answer.}
+    \notecue{Watch for}{The text and image jobs are generic examples with short steps. A step of the 175B model takes much longer than 200 ms.}
 
-    \notecue{Next}{The next slide checks whether linear scaling with accelerator count and chip speed holds on real storage-cluster measurements.}
+    \notecue{Teach}{Give pairs two minutes to compute both rates.}
   }
 \end{frame}
 
@@ -364,11 +368,13 @@
   \mlsyscredit{MLPerf Storage v1.0, closed division, 130 passing results (MLCommons 2024), via MLSysIM; Data Storage, figure 3. Accelerators are emulated.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Real storage clusters confirm both predictions of the demand equation. In 2024, the MLCommons benchmarking consortium published MLPerf Storage v1.0, testing physical storage systems against emulated accelerators with fixed per-sample compute time. Across 130 passing fixed-rule closed-division results targeting $\ge 90\%$ busy ($\ge 70\%$ for CosmoFlow), sustained read bandwidth climbs linearly with emulated accelerator count ($N_{\text{GPU}}$). Median H100 demand reaches 2.76 GB/s on 3D U-Net medical volumes, 0.55 GB/s on CosmoFlow 3D cosmology simulations, and 0.18 GB/s on ResNet-50 2D image classification. For example, DDN's AI400X2T NVMe storage system sustains 33.87 GB/s across 64 emulated H100s on 16 hosts at 70.23\% busy, or 0.53 GB/s per emulated GPU, near the 0.55 GB/s CosmoFlow median while clearing the 70\% threshold. Moving from A100 to H100 raises demand $1.6$ to $2\times$ because faster silicon shrinks $T_{\text{compute}}$, undersizing clusters sized just for older GPUs.
+    The equation makes two predictions that we can test. Demand should grow with the number of accelerators, and it should grow when each accelerator gets faster. MLPerf Storage, a benchmark published by the MLCommons consortium, provides the measurements. Each point is one submitted result, and each color is one workload.
 
-    \notecue{Watch for}{MLPerf Storage emulates GPU sleep times to stress physical storage systems. No neural networks trained during these runs.}
+    Within a color, the points climb together. More accelerators need proportionally more bandwidth. The table shows the second effect. An H100 needs 1.6 to 2 times the bandwidth of the older A100 on the same workload, because it finishes each batch sooner. A cluster whose storage was just adequate for A100s will fall short after an upgrade.
 
-    \notecue{Next}{Meeting average bandwidth is not enough if steps wait sequentially on reads, so the next slide turns to pipeline overlap.}
+    The colors also differ from one another. The medical imaging model, 3D U-Net, reads large volumes and needs the most per accelerator. ResNet-50 reads small photographs and needs the least.
+
+    \notecue{Watch for}{The storage systems are real, but the accelerators are emulated. The benchmark waits for the time a GPU would have spent computing, and no model is trained.}
   }
 \end{frame}
 
@@ -379,9 +385,11 @@
   \mlsyscredit{Data Storage, Napkin Math 4.5, \S4.4.1, and equation 4 (interactive Explore figure: Data Pipeline Overlap).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Even adequate storage bandwidth stalls accelerators when reading and computing run one after another. The data stall ratio $(T_{\text{step}} - T_{\text{compute}}) / T_{\text{step}}$ quantifies input wait; in Napkin Math 4.5, GPU compute takes 200 ms. Sequential loading with 250 ms of I/O stretches each step to 450 ms, stalling GPUs 55.6\% of the time. Overlapping batch $i+1$ loading with batch $i$ compute lowers step time to $\max(200, 250) = 250$ ms, yet a 50 ms stall (20\%) persists every step because I/O trails compute. Only when loading takes 200 ms or less does the stall reach zero. Profiler GPU idle time blames storage only when traces confirm waiting on the input queue rather than collectives.
+    Enough bandwidth on average is still not enough if the work is done in the wrong order. The top timeline loads a batch, computes on it, and then loads the next one. The GPU is idle during every load. With 250 ms of loading and 200 ms of computing, more than half of each step is wasted.
 
-    \notecue{Next}{Even when average read time beats compute, occasional latency spikes can empty the queue, so the next slide sizes prefetch buffers for p99 delays.}
+    The lower timeline starts loading the next batch while the GPU works on the current one. The two now overlap, and a step lasts only as long as the slower of them. That is a large improvement, but the slower one here is loading. The GPU still waits 50 ms at every step, or 20\% of the time. Overlap can hide loading completely only if a batch loads within the 200 ms of compute.
+
+    \notecue{Watch for}{An idle GPU does not prove that storage is slow. It may be waiting for other GPUs in a collective. Blame storage only when a trace shows the GPU waiting for its input queue.}
   }
 \end{frame}
 
@@ -404,13 +412,15 @@ loader = DataLoader(dataset,
   \mlsyscredit{Data Storage, \S4.4.1 and equation 5. Code: PyTorch \texttt{torch.utils.data.DataLoader} arguments.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    To keep p99 storage delays from stalling an overlapped pipeline, prefetch queues hold ready batches ahead of the GPU. Covering a 500 ms p99 storage delay across 200 ms compute steps requires $\lceil 500 / 200 \rceil = 3$ ready batches, or often 5 with margin. Local NVMe with a 50 ms p99 delay needs only 1. In PyTorch's \texttt{DataLoader}, setting \texttt{pin\_memory=True} stages batches in page-locked DRAM for fast direct memory access (DMA), while \texttt{prefetch\_factor} bounds batches in flight per worker rather than batches already ready. If average storage throughput sits 20\% below GPU consumption, doubling \texttt{prefetch\_factor} only delays emptying the queue. Prefetching hides latency variance, never a steady bandwidth deficit.
+    Overlap assumes that every read takes about the same time, and real reads do not. Now and then one takes far longer. The usual way to describe this is the p99 delay, the time that only 1 read in 100 exceeds. In this example it is 500 ms, while a compute step takes 200 ms.
 
-    \notecue{Watch for}{Buffering 5 batches of 40 MB across 8 GPUs consumes 1.6 GB of pinned host DRAM per node.}
+    To keep the GPU busy through such a read, we need batches that are already loaded. Two batches cover 400 ms, which is too short, so we need three. A local drive with a 50 ms p99 delay needs only one.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and note orally that prefetching hides p99 latency jitter (one buffered batch covers local NVMe's 50 ms tail) but never a steady throughput shortfall.}
+    The PyTorch code shows where this is set. The \texttt{prefetch\_factor} argument limits how many batches each worker may be loading or holding, so some of them may not be ready when the slow read arrives.
 
-    \notecue{Next}{Even with pipelining and prefetching, copying every payload through host DRAM can exhaust CPU cores, which direct NVMe-to-GPU transfers eliminate next.}
+    A queue helps only with occasional delays. If storage is slower than the GPU at every step, a longer queue merely takes longer to run empty.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and say that a queue of ready batches hides an occasional slow read but never a steady shortfall.}
   }
 \end{frame}
 
@@ -421,13 +431,13 @@ loader = DataLoader(dataset,
   \mlsyscredit{Data Storage, \S4.5, figure 6, and Napkin Math 4.6 (illustrative service times).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    On the conventional storage path, NVMe writes into operating-system kernel buffers in host DRAM (DMA 1), host CPUs copy payloads into pinned user memory, and the GPU DMA engine pulls bytes into HBM (DMA 2). NVIDIA's GPUDirect Storage (GDS) extends Lecture 3's RDMA and GPUDirect RDMA bypass from network transfers to NVMe storage, moving payloads over one direct DMA from NVMe straight into GPU HBM while the CPU still handles control metadata. In Napkin Math 4.6's illustrative 64,000 images/s node load, cutting per-image CPU work from 120 \textmu s to 30 \textmu s lowers CPU overhead from 7.68 to 1.92 cores, freeing about 6 cores for preprocessing, provided files are already GPU-consumable rather than bottlenecked on CPU JPEG decoding.
+    There is one more place on the path where time is lost, and it is inside the node. In the left diagram, the drive writes a batch into a kernel buffer in host memory. The CPU then copies it to a second buffer, which is pinned, meaning that it cannot be moved while a device reads it. Only then does the GPU fetch it. The two green arrows are direct memory access (DMA) transfers, which need no CPU copying. The copy in the middle does.
 
-    \notecue{Watch for}{GDS trims host memory copies and CPU cycles. It does not eliminate drive latency, network latency, or queueing.}
+    GPUDirect Storage, from NVIDIA, removes that copy. The drive sends the data straight into GPU memory. The CPU still issues each request, as the dashed arrow shows, but it no longer handles the payload. In the example, this frees about 6 CPU cores for other work.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and close Delivery by emphasizing pipeline balance across every stage.}
+    \notecue{Watch for}{The drive and the network are no faster than before. The data must also be in a form the GPU can use directly. JPEG files that the CPU decodes still pass through host memory.}
 
-    \notecue{Next}{Section 3 sized input demand, overlapped stages, buffered tails, and trimmed host copies; Section 4 turns to why millions of small files can starve a fast cluster file system.}
+    \notecue{Teach}{In a 50-minute class, skip this slide and close the section on the slowest stage setting the pace.}
   }
 \end{frame}
 
@@ -436,9 +446,7 @@ loader = DataLoader(dataset,
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Sufficient aggregate drive bandwidth cannot keep GPUs fed if file metadata (file names, sizes, and locations) becomes the bottleneck. This section answers why data loaders can stall on a 500 GB/s file system by separating metadata paths from parallel data paths, packaging samples into shards, and protecting read tails.
-
-  \notecue{Next}{First, separate metadata servers from parallel data servers inside a cluster file system.}
+  So far we have treated storage as a source of bytes. Bytes live in files, however, and a file must be found and opened before it can be read. This section shows how a file system with bandwidth to spare can still leave its data loaders waiting, and how to package the data so that it does not.
 }
 \mlsysdivider{Why can data loaders stall on a 500 GB/s file system?}{Data Storage, \S4.3.5 to \S4.3.7}
 \section{Shards}
@@ -458,11 +466,13 @@ loader = DataLoader(dataset,
   \mlsyscredit{Data Storage, \S4.3.6, Definition 4.1, figure 2. Command: Lustre \texttt{lfs setstripe}. Photo: Victorgrigas, CC BY-SA 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To scale shared bandwidth across a fleet, parallel file systems decouple control operations from bulk transfers. Lustre, developed at Carnegie Mellon University and first deployed in production in 2003, became a standard cluster file system because its aggregate data bandwidth scales linearly with data servers. Every \texttt{open}, file-status \texttt{stat}, and lock request goes to a metadata server (MDS) handling a few hundred thousand operations per second, after which file stripes stream directly in parallel from many object storage servers (OSS). For example, 100 OSS at 10 GB/s each deliver 1 TB/s of aggregate throughput. The Lustre command \texttt{lfs setstripe -c 100 -S 4M /lustre/shards} spreads each large file across 100 targets in 4 MB stripes so big files scale cleanly, whereas one-file-per-image datasets overwhelm the MDS long before drives get busy.
+    A parallel file system gets its speed by splitting two jobs that an ordinary file server does together. One server, the metadata server, knows where every file is. The data servers hold the contents. A client first asks the metadata server where a file lives, then reads its pieces from many data servers at once. Lustre, a file system common in large clusters, works this way.
 
-    \notecue{Watch for}{In Lustre terminology, an OSS is a parallel file-system data node, distinct from cloud HTTP key-value object stores such as Amazon S3, which retrieve blobs by key.}
+    The two halves grow differently. Adding data servers adds bandwidth, and 100 servers at 10 GB/s each give 1 TB/s. It does nothing for the metadata server, which still handles a few hundred thousand operations per second.
 
-    \notecue{Next}{Next, diagnose a production failure in which data loaders stall on a high-bandwidth parallel file system.}
+    The command at the bottom tells Lustre to spread each file in this directory over 100 storage targets, in pieces of 4 MB. This is called striping, and it helps when files are large. A tiny file still costs a full lookup and delivers very few bytes.
+
+    \notecue{Watch for}{Lustre calls its data servers object storage servers. They are not the same as cloud object storage such as Amazon S3.}
   }
 \end{frame}
 
@@ -474,15 +484,15 @@ loader = DataLoader(dataset,
   \mlsyscredit{Data Storage, Example 4.1 (the metadata meltdown) and \S4.3.5.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    In Example 4.1, a cluster switches to 200 million individual JPEG files on a 500 GB/s parallel file system. Data loaders stall even though the data servers and the network have bandwidth to spare. Before reading on, diagnose the bottleneck and propose one fix.
+    Here is a case where that difference matters. A team moves its training set to a parallel file system rated at 500 GB/s, and stores it as 200 million separate JPEG files. The data loaders stall. The data servers are mostly idle and the network has room. Decide what is wrong, and suggest one fix.
 
-    \notecue{Check}{The bottleneck is MDS metadata saturation (a metadata meltdown) from per-sample \texttt{open}, \texttt{stat}, and \texttt{close} calls. Packaging 200 million samples into 50,000 sequential archive files (tar shards, as in WebDataset) cuts file count $4{,}000\times$ (4,000 samples per open), while a precomputed manifest (an index file listing each shard and its size) avoids startup stats. The 175B running case uses about 2,000 shards of 3 GB each. Wrong fixes add data servers or striping, or blame the network despite idle disks.}
+    \notecue{Check}{The metadata server is overloaded. Every image needs its own open, so the server receives requests faster than it can answer them, and the data servers have nothing to send. More data servers or wider striping would add bandwidth that is already unused.
 
-    \notecue{Watch for}{Striping spreads one large file across servers, whereas sharding reduces the total number of files. They solve different bottlenecks.}
+    The fix is to open fewer files. Packing the images into 50,000 large archive files, called shards, means that one open now covers 4,000 images. The loader should also be given a manifest, a list of the shards prepared in advance, so that it does not query every file at startup.}
 
-    \notecue{Teach}{Give pairs two minutes to name the bottleneck and one fix before showing the solution.}
+    \notecue{Watch for}{Sharding and striping are easy to confuse. Sharding puts many samples in one file. Striping spreads one file over many servers.}
 
-    \notecue{Next}{Next, examine how a 180-node production file system scales read throughput once per-file opens leave the hot path.}
+    \notecue{Teach}{Give pairs two minutes to name the bottleneck and one fix.}
   }
 \end{frame}
 
@@ -501,13 +511,13 @@ loader = DataLoader(dataset,
   \mlsyscredit{DeepSeek 3FS README (MIT license), read stress test figure, cropped and relabeled at slide size; text quoted from the README.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    In 2025, DeepSeek open-sourced its Fire-Flyer File System (3FS) as a high-throughput AI file system, showing how parallel servers scale in production. In a 10-minute read stress test serving over 500 client nodes, its 180 storage nodes, each holding sixteen 14 TiB NVMe drives and two 200 Gb/s InfiniBand links, hold near 6.6 TiB/s alongside background training jobs that cause brief dips. Dividing across the 180 nodes gives roughly 37.5 GiB/s (binary gibibytes per second) per storage server, showing linear server-side read scaling far above the 303 GB/s image job once sharding removes metadata stalls.
+    With large files, the many data servers can finally do their work, and this plot shows what that looks like in production. In 2025 the AI company DeepSeek released its own parallel file system, called 3FS, and published this 10-minute read test. More than 500 client machines read from 180 storage nodes, while training jobs were using the system in the background. Apart from some short dips, the rate stays near 6.6 TiB/s.
 
-    \notecue{Watch for}{DeepSeek reports binary tebibytes per second, TiB/s ($1\text{ TiB} \approx 1.1\text{ TB}$ decimal). Convert units before comparing with decimal TB/s figures.}
+    For comparison, the image job we sized earlier needed 303 GB/s, a small fraction of this. No single storage node is extraordinary. Each contributes roughly 37.5 GiB/s, and the total is large because 180 of them serve data at the same time.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide because the Lustre architecture slide already established parallel server scaling.}
+    \notecue{Watch for}{DeepSeek reports TiB/s, a binary unit. One TiB is about 1.1 TB, so convert before comparing with the other rates in this lecture.}
 
-    \notecue{Next}{Scaling out across many storage servers introduces a second hazard, tail latency when synchronous steps read across 100 servers.}
+    \notecue{Teach}{In a 50-minute class, skip this slide. The file system diagram already shows why many data servers add up.}
   }
 \end{frame}
 
@@ -519,11 +529,13 @@ loader = DataLoader(dataset,
   \mlsyscredit{Data Storage, \S4.3.6 ($0.99^{100} = 0.366$); Dean and Barroso 2013.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    In their 2013 paper ``The Tail at Scale,'' Dean and Barroso showed how fan-out turns rare per-server slowdowns into routine end-to-end delays. When a synchronous step reads across 100 storage servers that are each slow 1\% of the time, the chance every read is fast is $0.99^{100} = 36.6\%$, leaving 63\% of steps waiting on a tail read (Lecture 10 develops fan-out math fully). Hedged reads, which issue a backup duplicate read to another replica, can clip those tails if triggered carefully. Sending a duplicate immediately or at the median floods the shared tier with 50 to 100\% extra load. Triggering a hedge after the p99 delay adds only about 1\% extra reads while clipping long tails, provided replicas sit across independent racks and switches. A replica in the same rack waits on the same slow switch.
+    Reading from many servers brings a new problem. Suppose each of 100 servers is slow only 1\% of the time. That sounds harmless, but a step that needs all 100 must wait for the slowest one. The chance that every server is fast is $0.99^{100}$, about 37\%, so 63\% of steps meet at least one slow read.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and move straight to the 10.6 PB checkpoint write path.}
+    One remedy is a hedged read. If the first read is late, the client sends the same request to another copy of the data and takes whichever answer comes first. Dean and Barroso described this in their 2013 paper ``The Tail at Scale.''
 
-    \notecue{Next}{Section 4 showed how sharding prevents metadata meltdowns and tail hedging protects multi-server reads; Section 5 now turns to the 175B run's dominant write workload, checkpointing.}
+    The timing decides whether it helps. If we wait until the p99 delay has passed, only about 1\% of reads are sent twice. If we wait only for the median time, about half are, and the extra traffic can cause the very delays we hoped to avoid. The second copy should also sit in a different rack, so that both copies do not wait behind the same slow switch.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and go straight to checkpoints.}
   }
 \end{frame}
 
@@ -532,9 +544,7 @@ loader = DataLoader(dataset,
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Returning to the 10.6 PB of checkpoint writes from Section 1, this section answers how a cluster saves 2,450 GB every 10 minutes without stopping training, designing a write path that pauses under a second while guaranteeing clean recovery.
-
-  \notecue{Next}{First, break down the 14 B/param resumable checkpoint and see how PyTorch's distributed save API assigns each shard.}
+  The reading side is now in good order, but our own job moves far more bytes in the other direction. Every 10 minutes it must write 2,450 GB. This section works out how to do that with almost no interruption to training, and how to be sure that the saved copy can be used.
 }
 \mlsysdivider{How do we save 2,450 GB every 10 minutes without stopping?}{Data Storage, \S4.6}
 \section{Checkpoints}
@@ -558,11 +568,11 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.1 and \S4.6 (175B parameters, mixed-precision Adam). Code: PyTorch Distributed Checkpoint (\texttt{torch.distributed.checkpoint.save}).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Sizing the write path begins with what a resumable mixed-precision Adam optimizer checkpoint must save, namely 14 bytes per parameter. That combines 2 B of FP16 weights, a 4 B FP32 master copy, and 8 B for two FP32 Adam moments, totaling 2,450 GB for 175B parameters. Gradients add 2 B only if saved rather than recomputed, while random number generator (RNG), learning-rate scheduler, and data-loader offsets are tiny yet required for exact resume. The governing rule is to write each unique byte once. Partitioning state across 256 nodes (Lecture 6 develops sharded data parallelism) leaves each node writing $2{,}450 / 256 = 9.6\text{ GB}$. Using PyTorch Distributed Checkpoint (\texttt{dcp.save}), PyTorch's coordinated save module, each rank writes only its assigned shards while one coordinator records the manifest; redundant per-node copies would multiply traffic $256\times$.
+    We first need to see what is in a checkpoint and who writes it. The weights that the model computes with are only the small blue piece. To continue training exactly where it stopped, the job also needs a more precise master copy of the weights and two running averages kept by the Adam optimizer, called moments. Together these take 14 bytes per parameter, which for 175 billion parameters is 2,450 GB.
 
-    \notecue{Watch for}{The 14 B/param figure is this chapter's resumable contract excluding gradients, distinct from the 16 B/param live HBM footprint that includes them.}
+    No single node should write all of that. The rule is that each byte is written once, by one node. Divided evenly over 256 nodes, the share of each is 9.6 GB. The PyTorch call on the slide coordinates this. Each process writes its own part of the state, and one coordinator records which parts make up the whole.
 
-    \notecue{Next}{Next, see what happens to shared storage when every replica duplicates that save instead.}
+    \notecue{Watch for}{Lecture 2 counted 16 bytes per parameter in GPU memory. The difference is the 2-byte gradients, which are not saved because the job recomputes them after a restart.}
   }
 \end{frame}
 
@@ -573,13 +583,15 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, Definition 4.5 and figure (checkpoint storm; a bound on write volume, not a deployable layout).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Definition 4.5 bounds a checkpoint storm, when every replica writes synchronized copies simultaneously, using a 70B model with 980 GB of resumable state across 1,024 replicas writing into a 100 GB/s tier. Naive per-replica writes dump about 1,004 TB and stall training for 10,035 seconds (167 minutes) per save. At 10 seconds per step (1,000 seconds per 100 steps), saving every 100 steps spends almost the entire run on checkpoint I/O. Writing one logical sharded copy cuts the burst to 980 GB, or 9.8 seconds. Because the fleet orchestrator triggers saves on a predictable schedule, staging, staggering, and rate-limiting prevent storms.
+    It is worth seeing what happens when the rule is broken. This example uses a smaller model, with 70 billion parameters and 980 GB of state, and 1,024 copies of it training in parallel. All the copies hold the same state, so one of them would be enough to save.
 
-    \notecue{Watch for}{No single 80 GB GPU holds a full 980 GB replica. This example serves only as an upper bound on redundant write volume.}
+    If every copy writes anyway, storage receives the same 980 GB 1,024 times. At 100 GB/s that takes 10,035 seconds, almost three hours for one save. If each byte is written once, the save takes 9.8 seconds. The model and the hardware are the same in both cases.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide, note orally that duplicate per-replica writes trigger a checkpoint storm, and move straight to estimating the local NVMe staging pause.}
+    When all nodes write at the same moment, the burst is called a checkpoint storm. It is at least predictable, because the job itself decides when to save. The writes can therefore be planned and spread out.
 
-    \notecue{Next}{Next, calculate how long training pauses when saving 9.6 GB per node through local NVMe.}
+    \notecue{Watch for}{This is a bound, not a real setup. A GPU with 80 GB of memory could not hold a full 980 GB copy.}
+
+    \notecue{Teach}{In a 50-minute class, skip this slide and say that duplicate copies multiply the write time by the number of copies.}
   }
 \end{frame}
 
@@ -607,15 +619,13 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, Napkin Math 4.7 (bandwidth lower bounds; snapshot, serialization, and coordination excluded). Photo: Dmitry Nosachev, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    With each node writing only its 9.6 GB share, Napkin Math 4.7 prices the 256-node, 2,450 GB checkpoint saved every 600 s across 28 GB/s local NVMe and a 1 TB/s shared file system. Before reading on, choose whether training pauses for 0.34 s (A), 2.45 s (B), or 2.8 s (C).
+    Now we can estimate the pause for our own job. Each node has 9.6 GB to save. It can write to its local drives at 28 GB/s, and the data must later reach the shared file system, which takes in 1 TB/s from all nodes together. Decide how long training has to stop.
 
-    \notecue{Check}{The answer is A (0.34 s). Each node writes 9.6 GB to local NVMe in $9.6 / 28 = 0.34\text{ s}$, which is 0.06\% of 600 s and enters $T_{\text{sync}}$. Training then resumes immediately while background workers drain 2,450 GB to the file system in 2.45 s. Local staging decouples the synchronous pause from the background drain. A tempting answer is B (2.45 s), which assumes the file system blocks training, or C (2.8 s), which adds both phases.}
+    \notecue{Check}{The answer is A, 0.34 s. Training needs to wait only until each node has its share on its own drives, and $9.6 \div 28 = 0.34$. The GPUs then go back to work, while the copy to the file system runs in the background for 2.45 s. Answer B would be right if training waited for the file system. Answer C adds the two phases, as if both held up training. One pause of 0.34 s in every 600 s is about 0.06\% of the run.}
 
-    \notecue{Watch for}{These figures are byte-transfer lower bounds. When ten jobs share the 1 TB/s file system, drain stretches $10\times$ to 24.5 s, making local staging necessary.}
+    \notecue{Watch for}{These times count only the movement of bytes, so a real pause is longer. The file system may also be busy. If ten jobs share it, the background copy takes 24.5 s, and training is still not held up.}
 
-    \notecue{Teach}{Give pairs two minutes to choose A, B, or C before showing the calculation.}
-
-    \notecue{Next}{The next slide separates when training resumes from when the checkpoint becomes restorable.}
+    \notecue{Teach}{Give pairs two minutes to choose an answer.}
   }
 \end{frame}
 
@@ -625,11 +635,11 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.6 and figure 8 (redrawn; interactive Explore figure: Checkpoint Staging Pipeline). GitLab 2017: War Story 4.1.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Across the four-lane staging timeline (\S4.6, Figure 8), training pauses from $t_0$ to $t_1$ while nodes write shards to local NVMe, then resumes at $t_1$. From $t_1$ to $t_2$, background workers flush shards to shared storage; any node dying before $t_2$ loses its shard, so the prior checkpoint must remain intact. From $t_2$ to $t_3$, the coordinator checks every shard's checksum (a hash detecting corruption) and publishes the manifest at $t_3$ in one indivisible, atomic step, so earlier crashes leave harmless orphan files. Even a published manifest proves recoverability only after restore testing. On January 31, 2017, the hosted Git platform GitLab.com showed why (War Story 4.1). After an engineer wiped its primary database during a replication repair, all five untested backup paths failed, losing six hours of writes. Lecture 7 derives optimal save frequency and cluster-wide commit rules.
+    The short pause comes with a risk, because training resumes before the checkpoint is safe. The timeline shows when it becomes safe. Between $t_0$ and $t_1$, training stops and each node writes to its own drives. At $t_1$ training continues, but the only copy of each shard is on one node. If that node fails, its shard is gone. The previous checkpoint must therefore be kept until the new one is complete.
 
-    \notecue{Watch for}{A checkpoint counts as durable only once its manifest is published and periodic restore drills verify that it reloads.}
+    By $t_2$ every shard has reached the shared file system. The coordinator then checks that each one arrived intact. At $t_3$ it publishes the manifest, the list of shards that make up this checkpoint. Only now can the job restart from it. A crash before $t_3$ leaves some unused files behind, but never a checkpoint that looks complete and is not.
 
-    \notecue{Next}{Checkpoints write each byte once, pause for local NVMe, and count at the manifest; Section 6 next turns to data lineage, safe replay, and delivery cost.}
+    \notecue{Watch for}{A saved copy still has to be tested. In 2017 an engineer at GitLab.com wiped the main database by accident, and all five backup methods turned out to have failed. Six hours of data were lost. A backup counts only after someone has restored from it.}
   }
 \end{frame}
 
@@ -638,9 +648,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  With read bandwidth, sharding, and checkpoints sized, two closing questions remain for storage engineering. First, what metadata must be recorded for reproducible lineage (the record of which inputs and code produced a result)? Second, what dominates the dollar bill of feeding a cluster?
-
-  \notecue{Next}{The next slide maps unchangeable (immutable) versioned artifacts and archive retention across the data pipeline.}
+  Our job can now be fed and saved. Two questions remain before the design is finished. If a result looks wrong weeks later, can we tell exactly which data produced it? And once every copy, transfer, and wait is counted, what does storage really cost?
 }
 \mlsysdivider{What must storage record, and what does delivery cost?}{Data Storage, \S4.7 to \S4.9}
 \section{Versions and Cost}
@@ -660,9 +668,11 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.7, \S4.3.8, and table 4. Photo: tape library at NERSC, Derrick Coetzee, CC0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    To make a multi-week run reproducible, every stage of a data pipeline commits an immutable artifact recording its input versions, transformation code, schema, and validation checks. The training manifest also pins every shard hash and shuffle seed. Immutability lets teams replay a week-three loss spike batch for batch to separate data bugs from optimizer bugs, and lets parallel runs share unchanged shards without duplicating storage. In the running case, retaining datasets plus checkpoints in the offline archive tier, illustrated by the National Energy Research Scientific Computing Center (NERSC) robotic tape library, totals about 116.8 TB at \$0.004/GB-month. Synthetic training data adds provenance overhead to record how samples were generated and filtered. Keeping 1 TB requires 1.4 TB at rest and 4.4 TB moved across three verifier passes that reread and score the generated samples (\S4.7.2).
+    Imagine that the loss jumps in the third week of training. The team wants to know whether a bad batch caused it or the optimizer did. To find out, they must feed the same batches in the same order again, and that is possible only if the data has not changed since.
 
-    \notecue{Next}{Next, see what happens to those versioned records when a pipeline worker crashes mid-commit.}
+    The chain at the top makes this possible. Each stage writes its output once and never edits it. Beside the output it records which input and which version of the code were used. The final manifest lists a hash of every shard, which is a short fingerprint of its contents, and the random seed that set the order.
+
+    These records should outlive the run, and they are rarely read, so they suit the archive tier. The photo shows such an archive, the tape library at NERSC, a national computing center in the United States. Data generated by models needs the same care, with the generator and filters recorded for each sample.
   }
 \end{frame}
 
@@ -672,9 +682,13 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, Example 4.2 (the acknowledgment gap) and figure 9; Akidau et al. 2015.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    A mid-stage crash exposes the acknowledgment gap at a commit boundary (Example 4.2). Suppose a pipeline worker reads click event \texttt{e42}, appends its output row, and crashes before committing its progress cursor. A replacement worker cannot tell whether \texttt{e42} landed, so skipping loses data while replaying an append duplicates \texttt{e42} in every downstream dataset. Replacing blind appends with a stable deterministic key, \texttt{(feature\_version, e42)}, makes retries idempotent, meaning every replay overwrites the same row and leaves the same final state. As Akidau et al. formalized in their 2015 paper ``The Dataflow Model,'' effectively exactly-once semantics require replayable inputs plus idempotent writes rather than a reliable network transport alone (Lecture 12 builds feature-consistency contracts on this rule).
+    Keeping versions works only if each stage writes its output correctly, and workers sometimes crash partway through. In this example a worker reads one click event, called \texttt{e42}, and writes its row. It crashes before recording that the row was written. A replacement worker starts and cannot tell whether \texttt{e42} was finished.
 
-    \notecue{Next}{Turning from correctness to cost, the next slide breaks down the full dollar bill of storing, moving, and reading training datasets across cloud regions.}
+    If it skips the event, the click may be lost. If it repeats the work and appends a row, as on the left, the click may be counted twice in every dataset built from this table. Neither choice is safe.
+
+    The right side changes how the row is written. Its place is determined by a fixed key, made of the feature version and the event name. Writing it a second time replaces the first row with an identical one. Repeating the work now does no harm, so the replacement can always repeat it. An operation with this property is called idempotent. Akidau and colleagues built on the same idea in their 2015 paper on the Dataflow Model.
+
+    \notecue{Next}{The data is now correct, and the remaining question is what it costs to keep it and read it.}
   }
 \end{frame}
 
@@ -686,11 +700,13 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.8 and Systems Perspective 4.3 (representative prices: \$0.02/GB-month, \$0.09/GB egress).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Total data-delivery cost goes far beyond gigabytes at rest (\S4.8). Storing 100 TB in object storage at \$0.02/GB-month costs \$24,000/year. Reading it across regions at \$0.09/GB in transfer (egress) fees costs \$9,000 per epoch, or \$90,000 across ten epochs, nearly $4\times$ the annual storage bill. Per-request read (GET) fees add about \$40 for 100M files, and archive restoration adds about \$11,000 for 100 TB. The largest hidden item is idle GPUs. At \$2/GPU-hour, 1,024 GPUs cost \$49,152/day, so stalls dropping utilization from 90\% to 70\% busy waste \$9,830/day. An S3 lifecycle rule automates tiering by moving \texttt{ckpt/} to Amazon S3 Glacier archive storage, which trades minutes-to-hours retrieval for lower capacity cost, after 90 days and expiring objects after 730 days (Lecture 12 carries this into full-fleet cost accounting across hardware and data lifetimes).
+    The price that storage services advertise is the price of keeping data. This chart compares it with the price of reading. Keeping 100 TB in cloud object storage for a year costs \$24,000. Suppose the GPUs are in a different region from the data. The provider then charges for every byte that leaves, which is called an egress fee, and one pass over the data costs \$9,000. Ten passes cost \$90,000, nearly four times the price of keeping it for the year.
 
-    \notecue{Watch for}{Co-locating compute and buckets in one region eliminates egress fees, shifting the optimization to request rates, latency, and GPU utilization.}
+    Waiting has a price as well. At \$2 per GPU-hour, 1,024 GPUs cost \$49,152 a day. If slow input lowers their busy time from 90\% to 70\%, a fifth of that money, \$9,830 a day, buys nothing. Storage that is cheap per gigabyte can therefore be the expensive choice.
 
-    \notecue{Next}{Next, calculate whether to stream a 50 TB dataset over egress or stage it on local NVMe.}
+    \notecue{Watch for}{Egress fees largely disappear when the GPUs and the data are in the same region. The decision then rests on request fees, delay, and idle GPUs.}
+
+    \notecue{Next}{If reading is the expensive part, it may pay to copy the data once and keep it nearby.}
   }
 \end{frame}
 
@@ -716,15 +732,15 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, Napkin Math 4.9; break-even at 4.3 epochs per run derived from it.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Napkin Math 4.9 prices a 50 TB dataset over 20 epochs per run and 4 runs per year, with \$12k/yr object storage, \$4.5k/epoch egress, and \$60k/yr local NVMe. Before reading on, compute both annual bills.
+    A team has 50 TB of data in another region and trains on it four times a year, with 20 epochs in each run. It can stream the data from the object store for every epoch, or it can copy the data to local NVMe once per run and read it there. Compute the yearly cost of each plan.
 
-    \notecue{Check}{Streaming pays \$12k storage plus $4 \times 20 \times \$4.5\text{k} = \$360\text{k}$ egress (\$372k/yr). Staging pays \$12k storage, \$60k NVMe, and one staged copy per run (\$18k), totaling \$90k/yr. At 20 epochs, staging saves \$282,000/yr because \$60k of NVMe eliminates 76 of 80 egress reads ($76 \times \$4.5\text{k} = \$342\text{k}$). At \$18k per epoch across 4 runs, staging breaks even at 4.3 epochs per run, once avoided reads cover \$60k beyond the initial staged copy. A tempting error ignores multiplying \$4.5k across 80 epochs. Even the single-epoch 175B run stages locally to avoid object-store latency tails.}
+    \notecue{Check}{Both plans pay \$12k to keep the original. Streaming also pays the \$4.5k egress fee for each of 80 epochs, which brings it to \$372k. Staging pays \$60k for local drives and the egress fee only four times, for a total of \$90k. The drives look like an extra expense, but they replace 76 of the 80 paid reads.
 
-    \notecue{Watch for}{Cloud storage and egress rates are representative chapter benchmarks. Verify live provider tariffs for production budgets.}
+    With few epochs there is little to replace. The lines cross at 4.3 epochs per run, so staging is cheaper from the fifth epoch on.}
 
-    \notecue{Teach}{Give pairs two minutes to compute both annual bills before showing the comparison.}
+    \notecue{Watch for}{Cost is not the only reason to stage. Our 175B job reads its data once, and it still copies the data to local drives, because local reads avoid the occasional long delays of an object store.}
 
-    \notecue{Next}{The next slide examines storage in reverse by measuring bulk weight loads during serving cold starts.}
+    \notecue{Teach}{Give pairs two minutes to compute both bills. Mention that prices vary by provider.}
   }
 \end{frame}
 
@@ -735,11 +751,13 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.9 (350 GB of FP16 weights; 100 GB/s object store; 1 TB/s file system).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Serving flips training storage into one bulk read of 350 GB of FP16 weights per new replica, creating a cold-start staircase across tiers (\S4.9). Loading takes 350 s from a 1 GB/s object client, 87.5 s from a 4 GB/s PFS share, and 25 s from one 14 GB/s fifth-generation (Gen5) NVMe drive. Striping across 8 fourth-generation (Gen4) NVMe drives at 7 GB/s each (56 GB/s aggregate) drops that to 6.25 s, and 200 GB/s host DRAM finishes in 1.8 s. At fleet scale, rolling out 100 replicas at once reads 35 TB simultaneously and saturates a shared 1 TB/s PFS for 35 seconds, a checkpoint storm in reverse. Production fleets therefore stage weights locally and deploy in waves (Lecture 10 develops serving rollouts in depth).
+    Once training is over, the model has to be served, and storage gets a different job. Each serving machine reads the weights once when it starts, and then answers requests from GPU memory. What matters is how long that first read takes, because a new replica, or running copy of the model, cannot help until it is finished.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide because Lecture 10 covers serving cold starts and key-value (KV) caches (saved attention state) in depth.}
+    The weights here are 350 GB. From the object store, at 1 GB/s, they take 350 s, close to six minutes. Each bar below reads from something faster or closer, and with the weights already in host memory the load takes 1.8 s.
 
-    \notecue{Next}{Section 6 established versioned commits, keyed writes, and full-bill tiering across training and serving; Section 7 now closes by weighing what storage cost the fleet and what it bought.}
+    A new model version makes this harder, because every replica needs the new weights. If 100 replicas load at once, they read 35 TB together. That would occupy the entire 1 TB/s file system for 35 s, and training jobs would wait. Teams therefore copy the weights to local drives ahead of time and update the replicas in groups.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide. Lecture 10 covers serving in depth.}
   }
 \end{frame}
 
@@ -748,9 +766,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  To synthesize the full lecture, this closing section tests four common storage fallacies, returns to the opening 175B read-versus-write hook and driving question, and distills the core design rules.
-
-  \notecue{Next}{First, test intuition against four persistent storage myths from \S4.11.}
+  We have followed the data from storage to the GPUs and back again. To close, we test a few common beliefs against what we learned, and then return to the question we opened with, using the numbers for our own job.
 }
 \mlsysdivider{What did storage cost the fleet, and what did it buy?}{Data Storage, \S4.11 and \S4.12}
 \section{Wrap-Up}
@@ -772,13 +788,13 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.11 fallacies and pitfalls.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Each statement looks plausible from single-node or database habits yet breaks at fleet scale. Before reading on, judge whether each claim holds and name the bottleneck it overlooks.
+    Each of these four claims sounds reasonable, and each may even hold on a single machine. Decide whether each one holds for a large fleet, and say why.
 
-    \notecue{Check}{All four claims are false, because each mistakes steady-state aggregate specifications for the actual bottleneck. Claim (1) fails because millions of small files saturate the metadata server long before the disks are busy, which sharding 10,000 to 100,000 samples per file resolves. Claim (2) fails because synchronized checkpoints burst $10\times$ or more above average bandwidth, requiring burst sizing or local staging. Claim (3) fails because heavier compression, such as 4:1 at 0.5 GB/s per core versus 3:1 at 1.5 GB/s, slows a CPU-decode-limited loader. Claim (4) fails because faster GPUs shorten compute alone, hitting the I/O wall and raising the stall ratio unless storage scales too.}
+    \notecue{Check}{All four are false. Small files are a problem because every open goes to the metadata server, which is overloaded long before the drives are busy. Average bandwidth is the wrong size for checkpoints because all nodes write at once, and the burst can be 10 times the average or more.
 
-    \notecue{Teach}{Have the class vote true or false on all four claims before showing the verdicts. If many mark (4) true, revisit the flat plateau of the I/O wall plot.}
+    Compression makes files smaller, but someone has to decode them. If the CPU is already the slowest stage, tighter compression gives it more work and slows the pipeline. The last claim is the I/O wall. A faster accelerator shortens only the compute part of a step, and if input is the slower part, the step takes as long as before.}
 
-    \notecue{Next}{The next slide synthesizes both the read and write storage paths of the 175B running case.}
+    \notecue{Teach}{Vote on all four claims before showing the verdicts. If many accept the last one, go back to the plot of the I/O wall.}
   }
 \end{frame}
 
@@ -807,9 +823,11 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.1, \S4.3.5, \S4.4.1, Napkin Math 4.7, and table 4. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Returning to the opening hook and driving question, the 175B run reads 6 TB once and writes 10.6 PB across 4,320 checkpoints ($1{,}764\times$ more writes). On the read path, 2,000 shards of 3 GB staged once to local NVMe sustain an average trickle of about 2.6 MB/s. Buffering one ready batch covers a 50 ms local NVMe p99 read delay, whereas vision and video clusters require hundreds of GB/s of balanced delivery. On the write path, writing 9.6 GB of unique state per node to local NVMe keeps each pause to 0.34 s (0.06\%) while draining asynchronously and publishing the manifest last. Priced by total delivery cost rather than dollars per gigabyte, storage succeeds in Fleet Law terms when input waits stay hidden and checkpoint pauses stay near zero, making save pause, drain time, and stall ratio the key dashboard signals.
+    We began by asking how fast storage must feed and save this fleet, and we can now answer for our job. The feeding side turned out to be easy. The job reads 6 TB in a month, about 2.6 MB/s on average, from shards copied to local drives before training starts. One batch kept ready is enough to hide a slow local read. An image job on the same machines would need far more.
 
-    \notecue{Next}{The next slide distills Lecture 4's five takeaways.}
+    The saving side took more thought. The job writes 10.6 PB in 4,320 saves. Each node writes only its own share to its own drives, so training stops for 0.34 s, and the rest of the copying happens while the GPUs work. The manifest is written last, so a half-finished checkpoint is never mistaken for a complete one.
+
+    Good storage is hardly noticed. An operator can confirm this by watching three numbers, namely the pause at each save, the time to finish the background copy, and the share of each step spent waiting for input.
   }
 \end{frame}
 
@@ -824,9 +842,9 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These five takeaways match each segment of the lecture. They recap scoped tier bandwidth and the 5\% miss penalty, the input-demand equation at the slowest stage, sharding to prevent metadata meltdowns, write-once staged checkpoints committed by manifest, and versioned keyed writes priced by total delivery cost.
+    These five points follow the order of the lecture. A bandwidth figure means little until we know who shares it, and a few slow misses can take most of the time. What the GPUs demand comes from a short equation, and the slowest stage decides what they receive. Large shards protect the metadata server.
 
-    \notecue{Next}{The next slide poses three open storage architecture questions.}
+    A checkpoint is written once, locally first, and it counts only when its manifest is published. Finally, data that is versioned and written under fixed keys can be replayed safely, and the right place to keep it depends on the whole bill, not on the price per gigabyte.
   }
 \end{frame}
 
@@ -839,11 +857,13 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
-    Each prompt stretches current storage architecture forward. The first asks how to bound synthetic-data provenance budgets. The second considers placing Compute Express Link (CXL) pooled memory, whose 200 to 500 ns latency sits between 100 ns DRAM and 100 \textmu s NVMe, for prefetch queues or recommender embedding tables. The third asks how to arbitrate shared-PFS priority between checkpoint drains and live input reads.
+    These questions do not have settled answers. For generated data, a complete history of each sample helps us trace problems, but the history itself takes space.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide or assign one question as a brief reflection.}
+    The second question concerns Compute Express Link (CXL), a connection that lets machines use extra memory outside their own DRAM. It answers in 200 to 500 ns, between DRAM and NVMe. Queues of ready batches are one candidate to move there.
 
-    \notecue{Next}{The next slide lists Chapter 4 reading and primary papers.}
+    The third has a cost on either side. Delaying checkpoints leaves more work at risk, and delaying reads leaves GPUs idle.
+
+    \notecue{Teach}{In a 50-minute class, skip this slide or assign one question as a short written reflection.}
   }
 \end{frame}
 
@@ -860,9 +880,9 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Read Chapter 4 (\S4.3 to \S4.8), work through the self-checks, redo Napkin Math 4.7 for a 70B model on 64 nodes, and explore the online interactive figures \emph{Data Pipeline Overlap} and \emph{Checkpoint Staging Pipeline}. The five external sources anchor WebDataset sharding (Aizman et al.), tail hedging (Dean and Barroso), streaming exactly-once semantics (Akidau et al.), MLPerf Storage v1.0, and DeepSeek 3FS.
+    Begin with the chapter sections listed first, and answer the self-check questions as you read. Then redo the checkpoint calculation for a smaller model on 64 nodes, which tests whether the method is clear without our numbers to lean on. The two interactive figures cover the overlap of loading and computing, and the checkpoint timeline.
 
-    \notecue{Next}{The closing slide previews how Lecture 5 builds on this physical foundation.}
+    The papers go deeper into single topics from today. Aizman and colleagues explain sharding, Dean and Barroso explain slow reads at scale, and Akidau and colleagues explain safe replay. The last two entries are the sources of the benchmark plot and the 3FS plot.
   }
 \end{frame}
 
@@ -875,9 +895,11 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Photo: an NVIDIA HGX B200 board with eight accelerators (Pokiiri, CC BY-SA 4.0, Wikimedia Commons).}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Part I ends at the storage layer, which feeds input pipelines continuously and saves checkpoints a few times per hour. Part II (Distributed Execution) moves up to collective operations that exchange gradients between accelerators on every step. Lecture 5 applies Lecture 3's $\alpha$-$\beta$ model to price AllReduce, AllToAll, AllGather (concatenating shards onto every rank), and ReduceScatter (combining values and leaving each rank one shard).
+    Storage was the last piece of the physical fleet. We now have accelerators, a network that joins them, and storage that feeds and saves them. The next part of the course puts them to work on one model together.
 
-    \notecue{Next}{Lecture 5 opens with Uber's 128-GPU Horovod speedup, which replaced parameter servers with ring AllReduce.}
+    Storage is busy now and then, but the GPUs must exchange gradients at every training step. Lecture 5 asks how long that exchange takes, using the latency and bandwidth model from Lecture 3.
+
+    \notecue{Next}{We will start with a case from Uber, where 128 GPUs delivered only a part of the speed they should have, and ask where the rest went.}
   }
 \end{frame}
 

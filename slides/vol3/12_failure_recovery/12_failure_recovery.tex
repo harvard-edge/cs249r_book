@@ -64,11 +64,9 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 11 made the trajectory record durable across worker crashes. This lecture addresses what the runtime must do when the external world is already half changed. Recording a step locally never undoes a remote side effect, so recovery requires evidence, ordered cleanup, pre-commitment checks, and loop bounds.
+  In the last lecture, the agent's record survived a worker crash, so a replacement could pick up where the first worker stopped. That record, however, lives on our side. If the agent asked a cloud service to start a machine, the log can say so, but writing it down neither confirms that the machine exists nor switches it off. Today we ask what the runtime must do when the world outside the log is already half changed. The sentence on this slide is the short answer, and the rest of the lecture explains each part of it.
 
-  \notecue{Teach}{Read the thesis aloud once. The full deck runs 70.5 minutes; skipping the two Optional slides (jitter and bulkheads, open questions) leaves a 67.5-minute Core path that trims toward a 50-minute class by tightening pair discussions.}
-
-  \notecue{Next}{Slide 2 opens with Knight Capital's 2012 rollback to test why recovery actions need the same checks as forward work.}
+  \notecue{Teach}{Read the thesis aloud once. The full deck runs 70.5 minutes. Skipping the two Optional slides (jitter and bulkheads, open questions) leaves 67.5 minutes; shorten the pair discussions to approach a 50-minute class.}
 }
 \mlsystitle{Failure Recovery}{A durable record does not change the world, so recovery decides on incomplete evidence: settle first, compensate in order, check before the point of no return, and stop loops that raise no error.}{cover_scheduling_blueprint.png}
 
@@ -91,15 +89,11 @@
   \mlsyscredit{Photo: Carol M. Highsmith, Library of Congress, public domain, Wikimedia Commons. Facts: U.S. SEC, Release No. 34-70694 (2013), paras. 12 to 16 and 27; Failure Recovery, War Story 12.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Improvised recovery can widen a fault, as a 2012 trading failure at Knight Capital (War Story 12.1) shows. On 1 August 2012, Knight Capital's automated equity order router, SMARS, ran on eight servers for the New York Stock Exchange (NYSE) Retail Liquidity Program (RLP), a newly launched exchange program. A deployment updated seven servers and missed the eighth, leaving Power Peg, a function retired in 2003. The router normally splits each incoming parent order into smaller child orders for execution. A reused flag triggered Power Peg, streaming child orders without counting completed executions (fills). Operators uninstalled the new code from the other seven servers. Predict what happened next.
+    We begin with a recovery that made things worse. Knight Capital was a trading firm whose router sent stock orders to the exchange from eight servers. On 1 August 2012 the firm had installed new software on seven of them and missed the eighth. That server still held a function called Power Peg, which the firm had stopped using in 2003. The new software reused an old internal flag, and on the eighth server that flag woke Power Peg. It kept sending orders because it did not count the trades already completed. The operators then removed the new code from the other seven servers. Predict what happened next.
 
-    \notecue{Check}{The answer is C. Removing the new code exposed the retired Power Peg flag on all eight servers, compounding the outage. Option A is tempting because rollbacks feel safe, while B assumes no effect. A live rollback requires the same checks as forward work.}
-
-    \notecue{Watch for}{Lecture 1's remediation agent faces this exact hazard every time it reverts production configuration.}
+    \notecue{Check}{The answer is C. The flag arrived with the incoming orders, so removing the new code did not remove the flag. The seven servers now read it the old way and ran Power Peg too. Answer A assumes that going back to the previous version is always safe. Answer B overlooks that the new code was what kept those seven servers away from Power Peg.}
 
     \notecue{Teach}{Give one minute for a finger vote among A, B, and C before revealing C.}
-
-    \notecue{Next}{Slide 3 examines the official enforcement order and the realized loss from those 45 minutes.}
   }
 \end{frame}
 
@@ -123,9 +117,11 @@
   \mlsyscredit{U.S. Securities and Exchange Commission, Release No. 34-70694, Knight Capital Americas LLC (16 Oct 2013), para. 27 (excerpt) and para. 17.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    That live rollback turned a one-server defect into a fleet-wide loss, documented in U.S. Securities and Exchange Commission (SEC) Release 34-70694 (October 2013), the enforcement settlement on the outage. Paragraph 27 confirms that uninstalling RLP from the seven updated servers routed all eight onto Power Peg. Paragraph 17 records the toll over about 45 minutes. Incoming traffic of 212 parent orders triggered 4 million executions across 154 stocks, exceeding 397 million shares and producing a \$460 million realized loss. Although SMARS logged every order, nothing outside it could halt dispatch, and staff ignored 97 pre-open e-mails reading ``Power Peg disabled.'' Keep three questions in view for the synthesis, namely what checks belonged before launch, what should have halted the router, and why the rollback failed.
+    The quotation comes from the U.S. Securities and Exchange Commission (SEC), which investigated the failure. RLP is the new code, named for the Retail Liquidity Program that the exchange was launching. The diagram draws what the quotation says. Before the rollback, one server ran the retired path. After it, all eight did. In about 45 minutes, 212 incoming orders turned into 4 million trades, and the firm lost \$460 million.
 
-    \notecue{Next}{Slide 4 recalls what Lecture 11's durable log establishes after a crash, and what it leaves unsettled.}
+    Nothing outside the router could halt it. Staff had also received 97 automated e-mails about Power Peg before the market opened, but nobody treated them as an alarm.
+
+    We return to Knight at the end, so keep three questions in mind. What should have been checked before the new code went live? What should have stopped the router? Why did the rollback fail? The remediation agent from Lecture 1 also changes and reverts live configuration, so these questions apply to it as well.
   }
 \end{frame}
 
@@ -146,13 +142,11 @@
   \end{columns}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Just as logging orders never undid SMARS's trades, a durable agent log records intent without changing external state. Recall from Lecture 11 what happens when a worker crashes right after dispatching test\_r18. Five settled log entries precede one dashed unresolved intent. Before reading on, recall what the crashed worker wrote before dispatch, how the replacement rebuilds control state, and whether the replacement can tell from the log alone if test\_r18 executed.
+    Knight's router logged every order it sent, and the log did not undo a single trade. An agent's log has the same limit. The drawing shows the log we built in Lecture 11, with five settled entries and one dashed entry for a test that was sent just before the worker crashed. Say what the worker wrote before it sent the test, how the replacement works out where the task stood, and whether it can tell that the test ran.
 
-    \notecue{Check}{Before dispatching test\_r18, the worker wrote a durable intent. The replacement worker folds control state from the log and checkpoint without resampling the model. From the log alone, it cannot determine whether test\_r18 executed, so the outcome stays unknown. A tempting answer is yes, because the record survived, yet the log records only intent and replies rather than remote state. This lecture begins right there, where the record survived while external state may be half changed.}
+    \notecue{Check}{The worker first wrote a durable intent, a saved statement of what it was about to do. The replacement rebuilds the control state by reading the log. It does not ask the model again, because the model might answer differently. It cannot tell whether the test ran. We might expect that it can, since the log survived, but the log holds only what we meant to do and what we heard back. Without a reply, the outcome is unknown.}
 
-    \notecue{Teach}{Give 60 seconds of silent retrieval from Lecture 11 before revealing the summary points.}
-
-    \notecue{Next}{Slide 5 frames the driving question and maps recovery onto the H·S·A exposure axes.}
+    \notecue{Teach}{Give 60 seconds of silent retrieval before revealing the summary points.}
   }
 \end{frame}
 
@@ -170,9 +164,9 @@
   \end{columns}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    That gap between a surviving record and changed remote state frames today's driving question, asking why an agent that records every step can still leave the world half changed. On Lecture 1's H·S·A exposure locator, horizon (H) and authority (A) are lit because Lecture 11 made trajectory state (S) durable, so this lecture turns to external effects outside the log. Across a long horizon, every authorized action, such as a sent message, a provisioned cloud virtual machine (VM), a payment, or a published release, leaves cleanup obligations that local undo cannot reverse. This is the third of five lectures on the runtime layer of the stack, which every section divider highlights.
+    That unknown outcome leads to the question for the day. An agent can record every step it takes and still leave the world half changed.
 
-    \notecue{Next}{Slide 6 previews the five segment goals and the running repair and remediation cases.}
+    The axes are the three exposures from Lecture 1. Horizon is how long the agent runs, state is what it must remember, and authority is what it is allowed to change. Lecture 11 took care of state, so that axis is gray today. The other two work together. Each time an agent uses its authority to start a cloud machine or publish a release, it may leave something that has to be cleaned up later. The longer it runs, the more of these duties it collects. Restarting the agent does not remove them, so the runtime has to keep track of them and settle them.
   }
 \end{frame}
 
@@ -188,9 +182,9 @@
   \hsathread{closes the horizon and authority exposures}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Answering that driving question spans five segments, with each goal and thumbnail previewing one core mechanism. The running case follows Lecture 1's repair agent working on the connection-pool race. To test patch r18, it provisions a temporary integration environment (env\_r18\_01 once created) and must release it afterward. Lecture 1's remediation agent, which modifies live fleet configuration, returns in Segment 3 for irreversible steps.
+    The five goals follow the five segments of the lecture. They move from a single lost reply to failures that many agents share.
 
-    \notecue{Next}{Slide 7 opens Segment 1 on classifying unknown effects and registering cleanup before dispatch.}
+    Two agents from Lecture 1 carry the examples. The repair agent is fixing a race in a connection pool. To test its patch, revision r18, it asks a cloud service for a temporary test environment, and that environment must be released afterward. We will call it env\_r18\_01 once it exists. The remediation agent changes the configuration of live servers. It returns in the third segment, where some steps cannot be undone.
   }
 \end{frame}
 
@@ -199,9 +193,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  After seeing how a crash leaves the last intent unresolved, Segment 1 answers what the runtime owes for an effect it cannot see. It classifies unobserved outcomes, defines what compensation restores, and registers dependency-ordered cleanup before external effects exist.
-
-  \notecue{Next}{Slide 8 shows how a real cloud API can execute an action even when the client sees only a timeout.}
+  The crash left us with one operation whose outcome we could not see. This first segment asks what the runtime owes in that situation. We need to know what it may believe, what a cleanup can restore, and when that cleanup must be written down.
 }
 \mlsysdivider{What does the runtime owe for an effect it cannot see?}{Failure Recovery, \S12.2 and \S12.3}
 \section{Settlement}
@@ -222,11 +214,13 @@
   \mlsyscredit{Amazon EC2 Developer Guide, ``Ensuring idempotency in Amazon EC2 API requests'' (read 19 Oct 2026). Failure Recovery, \S12.2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To see why timeouts never prove non-execution in practice, trace a provisioning call to Amazon EC2, Amazon's cloud virtual-machine service. The agent creates an instance with a client token, a unique key serving as Lecture 7's operation identity. The instance starts, the reply drops, and the client sees a timeout. Retrying with the same token returns the original instance, whereas the EC2 guide warns that an unkeyed retry without that token creates duplicates. Likewise, in the EC2 API Reference's sample response (read 19 October 2026), TerminateInstances replies only with shutting-down, proving request acceptance rather than confirmed deletion. This sharpens Lecture 10's settlement rule into three mutually exclusive outcome states. Every dispatched operation is established, established absent, or unknown. Outcomes start unknown and change only on correlated evidence, meaning proof tied directly to that specific operation identifier; if provision\_test\_env\_r18 times out, it stays unknown with its reservation and owner intact.
+    An outcome can be lost without a crash. Here the agent asks Amazon EC2, a service that rents virtual machines, to start one. Follow the diagram from the top. The machine starts, but the reply is lost, and the agent sees only a timeout. The timeout tells us that we stopped waiting. It does not tell us that nothing happened, and Amazon's own guide warns that a careless repeat can create extra resources.
 
-    \notecue{Watch for}{A timeout records only a deadline, never absence of an effect. Pending statuses and empty lookups during in-flight windows also leave outcomes unknown.}
+    The token t1 is the operation identity we met in Lecture 7. When the agent repeats the request with the same token, the service recognizes it and returns the first machine.
 
-    \notecue{Next}{Slide 9 defines how compensation restores declared conditions after an established remote effect when local rollback cannot reverse it.}
+    So every operation we send is in one of three states. It is established when evidence shows that it happened, established absent when evidence shows that it did not, and unknown until then. Only evidence about that particular operation can settle it.
+
+    \notecue{Watch for}{An empty lookup does not prove absence. The original request may still be on its way and take effect seconds later.}
   }
 \end{frame}
 
@@ -239,11 +233,13 @@
   \mlsyscredit{Failure Recovery, \S12.3.2, equation 2 and Definition 12.2.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Once a remote effect like env\_r18\_01 is established, no all-or-nothing distributed transaction spans the runtime log and external services, so local rollback cannot reverse it. Definition 12.2 and equation 2 therefore define compensation as a separately committed forward operation that restores declared predicates (true-or-false conditions about the world) in a set $P$, yielding $S_{\text{comp}} \equiv_P S_{\text{pre}}$. For env\_r18\_01, two predicates in $P$, allocated and depended on by an admitted test, toggle from false to true and back to false while billing charges and audit records stay outside $P$. Restoring local snapshot ws\_r18 resets files on disk without releasing the remote billed VM, and if a peer workflow attaches to env\_r18\_01, live admission checks on active dependencies block release.
+    Suppose the evidence arrives and the test environment does exist. When we are finished with it, we cannot roll it back. The cloud service keeps its own records, and no single transaction covers both those records and our log. What we can do is send a new request that releases the environment. That new request is called compensation.
 
-    \notecue{Watch for}{Compensation is not a guaranteed undo. It is new forward work that can itself fail and require settlement.}
+    The table shows what it restores. After the release, the environment is no longer allocated and no test depends on it, as before. Those two conditions form the set P, the list of things we promise to restore, and the equation claims nothing beyond that list. The last row is not in P. The bill and the audit records remain, much as returning a rental car does not refund the days it was used.
 
-    \notecue{Next}{Slide 10 tests when cleanup must be registered using a real workflow example.}
+    Restoring the agent's own workspace is no substitute. It resets files on our side while the remote environment keeps running.
+
+    \notecue{Watch for}{Compensation is a request like any other. It can fail or time out, and then it must be settled too.}
   }
 \end{frame}
 
@@ -269,15 +265,13 @@ defer func() {
   \mlsyscredit{temporalio/samples-go, saga/workflow.go (commit 014be0f, 2022), excerpt; ``...'' marks omitted code. Gray 1981; Failure Recovery, \S12.2 footnote 2 and \S12.3.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    When cleanup is registered decides whether it survives a lost reply. This Go code excerpt from Temporal (Lecture 11's durable-execution engine, temporalio/samples-go, saga/workflow.go) shows a money-transfer saga, a workflow pairing each step with a compensating action. Placed after the Withdraw error check, Go's defer statement schedules WithdrawCompensation on later errors, mirroring Jim Gray's 1981 design logging compensators only after return. Suppose Withdraw commits at the bank while every reply drops, failing after its 3 total attempts (an initial call plus two retries; MaximumAttempts set to 3). Predict what compensates it.
+    If cleanup is a separate request, something has to remember to send it. This code shows one common way. It is a published example for Temporal, the workflow engine we used in Lecture 11, and it moves money between accounts.
 
-    \notecue{Check}{The answer is B. Returning early on err skips the defer registration line, leaving no cleanup record so the funds leak. Option A is tempting when assuming automatic framework tracking, while C assumes a failed call had no external effect.}
+    The order of the lines is what matters. The code calls Withdraw first. If the call returns an error, the function returns at once. Only after that check does defer, a Go statement that schedules work for when the function ends, set up the compensation. Now suppose the bank takes the money but every reply is lost. Decide what puts the money back.
 
-    \notecue{Watch for}{Without an idempotent withdrawal (one safe to repeat without repeating the debit), those three attempts can withdraw the funds multiple times before returning an error.}
+    \notecue{Check}{The answer is B. Lost replies look like an error, so the function leaves before it reaches the defer line. No compensation was recorded, and the money stays withdrawn. Answer A trusts the framework to remember the step, but nothing told it to. Answer C reads the error as proof that no money moved, which is the same mistake as reading a timeout as a failure.}
 
     \notecue{Teach}{Give one minute in pairs to pick A, B, or C before revealing B.}
-
-    \notecue{Next}{Slide 11 shows how a trajectory saga closes this hole by registering cleanup before dispatch.}
   }
 \end{frame}
 
@@ -287,9 +281,11 @@ defer func() {
   \mlsyscredit{Redrawn from Failure Recovery, fig.~1 and table 1 (\S12.3.1 to \S12.3.4; Explore: Trajectory Saga on mlsysbook.ai).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To close that lost-reply and crash window, Definition 12.1 defines the trajectory saga by applying Lecture 11's durable-intent rule to cleanup itself. First, before dispatch, the runtime appends one record holding the forward intent for provision\_test\_env\_r18, its scope, its reservation, and a cleanup template for release\_test\_env\_r18 with an empty target field so a lost reply or crash cannot leak a billed VM. Next, the runtime dispatches the request. Correlated evidence binds env\_r18\_01 to the template, while a lost reply leaves the outcome unknown with an owner assigned to run Lecture 7's reconciliation query (probing the endpoint to recover the missing result). Finally, release runs as an admitted operation after the test ends and artifacts are saved, while unrelated scratch deletion runs independently. Confirmed release closes the obligation on evidence, whereas a failed or unconfirmed release keeps it retained and owned.
+    The repair is to change the order and write down the cleanup before sending the request. Lecture 11 did this for the action itself, and here we do it for the cleanup as well.
 
-    \notecue{Next}{Slide 12 compares sequential reverse-stack cleanup against an acyclic cleanup graph.}
+    Start at the top left. The runtime saves the request it is about to make together with the cleanup it will owe. The environment has no name yet, so that field stays blank. Then the runtime sends the request. If a reply comes back, the name env\_r18\_01 fills the blank. If the reply is lost, the outcome is unknown, but the record already exists and has an owner. A crash can no longer make us forget the duty.
+
+    The lower half is the cleanup. The environment can be released only after the test has ended and its result files have been saved. The duty closes when evidence confirms the release. Without that evidence it stays open. This whole arrangement is called a trajectory saga.
   }
 \end{frame}
 
@@ -302,15 +298,11 @@ defer func() {
   \mlsyscredit{Failure Recovery, Exercise 1 (hypothetical durations) and \S12.3.4. Times derived.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Because cleanup steps have distinct prerequisites, a reverse stack stalls unrelated work. With illustrative durations once admitted, ending the test takes 30 s, preserving artifacts 20 s, releasing the environment 40 s after both, revoking the credential 5 s after release, and deleting unrelated scratch 10 s. Estimate reverse-stack versus parallel-graph time, and trace a lost test-cancel reply.
+    In the last diagram, the release had to wait for two other steps. We can use that structure to save time. The simplest cleanup is a reverse stack, which undoes everything one step at a time, last to first. The alternative is a graph in which each step waits only for the steps it needs. Using the illustrative times on the slide, estimate how long each one takes. Then suppose the reply to the cancel request for the test is lost, and work out which steps must stop.
 
-    \notecue{Check}{A reverse stack totals $30+20+40+5+10 = 105\text{ s}$. Parallel graph execution finishes on its longest path ($30+40+5 = 75\text{ s}$), overlapping artifacts and scratch to save 30 s. A tempting assumption is that a lost cancel reply stalls every later step, as a reverse stack does, yet in the graph only direct and indirect dependents (release and revoke) block while artifacts and scratch still settle.}
-
-    \notecue{Watch for}{Cleanup graphs must be acyclic (free of cycles). Branch-scoped compensation (\S12.3.5) adds reference counts so abandoning one branch releases only exclusively owned resources.}
+    \notecue{Check}{One at a time, the steps add up to 105 seconds. In the graph, the longest chain sets the time. Ending the test, releasing the environment, and revoking the credential take $30+40+5=75$ seconds, and the other steps run alongside. When the cancel reply is lost, we do not know that the test has ended, so the release and the revocation wait. Saving artifacts and deleting scratch files still go ahead. In a stack, everything behind the lost reply would wait.}
 
     \notecue{Teach}{Give pairs two minutes to compute both totals and trace the lost reply before revealing the solution.}
-
-    \notecue{Next}{Segment 1 settled outcome states and pre-registered cleanup graphs; Segment 2 (Slide 13) decides whether to retry, repair, unwind, or escalate.}
   }
 \end{frame}
 
@@ -319,9 +311,7 @@ defer func() {
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Knowing how to unwind an established effect does not mean unwinding is always best when healthy work already exists. Segment 2 answers when to retry, repair in place, unwind, or escalate by ordering every recovery choice by evidence, admission, and expected cost.
-
-  \notecue{Next}{Slide 14 lays out the strict three-stage decision order of evidence, admission, and expected cost.}
+  We now know how to unwind an effect that has happened. Unwinding is not always the right choice, because it can throw away work that is still good. This segment asks how the runtime chooses among trying again, repairing, unwinding, and handing the problem to a person.
 }
 \mlsysdivider{Retry, repair, unwind, or hand off?}{Failure Recovery, \S12.4}
 \section{Repair}
@@ -332,11 +322,15 @@ defer func() {
   \mlsyscredit{Redrawn from Failure Recovery, figure 2 and table 2 (\S12.4.1 to \S12.4.3).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Why must evidence govern recovery before cost? Recall from Lecture 2 that intrinsic self-review without new evidence lowered accuracy while external checks raised it. Comparing code repair against fresh resampling under matched budgets, Olausson et al. (2024) likewise found modest, variable gains unless strong external feedback was supplied, so repair success rate $p$ must be measured per failure class and feedback source. Recovery therefore runs in three stages. First, evidence class separates an unknown outcome, which requires settlement or a verified repeat contract (Lecture 7's safe repeat behavior or endpoint deduplication), from outcomes established absent (confirmed never to have run, such as rejected before dispatch) or established, which permit new proposals, repair, or compensation. Next, Lecture 10's admission rules apply without exemption (authority, budget with finalization reserve, deadline), holding or escalating if nothing qualifies. Finally, surviving options are ranked by future expected cost alone, ignoring sunk cost.
+    When something fails, it is natural to reach for the cheapest fix. This chart considers cost last, and the order is the point of the slide.
 
-    \notecue{Watch for}{Cost must come last. An inexpensive repair that uses an expired grant or breaches the worst-case dollar cap must never run.}
+    The first question is what we know about the effect. If the outcome is unknown, we wait or ask the service, and we repeat the request only if the service makes a repeat safe. If we know that the effect did or did not happen, more choices open. We can propose something new, repair, or compensate.
 
-    \notecue{Next}{Slide 15 tests this decision order across three failures that all tempt a simple retry.}
+    The second question is what we are allowed to do. Recovery gets no exemption, so every option still needs permission, budget, and time. If no option qualifies, the runtime holds the work or hands it to a person.
+
+    Only then does cost rank the options that remain. It counts the cost still ahead of us, because money already spent is gone whichever way we choose.
+
+    \notecue{Watch for}{A cheap repair may still be forbidden. If its permission has expired, or its worst case exceeds the remaining budget, it must not run.}
   }
 \end{frame}
 
@@ -359,13 +353,11 @@ defer func() {
   \mlsyscredit{Failure Recovery, \S12.4.1 and table 2; Checkpoint 12.2.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    To apply that evidence-first order, test three failures that all invite the phrase ``try again'' yet belong to distinct evidence classes. Card 1 is a provisioning timeout, Card 2 is a mutating HTTP 429 (rate-limit error on a state-changing call), and Card 3 is a local validator reject. Name each evidence class and allowed recovery before reading on.
+    Here are three failures that many people would answer with the same words, ``try again.'' In the first, a request to create an environment timed out. In the second, a service answered a request that changes data with a rate-limit error, which means too many requests arrived. In the third, our own checker rejected a test configuration before it was sent. For each one, say what we know about the effect, and then which recoveries are allowed.
 
-    \notecue{Check}{Card 1 leaves the outcome unknown, permitting only a probe, a verified repeat, or an owned hold; a tempting fresh create risks two billed VMs. Card 2 depends on the endpoint's contract: a rate-limit error proves non-execution only when the endpoint guarantees rejection before state changes, and retrying otherwise requires deduplication by operation ID; backoff (waiting between attempts) times a safe retry without making an unverified one safe. Card 3 never left the host, permitting bounded repair or unwind-and-rebuild; treating it as hardest because it looks like a bug is tempting, yet nothing escaped.}
+    \notecue{Check}{The first outcome is unknown. The environment may exist, and a second create could leave us paying for two. The second depends on the service's contract. A rate limit sounds like a refusal, but it proves that nothing happened only if the service promises to refuse before changing anything. Waiting longer between attempts does not make an unsafe repeat safe. The third never left our machine, so the effect is established absent. It looks most like a bug, yet it leaves us the most freedom.}
 
     \notecue{Teach}{Give one minute solo and one minute in pairs to classify each card before revealing the diagnosis.}
-
-    \notecue{Next}{Slide 16 computes when attempting one bounded local repair beats unwinding and rebuilding right away.}
   }
 \end{frame}
 
@@ -390,11 +382,13 @@ defer func() {
   \mlsyscredit{Failure Recovery, Napkin Math 12.1, equations 3 and 4 (hypothetical inputs; \$3 and \$15 per million input and output tokens). Derived.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Once a local validation rejection clears evidence and admission, stage 3 prices repair against immediate unwind. In Napkin Math 12.1 (equations 3 and 4, illustrative \$3 and \$15 per million input and output tokens), env\_r18\_01 is healthy. Unwinding takes 40.6 s, and rebuilding to matched readiness takes 46 s with 38,500 input and 3,100 output tokens ($C_{\text{fallback}} = 86.6\text{ s}$, \$0.162). One isolated repair sends 2,390 input tokens (0.09 s prompt prefill), generates 180 output tokens at 50/s, and adds 0.4 s validation ($C_{\text{repair}} = 4.09\text{ s}$, \$0.00987). Under $\mathbb{E}[C] = C_{\text{repair}} + (1-p)C_{\text{fallback}}$, repair first pays when $p > C_{\text{repair}}/C_{\text{fallback}}$, namely 4.7 percent in seconds and 6.1 percent in dollars, so one in 16 (6.25 percent) clears both. At $p = 0.5$, expected time drops to 47.39 s (45.3 percent less), whereas cheaper fallbacks raise $p^*$ toward 1.
+    The third card left us with two allowed options, so cost can now decide between them. The environment is healthy, and only the test configuration was rejected. We can ask the model to correct the configuration, or we can tear everything down and rebuild to the same ready state.
 
-    \notecue{Watch for}{Compare both paths at the identical readiness endpoint, and cap repair attempts at admission so renaming a step cannot reset the counter.}
+    A rebuild takes 86.6 seconds and one repair attempt about 4. If the repair fails, we have paid for it and must still rebuild. The formula says this. We always pay for the repair, and we pay for the rebuild with probability $1-p$, the chance that the repair fails.
 
-    \notecue{Next}{Segment 2 ranked admissible recoveries assuming compensation stays available; Segment 3 (Slide 17) handles irreversible steps that remove the fallback.}
+    Repair comes out ahead once $p$ exceeds the repair cost divided by the rebuild cost. On the chart, that is where the sloping lines cross the dashed one, near the left edge. One success in 16 is enough for both time and money. If rebuilding were cheaper, the crossing would move to the right.
+
+    \notecue{Watch for}{The success rate must be measured for each kind of failure. Olausson and colleagues (2024) found that code repair often gained little over fresh samples unless the feedback was strong.}
   }
 \end{frame}
 
@@ -403,9 +397,7 @@ defer func() {
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  When a step cannot be undone within the agent's authority, no compensating fallback remains afterward. Segment 3 answers where checks must run ahead of a point of no return, how to structure plans around it, and how to price the irreversible loss that remains.
-
-  \notecue{Next}{Slide 18 examines a real fleet-wide irreversible update from July 2024.}
+  The last calculation assumed that we could always fall back on unwinding. Some steps take that option away, because nothing the agent is allowed to do can reverse them. This segment asks where our checks belong when a plan contains such a step, and how much loss remains.
 }
 \mlsysdivider{Where must checks run when a step cannot be undone?}{Failure Recovery, \S12.5}
 \section{Pivots}
@@ -427,11 +419,13 @@ defer func() {
   \mlsyscredit{Photo: reivax, CC BY-SA 2.0, Wikimedia Commons. CrowdStrike, Preliminary Post Incident Review, executive summary (24 Jul 2024). Device estimate: Microsoft blog, 20 Jul 2024. Window derived.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To see why checks belong before an irreversible step, consider the 19 July 2024 outage involving CrowdStrike, a cybersecurity vendor whose endpoint sensor runs on Windows machines worldwide. At 04:09 UTC, CrowdStrike published a content update globally to every Windows host running its sensor, then reverted it 78 minutes later at 05:27 UTC. Microsoft estimated 8.5 million Windows devices crashed (under 1 percent of all Windows hosts), disrupting operations such as Dulles Airport. In its 24 July 2024 Preliminary Post Incident Review, CrowdStrike recommended staggered deployment, starting with a canary deployment to a small subset of systems before wider rollout. Pushing globally at once was the irreversible step, whereas a canary check beforehand would have confined crashes to that small slice.
+    July 2024 showed what an irreversible step looks like at scale. CrowdStrike sells security software that runs on Windows computers around the world. On 19 July it sent a content update to all of them at once, and Microsoft estimated that 8.5 million devices crashed. The photograph shows one of the screens at Dulles Airport that day.
 
-    \notecue{Watch for}{Reverting the update file did not undo crashes already triggered. Reversibility belongs to the external effect, not the configuration diff.}
+    The timeline shows that the company withdrew the update after 78 minutes. Withdrawing it protected computers that had not yet received it, but it did not undo the crashes that had already happened.
 
-    \notecue{Next}{Slide 19 classifies effects into local rollback, compensation, and irreversible commitment.}
+    The company's own review recommended a canary deployment, which sends a change to a small group first. Had this update gone to a small group, the crashes would have appeared there while every other computer was still working.
+
+    \notecue{Watch for}{Reverting a file is different from reversing its effect. The question to ask is whether the effect can be undone.}
   }
 \end{frame}
 
@@ -442,11 +436,13 @@ defer func() {
   \mlsyscredit{Failure Recovery, \S12.5.1 table 3 and Definition 12.3; Mehrotra et al., ICDCS 1992.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Because reversibility belongs to the external effect under a specific grant, the runtime checks three properties before acting, namely the target state, the recovery permitted by the grant, and the confirming evidence. Three recovery contracts result. A local snapshot restores tracked files without touching remote effects or charges. Compensation re-establishes declared predicates while leaving history intact and can itself fail. A commitment cannot be undone within the agent's authority, requiring explicit acceptance and follow-up. In 1992, Mehrotra et al. (ICDCS) modeled multidatabase transactions spanning independent databases by classifying subtransactions as compensatable, retriable, or pivot, allowing at most one pivot per transaction. Drawing on that model, Definition 12.3 defines a pivot as the single step in a plan region after which restoration ends. Dropping a table is compensable with backup-restore rights, yet it becomes a pivot under a narrower grant.
+    CrowdStrike could take back the file but not the crashes. Before it acts, then, the runtime should know which kind of effect it is about to cause. The three columns are the three possibilities.
 
-    \notecue{Watch for}{An endpoint named delete or a low privilege tier never implies reversibility. Classification belongs to the action under a specific grant.}
+    On the left, a snapshot restores local files and touches nothing outside them. In the middle, a new request releases the environment, although the logs and charges remain and the release can fail. On the right, the effect stays. Once a configuration has reached the whole fleet, its consequences cannot be recalled.
 
-    \notecue{Next}{Slide 20 demonstrates how to reorder a plan so every possible check precedes its single pivot.}
+    A step of the third kind is called a pivot. The term comes from database research by Mehrotra and colleagues in 1992, who allowed at most one pivot in a transaction. We will keep that rule for each region of a plan.
+
+    Whether a step is a pivot also depends on what the agent may do. Deleting a table can be repaired by an agent that is allowed to restore the backup. For an agent without that permission, the same call is a pivot.
   }
 \end{frame}
 
@@ -456,11 +452,15 @@ defer func() {
   \mlsyscredit{Redrawn from Failure Recovery, table 4 (\S12.5.2). Red: commitments.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    To see how reordering around a pivot prevents permanent damage, consider an authorized publishing agent releasing an artifact to a public registry and notifying recipients. The first plan is naive because it publishes before validating and bundles two commitments, publish and notify. If validation fails, the invalid package is already public beyond recall. The reordered plan arranges those steps into a commitment region. It validates signatures and dependencies locally, stages notes privately, confirms authority, and logs durable intent plus follow-up duties before publishing as the single pivot. Notification moves to a second region after publication evidence arrives. Post-publish checks, such as public mirror resolution, remain after the pivot as owned risks.
+    Because the pivot closes off the way back, what we do before it matters most. Consider an agent that publishes a software package to a public registry and then notifies the people who use it.
 
-    \notecue{Watch for}{Crossing the pivot never retires cleanup of temporary resources. A local outbox (a durable local log of outbound requests awaiting delivery) records only the notification duty while delivery still requires evidence.}
+    The first plan publishes in step 1 and validates in step 2. If the check fails, the faulty package is already public, and some people may have downloaded it. The second plan does the same work in another order. It validates the package, prepares the notes in private, and confirms approval before it publishes. Everything above the dashed line can still be thrown away.
 
-    \notecue{Next}{Slide 21 applies commitment regions to the remediation agent's canary and fleet rollout.}
+    A notification cannot be recalled either, so it gets a region of its own and waits for evidence that the package was published.
+
+    Some checks cannot move up. We can confirm that public mirrors find the package only after it is public. That check stays below the line and needs an owner.
+
+    \notecue{Watch for}{Passing the pivot does not cancel earlier cleanup. Temporary resources must still be released.}
   }
 \end{frame}
 
@@ -477,9 +477,11 @@ defer func() {
   \mlsyscredit{Photo: George McCaa, U.S. Bureau of Mines, public domain, Wikimedia Commons. Failure Recovery, Lighthouse 12.1.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Applying that commitment-region structure to infrastructure operations, Lighthouse 12.1 returns to Lecture 1's remediation agent responding to a service error spike. Its grants permit reading telemetry (live service metrics and logs), staging a configuration on a canary slice (named for the miner's canary pictured at left), and rolling out across the fleet after approval. Reverting the canary is compensable aside from requests already served, whereas fleet rollout with rolling restarts severs connections beyond the grant's undo capability. Every diagnostic and synthetic test (scripted test traffic probing the canary) therefore hoists ahead of the pivot. Lecture 10's human approval escrow, which pauses dispatch until an engineer approves it, sits directly at the pivot so an engineer's minute prevents the largest irreversible loss rather than delaying reversible telemetry reads.
+    The same ordering applies to the remediation agent, which changes live servers. Suppose a service begins returning errors and the agent has a fix. It first applies the fix to a canary, a small group of servers. The name comes from the birds that miners carried, because the bird showed signs of bad air before the miners did.
 
-    \notecue{Next}{Slide 22 quantifies how much expected irreversible loss a canary removes per task.}
+    If the canary goes wrong, the agent reverts it. A few requests were already served and cannot be recalled, but the configuration is restored. Rolling the change out to the fleet is different. It restarts servers and drops customers' connections, and nothing in the agent's permission can bring those back. The rollout is therefore the pivot, and every check that can use the canary runs before it.
+
+    The human approval from Lecture 10 belongs at this point too. A minute of an engineer's attention is worth most where a mistake cannot be taken back. It would be wasted on steps such as reading logs.
   }
 \end{frame}
 
@@ -506,15 +508,11 @@ defer func() {
   \mlsyscredit{Failure Recovery, Napkin Math 12.2 and equation 5 (scenario values). Derived.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    To price that pre-pivot check, Napkin Math 12.2 (equation 5) sets scenario values. A change is bad with 4 percent chance, costing \$12,000, with a \$20 attempt cost; a canary catches 80 percent, and reverting avoids 90 percent of caught damage. Estimate expected loss without and with the canary, and identify which lever cuts the remainder.
+    We can now ask what the canary is worth. The values are illustrative. Four changes in 100 are wrong, and a wrong change that reaches the fleet costs \$12,000. The canary catches 80 percent of the wrong ones. Reverting a caught change avoids 90 percent of its damage. Estimate the expected loss per task with and without the canary, and say where the remaining loss comes from.
 
-    \notecue{Check}{Loss is chance times cost times (1 minus catch times revert). Direct rollout loses $0.04{\times}\$12{,}000 = \$480$ per task. With the canary, caught residual ($0.04{\times}0.8{\times}\$12{,}000{\times}0.1 = \$38.40$) plus missed ($0.04{\times}0.2{\times}\$12{,}000 = \$96.00$) equals \$134.40 (3.6 times less), with 71.4 percent from misses. Raising catch rate to 90 percent saves \$43.20 per task, roughly 2.2 times the \$20 attempt cost. Cheaper tokens are tempting yet move only that attempt cost, not \$134.40.}
-
-    \notecue{Watch for}{That remaining \$134.40 is still 6.7 times the attempt cost and belongs in Lecture 1's cost per accepted task across every attempt.}
+    \notecue{Check}{Without the canary, 4 percent of \$12,000 is \$480. With it, the wrong changes fall into two groups. Those caught still do a tenth of their damage, which adds \$38.40. Those missed do all of it, which adds \$96. The total is \$134.40, and most of it comes from the misses. That makes the catch rate a good place to look for improvement. Raising it to 90 percent saves another \$43.20 per task, roughly twice the \$20 that the attempt itself costs. Cheaper model calls would lower that \$20 and leave the loss unchanged.}
 
     \notecue{Teach}{Give pairs two minutes to compute both losses and identify the lever for \$134.40 before revealing the bars.}
-
-    \notecue{Next}{Segment 3 bounded irreversible damage before the pivot while keeping post-pivot duties owned; Segment 4 (Slide 23) turns to stopping silent loops.}
   }
 \end{frame}
 
@@ -523,9 +521,7 @@ defer func() {
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Commitment regions bound irreversible damage, yet an agent whose every call is valid and error-free can still spin in place and burn its budget. Segment 4 answers how the runtime detects a loop that raises no error, prices late detection, and enforces a stop from outside the model.
-
-  \notecue{Next}{Slide 24 shows how a semantic watchdog detects oscillating workspace states over a bounded window.}
+  Putting checks before the pivot limits the damage an agent can do. It does not limit what the agent can waste. A run in which every call succeeds can still go in circles until its budget is gone. This segment asks how the runtime notices such a loop and how it stops it.
 }
 \mlsysdivider{How does the runtime stop a loop that raises no error?}{Failure Recovery, \S12.6}
 \section{Loops}
@@ -547,11 +543,13 @@ defer func() {
   \mlsyscredit{Redrawn from Failure Recovery, figure 3 (top) and equation 6; table 5 for the three signals.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Process heartbeats miss a busy loop when every tool call succeeds, as when the repair agent toggles between patches A and B on ws\_r18 while the same test fails. A semantic watchdog instead compares task-level evidence. Each turn, the runtime canonicalizes (normalizes) the declared task projection (specified task files, excluding timestamps and scratch) and computes its digest. Comparing the current digest against the last $m$ flags period-$l$ recurrence on a match $l$ turns back (equation 6), where period 1 is a no-op (no state change) and period 2 is this oscillation. Three fallible signals work together. Repeated digests catch loops, though planned backtracking repeats too while timestamp writes hide loops. The check signal requires Pareto improvement (at least one check improves and none gets worse), flagging stagnation when checks stall over an interval. Repeated action-outcome pairs flag stuck calls, though polling pending test\_r18 is legitimate and tracked by deadline instead.
+    An ordinary health check looks for a process that has gone quiet. A looping agent is busy, so that check reports nothing wrong. In the drawing, the repair agent tries patch A, then patch B, then A and B again, and the same test fails every time.
 
-    \notecue{Watch for}{No finite window proves a trajectory will never progress. The watchdog turns an undecidable halting question into an enforceable safety rule.}
+    The runtime therefore looks at the work itself. After each turn it takes the files that belong to the task, leaves out timestamps and scratch files, and computes a short fingerprint called a digest. When the current digest equals the one from two turns back, the files have returned to where they were.
 
-    \notecue{Next}{Slide 25 examines how a real agent harness implements stuck-loop detection before each step.}
+    A semantic watchdog combines this signal with two others. It asks whether any test has improved, and whether the same call keeps giving the same error. Each signal can mislead. An agent may return to an earlier version on purpose, and it may repeat a call while it waits for a slow job.
+
+    \notecue{Watch for}{A match is evidence, not proof. No finite history can show that a run will never make progress.}
   }
 \end{frame}
 
@@ -569,9 +567,11 @@ defer func() {
   \mlsyscredit{OpenHands 0.59.0: openhands/controller/stuck.py, lines 88 to 105 (comments); agent\_controller.py, lines 857 to 860.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Silent loops are common in practice. The MAST empirical failure-taxonomy study (developed in Lecture 18) analyzed 1,642 multi-agent traces and found step repetition to be the top failure mode at 15.7 percent, and single agents loop identically. OpenHands (release 0.59.0), a real agent harness, shows how production code detects stuck cycles before each step in stuck.py and agent\_controller.py. Its scenario 4 catches a two-step alternation across six steps where 1, 3, and 5 match while 2, 4, and 6 match. The harness combines that rule with four other detectors for the same action-observation four times, repeated errors, monologue, and a context-window loop. Before each step, \_is\_stuck() inspects runtime-controlled actions and observations while ignoring free-form reasoning text, raising AgentStuckInLoopError. Polling a slow job still triggers a false alarm on the repeated action-observation detector (scenario 1) unless pending jobs are excluded.
+    Loops like this are common enough that working systems look for them. In MAST, a study of 1,642 multi-agent traces, repeating a step was the most frequent failure, at 15.7 percent. The code here comes from OpenHands, an agent harness.
 
-    \notecue{Next}{Slide 26 prices how much money stopping a loop at turn 4 saves relative to a 50-turn ceiling.}
+    One of its detectors looks for the pattern we saw on the last slide. It takes the last six steps and asks whether steps 1, 3, and 5 match and steps 2, 4, and 6 match. Asking for three rounds makes it less likely to stop an agent that went back once on purpose. The harness runs this check before every step and raises an error when it finds a loop. It compares actions and their results, which the harness records itself, and it ignores what the model writes about its own progress.
+
+    \notecue{Watch for}{An agent that polls a slow job also repeats the same action and result. Unless pending jobs are excluded, another detector in this harness reports a loop.}
   }
 \end{frame}
 
@@ -597,15 +597,13 @@ defer func() {
   \mlsyscredit{Failure Recovery, Napkin Math 12.3 and the append-only resend of equation 2.9 (hypothetical prices). Derived.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    To price early detection against waiting for a cap, Napkin Math 12.3 uses hypothetical \$3 and \$15 prices per million input and output tokens. Input starts at 1,000 tokens and grows by 1,100 per turn, with 300 output tokens per turn, a 50-turn ceiling, and 10 s per turn. Predict ceiling cost divided by stop-at-4 cost.
+    A detector that waits for several rounds lets the loop run longer, and those turns cost money. On each turn the agent sends the whole conversation back to the model. The first input is 1,000 tokens, and every turn adds 1,100 more. Suppose a budget would end the loop at turn 50, while a watchdog could end it at turn 4. Predict how many times more the longer run costs.
 
-    \notecue{Check}{The answer is C (about 89 times). Lecture 2's append-only resend (resending history each turn) follows $I(h)=1000h+1100h(h-1)/2$. Running to turn 50 sends 1,397,500 input tokens for \$4.42 (8.33 min), whereas stopping after turn 4 sends 10,600 tokens for \$0.050 (40 s), an 88.7-fold ratio; stopping at turn 25 already cuts input 3.9 times. A tempting answer is A, scaling linearly as $50/4=12.5$, while B also understates quadratic growth.}
+    \notecue{Check}{The answer is C. If every turn cost the same, 50 turns would cost 12.5 times as much as 4, which is answer A. Later turns, however, resend everything that came before them, so the total grows with the square of the number of turns. The long run costs \$4.42 and the short one about 5 cents. Answer B allows for some of that growth but not enough.}
 
-    \notecue{Watch for}{Lecture 10's budget ceiling remains a backstop, tripping only after most spend is gone. Detection latency sets cost; Lecture 5's prefix caching flattens the curve, while detector overhead and false alarms cut net savings.}
+    \notecue{Watch for}{The budget limit from Lecture 10 is still needed, but it acts only after most of the money is spent. Real savings are smaller than 89 times, because prefix caching makes repeated input cheaper and false alarms cost something.}
 
-    \notecue{Teach}{Give one minute to vote A (12.5$\times$), B (25$\times$), or C (89$\times$) before revealing the curve.}
-
-    \notecue{Next}{Slide 27 shows how a watchdog finding becomes an enforced admission hold rather than a prompt hint.}
+    \notecue{Teach}{Give one minute to vote among A, B, and C before revealing the curve.}
   }
 \end{frame}
 
@@ -616,9 +614,11 @@ defer func() {
   \mlsyscredit{Redrawn from Failure Recovery, figure 3 (bottom) and table 6 (\S12.6.3).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Because prompt advice can be ignored while loop costs compound, a watchdog finding must trigger runtime enforcement. When the watchdog fires, the runtime logs the finding (observations, revisions, rule, and window) and sets a control hold (recorded as a pending\_control flag on Lecture 10's trajectory record), blocking new admissions. Policy then chooses among three responses. Bounded continuation stages a factual hold notice into the next prompt while admission still blocks repeats if the model ignores it. Controlled backtrack restores a clean private snapshot while preserving failed-branch evidence and leaving remote effects untouched. Ending model-directed repair moves the trajectory into finalization and evidence-based cleanup. As in Lecture 10's trajectory-level encapsulation, the runtime rather than prompt text governs continuation.
+    Finding a loop early helps only if something then stops it. We could add a warning to the prompt, but the model may ignore it and make the same call again. The runtime therefore records what it found and places a hold, so that no new work is admitted. The hold is outside the model and does not depend on its cooperation.
 
-    \notecue{Next}{Segment 4 contained one looping trajectory through detection latency and admission holds; Segment 5 (Slide 28) scales containment to shared dependencies and suspect runs.}
+    A policy then chooses one of three responses. It can let the agent continue for a limited number of tries, after telling it plainly what was observed. It can restore an earlier clean version of the files and keep a record of what failed, although this undoes nothing outside the workspace. Or it can end the model's part of the work and move to cleanup.
+
+    Two of the three responses keep the run alive. That is deliberate, because the detector can be wrong, and a false alarm should not end a useful repair.
   }
 \end{frame}
 
@@ -627,9 +627,7 @@ defer func() {
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Even when every trajectory stays within its own loop and budget limits, many trajectories sharing a degraded tool service can overwhelm it together, or one suspect run can threaten shared data. Segment 5 answers how coordinated retries, scoped circuit breakers, bulkheads, and incident holds contain both hazards.
-
-  \notecue{Next}{Slide 29 tests how uncoordinated retries multiply load across three stacked layers.}
+  So far we have watched one run at a time. Many runs may share the same test service, and when it slows down, runs that each obey their own limits can overwhelm it together. One suspect run can also threaten data that others use. This segment takes up both problems.
 }
 \mlsysdivider{What contains failures that many trajectories share?}{Failure Recovery, \S12.7 and \S12.8}
 \section{Containment}
@@ -652,15 +650,13 @@ defer func() {
   \mlsyscredit{AWS SDKs and Tools Reference Guide, ``Retry behavior'' (read 19 Oct 2026). Failure Recovery, \S12.7.2; Brooker 2019.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    When a shared dependency slows, retries meant to rescue one call can flood it. The AWS SDK, Amazon Web Services' client library for cloud APIs, defaults to 3 attempts (1 initial plus 2 retries) using capped exponential backoff with full jitter (equation 8, doubling the backoff ceiling up to a cap and drawing a uniform random delay). If three independent layers (agent loop, API gateway, and client library) each allow 3 attempts against an already failing dependency, predict how many requests reach the service.
+    When a shared service slows down, every caller wants to try again. Amazon's client library, quoted on the slide, makes three attempts by default, which is reasonable for one layer. Here three layers each make their own three attempts. They are the agent loop, the gateway that carries its calls, and the client library. No layer knows what the others are doing. The service is down, so every attempt fails. Predict how many requests one call sends to it.
 
-    \notecue{Check}{The answer is C. Independent retry layers multiply, sending $3{\times}3{\times}3 = 27$ requests where one retry owner sends 3. Option B (9) is tempting when counting only two layers, while A (3) assumes one retry owner. Production SDKs add a token-bucket retry quota (a finite credit pool) to halt retries during widespread failures.}
+    \notecue{Check}{The answer is C. Each attempt by the agent loop causes three by the gateway, and each of those causes three by the library, so the service receives $3\times3\times3=27$. Answer B stops one layer short. Answer A is what we would get if a single layer owned the retries, and that is the remedy. Each operation should have one retry owner and one shared limit.}
 
-    \notecue{Watch for}{Every retry still obeys settlement before retry on the same logical operation. Assign one retry owner per logical operation with one shared attempt budget.}
+    \notecue{Watch for}{The owner must still settle an unknown outcome, or have a contract that makes a repeat safe, before it retries.}
 
     \notecue{Teach}{Take a vote among A (3), B (9), and C (27) before revealing the full retry tree.}
-
-    \notecue{Next}{Slide 30 separates what jitter smooths from what worker-pool bulkheads cap.}
   }
 \end{frame}
 
@@ -672,13 +668,13 @@ defer func() {
   \mlsyscredit{Failure Recovery, Napkin Math 12.4 and equation 9 (hypothetical burst). Derived.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Even with one retry owner, randomized jitter and concurrency caps bound different quantities, which Napkin Math 12.4 and equation 9 separate on a hypothetical burst. First, 128 eligible retries arriving in 2 ms hit 64,000/s. Spreading them with full jitter over 2 s lowers the mean rate 1,000-fold to 64/s (0.128 expected per 2 ms slice), yet randomness can still align all 128 in one slice, so only an admission rate limiter bounds peak load. Separately, a bulkhead (a per-dependency compartment capping active and queued work) limits one dependency to 64 active workers and 32 queued calls (which occupy no workers) inside a 300-worker pool. Against 256 blocking calls, 160 reject before dispatch and 236 workers stay free; Lecture 5's Little's law gives smooth-load occupancy as arrival rate times timeout.
+    One owner reduces the number of retries, but many runs can still retry at the same moment. Jitter spreads them out by making each one wait a random time. In this example, 128 retries arrive together within 2 milliseconds, which is a rate of 64,000 per second. Spread at random over 2 seconds, they average 64 per second.
 
-    \notecue{Watch for}{A local worker cap protects host threads without bounding remote jobs that outlive a client timeout.}
+    The dashed bar shows what jitter does not promise. Random times can still coincide, so the peak may be as high as before. Only a limit on the rate itself bounds the peak.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and state aloud that jitter lowers average retry load without bounding peak burst, while bulkheads reserve worker capacity.}
+    A bulkhead protects something different, namely our own workers. The name comes from the walls that divide a ship's hull, so that one leak does not flood the whole ship. Here one stalled service can hold at most 64 of our 300 workers, and the rest stay free for other work.
 
-    \notecue{Next}{Slide 31 reviews empirical evidence showing how retries sustain real cloud outages.}
+    \notecue{Teach}{For a 50-minute class, skip this slide and say that jitter lowers the average retry load without bounding the peak, while a bulkhead reserves workers.}
   }
 \end{frame}
 
@@ -689,9 +685,11 @@ defer func() {
   \mlsyscredit{Huang et al., ``Metastable Failures in the Wild,'' OSDI 2022, Table 1 (incidents at Google Cloud, AWS, Azure, IBM, and others). Count derived; one of the 12 reported no duration.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Do retry bursts actually keep real cloud services down? In an OSDI 2022 study, Huang and colleagues (Table 1) cataloged 21 published metastable failures, outages where a trigger pushes a system into overload and a feedback loop keeps it degraded after the trigger clears. Retries were the sustaining effect in 12 of 21 incidents (57 percent). Three of those retry-sustained incidents lasted over 20 hours, including 73.53 hours for IBM1 and 66.7 hours for the 2011 AWS1 outage. The chart shows 11 bars because one retry-sustained incident, labeled SPF1 in the table, reported no duration. As Bronson et al. (2021) showed in their analysis of metastable failures, once retries keep incoming request load above capacity, the service stays down until load is shed (excess requests dropped) or retries stop.
+    We have treated retries as dangerous, and it is fair to ask whether they cause outages in practice. Huang and colleagues studied 21 published outages in a 2022 paper. In each one, the original trigger went away and the outage did not. Such outages are called metastable. In 12 of the 21, retries were what kept the outage going.
 
-    \notecue{Next}{Slide 32 tests how a scoped circuit breaker stops new traffic from feeding such an overload.}
+    The mechanism is a circle. A brief overload makes some requests fail, and the clients send them again. The extra requests keep the service overloaded, so more requests fail. The service cannot recover until some load is dropped or the retries stop.
+
+    The chart shows how long these outages lasted. Its scale is logarithmic, so each grid line is ten times the one before. The longest went on for about three days. Only 11 bars appear because one of the 12 outages had no reported duration.
   }
 \end{frame}
 
@@ -712,15 +710,15 @@ defer func() {
   \mlsyscredit{Photo: Jexon, CC BY-SA 3.0, Wikimedia Commons (cropped). Failure Recovery, Exercise 4 and equation 7 (hypothetical window); \S12.7.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    To cut off overload, a circuit breaker guards one dependency scope like an electrical switch (Exercise 4, equation 7). Closed lets calls pass, open blocks new admissions after tripping on infrastructure faults, and half-open tests recovery probes. The resilience4j fault-tolerance library (CircuitBreaker documentation, read 19 October 2026) defaults to 50 percent over at least 100 calls, 60 s open, and 10 half-open trials, dropping ignored exceptions from numerator and denominator. Here, the 50-outcome window clears the chapter's 20-outcome minimum. Decide whether it trips.
+    If retries can hold a service down, something has to cut them off. A circuit breaker does this. Like the breakers in the photograph, it opens when something is wrong, and calls stop flowing. After a pause it admits a trial call and closes again if the trial goes well.
 
-    \notecue{Check}{The answer is B (stays closed) under the chapter's rule: counting only infrastructure faults across all 50 outcomes gives $(14+6)/50 = 0.40 < 0.50$. Option A is tempting when counting one caller's 12 validation rejections and 3 auth denials ($35/50 = 0.70$, blocking every caller) or shrinking the denominator ($20/35 = 0.57$).}
+    The difficult part is deciding what counts as a fault. This breaker opens when at least half of the recent calls show that the service itself is failing. The slide lists the last 50 calls. Decide whether the breaker opens.
 
-    \notecue{Watch for}{An open breaker blocks only new admissions while in-flight calls settle. Half-open trials claim bounded probe slots atomically to avoid flooding recovery, checking a breaker\_generation counter so stale replies cannot close a reopened breaker.}
+    \notecue{Check}{The answer is B. Only the timeouts and server errors say that the service is in trouble, and they make up 20 of 50 calls, or 40 percent. The service answered the malformed requests and access denials correctly by refusing them. Counting every call that did not succeed gives 35 of 50, and the breaker would open. One agent's bad requests would then shut out every other agent.}
 
-    \notecue{Teach}{Have the class vote A (opens) or B (stays closed) and explain to a neighbor before revealing the chart.}
+    \notecue{Watch for}{An open breaker stops new calls only. Calls already sent continue and must still be settled.}
 
-    \notecue{Next}{Slide 33 turns from failing dependencies to containing a policy-violating trajectory itself.}
+    \notecue{Teach}{Have the class vote A or B and explain to a neighbor before revealing the chart.}
   }
 \end{frame}
 
@@ -730,11 +728,15 @@ defer func() {
   \mlsyscredit{Failure Recovery, \S12.8, table 8, and Example 12.2; Saltzer and Schroeder 1975.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    When a trajectory itself becomes suspect rather than a shared service, containment shifts from throttling load to stopping model-directed work. In Example 12.2, the repair agent attempts to send private test fixtures through an external package-search tool; Lecture 9's information-flow release check blocks dispatch and triggers an incident hold. An external supervisor enforces this fail-safe hold (defaulting to blocking when uncertain) at every dispatch boundary, including the tool gateway, adapters with older tokens, and memory retrieval, because a false hold costs time while a wrongly admitted action may be irreversible. Model-directed work stops, yet a trusted service executes pre-registered release of env\_r18\_01 under its own narrow grant. Written artifacts, memory entries, patches, and pending approvals enter quarantine (isolated until reviewed), and a later test\_r18 completion settles only that test without lifting the hold.
+    A breaker protects a service from its callers. Sometimes the danger is one of our own runs. Suppose the repair agent tries to send private test data out through a package-search tool, and the check from Lecture 9 blocks the call. That call did no harm, but we no longer trust the run.
 
-    \notecue{Watch for}{Blocking one bad call proves nothing about earlier actions. Knight's missing external halt and unvetted rollback illustrate both halves of this obligation.}
+    A supervisor outside the agent places a hold at every point where work is sent out. It needs all of them, because one adapter with an old permission would keep sending.
 
-    \notecue{Next}{Segment 5 bounded shared load with one retry owner, scoped breakers, and caps, and isolated suspect runs; Slide 34 tests six recovery claims across the lecture.}
+    The test environment is still running and still costs money. A separate cleanup service releases it under its own narrow permission, so the suspect model is never asked to help. Whatever the run has already written goes into quarantine until it is reviewed.
+
+    When we are unsure, we hold. A mistaken hold costs time, while a mistaken action may be impossible to reverse.
+
+    \notecue{Watch for}{Blocking one call says nothing about calls made earlier. They still have to be investigated.}
   }
 \end{frame}
 
@@ -758,13 +760,11 @@ defer func() {
   \mlsyscredit{Failure Recovery, \S12.10 (Fallacies and Pitfalls).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Before returning to Knight Capital, test all five segments against six recovery claims from \S12.10, complementing the uncoordinated layered-retry fallacy of 27 requests from Slide 29. Mark each claim true or false before reading the verdicts below.
+    Before we return to Knight, these six claims check the main ideas from all five segments. Mark each one true or false, and give a reason for each answer.
 
-    \notecue{Check}{Claim 1 is false because local logs never make external endpoints all-or-nothing (atomic). Claim 2 is false because a timeout leaves outcome unknown, so a fresh create risks duplicates. Claim 3 is true because release is an external operation that can fail and must settle. Claim 4 is false because crossing a pivot never retires cleanup or follow-up duties (71.4 percent of residual remediation loss passed the pivot). Claim 5 is false because a 50-turn ceiling cost 88.7 times as much as stopping at turn 4. Claim 6 is true because an open circuit breaker blocks only new admissions while calls already in flight keep running and must still settle.}
+    \notecue{Check}{Claim 1 is false, because the log covers only our side and the service keeps its own state. Claim 2 is false, because the first request may have worked and a fresh one could create a second environment. Claim 3 is true. Release is a request to an outside service, so it can fail like any other. Claim 4 is false. The pivot removes the way back, but temporary resources must still be released. Claim 5 is false. The ceiling does stop the loop, but in our example it cost about 89 times as much as stopping at turn 4. Claim 6 is true. The breaker refuses new calls, and those already sent run on until they are settled.}
 
     \notecue{Teach}{Have the class mark all six claims, discuss briefly, and revote before revealing the verdicts.}
-
-    \notecue{Next}{Slide 35 returns to Knight Capital to map each 2012 failure to a runtime mechanism.}
   }
 \end{frame}
 
@@ -791,13 +791,11 @@ defer func() {
   \mlsyscredit{U.S. SEC, Release No. 34-70694 (2013), paras. 15 to 19 and 27. Photo: Carol M. Highsmith, public domain.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Return to Knight Capital's 2012 outage and the three questions from Slide 3, connecting each SEC finding to the lecture's five segments. Match each failure to its runtime mechanism, and judge which single row would have saved the largest share of the \$460 million loss.
+    At the start we left three questions about Knight Capital open. We asked what should have been checked, what should have stopped the router, and why the rollback failed. The lecture now gives us the means to answer them. For each thing that went wrong that day, name the mechanism that addresses it.
 
-    \notecue{Check}{Missing 1 of 8 servers maps to hoisting checks before the deployment pivot (Segment 3). No halt outside the router maps to an external hold at every dispatch boundary (Segment 5). The untested live rollback shows that recovery obeys the same admission checks as forward work (Segments 1 and 2). No orders-out against orders-in check calls for an external progress watchdog (Segment 4), and 97 ignored alert e-mails show that findings must trigger enforced holds rather than passive alerts. Row 1 (pre-pivot verification) or Row 2 (external admission hold) would each have prevented almost all 45 minutes.}
+    \notecue{Check}{The missed server called for a check before the pivot, confirming that all eight servers had the new code before orders flowed. Nothing outside the router could halt it, so the external hold was missing. The rollback was an untested recovery step, and recovery must pass the same checks as any other step. Nobody compared orders going out with orders coming in, which would have exposed the runaway as our watchdog exposes a loop. The e-mails were findings that stopped nothing. The first check would have kept the fault from starting, and the hold could have cut it short, so either one would have avoided most of the loss.}
 
     \notecue{Teach}{Give 90 seconds of retrieval before revealing the table, then ask which single row would have saved the largest share of the loss.}
-
-    \notecue{Next}{Slide 36 recaps the five takeaways across the lecture.}
   }
 \end{frame}
 
@@ -811,11 +809,11 @@ defer func() {
   \end{enumerate}\endgroup
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Together, these five takeaways answer today's driving question, showing why a durable log never reverses remote state and what closes the gap. First, classify outcomes as established, established absent, or unknown and register acyclic cleanup before dispatch. Second, choose recovery by evidence, admission, then cost with repair threshold $p > C_{\text{repair}}/C_{\text{fallback}}$. Third, hoist checks before the pivot (cutting expected loss 3.6 times) and keep post-pivot duties owned. Fourth, bound quadratic loop cost through detection latency. Fifth, combine dependency containment with holds that halt model work while cleanup runs.
+    We asked why an agent that records every step can still leave the world half changed. The record and the world are separate things, and only a new action can change the world. The five takeaways follow from that.
+
+    We may not see what happened, so we keep the outcome open, and we write down the cleanup before we act. We choose a recovery by what we know, then by what is allowed, and only then by what it costs. Some actions cannot be taken back, so our checks come before them. Some failures raise no error, so the runtime has to look for them, and it has to look early. Failures that many runs share, and runs we no longer trust, need limits that are enforced from outside the agent.
 
     \notecue{Teach}{Ask the class which slide taught each line. If short on time, emphasize the first and last.}
-
-    \notecue{Next}{Slide 37 poses three open engineering questions on watchdog tuning, residual ownership, and single-shot canaries.}
   }
 \end{frame}
 
@@ -836,11 +834,13 @@ defer func() {
   \mlsyscredit{Photo: George McCaa, U.S. Bureau of Mines, public domain, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Even with those five mechanisms in place, three open engineering questions have no formulaic answers. First, teams must balance a semantic watchdog's window between interrupting valid backtracking and paying loop tokens (Exercise 9). Second, organizations must assign ownership for duties that outlive every worker, such as unconfirmed cleanup lasting days (\S12.8.3). Third, engineers must define a canary slice when an agent acts once per task, developed further in Lecture 14's staged release.
+    These mechanisms leave some decisions that no formula makes for us. The first concerns the watchdog. If it acts quickly, it stops some agents that were going back on purpose. If it waits, every loop costs more.
 
-    \notecue{Teach}{For a 50-minute class, skip this slide and move straight to the reading guide on Slide 38.}
+    The second concerns people. Suppose the release of an environment is still unconfirmed after several days. The worker and the model call are long gone, and someone must still own the duty.
 
-    \notecue{Next}{Slide 38 lists the chapter readings, exercises, and classic papers.}
+    The third concerns the canary. A fleet has many servers, so a change can be tried on a few of them. An agent that acts once per task has no small group to try first. Lecture 14 returns to this question when it covers staged release.
+
+    \notecue{Teach}{For a 50-minute class, skip this slide and move straight to the reading guide.}
   }
 \end{frame}
 
@@ -857,9 +857,9 @@ defer func() {
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    To reinforce this lecture, read Failure Recovery \S12.2 to \S12.9, work through Checkpoints 12.1 to 12.5 and Exercises 1, 2, 6, and 9 (cleanup graph, two-axis repair, pivot approval, and watchdog pricing), and explore the interactive Trajectory Saga figure on mlsysbook.ai. Five classic papers deepen these ideas. Gray (1981) analyzes compensation for cross-organization workflows beyond local transactions, and Garcia-Molina and Salem (1987) define sagas, partitioning long-lived workflows into independently committed steps paired with compensating actions. Helland (2007), recalled from Lecture 11, examines cross-boundary agreement without distributed transactions. Brooker (2019) covers timeouts, jitter, and layered retry amplification, and Huang et al. (2022) document retry-sustained metastable outages.
+    Begin with the chapter, which gives the full reasoning behind each mechanism. The four exercises follow the order of the lecture. Exercise 1 builds a cleanup graph, and exercise 2 finds when repair pays. Exercise 6 prices a human approval at the pivot, and exercise 9 compares two watchdogs.
 
-    \notecue{Next}{Slide 39 bridges to Lecture 13 on evaluating whether a recovered configuration works reliably across tasks.}
+    The papers show where these ideas began. Gray explains why transactions do not extend across separate organizations. Garcia-Molina and Salem respond with the saga, which pairs each step with a compensating one. Helland describes how large services cooperate without a shared transaction. Brooker explains timeouts, retries, and jitter, and Huang and colleagues wrote the study of outages that we used today.
   }
 \end{frame}
 
@@ -876,9 +876,9 @@ defer func() {
   \end{columns}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    Recovery keeps every effect owned and settled, yet a released environment and a targeted pass on ws\_r18 answer narrower questions than task success. One completed run is only one draw from a stochastic (random) process.
+    Recovery keeps track of every effect, but it does not tell us whether the agent did its job. A run can settle every call, release its environment, and still deliver a wrong patch. Even a correct patch is only one result, because the same agent may fail on the next try. Each square on the left is one run, and some of them failed.
 
-    \notecue{Next}{Lecture 13 (Agent Evaluation) builds four-verdict acceptance contracts, isolated graders, calibration, and paired comparisons across many runs, represented by the run grid at left.}
+    \notecue{Next}{How many runs do we need, and who judges them, before we trust a configuration? Lecture 13, Agent Evaluation, takes up that question.}
   }
 \end{frame}
 

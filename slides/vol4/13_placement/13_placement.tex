@@ -68,11 +68,9 @@
 % =============================================================================
 \mlsysnote{
   \mlsysnotemeta{0.5 min}{Core}%
-  This lecture closes Part III (Running the Machine) and its third law, proposal is not permission. Lecture 12 gave the permission path its millisecond safety check. This lecture asks where that check runs on physical hardware and whether activity from the learned proposer can still make it late.
+  Lecture 12 gave the permission path a safety check to run every millisecond, and it assumed that the check always finishes on time. This lecture tests that assumption. The check runs on real silicon and the learned proposer runs close by, so we need to know whether the proposer can make the check late. If it can, the third law, proposal is not permission, holds in the software and fails in the hardware.
 
-  \notecue{Teach}{Read the thesis aloud once. The full deck runs 71.5 minutes (59 minutes Core). Skip Optional frames for a 59-minute class, cutting timescale ladder, Bao hypervisor config, and open questions first, then Tesla HW2.5, measured slowdowns, cooling plate, and loaded trace.}
-
-  \notecue{Next}{The opening slide examines a real driving computer board to ask whether a dedicated core guarantees timing independence.}
+  \notecue{Teach}{Read the thesis aloud once. All notes total 71.5 minutes, of which 59 are Core. For a shorter class, cut the timescale ladder, the Bao listing, and the open questions first, then the other Optional slides.}
 }
 \mlsystitle{Workload Placement}{Where each computation runs decides whether the permission path can still refuse in time.}{cover_placement_blueprint.png}
 
@@ -83,13 +81,11 @@
   \mlsyscredit{Tesla FSD computer board. Photo: Votpuske, CC BY 4.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{1.5 min}{Core}%
-  A dedicated core looks separate on a software diagram, yet real hardware shares resources underneath. Tesla's Full Self-Driving (FSD) computer, a production automotive board, places two system-on-chip (SoC) packages (chips combining processors and controllers on one die) beside separate dynamic random-access memory (DRAM) chips, yet both draw from shared board power supplies and connectors. The warehouse mobile manipulator makes a similar split between its learned proposer and Lecture 12's 1~kHz safety check. If that check runs on its own core, can the neural network still make it miss its deadline? Saying no is tempting because cores and software look separate, yet shared silicon and board hardware can still couple their timing.
+  We begin with a real computer. Tesla built this board for its Full Self-Driving (FSD) system, and it carries two large chips. Each is a system-on-chip, or SoC, which puts processors, accelerators, and controllers on one piece of silicon. Each has its own memory beside it, so the two look independent. Yet both draw their power through the same board.
 
-  \notecue{Watch for}{Equating a separate core with an independent failure domain, where faults cannot reach the other path, misses physical couplings absent from software diagrams.}
+  Our warehouse robot faces the same question on a smaller scale. A learned policy proposes motions, and a safety check decides a thousand times a second whether they may proceed. Suppose we give that check a processor core of its own. It is natural to say that the neural network can no longer affect it, since the two run different code on different cores. The rest of the lecture looks for what that answer leaves out.
 
-  \notecue{Teach}{Ask for a show of hands on the title question before moving on, without naming the couplings yet.}
-
-  \notecue{Next}{The next prediction exposes one such coupling on a shared silicon die, where heat meets a shared clock governor.}
+  \notecue{Teach}{Take a show of hands on the title question. Do not name any of the shared hardware yet.}
 }
 \end{frame}
 
@@ -101,15 +97,15 @@
   \mlsyscredit{Workload Placement, Napkin Math 13.2 (illustrative: 45\,°C bay, 2 K/W, 8 s, 26 W loaded, trip 95\,°C, clear 85\,°C). Tick on a cluster that shares the SoC's clock governor.}
   \note{
   \mlsysnotemeta{3 min}{Core}%
-  To test that coupling, place the 1~kHz permission tick hypothetically on an application-SoC cluster sharing the die's clock governor, which slows clocks with heat (Napkin Math 13.2, illustrative). Under load, the silicon junction (active transistor layer) heats from 53 toward $97^\circ\text{C}$ with thermal time constant $\tau = 8\text{ s}$. Nominally, 250~$\mu$s of tick execution (300,000 cycles at 1.2~GHz) plus 90~$\mu$s of local overhead (held constant as a lower bound) finish at 340~$\mu$s inside the 400~$\mu$s deadline. At 24.7~s, temperature hits $95^\circ\text{C}$, halving the clock to 600~MHz, doubling execution to 500~$\mu$s, and pushing completion to at least 590~$\mu$s (190~$\mu$s, or 47.5\%, late). If inference stops at the trip, predict when the tick returns on time.
+  Here is one way the network can reach the check. Suppose the check runs on the same SoC as the network, on its own cores but under the same clock governor. The governor is the hardware that slows the clock when the chip gets too hot. The upper curve is the temperature of the junction, the layer of transistors. The bar below shows whether each tick, one run of the check, is on time.
 
-  \notecue{Check}{The answer is C. Cooling to $85^\circ\text{C}$ takes 2.18~s, or 2,175 ticks (2.55~s from $97^\circ\text{C}$). Choice C holds because the governor tracks temperature rather than load. Choices A and B temptingly assume immediate release, whereas D ignores cooling.}
+  At first a tick finishes at 340~$\mu$s, inside its deadline of 400~$\mu$s. After 24.7~s of inference the chip reaches 95~$^\circ$C, the governor halves the clock, and the same code finishes at 590~$\mu$s. Now suppose inference stops at that moment. When is the check on time again?
 
-  \notecue{Watch for}{Parameters are illustrative rather than measured; delayed thermal recovery is the lesson.}
+  \notecue{Check}{The answer is C. The governor watches temperature, not load, and it restores the clock only when the chip has cooled to 85~$^\circ$C. That takes about two seconds. A and B assume that the slowdown ends when its cause ends, but the heat is still in the package. D goes too far, because the chip does cool.}
 
-  \notecue{Teach}{Vote across A through D before showing the cooling curve.}
+  \notecue{Watch for}{These numbers come from an illustrative model, not a measurement.}
 
-  \notecue{Next}{Next, retrieve the two earlier course premises that this thermal hangover puts at risk.}
+  \notecue{Teach}{Vote on A through D before showing the cooling curve.}
 }
 \end{frame}
 
@@ -129,30 +125,28 @@
   \mlsyscredit{Safety Enforcement, the enforcement record; The Nervous System, the two-processor hypothesis.}
   \note{
   \mlsysnotemeta{1.5 min}{Core}%
-  That thermal hangover challenges two earlier premises from Lectures 4 and 12. Before reading the answers, recall what execution time the permission tick declared inside what deadline, where Lecture 4 first placed the permission path, and what could break an isolated timing bound once the proposer runs alongside it.
+  Those late ticks broke a promise from earlier lectures, so we should state the promise exactly. Try to recall three things. How long did the permission tick say it could take, and by what deadline? Where did Lecture 4 place the permission path? And what could break the promise once the proposer is running?
 
-  \notecue{Check}{Lecture 12's enforcement record declared a 250~$\mu$s worst-case execution time (WCET) inside a 400~$\mu$s deadline on a 1~ms tick, while Lecture 4 placed the permission path on a discrete safety microcontroller (MCU) apart from the proposer's SoC as a working hypothesis. Both described isolated execution without testing peak proposer load. Shared cache, memory, power, and thermal couplings can delay the tick even when its code never changes. A tempting view is that separate code paths stay isolated, which ignores the hardware beneath them.}
+  \notecue{Check}{Lecture 12 declared a worst-case execution time, or WCET, of 250~$\mu$s. That is the longest the check should take when it runs alone. The deadline is 400~$\mu$s, and the check repeats every 1~ms. Lecture 4 placed the check on a discrete microcontroller, or MCU, a small processor in its own package, and called that placement a hypothesis. Neither lecture timed the check while the proposer was working at full load. Shared memory, power, clocks, or heat could then lengthen the tick even though its code has not changed.}
 
-  \notecue{Teach}{Give 45 seconds to recall both premises before revealing the answers, then ask what could break an isolated bound under load.}
-
-  \notecue{Next}{Next, preview the lecture's driving question and four goals across the placement audit.}
+  \notecue{Teach}{Give 45 seconds to write down the numbers and the placement before revealing the answers.}
 }
 \end{frame}
 
 \begin{frame}{Why can a safety check miss its deadline on its own core?}
-  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
+  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.1cm}
     \item List what two paths still share on a board, row by row, for four candidate placements.
     \item Price memory queueing, shared-cache miss handling, rail droop, and heat against the WCET and deadline.
     \item Choose a remedy for a measured coupling, and fit the board link inside the stopping budget.
     \item Name the measurement that refutes a placement, and what the placement record must carry.
   \end{enumerate}\endgroup
-  \vspace{0.3cm}
+  \vspace{0.12cm}
   {\footnotesize\textcolor{midgray}{Thread: the third law, proposal is not permission. Record: the placement record.}}
   \note{
   \mlsysnotemeta{1 min}{Core}%
-  With those two untested premises in view, the lecture answers its driving question across four goals. First, catalog shared board resources across four candidate placements. Second, price memory queueing, cache miss handling, rail droop (brief voltage dips under current spikes), and thermal throttling against the 250~$\mu$s declared WCET and the 400~$\mu$s deadline (which leaves only 60~$\mu$s of slack above WCET after 90~$\mu$s of local overhead). Third, match remedies to couplings and fit the board link inside the stopping budget. Fourth, define the loaded test that can refute a placement. Lecture 8's third law (proposal is not permission) and Lecture 1's proposal boundary separated authority logically; this lecture tests whether silicon keeps the paths separate in time and adds the placement record.
+  The opening example gives us the question for the day. The check had a core of its own, and it was still late. We answer in four steps. First we list everything the two paths still share, for four places where the check could run. Then we work out how much delay each shared resource can add and compare it with the time the check has. Next we ask what can be done about it, and what the remedy costs the robot in stopping distance. Last, we ask how we would find out that a placement is wrong, because a design on paper says little about hardware under load.
 
-  \notecue{Next}{Section 1 starts with the first goal, checking what two paths on separate cores still share.}
+  The answer goes into the placement record, the next link in the chain of records we have been building. Earlier lectures separated the two paths in authority. This lecture asks whether the hardware also keeps them separate in time.
 }
 \end{frame}
 
@@ -161,9 +155,7 @@
 % =============================================================================
 \mlsysnote{
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 1 (Inventory) turns Lecture 4's abstract independence requirement into a concrete checklist of shared silicon and board resources, asking which physical couplings remain even on separate cores.
-
-  \notecue{Next}{The next slide inspects a production automotive board that places its safety microcontroller in a separate package.}
+  We start with the first goal. Lecture 4 required the two paths to be independent, but it did not list the parts that could connect them. This section makes that list. It asks what is still shared after each path has a core of its own.
 }
 \mlsysdivider{What do two paths on separate cores still share?}{Workload Placement, \S13.1 and \S13.2}
 \section{Inventory}
@@ -183,13 +175,13 @@
   \mlsyscredit{Photo: Steve Jurvetson, CC BY 2.0, Wikimedia Commons (cropped). Lockstep: Infineon AURIX TC29xT product page.}
   \note{
   \mlsysnotemeta{2 min}{Optional}%
-  To see what separate processors still share on real hardware, consider Tesla's Autopilot HW2.5 board, a production driver-assistance computer exemplifying Lecture 4's two-processor split. Three large NVIDIA processors, with a GP106 graphics processing unit (GPU) in the center, run perception and planning. Beside them sits a separate Infineon AURIX TC297 TriCore safety microcontroller next to its debug LEDs. Sold for the top automotive integrity grade (ASIL-D), the TC297 runs lockstep cores (two cores executing identical instructions a few cycles apart with hardware comparison) to catch internal core faults. Even this discrete MCU still shares the printed circuit board, main power input, connectors, and enclosure thermal path with the NVIDIA chips.
+  One way to reduce sharing is to move the safety processor off the main chip altogether. This board is Tesla's Autopilot Hardware 2.5, a driver-assistance computer. The large silver chips are NVIDIA processors that run perception and planning. The small chip, enlarged on the right, is an Infineon microcontroller made for safety work. It runs in lockstep, which means that two cores execute the same instructions and hardware compares their results. If one core suffers a fault, the comparison catches it.
 
-  \notecue{Watch for}{A board photograph confirms only the presence of a safety-class MCU package, not what firmware runs on it.}
+  This is the two-processor split of Lecture 4 in a product. Even so, the small chip sits on the same circuit board as the large ones. It shares their main power input and the enclosure that carries heat away. A separate package removes many shared parts, but not all of them.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and begin Inventory directly with the 1~ms permission tick's timing budget.}
+  \notecue{Watch for}{The photograph shows that a safety microcontroller is present. It does not show what its firmware does.}
 
-  \notecue{Next}{The next slide breaks down the illustrative 1~ms permission tick budget to see how little deadline slack remains above the declared WCET after local overhead.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and go straight to the timing budget of one tick.}
 }
 \end{frame}
 
@@ -200,11 +192,11 @@
   \mlsyscredit{Workload Placement, \S13.2: sub-costs 40 + 80 + 15\,µs (illustrative); WCET and deadline chosen; 50 + 40\,µs blocking and interference (illustrative).}
   \note{
   \mlsysnotemeta{3 min}{Core}%
-  Before auditing shared resources, price the illustrative 1~kHz tick on the 400~MHz lockstep MCU while the proposer spends 40~ms of each 50~ms chunk period on the SoC. Unloaded execution takes 135~$\mu$s (54,000 cycles), combining 40~$\mu$s for encoders and the inertial measurement unit (IMU), 80~$\mu$s for the stopping envelope, and 15~$\mu$s to stage drive setpoints. Subtracting Lecture 4's 90~$\mu$s of local overhead (50~$\mu$s blocking and 40~$\mu$s interrupts) from the 400~$\mu$s deadline caps execution at 310~$\mu$s. The 60~$\mu$s above the declared 250~$\mu$s WCET is only deadline slack before a miss, not an interference budget an independent placement may spend; from the 135~$\mu$s unloaded estimate, 115~$\mu$s sits before WCET and 175~$\mu$s before 310~$\mu$s.
+  To judge a shared resource, we need to know how much delay the check can stand. This bar shows one tick on our robot's microcontroller, drawn along a period of 1~ms. With nothing else running, the check takes 135~$\mu$s. In that time it reads the sensors, tests the stopping envelope, and prepares the motor commands. We declared 250~$\mu$s as its worst case. The deadline is at 400~$\mu$s, but the microcontroller's own other tasks can take 90~$\mu$s of that, so the check has to finish its work within 310~$\mu$s.
 
-  \notecue{Watch for}{The hard deadline sits at 400~$\mu$s, which is 0.4 of the 1~ms period; finishing at 500~$\mu$s still misses the deadline.}
+  That leaves 60~$\mu$s between the declared worst case and a missed deadline. Keep both lines in mind. If the check runs past 310~$\mu$s, the command is late. If it runs past 250~$\mu$s, our claim about the check was wrong, even when the command is still on time.
 
-  \notecue{Next}{The next diagram maps four candidate homes for this tick onto the compute board to identify which resources remain shared.}
+  \notecue{Watch for}{The 60~$\mu$s is the distance to a missed deadline. It is not an allowance that an independent placement may spend.}
 }
 \end{frame}
 
@@ -224,11 +216,11 @@
   \mlsyscredit{Redrawn from Workload Placement, \S13.2.2, figure 1.}
   \note{
   \mlsysnotemeta{3.5 min}{Core}%
-  Four candidate homes on the compute board (shared blocks in red) test that bound. Placement (a) runs the tick on shared Linux application cores beside the neural accelerator, sharing the last-level cache (LLC, final shared cache before DRAM), DRAM controller, clock governor, core supply rail, reset chain (restarting both domains), on-chip interconnect fabric, and die heat. Placement (b) moves the tick to an on-die real-time cluster yet leaves every red block shared. Placement (c) uses an on-die safety island with private crystal, rail, and static random-access memory (SRAM) behind a hardware firewall blocking unauthorized host access, yet still shares die heat, proposal fabric, board supply, and potentially reset. Placement (d) isolates a discrete MCU with private memory, clock, reset supervisor, board link, and an isolated rail with 2~s backup hold-up energy, leaving only the battery shared. Memory protection restricts addresses, never service timing, so software cannot create independence.
+  Now we can ask where the check might run. The diagram marks four candidates, (a) to (d), and the red blocks are shared with the proposer. Candidate (a) runs the check on the same application cores as Linux. Candidate (b) gives it real-time cores of its own, yet it still uses the same cache and memory controller and depends on the same clock, power rail, and reset. Candidate (c) is a safety island, a small protected processor on the same die with its own clock, rail, and memory. It avoids most of the red blocks but stays in the same hot package. Candidate (d) is a separate microcontroller, and it shares only the battery and the board supply.
 
-  \notecue{Watch for}{Even dual-core lockstep CPUs fail together if powered from a shared voltage rail.}
+  The card on the right says what we want from any of them. Under operational independence, nothing the proposer does can make the check late or take away its power to refuse.
 
-  \notecue{Next}{Next, tabulate every shared row across (a) through (d) and check what real Jetson silicon exposes.}
+  \notecue{Watch for}{Memory protection does not provide this independence. It decides which addresses a core may use, not how soon the memory answers.}
 }
 \end{frame}
 
@@ -257,11 +249,11 @@
   \mlsyscredit{Workload Placement, \S13.2.2, tables 1 and 2 (NVIDIA 2023, 2026). Photo: Auledas, CC BY 4.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  Turning that board layout into a resource table connects directly to Lecture 2's shared-rail power integrity. Candidate (a) shares every row, and (b) separates only the cores. Candidate (c) isolates cache, DRAM, rail, and clock while keeping fabric, die heat, board supply, and an unverified reset chain. Candidate (d) leaves only the battery shared while adding a board link. On silicon rows alone, (c) looks strong, yet platform access rules it out on this machine. Although the Jetson AGX Orin module contains an Arm lockstep Cortex-R52 safety island, NVIDIA does not expose it to integrators, whereas NVIDIA's DRIVE AGX Orin platform (2023) exposes that island with 3~MB of SRAM through DRIVE OS. Any integrator using an exposed island must still read back firewall registers and trace power-sequencing logic.
+  The same comparison is easier to audit as a table, with one shared resource in each row. Read down a column to see what a candidate still depends on. Candidate (a) shares everything, and (b) separates only the cores. Candidate (c) separates much more, and on this table alone it looks like a good choice.
 
-  \notecue{Watch for}{A chip block diagram shows what silicon contains, whereas the board support package (vendor drivers and platform firmware) determines what firmware can use.}
+  Our robot cannot use it, for a practical reason. The Jetson AGX Orin module contains such an island, but NVIDIA does not make it available to the people who build with the module. Its DRIVE AGX Orin platform does. The robot therefore takes candidate (d) and accepts a link across the board in return. A team that can use an island still has work to do. The reset chain is marked unproven, so the team must trace it, and it must also read back the settings of the island's firewall.
 
-  \notecue{Next}{Next, test which shared rows can still delay or disable safety island (c).}
+  \notecue{Watch for}{A block diagram shows what the silicon contains. The vendor's software decides what a builder can use.}
 }
 \end{frame}
 
@@ -291,15 +283,13 @@
   \end{columns}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  Even on a platform exposing on-die safety island (c), running the permission tick from private SRAM with its own crystal and rail leaves dependencies open. Before reading on, decide which shared rows can still delay or disable it.
+  Suppose we did have a platform that exposes the island. The check runs there from the island's own memory, with its own clock crystal and its own power rail. That sounds almost like a separate chip. Which shared resources could still make the check late, and which could stop it altogether?
 
-  \notecue{Check}{The answer is C. Private SRAM, crystal, and rail remove shared-cache miss handling, DRAM queueing, the governed clock, and the core rail. Four shared rows remain. Die heat and the proposal fabric can delay ticks or proposals, while the board supply and a shared reset chain can disable the island. Answer A temptingly mistakes a dedicated crystal and rail for a full fault domain, whereas D forgets that private SRAM removes DRAM and LLC contention.}
+  \notecue{Check}{The answer is C. Because the check runs from its own memory, it never waits for the shared cache or the DRAM, the main memory. That rules out B and D. Four resources remain. The island sits in the same warm die, and its proposals arrive over the shared fabric, the network inside the chip. Those two can cause delay. The board supply and a shared reset line can switch the island off. A is wrong because a clock and a rail are only two of the things a processor needs.}
 
-  \notecue{Watch for}{Delay and disable are distinct hazards. Delay breaks timing bounds, whereas disable removes the machine's ability to refuse.}
+  \notecue{Watch for}{A late refusal and a missing refusal are different failures. The first spends stopping distance, and the second takes away the robot's ability to refuse at all.}
 
-  \notecue{Teach}{Give one minute alone, vote across A through D, allow one minute of neighbor discussion, and revote before revealing C.}
-
-  \notecue{Next}{Section 1 established that independence is argued one shared resource at a time; Section 2 next prices memory contention on a shared die.}
+  \notecue{Teach}{Give one minute alone, vote, allow one minute with a neighbor, and vote again before revealing C.}
 }
 \end{frame}
 
@@ -308,9 +298,7 @@
 % =============================================================================
 \mlsysnote{
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 2 (Memory) places the permission tick hypothetically on the application SoC to ask why a mostly idle memory bus still delays a safety read, and whether DRAM queueing or shared-cache miss handling threatens candidates (a) and (b) first.
-
-  \notecue{Next}{The next slide models the wait time when a safety read queues behind the proposer's weight stream.}
+  The list tells us what is shared, but not how much harm the sharing does. We take memory first. For this section, imagine the check running on the main SoC, as in candidates (a) and (b). The puzzle is how it can be late when the memory bus is idle most of the time.
 }
 \mlsysdivider{Why does a mostly idle bus still delay a safety read?}{Workload Placement, \S13.3}
 \section{Memory}
@@ -322,9 +310,9 @@
   \mlsyscredit{Workload Placement, \S13.3.1, equation 1 and Napkin Math 13.1 (LPDDR5 at 6,400 MT/s; backlog illustrative).}
   \note{
   \mlsysnotemeta{2 min}{Core}%
-  Recall from Lecture 3 that neural inference streams model weights against the memory wall. On unified SoC memory, the CPU cluster, the proposer's neural accelerator (labeled neural processing unit, or NPU), and real-time cores all share one interconnect fabric, last-level cache, and low-power DRAM (LPDDR5) controller. That places the safety tick's 4~KB sensor read behind long weight bursts. Every request passes through issue, interconnect arbitration (where hardware selects which requester gets the bus), controller queueing, and DRAM banks. The SoC's LPDDR5 memory runs at 6,400~MT/s (megatransfers per second per pin). Switching an open DRAM row requires a precharge and an activate, each at an 18~ns minimum rounded up to 15 cycles of the 1.25~ns command clock, or 37.5~ns per row conflict. Under the FIFO wait formula (bytes queued ahead over peak bandwidth, plus row conflicts times the precharge and activate time), one illustrative backlog combines a 256~KB weight tile split into 64 transactions, a camera transfer, and a telemetry record. Serving those 360,448~B at 204~GB/s plus three 37.5~ns conflicts adds 1.879~$\mu$s (derived), showing how low average utilization hides bursts queued ahead.
+  An average hides the problem, so we follow a single read. Lecture 3 showed that running a neural network means streaming its weights from memory. In this diagram the network's accelerator, the neural processing unit or NPU, shares one memory controller with the cores that run the safety check. The check needs 4~KB of sensor data. When its request arrives, the controller already holds a block of network weights, a camera transfer, and a telemetry record. If requests are served in order, the read waits for all of them.
 
-  \notecue{Next}{The next slide counts how many queued backlogs push the tick past its 250~$\mu$s WCET and 310~$\mu$s execution limit.}
+  The wait has two parts. One is the time to move the bytes ahead of it at the memory's peak rate. The other is a penalty of 37.5~ns each time the memory must close one row and open another. Together they come to just under 2~$\mu$s. The bus may be idle a moment later, but this read arrived behind the burst. Its delay depends on what is in the queue, not on the average load.
 }
 \end{frame}
 
@@ -335,11 +323,11 @@
   \mlsyscredit{Workload Placement, Napkin Math 13.1, fig.\ 2 (derived); Explore: Loaded Tick on mlsysbook.ai.}
   \note{
   \mlsysnotemeta{3.5 min}{Core}%
-  Stacking that queue wait and the 0.02~$\mu$s DRAM snapshot transfer onto the unloaded 135~$\mu$s tick (40~$\mu$s sense read plus 95~$\mu$s for evaluation and staging) reveals three thresholds. At full interleaved bandwidth, 21 backlogs fill the 40~$\mu$s sense allowance, ending at 174~$\mu$s. Reaching 61 backlogs spends the 115~$\mu$s before the 250~$\mu$s declared WCET, while 93 backlogs spend 175~$\mu$s to hit the 310~$\mu$s ceiling left after the 90~$\mu$s reserve. Entering that 60~$\mu$s slack band between 61 and 93 backlogs still meets the deadline yet refutes the placement's zero-interference premise. That wide margin depends on interleaving. When traffic lands on one of 16 channels, each backlog takes 28.4~$\mu$s and 4 reach 249~$\mu$s, making address mapping (how physical addresses spread across channels) a major hazard.
+  A wait of 2~$\mu$s is small beside a bound of 250~$\mu$s, so the question is how many such backlogs the check can stand. Each row of the chart is one tick, and the hatched part is time spent waiting. With 61 backlogs ahead of the read, the tick reaches the declared worst case. With 93, it has used all the time before the deadline. Between those two counts the command still goes out on time, yet the tick has taken longer than we said it ever would. The placement claimed that the proposer adds nothing, and that claim is now false.
 
-  \notecue{Watch for}{A real first-ready, first-come-first-served (FR-FCFS) DRAM controller prioritizes row hits and can repeatedly bypass the safety read, making this FIFO model optimistic.}
+  Because 61 is a long queue, simple waiting looks like a weak threat. The last row shows what that comfort rests on. The other rows assume that traffic is spread evenly over 16 memory channels. If it all lands on one channel, 4 backlogs already bring the tick to 249~$\mu$s.
 
-  \notecue{Next}{Next, look inside the shared cache, where splitting the capacity leaves a second queue in place.}
+  \notecue{Watch for}{This model serves requests in order. Many real controllers first serve requests to a row that is already open, so a streaming network can keep passing the safety read.}
 }
 \end{frame}
 
@@ -350,11 +338,11 @@
   \mlsyscredit{Workload Placement, \S13.3.2 (schematic; the number of registers varies by processor).}
   \note{
   \mlsysnotemeta{1.5 min}{Core}%
-  Queueing at full bandwidth left room for 61 backlogs, yet a stronger mechanism sits one level above DRAM, inside the shared cache. A non-blocking cache keeps serving requests while earlier misses are outstanding, and it tracks each one in a miss status holding register (MSHR) until DRAM answers. A partition gives the proposer and the tick separate cache space, but the few MSHRs, and the writeback buffer that holds evicted modified lines, still serve both. When the proposer's stream keeps every register busy, the tick's next miss waits for one to drain. The tick's delay therefore grows with its own miss count times the drain time, not with the bytes it reads.
+  Simple waiting left a wide margin, but a more serious problem sits one level above the memory, in the shared cache. The usual defense is to divide the cache, so that the proposer can no longer push out the data the check has stored. What stays shared is the set of registers that keep track of misses. When a request is not in the cache, the cache notes it in a miss status holding register, or MSHR, until memory answers.
 
-  \notecue{Watch for}{A cache partition protects what the tick has stored, not how quickly a miss is served.}
+  There are only a few of these registers. If the proposer keeps them all busy, the check's next miss cannot go out until one is free. It is like having a private shelf in a library where everyone waits for the same few librarians. The delay therefore grows with the number of misses the check has, not with the bytes it reads. The writeback buffer, which holds modified data on its way back to memory, is shared in the same way.
 
-  \notecue{Next}{Next, see how large this slowdown is on commercial multicore processors.}
+  \notecue{Watch for}{A cache partition protects what the check has stored. It does not make a miss any faster.}
 }
 \end{frame}
 
@@ -374,13 +362,13 @@
   \mlsyscredit{Valsan, Yun, Farshchi, RTAS 2016, Fig.~2(b) and 2(e), three co-runners. Bechtel and Yun, RTAS 2019, \S IV-C (Raspberry Pi 3). Photo: Evan-Amos, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{1.5 min}{Optional}%
-  Published measurements show how large that shared-register and writeback-buffer stall can grow. Against three streaming co-runners on commercial multicores, Valsan et al. (RTAS 2016) measured read-streaming slowdowns of $2.1\times$ on Arm Cortex-A9, $7.9\times$ on Intel Nehalem, and $10.6\times$ on Arm Cortex-A15, rising to $21.4\times$ under write streaming. Bechtel and Yun (RTAS 2019) saturated the writeback buffer on an in-order Arm Cortex-A53 (issuing instructions in program order) to slow a partitioned victim by up to $346\times$. Partitioning divides cache capacity while leaving MSHRs and writeback buffers shared.
+  This effect has been measured. In 2016 Valsan, Yun, and Farshchi gave a task its own core and its own part of the cache, and ran memory-hungry programs on the other cores. The purple bars show the slowdown when those programs only read. It reaches 10.6 times on the Cortex-A15, an Arm processor. When they write instead, the same processor slows the task 21.4 times.
 
-  \notecue{Watch for}{Because these benchmark victims were heavily memory-bound, their raw multipliers cannot be applied directly to the permission tick without sensitivity analysis.}
+  In 2019 Bechtel and Yun went further and deliberately flooded the writeback buffer on a Raspberry Pi 3. Their task ran up to 346 times slower. Its code had not changed, and it had the core and the cache space that engineers usually rely on for isolation.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and introduce the $21\times$ and $300\times$ empirical slowdowns directly on the stall-share curve.}
+  \notecue{Watch for}{The measured tasks spent most of their time waiting on memory. Our check may not, so its time cannot be multiplied by 346.}
 
-  \notecue{Next}{Next, convert those measured slowdowns into how small a miss-stall fraction breaks the 250~$\mu$s WCET.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and say that published tests found slowdowns of 21 and more than 300 times despite a divided cache.}
 }
 \end{frame}
 
@@ -400,11 +388,11 @@
   \mlsyscredit{Workload Placement, \S13.3.2, equation 2. Slowdowns: Valsan et al.\ 2016; Bechtel and Yun 2019. Derived.}
   \note{
   \mlsysnotemeta{2 min}{Core}%
-  A core that finds every shared miss status holding register (MSHR) occupied stalls despite cache partitioning, so convert published slowdowns into a sensitivity test for the permission tick. Let $\varphi$ be the share of the unloaded 135~$\mu$s tick stalled on shared-cache misses, slowed by factor $S$ while the remaining work stays unchanged, giving $\text{Tick} = 135[1 + \varphi(S - 1)]\,\mu\text{s}$ (eq.~2). Staying inside the 250~$\mu$s WCET (a $1.85\times$ stretch, versus $2.30\times$ to the 310~$\mu$s deadline limit) requires $\varphi \le (250/135 - 1)/(S - 1)$. Testing published multicore slowdowns against that boundary shows how little stall fits. At $S = 21$, a 4.3\% miss stall breaks WCET and 6.5\% breaks the deadline. Under an $S = 300$ writeback-buffer flood, 0.28\% already breaks WCET. Private memory in (c) or (d) eliminates $\varphi$, while a bandwidth regulator bounds $S$.
+  Published tests slowed cache misses by 21 times in ordinary streaming, and by about 300 times under a deliberate attack. Such a slowdown applies only to the time a task spends waiting on misses, so what matters is how large that part is for our check. Call that share $\varphi$ and the slowdown $S$. The curve shows the largest share the check can afford before a tick runs past 250~$\mu$s.
 
-  \notecue{Watch for}{This curve is a sensitivity bound rather than a prediction; measuring true $\varphi$ requires profiling the target executable.}
+  At a slowdown of 21, the limit is 4.3\%. Such a small share sounds harmless, yet it breaks the bound. At 300, the limit is well under one percent. Waiting in the memory queue took 61 backlogs to do the same damage, so miss handling is the greater danger. There are two ways out. If the check runs from private memory, as in candidates (c) and (d), the share falls to zero. If the proposer's traffic is limited, the slowdown stays small.
 
-  \notecue{Next}{Next, apply this formula in Checkpoint 13.1 for a $10\times$ slowdown.}
+  \notecue{Watch for}{The curve shows what the check can tolerate, not what will happen. Finding the actual share means profiling the check on its target processor.}
 }
 \end{frame}
 
@@ -430,13 +418,11 @@
   \mlsyscredit{Workload Placement, Checkpoint 13.1. Derived.}
   \note{
   \mlsysnotemeta{2 min}{Core}%
-  With an unloaded 135~$\mu$s tick and a 250~$\mu$s declared WCET, estimate the maximum tolerable miss-stall share $\varphi$ when contention slows cache misses by $S = 10$. Work the arithmetic before reading on.
+  We can try the formula at a milder slowdown. The tick takes 135~$\mu$s when it runs alone, and we have declared 250~$\mu$s. If interference makes cache misses ten times slower, what share of the tick may be spent waiting on misses?
 
-  \notecue{Check}{The formula gives $(250/135 - 1)/(10 - 1) = 0.852/9 = 9.5\%$, or roughly 12.8~$\mu$s of the 135~$\mu$s tick (derived). A tempting mistake is dividing 0.852 by 10 instead of 9, because dividing by $S$ forgets that the unslowed stall already sits inside the 135~$\mu$s baseline. Comparing 9.5\% at $S = 10$ against 4.3\% at $S = 21$ shows that tolerable stall share falls as $1/(S - 1)$, so bounding $S$ near $S \approx 1.3$ with a memory-bandwidth regulator in the Remedies section buys far more room than micro-optimizing code.}
+  \notecue{Check}{The bound lets the tick grow by a factor of $250/135$, which adds 0.852 of its original length. A stall that becomes ten times longer adds only nine times its length, because one part was already in the original 135~$\mu$s. Dividing 0.852 by 9 gives 9.5\%, or about 12.8~$\mu$s. Dividing by 10 instead counts that first part twice. At a slowdown of 21 the limit was 4.3\%, so cutting the slowdown by about half more than doubled the room. That is a good reason to limit the proposer's traffic.}
 
-  \notecue{Teach}{Give two minutes to compute $\varphi$, first alone and then with a neighbor, before revealing the solution.}
-
-  \notecue{Next}{Section 2 established that arbiters serve bursts ahead of safety reads and shared-cache miss handling threatens the 250~$\mu$s bound before bandwidth does; Section 3 next asks why heat keeps a tick late after inference ends.}
+  \notecue{Teach}{Allow two minutes, first alone and then with a neighbor, before showing the solution.}
 }
 \end{frame}
 
@@ -445,9 +431,7 @@
 % =============================================================================
 \mlsysnote{
   \mlsysnotemeta{0.5 min}{Core}%
-  Unlike microsecond stalls against the 250~$\mu$s bound that clear when traffic stops, heat persists in silicon. Section 3 (Heat) examines compute thermal throttling as a multi-second placement coupling distinct from Lecture 2's thermal duty limits.
-
-  \notecue{Next}{The next slide inspects a shared cooling plate and a real Linux thermal device tree where one sensor governs an entire die.}
+  Memory delays end soon after the traffic stops. The opening example was different, because the check stayed late for about two seconds after the network had gone quiet. This section explains what holds that delay and why stopping the network does not remove it.
 }
 \mlsysdivider{Why does the check stay late after inference stops?}{Workload Placement, \S13.4}
 \section{Heat}
@@ -480,13 +464,13 @@ tj-thermal \{\\
   \mlsyscredit{Photo: Steve Jurvetson, CC BY 2.0, Wikimedia Commons. Code: Linux v6.12, arch/arm64/boot/dts/nvidia/tegra234-p3701-0000.dtsi (excerpt).}
   \note{
   \mlsysnotemeta{2 min}{Optional}%
-  Thermal coupling lives in both physical cooling hardware and kernel control loops. A liquid-cooled plate from a Tesla Autopilot computer uses thermal pads so every major chip dumps heat into one shared metal sink. In software, an excerpt from the upstream Linux v6.12 device tree (a hardware description file for the kernel) for Jetson AGX Orin (\texttt{tegra234-p3701-0000.dtsi}) configures one junction thermal zone (\texttt{tj-thermal}). The kernel polls it every 1,000~ms, spanning 1,000 permission ticks. Active fan trips sit at $75^\circ\text{C}$ and $95^\circ\text{C}$ (in millidegrees), paired with $4^\circ\text{C}$ of hysteresis, a lower release gap that keeps fans or clocks from chattering around a threshold.
+  Heat has to leave the board, and here it all leaves by the same route. On the left is the cooling plate from a Tesla Autopilot computer. The paste and pads show where each chip pressed against it. Heat from one chip warms the metal that the others rely on.
 
-  \notecue{Watch for}{These device-tree trips control active cooling rather than clock throttling, yet they show the same structural coupling, where one slow thermal loop governs every block on the die.}
+  On the right is how software sees that heat. These lines come from the Linux kernel's description of the Jetson AGX Orin hardware. They define one thermal zone for the die, read its temperature once a second, and start the fan at 75~$^\circ$C. The safety check runs a thousand times between two readings. The line marked hysteresis sets how far the temperature must fall before the controller switches back. That gap keeps it from flickering on and off around a single temperature, and the same idea explains the next slide.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and move directly to the quantitative thermal throttling hangover.}
+  \notecue{Watch for}{These settings control a fan, not the clock. They still show that one temperature stands for everything on the die.}
 
-  \notecue{Next}{Next, price that shared thermal loop in Napkin Math 13.2 to see why the halved clock persists for 2.18~s.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and go straight to the cooling curve.}
 }
 \end{frame}
 
@@ -497,11 +481,11 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, Napkin Math 13.2, fig.\ 3 (derived); Explore: Thermal Hysteresis on mlsysbook.ai.}
   \note{
   \mlsysnotemeta{3.5 min}{Core}%
-  When one thermal loop governs the die, the opening hangover follows from a first-order cooling curve (Napkin Math 13.2). In a $45^\circ\text{C}$ bay with 2~K/W thermal resistance and an 8~s time constant, 4~W idle sets the baseline junction at $45 + 4 \times 2 = 53^\circ\text{C}$. At 26~W total loaded power under inference, it climbs toward $45 + 26 \times 2 = 97^\circ\text{C}$, hitting the $95^\circ\text{C}$ trip at 24.7~s (near Orin's $99^\circ\text{C}$ range). After inference halts, cooling from $95^\circ\text{C}$ to the $85^\circ\text{C}$ clear threshold toward $53^\circ\text{C}$ takes $8\ln(42/32) = 2.18\text{ s}$ (2,175 ticks). The nominal 1.2~GHz tick ends at 340~$\mu$s (250~$\mu$s plus 90~$\mu$s); halved to 600~MHz, 300,000 cycles take 500~$\mu$s, ending at 590~$\mu$s (190~$\mu$s late). Shedding load fails because temperature lags load; only thermal resistance below 1.92~K/W (derived) or an independent clock resolves it.
+  We can now explain the two seconds from the opening. The package holds heat much as a heavy pan stays hot after the burner is off. While the network runs, the chip heads toward 97~$^\circ$C, so it crosses the 95~$^\circ$C limit and the governor halves the clock. When the network stops, the chip cools toward its idle temperature of 53~$^\circ$C. The governor waits for 85~$^\circ$C before restoring the clock, so that it does not switch back and forth around one limit. That wait is 2.18~s, or 2,175 ticks.
 
-  \notecue{Watch for}{Although one missed 1~ms tick costs 1.3~mm at the 1.3~m/s aisle speed, crossing the declared WCET invalidates the placement because no bound limits a real governor to halving frequency.}
+  The lower bars show one of those ticks. The check runs the same instructions at half the speed, so 250~$\mu$s becomes 500~$\mu$s. With the 90~$\mu$s of other tasks it ends at 590~$\mu$s, past the deadline. Pausing the network does not rescue it. A better path for the heat would, and so would a separate clock.
 
-  \notecue{Next}{Next, place every coupling from nanosecond rail droop to multi-second heat on one timescale ladder.}
+  \notecue{Watch for}{One tick of delay is only 1.3~mm of travel at 1.3~m/s. The placement is still ruled out, because its declared bound is broken and nothing says a real governor stops at half speed.}
 }
 \end{frame}
 
@@ -512,13 +496,13 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, \S13.4 ladder and \S13.3.3 (illustrative package: 30\,pH, 8\,m$\Omega$).}
   \note{
   \mlsysnotemeta{2 min}{Optional}%
-  Placing all couplings on one logarithmic axis extends Lecture 2's shared-rail power integrity into a diagnostic. At about 2~ns, a 6~A proposer current step crosses an illustrative 30~pH package inductance (resisting sudden current jumps) and 8~m$\Omega$ resistance, dropping $90 + 48 = 138\text{ mV}$ from a 0.85~V rail. Under Sakurai and Newton's (1990) alpha-power model of short-channel voltage headroom, logic-gate switching delay stretches 39\%. Here pH means picohenries (a unit of inductance), and gate delay is the time a logic gate takes to switch. Next, a DRAM bank conflict takes 37.5~ns, one backlog adds 1.88~$\mu$s, and the tick runs every 1~ms. Above it, thermal recovery lasts 2.18~s, and chassis heat builds over hours, so rail and temperature traces separate power from heat.
+  Memory acts in microseconds and heat in seconds, and a third coupling is faster than both. This chart puts them on one time axis, where each labeled mark is a thousand times the one before. At the bottom is droop, a brief dip in the supply voltage. When the accelerator starts work, its current jumps within nanoseconds, and the wiring in the package resists the sudden change. In this model a shared supply of 0.85~V falls by 138~mV, and logic gates switch 39\% more slowly.
 
-  \notecue{Watch for}{Nanosecond rail droop does not stretch the whole tick by 39\%; it threatens flip-flop setup time (signal stability before a clock edge) or triggers clock stretching, slowing cycles until voltage recovers.}
+  The wide spread helps when something goes wrong. If late ticks line up with dips in the supply, the power network is the first suspect. If they line up with temperature, it is the clock governor.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and transition directly into Section 4 on Remedies.}
+  \notecue{Watch for}{Droop lasts nanoseconds, so it does not make the whole tick 39\% longer. The danger is that a signal arrives too late for its clock edge, or that the processor stretches its clock until the voltage recovers.}
 
-  \notecue{Next}{Section 3 established that couplings span nanoseconds to seconds around the tick; Section 4 next turns to priced remedies and cross-chip communication.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and say only that voltage dips are a third coupling, acting within nanoseconds.}
 }
 \end{frame}
 
@@ -527,9 +511,7 @@ tj-thermal \{\\
 % =============================================================================
 \mlsysnote{
   \mlsysnotemeta{0.5 min}{Core}%
-  Section 4 (Remedies) asks which fix matches each measured coupling, what currency each fix costs, and how separated processors exchange proposals and verify liveness without blocking.
-
-  \notecue{Next}{The next slide presents a decision table matching four remedies against the couplings they close and leave open.}
+  The proposer can reach the check through memory, heat, and power. This section asks what can be done about each, and what the cure costs. It then follows our robot's own choice, a separate microcontroller, and asks how two processors can exchange plans without either one waiting for the other.
 }
 \mlsysdivider{What does each fix cost, and how do separated paths talk?}{Workload Placement, \S13.5 and \S13.6}
 \section{Remedies}
@@ -556,9 +538,9 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, \S13.6, table 3 (condensed). Photo: Steve Jurvetson, CC BY 2.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  When a loaded test catches interference, four remedies escalate from software controls to separate silicon, each closing one coupling for a distinct currency. First, CPU reservation and memory-bandwidth caps bound compute and bandwidth demand by withholding idle capacity, yet leave shared cache structures and rail droop intact. Second, cache coloring and DRAM bank partitioning stop working-set thrashing (tasks repeatedly evicting each other's active cache lines and memory rows) at the cost of smaller working sets, while leaving controller queues and MSHRs shared. Third, workload reduction (quantizing weights, lowering policy rate, or pruning logs) cuts traffic and heat at the expense of policy fidelity. Recall from Lecture 3 that a quantized checkpoint must be evaluated as a distinct model, and the 60~ms lease still requires renewals above 16.7~Hz. Fourth, relocation to a discrete MCU removes shared rails, clocks, and resets for board area and a board link, leaving only the harness and battery. Reserving a CPU core buys nothing if the stall sits in the DRAM queue.
+  Suppose a loaded test finds the check running late. The table lists four remedies, from the smallest change to the largest. The first limits how much processor time and memory traffic each core may use. Its cost is idle capacity, because what is reserved for the check cannot be lent out. The second divides the cache and the memory banks, but we have seen that the miss registers stay shared. The third asks the proposer to do less, with a smaller or slower model. That cuts traffic and heat, but the policy may do its task less well, and Lecture 3 warned that a quantized model must be tested as a new model.
 
-  \notecue{Next}{Next, predict which remedy rescues a partitioned victim slowed $345\times$ by writeback traffic.}
+  The last remedy moves the check to its own microcontroller. The shared rail, clock, and reset disappear, in exchange for board space and a link. What matters is that the remedy matches the coupling. Reserving a core achieves nothing if the check is waiting in a memory queue.
 }
 \end{frame}
 
@@ -571,15 +553,13 @@ tj-thermal \{\\
   \mlsyscredit{Bechtel and Yun, RTAS 2019, \S VI (MemGuard extended to writebacks; Raspberry Pi 3, three BwWrite attackers).}
   \note{
   \mlsysnotemeta{2 min}{Core}%
-  To match a remedy to its coupling, consider Bechtel and Yun's writeback experiment (RTAS 2019, \S VI). A victim on its own core and cache partition slows $345\times$ against three write-streaming co-runners (the earlier $346\times$ was the \S IV-C peak). Choose A, B, or C before reading on.
+  Here is a case that needs the right match. On a Raspberry Pi 3, Bechtel and Yun ran a task on its own core with its own part of the cache. Three other programs wrote to memory as fast as they could, and the task slowed 345 times. Would a faster core, a larger partition, or a cap on the other programs' writes rescue it?
 
-  \notecue{Check}{The answer is C. MemGuard (Yun et al., 2013) budgets each core's memory transactions per epoch and stalls aggressors when their quota ends. Metering writebacks cuts slowdown to $1.34\times$ at 100~MB/s and $1.2\times$ at 50~MB/s. Choice B fails because the victim already has a private partition, and A speeds the CPU rather than relieving the saturated shared writeback buffer. Hardware partitioning such as Intel CAT or ARM MPAM (Memory System Resource Partitioning and Monitoring) still needs writeback caps. Here Intel CAT stands for Cache Allocation Technology, and BwWrite is the study's write-streaming attacker benchmark.}
+  \notecue{Check}{The answer is C. The task waits because the other programs keep the shared writeback buffer full. A tool called MemGuard gives each core an allowance of memory traffic and pauses a core that has used it up. The authors extended it to count writes, and a cap of 100~MB/s brought the slowdown to 1.34 times. A faster core would only reach the queue sooner. A larger partition protects stored data, which was not the trouble. Arm's hardware support, called MPAM, therefore offers bandwidth limits as well as cache partitions.}
 
-  \notecue{Watch for}{Bandwidth regulation bounds $S$ only when reads and writebacks are both metered, and it withholds proposer throughput even while parked.}
+  \notecue{Watch for}{The cap must count writes as well as reads. It also holds the proposer back when the robot is parked. The earlier figure of 346 times comes from a separate test in the same paper.}
 
-  \notecue{Teach}{Vote across A, B, and C before revealing the regulated bars.}
-
-  \notecue{Next}{The next slide inspects a static-partitioning hypervisor configuration to see what boot-time partitioning covers and omits.}
+  \notecue{Teach}{Vote on A, B, and C before showing the capped bars.}
 }
 \end{frame}
 
@@ -617,13 +597,13 @@ tj-thermal \{\\
   \mlsyscredit{Bao hypervisor demos, demos/linux+freertos/configs/zcu104.c (excerpt; github.com/bao-project/bao-demos). Martins et al., NG-RES 2020.}
   \note{
   \mlsysnotemeta{2 min}{Optional}%
-  Keeping both paths on one die typically combines isolation tools in a static-partitioning hypervisor, which binds fixed cores and memory to guest virtual machines (VMs) at boot without a runtime scheduler. Bao, a microkernel hypervisor introduced by Martins et al. (2020) to host a real-time enclave beside Linux, configures a Xilinx ZCU104 embedded board with Linux in VM 1 (3 cores, 1~GB) and the FreeRTOS real-time operating system in VM 2 (1 core, 128~MB). One 64~KB message buffer links them, matching mixed-criticality operation where the high-criticality enforcer keeps its budget while a late proposer forfeits renewal. Yet the file omits last-level cache, DRAM controller, power rail, and clock (Bao supports cache coloring, though this demo omits it).
+  If both paths must stay on one chip, a hypervisor can combine several of these remedies. A hypervisor is software that divides one machine among several operating systems. This one, called Bao, fixes the division when the machine starts and does not change it. The listing is from one of its demonstrations. Linux gets three cores and 1~GB of memory. FreeRTOS, a small real-time operating system, gets one core and 128~MB. On our robot, the proposer would run in the first and the check in the second.
 
-  \notecue{Watch for}{A boot-time partitioning file proves spatial isolation of cores and addresses, never temporal isolation without loaded testing.}
+  The division is easy to read. What the file leaves out matters more. It says nothing about the cache, the memory controller, the power rail, or the clock, which are the resources this lecture is about. Bao can divide the cache as well, but this demonstration does not ask for it.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide and move directly to sizing the discrete MCU's SPI board link.}
+  \notecue{Watch for}{The file shows which core may use which memory. Only a loaded test can show whether the check finishes on time.}
 
-  \notecue{Next}{Next, price the communication cost of relocating the enforcer onto a discrete MCU over a Serial Peripheral Interface (SPI) board link.}
+  \notecue{Teach}{For a 50-minute class, skip this slide and go to the cost of the board link.}
 }
 \end{frame}
 
@@ -634,11 +614,11 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, Napkin Math 13.3 (illustrative allowances). Spare: Safety Enforcement, Napkin Math 12.1. Derived.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  Relocating onto a discrete MCU replaces shared-die contention with a board link. Napkin Math 13.3 prices this dispatch-to-admission interval (left open by Lecture 8's observation-age budget) against Lecture 12's 131.0~mm spare at 1.3~m/s (100.8~ms). The allocation totals 63.3~ms (82.3~mm of travel), charging 40~ms for inference (conservatively charged in full), 1.31~ms over a 25~MHz Serial Peripheral Interface (SPI) board link ($8 \times 4{,}096\text{ B}$), 2~ms to unpack bytes (deserialization), 18~ms for validation, 1~ms for activation, and 1~ms of tick wait, leaving 37.5~ms (48.7~mm) under 100.8~ms. The SPI link costs about 2\%, whereas inference and validation dominate, and a second inference pass (103.3~ms) exceeds the spare. Off-board cloud models miss the 55~ms renewal window (the 60~ms lease minus Lecture 4's 5~ms renewal-jitter allowance); RT-2's remote 5B model runs near 5~Hz, or 200~ms ($3.6\times$ too slow), and its 55B version at 1 to 3~Hz.
+  Our robot puts the check on its own microcontroller, so we have to ask what the link costs. Every plan now crosses the board on a serial line, the Serial Peripheral Interface or SPI. Meanwhile the robot keeps rolling on what its camera saw some time ago. The bar adds up the time from the moment perception hands over an observation to the moment the plan is admitted. Inference takes the most, then validation. The link is the thin purple stripe.
 
-  \notecue{Watch for}{Runtime jitter spends that 5~ms renewal-jitter allowance, and a 12.5\% inference stretch exhausts it alone.}
+  The total is 63.3~ms. Lecture 12 left 131.0~mm of spare stopping distance, which the robot covers in 100.8~ms at 1.3~m/s. The plan fits, although a second round of inference would not. The same reasoning rules out asking a distant data center for each plan. RT-2, a robot model served that way, managed about five outputs a second in its smaller version. That is one every 200~ms, and our robot must renew its plan within 55~ms.
 
-  \notecue{Next}{Next, place this allocation onto Lecture 12's stopping-budget bar to see how much aisle reserve survives.}
+  \notecue{Watch for}{The stage times are allowances. A test on the assembled board still has to confirm them.}
 }
 \end{frame}
 
@@ -649,9 +629,7 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, Napkin Math 13.3; Safety Enforcement, Napkin Math 12.1. Stopping-budget bar: course kit, MLSysIM values.}
   \note{
   \mlsysnotemeta{0.5 min}{Core}%
-  Charging those 63.3~ms adds 82.3~mm of travel on aging evidence to Lecture 12's 1.3~m/s bar, shrinking the unallocated reserve to 48.7~mm (37.5~ms), which Lecture 14 spends on human supervisory takeovers.
-
-  \notecue{Next}{With the board link budgeted, the next slide turns to the boundary contract so the separated MCU never waits on a stalled host.}
+  The same 63.3~ms can be read as distance, because the robot travels 82.3~mm in that time. This is the stopping bar from Lecture 12 with that travel added near its right end. The stop now needs 1,051.3~mm of the 1,100~mm available, which leaves 48.7~mm. Anything we have not yet counted must fit in that remainder, and Lecture 14 will ask it to cover a person taking over.
 }
 \end{frame}
 
@@ -680,11 +658,11 @@ tj-thermal \{\\
   \mlsyscredit{Linux v6.12, Documentation/locking/seqlock.rst (excerpt). Workload Placement, \S13.5.1; The Nervous System, the single-attempt seqlock.}
   \note{
   \mlsysnotemeta{2 min}{Core}%
-  Relocating onto a discrete MCU keeps the proposer off the tick's memory bus, yet the two chips still exchange proposals across a mailbox. Recall from Lecture 4 that unlike Linux kernel v6.12's unbounded \texttt{do ... while} seqlock retry loop, our enforcer makes one attempt per 1~ms tick, discarding any record with an odd or changed sequence counter and holding the active chunk while its lease and bounds hold, entering Lecture 12's fallback ladder on expiry or violation. Placement splits cross-chip exchange into two separately timed obligations. First, an ingress peripheral or DMA engine moves the frame across the board link into local memory; second, local mailbox publication exposes that immutable record to the tick without waiting on host stalls. The boundary protocol governs only the second stage, while qualification must bound both.
+  The plan has room to cross the board, but the proposer might crash halfway through writing it, and the check cannot wait to find out. Linux has the same problem between its own cores. The code at the top is its answer, a sequence lock. The writer changes a counter before and after each write, so an odd number means that a write is in progress. The reader copies the data and tries again whenever a write got in the way. A writer that dies partway through could keep that reader trying forever.
 
-  \notecue{Watch for}{Placement also requires memory attributes enforcing cache coherency (consistent reads across shared-memory buffers such as Bao's 64~KB region or DMA into cached MCU memory) and a worst-case payload copy bounded inside WCET.}
+  Our enforcer, as in Lecture 4, tries once per tick. If the counter is even and unchanged, the copy is whole, and the enforcer goes on to validate it. Otherwise it discards the copy and moves on. The robot is still covered, because the plan it admitted earlier stays in force until its lease ends. After that, the fallback runs.
 
-  \notecue{Next}{While the mailbox shields the tick from a hung proposer, a windowed watchdog checks that the enforcer itself stays alive and on schedule.}
+  \notecue{Watch for}{A whole copy is not yet a safe plan. The time to make the copy must also fit inside the declared worst case.}
 }
 \end{frame}
 
@@ -696,11 +674,11 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, \S13.5.2 and equation 5. Barr 2013 (Bookout v.\ Toyota). Derived.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  Lecture 4's self-watchdog catches only late feeds when the enforcer stalls. A windowed watchdog adds an early threshold rejecting feeds arriving too soon, catching skipped checks, corrupted control flow, or a runaway clock. Its valid service window depends on the tick period, period jitter, and the spread between earliest and latest loaded completion (early-exit paths finish faster than 135~$\mu$s), while the machine's 5~ms late trip allows 6.5~mm of travel at 1.3~m/s (derived). However, a windowed watchdog verifies cadence rather than task completion, so a periodic timer interrupt still feeds inside the window after the control task dies (the same timer-interrupt failure mode seen on a standard watchdog in Bookout v. Toyota, expert testimony by Barr, 2013, developed in Lecture 15). Catching that fault requires challenge-response checks, where an external supervisor verifies a signature built from fresh tick checks.
+  The mailbox protects the check from a stalled proposer, but the robot also needs protection from a stalled check. A watchdog is a timer that the check must reset, or feed, after every tick. Lecture 4's watchdog objects only when a feed comes too late. The windowed kind also objects when one comes too early, which means that the check skipped some work or that its clock is running fast. The window must be wide enough for healthy ticks, which do not all take the same time. On the late side our robot waits 5~ms, or 6.5~mm of travel.
 
-  \notecue{Watch for}{If the MCU itself dies, the drives' certified hardware stop must still act without MCU power or control.}
+  A feed on time does not prove that the work was done. In the Bookout v. Toyota case, the expert Michael Barr described a watchdog that a timer interrupt kept feeding after the control task had died. To catch that, an outside supervisor can demand an answer computed from the current tick's checks.
 
-  \notecue{Next}{Section 4 priced each remedy and guarded the cross-chip boundary; Section 5 next defines the loaded test that can refute a placement.}
+  \notecue{Watch for}{A dead microcontroller cannot command the brakes. The motor drives need a stop that works without it.}
 }
 \end{frame}
 
@@ -709,20 +687,18 @@ tj-thermal \{\\
 % =============================================================================
 \mlsysnote{
   \mlsysnotemeta{0.5 min}{Core}%
-  Even a discrete MCU with a budgeted 1.31~ms link remains a hypothesis until tested under load. Section 5 (Refutation) specifies which loaded measurement proves a placement wrong and what evidence the placement record must carry to release.
-
-  \notecue{Next}{The next slide states the central inequality setting declared WCET, not the deadline, as the falsification threshold.}
+  The robot now has a placement, a budget for its link, and a watchdog. All of this is still design, and none of it has been measured. The last section asks what result would show that the placement is wrong, and where that evidence is kept.
 }
 \mlsysdivider{What measurement could prove the placement wrong?}{Workload Placement, \S13.7 and \S13.8}
 \section{Refutation}
 
 \mlsysnote{
   \mlsysnotemeta{1.5 min}{Core}%
-  This inequality is the lecture's central falsification rule. Loaded execution time equals isolated time plus shared-hardware interference, $\Tload = \Tiso + \Dint$, where isolated time stays within declared WCET below the deadline, $\Tiso \le \Twcet < \Tdead$. Because an independent placement claims $\Dint = 0$, any loaded tick above $\Twcet$, such as 260~$\mu$s (350~$\mu$s with the 90~$\mu$s local reserve, still 50~$\mu$s inside the 400~$\mu$s deadline), refutes the placement, since every downstream stopping margin assumed $\Dint = 0$. Finishing below 250~$\mu$s never proves $\Dint = 0$ universally; it supports the claim only across tested states.
+  One rule tells us how to test a placement. Run the proposer at full load and time the check. The time we measure is what the check needs alone plus whatever the shared hardware adds. We declared that alone it never needs more than 250~$\mu$s, and an independent placement claims that the added part is zero. If a loaded tick takes 260~$\mu$s, at least one of those two statements is false.
 
-  \notecue{Watch for}{One slipped tick adds 1.3~mm at 1.3~m/s, which can look small; once the isolation premise breaks, nothing bounds the next stall.}
+  It does not help that such a tick still meets the deadline. The stopping budget was computed from the declared bound, and the bound no longer holds. The rule works in one direction only. A tick under 250~$\mu$s agrees with the claim, but it does not prove that the hardware added nothing.
 
-  \notecue{Next}{Next, apply this falsification rule to a 300~$\mu$s loaded cycle on a shared-die candidate.}
+  \notecue{Watch for}{One late tick costs only 1.3~mm at 1.3~m/s. The concern is the next one, because nothing now limits how long it can be.}
 }
 \mlsysfocus{The WCET is the threshold}{%
   $\Tload = \Tiso + \Dint,\qquad \Tiso \le \Twcet < \Tdead$\\[0.5cm]
@@ -751,15 +727,11 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, Checkpoint 13.3 (derived). Photo: Auledas, CC BY 4.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  In Checkpoint 13.3, a loaded campaign on a shared-die SoC records one 300~$\mu$s cycle against a 250~$\mu$s declared WCET, a 400~$\mu$s deadline, and 90~$\mu$s of blocking and interference from the core's other tasks. Before reading on, decide which claim among A through D that cycle refutes.
+  We can apply the rule to a single number. The check runs on a shared die under full load, and one cycle takes 300~$\mu$s. The declared worst case is 250~$\mu$s, the deadline is 400~$\mu$s, and the core's other tasks need 90~$\mu$s. Which claim has this measurement refuted?
 
-  \notecue{Check}{The answer is B. Although $300 + 90 = 390\,\mu\text{s}$ clears the 400~$\mu$s deadline by 10~$\mu$s, crossing 250~$\mu$s by 50~$\mu$s refutes the joint premise that isolated execution stays bounded and shared hardware adds zero delay. A tempting answer is A, which judges only by the deadline and ignores the broken isolation bound. Choice D is incomplete, because an overrun alone cannot separate baseline underestimation from contention without an independently verified isolated baseline, while C fails because the deadline held.}
+  \notecue{Check}{The answer is B. The cycle ran 50~$\mu$s over the bound, so a loaded tick does not stay within 250~$\mu$s. A judges by the deadline. The command was indeed on time, since 300 and 90 make 390~$\mu$s, but the claim under test was about the bound. C fails for the same reason, because the deadline was met. D blames the unloaded estimate alone. The estimate may have been poor, or the shared hardware may have added the delay, and one measurement cannot tell which. The placement's claim is refuted either way.}
 
-  \notecue{Watch for}{Only 10~$\mu$s separated this cycle from a missed deadline, and no analytical bound prevents a larger stall next time.}
-
-  \notecue{Teach}{Vote across A through D, allow brief pair discussion, and revote before revealing B.}
-
-  \notecue{Next}{The next slide examines an illustrative ten-million-tick loaded trace alongside Federal Aviation Administration (FAA) multicore guidance.}
+  \notecue{Teach}{Vote on A through D, allow a short discussion in pairs, and vote again before revealing B.}
 }
 \end{frame}
 
@@ -781,13 +753,13 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, \S13.7.2 and \S13.7.3 (percentiles illustrative). FAA, Use of Multi-Core Processors, AC 20-193, 1/8/24.}
   \note{
   \mlsysnotemeta{2.5 min}{Optional}%
-  A loaded trace refutes a placement directly without relying on models. On an illustrative $10^7$-tick run (2~h 46~min 40~s) on the rejected die, cold idle runs stay under 250~$\mu$s (95~$\mu$s median, 128~$\mu$s p99, 152~$\mu$s maximum). Under warm contention, median climbs to 210~$\mu$s, p99 to 330~$\mu$s, p99.9 to 395~$\mu$s, and maximum to 468~$\mu$s, refuting WCET and deadline. Avionics met this first; in 2024 the Federal Aviation Administration (FAA) issued Advisory Circular AC 20-193 (\S5.5.3) for airborne multi-core processors (MCPs), requiring verified mitigation of every interference channel on the final configuration. Static WCET analysis (bounding execution time from code paths and hardware models) fits an in-order MCU with private memory, measurement-based analysis adds a margin to the observed maximum, hybrid analysis times code blocks and composes them, extreme-value fits project tails from traces, and timing anomalies (local speedups that can lengthen total runtime) break multicore composition. Campaigns must also exercise cold refusal paths under load.
+  One cycle can refute a claim, but no number of clean cycles can prove it. The chart shows an illustrative run of ten million ticks on the shared die. The blue bars are cold and idle, and all are well under the bound. The red bars are the same check on a warm chip with the proposer running. The median is still under 250~$\mu$s, so the typical tick looks healthy. The 99th percentile is not, and the slowest tick takes 468~$\mu$s.
 
-  \notecue{Watch for}{Zero overruns across ten million ticks support the bound only across exercised operating states.}
+  Now suppose all ten million had passed. They would take less than three hours and cover only the conditions met in that time. A bound also needs timing analysis, which reasons about the paths the test did not take. Aviation reached the same view. The quotation is from guidance issued in 2024 by the Federal Aviation Administration (FAA), which calls for testing with all the software running in its final configuration.
 
-  \notecue{Teach}{For a 50-minute class, skip this slide because the 300~$\mu$s concept question already establishes the falsification verdict.}
+  \notecue{Watch for}{The test must also trigger refusals. That code rarely runs in normal driving, so a test of normal driving never times it.}
 
-  \notecue{Next}{Next, inspect the placement record and see why its loaded field still blocks release.}
+  \notecue{Teach}{For a 50-minute class, skip this slide. The question about the 300~$\mu$s cycle has already made the point.}
 }
 \end{frame}
 
@@ -807,9 +779,11 @@ tj-thermal \{\\
   \mlsyscredit{Workload Placement, \S13.8, table 4 (selected fields).}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  A falsification threshold governs release only when its evidence travels with the machine. The placement record, the eleventh link in the volume's chain (abridged from Chapter 13 Table 4), references Lecture 12's enforcement record by cryptographic digest and binds its WCET and deadline to hardware evidence. Its fields cover execution domain, nominal period, hard deadline, unloaded and loaded observed maxima, on-chip Advanced eXtensible Interface (AXI) bus quality of service (QoS), power delivery network (PDN) droop and thermal trip limits, and the test report digest. On the running machine, both observed maxima still hold all-ones sentinel placeholders (\texttt{0xFFFFFFFFFFFFFFFF}), blocking release. Predeclared pass rules require every loaded cycle $\le 250\,\mu\text{s}$ and brake onset $\le 82\text{ ms}$ (the renewal-to-onset budget covering the chunk lease, tick, fieldbus, and motor-drive torque development). The report also logs untested regimes, including bays above $45^\circ\text{C}$, multi-bit errors in tightly coupled memory (TCM, private on-chip MCU memory), and aging, feeding Lecture 15's fault list and Lecture 16's certification.
+  The evidence for a placement has to travel with the machine, so it goes into a record. The placement record says where the check runs and what was measured there. It also holds a digest, a kind of fingerprint, of Lecture 12's enforcement record, which ties the two together.
 
-  \notecue{Next}{Section 5 established declared WCET as the falsification threshold and the placement record as its carrier; next, return to the opening 2.18~s thermal hangover.}
+  The line in red is the longest tick seen under load. It is filled with ones, which means that nothing has been measured. The unloaded value is empty too, and 135~$\mu$s is only an estimate. For all our reasoning, this robot cannot be released yet.
+
+  The pass rule at the bottom was written before any test, so that no one can adjust it to fit the results. Every loaded cycle must stay within 250~$\mu$s, and braking must begin within 82~ms of the last valid renewal. The report behind the record must also list what was not tested, such as a bay hotter than 45~$^\circ$C. Lecture 16 will need that list when it decides on release.
 }
 \end{frame}
 
@@ -837,18 +811,16 @@ tj-thermal \{\\
   \end{columns}
   \note{
   \mlsysnotemeta{2.5 min}{Core}%
-  Returning to the opening thermal hangover and driving question, before reading on, name three physical couplings hidden by a software diagram, one remedy for each, and the single measurement that would most change trust in the running machine's placement.
+  We return to the question that opened the lecture. The safety check had its own core, and the neural network still made it late, even for two seconds after the network stopped. Before reading the table, name three ways the proposer can reach the check that a software diagram would not show, and give a remedy for each. Then decide which single measurement would tell us most about our own robot.
 
-  \notecue{Check}{Heat and a shared clock governor pair with a heat path or independent clock, shared-cache misses and DRAM queueing with bandwidth regulation or private memory, and shared rails and resets with an isolated rail and independent supervisor. Because the Jetson module locks its safety island, this machine adopts discrete MCU (d), removing those on-die couplings while keeping only the battery and a 1.31~ms link. The decisive missing measurement is the loaded maximum execution time across a full factorial stress campaign (testing combined stress factors together). A tempting substitute is average or unloaded latency, which hides contention spikes.}
+  \notecue{Check}{Heat acts through the shared clock governor, and a better heat path or a separate clock removes it. Cache misses and queues act through shared memory, and limited traffic or private memory helps. Voltage dips and resets act through shared wiring, and the check needs its own rail and reset supervisor. Our robot's separate microcontroller removes all three, although the battery and the link remain. The most useful measurement is the longest tick under full load. An average would not do, because it hides the rare long delays that make a check late.}
 
-  \notecue{Teach}{Give 60 seconds to list three couplings and remedies before revealing the table, then ask which measurement changes trust most.}
-
-  \notecue{Next}{The next slide reviews the five lecture takeaways and closes Part III.}
+  \notecue{Teach}{Give 60 seconds to list couplings and remedies before showing the table. Then ask for the measurement.}
 }
 \end{frame}
 
 \begin{frame}{Takeaways}
-  \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.22cm}
+  \begingroup\normalsize\setstretch{1.0}\begin{enumerate}\setlength{\itemsep}{0.1cm}
     \item Independence is argued one shared resource at a time; a separate core or chip is a hypothesis.
     \item Arbiters serve the bursts ahead of a read; at a 21$\times$ slowdown, 4.3\% miss stall breaks the 250\,µs bound.
     \item Heat holds a halved clock for 2.18\,s after the load stops; shedding load cannot rescue the tick.
@@ -857,9 +829,9 @@ tj-thermal \{\\
   \end{enumerate}\endgroup
   \note{
   \mlsysnotemeta{1 min}{Core}%
-  The five takeaways anchor the lecture in concrete bounds. Independence is argued one shared resource at a time. At a $21\times$ slowdown, a 4.3\% miss stall already breaks the 250~$\mu$s WCET. Thermal hysteresis holds a halved clock for 2.18~s after load stops. Relocating to a discrete MCU costs a 1.31~ms board link inside a 63.3~ms allocation under a 100.8~ms ceiling. Finally, any loaded tick above declared WCET refutes the placement. This closes Part III. The third law, proposal is not permission, holds only while the proposer cannot reach the permission decision through shared memory, power, clocks, resets, or heat.
+  These five lines retrace the argument. A core of its own did not make the check independent, because the two paths still shared cache, clock, power, and heat. In the shared cache, a check that waits on misses for only a few percent of its time can still exceed its bound. Heat goes on slowing the check after its cause has stopped. Every remedy costs something, and for our robot the cost of the board link turned out to be small. Finally, a timing claim deserves trust only after a loaded test has tried to break it.
 
-  \notecue{Next}{The next slide raises three open architectural questions on vendor islands, test duration, and cloud offload.}
+  This closes Part III. Its law was that proposal is not permission. On a real machine, that law holds only while the proposer cannot delay or silence the permission path through the hardware they share.
 }
 \end{frame}
 
@@ -881,11 +853,9 @@ tj-thermal \{\\
   \mlsyscredit{Photo: Votpuske, CC BY 4.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{0.5 min}{Optional}%
-  Three architectural questions remain open beyond today's bounds. First, relying on on-die safety islands exposes teams to vendor lockouts across hardware generations, as seen in NVIDIA's 2026 Thor lineup (Chapter 13 Table 2), where the IGX Thor industrial platform supports the safety island while the Jetson Thor edge module does not. Second, ten million ticks take under three hours on one unit and bound fleet-wide variation poorly. Third, offloading ROS 2 compute graphs with FogROS2 (Ichnowski et al., 2023), a cloud robotics platform, cuts grasp planning from 14~s to 1.2~s, helping second-scale planning while remaining unable to serve a 60~ms chunk lease.
+  The method is settled, but some choices still need judgment. NVIDIA supports a safety island on its IGX Thor platform and not on its Jetson Thor module, so an argument built on the island may not survive a change of product. Ten million ticks take less than three hours on one machine and say little about a whole fleet. Some planning, though, can leave the robot. FogROS2, a cloud robotics system, cut grasp planning from 14~s to 1.2~s. That helps with a decision made every few seconds, but not with a plan whose lease lasts 60~ms.
 
-  \notecue{Teach}{Use one question for a brief written reflection if time allows. For a 50-minute class, skip this slide and close with the readings and Part IV preview.}
-
-  \notecue{Next}{The next slide lists chapter readings, interactive visualizations, and foundational papers.}
+  \notecue{Teach}{If time allows, use one question for a short written reflection. For a 50-minute class, skip this slide.}
 }
 \end{frame}
 
@@ -902,11 +872,9 @@ tj-thermal \{\\
   \end{itemize}
   \note{
   \mlsysnotemeta{0.5 min}{Core}%
-  Start with Chapter 13 (\S13.1 to \S13.10), Checkpoints 13.1 to 13.3, Napkin Math 13.1 to 13.3, and the interactive Loaded Tick and Thermal Hysteresis figures on mlsysbook.ai. Five foundational sources deepen each mechanism. Rushby's 1999 NASA avionics report separates spatial partitioning of memory from temporal partitioning of time. Yun et al. (2013) introduced MemGuard per-core bandwidth regulation to bound interference multipliers, and Valsan et al. (2016) measured the $21\times$ MSHR slowdown on partitioned caches. Wilhelm et al. (2008) survey static, measurement-based, and hybrid WCET methods and their hardware premises, while FAA AC 20-193 (2024) sets certification criteria for shared-die timing.
+  The chapter works through every calculation in this lecture, and it is worth doing the three Napkin Math examples by hand. The two interactive figures let you see how a backlog and a hot chip move the end of the tick. Among the papers, Rushby explains why separating memory and separating time are two different obligations. The MemGuard paper describes the limit on memory traffic, and Valsan and colleagues report the slowdowns caused by shared miss registers. Wilhelm and colleagues survey the ways to establish a worst-case execution time. The FAA guidance shows what a regulator asks of shared processors.
 
-  \notecue{Teach}{Announce any multicore co-runner timing lab assignment here.}
-
-  \notecue{Next}{The final slide previews Lecture 14, which opens Part IV by bringing human takeover delays into the stopping budget.}
+  \notecue{Teach}{Announce any lab on multicore timing here.}
 }
 \end{frame}
 
@@ -924,9 +892,9 @@ tj-thermal \{\\
   \mlsyscredit{Photo: Auledas, CC BY-SA 4.0, Wikimedia Commons.}
   \note{
   \mlsysnotemeta{0.5 min}{Core}%
-  Every delay priced in this lecture lived inside silicon and could be bounded or refuted on the chassis. Lecture 14 (Supervisory Intervention) opens Part IV with a delay that no hardware placement can eliminate, namely a human operator taking control while spending the same stopping budget.
+  Every delay in this lecture came from hardware, and hardware can be measured and moved. The next delay comes from a person. The teach pendant in this photograph is one way for someone to take control of a robot. That person needs time to notice and respond, and the robot keeps moving in the meantime, using up the same stopping budget.
 
-  \notecue{Next}{Lecture 14 prices human takeover latency and governs how authority changes hands.}
+  \notecue{Next}{Lecture 14 asks how a moving robot can hand control to a person before its stopping distance runs out.}
 }
 \end{frame}
 
