@@ -1,3 +1,4 @@
+import { isComposing } from '../src_shared/composing.js';
 import { completeReaderStyles } from './styles.js';
 import { renderSafeMarkdown } from './render.js';
 import { createParagraphPicker } from './picker.js';
@@ -794,7 +795,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   });
 
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !isComposing(event)) {
       event.preventDefault();
       composer.requestSubmit();
     }

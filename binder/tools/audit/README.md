@@ -35,6 +35,7 @@ Remaining top-level audit and verification entry points under `binder/tools/audi
 | `chapter_pdf_verify.py` | Build chapter PDF, audit TeX/PDF output, and record pass/fail in a ledger |
 | `check_rendered_html.py` | Scan a built HTML volume for reader-visible defects |
 | `audit_mlsysim_drift.py` | Detect hand-coded constant drift; `--verify-table` backs `check registry --scope drift-table` |
+| `audit_dark_mode.py` | Open a built site in Safari's engine, switch to dark mode, and check contrast (needs Playwright) |
 | `registry_pins.py` | Check pinned static-text numbers (`*_pins.yml`) against their source; backs `check registry --scope pins` |
 | `svg_glyph_outlines.py` | Maintain the trusted glyph-outline table that SVG pins read |
 

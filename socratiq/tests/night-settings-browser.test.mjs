@@ -246,6 +246,8 @@ test('constructed legacy settings and import corruption preserve stored data', {
       for (let attempt = 0; attempt < 50 && !(await lastCopy()).includes(`Constructed ${type} ${name} answer.`); attempt++) await page.waitForTimeout(100);
       assert.match((await lastCopy()).split('%%%')[0], /\n> Your AI provider stopped before the answer was complete/, `copied ${type} ${name}`);
       assert.doesNotMatch(answer, /unable to connect|Related Content Found/);
+      const boxes = await page.evaluate(() => [...document.querySelectorAll('*')].flatMap(element => [...element.shadowRoot?.querySelectorAll('#message-container .markdown-preview-container') ?? []]).at(-1).querySelectorAll('.user-input-resubmit .editable-text').length);
+      assert.equal(boxes, 1, `question box for ${type} ${name}`);
       if (name === 'delimited') assert.match(answer, /Who constructed it\?/);
     }
     await page.route('https://generativelanguage.googleapis.com/**', route => {
