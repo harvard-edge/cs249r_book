@@ -1704,6 +1704,14 @@ def test_ml_operations_part2_scenarios():
     rows = load_series('slides/vol1/14b_ml_ops/images/data/rabanser2019_label_free_detection.csv').entries
     assert [r['samples'] for r in rows][-1] == 10000 and rows[-1]['small'] == pytest.approx(0.54)
 
+def test_five_op_fusion_pays_host_costs_once():
+    """Five eager kernels pay dispatch and launch each; the fused region pays them once (added 2026-12-23)."""
+    s = Scenarios.ElementwiseFiveOpFusion
+    pair = Scenarios.ElementwisePairFusion
+    assert s.chain_length == 5 and (s.dispatch, s.launch) == (pair.dispatch, pair.launch)
+    assert s.unfused_overhead.m_as('microsecond') == pytest.approx(5 * (10 + 5))
+    assert s.fused_overhead == pair.fused_overhead and s.overhead_speedup == pytest.approx(5)
+
 def test_responsible_engineering_cost_carbon_and_duties():
     """Ranking-service lifecycle cost, operational and embodied carbon, and the machine cost of
     explanation, review, audit logs, and per-example gradients (added 2026-10-20)."""
@@ -1719,6 +1727,10 @@ def test_responsible_engineering_cost_carbon_and_duties():
     assert t.inference_carbon.m_as('kg') == pytest.approx(2000000.0 / 3600 * 1095 * 0.16)
     assert t.serving_saving.m_as('USD') == pytest.approx(0.2 * t.inference_cost.m_as('USD'))
     assert t.training_saving.m_as('USD') == pytest.approx(19200)
+    # Retrained as often as the fast-decaying service, the same traffic costs little more to serve than to train.
+    interval = round(Scenarios.RankingRetrainingInterval.optimal_interval.m_as('day'))
+    assert interval == 3
+    assert t.variant(cycles=round(t.service_days / interval)).cost_ratio == pytest.approx(1.302, abs=0.001)
     assert Scenarios.Gpt3TrainingCarbon.carbon.m_as('metric_ton') == pytest.approx(552.123)
     assert (6 * 8760 * 0.85) is not None
     x = Scenarios.CreditDenialExplanationLoad

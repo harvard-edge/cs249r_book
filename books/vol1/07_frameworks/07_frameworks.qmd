@@ -1489,42 +1489,53 @@ Fusion saves on both terms at once: half the launches and, by the fused-chain tr
 # │ Context: @fig-python-tax and its lead-in paragraph
 # │
 # │ Goal: Keep the eager vs. compiled timeline numbers in one place.
-# │ Show: Five 1 us kernels idle the device over 90 percent of the eager sequence.
-# │ How: Registry Python-dispatch and launch costs with scenario kernel times.
+# │ Show: Five 1 us kernels idle the device over 90 percent of the eager sequence;
+# │       both timelines pay the full host cost of every kernel they issue.
+# │ How: Host costs from Scenarios.ElementwiseFiveOpFusion with scenario kernel times.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Ops, microsecond
-from mlsysim.fmt import check, fmt_count, fmt_percent, fmt_time
+from mlsysim import Scenarios, microsecond
+from mlsysim.fmt import check, fmt_count, fmt_multiple, fmt_percent, fmt_time
 
 class PythonTaxTimeline:
     """Five-op eager vs. compiled timeline for @fig-python-tax and its lead-in paragraph."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    python_dispatch = Ops.RuntimeOverheads.PythonDispatch
-    kernel_launch = Ops.RuntimeOverheads.KernelLaunch
-    n_ops = 5  # scenario assumption
+    chain = Scenarios.ElementwiseFiveOpFusion
+    python_dispatch = chain.dispatch
+    kernel_launch = chain.launch
+    n_ops = chain.chain_length
     kernel_time = 1 * microsecond  # scenario assumption: one small kernel
     fused_efficiency = 0.8  # scenario assumption: fused kernel avoids 20 percent of memory time
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     eager_compute = n_ops * kernel_time
     fused_compute = eager_compute * fused_efficiency
-    eager_idle_share = (python_dispatch / (python_dispatch + kernel_time)).to("").magnitude
+    eager_total = chain.unfused_overhead + eager_compute
+    compiled_total = chain.fused_overhead + fused_compute
+    eager_idle_share = (chain.unfused_overhead / eager_total).to("").magnitude
+    speedup = (eager_total / compiled_total).to("").magnitude
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(eager_idle_share > 0.90, f"Prose says idle over 90 percent, got {eager_idle_share:.3f}.")
     check(abs(fused_compute.to(microsecond).magnitude - 4) < 1e-9, "Prose says 4 us fused vs 5 us unfused.")
-    check(round(kernel_launch.to(microsecond).magnitude) == 5, "Prose: Each kernel launch costs about 5")
-    check(round(python_dispatch.to(microsecond).magnitude) == 10, "Prose: Python dispatch adds about 10")
+    check(chain.unfused_overhead == n_ops * (python_dispatch + kernel_launch), "Figure: every eager kernel pays dispatch and launch")
+    check(chain.fused_overhead == python_dispatch + kernel_launch, "Figure: the compiled region pays dispatch and launch once")
+    check(speedup > 4, "Prose: the compiled sequence finishes over four times sooner")
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_ops_str = fmt_count(n_ops, precision=0, commas=False)  # 5
     kernel_us_str = fmt_time(kernel_time, microsecond, precision=0, commas=False)  # 1 μs
     eager_compute_us_str = fmt_time(eager_compute, microsecond, precision=0, commas=False)  # 5 μs
     fused_compute_us_str = fmt_time(fused_compute, microsecond, precision=0, commas=False)  # 4 μs
-    eager_idle_pct_str = fmt_percent(round(eager_idle_share * 100) / 100, precision=0, commas=False, style="prose")  # 91 percent
+    eager_idle_pct_str = fmt_percent(round(eager_idle_share * 100) / 100, precision=0, commas=False, style="prose")  # 94 percent
+    eager_overhead_us_str = fmt_time(chain.unfused_overhead, microsecond, precision=0, commas=False)  # 75 μs
+    compiled_overhead_us_str = fmt_time(chain.fused_overhead, microsecond, precision=0, commas=False)  # 15 μs
+    eager_total_us_str = fmt_time(eager_total, microsecond, precision=0, commas=False)  # 80 μs
+    compiled_total_us_str = fmt_time(compiled_total, microsecond, precision=0, commas=False)  # 19 μs
+    speedup_mult_str = fmt_multiple(speedup, precision=1, commas=False)  # 4.2x
 ```
 
-Scaling this arithmetic to a sequence of `{python} PythonTaxTimeline.n_ops_str` small operations exposes the idle gaps on the accelerator timeline (@fig-python-tax). In eager execution, each `{python} PythonTaxTimeline.kernel_us_str` kernel waits on `{python} FusionSpeedup.python_dispatch_us_str` of Python dispatch, leaving the accelerator idle for about `{python} PythonTaxTimeline.eager_idle_pct_str` of the sequence, and that count includes only the Python share; each kernel's launch cost would widen every gap further. Compiling the sequence removes both costs that eager execution pays per operation, the dispatch gaps and the intermediate memory traffic. The framework submits the work in a single launch of `{python} FusionSpeedup.kernel_launch_only_us_str`, which eliminates the intermediate host dispatch gaps. Operator fusion keeps intermediate activations in registers or cache. The blue bars show the resulting drop in total GPU kernel time from `{python} PythonTaxTimeline.eager_compute_us_str` to `{python} PythonTaxTimeline.fused_compute_us_str`. A compiled region entered from Python, as in napkin math \ref{nbk-frameworks-physics-software-overhead}, still pays one Python dispatch per call, once for the whole sequence rather than once per operation, a single entry cost the figure omits.
+Scaling this arithmetic to a sequence of `{python} PythonTaxTimeline.n_ops_str` small operations exposes the idle gaps on the accelerator timeline (@fig-python-tax). In eager execution, each `{python} PythonTaxTimeline.kernel_us_str` kernel waits on `{python} FusionSpeedup.python_dispatch_us_str` of Python dispatch and `{python} FusionSpeedup.kernel_launch_only_us_str` of kernel launch, leaving the accelerator idle for about `{python} PythonTaxTimeline.eager_idle_pct_str` of the sequence. Compiling the sequence removes both costs that eager execution pays per operation, the host gaps and the intermediate memory traffic. The compiled region, as in napkin math \ref{nbk-frameworks-physics-software-overhead}, pays one Python dispatch and one launch for the whole sequence, so the host overhead falls from `{python} PythonTaxTimeline.eager_overhead_us_str` to `{python} PythonTaxTimeline.compiled_overhead_us_str`. Operator fusion keeps intermediate activations in registers or cache. The blue bars show the resulting drop in total GPU kernel time from `{python} PythonTaxTimeline.eager_compute_us_str` to `{python} PythonTaxTimeline.fused_compute_us_str`. Together the two savings finish the sequence in `{python} PythonTaxTimeline.compiled_total_us_str` instead of `{python} PythonTaxTimeline.eager_total_us_str`, a speedup of about `{python} PythonTaxTimeline.speedup_mult_str`.
 
-::: {#fig-python-tax data-explore="original-v1-python-tax" data-explore-key="vol1:fig-python-tax" fig-env="figure" fig-pos="htb" fig-cap="**Python Dispatch Overhead**: Execution timelines illustrate how host dispatch latency ($\Latency$) starves the accelerator during fine-grained operations. Eager execution incurs per-operation Python dispatch overhead for each kernel, whereas compilation and fusion collapse the sequence into a single device kernel launch (orange) followed by one fused compute block (blue), eliminating intermediate dispatch gaps and intermediate global memory round-trips." fig-alt="Gantt chart of execution timeline. Eager mode shows alternating red Python dispatch and blue GPU kernel blocks. Compiled mode shows one orange kernel-launch block followed by one fused blue compute block."}
+::: {#fig-python-tax data-explore="original-v1-python-tax" data-explore-key="vol1:fig-python-tax" fig-env="figure" fig-pos="htb" fig-cap="**Python Dispatch Overhead**: Execution timelines illustrate how host dispatch latency ($\Latency$) starves the accelerator during fine-grained operations. Eager execution pays Python dispatch (red) and a kernel launch (orange) before every kernel (blue), whereas compilation and fusion pay each host cost once before a single fused compute block, eliminating intermediate host gaps and intermediate global memory round-trips." fig-alt="Gantt chart of execution timeline. Eager mode repeats a red Python dispatch block, an orange kernel-launch block, and a thin blue GPU kernel block five times, ending at `{python} PythonTaxTimeline.eager_total_us_str`. Compiled mode shows one red block, one orange block, and one fused blue compute block, ending at `{python} PythonTaxTimeline.compiled_total_us_str`."}
 
 ```{python}
 #| echo: false
@@ -1535,9 +1546,9 @@ Scaling this arithmetic to a sequence of `{python} PythonTaxTimeline.n_ops_str` 
 # │
 # │ Goal: Visualize the dispatch overhead of eager execution.
 # │ Show: How Python dispatch overhead creates idle gaps between GPU kernels.
-# │ How: Plot a Gantt chart comparing alternating dispatch/compute vs. fused kernels.
-# │ Provenance: Modeled timeline from mlsysim.Ops.RuntimeOverheads (PythonDispatch,
-# │   KernelLaunch) and PythonTaxTimeline scenario parameters.
+# │ How: Plot a Gantt chart comparing dispatch/launch/compute per kernel vs. one fused kernel.
+# │ Provenance: Modeled timeline from Scenarios.ElementwiseFiveOpFusion host costs
+# │   and PythonTaxTimeline kernel times.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
@@ -1552,27 +1563,30 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 t_dispatch = PythonTaxTimeline.python_dispatch.to('microsecond').magnitude
+t_launch = PythonTaxTimeline.kernel_launch.to('microsecond').magnitude
+t_host = t_dispatch + t_launch
 t_compute = PythonTaxTimeline.kernel_time.to('microsecond').magnitude
 n_ops = PythonTaxTimeline.n_ops
 
-# Eager execution: alternating dispatch and compute
+# Eager execution: dispatch, launch, and compute for every kernel
 y_eager = 0.45
 bar_height = 0.18
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 for i in range(n_ops):
-    start = i * (t_dispatch + t_compute)
+    start = i * (t_host + t_compute)
     ax.barh(y_eager, t_dispatch, left=start, height=bar_height, color=COLORS['RedLine'], alpha=0.65, label='Python Dispatch' if i == 0 else "")
     ax.barh(
-        y_eager, t_compute, left=start + t_dispatch, height=bar_height, color=COLORS['BlueLine'], alpha=0.85, label='GPU Kernel' if i == 0 else ""
+        y_eager, t_launch, left=start + t_dispatch, height=bar_height, color=COLORS['OrangeLine'], alpha=0.75, label='Kernel Launch' if i == 0 else ""
     )
+    ax.barh(y_eager, t_compute, left=start + t_host, height=bar_height, color=COLORS['BlueLine'], alpha=0.85, label='GPU Kernel' if i == 0 else "")
 
-# Compiled execution: one kernel launch, one fused kernel
+# Compiled execution: one dispatch, one kernel launch, one fused kernel
 y_compiled = 0
 t_fused_compute = PythonTaxTimeline.fused_compute.to('microsecond').magnitude
-t_compiled_dispatch = PythonTaxTimeline.kernel_launch.to('microsecond').magnitude
-ax.barh(y_compiled, t_compiled_dispatch, left=0, height=bar_height, color=COLORS['OrangeLine'], alpha=0.75, label='Kernel Launch')
-ax.barh(y_compiled, t_fused_compute, left=t_compiled_dispatch, height=bar_height, color=COLORS['BlueLine'], alpha=0.85)
+ax.barh(y_compiled, t_dispatch, left=0, height=bar_height, color=COLORS['RedLine'], alpha=0.65)
+ax.barh(y_compiled, t_launch, left=t_dispatch, height=bar_height, color=COLORS['OrangeLine'], alpha=0.75)
+ax.barh(y_compiled, t_fused_compute, left=t_host, height=bar_height, color=COLORS['BlueLine'], alpha=0.85)
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
 ax.set_yticks([y_compiled, y_eager])
@@ -1581,9 +1595,9 @@ ax.set_xlabel('Execution Time (microseconds)', fontsize=9)
 
 ax.legend(loc='lower right', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6)
 ax.text(
-    30,
+    (n_ops * (t_host + t_compute)) / 2,
     (y_eager + y_compiled) / 2,
-    "Gap = Python dispatch",
+    "Gap = dispatch + launch",
     color=COLORS['RedLine'],
     ha='center',
     va='center',
