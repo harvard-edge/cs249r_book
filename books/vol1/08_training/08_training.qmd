@@ -357,19 +357,19 @@ ResNet-50\index{ResNet-50!input-pipeline case}, the book's compute-bound lightho
 
 The chapter follows GPT-2 XL's run from estimate to execution (@tbl-training-chapter-spine). Its guide is the training-time law, which says that a run lasts as long as its total arithmetic $\Operations$ divided by the rate the hardware sustains, the peak rate $\PeakRate$ times the fraction $\EfficiencyHw$ of that peak actually achieved. The first half converts the run's operation count into time and energy, accounts for the arithmetic and bytes of one step, including what changes when an already trained model is fine-tuned, and assembles the pipeline that executes it, including the checkpoints that let a long run survive failure. The second half diagnoses a modeled step, removes its limiting term one technique at a time until GPT-2 XL trains on a single accelerator, and closes with when and how to add accelerators.
 
-| **Section**                                                                                      | **Question it answers**                                         | **Law term or constraint it moves**                                                          | **Running case**                                                   |
-|:-------------------------------------------------------------------------------------------------|:----------------------------------------------------------------|:---------------------------------------------------------------------------------------------|:-------------------------------------------------------------------|
-| **The Training-Time Law** (@sec-model-training-iron-law-training-performance-a53f)               | How long, and how much energy, a run takes                      | All terms of $\TrainingTime = \Operations/(\PeakRate \times \EfficiencyHw)$                  | GPT-2 XL run on one H100                                           |
-| **Computation and Memory Costs of Training** (@sec-model-training-mathematical-foundations-d894) | What one step costs in FLOPs and in bytes                       | $\Operations$ per step; the memory constraint                                                | GPT-2 XL step; Llama 3 8B fine-tuning                              |
-| **The Training Pipeline** (@sec-model-training-pipeline-architecture-81c9)                       | How data, compute, updates, and saved state flow through a step | $\EfficiencyHw$ lost between stages                                                          | ResNet-50 input feed; GPT-2 XL step                                |
-| **Identifying Bottlenecks** (@sec-model-training-identifying-bottlenecks-f57f)                   | Which stage limits a modeled step                               | $\EfficiencyHw$, diagnosed                                                                   | GPT-2 XL profile                                                   |
-| **Pipeline Optimizations** (@sec-model-training-pipeline-optimizations-cd9d)                     | Which technique removes the limiting term                       | $\PeakRate$ (precision), $\EfficiencyHw$ (overlap, IO), memory (accumulation, checkpointing) | GPT-2 XL on one H100                                               |
-| **Scaling Training Systems** (@sec-model-training-scaling-training-systems-adfd)                 | When to add accelerators, and what synchronization costs        | $\PeakRate \times \EfficiencyHw$ across devices, less communication                          | GPT-2 XL on an `{python} ReferenceMachine.node_word_str`-H100 node |
+| **Section**                                                                                      | **Question it answers**                                         | **Law term or constraint it moves**                                                                               | **Running case**                                                   |
+|:-------------------------------------------------------------------------------------------------|:----------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------|
+| **The Training-Time Law** (@sec-model-training-iron-law-training-performance-a53f)               | How long, and how much energy, a run takes                      | All terms of $\TrainingTime = \Operations/(\PeakRate \times \EfficiencyHw)$                                       | GPT-2 XL run on one H100                                           |
+| **Computation and Memory Costs of Training** (@sec-model-training-mathematical-foundations-d894) | What one step costs in FLOPs and in bytes                       | $\Operations$ per step; the memory constraint                                                                     | GPT-2 XL step; Llama 3 8B fine-tuning                              |
+| **The Training Pipeline** (@sec-model-training-pipeline-architecture-81c9)                       | How data, compute, updates, and saved state flow through a step | $\EfficiencyHw$ lost between stages                                                                               | ResNet-50 input feed; GPT-2 XL step                                |
+| **Identifying Bottlenecks** (@sec-model-training-identifying-bottlenecks-f57f)                   | Which stage limits a modeled step                               | $\EfficiencyHw$, diagnosed                                                                                        | GPT-2 XL profile                                                   |
+| **Pipeline Optimizations** (@sec-model-training-pipeline-optimizations-cd9d)                     | Which technique removes the limiting term                       | $\PeakRate$ (precision), $\EfficiencyHw$ (overlap, I/O), memory (gradient accumulation, activation checkpointing) | GPT-2 XL on one H100                                               |
+| **Scaling Training Systems** (@sec-model-training-scaling-training-systems-adfd)                 | When to add accelerators, and what synchronization costs        | $\PeakRate \times \EfficiencyHw$ across devices, less communication                                               | GPT-2 XL on an `{python} ReferenceMachine.node_word_str`-H100 node |
 
 : **Chapter Map**: Each section answers one question about the training run and names the term of the training-time law, or the memory constraint, that its techniques move. Memory does not appear in the law; it decides whether a configuration runs at all. {#tbl-training-chapter-spine tbl-colwidths="[24,28,30,18]"}
 
 ::: {.quiz type="mcq" answer="D"}
-Why must a faster training run find its speedup inside each step rather than across steps?
+For a given number of steps, why must a faster training run shorten each step rather than execute steps in parallel?
 
 a. Accelerators cannot hold more than one batch at once.
 b. The forward pass and loss must share one kernel.
@@ -483,7 +483,7 @@ GPT-2 (`{python} GPT2LighthouseSpecs.params_billion_str` billion parameters) ser
 ```
 
 **Mechanism**:
-In dense transformer models, the arithmetic work per token is directly proportional to parameter count $\Parameters$. In the forward pass, each parameter participates in one multiply-accumulate operation ($1\text{ MAC} = 2\text{ FLOPs}$), consuming `{python} StepToRunScale.forward_work_math`. Backpropagation computes two matrix products per parameter: one to propagate gradients backward with respect to activations ($2\Parameters\text{ FLOPs}$), and another to calculate weight gradients for the optimizer ($2\Parameters\text{ FLOPs}$). The backward pass therefore requires twice the compute of the forward pass ($4\Parameters\text{ FLOPs/token}$), yielding a total work factor of `{python} StepToRunScale.step_work_math`. Across a dataset of $\DatasetSize$ tokens, total training work is `{python} StepToRunScale.run_estimate_math`, or `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`.
+In dense transformer models, the arithmetic work per token is directly proportional to parameter count $\Parameters$. In the forward pass, each parameter participates in one multiply-accumulate operation ($1\text{ MAC} = 2\text{ FLOPs}$), consuming `{python} StepToRunScale.forward_work_math`. Backpropagation computes two matrix products per parameter: one to propagate gradients backward with respect to activations ($2\Parameters\text{ FLOPs}$), and another to calculate weight gradients for the optimizer ($2\Parameters\text{ FLOPs}$). The backward pass therefore requires twice the compute of the forward pass ($4\Parameters\text{ FLOPs/token}$), yielding a total work factor of `{python} StepToRunScale.step_work_math`. Across $\DatasetSize$ token presentations, counting every pass through the data, total training work is `{python} StepToRunScale.run_estimate_math`, or `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`.
 
 The run must also fit the four-term training-memory budget of @eq-training-memory, $\TotalMemoryFootprint =\WeightMemory + \GradientMemory + \OptimizerStateMemory + \ActivationMemory$, and its execution time follows @eq-training-iron-law, $\TrainingTime= \frac{\Operations}{\PeakRate \times \EfficiencyHw}$. A fast run therefore keeps the accelerator supplied with data and busy with arithmetic while weights, gradients, optimizer state, and activations all fit in HBM.
 
@@ -754,7 +754,7 @@ PaLM's count excludes rematerialization, so a figure that credits recomputed wor
 
 [^fn-tensor-core-training]: **Tensor Core**\index{Tensor Core!training throughput}: A specialized matrix-multiply-accumulate unit that supports reduced-precision inputs and higher-precision accumulation. Supported tile shapes, alignment constraints, and peak-throughput ratios vary by architecture, dtype, sparsity mode, and library kernel.
 
-Tracing a single training step from input batch to weight update exposes four coupled resource costs, namely the forward and backward matrix FLOPs that dominate dense neural-network training, the fixed per-parameter bytes held by optimizer states, the batch-dependent forward activations retained for backpropagation, and the arithmetic intensity that classifies each operation as compute-bound or memory-bound against the hardware's ridge point. The arithmetic and memory pressure introduced in @sec-model-training-training-systems-fundamentals-05d2 each reduce to one or more of these four costs.
+Tracing a single training step from input batch to weight update exposes four coupled quantities, namely the forward and backward matrix FLOPs that dominate dense neural-network training, the fixed per-parameter bytes held by weights, gradients, and optimizer states, the batch-dependent forward activations retained for backpropagation, and the arithmetic intensity that classifies each operation as compute-bound or memory-bound against the hardware's ridge point. The arithmetic and memory pressure introduced in @sec-model-training-training-systems-fundamentals-05d2 each reduce to one or more of these four quantities.
 
 ```{=latex}
 \vspace*{-1ex}
@@ -2179,9 +2179,9 @@ The frozen FP16 base weights (`{python} LlamaFinetuneMemory.weights_gb_str`) sta
 
 ## The Training Pipeline {#sec-model-training-pipeline-architecture-81c9}
 
-A training step is not a single operation but a sequence of dependent stages\index{Training pipeline!architecture}\index{Training pipeline!data flow}: data must be loaded before computation can begin, forward passes must complete before backward passes start, and gradients must be computed before parameters can update. The speed of the slowest stage determines the speed of the entire system. Without pipelining, these stages serialize, idling the accelerator while the host prepares data or transfers batches across the bus.
+A training step is not a single operation but a sequence of dependent stages\index{Training pipeline!architecture}\index{Training pipeline!data flow}: data must be loaded before computation can begin, forward passes must complete before backward passes start, and gradients must be computed before parameters can update. When independent stages overlap across batches, the slowest stage sets steady-state throughput. Without pipelining, these stages serialize and their times add, idling the accelerator while the host prepares data or transfers batches across the bus.
 
-While model execution graphs govern arithmetic on the accelerator, sustained training requires feeding those kernels across physical machine boundaries. Host CPUs ingest raw records from storage and apply preprocessing in host DRAM, while accelerators execute matrix multiplications on data held in HBM. Data must cross the interconnect, typically a PCIe link whose bandwidth is an order of magnitude lower than device memory bandwidth. When upstream data preparation or bus transfer exceeds the duration of the forward and backward passes, the accelerator compute engines starve, reducing the hardware utilization factor $\EfficiencyHw$ in the training-time law.
+While model execution graphs govern arithmetic on the accelerator, sustained training requires feeding those kernels across hardware boundaries inside the machine. Host CPUs ingest raw records from storage and apply preprocessing in host DRAM, while accelerators execute matrix multiplications on data held in HBM. Data must cross the interconnect, typically a PCIe link whose bandwidth is an order of magnitude lower than device memory bandwidth. When upstream data preparation or bus transfer exceeds the duration of the forward and backward passes, the accelerator compute engines starve, reducing the hardware utilization factor $\EfficiencyHw$ in the training-time law.
 
 The training system divides into three subsystems. The data pipeline handles ingestion, transformation, and batching on the host\index{Data pipeline!ingestion and preprocessing}; the training loop coordinates forward passes, backward passes, and parameter updates on the accelerator; and the evaluation pipeline periodically assesses model quality on held-out data\index{Evaluation pipeline!validation metrics}. The three subsystems decouple across the training lifecycle (@fig-training-pipeline): processed batches flow into the core forward/backward training loop, while the evaluation pipeline runs on its own schedule and shares the accelerator with training whenever it scores the model. The interfaces between them form critical synchronization boundaries where I/O latency, interconnect transfers, or synchronous validation pauses can throttle accelerator utilization. The data pipeline supplies two of the three terms of the pipeline bottleneck model defined later (@eq-training-bottleneck), host preprocessing and host-to-accelerator transfer. The accelerator training loop supplies the third through matrix compute.
 
@@ -2217,7 +2217,6 @@ satellite/.style = {circle, draw=none, semithick, fill=#1,
 arr/.style = {-{Triangle[length=5mm,width=2mm]}, color=#1,
                     line width=1mm, shorten <=1mm, shorten >=1mm},
 ]
-
 
 % ----------------------------------------------------------------------------
 % 1. TRAINING LOOP
@@ -2276,7 +2275,6 @@ arr/.style = {-{Triangle[length=5mm,width=2mm]}, color=#1,
 
 \node[box, below=1pt of s3] (eval) {Evaluation Pipeline\\
 \footnotesize\sffamily Validation and Metrics};
-
 
 % ----------------------------------------------------------------------------
 % 4. DIRECTED WORKFLOW CONNECTIONS
@@ -3308,8 +3306,6 @@ plt.close()
 
 For a fixed token budget, doubling the global batch size halves the number of parameter updates per epoch. To traverse a comparable distance in parameter space with fewer updates, the linear scaling rule\index{Linear scaling rule!large batch training} of the large-batch ResNet-50 recipe in @sec-model-training-minibatch-processing-4eb0 scales the learning rate proportionally with batch size ($\ScaledLearningRate = \BaseLearningRate \times \ScaledBatchSize/\BaseBatchSize$), although the rule does not guarantee equivalent convergence or generalization. Beyond the critical batch size defined in the same section, further batch expansion yields diminishing returns per training sample while escalating memory pressure.
 
-Beyond convergence dynamics, batch size dictates communication frequency in distributed systems. A larger global batch reduces the number of optimizer steps and gradient synchronizations per epoch. Because the communication payload of dense AllReduce synchronizations, the collective step that sums gradients across accelerators so every copy of the model applies the same update (@sec-model-training-data-parallelism-ad1c), depends on parameter count rather than batch size, larger batches amortize interconnect latency over more compute FLOPs. In distributed settings, local micro-batch size and global batch size jointly determine the maximum degree of data parallelism. When memory capacity constrains the local micro-batch, gradient accumulation (@sec-model-training-gradient-accumulation-checkpointing-0c47) decouples the effective batch size from per-device activation memory, accumulating gradients across multiple forward-backward passes before triggering an optimizer step.
-
 ### Training state and checkpoints {#sec-model-training-training-state-checkpoints-5b3e}
 
 A run that takes `{python} GPT2RunTimeEnergy.run_days_str` on one accelerator does not run uninterrupted. Hardware fails, jobs are preempted, and numerical instabilities corrupt weights, so a training system must save the run's state to storage at intervals and restore it exactly. That saved state is a different mechanism from the activation checkpointing of @sec-model-training-activation-checkpointing-2ee1, which recomputes values inside one step; a training checkpoint\index{Checkpointing!definition} is a file that carries the run across steps.
@@ -4052,7 +4048,7 @@ Third, combining interventions requires checking their side effects on shared ha
 
 :::
 
-Each fix moves the bottleneck, so optimization is iterative and governed by Amdahl's law. A speedup applied to one stage is capped by the share of step time that stage occupies, because even an infinitely fast stage leaves the rest of the step untouched (@sec-hardware-acceleration-end-to-end-speedup-limit formalizes this bound). Resolving input starvation through asynchronous prefetching, for instance, drives accelerator utilization upward until memory bandwidth or compute saturation limits step time. Each intervention requires re-profiling to identify the newly emerged critical path, continuing the cycle until performance targets are met or further changes no longer repay their effort.
+Each fix moves the bottleneck, so optimization is iterative and governed by Amdahl's law. A speedup applied to one stage is capped by the share of step time that stage occupies, because even an infinitely fast stage leaves the rest of the step untouched (@sec-hardware-acceleration-end-to-end-speedup-limit formalizes this bound). When the host can supply batches fast enough, asynchronous prefetching can hide input preparation behind computation, raising accelerator utilization until memory bandwidth or compute saturation limits step time. Each intervention requires re-profiling to identify the newly emerged critical path, continuing the cycle until performance targets are met or further changes no longer repay their effort.
 
 ### Data prefetching and overlapping {#sec-model-training-data-prefetching-pipeline-overlapping-e984}
 
@@ -4353,7 +4349,6 @@ Framework data loaders such as PyTorch `DataLoader` and `tf.data` [@murray2021] 
 \node[anchor=east] at (0,\yTrain+0.5) {$\,$Train};
 \node[anchor=east] at (0,\yEpoch+0.5) {$\,$Epoch};
 
-
 % ========================================================================
 % 07. ACTIVITY-BAR DRAWING MACRO
 % Bar arguments: {style}{track y}{start time}{end time}{text}.
@@ -4381,7 +4376,6 @@ Framework data loaders such as PyTorch `DataLoader` and `tf.data` [@murray2021] 
 \Bar{train}{\yTrain}{20}{35}{Train 1}
 \Bar{train}{\yTrain}{35}{50}{Train 2}
 \Bar{train}{\yTrain}{50}{65}{Train 3}
-
 
 % ========================================================================
 % 09. OVERLAPPED EPOCH INTERVAL
@@ -4948,7 +4942,7 @@ class MixedPrecisionBenefits:
     model_1b_fp16_gb_str = MixedPrecisionIntro.model_1b_fp16_gb_str
 ```
 
-Once dynamic loss scaling or BF16 preserves gradient fidelity, mixed-precision training compounds gains across memory footprint, arithmetic throughput, and communication volume. Although the `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str` reduction in working weight storage (from `{python} MixedPrecisionBenefits.model_1b_fp32_gb_str` to `{python} MixedPrecisionBenefits.model_1b_fp16_gb_str` on a one-billion-parameter model) is absorbed by the `{python} OptimizerScenarios.state_bytes_str`-bytes-per-parameter training state derived above (FP32 master weights and Adam moments included), forward activations shrink by the full `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str`. Computationally, reduced precision routes dense matrix multiplication kernels to high-throughput Tensor Core pipelines (@sec-model-training-mixedprecision-hardware-support-d7c1), while in distributed topologies, transferring 16-bit rather than 32-bit gradients halves collective AllReduce traffic across the interconnect. Because reclaimed activation memory permits larger micro-batches, Tensor Cores run at higher arithmetic intensity while narrower tensors reduce gradient exchange latency. Napkin math \ref{nbk-training-gpt-2-mixed-precision-memory} evaluates these memory effects on GPT-2 XL at batch 32, the configuration that the activation memory breakdown left far over the H100's capacity.
+Once dynamic loss scaling or BF16 preserves gradient fidelity, mixed-precision training compounds gains across memory footprint, arithmetic throughput, and communication volume. Although the `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str` reduction in working weight storage (from `{python} MixedPrecisionBenefits.model_1b_fp32_gb_str` to `{python} MixedPrecisionBenefits.model_1b_fp16_gb_str` on a one-billion-parameter model) is absorbed by the `{python} OptimizerScenarios.state_bytes_str`-bytes-per-parameter training state derived above (FP32 master weights and Adam moments included), forward activations shrink by the full `{python} MixedPrecisionBenefits.mp_mem_savings_pct_str`. Computationally, reduced precision routes dense matrix multiplication kernels to high-throughput Tensor Core pipelines (@sec-model-training-mixedprecision-hardware-support-d7c1), while in distributed topologies, transferring 16-bit rather than 32-bit gradients halves the traffic of AllReduce, the collective step that sums gradients across accelerators (@sec-model-training-data-parallelism-ad1c). Because reclaimed activation memory permits larger micro-batches, Tensor Cores run at higher arithmetic intensity while narrower tensors reduce gradient exchange latency. Napkin math \ref{nbk-training-gpt-2-mixed-precision-memory} evaluates these memory effects on GPT-2 XL at batch 32, the configuration that the activation memory breakdown left far over the H100's capacity.
 
 ```{python}
 #| echo: false
@@ -5416,7 +5410,6 @@ The storage boundary distinguishes the tiled algorithm from the materialized imp
  	minimum width=59mm,minimum height=0.6cm,align=center},
  flow/.style={->,draw=GreenLine,shorten >=2pt,shorten <=2pt}]
 
-
 % ---------------------------------------------------------------------------
 % 2. MATERIALIZED ATTENTION: HBM STAGES AND COMPUTE OPERATIONS
 %    Materialize both the full score matrix and the full probability matrix.
@@ -5464,7 +5457,6 @@ The storage boundary distinguishes the tiled algorithm from the materialized imp
 \node[font=\small\sffamily\bfseries,above=2pt of ai] {(a) Materialized attention};
 \node[font=\small\sffamily\bfseries,above=2pt of bi] {(b) Tiled attention};
 
-
 % ---------------------------------------------------------------------------
 % 6. TILED ATTENTION: FORWARD DATA FLOW
 %    HBM input -> SRAM work set -> tile processing -> partial accumulation
@@ -5475,7 +5467,6 @@ The storage boundary distinguishes the tiled algorithm from the materialized imp
 \draw[flow] (bt) -- (bs);
 \draw[flow] (bs) -- (br);
 \draw[flow] (br) -- (bo);
-
 
 % ---------------------------------------------------------------------------
 % 7. NEXT K/V TILE: DASHED FEEDBACK LOOP
@@ -5630,7 +5621,6 @@ FlashAttention's performance gains materialize through careful exploitation of G
 import torch
 import torch.nn.functional as F
 
-
 # Standard attention (materializes n-by-n matrix)
 def standard_attention(q, k, v):
     # q, k, v: [batch, heads, seq_len, head_dim]
@@ -5641,17 +5631,14 @@ def standard_attention(q, k, v):
     output = torch.matmul(attn, v)
     return output
 
-
 # FlashAttention (no n-by-n materialization)
 def flash_attention(q, k, v):
     # Can use FlashAttention when inputs and hardware are eligible
     output = F.scaled_dot_product_attention(q, k, v)
     return output
 
-
 # Explicit FlashAttention 2 (flash-attn library)
 from flash_attn import flash_attn_func
-
 
 def flash_attn_2(q, k, v):
     # q, k, v: [batch, seq_len, heads, head_dim]
@@ -6111,81 +6098,7 @@ Not all operations are equally expensive to recompute, which motivates selective
 
 #### Memory and computational benefits {#sec-model-training-memory-computational-benefits-9372}
 
-Both techniques reduce activation-memory requirements without adding hardware, though each targets a different dimension of the activation footprint. Gradient accumulation produces an effective batch larger than the resident micro-batch without storing all of its activations simultaneously. A larger effective batch reduces sampling variance, but it does not by itself guarantee faster convergence or better generalization. Activation checkpointing instead reduces the per-layer memory footprint of intermediate activations by discarding and recomputing them as needed, freeing capacity for deeper models, additional layers, or higher-resolution inputs. For lighthouse \ref{lhs-training-lighthouse-example-training-gpt-2}, accumulation provides a direct way to reach a chosen effective batch size while keeping the resident micro-batch within one H100's memory, as napkin math \ref{nbk-training-gpt-2-gradient-accumulation-strategy} quantifies.
-
-::: {#nbk-training-gpt-2-gradient-accumulation-strategy .callout-notebook title="GPT-2 gradient accumulation strategy"}
-
-The chapter's run estimates plan GPT-2 XL at batch `{python} StepToRunScale.gpt2_batch_str` on one H100. GPT-2's published recipe used a much larger batch of `{python} GradientAccumulation.effective_batch_str` sequences [@radford2019language], and this scenario shows how gradient accumulation reaches that batch on a small server. It uses the lighthouse's one-accelerator run time and a representative rental price; it does not reconstruct GPT-2's historical training bill. It looks ahead to data parallelism, developed in @sec-model-training-data-parallelism-ad1c, in which each accelerator holds a full copy of the model, works on its own share of the batch, and averages gradients with the others before every update. The scenario compares two ways of building the same effective batch: enough accelerators to hold the whole batch at once, or fewer accelerators that each accumulate several micro-batches before those gradients are averaged.
-
-**Memory Constraints**
-
-- With FlashAttention-style attention and no checkpointing, a micro-batch of $\MicrobatchSize=$ `{python} GradientAccumulation.micro_batch_str` needs about `{python} GradientAccumulation.micro_total_gb_str`, within one H100's `{python} GradientAccumulation.h100_mem_capacity_str`.
-- Keeping this local batch size and processing the entire batch at once would use `{python} GradientAccumulation.effective_batch_str` ÷ `{python} GradientAccumulation.micro_batch_str` = `{python} GradientAccumulation.gpus_naive_str`.
-
-**Accumulation Configuration**
-
-- Use `{python} GradientAccumulation.gpus_accum_str` and accumulate `{python} GradientAccumulation.accum_steps_count_str` micro-batches of `{python} GradientAccumulation.micro_batch_str` sequences each.
-- Each accelerator processes `{python} GradientAccumulation.micro_batch_str` $\times$ `{python} GradientAccumulation.accum_steps_count_str` = `{python} GradientAccumulation.batch_per_gpu_str` sequences per update, giving a global effective batch of `{python} GradientAccumulation.gpus_accum_str` $\times$ `{python} GradientAccumulation.batch_per_gpu_str` = `{python} GradientAccumulation.effective_batch_str`.
-
-Each accelerator defers AllReduce, the gradient sum across accelerators, until its final micro-batch.
-
-**Trade-off Analysis**
-
-- Idealized wall-clock time: `{python} GradientAccumulation.ideal_time_ratio_mult_str` longer (`{python} GradientAccumulation.accum_run_hours_str` against `{python} GradientAccumulation.naive_run_hours_str`) because fewer accelerators perform the same arithmetic work
-- Memory overhead: accumulation normally reuses parameter-gradient buffers, although bookkeeping and temporary storage remain
-- Communication: both configurations synchronize once per `{python} GradientAccumulation.effective_batch_str`-sequence update, but participant count and topology differ
-- Equal-work cost: `{python} GradientAccumulation.accum_total_usd_str` either way at `{python} GradientAccumulation.gpu_hourly_rate_usd_per_hr_str` per accelerator, before utilization and communication effects
-
-**Why this works**: Under the equivalence conditions stated above, averaged per-example gradients are additive. Each accelerator first computes the gradient of its local mean loss $\BatchLoss$ over its `{python} GradientAccumulation.batch_per_gpu_str` examples:
-
-`{python} GradientAccumulation.local_grad_eq`
-
-Summing the local gradients with AllReduce and dividing by the accelerator count gives the gradient of the full batch loss $\FullBatchLoss$ across `{python} GradientAccumulation.gpus_accum_str`.
-
-`{python} GradientAccumulation.global_grad_eq`
-
-**Operational comparison**
-
-Resident configuration:
-
-- `{python} GradientAccumulation.gpus_naive_str` $\times$ `{python} GradientAccumulation.micro_batch_str` sequences = `{python} GradientAccumulation.effective_batch_str` resident sequences per update
-- Gradient synchronization spans `{python} GradientAccumulation.gpus_naive_str`
-- Hourly cost: `{python} GradientAccumulation.naive_hourly_usd_str`
-
-Accumulated configuration:
-
-- `{python} GradientAccumulation.gpus_accum_str` $\times$ (`{python} GradientAccumulation.micro_batch_str` sequences $\times$ `{python} GradientAccumulation.accum_steps_count_str` micro-batches) = `{python} GradientAccumulation.effective_batch_str` sequences per update
-- Gradient synchronization occurs once per update across `{python} GradientAccumulation.gpus_accum_str`, all within one server
-- Hourly cost: `{python} GradientAccumulation.accum_hourly_usd_str`
-- Hourly reduction: `{python} GradientAccumulation.hourly_burn_reduction_usd_per_hr_str`, or `{python} GradientAccumulation.hourly_burn_reduction_pct_str`
-
-**Quality check**
-
-- Match the examples and their order, loss normalization, optimizer state and step schedule, and stochastic-layer behavior.
-- Compare held-out loss or perplexity and the optimization trajectory across repeated runs rather than assuming that the effective batch alone guarantees equivalent quality.
-- Expect small round-off differences from the changed summation order; require convergence within a declared tolerance rather than bitwise identity. No perplexity result is assumed here.
-
-**Systems insight**: Accumulation lowers accelerator count and hourly burn, but ideal scaling preserves accelerator-hours; actual cost depends on utilization and communication.
-
-:::
-
-@Lst-gradient-accumulation-loop places one AllReduce after `{python} GradientAccumulation.accum_steps_count_str` local micro-batches, making the synchronization boundary explicit.
-
-::: {#lst-gradient-accumulation-loop lst-cap="**Gradient Accumulation Training Loop**: `{python} GradientAccumulation.steps_word_str` local micro-batches of 16 sequences accumulate before one synchronization boundary and optimizer update across eight accelerators; the abstract AllReduce may represent multiple gradient buckets."}
-
-```{.python}
-optimizer.zero_grad()
-for step in range(4):  # Accumulation steps
-    micro_batch = next(dataloader)  # 16 sequences
-    loss = model(micro_batch) / 4  # Average effective-batch loss
-    loss.backward()  # Accumulate gradients
-# Now gradients represent 64 local sequences
-all_reduce(gradients, op=SUM)  # Sum across 8 accelerators
-gradients /= 8  # Convert the sum to the global mean
-optimizer.step()  # Update with effective batch=512
-```
-
-:::
+Both techniques reduce activation-memory requirements without adding hardware, though each targets a different dimension of the activation footprint. Gradient accumulation produces an effective batch larger than the resident micro-batch without storing all of its activations simultaneously. A larger effective batch reduces sampling variance, but it does not by itself guarantee faster convergence or better generalization. Activation checkpointing instead reduces the per-layer memory footprint of intermediate activations by discarding and recomputing them as needed, freeing capacity for deeper models, additional layers, or higher-resolution inputs. For lighthouse \ref{lhs-training-lighthouse-example-training-gpt-2}, accumulation provides a direct way to reach a chosen effective batch size while keeping the resident micro-batch within one H100's memory. Napkin math \ref{nbk-training-gpt-2-gradient-accumulation-strategy} extends accumulation to several accelerators once data parallelism has been introduced.
 
 #### Practical considerations {#sec-model-training-gradient-accumulation-practical-considerations-a5a4}
 
@@ -6695,7 +6608,6 @@ Data parallelism\index{Data parallelism!gradient synchronization}\index{Data par
   Txt/.style = {font=\footnotesize\sffamily,black!80,align=center}
 }
 
-
 % ---------------------------------------------------------------------------
 % 2. Input Data
 %    B1: input container; dataPipeline: source-data icon.
@@ -6783,7 +6695,6 @@ Forward \& Backward};
   cpuRefreshTipLength=5.4pt,
   cpuRefreshTipWidth=4.4pt
 }};
-
 
 \draw[mybrown,line width=1.5pt](2B4.south west)--coordinate(2S4)(2B4.south east);
 \node[Box3,anchor=north,below= 0.2 of 2B4](2T4){Batch 4\\ GPU 4
@@ -6981,6 +6892,82 @@ Synchronizing gradients is the step that data parallelism adds, and for GPT-2 XL
 $$ \CommunicationTime \approx \frac{2(\AcceleratorCount-1)}{\AcceleratorCount} \cdot \frac{\DataVolume}{\Bandwidth} $$ {#eq-training-ring-allreduce}
 
 For `{python} GPT2NodeAllReduce.n_str` H100s the factor is `{python} GPT2NodeAllReduce.ring_factor_str`, so each accelerator sends `{python} GPT2NodeAllReduce.sent_gb_str` per step, which takes about `{python} GPT2NodeAllReduce.allreduce_ms_str` at `{python} GPT2NodeAllReduce.link_bw_str` per direction over NVLink. Against a `{python} GPT2NodeAllReduce.compute_full_ms_str` compute interval when each replica processes the full batch of `{python} GPT2NodeAllReduce.batch_full_str` sequences, synchronization is about `{python} GPT2NodeAllReduce.share_full_pct_str` of the step even without overlap. Splitting a fixed batch of `{python} GPT2NodeAllReduce.batch_full_str` eight ways shrinks each replica's compute to `{python} GPT2NodeAllReduce.compute_split_ms_str` while the gradient bytes stay the same, raising the unhidden share to about `{python} GPT2NodeAllReduce.share_split_pct_str`. Data parallelism inside one server is cheap for GPT-2 XL as long as each replica keeps enough work to amortize a synchronization whose size depends only on the parameter count. Frameworks hide most of what remains by launching AllReduce calls for groups of gradients, called buckets, while the backward pass is still computing earlier layers' gradients.
+
+Batch size also sets how often the replicas communicate. A larger global batch reduces the number of optimizer steps and gradient synchronizations per epoch. Because the payload of a dense AllReduce depends on parameter count rather than batch size, larger batches amortize interconnect latency over more compute FLOPs. Local micro-batch size and global batch size jointly determine the maximum degree of data parallelism. When memory capacity constrains the local micro-batch, gradient accumulation (@sec-model-training-gradient-accumulation-checkpointing-0c47) decouples the effective batch size from per-device activation memory, accumulating gradients across multiple forward-backward passes before triggering an optimizer step. Napkin math \ref{nbk-training-gpt-2-gradient-accumulation-strategy} compares two ways of building one large effective batch for GPT-2 XL.
+
+::: {#nbk-training-gpt-2-gradient-accumulation-strategy .callout-notebook title="GPT-2 gradient accumulation strategy"}
+
+The chapter's run estimates plan GPT-2 XL at batch `{python} StepToRunScale.gpt2_batch_str` on one H100. GPT-2's published recipe used a much larger batch of `{python} GradientAccumulation.effective_batch_str` sequences [@radford2019language], and this scenario shows how gradient accumulation reaches that batch on a small server. It uses the lighthouse's one-accelerator run time and a representative rental price; it does not reconstruct GPT-2's historical training bill. The scenario compares two ways of building the same effective batch: enough accelerators to hold the whole batch at once, or fewer accelerators that each accumulate several micro-batches before those gradients are averaged.
+
+**Memory Constraints**
+
+- With FlashAttention-style attention and no checkpointing, a micro-batch of $\MicrobatchSize=$ `{python} GradientAccumulation.micro_batch_str` needs about `{python} GradientAccumulation.micro_total_gb_str`, within one H100's `{python} GradientAccumulation.h100_mem_capacity_str`.
+- Keeping this local batch size and processing the entire batch at once would use `{python} GradientAccumulation.effective_batch_str` ÷ `{python} GradientAccumulation.micro_batch_str` = `{python} GradientAccumulation.gpus_naive_str`.
+
+**Accumulation Configuration**
+
+- Use `{python} GradientAccumulation.gpus_accum_str` and accumulate `{python} GradientAccumulation.accum_steps_count_str` micro-batches of `{python} GradientAccumulation.micro_batch_str` sequences each.
+- Each accelerator processes `{python} GradientAccumulation.micro_batch_str` $\times$ `{python} GradientAccumulation.accum_steps_count_str` = `{python} GradientAccumulation.batch_per_gpu_str` sequences per update, giving a global effective batch of `{python} GradientAccumulation.gpus_accum_str` $\times$ `{python} GradientAccumulation.batch_per_gpu_str` = `{python} GradientAccumulation.effective_batch_str`.
+
+Each accelerator defers AllReduce until its final micro-batch.
+
+**Trade-off Analysis**
+
+- Idealized wall-clock time: `{python} GradientAccumulation.ideal_time_ratio_mult_str` longer (`{python} GradientAccumulation.accum_run_hours_str` against `{python} GradientAccumulation.naive_run_hours_str`) because fewer accelerators perform the same arithmetic work
+- Memory overhead: accumulation normally reuses parameter-gradient buffers, although bookkeeping and temporary storage remain
+- Communication: both configurations synchronize once per `{python} GradientAccumulation.effective_batch_str`-sequence update, but participant count and topology differ
+- Equal-work cost: `{python} GradientAccumulation.accum_total_usd_str` either way at `{python} GradientAccumulation.gpu_hourly_rate_usd_per_hr_str` per accelerator, before utilization and communication effects
+
+**Why this works**: Under the equivalence conditions given with @eq-gradient-accumulation-equivalence, averaged per-example gradients are additive. Each accelerator first computes the gradient of its local mean loss $\BatchLoss$ over its `{python} GradientAccumulation.batch_per_gpu_str` examples:
+
+`{python} GradientAccumulation.local_grad_eq`
+
+Summing the local gradients with AllReduce and dividing by the accelerator count gives the gradient of the full batch loss $\FullBatchLoss$ across `{python} GradientAccumulation.gpus_accum_str`.
+
+`{python} GradientAccumulation.global_grad_eq`
+
+**Operational comparison**
+
+Resident configuration:
+
+- `{python} GradientAccumulation.gpus_naive_str` $\times$ `{python} GradientAccumulation.micro_batch_str` sequences = `{python} GradientAccumulation.effective_batch_str` resident sequences per update
+- Gradient synchronization spans `{python} GradientAccumulation.gpus_naive_str`
+- Hourly cost: `{python} GradientAccumulation.naive_hourly_usd_str`
+
+Accumulated configuration:
+
+- `{python} GradientAccumulation.gpus_accum_str` $\times$ (`{python} GradientAccumulation.micro_batch_str` sequences $\times$ `{python} GradientAccumulation.accum_steps_count_str` micro-batches) = `{python} GradientAccumulation.effective_batch_str` sequences per update
+- Gradient synchronization occurs once per update across `{python} GradientAccumulation.gpus_accum_str`, all within one server
+- Hourly cost: `{python} GradientAccumulation.accum_hourly_usd_str`
+- Hourly reduction: `{python} GradientAccumulation.hourly_burn_reduction_usd_per_hr_str`, or `{python} GradientAccumulation.hourly_burn_reduction_pct_str`
+
+**Quality check**
+
+- Match the examples and their order, loss normalization, optimizer state and step schedule, and stochastic-layer behavior.
+- Compare held-out loss or perplexity and the optimization trajectory across repeated runs rather than assuming that the effective batch alone guarantees equivalent quality.
+- Expect small round-off differences from the changed summation order; require convergence within a declared tolerance rather than bitwise identity. No perplexity result is assumed here.
+
+**Systems insight**: Accumulation lowers accelerator count and hourly burn, but ideal scaling preserves accelerator-hours; actual cost depends on utilization and communication.
+
+:::
+
+@Lst-gradient-accumulation-loop places one AllReduce after `{python} GradientAccumulation.accum_steps_count_str` local micro-batches, making the synchronization boundary explicit.
+
+::: {#lst-gradient-accumulation-loop lst-cap="**Gradient Accumulation Training Loop**: `{python} GradientAccumulation.steps_word_str` local micro-batches of 16 sequences accumulate before one synchronization boundary and optimizer update across eight accelerators; the abstract AllReduce may represent multiple gradient buckets."}
+
+```{.python}
+optimizer.zero_grad()
+for step in range(4):  # Accumulation steps
+    micro_batch = next(dataloader)  # 16 sequences
+    loss = model(micro_batch) / 4  # Average effective-batch loss
+    loss.backward()  # Accumulate gradients
+# Now gradients represent 64 local sequences
+all_reduce(gradients, op=SUM)  # Sum across 8 accelerators
+gradients /= 8  # Convert the sum to the global mean
+optimizer.step()  # Update with effective batch=512
+```
+
+:::
 
 Unsharded data parallelism has a hard constraint because every accelerator holds a complete model replica and its full training state, `{python} OptimizerScenarios.state_bytes_str` bytes per parameter in the mixed-precision Adam recipe, or `{python} GPT2NodeAllReduce.zero0_gb_str` for GPT-2 XL on each of the `{python} GPT2NodeAllReduce.n_str` accelerators. The Zero Redundancy Optimizer (ZeRO)\index{ZeRO!sharded data parallelism} [@rajbhandari2020] removes that redundancy by sharding training state across the data-parallel replicas in three stages. ZeRO-1 shards the `{python} OptimizerScenarios.adam_bytes_str` bytes of FP32 master weights and Adam moments, leaving `{python} GPT2NodeAllReduce.zero1_gb_str` per accelerator for GPT-2 XL. ZeRO-2 also shards the gradients, leaving `{python} GPT2NodeAllReduce.zero2_gb_str`. ZeRO-3, which fully sharded data parallelism (FSDP) [@zhao2023] implements, also shards the FP16 parameters, leaving `{python} GPT2NodeAllReduce.zero3_gb_str`. The same arithmetic brings the Llama 3 8B full fine-tune that overflowed one accelerator in @sec-model-training-finetuning-memory-one-accelerator-7c2e down to about `{python} GPT2NodeAllReduce.llama_zero3_gb_str` of static state per accelerator.
 

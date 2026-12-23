@@ -98,13 +98,13 @@ Training and serving pursue opposing operating objectives. Training maximizes ag
 
 ## The Serving Inversion {#sec-model-serving-serving-paradigm-9634}
 
-When a user uploads a photograph and waits for its label, or a chat interface sends a prompt and waits for the first word of the reply, the request arrives at a moment no scheduler chose and must return within a service-level objective (SLO) of tens to hundreds of milliseconds. Production **serving**\index{Serving!production deployment}\index{Model serving!paradigm shift} answers such live clients, whereas the benchmarks of @sec-benchmarking measured models under a load generator that decided when each request arrived. Where predictions can be computed in advance, no client waits, so the chapter first asks which work needs a live service at all.
+When a user uploads a photograph and waits for its label, or a chat interface sends a prompt and waits for the first word of the reply, the request arrives at a moment no scheduler chose and must return within a service-level objective (SLO) of tens to hundreds of milliseconds. **Online serving**\index{Serving!production deployment}\index{Model serving!paradigm shift} answers such live clients, whereas the benchmarks of @sec-benchmarking measured models under a load generator that decided when each request arrived. Where predictions can be computed in advance, no client waits, so the chapter first asks which work needs a live service at all.
 
 ::: {.column-margin .margin-pointer}
 ↩ SLOs, service level agreements (SLAs), and the tail-latency percentiles they constrain are established in @sec-benchmarking-latency-tail-latency-5cde.
 :::
 
-Moving from offline training to live traffic therefore triggers the **serving inversion**\index{Serving inversion!definition}\index{Serving inversion!throughput-to-latency shift}, a reversal of engineering priorities. Offline training packs large batches to amortize weight transfers from high-bandwidth memory (HBM) and maximize work completed per hour, whereas online serving is judged by how many individual requests complete before their deadline while live traffic tests the operating envelope continuously.
+Compared with offline training, answering live clients triggers the **serving inversion**\index{Serving inversion!definition}\index{Serving inversion!throughput-to-latency shift}, a reversal of engineering priorities. Offline training packs large batches to amortize weight transfers from high-bandwidth memory (HBM) and maximize work completed per hour, whereas online serving is judged by how many individual requests complete before their deadline while live traffic tests the operating envelope continuously.
 
 A single request loses what a large batch shares. The accelerator must read the weights from memory and the host must launch each kernel however many inputs are processed, so a batch divides those fixed costs among many examples while a request that runs alone pays them by itself. Holding the request until others arrive would let them share the cost, but the time spent waiting counts against its deadline.
 
@@ -169,7 +169,7 @@ Large language model (LLM) serving then follows a GPT-2 XL chat service, the ban
 | **Throughput Optimization** (@sec-model-serving-throughput-optimization-18d1)                | How many requests share each weight read                                      | ResNet-50 batching sweep                    | $\DataVolume/\Bandwidth$ and $\Latency$ per request            |
 | **Inference Runtime Selection** (@sec-model-serving-inference-runtime-selection-5eef)        | Which engine and number format execute a batch                                | ResNet-50 runtimes and precisions           | Hardware efficiency $\EfficiencyHw$ and bytes $\DataVolume$    |
 | **Node-Level Optimization** (@sec-model-serving-nodelevel-optimization-3d9d)                 | What stalls the path between network socket and accelerator                   | ResNet-50 node profile                      | Host-side $\Latency$                                           |
-| **Model Loading and Versioning** (@sec-model-serving-model-lifecycle-management-ff2e)        | How fast a new replica serves, and whether it computes what training computed | ResNet-50 cold start and preprocessing skew | Startup time and prediction accuracy                           |
+| **Model Lifecycle on a Serving Node** (@sec-model-serving-model-lifecycle-management-ff2e)   | How fast a new replica serves, and whether it computes what training computed | ResNet-50 cold start and preprocessing skew | Startup time and prediction accuracy                           |
 | **LLM Serving** (@sec-model-serving-llm-serving-b8bf)                                        | How token streams share memory bandwidth and capacity                         | GPT-2 XL decode; Llama 3 8B cache           | $\DataVolume/\Bandwidth$ per token; memory capacity            |
 | **Serving Cost and Capacity Planning** (@sec-model-serving-economics-capacity-planning-3e7e) | How many accelerators, at what cost per completed request                     | ResNet-50 fleet; Llama 3 8B tokens          | Cost per request that meets the SLO                            |
 
@@ -1052,7 +1052,7 @@ response = {{
     payload_bytes_str = fmt_int(payload_bytes)
 ```
 
-When a single HTTP request carrying a `{python} ImageNetRequest.resolution_math` JPEG image arrives at an inference server, the clock starts on the client's deadline as soon as the first byte enters the network stack and stops only when the classification payload departs. Between those two boundaries, the request must be decoded on the host, copied across the interconnect, evaluated on the accelerator, and formatted into a response, with every stage drawing from the same millisecond allowance.
+When a single HTTP request carrying a `{python} ImageNetRequest.resolution_math` JPEG image arrives at an inference server, the server measures its share of the end-to-end latency from the arrival of the first byte at its network stack to the departure of the classification payload. Between those two boundaries, the request must be decoded on the host, copied across the interconnect, evaluated on the accelerator, and formatted into a response, with every stage drawing from the same millisecond allowance.
 
 ### The latency budget {#sec-model-serving-latency-budget-ef40}
 
@@ -1112,7 +1112,7 @@ Under that budget, the metrics that matter expand from aggregate throughput and 
 *Inference is one slice of the latency budget; preprocessing rivals it.*
 :::
 
-A latency SLO[^fn-slo-sla-serving] sets a single time budget for the end-to-end request pipeline (@fig-serving-inference-pipeline). Host-side ingress and input preprocessing (network termination, payload deserialization, and tokenization or feature transformation), neural network evaluation on the accelerator, and output postprocessing with safety validation all draw from that allowance. Any of the three stages can become the latency bottleneck, and @sec-model-serving-latency-distribution-analysis-b0f8 shows that host preprocessing alone can take longer than the forward pass.
+A latency SLO[^fn-slo-sla-serving] sets a single time budget for the three stages of the inference pipeline (@fig-serving-inference-pipeline). Any of the three stages can become the latency bottleneck, and @sec-model-serving-latency-distribution-analysis-b0f8 shows that host preprocessing alone can take longer than the forward pass.
 
 [^fn-slo-sla-serving]: **SLOs in ML serving**\index{SLO!vs. SLA}\index{SLO!multidimensional targets}: An SLO is the internal target, as distinct from the contractual SLA. For ML serving, task quality and inference latency can both contribute to SLOs, creating multidimensional targets where improving one dimension (for example, deploying a larger model for accuracy) can violate another (latency).
 
@@ -1442,7 +1442,7 @@ pics/pencil/.style = {
 
 :::
 
-Each of the three phases does a distinct kind of work. Preprocessing\index{Preprocessing!latency impact} converts raw input such as image bytes or text strings into model-ready tensors, inference\index{Inference!pipeline phase} executes the model computation over those tensors, and postprocessing\index{Postprocessing!response formatting} turns the resulting device outputs into user-facing responses. Counting the network and the queue as well, the full budget is spent serially on network ingress, deserialization, preprocessing, queueing, transfer to the accelerator, inference, postprocessing, and egress of the response back to the client. Accelerating model execution alone yields diminishing returns when host-side preprocessing and response formatting consume the majority of the latency budget, an immediate manifestation of Amdahl's law\index{Amdahl's law!preprocessing bottleneck}. As compiled runtimes push the forward pass below a millisecond, host preprocessing, coordination, and transfers become the larger part of the latency.
+Each of the three stages does a distinct kind of work. Preprocessing\index{Preprocessing!latency impact} converts raw input such as image bytes or text strings into model-ready tensors through tokenization or feature transformation; inference\index{Inference!pipeline phase} evaluates the neural network on the accelerator over those tensors; and postprocessing\index{Postprocessing!response formatting} applies safety validation and turns the resulting device outputs into user-facing responses. Counting the network and the queue as well, the full budget is spent serially on network ingress and termination, payload deserialization, preprocessing, queueing, transfer to the accelerator, inference, postprocessing, and egress of the response back to the client. Accelerating model execution alone yields diminishing returns when host-side preprocessing and response formatting consume the majority of the latency budget, an immediate manifestation of Amdahl's law\index{Amdahl's law!preprocessing bottleneck}. As compiled runtimes push the forward pass below a millisecond, host preprocessing, coordination, and transfers become the larger part of the latency.
 
 Deciding what must stay on the synchronous request path, what can move offline, and how much headroom to reserve for queueing therefore begins with measuring every stage of a single request.
 
@@ -4683,7 +4683,7 @@ Page-locked buffers and asynchronous copies on their own stream let bus transit 
 :::
 :::
 
-## Model Loading and Versioning {#sec-model-serving-model-lifecycle-management-ff2e}
+## Model Lifecycle on a Serving Node {#sec-model-serving-model-lifecycle-management-ff2e}
 
 Provisioning a new container or swapping an active model stalls traffic until weights and compiled engines are resident on the device, and any drift between training and serving preprocessing silently corrupts accuracy even when every latency target is met. Across a replica's lifecycle, serving infrastructure must bound cold-start initialization, stage checkpoints in local caches, share device memory safely across co-located models, and keep host transformations identical to training.
 
@@ -4993,7 +4993,7 @@ A replica that loads quickly, isolates co-located models, and computes the same 
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: MODEL LOADING AND VERSIONING
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Model Loading and Versioning".
+# │ Context: Self-check questions that close "Model Lifecycle on a Serving Node".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.

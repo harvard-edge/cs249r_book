@@ -217,7 +217,7 @@ Less than a week of one machine's compute therefore passes over the whole corpus
 
 When *compute* is abundant and *quality data* is scarce, the optimization priority inverts. Selection, not faster kernels, then extracts more learning per dollar, and for teams whose accelerator budget exceeds their curated corpus, the bottleneck shifts from accelerator access to the quality, legality, and diversity of the training data.
 
-ResNet-50 on ImageNet, the chapter's other running case, shows the opposite pressure: more examples than the training schedule can use well, so that selection saves training time and labels.
+ResNet-50 on ImageNet, the chapter's other running case, shows the opposite pressure. With an abundant pool of examples, selecting a representative subset can reduce training time and selective annotation can reduce labeling cost when labels are unavailable.
 
 Yet selection is not free. Every selection strategy incurs its own runtime overhead to score, filter, shuffle, or coordinate samples. An online selection algorithm that executes additional forward passes to rank sample difficulty can consume more accelerator cycles than it saves if its selection overhead exceeds the subsequent reduction in training time. A pipeline claiming a training-time saving must make filtering plus subset training faster than full-data training at the same target quality, the selection inequality of @sec-data-selection-selection-inequality-3b7e. A smaller dataset can also lose what the model needs, because removing the few examples of a rare class may leave average accuracy unchanged while the model fails on that class.
 
@@ -455,7 +455,7 @@ Every lever in the chapter removes work at one stage of the machine and adds wor
 | **Dynamic Selection** (@sec-data-selection-dynamic-selection-edaa)                  | Curriculum learning, active learning; during training       | Warmup FLOPs; labels                         | Difficulty scoring, pool scoring rounds, retraining          | Time to target quality; label cost against a random baseline  |
 | **Synthetic Data Generation** (@sec-data-selection-synthetic-data-generation-415c)  | Augmentation, generative synthesis, distillation; on demand | Collection and labeling of scarce cases      | Host transforms, generator inference, stored teacher targets | Validation on real deployment data                            |
 | **Learning from Unlabeled Data** (@sec-data-selection-learning-unlabeled-data-5c1e) | Semi-supervised and self-supervised learning                | Task-specific labels                         | Extra training compute; pretraining                          | Total label and compute cost; reuse across tasks              |
-| **Selection Engineering** (@sec-data-selection-selection-engineering-a4eb)          | Running any lever on the machine                            | Scoring stalls, random reads, idle time      | Shards, shuffle-buffer memory, coordination                  | The accelerator stays fed and the inequality holds end to end |
+| **Data Selection Pipelines** (@sec-data-selection-selection-engineering-a4eb)       | Running any lever on the machine                            | Scoring stalls, random reads, idle time      | Shards, shuffle-buffer memory, coordination                  | The accelerator stays fed and the inequality holds end to end |
 | **Choosing a Selection Strategy** (@sec-data-selection-decision-framework-0261)     | Costing the levers and picking among them                   | Investment in levers that do not pay         | Cost modeling and pilot runs                                 | Return on investment over the runs that share it              |
 
 : **Chapter Map**: Each section of the chapter, the work its lever removes and adds on the machine, and the test the lever must pass before it is accepted. {#tbl-data-selection-chapter-spine tbl-colwidths="[18,22,20,20,20]"}
@@ -532,7 +532,7 @@ Holding epoch count, batch size, and per-sample work fixed, a `{python} IronLawS
 
 When data selection is combined with model compression and hardware acceleration, those reductions compound\index{Iron law of ML systems!multiplicative savings from data selection} across the multiplicative D·A·M form of the iron law (@eq-intro-dam-iron-law). Data selection reduces $\text{Samples/Task}$ before downstream stages execute it, model-level optimizations reduce $\text{FLOPs/Sample}$, and machine-level optimizations reduce $\text{Seconds/FLOP}$. A `{python} IronLawSavings.factor_data_mult_str` reduction in dataset size paired with `{python} IronLawSavings.factor_model_mult_str` fewer operations per sample and `{python} IronLawSavings.factor_hw_mult_str` higher effective machine throughput yields an `{python} IronLawSavings.combined_factor_mult_str` reduction in run time because each axis divides the work or time the next axis sees. Unpacking the machine factor into the three physical terms of @eq-intro-iron-law ($\Time = \frac{\DataVolume}{\Bandwidth} + \frac{\Operations}{\PeakRate \cdot \EfficiencyHw} + \Latency$) states when that full product holds: once the loader skips discarded records, each removed step drops its bytes, its arithmetic, and its launch overhead together, whereas algorithmic and hardware speedups accelerate the remaining steps only when they shrink whichever physical term dominates.
 
-These compute savings propagate throughout the hardware hierarchy. By decreasing total data volume ($\DataVolume$), deduplication\index{Deduplication!storage and I/O cost reduction} and coreset selection (keeping a small subset that stands in for the full dataset) alleviate storage bandwidth demands, network fabric ingress, and host-to-accelerator PCIe transfers that otherwise leave the accelerator's arithmetic units waiting on input. Upstream, active learning\index{Active learning!labeling cost reduction} curbs annotation budgets by directing human labeling to samples chosen for uncertainty, diversity, or other task-relevant query criteria.
+Reducing the dataset also saves work throughout the hardware hierarchy. By decreasing total data volume ($\DataVolume$), deduplication\index{Deduplication!storage and I/O cost reduction} and coreset selection (keeping a small subset that stands in for the full dataset) alleviate storage bandwidth demands, network fabric ingress, and host-to-accelerator PCIe transfers that otherwise leave the accelerator's arithmetic units waiting on input. Upstream, active learning\index{Active learning!labeling cost reduction} curbs annotation budgets by directing human labeling to samples chosen for uncertainty, diversity, or other task-relevant query criteria.
 
 A learning-theory view of this problem counts the samples needed to reach a test error and treats each sample as free. The systems view counts the FLOPs, bytes, labels, seconds, and joules needed to reach the same quality, including the cost of choosing the samples. In the D·A·M taxonomy\index{DAM taxonomy@D·A·M taxonomy!data selection}, data selection works on the data axis, deciding whether an example warrants processing at all before the algorithm fixes the operations each example costs and the machine fixes how fast those operations run. Removing an example therefore helps at both boundaries of the data axis. At the boundary with the machine, fewer bytes need to be stored, read, and moved to the accelerator. At the boundary with the algorithm, the operations that remain go to examples that still teach the model something, so each one returns more learning.
 
@@ -544,7 +544,7 @@ The work that selection adds has to be counted in the same units. Labeling savin
 
 Because the resource worth saving depends on the workload, two lighthouses carry the chapter, each in its own role. GPT-2 XL illustrates the data wall, the compute-optimal diagnosis of whether a run is data-starved, and token-level deduplication. Although GPT-2 XL is bandwidth-bound when it decodes one token at a time, it is compute-bound when it trains on long batches (@sec-model-training), and training is the regime this chapter studies. ResNet-50 on ImageNet\index{ResNet-50!data selection}, the book's compute-bound lighthouse, carries coresets, labels, augmentation, the input pipeline that must feed it, and the decision of which lever to fund.
 
-Both lighthouses run on the book's reference machine, the H100, so every saving can be stated in accelerator seconds and joules, and the measures of value in the next section use both lighthouses. Those seconds are compute-bound figures, which assume the host keeps the accelerator fed. ResNet-50 training crosses into an input-bound regime whenever the host cannot decode images as fast as the accelerator consumes them (@sec-model-training-staged-pipeline), and @sec-data-selection-selection-engineering-a4eb shows what a pruned epoch saves in that regime. The recommendation lighthouse (DLRM), MobileNetV2, and keyword spotting return only in the closing comparison of @sec-data-selection-decision-framework-0261, where each turns out to be bound by a different resource.
+Both lighthouses run on the book's reference accelerator, the H100, so every saving can be stated in accelerator seconds and joules, and the measures of value in the next section use both lighthouses. Those seconds are compute-bound figures, which assume the host keeps the accelerator fed. ResNet-50 training crosses into an input-bound regime whenever the host cannot decode images as fast as the accelerator consumes them (@sec-model-training-staged-pipeline), and @sec-data-selection-selection-engineering-a4eb shows what a pruned epoch saves in that regime. The recommendation lighthouse (DLRM), MobileNetV2, and keyword spotting return only in the closing comparison of @sec-data-selection-decision-framework-0261, where each turns out to be bound by a different resource.
 
 ```{python}
 #| echo: false
@@ -593,7 +593,7 @@ c. Whether its serving features match those computed in training
 d. How quickly the host can decode its records each second
 
 ::: {.answer}
-Data engineering makes data correct; selection asks which examples teach something new, since each costs the same forward pass, backward pass, and update. Checking labels against experts is another correctness check, which this dataset already passed.
+Data engineering makes data correct; selection asks which examples teach something new, since each costs the same forward and backward pass, and a batch of them costs an optimizer update. Checking labels against experts is another correctness check, which this dataset already passed.
 
 *Learning Objective*: Distinguish data selection from data engineering correctness checks.
 :::
@@ -608,7 +608,7 @@ c. About `{python} GPT2DataWall.corpus_passes_str` passes over WebText
 d. About `{python} SelfCheckTheDataWall.target_as_passes_str` passes over WebText
 
 ::: {.answer}
-Token presentations are `{python} SelfCheckTheDataWall.processed_token_count_math`, and dividing by `{python} SelfCheckTheDataWall.unique_token_count_math` unique tokens gives about `{python} GPT2DataWall.corpus_passes_str` passes. `{python} GPT2DataWall.target_word_str` is the Chinchilla tokens-per-parameter target, not a pass count.
+Token presentations are `{python} SelfCheckTheDataWall.processed_token_count_math`, and dividing by `{python} SelfCheckTheDataWall.unique_token_count_math` tokens in the corpus gives about `{python} GPT2DataWall.corpus_passes_str` passes. `{python} GPT2DataWall.target_word_str` is the Chinchilla tokens-per-parameter target, not a pass count.
 
 *Learning Objective*: Calculate how many corpus passes a fixed training budget implies.
 :::
@@ -982,7 +982,7 @@ Within the fitted Chinchilla regime, compute-optimal model parameters and traini
 
 The supply of tokens limits how far a run can follow the compute-optimal balance. @Sec-data-engineering compared reported training-data scales, and @fig-running-out-of-human-data places selected language-model token totals against a fixed 2024 estimate of the effective stock of public text. Their fitted intersection is a constraint scenario, not a forecast of when unique text will run out. For the largest runs, on fleets far larger than one machine, that supply is the data wall, and it shifts engineering effort from collecting everything available to extracting more learning signal from each stored and processed sample.
 
-GPT-2 XL sits well short of that balance. The Chinchilla fit of about `{python} GPT2DataWall.tokens_per_param_opt_str` training tokens per parameter gives a target of `{python} GPT2DataWall.optimal_tokens_str` training tokens for its `{python} GPT2DataWall.params_str` parameters. Meeting that target in one pass would require `{python} GPT2DataWall.shortfall_mult_str` as much text as WebText holds. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, `{python} GPT2DataWall.balance_share_str` of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-data-selection-fundamentals-e839). Repetition keeps the arithmetic budget but not the learning per FLOP, which is the regime where better tokens, rather than more compute, move the run toward the compute-optimal frontier.
+A single pass through WebText falls well short of the compute-optimal token count for GPT-2 XL. The Chinchilla fit of about `{python} GPT2DataWall.tokens_per_param_opt_str` training tokens per parameter gives a target of `{python} GPT2DataWall.optimal_tokens_str` training tokens for its `{python} GPT2DataWall.params_str` parameters. Meeting that target in one pass would require `{python} GPT2DataWall.shortfall_mult_str` as much text as WebText holds. One pass through WebText supplies about `{python} GPT2DataWall.tokens_per_param_have_str` tokens per parameter, `{python} GPT2DataWall.balance_share_str` of the fitted balance. The estimated compute budget corresponds to about `{python} GPT2DataWall.corpus_passes_str` such passes (@sec-data-selection-what-selection-saves). Repetition keeps the arithmetic budget but not the learning per FLOP, which is the regime where better tokens, rather than more compute, move the run toward the compute-optimal frontier.
 
 [^fn-chinchilla-token-ratio]: [offset=-1mm] **Tokens per parameter**\index{Chinchilla!tokens-per-parameter diagnostic}: The ratio $\DatasetSize/\Parameters$ compares training tokens with model parameters; GPT-3 used approximately `{python} ChinchillaDiagnostic.gpt3_dn_ratio_str` tokens per parameter [@brown2020language], while Llama 2 70B used approximately `{python} ChinchillaDiagnostic.llama2_dn_ratio_str` [@touvron2023llama2]. These descriptive ratios do not establish whether either run is compute-optimal under a different architecture, corpus, objective, or hardware budget. Controlled model-size and token-count sweeps are required for that diagnosis.
 
@@ -1766,88 +1766,7 @@ Each algorithm in @tbl-coreset-comparison balances upfront scoring computation a
 | **Forgetting** | $\mathcal{O}(\text{full training})$                                         | Yes (full)            | Hard examples         | Expensive to compute      |
 : **Coreset Selection Algorithm Comparison**: $\DatasetSize =$ dataset size, $\CoresetBudget=$ coreset size. Geometry-based and training-dynamics methods optimize different proxies, so their quality ranking depends on the dataset, representation, target model, and scoring budget. {#tbl-coreset-comparison .striped .hover tbl-colwidths="[10,20,20,25,25]"}
 
-Geometry-based methods prioritize coverage in a chosen feature representation, while training-dynamics methods use signals such as error or forgetting. Uncertainty sampling, which selects the examples the model is least confident about and which active learning uses as a query rule (@sec-data-selection-active-learning-humanintheloop-6932), concentrates the budget near the current decision boundary; EL2N instead ranks prediction error, which can also be high for confidently wrong examples away from the boundary. @Fig-coreset-selection contrasts that boundary-focused allocation with uniform random sampling of the same five-point budget. The figure illustrates one family of selection rules. A geometry-based method such as $\CenterCount$-center would instead spread its picks to cover the feature space.
-
-::: {#fig-coreset-selection fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Boundary-Focused Selection**: Both panels select five samples, isolating allocation rather than budget. Random sampling distributes those choices across the feature space; a boundary-focused rule such as uncertainty sampling concentrates them in the shaded band around the current decision boundary." fig-alt="Two side-by-side x1–x2 scatter plots contain blue and red point classes. The left plot, Random Sampling, shows a dashed diagonal boundary and circles five points distributed across the plot in orange. The right plot, Boundary-Focused Selection, shades a yellow uncertainty band around the boundary and circles five points near it in green."}
-
-```{.tikz}
-\scalebox{0.9}{%
-\begin{tikzpicture}[font=\small\sffamily,x=9mm,y=8mm]
-% Left plot: Random Sampling
-\begin{scope}
-    \node[font=\small\sffamily] at (2.5, 5.25) {Random Sampling};
-
-    % Decision boundary
-    \draw[thick, dashed, gray] (0, 0) -- (5, 5);
-
-    % Class A points (below line) - circles
-    \foreach \x/\y in {0.5/0.2, 1.0/0.5, 0.8/1.2, 1.5/0.8, 2.0/1.0,
-                       2.5/1.5, 1.2/0.3, 0.3/0.8, 1.8/1.5, 2.2/0.5,
-                       3.0/2.0, 3.5/2.5, 2.8/1.8, 3.2/1.2, 4.0/2.8} {
-        \fill[blue!60] (\x, \y) circle (2pt);
-    }
-
-    % Class B points (above line) - triangles
-    \foreach \x/\y in {0.5/1.5, 1.0/2.0, 0.3/2.5, 1.5/2.5, 2.0/3.0,
-                       2.5/3.5, 1.2/3.2, 0.8/3.8, 1.8/3.5, 2.2/4.0,
-                       3.0/4.0, 3.5/4.5, 2.8/3.8, 3.2/4.2, 4.0/4.5} {
-        \fill[red!60] (\x, \y) circle (2pt);
-    }
-
-    % Randomly selected (circled) - some easy, some hard
-    \foreach \x/\y in {1.5/0.8, 1.5/2.5, 3.0/2.0, 0.8/3.8, 2.2/0.5} {
-        \draw[thick, orange] (\x, \y) circle (5pt);
-    }
-
-    % Axis
-    \draw[->,>=Latex,thick] (0, 0) -- (5.2, 0) node[right, font=\footnotesize\sffamily] {$x_1$};
-    \draw[->,>=Latex,thick] (0, 0) -- (0, 5.2) node[above, font=\footnotesize\sffamily] {$x_2$};
-
-    % Label
-    \node[font=\footnotesize\sffamily, orange] at (2.5, -0.5) {Selected (random)};
-\end{scope}
-
-% Right plot: Boundary-Focused Selection
-\begin{scope}[xshift=7cm]
-    \node[font=\small\sffamily] at (2.5, 5.25) {Boundary-Focused Selection};
-
-    % Decision boundary
-    \draw[thick, dashed, gray] (0, 0) -- (5, 5);
-
-    % Uncertainty band near boundary
-    \fill[yellow!20] (0, 0) -- (0, 1) -- (4, 5) -- (5, 5) -- (5, 4) -- (1, 0) -- cycle;
-        \node[font=\fontsize{7pt}{8}\sffamily, fill=white, inner sep=1pt] at (3.5, 3.25) {High uncertainty};
-
-    % Class A points (below line) - circles
-    \foreach \x/\y in {0.5/0.2, 1.0/0.5, 0.8/1.2, 1.5/0.8, 2.0/1.0,
-                       2.5/1.5, 1.2/0.3, 0.3/0.8, 1.8/1.5, 2.2/0.5,
-                       3.0/2.0, 3.5/2.5, 2.8/1.8, 3.2/1.2, 4.0/2.8} {
-        \fill[blue!60] (\x, \y) circle (2pt);
-    }
-
-    % Class B points (above line) - triangles
-    \foreach \x/\y in {0.5/1.5, 1.0/2.0, 0.3/2.5, 1.5/2.5, 2.0/3.0,
-                       2.5/3.5, 1.2/3.2, 0.8/3.8, 1.8/3.5, 2.2/4.0,
-                       3.0/4.0, 3.5/4.5, 2.8/3.8, 3.2/4.2, 4.0/4.5} {
-        \fill[red!60] (\x, \y) circle (2pt);
-    }
-
-    % Coreset selected (near boundary) - circled
-    \foreach \x/\y in {0.8/1.2, 2.5/1.5, 3.0/2.0, 1.0/2.0, 2.0/3.0} {
-        \draw[thick, green!60!black] (\x, \y) circle (5pt);
-    }
-
-    % Axis
-    \draw[->,>=Latex,thick] (0, 0) -- (5.2, 0) node[right, font=\footnotesize\sffamily] {$x_1$};
-    \draw[->,>=Latex,thick] (0, 0) -- (0, 5.2) node[above, font=\footnotesize\sffamily] {$x_2$};
-
-    % Label
-    \node[font=\footnotesize\sffamily, green!60!black] at (2.5, -0.5) {Selected (boundary)};
-\end{scope}
-\end{tikzpicture}}
-```
-
-:::
+Geometry-based methods prioritize coverage in a chosen feature representation, while training-dynamics methods use signals such as error or forgetting.
 
 EL2N with a small proxy model\index{Proxy model!practical workflow} offers a practical balance between scoring cost and selection quality when no pretrained scorer is on hand. The workflow trains a lightweight proxy for a few epochs, computes EL2N scores, and selects a subset subject to coverage and quality checks. The proxy's training epochs count as selection overhead alongside the scoring pass, and validation must then establish whether the resulting subset preserves target accuracy.
 
@@ -1934,14 +1853,12 @@ def compute_el2n_scores(model, train_loader, score_loader, num_epochs=5):
             scores.extend(el2n.tolist())
     return scores
 
-
 def select_coreset(scores, dataset, fraction=0.1):
     """Select top-k samples with the largest prediction errors."""
     k = int(len(dataset) * fraction)
     # Sort by score descending (largest prediction error first)
     indices = argsort(scores, descending=True)[:k]
     return Subset(dataset, indices)
-
 
 # Illustrative 10% subset; validate accuracy and coverage before use
 train_loader = DataLoader(full_dataset, batch_size=batch_size, shuffle=True)
@@ -2132,7 +2049,7 @@ Ordering a training stream helps only after labels exist, and in domains such as
 
 Active learning replaces one-shot collection with an iterative loop of five stages (@fig-active-learning-loop). The selection strategy queries the unlabeled pool based on model uncertainty and routes ambiguous instances to a human oracle. The loop then merges newly labeled data into the training set and retrains the model to update uncertainty scores over the remaining pool.
 
-The effectiveness of this loop depends on the query strategy used to select samples for annotation [@settles2009active; @settles2012; @ren2021]. The simplest approach, uncertainty sampling\index{Uncertainty sampling!active learning query strategy}, selects samples where the model is least confident, such as predictions near 0.5 probability for binary classification. Scoring with a single model is inexpensive, yet it can overconcentrate queries near one ambiguous region and miss inputs the model is confidently wrong about.
+The effectiveness of this loop depends on the query strategy used to select samples for annotation [@settles2009active; @settles2012; @ren2021]. The simplest approach, uncertainty sampling\index{Uncertainty sampling!active learning query strategy}, selects samples where the model is least confident, such as predictions near 0.5 probability for binary classification. This rule concentrates the labeling budget near the current decision boundary, and @fig-coreset-selection contrasts that allocation with uniform random sampling of the same five-point budget. The point colors in the figure mark true classes, which remain unknown to the learner until the oracle labels a point. Scoring with a single model is inexpensive, yet it can overconcentrate queries near one ambiguous region and miss inputs the model is confidently wrong about.
 
 Query-by-committee\index{Query-by-committee!active learning strategy} addresses that single-model blind spot by training multiple models and selecting samples where they disagree most. That disagreement measures epistemic uncertainty, the uncertainty that comes from the model's limited knowledge and that more labeled data can reduce, and measuring it costs ensemble inference. When practitioners can invest even more compute per candidate, expected model change\index{Expected Model Change!active learning query strategy} selects the samples that would induce the largest gradient update if labeled, trading per-sample gradient evaluations for a more direct estimate of parameter impact. Any purely uncertainty- or gradient-driven rule can still cluster an entire acquisition batch inside one narrow pocket of feature space. Diversity sampling\index{Diversity Sampling!active learning query strategy} complements these methods by selecting samples that are dissimilar from currently labeled data, which spreads the annotation budget across the input distribution.
 
@@ -2391,6 +2308,87 @@ scale=1.3, every node/.append style={transform shape}]
 \draw[LineD](B5)--node[left,font=\footnotesize\sffamily,text=black!70]{Update}(B1);
 \end{tikzpicture}}
 ```
+:::
+
+::: {#fig-coreset-selection fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Boundary-Focused Selection**: Both panels select five samples, isolating allocation rather than budget. Random sampling distributes those choices across the feature space; a boundary-focused rule such as uncertainty sampling concentrates them in the shaded band around the current decision boundary." fig-alt="Two side-by-side x1–x2 scatter plots contain blue and red point classes. The left plot, Random Sampling, shows a dashed diagonal boundary and circles five points distributed across the plot in orange. The right plot, Boundary-Focused Selection, shades a yellow uncertainty band around the boundary and circles five points near it in green."}
+
+```{.tikz}
+\scalebox{0.9}{%
+\begin{tikzpicture}[font=\small\sffamily,x=9mm,y=8mm]
+% Left plot: Random Sampling
+\begin{scope}
+    \node[font=\small\sffamily] at (2.5, 5.25) {Random Sampling};
+
+    % Decision boundary
+    \draw[thick, dashed, gray] (0, 0) -- (5, 5);
+
+    % Class A points (below line) - circles
+    \foreach \x/\y in {0.5/0.2, 1.0/0.5, 0.8/1.2, 1.5/0.8, 2.0/1.0,
+                       2.5/1.5, 1.2/0.3, 0.3/0.8, 1.8/1.5, 2.2/0.5,
+                       3.0/2.0, 3.5/2.5, 2.8/1.8, 3.2/1.2, 4.0/2.8} {
+        \fill[blue!60] (\x, \y) circle (2pt);
+    }
+
+    % Class B points (above line) - triangles
+    \foreach \x/\y in {0.5/1.5, 1.0/2.0, 0.3/2.5, 1.5/2.5, 2.0/3.0,
+                       2.5/3.5, 1.2/3.2, 0.8/3.8, 1.8/3.5, 2.2/4.0,
+                       3.0/4.0, 3.5/4.5, 2.8/3.8, 3.2/4.2, 4.0/4.5} {
+        \fill[red!60] (\x, \y) circle (2pt);
+    }
+
+    % Randomly selected (circled) - some easy, some hard
+    \foreach \x/\y in {1.5/0.8, 1.5/2.5, 3.0/2.0, 0.8/3.8, 2.2/0.5} {
+        \draw[thick, orange] (\x, \y) circle (5pt);
+    }
+
+    % Axis
+    \draw[->,>=Latex,thick] (0, 0) -- (5.2, 0) node[right, font=\footnotesize\sffamily] {$x_1$};
+    \draw[->,>=Latex,thick] (0, 0) -- (0, 5.2) node[above, font=\footnotesize\sffamily] {$x_2$};
+
+    % Label
+    \node[font=\footnotesize\sffamily, orange] at (2.5, -0.5) {Selected (random)};
+\end{scope}
+
+% Right plot: Boundary-Focused Selection
+\begin{scope}[xshift=7cm]
+    \node[font=\small\sffamily] at (2.5, 5.25) {Boundary-Focused Selection};
+
+    % Decision boundary
+    \draw[thick, dashed, gray] (0, 0) -- (5, 5);
+
+    % Uncertainty band near boundary
+    \fill[yellow!20] (0, 0) -- (0, 1) -- (4, 5) -- (5, 5) -- (5, 4) -- (1, 0) -- cycle;
+        \node[font=\fontsize{7pt}{8}\sffamily, fill=white, inner sep=1pt] at (3.5, 3.25) {High uncertainty};
+
+    % Class A points (below line) - circles
+    \foreach \x/\y in {0.5/0.2, 1.0/0.5, 0.8/1.2, 1.5/0.8, 2.0/1.0,
+                       2.5/1.5, 1.2/0.3, 0.3/0.8, 1.8/1.5, 2.2/0.5,
+                       3.0/2.0, 3.5/2.5, 2.8/1.8, 3.2/1.2, 4.0/2.8} {
+        \fill[blue!60] (\x, \y) circle (2pt);
+    }
+
+    % Class B points (above line) - triangles
+    \foreach \x/\y in {0.5/1.5, 1.0/2.0, 0.3/2.5, 1.5/2.5, 2.0/3.0,
+                       2.5/3.5, 1.2/3.2, 0.8/3.8, 1.8/3.5, 2.2/4.0,
+                       3.0/4.0, 3.5/4.5, 2.8/3.8, 3.2/4.2, 4.0/4.5} {
+        \fill[red!60] (\x, \y) circle (2pt);
+    }
+
+    % Coreset selected (near boundary) - circled
+    \foreach \x/\y in {0.8/1.2, 2.5/1.5, 3.0/2.0, 1.0/2.0, 2.0/3.0} {
+        \draw[thick, green!60!black] (\x, \y) circle (5pt);
+    }
+
+    % Axis
+    \draw[->,>=Latex,thick] (0, 0) -- (5.2, 0) node[right, font=\footnotesize\sffamily] {$x_1$};
+    \draw[->,>=Latex,thick] (0, 0) -- (0, 5.2) node[above, font=\footnotesize\sffamily] {$x_2$};
+
+    % Label
+    \node[font=\footnotesize\sffamily, green!60!black] at (2.5, -0.5) {Selected (boundary)};
+\end{scope}
+\end{tikzpicture}}
+```
+
 :::
 
 Active learning pays off most clearly in domains where every label requires scarce specialist judgment. When a ResNet-50-class image classifier moves from ImageNet to chest X-rays, for instance, every label requires a radiologist, and the model may be confident on common conditions but uncertain about rarer cases. By focusing human annotation on these ambiguous cases, active learning directs expensive expert time toward the examples most likely to move the decision boundary. Because annotation cost and turnaround in such domains dominate the compute needed to score candidates, routing only the examples the model is least sure about to the expert changes the economics of both labeling and per-epoch training work. A saving claimed for active learning is measured against a budget-matched random baseline, the randomly chosen examples the same labeling budget would buy, and only after the compute spent scoring the pool is charged against it.
@@ -3356,7 +3354,7 @@ Pretraining costs `{python} FoundationCostAmortization.cost_pretrain_value_str` 
 :::
 :::
 
-## Selection Engineering {#sec-data-selection-selection-engineering-a4eb}
+## Data Selection Pipelines {#sec-data-selection-selection-engineering-a4eb}
 
 A naive active learning loop that scans the entire dataset every epoch to select the "best" samples can turn a compute-bound training job into an I/O-bound bottleneck. **Selection engineering**\index{Selection engineering!definition} is the work of making a chosen technique deliver its promised speedup on real hardware and real data pipelines. The pipeline must keep scoring cheap, reads sequential, and the accelerator fed.
 

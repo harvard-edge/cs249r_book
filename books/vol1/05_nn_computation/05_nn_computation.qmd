@@ -205,11 +205,11 @@ That arithmetic begins where the data pipeline of @sec-data-engineering ends, be
 ↩ The hardware's side of the silicon contract, the terms that memory bandwidth, peak compute rate, and fixed overhead set for any model, is established on the single-node stack in @sec-ml-systems-architectural-anchor.
 :::
 
-The digit passes through five stages in the life of a model. The *forward pass* carries the image through three weight matrices to `{python} MNISTInference.classes_word_str` class scores, and the *loss* reduces those scores to one number that says how wrong they are. The *backward pass* carries that signal back through the layers with the chain rule, and the *update* adjusts every parameter. During *serving*, by contrast, the model runs the forward pass alone with frozen weights.
+The life of a digit classifier comprises five computational stages across training and serving. The *forward pass* carries the image through three weight matrices to `{python} MNISTInference.classes_word_str` class scores, and the *loss* reduces those scores to one number that says how wrong they are. The *backward pass* carries that signal back through the layers with the chain rule, and the *update* adjusts every parameter. During *serving*, by contrast, the model runs the forward pass alone with frozen weights.
 
 Two of those stages leave per-parameter values behind. The backward pass produces one *gradient* per parameter, a number that says how much the loss would change if that parameter changed slightly, and the update moves each parameter a small step in the direction that lowers the loss. Many update rules also keep extra running values for each parameter, such as an average of its recent gradients, and those values are the *optimizer state*.
 
-The iron law of ML systems (principle \ref{pri-iron-law}) charges each stage for the bytes it moves, the operations it performs, and its fixed overhead, and @tbl-nn-computation-stage-costs shows how differently the five stages spend those terms. The loss costs almost nothing, yet it is the only signal training receives; the update does little arithmetic but touches every parameter; the backward pass cannot run without the activations (the intermediate values each layer produces) that the forward pass left behind. Training repeats the first four stages millions of times and serving repeats only the first, and that asymmetry produces the chapter's central result, the gap between what training and inference must hold in memory.
+The iron law of ML systems (principle \ref{pri-iron-law}) charges each stage for the bytes it moves, the operations it performs, and its fixed overhead, and @tbl-nn-computation-stage-costs shows how differently the five stages spend those terms. The loss costs almost nothing, yet it is the only signal training receives; the update does little arithmetic but touches every parameter; the backward pass cannot run without the activations (the intermediate values each layer produces) that the forward pass left behind. Training repeats the first four stages for each batch and serving repeats only the first, and that asymmetry produces the chapter's central result, the gap between what training and inference must hold in memory.
 
 | **Stage**         | **Work**                                                                            | **Data moved**                                                   | **State left behind**                     | **Usually dominant cost**                   |
 |:------------------|:------------------------------------------------------------------------------------|:-----------------------------------------------------------------|:------------------------------------------|:--------------------------------------------|
@@ -1236,7 +1236,7 @@ class EarlySystemsClaims:
     gradient_scale_math = fmt_math(sci_latex(gradient_scale, precision=1))
 ```
 
-Sigmoid's main limitation is saturation. For inputs with large absolute values (far from zero), its gradient becomes extremely small, a phenomenon called the **vanishing gradient problem**\index{Vanishing gradient problem!definition}\index{Vanishing gradient problem!activation saturation}\index{Vanishing gradient problem!exponential decay} [@bengio1994learning]. Even at its peak, sigmoid's derivative is only 0.25, so each sigmoid layer can shrink the activation-derivative part of the gradient by at least a factor of four. During backpropagation these small activation derivatives multiply with weight-dependent factors across layers, the compounding that the accompanying note evaluates over `{python} EarlySystemsClaims.sigmoid_depth_str` layers.[^fn-gradient-instabilities-depth] Repeated saturation can make early-layer gradients and weight updates negligibly small, preventing useful learning along those paths.
+Sigmoid's main limitation is saturation. For inputs with large absolute values (far from zero), its derivative becomes extremely small. Across many layers, such small derivatives can contribute to the **vanishing gradient problem**\index{Vanishing gradient problem!definition}\index{Vanishing gradient problem!activation saturation}\index{Vanishing gradient problem!exponential decay} [@bengio1994learning]. Even at its peak, sigmoid's derivative is only 0.25, so each sigmoid layer can shrink the activation-derivative part of the gradient by at least a factor of four. During backpropagation these small activation derivatives multiply with weight-dependent factors across layers, the compounding that the accompanying note evaluates over `{python} EarlySystemsClaims.sigmoid_depth_str` layers.[^fn-gradient-instabilities-depth] Repeated saturation can make early-layer gradients and weight updates negligibly small, preventing useful learning along those paths.
 
 [^fn-gradient-instabilities-depth]: **Gradient instabilities**\index{Gradient instabilities!training failure}: In a simplified `{python} EarlySystemsClaims.sigmoid_depth_str`-layer path through sigmoid (S-shaped) activations, the activation-derivative factors alone are bounded above by `{python} EarlySystemsClaims.slope_power_math`, or `{python} EarlySystemsClaims.gradient_scale_math`. The complete gradient also includes weights and other operations, but repeated saturated derivatives can still make early-layer updates negligible. A training plateau can reveal the symptom without identifying the cause; rectified linear unit (ReLU) activations and careful initialization (@sec-neural-computation-parameter-initialization-5d1a), together with normalization, better optimizers, and residual connections, all helped make deep networks trainable, and @sec-network-architectures-evolution-dense-spatial-processing-2761 treats residual connections in detail.
 
@@ -2691,7 +2691,7 @@ class MnistTrainingIntroRecap:
     one_hot_zero_share_pct_str = fmt_percent(one_hot_zero_share, precision=0, commas=False, style="prose")
 ```
 
-The MNIST network currently holds `{python} MnistTrainingIntroRecap.total_params_str` set to random values, numbers that encode no knowledge at all. Learning turns them into a working classifier by repeating one short cycle of computation millions of times, and that repetition multiplies every cost the previous sections counted for a single forward pass.
+The MNIST network currently holds `{python} MnistTrainingIntroRecap.total_params_str` set to random values, numbers that encode no knowledge at all. Learning turns them into a working classifier by repeating a short cycle of computation across batches. Each repetition incurs the arithmetic and data movement of another forward pass.
 
 ### Supervised learning from labeled examples {#sec-neural-computation-supervised-learning-labeled-examples-5e6d}
 
@@ -4808,7 +4808,7 @@ Training transforms randomly initialized weights into parameters that encode use
 
 [^fn-inference-phase-shift]: **Inference**\index{Inference!etymology}: From Latin *inferre* ("to bring in, to conclude"), borrowed from logic where it means deriving conclusions from premises. The ML usage marks a systems boundary: training executes forward and backward passes and maintains optimizer state, while ordinary inference executes the forward graph with frozen parameters. Removing gradients, optimizer state, and most saved activations can reduce memory and computation substantially, but the ratio depends on architecture, batch size, precision, runtime workspace, and serving strategy.
 
-The training memory estimate of @sec-neural-computation-memory-training-vs-inference counted four kinds of state. Inference keeps exactly one of them, the weights, and replaces the saved activations with a pair of short-lived buffers. Persistent weights plus rolling activations are the whole of inference memory for a feed-forward network. Batching then trades latency for reuse, and once the network itself is fast, the stages around it can dominate.
+The training memory estimate of @sec-neural-computation-memory-training-vs-inference counted four kinds of state. Inference keeps exactly one of them, the weights, and replaces the saved activations with a pair of short-lived buffers. Persistent weights plus rolling activations account for all model state in this feed-forward inference estimate. Batching then trades latency for reuse, and once the network itself is fast, the stages around it can dominate.
 
 ::: {.column-margin .margin-pointer}
 ↪ When monitored drift should trigger retraining, and what each retraining cadence costs, is developed in @sec-ml-operations-retraining-decision-framework-e33d.
@@ -5261,7 +5261,7 @@ The new time is `{python} SelfCheckInferencePipeline.remaining_time_fraction_mat
 :::
 :::
 
-## Handwritten Digit Recognition {#sec-neural-computation-case-study-usps-digit-recognition-97be}
+## Digit Recognition in Production {#sec-neural-computation-case-study-usps-digit-recognition-97be}
 
 In the late 1980s, LeCun and colleagues demonstrated backpropagation-based recognition of handwritten ZIP-code digits from USPS-supplied images [@lecun1989]. Related convolutional document-recognition work later supported commercially deployed bank-check readers [@lecun1998]. These were distinct systems, but they exposed the same engineering pattern: preprocessing normalized variable handwriting, neural inference produced candidate digits, rejection thresholds sent uncertain predictions to human review, and downstream logic converted accepted predictions into operational decisions. That shared pipeline is the chapter's running digit task, deployed. It tests every cost estimate the chapter has built, because preprocessing, model structure, and rejection policy must interact under a physical throughput constraint. Its first obligation is to turn the network's scores into decisions.
 
@@ -5625,7 +5625,7 @@ Modern edge systems face different power, latency, and deployment budgets, but t
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: HANDWRITTEN DIGIT RECOGNITION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Handwritten Digit Recognition".
+# │ Context: Self-check questions that close "Digit Recognition in Production".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
@@ -5923,7 +5923,7 @@ class FallacyQuantExamples:
 
 Learning representations end to end introduces engineering failure modes that conventional software debugging cannot isolate. Deep learning failures produce subtle symptoms: gradient instabilities\index{Gradient instabilities!training failure mode} that stop training from making progress, numerical precision errors that corrupt parameter state across millions of updates, or inefficient memory access patterns in tensor operations that leave accelerator compute units underutilized. Resolving these failures requires reasoning about the physical execution of tensor algebra on hardware rather than stepping through procedural control flow.
 
-Each of the recurring mistakes below treats a property of the data, the optimization, or the machine as if the model's source code alone decided it.
+The recurring mistakes below concern how engineers diagnose a network, choose its objective and decision thresholds, and scale its architecture.
 
 ::: {.fallacy-pitfall}
 
