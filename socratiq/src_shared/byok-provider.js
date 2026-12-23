@@ -710,6 +710,9 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
   }
   const check = validateByokEndpoint(normalized.endpoint, normalized.provider);
   const url = check.url;
+  // Older versions could save a cloud key with a local address, so a server on
+  // this computer never gets one.
+  const sendsKey = Boolean(normalized.apiKey && !check.isLocal);
   const provider = normalized.provider;
   const headers = {
     'Content-Type': 'application/json',
@@ -723,7 +726,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
   const conversation = messages.filter(m => m.role !== 'system');
 
   if (provider === 'anthropic') {
-    if (normalized.apiKey) {
+    if (sendsKey) {
       headers['x-api-key'] = normalized.apiKey;
     }
     headers['anthropic-version'] = '2023-06-01';
@@ -748,7 +751,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
 
   if (provider === 'google-gemini' && !url.includes('/openai/')) {
     // Native Gemini REST endpoint using x-goog-api-key header (never URL query param)
-    if (normalized.apiKey) {
+    if (sendsKey) {
       headers['x-goog-api-key'] = normalized.apiKey;
     }
     const baseUrl = url.replace(/\/$/, '');
@@ -770,9 +773,7 @@ export function buildByokRequest({ config, messages, maxTokens = 2048, stream = 
     };
   }
 
-  // Ollama on this computer needs no key. Older versions could save another
-  // provider's key with its address, so never send one there.
-  if (normalized.apiKey && provider !== 'ollama') {
+  if (sendsKey) {
     headers.Authorization = `Bearer ${normalized.apiKey}`;
   }
 

@@ -341,14 +341,15 @@ test('only the official OpenAI host gets the newer output limit name', () => {
   assert.deepEqual([local.max_completion_tokens, local.max_tokens], [undefined, 2048]);
 });
 
-test('a key entered for a local server is sent to it', () => {
-  const headers = (provider, endpoint, apiKey) => buildByokRequest({ config: { enabled: true, provider, model: 'typed', endpoint, apiKey }, messages }).headers;
-  assert.equal(headers('openai', 'http://localhost:1234/v1/chat/completions', KEY).Authorization, `Bearer ${KEY}`);
-  assert.equal(headers('openai', 'http://localhost:1234/v1/chat/completions', '').Authorization, undefined);
-  assert.equal(headers('anthropic', 'http://localhost:1234/v1/messages', KEY)['x-api-key'], KEY);
-  assert.equal(headers('google-gemini', 'http://localhost:1234/v1beta', KEY)['x-goog-api-key'], KEY);
-  // An older version could save another provider's key with Ollama's address.
-  for (const host of ['localhost', '127.0.0.1']) assert.doesNotMatch(JSON.stringify(headers('ollama', `http://${host}:11434/v1/chat/completions`, KEY)), new RegExp(KEY));
+test('the reader sends no key to a server on this computer', () => {
+  const headers = (provider, endpoint) => JSON.stringify(buildByokRequest({ config: { enabled: true, provider, model: 'typed', endpoint, apiKey: KEY }, messages }).headers);
+  // An older version could save a cloud key with a local address under any provider.
+  for (const host of ['http://localhost:1234', 'http://127.0.0.1:1234', 'https://localhost']) {
+    for (const [provider, path] of [['openai', '/v1/chat/completions'], ['ollama', '/v1/chat/completions'], ['anthropic', '/v1/messages'], ['google-gemini', '/v1beta']]) {
+      assert.ok(!headers(provider, host + path).includes(KEY), `${provider} ${host}`);
+    }
+  }
+  assert.ok(headers('openai', BYOK_PROVIDERS.openai.endpoint).includes(KEY));
 });
 
 test('a session-only key never reaches shared storage', () => {
