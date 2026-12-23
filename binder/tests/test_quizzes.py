@@ -96,6 +96,15 @@ def test_malformed_question_stops_every_build(tmp_path, name, website):
     assert message in result.stderr
 
 
+def test_only_quartos_own_hidden_blocks_may_follow_a_question(tmp_path):
+    kept = run(tmp_path, MCQ, after="::: {#quarto-meta-markdown .hidden}\nKept.\n:::\n")
+    assert kept.returncode == 0, kept.stderr
+    assert kept.stdout.index("Second wins") < kept.stdout.index("Kept.")
+    early = run(tmp_path, MCQ, before="## Practice {#sec-example}\n\n::: {#quarto-x .hidden}\nEarly.\n:::\n\nBody.\n\n")
+    assert early.stdout.index("Early.") < early.stdout.index("Body.")
+    assert run(tmp_path, MCQ, after="::: {.hidden}\nB is right.\n:::\n").returncode != 0
+
+
 def render_book(folder, output, questions):
     """Render a book whose chapters end with questions, through Quarto itself."""
     (folder / "_quarto.yml").write_text(
@@ -104,7 +113,7 @@ def render_book(folder, output, questions):
     (folder / "index.qmd").write_text("# Preface\n\nHello.\n")
     for name, block in (("one", questions), ("two", MCQ)):
         (folder / f"{name}.qmd").write_text(
-            f"# Chapter {name} {{#sec-{name}}}\n\n## Practice {{#sec-{name}-last}}\n\nBody of {name}.\n\n{block}")
+            f"Opening of {name}.\n\n# Chapter {name} {{#sec-{name}}}\n\n## Practice {{#sec-{name}-last}}\n\nBody of {name}.\n\n{block}")
     return subprocess.run(["quarto", "render", "--to", output], cwd=folder, text=True, capture_output=True)
 
 
@@ -123,7 +132,7 @@ def test_quarto_puts_questions_only_on_the_website(tmp_path, output):
     assert result.returncode == 0, result.stderr
     text = book_text(tmp_path, output)
     assert "Body of one." in text and "Body of two." in text
-    for part in ("quiz-item", "Second wins", "correct answer is", "Learning Objective"):
+    for part in ("quiz-item", "Which is", "Second wins", "correct answer is", "Learning Objective"):
         assert text.count(part) == (2 if output == "html" else 0), part
 
 

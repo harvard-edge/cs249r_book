@@ -139,10 +139,12 @@ local function quiz_item(prompt, answer, key, index)
   return { pandoc.Div(item, pandoc.Attr("", {"quiz-item"}, key and {["data-key"] = tostring(index)} or {})) }
 end
 
--- Quarto ends a page with hidden blocks and separates the chapters of a PDF or
--- EPUB with comments. They may follow a question; an author's text may not.
+-- Quarto ends a page with hidden blocks of its own and marks source files in a
+-- PDF or EPUB with comments. These may follow a question; an author's text may not.
 local function from_quarto(block)
-  if has_class(block, "hidden") then return true end
+  if has_class(block, "hidden") then
+    return #block.content == 0 or block.identifier:match("^quarto%-") ~= nil
+  end
   local raw = block.t == "Para" and #block.content == 1 and block.content[1] or block
   return (raw.t == "RawBlock" or raw.t == "RawInline") and raw.text:match("^<!%-%- quarto%-file%-metadata") ~= nil
 end
@@ -165,8 +167,13 @@ local function place(doc)
     if has_class(block, "quiz") then
       if (section or "") == "" then fail(section, "a question needs a ## section with an id above it") end
       table.insert(items, quiz_item(parse(block, section)))
-    elseif #items > 0 and from_quarto(block) then
-      table.insert(trailing, block)
+    elseif from_quarto(block) then
+      table.insert(#items > 0 and trailing or out, block)
+      -- A comment block, unlike an inline one, starts the next chapter.
+      if block.t == "RawBlock" then
+        close()
+        section = nil
+      end
     else
       if block.t == "Header" and block.level <= 2 then
         close()
