@@ -37,7 +37,7 @@ async function fixture(run) {
     const body = route.request().postData() || '';
     requests.push(body);
     const paragraphId = body.match(/\(id=([^:]+):url=/)?.[1];
-    const content = body.includes('flashcards') ? JSON.stringify([{question: cardQuestion, answer: passage}]) : `${passage}\n\n{{ref:${paragraphId}:Source passage:${origin}/vol2/chapter/}}`;
+    const content = body.includes('flashcards') ? JSON.stringify([{question: cardQuestion, answer: passage}]) : `${passage} <details class="fake">x</details>\n\n{{ref:${paragraphId}:Source passage:${origin}/vol2/chapter/}}`;
     return route.fulfill({status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify({choices: [{delta: {content}, finish_reason: null}]})}\n\ndata: ${JSON.stringify({choices: [{delta: {}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`});
   });
   const study = page.locator('#widget-chat-container');
@@ -67,14 +67,25 @@ async function fixture(run) {
     throw error;
   } finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
 }
-async function ask(study) {
-  await study.locator('#user-input').fill('Explain memory bandwidth.');
+async function ask(study, question = 'Explain memory bandwidth.') {
+  await study.locator('#user-input').fill(question);
   await study.locator('#enter-btn').click();
   const message = study.locator('#message-container .ai-message-chat').last();
   await expect(message).toContainText(passage);
   await expect(message.locator('.st-send-btn')).toBeVisible();
   return message;
 }
+const savedChats = (page, text) => page.evaluate(text => new Promise(resolve => {
+  const request = indexedDB.open('socratiqDB');
+  request.onerror = () => resolve(false);
+  request.onsuccess = () => {
+    const db = request.result;
+    if (!db.objectStoreNames.contains('tinyMLDB_chats')) { db.close(); resolve(false); return; }
+    const rows = db.transaction('tinyMLDB_chats', 'readonly').objectStore('tinyMLDB_chats').getAll();
+    rows.onsuccess = () => { db.close(); resolve(JSON.stringify(rows.result).includes(text)); };
+    rows.onerror = () => { db.close(); resolve(false); };
+  };
+}), text);
 test('built message saves a generated card in the visibly selected named deck without legacy chapter storage', {timeout: 90000}, async () => {
   await fixture(async ({page, study, requests, open}) => {
     await study.locator('#flashcards-button').click();
@@ -104,22 +115,36 @@ test('built source pill highlights its passage and preserves the source URL afte
     assert.equal(await reference.getAttribute('data-source-url'), `${origin}/vol2/chapter/`);
     await reference.click();
     await expect(page.locator('main .custom-reference-highlight')).toHaveText(passage);
-    await expect.poll(() => page.evaluate(() => new Promise(resolve => {
-      const request = indexedDB.open('socratiqDB');
-      request.onerror = () => resolve(false);
-      request.onsuccess = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains('tinyMLDB_chats')) { db.close(); resolve(false); return; }
-        const rows = db.transaction('tinyMLDB_chats', 'readonly').objectStore('tinyMLDB_chats').getAll();
-        rows.onsuccess = () => { db.close(); resolve(JSON.stringify(rows.result).includes('Source passage')); };
-        rows.onerror = () => { db.close(); resolve(false); };
-      };
-    })), {timeout: 15000}).toBe(true);
+    await expect.poll(() => savedChats(page, 'Source passage'), {timeout: 15000}).toBe(true);
     await page.reload(); await open();
     const restored = study.getByText('Source passage', {exact: true});
     await expect(restored).toBeVisible({timeout: 60000});
     assert.equal(await restored.getAttribute('data-source-url'), `${origin}/vol2/chapter/`);
     await restored.click();
     await expect(page.locator('main .custom-reference-highlight')).toHaveText(passage);
+  });
+});
+test('built chat shows the question in an editable box, keeps answer markup as text, and resubmits after reload', {timeout: 90000}, async () => {
+  await fixture(async ({page, study, requests, open}) => {
+    const question = 'Explain memory bandwidth. <b>%%% bold</b>';
+    const message = await ask(study, question);
+    const box = message.locator('details.user-input-resubmit');
+    await expect(box).toHaveCount(1);
+    await box.locator('summary').click();
+    await expect(box.locator('.editable-text')).toHaveText(question);
+    await expect(message).not.toContainText('class="user-input-resubmit"');
+    // The box is ours. The same markup inside an answer stays text.
+    await expect(message).toContainText('<details class="fake">');
+    await expect(message.locator('details')).toHaveCount(1);
+    await expect.poll(() => savedChats(page, 'user-input-resubmit'), {timeout: 15000}).toBe(true);
+    await page.reload(); await open();
+    const restored = study.locator('details.user-input-resubmit').last();
+    // The box was saved open.
+    const editable = restored.locator('.editable-text');
+    await expect(editable).toHaveText(question);
+    await editable.fill('What limits latency instead?');
+    const sent = requests.length;
+    await editable.press('Enter');
+    await expect.poll(() => requests.slice(sent).some(body => body.includes('What limits latency instead?')), {timeout: 15000}).toBe(true);
   });
 });

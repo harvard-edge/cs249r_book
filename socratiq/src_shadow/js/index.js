@@ -3,7 +3,6 @@ import { getCurrentPageUrl } from './utils/textExtractor.js';
 import { DEFAULT_PROVIDER } from "../configs/env_configs.js";
 import { htmlContent } from "../indexHtml.js";
 import { styles } from "../cssStyles.js";
-import { escapeSidebarText } from "./utils/sanitize.js";
 
 // import { updateMarkdownPreview } from "./components/markdown/markdown";
 import { updateMarkdownPreview } from "./components/markdown/streamdown_markdown";
@@ -884,66 +883,14 @@ async function handleGeneralAction(
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
-  let new_ans = `<details class="user-input-resubmit" style="
-background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12));
-border: 1px solid rgba(142, 21, 55, 0.2);
-border-radius: 4px;
-padding: 0.5rem;
-margin-bottom: 1.5rem;
-">
-<summary style="
-  cursor: pointer;
-  color: var(--socratiq-accent, #8e1537);
-  font-weight: 500;
-  padding: 0.25rem;
-">User's Input</summary>
-<div class="editable-container" style="padding: 0.5rem;">
-  <div class="editable-text" contenteditable="true" style="
-    min-height: 1.5em;
-    padding: 0.25rem;
-    border-radius: 3px;
-    transition: background-color 0.2s;
-  ">${escapeSidebarText(extractQuestion(text))}</div>
-  <div style="
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-top: 0.5rem;
-    font-size: 0.875rem;
-    color: #6c757d;
-  ">Edit, then press${" "}
-    <button class="enter-button" style="
-      padding: 0.25rem 0.5rem;
-      background-color: #f8f9fa;
-      border: 1px solid #dee2e6;
-      border-radius: 3px;
-      font-size: 0.75rem;
-      color: #6c757d;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      transition: background-color 0.2s;
-    " onmouseover="this.style.backgroundColor='#e9ecef'" 
-       onmouseout="this.style.backgroundColor='#f8f9fa'"
-       title="Press Enter to submit">
-      <span style="margin-right: 2px">➪</span> Enter
-    </button>
-    <span>to resubmit</span>
-  </div>
-</div>
-</details>
-
-\n`;
-
-  accumulatedResponse += new_ans;
+  const userInput = extractQuestion(text);
 
   try {
     // Iterate over each chunk yielded by the generator
     for await (let chunk of query_agent(params, token)) {
       count += 1;
       accumulatedResponse += chunk;
-      updateMarkdownPreview(accumulatedResponse, clone);
+      updateMarkdownPreview(accumulatedResponse, clone, 0, '', userInput);
     }
 
     // Once all chunks have been processed, use the complete response
@@ -1231,57 +1178,7 @@ async function handleQueryActionStream(
   showProgressItem(progress, progressCount);
 
 
-  let new_ans = `<details class="user-input-resubmit" style="
-  background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12));
-  border: 1px solid rgba(142, 21, 55, 0.2);
-  border-radius: 4px;
-  padding: 0.5rem;
-  margin-bottom: 1.5rem;
-">
-  <summary style="
-    cursor: pointer;
-    color: var(--socratiq-accent, #8e1537);
-    font-weight: 500;
-    padding: 0.25rem;
-  ">User's Input</summary>
-  <div class="editable-container" style="padding: 0.5rem;">
-    <div class="editable-text" contenteditable="true" style="
-      min-height: 1.5em;
-      padding: 0.25rem;
-      border-radius: 3px;
-      transition: background-color 0.2s;
-    ">${escapeSidebarText(text)}</div>
-    <div style="
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      margin-top: 0.5rem;
-      font-size: 0.875rem;
-      color: #6c757d;
-    ">Edit, then press${" "}
-      <button class="enter-button" style="
-        padding: 0.25rem 0.5rem;
-        background-color: #f8f9fa;
-        border: 1px solid #dee2e6;
-        border-radius: 3px;
-        font-size: 0.75rem;
-        color: #6c757d;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        gap: 0.25rem;
-        transition: background-color 0.2s;
-      " onmouseover="this.style.backgroundColor='#e9ecef'" 
-         onmouseout="this.style.backgroundColor='#f8f9fa'"
-         title="Press Enter to submit">
-        <span style="margin-right: 2px">➪</span> Enter
-      </button>
-      <span>to resubmit</span>
-    </div>
-  </div>
-</details>
-
-\n`;
+  let new_ans = "";
 
   let prompt = getConfig_query.get_field("prompt");
   let messages = relatedConversations;
@@ -1332,7 +1229,7 @@ async function handleQueryActionStream(
       }
       count += 1;
       new_ans += chunk;
-      updateMarkdownPreview(new_ans, clone);
+      updateMarkdownPreview(new_ans, clone, 0, '', text);
     }
 
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
@@ -1360,7 +1257,7 @@ async function handleQueryActionStream(
 
         accumulatedResponse = updatedContent;
 
-        updateMarkdownPreview(accumulatedResponse, clone, 0, idsTracked[0]);
+        updateMarkdownPreview(accumulatedResponse, clone, 0, idsTracked[0], text);
 
         const messageContent = `
           ${diagramData.result}
@@ -1395,7 +1292,7 @@ async function handleQueryActionStream(
           loaderMarkdown +
           "\n\n---\n---\n---\n";
 
-        updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0]);
+        updateMarkdownPreview(tempAccumulatedResponse, clone, 0, idsTracked[0], text);
       }
     }
 
@@ -2413,45 +2310,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
-    // Add the user's input section
-    offlineResponse += `<details class="user-input-resubmit" style="
-      background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12));
-      border: 1px solid rgba(142, 21, 55, 0.2);
-      border-radius: 4px;
-      padding: 0.5rem;
-      margin-bottom: 1.5rem;
-    ">
-      <summary style="cursor: pointer; color: var(--socratiq-accent, #8e1537); font-weight: 500; padding: 0.25rem;">
-        User's Input
-      </summary>
-      <div class="editable-container" style="padding: 0.5rem;">
-        <div class="editable-text" contenteditable="true" style="
-          min-height: 1.5em;
-          padding: 0.25rem;
-          border-radius: 3px;
-          transition: background-color 0.2s;
-        ">${escapeSidebarText(text)}</div>
-        <div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.875rem; color: #6c757d;">
-          <button class="enter-button" style="
-            padding: 0.25rem 0.5rem;
-            background-color: #f8f9fa;
-            border: 1px solid #dee2e6;
-            border-radius: 3px;
-            font-size: 0.75rem;
-            color: #6c757d;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            gap: 0.25rem;
-          " title="Press Enter to submit">
-            <span style="margin-right: 2px">➪</span> Enter
-          </button>
-          <span>to resubmit when online</span>
-        </div>
-      </div>
-    </details>
-
-### Related Content Found:
+    offlineResponse += `### Related Content Found:
 
 `;
 
@@ -2459,7 +2318,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     showProgressItem(progress, progressCount);
 
     // kkj Show initial loading state
-    updateMarkdownPreview(offlineResponse + loaderMarkdown, clone);
+    updateMarkdownPreview(offlineResponse + loaderMarkdown, clone, 0, '', text);
 
     // Use fuzzy matching to find similar content
     const similarParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
@@ -2481,7 +2340,7 @@ We are currently unable to connect to our servers. Showing relevant content from
     offlineResponse += "\n\n---\n---\n---\n";
 
     // Update the preview with the complete offline response
-    updateMarkdownPreview(offlineResponse, clone);
+    updateMarkdownPreview(offlineResponse, clone, 0, '', text);
 
     // Add reference buttons and copy/paste/share buttons
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);

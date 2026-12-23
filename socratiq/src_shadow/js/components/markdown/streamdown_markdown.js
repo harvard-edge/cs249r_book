@@ -975,8 +975,28 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
   return tempDiv.innerHTML;
 }
 
-// Main markdown update function using STREAMDOWN
-export async function updateMarkdownPreview(text, clone, isResearch = 0, markdownPreviewId = '') {
+// The reader's own question, in a box they can edit and send again. It is built
+// apart from the answer, because HTML inside an answer is shown as text.
+function createUserInputBox(question) {
+  const box = document.createElement('details');
+  box.className = 'user-input-resubmit';
+  box.style.cssText = 'background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12)); border: 1px solid rgba(142, 21, 55, 0.2); border-radius: 4px; padding: 0.5rem; margin-bottom: 1.5rem;';
+  box.innerHTML = `
+    <summary style="cursor: pointer; color: var(--socratiq-accent, #8e1537); font-weight: 500; padding: 0.25rem;">User's Input</summary>
+    <div class="editable-container" style="padding: 0.5rem;">
+      <div class="editable-text" style="min-height: 1.5em; padding: 0.25rem; border-radius: 3px; transition: background-color 0.2s;"></div>
+      <div style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.875rem; color: #6c757d;">
+        Edit, then press
+        <button class="enter-button" type="button" title="Press Enter to submit" style="padding: 0.25rem 0.5rem; background-color: #f8f9fa; border: 1px solid #dee2e6; border-radius: 3px; font-size: 0.75rem; color: #6c757d; cursor: pointer;">➪ Enter</button>
+        <span>to resubmit</span>
+      </div>
+    </div>`;
+  box.querySelector('.editable-text').textContent = question;
+  return box;
+}
+
+// Main markdown update function using STREAMDOWN. userInput is the question to show above the answer.
+export async function updateMarkdownPreview(text, clone, isResearch = 0, markdownPreviewId = '', userInput = '') {
   initializeCustomReferenceInteractions(clone.getRootNode());
   let preview;
   if (markdownPreviewId) {
@@ -1203,6 +1223,7 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
   `;
 
   preview.innerHTML = DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY);
+  if (userInput) preview.querySelector('.streamdown-wrapper').prepend(createUserInputBox(userInput));
 
   // Initialize editable inputs (preserved functionality)
   initializeSpoilerEditing(preview);
@@ -1223,6 +1244,8 @@ export function initializeSpoilerEditing(preview) {
     
     if (!editableText || !enterButton) return;
 
+    // Sanitizing removes this attribute, also from saved chats.
+    editableText.setAttribute('contenteditable', 'true');
     // Add tooltip-style hint
     editableText.setAttribute('title', 'Click to edit, press Enter to submit');
     

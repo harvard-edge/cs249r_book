@@ -18,6 +18,10 @@ The preview notes below run from newest to oldest. Where they differ, the newer
 note describes 0.4.0. Reports, plans and profiles now cover one volume at a
 time, which replaces the all-books report and shared plan of preview build 1.4.0.
 
+### Study chat
+
+- Show your question above each answer in a box you can edit and send again. Recent preview builds showed its HTML code instead. HTML inside an AI answer still appears as plain text.
+
 ### Progress
 
 - Stop reminding readers about a section that has left the book once they open its chapter. Their credit stays.
