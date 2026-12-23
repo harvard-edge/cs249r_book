@@ -63,7 +63,7 @@ class Issue:
     Required fields (scanner must set):
       id               - unique id within the ledger, e.g. "vol1-h3-titlecase-0042"
       category         - category name matching one of the check modules
-      rule             - human reference like "book-prose-merged.md section 10.9"
+      rule             - human reference like "MIT Press style §10.9"
       file             - absolute or repo-relative path to the source file
       line             - 1-indexed line number
       before           - exact source substring (for audit and verification)

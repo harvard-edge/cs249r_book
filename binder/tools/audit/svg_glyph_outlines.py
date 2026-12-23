@@ -7,7 +7,7 @@ the drawing only if the outlines are the font's own. This script renders the
 comment text of every pinned SVG with the font files given on the command
 line, using matplotlib's SVG backend, and records a SHA-1 of each glyph's
 whitespace-normalized path data, and each label's glyph sequence and x
-offsets, in ``binder/tools/audits/svg_glyph_outlines.json``.
+offsets, in ``binder/tools/audit/svg_glyph_outlines.json``.
 ``registry_pins.py --check`` compares the committed outlines with that table,
 so the check itself needs no font (2026-12-18, Codex gate 20 S2-4: replacing
 the outline of "0" with that of "3" used to pass).
@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-TABLE_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "svg_glyph_outlines.json"
+TABLE_PATH = REPO_ROOT / "binder" / "tools" / "audit" / "svg_glyph_outlines.json"
 _PATH_DEF = re.compile(r'<path id="([^"]+)"(?: d="([^"]*)")?')
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from registry_pins import load_pins, svg_text_labels  # noqa: E402  (the checker's own parser)

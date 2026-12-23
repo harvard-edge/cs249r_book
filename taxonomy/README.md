@@ -82,7 +82,7 @@ order. A concept can belong in the taxonomy even if no book teaches it.
 
 ### Build and validation
 
-In the full MLSysBook checkout, run `./binder/binder concepts audit` from the
+In the full MLSysBook checkout, run `./taxonomy/taxonomy audit` from the
 repository root. Open `books/_build/concepts/curriculum.html`, choose a volume,
 and select **Focus without goal link**. Compare the [passage links](mlsysbook-alignment.yml)
 with the [recorded proposals and decisions](coverage-ledger.yml). Check the

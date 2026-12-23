@@ -1,4 +1,4 @@
-import { VolumeId, BuildFormat } from '../types';
+import { VolumeId, BuildFormat, VOLUME_LABELS } from '../types';
 import { getBuildChannel } from './terminal';
 import { getBuildEntriesForFormat } from './chapters';
 
@@ -27,7 +27,7 @@ export interface BuildManifestOptions {
  */
 export function showBuildManifest(opts: BuildManifestOptions): void {
   const { repoRoot, vol, format, mode, command, workers } = opts;
-  const volLabel = vol === 'vol1' ? 'Volume I' : 'Volume II';
+  const volLabel = VOLUME_LABELS[vol];
   const { configFile, relPaths } = getBuildEntriesForFormat(repoRoot, vol, format);
   const now = new Date().toLocaleString();
   const modeLabel =

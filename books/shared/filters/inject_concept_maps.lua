@@ -178,7 +178,7 @@ local function inject(doc)
   local raw = file:read("*all")
   file:close()
   local ok, manifest = pcall(json.decode, raw)
-  if not ok then error("Concept map manifest is invalid; rerun binder concepts build") end
+  if not ok then error("Concept map manifest is invalid; rerun ./taxonomy/taxonomy build") end
   local entry = manifest[volume] and manifest[volume][chapter]
   if not entry then return nil end
   local markup = chapter_map(entry)

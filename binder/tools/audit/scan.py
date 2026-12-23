@@ -6,8 +6,8 @@ against every .qmd file, and writes an audit-ledger.json.
 
 Usage:
     python3 binder/tools/audit/scan.py --scope vol1
-    python3 binder/tools/audit/scan.py --scope vol2 --categories vs-period,percent-symbol
-    python3 binder/tools/audit/scan.py --scope vol2 --output my-ledger.json
+    python3 binder/tools/audit/scan.py --scope vol3 --categories compound-prefix-closeup,abbreviation-first-use
+    python3 binder/tools/audit/scan.py --scope all --output my-ledger.json
 
 The scanner is READ-ONLY. It never modifies files. It is the SCAN stage
 of the five-stage cycle (see Pass 15 plan section 2).
@@ -16,86 +16,47 @@ of the five-stage cycle (see Pass 15 plan section 2).
 from __future__ import annotations
 
 import argparse
-import importlib
+import functools
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable
 
 # Make the audit package importable when run as a script
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from audit.ledger import Issue, Ledger
+from audit.ledger import Ledger
 from audit.accept_list import (
     DEFAULT_ACCEPT_LIST,
-    DEFAULT_NOTATION_ACCEPT_LIST,
     apply_accept_list,
     format_report,
     format_stale_warnings,
     load_accept_list,
 )
+from audit.topic_checks import TOPIC_CATEGORIES
 
-# ── Check registry ──────────────────────────────────────────────────────────
-
-# All check modules. Order matters only for report readability; the scanner
-# is otherwise commutative. Each entry is (module_name, category_name).
-# The category name is used for the ledger category field, --categories
-# filter, and the fix-script routing.
-CHECK_REGISTRY: list[tuple[str, str]] = [
-    ("audit.checks.vs_period", "vs-period"),
-    ("audit.checks.compound_prefix", "compound-prefix-closeup"),
-    ("audit.checks.percent_symbol", "percent-symbol"),
-    ("audit.checks.lowercase_prose_references", "lowercase-prose-references"),
-    ("audit.checks.acknowledgements_spelling", "acknowledgements-spelling"),
-    ("audit.checks.binary_units", "binary-units-in-prose"),
-    ("audit.checks.table_caption", "table-without-caption"),
-    ("audit.checks.h3_titlecase", "h3-titlecase"),
-    ("audit.checks.concept_term_capitalization", "concept-term-capitalization"),
-    ("audit.checks.abbreviation_first_use", "abbreviation-first-use"),
-    ("audit.checks.latin_running_text", "latin-running-text"),
-    ("audit.checks.alt_text_style", "alt-text-style"),
-    ("audit.checks.bibliography_hygiene", "bibliography-hygiene"),
-    ("audit.checks.notation_consistency", "notation-consistency"),
-    ("audit.checks.index_placement", "index-placement"),
-    # Wave 7 — release-gate defect catalog (run via binder/tools/audit/scan.py)
-    ("audit.checks.bare_attribution", "bare-attribution"),
-    ("audit.checks.duplicate_citation", "duplicate-citation"),
-    ("audit.checks.math_notation_render", "math-notation-render"),
-    ("audit.checks.unresolved_xref", "unresolved-xref"),
-    ("audit.checks.longtable_continuity", "longtable-candidate"),
-    ("audit.checks.sec_slug_placement", "sec-slug-end-of-paragraph"),
-    ("audit.checks.footnote_numbering", "footnote-numbering"),
-    ("audit.checks.layout_proxies", "layout-proxy"),
-]
+# ── Categories ──────────────────────────────────────────────────────────────
 
 
 def load_checks(categories: list[str] | None = None):
-    """Load the registered check modules. Filter by category if requested."""
-    loaded = []
-    for module_name, category in CHECK_REGISTRY:
-        if categories and category not in categories:
-            continue
-        try:
-            module = importlib.import_module(module_name)
-        except Exception as e:
-            print(f"ERROR importing {module_name}: {e}", file=sys.stderr)
-            continue
-        loaded.append((category, module))
-    return loaded
+    """Return the ``(name, check)`` pairs to run: the named categories, or all of them."""
+    return [
+        (category, check)
+        for category, check in TOPIC_CATEGORIES.items()
+        if not categories or category in categories
+    ]
 
 
 # ── Scope resolution ────────────────────────────────────────────────────────
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-CONTENTS_ROOT = REPO_ROOT  / "books"
+CONTENTS_ROOT = REPO_ROOT / "books"
+BOOK_VOLUMES: tuple[str, ...] = ("vol1", "vol2", "vol3", "vol4")
 
 
 # File extensions the scanner walks. Per-check modules may declare a
 # narrower subset via the `FILE_EXTENSIONS` module attribute; by default
-# (absent the attribute) a check runs on `.qmd` files only. The
-# bibliography-hygiene check declares `FILE_EXTENSIONS = (".bib",)` so
-# it sees the `.bib` files and existing `.qmd`-only checks skip them.
+# (absent the attribute) a check runs on `.qmd` files only.
 _SCANNED_EXTENSIONS = ("*.qmd", "*.bib")
 DEFAULT_CHECK_EXTENSIONS = (".qmd",)
 
@@ -104,9 +65,9 @@ def resolve_scope(scope: str) -> list[Path]:
     """Return the content files for the requested scope.
 
     Supported scopes:
-      vol1          -> books/vol1/**/*.{qmd,bib}
-      vol2          -> books/vol2/**/*.{qmd,bib}
-      both          -> both volumes
+      vol1..vol4    -> books/<vol>/**/*.{qmd,bib}
+      both          -> vol1 + vol2 (legacy back-compat alias)
+      all           -> all book volumes (vol1 through vol4)
       <path>        -> treat as a file or directory path
     """
     def _walk(root: Path) -> list[Path]:
@@ -116,14 +77,19 @@ def resolve_scope(scope: str) -> list[Path]:
             files.extend(root.rglob(pattern))
         return files
 
-    if scope == "vol1":
-        root = CONTENTS_ROOT / "vol1"
-    elif scope == "vol2":
-        root = CONTENTS_ROOT / "vol2"
+    if scope in BOOK_VOLUMES:
+        root = CONTENTS_ROOT / scope
     elif scope == "both":
         return sorted(
             _walk(CONTENTS_ROOT / "vol1") + _walk(CONTENTS_ROOT / "vol2")
         )
+    elif scope == "all":
+        files: list[Path] = []
+        for vol in BOOK_VOLUMES:
+            vol_root = CONTENTS_ROOT / vol
+            if vol_root.exists():
+                files.extend(_walk(vol_root))
+        return sorted(files)
     else:
         root = Path(scope)
 
@@ -138,26 +104,24 @@ def resolve_scope(scope: str) -> list[Path]:
 # ── Rule file SHA ───────────────────────────────────────────────────────────
 
 
-def get_rule_file_sha() -> str:
-    """Get the git SHA of the merged prose-rule file so the ledger is reproducible.
-
-    Resolves the rule file relative to the repository root (via the project's
-    rules directory), so the scanner is portable across machines and checkouts.
-    """
+@functools.lru_cache(maxsize=4)
+def _git_toplevel(cwd_str: str) -> str | None:
+    """Resolve the git repository root for *cwd_str*, memoized per directory."""
     try:
-        repo_root = Path(
-            subprocess.check_output(
-                ["git", "rev-parse", "--show-toplevel"],
-                cwd=Path(__file__).resolve().parent,
-                text=True,
-            ).strip()
-        )
+        return subprocess.check_output(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=cwd_str,
+            text=True,
+        ).strip()
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
-        return "unknown"
+        return None
 
-    rule_file = repo_root / ".claude" / "rules" / "book-prose-merged.md"
-    if not rule_file.exists():
-        return "unknown"
+
+@functools.lru_cache(maxsize=8)
+def _git_rule_file_sha(rule_file_str: str, mtime_ns: int) -> str:
+    """Resolve the last commit SHA touching *rule_file_str*, memoized by (path, mtime_ns)."""
+    del mtime_ns  # part of the cache key for invalidation on file edits
+    rule_file = Path(rule_file_str)
     try:
         result = subprocess.run(
             ["git", "-C", str(rule_file.parent),
@@ -171,6 +135,24 @@ def get_rule_file_sha() -> str:
     return "unknown"
 
 
+def get_rule_file_sha() -> str:
+    """Get the git SHA of the project Binder config so the ledger is reproducible.
+
+    Resolves ``books/config/binder/binder.yaml`` relative to the repository
+    root, returning ``"unknown"`` cleanly when outside git or when absent.
+    """
+    toplevel = _git_toplevel(str(Path(__file__).resolve().parent))
+    if not toplevel:
+        return "unknown"
+
+    rule_file = Path(toplevel) / "books" / "config" / "binder" / "binder.yaml"
+    try:
+        mtime_ns = rule_file.stat().st_mtime_ns
+    except OSError:
+        return "unknown"
+    return _git_rule_file_sha(str(rule_file), mtime_ns)
+
+
 # ── Main scan loop ──────────────────────────────────────────────────────────
 
 
@@ -180,19 +162,22 @@ def scan(
     verbose: bool = False,
     accept_list_path: Path | None = None,
     use_accept_list: bool = True,
+    *,
+    files: list[Path] | None = None,
+    text_cache: dict[Path, str] | None = None,
 ) -> Ledger:
     """Run all checks against the scope and return the ledger.
 
     If `use_accept_list` is True (the default), after all checks run the
     persistent accept-list at `accept_list_path` (default:
-    binder/tools/audit/accepted_fps.json) is applied: any issue whose
+    books/config/binder/baselines/accepted_fps.json) is applied: any issue whose
     (category, repo-relative-file, raw-line) triple matches an entry is
     flipped from `open` to `accepted` and tagged with the reviewed rule or
     layout exception that justifies it. See binder/tools/audit/accept_list.py.
     """
-    files = resolve_scope(scope)
+    files_to_scan = list(files) if files is not None else resolve_scope(scope)
     if verbose:
-        print(f"Scanning {len(files)} files in scope={scope}...", file=sys.stderr)
+        print(f"Scanning {len(files_to_scan)} files in scope={scope}...", file=sys.stderr)
 
     checks = load_checks(categories)
     if not checks:
@@ -202,7 +187,7 @@ def scan(
         print(f"  Loaded {len(checks)} check modules: "
               f"{', '.join(c for c, _ in checks)}", file=sys.stderr)
 
-    scope_tag = scope if scope in ("vol1", "vol2", "both") else "scope"
+    scope_tag = scope if scope in (*BOOK_VOLUMES, "both", "all") else "scope"
     ledger = Ledger(scope=scope_tag, rule_file_sha=get_rule_file_sha())
 
     start = time.time()
@@ -215,14 +200,28 @@ def scan(
         allowed_exts = getattr(
             module, "FILE_EXTENSIONS", DEFAULT_CHECK_EXTENSIONS
         )
-        for file_path in files:
+        for file_path in files_to_scan:
             if file_path.suffix not in allowed_exts:
                 continue
-            try:
-                text = file_path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as e:
-                print(f"  SKIP {file_path}: {e}", file=sys.stderr)
-                continue
+            text: str | None = None
+            if text_cache is not None:
+                try:
+                    cache_key = file_path.resolve()
+                except OSError:
+                    cache_key = file_path
+                text = text_cache.get(cache_key)
+            if text is None:
+                try:
+                    text = file_path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as e:
+                    print(f"  SKIP {file_path}: {e}", file=sys.stderr)
+                    continue
+                if text_cache is not None:
+                    try:
+                        cache_key = file_path.resolve()
+                    except OSError:
+                        cache_key = file_path
+                    text_cache[cache_key] = text
 
             try:
                 issues, counter = module.check(
@@ -249,7 +248,7 @@ def scan(
     if verbose:
         total_elapsed = time.time() - start
         print(
-            f"\nTotal: {len(ledger.issues)} issues across {len(files)} "
+            f"\nTotal: {len(ledger.issues)} issues across {len(files_to_scan)} "
             f"files ({total_elapsed:.1f}s)",
             file=sys.stderr,
         )
@@ -265,15 +264,10 @@ def scan(
             entries = load_accept_list(primary)
         except SystemExit:
             raise
-        # Also load the notation-specific accept list (if present).
-        try:
-            entries.extend(load_accept_list(DEFAULT_NOTATION_ACCEPT_LIST))
-        except SystemExit:
-            raise
         # Build the scope-aware file set so stale detection does not flag
         # out-of-scope accept-list entries (e.g. vol2 entries in a vol1 scan).
         scanned_files: set[str] = set()
-        for f in files:
+        for f in files_to_scan:
             try:
                 scanned_files.add(
                     f.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
@@ -331,7 +325,7 @@ def main() -> int:
     parser.add_argument(
         "--scope",
         required=True,
-        help="Scope: vol1, vol2, both, or a path to a file or directory",
+        help="Scope: vol1, vol2, vol3, vol4, all, both (vol1+vol2), or a path to a file or directory",
     )
     parser.add_argument(
         "--categories",
@@ -355,7 +349,7 @@ def main() -> int:
         default=None,
         help=(
             "Path to the persistent accept-list JSON (default: "
-            "binder/tools/audit/accepted_fps.json). Accept-list entries "
+            "books/config/binder/baselines/accepted_fps.json). Accept-list entries "
             "flip matching issues from `open` to `accepted`."
         ),
     )

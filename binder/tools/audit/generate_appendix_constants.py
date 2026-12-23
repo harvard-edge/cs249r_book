@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Verify and regenerate appendix assumption-table LEGO cells from registries.
 
-Appendix ``*Constants`` classes in vol1/vol2 ``appendix_assumptions.qmd`` should
-source hardware/model/fabric values from typed registries (``Hardware.*``,
+Appendix ``*Constants`` classes in per-volume ``appendix_assumptions.qmd`` files
+should source hardware/model/fabric values from typed registries (``Hardware.*``,
 ``Models.*``, ``Systems.*``, ``Literature.*``, ``Infrastructure.*``) or physics-only ``constants``.
 
 Usage:
@@ -22,10 +22,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 MLSYSIM_ROOT = REPO_ROOT / "mlsysim"
-APPENDIX_PATHS = [
-    REPO_ROOT / "books/vol1/backmatter/appendix_assumptions.qmd",
-    REPO_ROOT / "books/vol2/backmatter/appendix_assumptions.qmd",
-]
+VOL1_APPENDIX_PATH = REPO_ROOT / "books/vol1/backmatter/appendix_assumptions.qmd"
+APPENDIX_PATHS = sorted(
+    (REPO_ROOT / "books").glob("vol*/backmatter/appendix_assumptions.qmd")
+)
 
 CELL_START = re.compile(r"^```\{python\}\s*$")
 CELL_END = re.compile(r"^```\s*$")
@@ -177,7 +177,7 @@ def verify_cell(cell: PythonCell) -> VerifyResult:
     )
 
 def verify_all() -> list[VerifyResult]:
-    """Execute every class-defining cell in the vol1 and vol2 appendix files.
+    """Execute every class-defining cell in discovered per-volume appendix files.
 
     Puts the repository's ``mlsysim`` checkout on ``sys.path`` so the live
     package is imported. Cells that define no class are skipped.
@@ -265,7 +265,7 @@ def write_interconnect() -> bool:
     returns False when the labeled cell is missing, and returns False without
     writing when the regenerated cell matches the current text.
     """
-    path = APPENDIX_PATHS[0]
+    path = VOL1_APPENDIX_PATH
     text = path.read_text(encoding="utf-8")
     new_cell = _render_interconnect_cell()
     updated = _replace_cell_by_label(text, "appendix-interconnectconstants", new_cell)
@@ -335,7 +335,8 @@ def _check_ast_no_legacy_imports(cell: PythonCell) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     """Command-line entry point; returns the process exit code.
 
-    At least one of ``--verify`` or ``--write interconnect`` is required; with none, help is printed and 2 is returned.
+    At least one of ``--verify`` or ``--write interconnect`` is required;
+    with none, help is printed and 2 is returned.
     ``--write interconnect`` first checks that every spec field resolves, then
     rewrites the vol1 cell, returning 1 on a spec error, a missing cell, or a
     cell that was already up to date. ``--verify`` reports spec errors, executes
@@ -388,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  OK  {r.path.name}:{r.label or r.class_name} [{src}]")
             else:
                 print(
-                    f"  FAIL {r.path.name}:{r.label or r.class_name}: {r.error}",
+                    f"  FAIL {r.path.relative_to(REPO_ROOT)}:{r.label or r.class_name}: {r.error}",
                     file=sys.stderr,
                 )
 
