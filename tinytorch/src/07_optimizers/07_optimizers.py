@@ -52,8 +52,8 @@ from tinytorch.core.optimizers import SGD, Adam, AdamW
 
 **Why this matters:**
 - **Framework Parity**: Matches PyTorch's `torch.optim` class layout, so `SGD`, `Adam`, and `AdamW` are constructed and stepped the same way. TinyTorch simplifies in two places worth knowing about: parameters live in one flat list rather than `torch.optim`'s per-group `param_groups`, and there is no `state_dict()` / `load_state_dict()`, so Module 08 will checkpoint the buffers directly through `get_momentum_state()`.
-- **Production Decoupling**: Isolate update mathematical mechanics from model execution graphs and training state machines.
-- **Loss Navigation**: Transform raw instantaneous gradients into robust descent trajectories across non-convex loss surfaces.
+- **Production Decoupling**: Keep the update rule separate from the model and from the training loop.
+- **Loss Navigation**: Turn one noisy gradient after another into steady progress downhill.
 """
 
 # %% [markdown]
@@ -126,11 +126,13 @@ $$\mathcal{L}(w_1, w_2) = 50 w_1^2 + 0.5 w_2^2 \implies \mathbf{H} = \begin{bmat
 - **Steep Axis ($w_1$)**: The gradient $\nabla_{w_1} \mathcal{L} = 100 w_1$ is massive, causing vanilla gradient descent to oscillate violently across the valley walls.
 - **Gentle Axis ($w_2$)**: The gradient $\nabla_{w_2} \mathcal{L} = w_2$ is tiny, causing progress along the valley floor to stall.
 
+One step of size $\alpha$ multiplies $w_1$ by $1 - 100\alpha$ and $w_2$ by $1 - \alpha$. At $\alpha = 0.015$, $w_1$ is multiplied by $-0.5$, so it crosses the valley on every step, while $w_2$ is multiplied by $0.985$ and hardly moves. Above $\alpha = 0.02$ the steep axis diverges, so no single $\alpha$ suits both.
+
 Every optimization algorithm in this module implements a specialized strategy to resolve this curvature imbalance under the universal update template:
 
 $$\boldsymbol{\theta}_{t+1} = \boldsymbol{\theta}_t - \alpha \cdot \mathbf{u}(\mathbf{g}_t, \mathbf{s}_t)$$
 
-where $\boldsymbol{\theta}$ represents model parameters, $\alpha$ is the learning rate, $\mathbf{g}_t = \nabla_{\boldsymbol{\theta}} \mathcal{L}$ is the current gradient, and $\mathbf{s}_t$ denotes internal optimizer state buffers.
+where $\boldsymbol{\theta}$ represents model parameters, $\alpha$ is the learning rate (written $\eta$ in the figure below and in Module 08), $\mathbf{g}_t = \nabla_{\boldsymbol{\theta}} \mathcal{L}$ is the current gradient, and $\mathbf{s}_t$ denotes internal optimizer state buffers.
 """
 
 # %% [markdown]
@@ -150,9 +152,11 @@ $$\begin{aligned}
 \boldsymbol{\theta}_{t+1} &= \boldsymbol{\theta}_t - \alpha \mathbf{v}_t
 \end{aligned}$$
 
-With momentum coefficient $\beta \approx 0.9$, the effective step size along consistent gradient directions scales by $\frac{1}{1 - \beta} \approx 10\times$, while high-frequency transverse oscillations cancel.
+With momentum coefficient $\beta \approx 0.9$, the effective step size along consistent gradient directions scales by $\frac{1}{1 - \beta} \approx 10\times$, while high-frequency transverse oscillations partly cancel.
 
 ### 2. Adam: Adaptive Moment Estimation
+
+Adam's $\mathbf{v}$ is a different quantity from the velocity $\mathbf{v}$ above. The velocity sums gradients, and Adam's $\mathbf{v}$ averages their squares. Adam's $\mathbf{m}$ is the one that resembles velocity.
 
 Adam maintains running exponential moving averages (EMA) of both the gradient direction (first moment $\mathbf{m}$) and uncentered variance (second moment $\mathbf{v}$):
 
@@ -293,7 +297,7 @@ r"""
 
 Module 06's `backward()` writes a bare NumPy ndarray into `param.grad`. However, during isolated unit testing or custom training loops, gradients may be initialized directly as `Tensor` instances (holding an internal `.data` buffer).
 
-To ensure deterministic numeric updates across all algorithms, `_extract_gradient()` acts as an idempotent unwrapping contract:
+So that every update rule can assume a NumPy array, `_extract_gradient()` unwraps a Tensor and returns an array unchanged:
 
 | Gradient Representation | Type Signature | Extraction Logic | Normalized Return |
 | :--- | :--- | :--- | :--- |
@@ -477,8 +481,10 @@ Unrolling the velocity recurrence reveals how momentum acts as a directional low
 
 $$\mathbf{v}_t = \sum_{\tau=0}^t \beta^{t-\tau} \mathbf{g}_\tau$$
 
-- **Transverse Components**: Alternating gradient signs cancel out across successive steps ($\sum \beta^{t-\tau} \mathbf{g}_\tau^{\text{transverse}} \to \mathbf{0}$).
+- **Transverse Components**: Alternating gradients partly cancel, settling at about $\frac{1}{1 + \beta} \approx 0.53$ of a single gradient.
 - **Floor Components**: Consistent gradients accumulate constructively, accelerating along the valley floor up to a terminal steady-state multiplier of $\frac{1}{1 - \beta} \approx 10\times$ (for $\beta = 0.9$).
+
+The benefit appears when the rate is high enough for plain SGD to oscillate. On the ravine above at a learning rate of 0.03, SGD multiplies $w_1$ by $-2$ on every step and diverges, while momentum with $\beta = 0.9$, starting from $w_1 = 1$, brings $|w_1|$ down to 0.13 after 50 steps.
 
 | Metric / Property | Vanilla SGD ($\beta = 0$) | SGD with Momentum ($\beta = 0.9$) |
 | :--- | :--- | :--- |
@@ -619,6 +625,8 @@ class SGD(Optimizer):
            b. Apply weight decay if specified
            c. Update momentum buffer
            d. Update parameter using momentum
+        2. After the loop, add 1 to self.step_count (it counts calls to step(),
+           not parameters)
 
         FORMULA:
         - With weight decay: grad = grad + weight_decay * param
@@ -689,8 +697,8 @@ def test_unit_sgd_optimizer():
 
     # Expected: param = param - lr * grad = [1.0, 2.0] - 0.1 * [0.1, 0.2] = [0.99, 1.98]
     expected = original_data - 0.1 * np.array([0.1, 0.2])
-    assert np.allclose(param.data, expected)
-    assert optimizer.step_count == 1
+    assert np.allclose(param.data, expected), f"param - lr * grad: expected {expected}, got {param.data}"
+    assert optimizer.step_count == 1, f"step() should add 1 to self.step_count, got {optimizer.step_count}"
 
     # Test SGD with momentum
     param2 = Tensor([1.0, 2.0], requires_grad=True)
@@ -701,7 +709,8 @@ def test_unit_sgd_optimizer():
     # First step: v = 0.9 * 0 + [0.1, 0.2] = [0.1, 0.2]
     optimizer_momentum.step()
     expected_first = np.array([1.0, 2.0]) - 0.1 * np.array([0.1, 0.2])
-    assert np.allclose(param2.data, expected_first)
+    assert np.allclose(param2.data, expected_first), \
+        f"First momentum step, v = grad: expected {expected_first}, got {param2.data}"
 
     # Second step with same gradient
     param2.grad = Tensor([0.1, 0.2])
@@ -709,7 +718,8 @@ def test_unit_sgd_optimizer():
     # v = 0.9 * [0.1, 0.2] + [0.1, 0.2] = [0.19, 0.38]
     expected_momentum = np.array([0.19, 0.38])
     expected_second = expected_first - 0.1 * expected_momentum
-    assert np.allclose(param2.data, expected_second, rtol=1e-5)
+    assert np.allclose(param2.data, expected_second, rtol=1e-5), \
+        f"Second momentum step, v = 0.9 * v_prev + grad: expected {expected_second}, got {param2.data}"
 
     # Test weight decay
     param3 = Tensor([1.0, 2.0], requires_grad=True)
@@ -720,7 +730,23 @@ def test_unit_sgd_optimizer():
 
     # grad_with_decay = [0.1, 0.2] + 0.01 * [1.0, 2.0] = [0.11, 0.22]
     expected_wd = np.array([1.0, 2.0]) - 0.1 * np.array([0.11, 0.22])
-    assert np.allclose(param3.data, expected_wd)
+    assert np.allclose(param3.data, expected_wd), \
+        f"Weight decay, grad + weight_decay * param: expected {expected_wd}, got {param3.data}"
+
+    # Two parameters, and only the first has a gradient. The gradient is float64
+    # on purpose, because that is what would promote a float32 weight.
+    p1 = Tensor([1.0, 2.0], requires_grad=True)
+    p2 = Tensor([3.0], requires_grad=True)
+    optimizer_two = SGD([p1, p2], lr=0.1, weight_decay=0.01)
+    p1.grad = np.array([0.1, 0.2])
+    optimizer_two.step()
+    assert np.allclose(p2.data, [3.0]), f"A parameter whose grad is None should not move: expected [3.], got {p2.data}"
+    assert np.allclose(p1.grad, [0.1, 0.2]), f"step() should leave param.grad unchanged, got {p1.grad}"
+    assert p1.data.dtype == np.float32, f"step() should keep the parameter's dtype float32, got {p1.data.dtype}"
+    p2.grad = np.array([0.1])
+    optimizer_two.step()
+    assert optimizer_two.step_count == 2, \
+        f"step_count counts calls to step(), not parameters: expected 2, got {optimizer_two.step_count}"
 
     print("✅ SGD optimizer works correctly!")
 
@@ -758,7 +784,7 @@ $$\mathbb{E}[\mathbf{m}_t] = \mathbb{E}\left[(1 - \beta_1) \sum_{i=1}^t \beta_1^
 
 $$\mathbb{E}[\mathbf{v}_t] = \mathbb{E}\left[(1 - \beta_2) \sum_{i=1}^t \beta_2^{t-i} \mathbf{g}_i^{\odot 2}\right] = (1 - \beta_2^t) \mathbb{E}[\mathbf{g}_t^{\odot 2}] \implies \hat{\mathbf{v}}_t = \frac{\mathbf{v}_t}{1 - \beta_2^t}$$
 
-The bias correction divisor $1 - \beta^t$ starts near zero and asymptotes to $1.0$ as $t \to \infty$, ensuring mathematically unbiased estimators from the very first step:
+The bias correction divisor $1 - \beta^t$ starts near zero and asymptotes to $1.0$ as $t \to \infty$, ensuring mathematically unbiased estimators from the very first step. Suppose the gradient is the same $\mathbf{g}$ at every step:
 
 | Step $t$ | Raw Accumulator $\mathbf{m}_t$ | Bias Divisor $(1 - \beta_1^t)$ | Unbiased Estimate $\hat{\mathbf{m}}_t = \frac{\mathbf{m}_t}{1 - \beta_1^t}$ | Effective Step Scaling |
 | :--- | :--- | :--- | :--- | :--- |
@@ -938,14 +964,17 @@ def test_unit_adam_update_moments():
     assert np.allclose(v_hat, grad ** 2), f"v_hat should equal grad^2 at step 1, got {v_hat}"
 
     # Second update of the same parameter: update_counts[0] becomes 2
-    m_hat2, v_hat2 = optimizer._update_moments(0, grad)
+    # with a gradient three times as large, so the result depends on what step 1 stored
+    m_hat2, v_hat2 = optimizer._update_moments(0, 3 * grad)
 
-    # Moments should still be close to grad (converging to true mean)
-    assert m_hat2 is not None
-    assert v_hat2 is not None
-    # Buffers should be updated in-place
-    assert optimizer.m_buffers[0] is not None
-    assert optimizer.v_buffers[0] is not None
+    # m = 0.9 * (0.1 * grad) + 0.1 * (3 * grad), corrected by 1 - 0.9^2
+    # v = 0.999 * (0.001 * grad^2) + 0.001 * (9 * grad^2), corrected by 1 - 0.999^2
+    expected_m = (0.9 * 0.1 * grad + 0.1 * 3 * grad) / (1 - 0.9 ** 2)
+    expected_v = (0.999 * 0.001 * grad ** 2 + 0.001 * 9 * grad ** 2) / (1 - 0.999 ** 2)
+    assert np.allclose(m_hat2, expected_m), \
+        f"m_hat at step 2 should combine both gradients (is m stored in m_buffers?): expected {expected_m}, got {m_hat2}"
+    assert np.allclose(v_hat2, expected_v), \
+        f"v_hat at step 2 should combine both gradients (is v stored in v_buffers?): expected {expected_v}, got {v_hat2}"
 
     print("✅ Adam moment updates work correctly!")
 
@@ -1063,8 +1092,8 @@ def test_unit_adam_optimizer():
     # Update
     expected = original_data - 0.01 * m_hat / (np.sqrt(v_hat) + 1e-8)
 
-    assert np.allclose(param.data, expected, rtol=1e-6)
-    assert optimizer.step_count == 1
+    assert np.allclose(param.data, expected, rtol=1e-6), f"First Adam step: expected {expected}, got {param.data}"
+    assert optimizer.step_count == 1, f"step() should add 1 to self.step_count, got {optimizer.step_count}"
 
     # Test second step to verify moment accumulation
     param.grad = Tensor([0.1, 0.2])
@@ -1076,16 +1105,28 @@ def test_unit_adam_optimizer():
     assert optimizer.step_count == 2
 
     # Test with weight decay
-    param2 = Tensor([1.0, 2.0], requires_grad=True)
-    optimizer_wd = Adam([param2], lr=0.01, weight_decay=0.01)
+    param2 = Tensor([1.0, -1.0], requires_grad=True)
+    optimizer_wd = Adam([param2], lr=0.01, weight_decay=0.5)
     # Set gradient AFTER creating optimizer
-    param2.grad = Tensor([0.1, 0.2])
+    param2.grad = np.array([0.1, 0.1])    # float64 on purpose, as in the SGD test
     optimizer_wd.step()
 
     # Weight decay should modify the effective gradient
-    # grad_with_decay = [0.1, 0.2] + 0.01 * [1.0, 2.0] = [0.11, 0.22]
-    # The exact computation is complex, but we can verify parameter changed
-    assert not np.array_equal(param2.data, np.array([1.0, 2.0]))
+    # grad_with_decay = [0.1, 0.1] + 0.5 * [1.0, -1.0] = [0.6, -0.4]
+    # Adam's first step is lr times the sign of that, so the weights move by [-0.01, +0.01]
+    assert np.allclose(param2.data, [0.99, -0.99]), \
+        f"Weight decay should be added to the gradient before the moments: expected [0.99, -0.99], got {param2.data}"
+    assert np.allclose(param2.grad, [0.1, 0.1]), f"step() should leave param.grad unchanged, got {param2.grad}"
+    assert param2.data.dtype == np.float32, f"step() should keep the parameter's dtype float32, got {param2.data.dtype}"
+
+    # With a tiny gradient, eps matters. It is added after the square root.
+    param3 = Tensor([1.0], requires_grad=True)
+    optimizer_eps = Adam([param3], lr=0.1)
+    param3.grad = Tensor([1e-6])
+    optimizer_eps.step()
+    expected_eps = 1.0 - 0.1 * 1e-6 / (1e-6 + 1e-8)
+    assert np.allclose(param3.data, expected_eps, atol=1e-4), \
+        f"Divide by sqrt(v_hat) + eps, not sqrt(v_hat + eps): expected {expected_eps:.4f}, got {param3.data}"
 
     print("✅ Adam optimizer works correctly!")
 
@@ -1309,7 +1350,7 @@ AdamW's `step()` composes the unified gradient extraction and moment update help
 | **3. Shrinkage** | Decoupled Weight Decay | $\boldsymbol{\theta} \leftarrow (1 - \alpha \lambda) \boldsymbol{\theta}$ | `param.data = param.data * (1 - self.lr * self.weight_decay)` |
 | **4. Descent** | Adaptive Normalization | $\boldsymbol{\theta} \leftarrow \boldsymbol{\theta} - \alpha \frac{\hat{\mathbf{m}}_t}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon}$ | `param.data = param.data - self.lr * m_hat / (np.sqrt(v_hat) + self.eps)` |
 
-Applying parameter shrinkage in Phase 3 prior to the adaptive descent in Phase 4 ensures that regularization remains completely orthogonal to gradient conditioning.
+Applying parameter shrinkage in Phase 3 prior to the adaptive descent in Phase 4 means the decay acts on the old weight and never on the step just taken.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "adamw-step", "solution": true}
@@ -1542,7 +1583,7 @@ All four update rules answer the same `step()` call, so a training loop can swap
 | Algorithm | Trajectory Dynamic | Effective Step Scaling | Regularization Coupling |
 | :--- | :--- | :--- | :--- |
 | **SGD** | Steepest descent along local slope | Global scalar $\alpha$ | None (or coupled $L_2$ gradient penalty) |
-| **SGD + Momentum** | Heavy-ball physical inertia | Accumulated velocity $\frac{\alpha}{1 - \beta}$ | None |
+| **SGD + Momentum** | Heavy-ball physical inertia | Accumulated velocity $\frac{\alpha}{1 - \beta}$ | None (or coupled $L_2$ gradient penalty) |
 | **Adam** | Directional & variance EMA tracking | Coordinate-wise $\frac{\alpha}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon}$ | Coupled to gradient before moment estimation |
 | **AdamW** | Directional & variance EMA tracking | Coordinate-wise $\frac{\alpha}{\sqrt{\hat{\mathbf{v}}_t} + \epsilon}$ | **Decoupled**: Direct parameter shrinkage $(1 - \alpha \lambda)$ |
 """
@@ -1572,7 +1613,7 @@ For single-precision (FP32) training, each model parameter incurs substantial se
 | **Second Moment Buffer ($\mathbf{v}$)** | FP32 (4 Bytes) | Permanent state | 0 Bytes | 0 Bytes | 4 Bytes (`v_buffers`) |
 | **Total Resident Memory** | — | — | **8 B / param ($2\times$)** | **12 B / param ($3\times$)** | **16 B / param ($4\times$)** |
 
-> **Systems Takeaway**: Training a 7-billion parameter language model in FP32 requires $7 \times 10^9 \times 16\text{ Bytes} = 112\text{ GB}$ of memory solely for weights, gradients, and AdamW moments, before allocating a single byte for activation tensors or KV caches!
+> **Systems Takeaway**: Training a 7-billion parameter language model in FP32 requires $7 \times 10^9 \times 16\text{ Bytes} = 112\text{ GB}$ of memory solely for weights, gradients, and AdamW moments, before allocating a single byte for activation tensors!
 
 ### Computational Complexity & Memory Bandwidth
 
@@ -1726,8 +1767,8 @@ def analyze_optimizer_convergence_behavior():
     print("- SGD+Momentum: the 1/(1-beta) = 10x amplification finally moves the gentle")
     print("  axis down to 0.058, but it re-excites the steep axis SGD had already")
     print("  solved, which is why its step-10 and step-25 losses are WORSE than SGD's")
-    print("- Adam: per-coordinate normalization drives w1 and w2 along the same path to")
-    print("  float32 rounding despite the 100x curvature gap, at an lr that breaks SGD")
+    print("- Adam: per-coordinate normalization drives w1 and w2 along the same path,")
+    print("  equal to within float32 rounding, despite the 100x curvature gap, at an lr that breaks SGD")
     print("- AdamW: the shrink factor here is 1 - lr*lambda = 0.999 per step, so it")
     print("  tracks Adam closely; weight decay buys generalization, not convergence")
 

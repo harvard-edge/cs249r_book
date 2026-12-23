@@ -133,6 +133,8 @@ $$\begin{aligned}
 \text{Backward Pass:} \quad & \nabla_{\mathbf{x}} \longleftarrow \nabla_{\text{Linear}_1} \longleftarrow \nabla_{\text{ReLU}} \longleftarrow \nabla_{\text{Linear}_2} \longleftarrow \nabla_{\mathcal{L}}
 \end{aligned}$$
 
+The figure traces $y = x \cdot x$ and $\mathcal{L} = y + x$ at $x = 3$. Because $x$ is used by both operations, its gradient is the sum of two contributions, $1 + 6 = 7$.
+
 <div align="center">
   <img src="autograd_forward_backward.svg" width="680" alt="Autograd Forward and Backward Sweep">
 </div>
@@ -151,8 +153,13 @@ r"""
 
 ### Two Ways to Differentiate
 
-The chain rule multiplies a chain of Jacobians together, and a product can be
-evaluated from either end. **Forward mode** starts at an input and pushes
+The chain rule multiplies a chain of Jacobians together. (A Jacobian is the table
+of partial derivatives of every output of an operation with respect to every
+input.) A `backward()` method never builds that table. It takes the gradient of
+the loss with respect to the output and returns the gradient with respect to each
+input, and that result is called a vector-Jacobian product, or VJP.
+
+A product can be evaluated from either end. **Forward mode** starts at an input and pushes
 derivatives along with the values, carrying $\partial (\cdot) / \partial w_i$
 beside every intermediate, so by the time it arrives at the loss it holds
 $\partial \mathcal{L} / \partial w_i$ for the one parameter $w_i$ it set out
@@ -187,10 +194,6 @@ $$\frac{df}{dx} = \frac{df}{dg} \cdot \frac{dg}{dx}$$
 
 ### Computational Graph Example
 
-<div align="center">
-  <img src="autograd_pointer_dag.svg" width="680" alt="Autograd Dynamic Tape Pointer Graph">
-</div>
-
 Consider the composite scalar function $\mathcal{L} = (x \cdot y + 5)^2$ evaluated at $x = 2, \, y = 3$:
 
 $$\begin{aligned}
@@ -204,6 +207,12 @@ $$\begin{aligned}
 & \frac{\partial \mathcal{L}}{\partial y} = \frac{\partial \mathcal{L}}{\partial z} \frac{\partial z}{\partial y} = 22 \cdot x = 22 \cdot 2 = 44
 \end{aligned}$$
 
+The next figure shows the same bookkeeping for the graph of $y = x \cdot x$, $\mathcal{L} = y + x$.
+
+<div align="center">
+  <img src="autograd_pointer_dag.svg" width="680" alt="Autograd Dynamic Tape Pointer Graph">
+</div>
+
 ### Memory Layout During Backpropagation
 
 | Node ID | Expression | Op | Saved Data | Inputs | Gradient Accumulation |
@@ -214,7 +223,7 @@ $$\begin{aligned}
 | `0x40` | $w = z + 5$ | `Add` | None | $[z]$ | $\nabla_w = 22$ |
 | `0x50` | $\mathcal{L} = w^2$ | `Mul` | $w=11$ | $[w]$ | $\nabla_{\mathcal{L}} = 1.0$ (seed) |
 
-$$\text{Memory Overhead} \approx 2 \times \text{parameters (values} + \text{gradients)} + \mathcal{O}(\text{DAG nodes})$$
+$$\text{Memory} \approx 2 \times \text{parameters (values} + \text{gradients)} + \text{the tensors saved for backward, roughly one per operation}$$
 """
 
 # %% [markdown]
@@ -234,7 +243,7 @@ Every differentiable operation requires a dual execution contract:
 | **`Function` (Base)** | Framework Core | Saves input context & anchors computation graph node | `tinytorch.core.tensor` |
 | **`Add`, `Mul`, `MatMul`** | Arithmetic Ops | Pairwise forward tensor arithmetic & dual VJP | Implemented below |
 | **`Sum`, `Mean`** | Reductions | Axis projection forward & broadcast VJP | Implemented below |
-| **`Reshape`, `Permute`** | Stride & View Ops | Zero-copy forward shape changes & inverse VJP | Implemented below |
+| **`Reshape`, `Permute`** | Shape Ops | Shape changes (copied in TinyTorch, views where possible in NumPy) & inverse VJP | Implemented below |
 
 Each operation inherits from `Function` and implements specific vector-Jacobian product rules.
 """
@@ -651,7 +660,7 @@ If z = a - b, then:
 ∂z/∂b = -1
 ```
 
-**Key Insight:** Gradient flows forward to the first operand, but **negated** to the second.
+**Key Insight:** The gradient passes unchanged to the first operand, but **negated** to the second.
 This is crucial for operations like centering data (`x - mean`).
 """
 
@@ -799,15 +808,19 @@ Matrix multiplication has more complex gradient rules based on matrix calculus.
 **Mathematical Principle:**
 ```
 If Z = A @ B (matrix multiplication), then:
-∂Z/∂A = grad_Z @ B.T
-∂Z/∂B = A.T @ grad_Z
+∂Loss/∂A = grad_Z @ B.T
+∂Loss/∂B = A.T @ grad_Z
 ```
 
 **Why These Rules Work:**
 ```
 For element Z[i,j] = Σ_k A[i,k] * B[k,j]
-∂Z[i,j]/∂A[i,k] = B[k,j]  ← This gives us grad_Z @ B.T
-∂Z[i,j]/∂B[k,j] = A[i,k]  ← This gives us A.T @ grad_Z
+∂Z[i,j]/∂A[i,k] = B[k,j]
+∂Z[i,j]/∂B[k,j] = A[i,k]
+
+Sum over every output that each entry reaches:
+∂Loss/∂A[i,k] = Σ_j grad_Z[i,j] * B[k,j] = (grad_Z @ B.T)[i,k]
+∂Loss/∂B[k,j] = Σ_i A[i,k] * grad_Z[i,j] = (A.T @ grad_Z)[k,j]
 ```
 
 **Dimension Analysis:**
@@ -826,8 +839,8 @@ def backward(self, grad_output):
     Gradient computation for matrix multiplication.
 
     **Mathematical Rule:** If Z = A @ B, then:
-    - ∂Z/∂A = grad_Z @ B.T
-    - ∂Z/∂B = A.T @ grad_Z
+    - ∂Loss/∂A = grad_Z @ B.T
+    - ∂Loss/∂B = A.T @ grad_Z
 
     **Key Insight:** Matrix multiplication gradients involve transposing
     one input and multiplying with the gradient output.
@@ -877,6 +890,9 @@ def backward(self, grad_output):
     - Matrix multiplication gradients involve transposing one input
     - Use np.swapaxes(array, -2, -1) to transpose last two dimensions
     - This preserves batch dimensions for 3D+ tensors
+    - For a vector b, use b.data[:, np.newaxis] and np.expand_dims(grad_output, -1),
+      then np.squeeze(grad_b, axis=-1) at the end. For a vector a, use
+      a.data[np.newaxis, :] and axis -2 in the same way.
     - Use np.matmul for the actual matrix multiplication
     """
     ### BEGIN SOLUTION
@@ -976,6 +992,33 @@ def test_unit_arithmetic_backward():
     assert np.allclose(grad_a, grad_mat @ b_mat.data.T), f"MatMul.backward grad_a: {grad_a}"
     assert np.allclose(grad_b, a_mat.data.T @ grad_mat), f"MatMul.backward grad_b: {grad_b}"
 
+    # A batch of matrices: each one follows the same two rules by itself, so
+    # only the last two axes are transposed.
+    a_batch = Tensor(np.arange(8.0).reshape(2, 2, 2), requires_grad=True)
+    b_batch = Tensor(np.arange(8.0, 16.0).reshape(2, 2, 2), requires_grad=True)
+    grad_batch = np.arange(1.0, 9.0).reshape(2, 2, 2)
+    grad_a, grad_b = MatMul(a_batch, b_batch).backward(grad_batch)
+    for i in range(2):
+        expected_a = grad_batch[i] @ b_batch.data[i].T
+        expected_b = a_batch.data[i].T @ grad_batch[i]
+        assert np.allclose(grad_a[i], expected_a), \
+            f"Batched MatMul: transpose only the last two axes. Matrix {i} of grad_a should be\n{expected_a}\ngot\n{grad_a[i]}"
+        assert np.allclose(grad_b[i], expected_b), \
+            f"Batched MatMul: transpose only the last two axes. Matrix {i} of grad_b should be\n{expected_b}\ngot\n{grad_b[i]}"
+
+    # A vector is promoted to a one-column or one-row matrix, and the added axis
+    # is removed again, so each gradient has the shape of its own input.
+    vec = Tensor([5.0, 6.0], requires_grad=True)
+    grad_vec = np.array([1.0, 2.0])
+    grad_a, grad_b = MatMul(a_mat, vec).backward(grad_vec)
+    assert np.allclose(grad_a, [[5, 6], [10, 12]]), f"matrix @ vector: grad_a should be [[5, 6], [10, 12]], got {grad_a}"
+    assert grad_b.shape == (2,), f"matrix @ vector: grad_b should have the vector's shape (2,), got {grad_b.shape}"
+    assert np.allclose(grad_b, [7, 10]), f"matrix @ vector: grad_b should be [7, 10], got {grad_b}"
+    grad_a, grad_b = MatMul(vec, b_mat).backward(grad_vec)
+    assert grad_a.shape == (2,), f"vector @ matrix: grad_a should have the vector's shape (2,), got {grad_a.shape}"
+    assert np.allclose(grad_a, [17, 23]), f"vector @ matrix: grad_a should be [17, 23], got {grad_a}"
+    assert np.allclose(grad_b, [[5, 10], [6, 12]]), f"vector @ matrix: grad_b should be [[5, 10], [6, 12]], got {grad_b}"
+
     print("✅ Arithmetic backward passes work correctly!")
 
 if __name__ == "__main__":
@@ -1020,7 +1063,8 @@ def backward(self, grad_output):
     More generally, if axes = (2, 0, 1), the inverse is (1, 2, 0).
 
     **Key Insight:** To reverse a permutation, we need to know where each axis went.
-    If axis i went to position axes[i], then in the inverse, position axes[i] should go to i.
+    Position i of the output came from axis axes[i] of the input, so in the inverse,
+    position axes[i] comes from axis i.
 
     **Applications:** Rearranging tensor dimensions for different computation patterns (e.g., swapping batch and feature dimensions).
 
@@ -1178,10 +1222,10 @@ $$\begin{aligned}
 
 | Direction | Tensor | Shape Transformation | Memory Layout |
 | :--- | :--- | :--- | :--- |
-| **Forward** | $A \to Z$ | $(d_0, d_1, \dots) \to (s_0, s_1, \dots)$ | Stride reinterpretation of identical flat buffer |
+| **Forward** | $A \to Z$ | $(d_0, d_1, \dots) \to (s_0, s_1, \dots)$ | Same elements in the same order, new shape |
 | **Backward** | $\bar{Z} \to \bar{A}$ | $(s_0, s_1, \dots) \to (d_0, d_1, \dots)$ | Restores stashed input shape from `self.inputs[0].shape` |
 
-Every operation in this structural group stashes what the forward pass consumed: `Reshape` saves input shape, `Slice` saves index keys, and `Permute` saves original axis order.
+Every operation in this structural group stashes what the forward pass consumed: `Reshape` saves input shape, `Slice` saves index keys, and `Permute` saves the new axis order, `axes`.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "reshape-backward", "solution": true}
@@ -1329,7 +1373,7 @@ def backward(self, grad_output):
 Every operation Module 01 gave a forward needs a backward, or the first `loss.mean()` you write will stop here. These four are short:
 
 - **Mean** is a Sum divided by the number of elements averaged, so each element receives the output gradient over that count.
-- **Max** routes the gradient to the element that won and nothing to the rest. `apply()` saves the operation's output on the node as `self.output`, so the winners are wherever the input equals it. If several elements tie, the gradient is split evenly among them (PyTorch's `max()` picks one of them instead).
+- **Max** routes the gradient to the element that won and nothing to the rest. `apply()` saves the operation's output on the node as `self.output`, so the winners are wherever the input equals it. If several elements tie, the gradient is split evenly among them (PyTorch's `x.max()` splits the same way; `x.max(dim=...)` sends it all to the one index it returns).
 - **Copy** changed nothing, so the gradient passes straight through.
 - **MaskedFill** overwrote the masked positions with a constant, so they receive no gradient; everything else passes through.
 """
@@ -1445,21 +1489,17 @@ def backward(self, grad_output):
 """
 ### 🧪 Unit Test: Shape and Reduction Backward Passes
 
-This test validates the backward pass of every Function class you just wrote,
-one family at a time: the arithmetic ops, the matrix multiply, the shape ops
-that move gradients around, and the reductions that spread one gradient back
-over many inputs.
+This test validates the shape ops that move gradients around and the reductions
+that spread one gradient back over many inputs.
 
 **What we're testing**: Every backward in this section, against hand-computed
 gradients rather than shapes alone
 **Why it matters**: A backward with the right shape and the wrong values trains
-a model that quietly learns the wrong thing. Shape checks pass for a transposed
-matmul gradient, a slice that drops its scatter, and a max that rewards every
-element instead of the winner
-**Expected**: Sub negates the second gradient, Div carries the squared
-denominator, MatMul matches G@B^T and A^T@G, Permute inverts its axes, Slice
-scatters into the sliced positions and zeros elsewhere, MaskedFill gives masked
-positions nothing, and Sum, Mean and Max distribute as their definitions require
+a model that quietly learns the wrong thing. Shape checks pass for a slice that
+drops its scatter and for a max that rewards every element instead of the winner
+**Expected**: Permute inverts its axes, Slice scatters into the sliced positions
+and zeros elsewhere, MaskedFill gives masked positions nothing, and Sum, Mean
+and Max distribute as their definitions require
 """
 
 # %% nbgrader={"grade": true, "grade_id": "test-shape-reduction-backward", "locked": true, "points": 7}
@@ -1510,13 +1550,12 @@ def test_unit_shape_reduction_backward():
     grad_x, = sum_func.backward(np.array(2.0))
     assert np.allclose(grad_x, np.full((2, 3), 2.0)), f"Sum.backward failed: {grad_x}"
 
-    # Mean and Max read the forward result that apply() records on the node.
-    # This test runs before Tensor.backward() exists, so stand that value in.
     mean_func = Mean(x)
-    mean_func.output = Tensor(np.mean(x.data))
     grad_x, = mean_func.backward(np.array(6.0))
     assert np.allclose(grad_x, np.full((2, 3), 1.0)), f"Mean.backward failed: {grad_x}"
 
+    # Max reads the forward result that apply() records on the node.
+    # This test runs before Tensor.backward() exists, so stand that value in.
     max_func = Max(x)
     max_func.output = Tensor(np.max(x.data))
     grad_x, = max_func.backward(np.array(1.0))
@@ -1700,11 +1739,12 @@ The Function classes above covered arithmetic and shape. This next group covers
 the two remaining kinds of node in a network's graph: the activations that sit
 between layers, and the losses that sit at the very end.
 
-They share a property the earlier group did not. Every one of them can compute
-its gradient from values it already has -- usually its own output -- so none of
-them re-runs the forward computation. Watch for that as you write them; it is
-the difference between an autograd engine that is usable and one that doubles
-the cost of every backward pass.
+They share a property the earlier group did not. Most of them can compute their
+gradient from values they already have, usually their own output, without
+re-running the forward computation. Two do not: GELU recomputes its sigmoid gate
+and cross-entropy recomputes its softmax, which costs a little time and saves
+storing one more array. Watch for the difference as you work through them. An engine
+that re-ran every forward computation would add that cost to every backward pass.
 
 ```
 ReLU     -> gate: gradient passes or it does not
@@ -2115,6 +2155,13 @@ def test_unit_activation_backward():
     upstream = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
     numeric_check(SoftmaxFunction, x, upstream, "Softmax")
 
+    # An upstream gradient of ones cannot show whether ReLU used it, and ReLU
+    # has no derivative at x = 0, so pin both by hand.
+    t = Tensor([-1.0, 0.0, 2.0], requires_grad=True)
+    grad_t, = ReLUFunction(t).backward(np.array([5.0, 5.0, 5.0]))
+    assert np.allclose(grad_t, [0.0, 0.0, 5.0]), \
+        f"ReLU.backward should multiply grad_output by the mask, with mask 0 at x = 0: expected [0, 0, 5], got {grad_t}"
+
     print("✅ Activation backward passes work correctly!")
 
 if __name__ == "__main__":
@@ -2126,7 +2173,7 @@ if __name__ == "__main__":
 ### MSEFunction.backward: Gradient Rules for Mean Squared Error
 
 Loss functions are where the backward pass begins. MSE has the gentlest gradient
-of the two you will build, and the most obvious.
+of the losses in this module, and the most obvious.
 
 **Mathematical Principle:**
 ```
@@ -2389,6 +2436,17 @@ def test_unit_loss_backward():
         "MSE.backward is missing its factor of 2"
     assert not np.allclose(grad_p, 2 * (preds.data - targets.data)), \
         "MSE.backward is missing its division by N"
+
+    # An upstream gradient of 1 cannot show whether MSE used it, and a 1D input
+    # cannot show whether N counts every element or only the rows.
+    preds_2d = Tensor([[0.5, 0.8], [0.2, 0.9]], requires_grad=True)
+    targets_2d = Tensor([[1.0, 1.0], [0.0, 0.0]], requires_grad=True)
+    grad_p, grad_t = MSEFunction(preds_2d, targets_2d).backward(np.array(3.0))
+    expected = 3 * 2 * (preds_2d.data - targets_2d.data) / 4
+    assert np.allclose(grad_p, expected), \
+        f"MSE.backward should multiply by grad_output (3) and divide by all 4 elements: expected {expected}, got {grad_p}"
+    assert grad_t is not None and np.allclose(grad_t, -expected), \
+        f"The target gradient should be the negated prediction gradient: expected {-expected}, got {grad_t}"
 
     # BCE: d/dp mean(-[t log p + (1-t) log(1-p)]) = (p - t) / (p(1-p)N)
     bce = BinaryCrossEntropyFunction(preds, targets)
@@ -2687,7 +2745,7 @@ r"""
 We have every gradient rule. What remains is the traversal: given the output,
 visit the graph and hand each tensor its gradient. The obvious approach is
 recursion -- compute a tensor's gradient, then immediately recurse into its
-parents. That works, right up until a tensor is used twice.
+parents (the inputs it was computed from). That works, right up until a tensor is used twice.
 
 <div align="center">
   <img src="gradient_fanin_accumulation.svg" alt="Gradient Fan-in Accumulation" width="680px">
@@ -2695,10 +2753,11 @@ parents. That works, right up until a tensor is used twice.
 
 Here `y` feeds the multiply twice, so the true gradient at `y` is the SUM of
 what both edges send back. Naive recursion reaches `y` on the first edge and
-descends the whole subtree below it before the second edge has contributed
-anything. So `x` is updated from a partial gradient. Worse, when the second
-edge arrives it descends that same subtree all over again -- work doubles at
-every reused node, which is exponential on a graph with several of them.
+descends the whole subtree below it, then does the same again for the second
+edge. If each descent carries only its own edge's share, the sums come out
+right, but the work doubles at every reused node, which is exponential on a
+graph with several of them. If a descent carries the total stored in `y.grad` so
+far, the first share is sent down twice and the gradient is wrong.
 
 Recursion also cannot free anything as it goes. Standing at a node, it has no
 way to know whether another edge will arrive there later, so releasing the node
@@ -2713,7 +2772,7 @@ consumer of a tensor appears before the tensor itself.
 
 | Traversal Phase | Nodes Ordered | Upstream Inflow ($\nabla_{\text{out}} \mathcal{L}$) | Invariant / Status |
 | :--- | :--- | :--- | :--- |
-| **0. Post-Order DFS** | `[x, y, loss]` | Traverses children before parents | Builds post-order recursion stack |
+| **0. Post-Order DFS** | `[x, y, loss]` | Visits a tensor's inputs before the tensor itself | Builds post-order recursion stack |
 | **1. Reversed Order** | `[loss, y, x]` | Seeds traversal with $\nabla_{\text{loss}} \mathcal{L} = 1.0$ | Topological sort: all consumers precede inputs |
 | **2. Branch Fan-In** | Node `y` | $\bar{y}_{\text{branch1}} + \bar{y}_{\text{branch2}}$ | **Accumulation complete**: `y.grad += vjp` before descending |
 | **3. Leaf Resolution** | Node `x` | $\text{VJP}(y \to x)$ | Visited once after all consumers finalize |
@@ -2747,8 +2806,8 @@ Module 01 left two slots open. `Function.apply()` runs an operation but forgets 
 
 | Milestone | Execution Step | State Transition | Autograd Tape Status |
 | :--- | :--- | :--- | :--- |
-| **Module 01** | `x + y` | `Add.apply(x, y) \to \text{Tensor}` | Stateless arithmetic; no node retained |
-| **Module 06** | `x + y` | `Add.apply(x, y) \to \text{Tensor}(\text{grad\_fn}=\text{AddBackward})` | Graph recorded; backward pass enabled |
+| **Module 01** | `x + y` | `Add.apply(x, y) → Tensor` | Stateless arithmetic; no node retained |
+| **Module 06** | `x + y` | `Add.apply(x, y) → Tensor(grad_fn=AddBackward)` | Graph recorded; backward pass enabled |
 
 This mirrors the shape of PyTorch's `torch.autograd.Function`, with two
 deliberate simplifications. PyTorch separates the graph node from the operation
@@ -3018,7 +3077,8 @@ one operation must accumulate from every consumer before it propagates.
 
 **What we're testing**: Gradients are correct when an intermediate tensor is used twice
 **Why it matters**: Residual connections, attention, and any `y * y` hit this path;
-a traversal that visits a node once per edge silently halves the gradient
+a traversal that passes on only the first edge's share loses the rest, which for
+`y * y` silently halves the gradient
 **Expected**: Analytic gradients, with the default `retain_graph=False`
 """
 
@@ -3123,7 +3183,7 @@ Autograd records operations on the **original tensor values**. When you modify `
 
 **The computation graph becomes inconsistent** - forward used [1, 2, 3], backward uses [999, 2, 3].
 
-#### Common In-Place Operations to AVOID
+#### Avoid These Between Forward and Backward
 
 ```python
 # ❌ FORBIDDEN - Direct index assignment
@@ -3151,15 +3211,17 @@ x = Tensor([new_values])   # Complete replacement
 
 ```python
 # ❌ WRONG - touching a parameter BETWEEN forward and backward
-W = Tensor([[0.5, 0.3]], requires_grad=True)
-y = x.matmul(W.transpose())
+W = Tensor([[0.5], [0.3]], requires_grad=True)
+h = x * 2                # x.requires_grad is True: something upstream is learning
+y = h.matmul(W)
 loss = compute_loss(y, target)
 W.data *= 0.9            # ❌ the recorded graph still points at W
-loss.backward()          # ❌ MatMul.backward now reads the modified W
+loss.backward()          # ❌ the gradient sent back to h (and x) uses the modified W
 
 # ✅ CORRECT - update AFTER backward, once the graph has been released
-W = Tensor([[0.5, 0.3]], requires_grad=True)
-y = x.matmul(W.transpose())
+W = Tensor([[0.5], [0.3]], requires_grad=True)
+h = x * 2
+y = h.matmul(W)
 loss = compute_loss(y, target)
 loss.backward()
 W.data -= 0.01 * W.grad  # ✅ exactly what Module 07's optimizers will do
@@ -3194,15 +3256,15 @@ evaluation loops, where the saved forward tensors would only cost memory.
 When the flag is off, operations skip graph construction entirely -- the result tensor
 will have `requires_grad=False` regardless of its inputs.
 
-#### Memory Impact
+#### Why Not Update Early?
 
 **Question**: "Why not update `.data` between forward and backward and save a pass?"
 
 **Answer**: The recorded graph holds references to the tensors it saw during the
 forward pass. Change one of them and backward() differentiates a computation that
-never happened. Correctness > premature perf.
+never happened. Saving a pass is not worth a wrong gradient.
 
-**Bottom Line**: If a tensor has `requires_grad=True`, treat it as **immutable**. Always create new tensors instead of modifying in-place.
+**Bottom Line**: Between the forward pass and `backward()`, treat every tensor in the graph as **immutable**. After `backward()` has released the graph, updating a parameter's `.data` is safe, and that is what an optimizer does.
 
 ---
 """
@@ -3563,7 +3625,7 @@ Congratulations! You've built the gradient engine that makes neural networks lea
 ### Key Accomplishments
 - **Enhanced Tensor class** with backward() method (no new wrapper classes!)
 - **Built computation graph tracking** for automatic differentiation
-- **Implemented backward() for every operation** (Add, Mul, Matmul, Sum, ...) with correct gradients
+- **Completed backward() for every operation** (Add, Mul, Matmul, Sum, ...), writing the MatMul, ReLU, and MSE rules yourself
 - **Completed apply()** so every operation records itself in the graph
 - **Tested complex multi-layer** computation graphs with gradient propagation
 
@@ -3571,7 +3633,7 @@ Congratulations! You've built the gradient engine that makes neural networks lea
 - **Reverse vs forward mode**: One sweep yields all $N$ gradients; forward mode would need $N$ sweeps for the same scalar loss
 - **Memory overhead**: The tape pins one saved tensor per operation, so the cost grows with depth rather than sitting at a fixed multiple of the parameters (measured 1x at one op, 16x at sixteen)
 - **Gradient accumulation**: Allows processing large batches in smaller chunks, and is why `zero_grad()` is needed between steps
-- **Backward pass cost**: Roughly 2x the forward pass, because each matmul's forward FLOPs buy two matmuls back (measured exactly 2.0x on a 3-layer MLP)
+- **Backward pass cost**: For matrix multiplication, up to 2x the forward FLOPs, because each forward matmul needs two in backward, one per input (the first layer needs only one when the input batch has no gradient)
 - **Graph release**: `backward()` frees the tape by default; `retain_graph=True` keeps it for a second walk
 
 ### Ready for Next Steps

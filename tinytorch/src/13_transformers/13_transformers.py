@@ -164,7 +164,7 @@ where $\gamma, \beta \in \mathbb{R}^{d_{\text{embed}}}$ are learnable scale and 
 
 | Normalization Paradigm | Normalization Axis | Batch Size Dependence | Sequence Length Dependence | Inference Suitability |
 |:---|:---|:---:|:---:|:---|
-| **Batch Normalization (BatchNorm)** | Across batch $(B)$ | High (fails if $B=1$) | Requires fixed padding | Requires tracked running statistics ($\mu_{\text{run}}, \sigma^2_{\text{run}}$) |
+| **Batch Normalization (BatchNorm)** | Across batch $(B)$ | High (at $B=1$ the statistics describe one sample) | Requires fixed padding | Requires tracked running statistics ($\mu_{\text{run}}, \sigma^2_{\text{run}}$) |
 | **Layer Normalization (LayerNorm)** | Across features $(d_{\text{embed}})$ | **None** ($B=1$ valid) | **None** (per-token) | **Identical to training** (exact sample statistics) |
 
 ---
@@ -189,7 +189,7 @@ $$x_L = x_0 + \sum_{l=0}^{L-1} F_l(\text{LayerNorm}(x_l))$$
 
 When differentiating with respect to early representation $x_0$, the chain rule produces:
 
-$$\frac{\partial \mathcal{L}}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} \frac{\partial x_L}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} \left( I + \sum_{l=0}^{L-1} \frac{\partial F_l}{\partial x_l} \right)$$
+$$\frac{\partial \mathcal{L}}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} \frac{\partial x_L}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} \left( I + \sum_{l=0}^{L-1} \frac{\partial F_l}{\partial x_0} \right)$$
 
 <div align="center">
   <img src="transformer_pre_ln_highway.svg" alt="Pre-LN Clean Skip Connection" width="300px">
@@ -278,7 +278,7 @@ Layer Normalization provides the foundation of stable transformer optimization. 
 
 | Normalization Scheme | Normalization Axes | Learnable Params | Batch Size Dependence | Autoregressive Inference |
 |:---|:---|:---:|:---:|:---|
-| **BatchNorm** | Batch + Spatial $(B, H, W)$ | $2 \cdot C$ | Extreme (fails at $B=1$) | Incompatible with autoregressive generation |
+| **BatchNorm** | Batch + Spatial $(B, H, W)$ | $2 \cdot C$ | Extreme (at $B=1$ the statistics describe one sample) | Incompatible with autoregressive generation |
 | **LayerNorm** | Feature Axis $(d_{\text{embed}})$ | $2 \cdot d_{\text{embed}}$ | **Zero** ($B=1$ native) | Standard across GPT-2, GPT-3, BERT |
 | **RMSNorm** | Feature Axis (Root-Mean-Square) | $1 \cdot d_{\text{embed}}$ ($\gamma$ only) | **Zero** ($B=1$ native) | Modern default (Llama 2/3, Mistral, Gemma) |
 """
@@ -311,7 +311,9 @@ class LayerNormFunction(Function):
         APPROACH:
         1. Compute mean and variance across the last dimension
         2. Normalize: (x - mean) / sqrt(variance + eps)
-        3. Keep the normalized values and std on self (backward needs them)
+        3. Keep two arrays for backward, which reads them by these names:
+           self.std_data = sqrt(variance + eps)
+           self.normalized_data = the values from step 2
         4. Apply learnable scale and shift: gamma * normalized + beta
 
         MATHEMATICAL FORMULA:
@@ -465,6 +467,29 @@ def test_unit_layer_norm():
     assert len(params) == 2
     assert params[0].shape == (4,)  # gamma
     assert params[1].shape == (4,)  # beta
+
+    # backward reads self.normalized_data and self.std_data, so check both by value.
+    # The row [0, 4] has mean 2, variance 4, and standard deviation 2.
+    ln = LayerNorm(2)
+    ln.gamma.data[...] = 2.0
+    ln.beta.data[...] = 0.5
+    x = Tensor([[0.0, 4.0]], requires_grad=True)
+    out = ln.forward(x)
+    assert np.allclose(out.data, [[-1.5, 2.5]], atol=1e-4), \
+        f"gamma * normalized + beta should be [-1.5, 2.5], got {out.data}"
+    for name, expected in (("normalized_data", [[-1.0, 1.0]]), ("std_data", [[2.0]])):
+        stored = getattr(out._grad_fn, name, None)
+        assert stored is not None, f"LayerNormFunction.forward should store self.{name}: backward reads it by that name"
+        assert np.allclose(stored, expected, atol=1e-4), \
+            f"self.{name} should be {expected}, got {stored}. Store sqrt(variance + eps) and the values before gamma and beta"
+    out.backward(np.array([[1.0, 0.0]]))
+    assert np.allclose(ln.gamma.grad, [-1.0, 0.0], atol=1e-4), f"gamma gradient should be [-1, 0], got {ln.gamma.grad}"
+    assert np.allclose(ln.beta.grad, [1.0, 0.0]), f"beta gradient should be [1, 0], got {ln.beta.grad}"
+
+    # A row whose variance (1e-6) is smaller than eps shows where eps belongs
+    tiny = LayerNorm(2).forward(Tensor([[0.0, 0.002]]))
+    assert np.allclose(tiny.data, [[-0.3015, 0.3015]], atol=1e-3), \
+        f"Divide by sqrt(variance + eps), with eps inside the root. Expected [-0.3015, 0.3015], got {tiny.data}"
 
     print("✅ LayerNorm works correctly!")
 
@@ -667,7 +692,7 @@ The original Transformer (Vaswani et al., 2017) utilized **Post-LayerNorm** ($x 
 |:---|:---|:---|
 | **Formulation** | $x_{l+1} = \text{LayerNorm}(x_l + F_l(x_l))$ | $x_{l+1} = x_l + F_l(\text{LayerNorm}(x_l))$ |
 | **Residual Path** | Passes through non-linear normalization at every layer | Completely clean identity skip highway |
-| **Gradient Backprop** | Scales as $\prod_{l=1}^L \frac{1}{\sigma_l}$; prone to vanishing/explosion | Direct addition: $\frac{\partial \mathcal{L}}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} (I + \sum \frac{\partial F_l}{\partial x_l})$ |
+| **Gradient Backprop** | Scales as $\prod_{l=1}^L \frac{1}{\sigma_l}$; prone to vanishing/explosion | Direct addition: $\frac{\partial \mathcal{L}}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} (I + \sum \frac{\partial F_l}{\partial x_0})$ |
 | **Warmup Requirement** | Strict linear learning rate warmup required to prevent divergence | Extremely robust; converges reliably with minimal warmup |
 | **Scaling Capability** | Difficult to train beyond 16–24 layers without careful initialization scaling (Xiong et al., 2020) | Scalable to 100+ layers without numerical instability |
 
@@ -884,10 +909,8 @@ def test_unit_transformer_block():
 
     # Test with causal mask (for autoregressive generation).
     # Use create_causal_mask, which follows the convention _apply_mask expects
-    # in Module 12: a BINARY mask where 1 = attend and 0 = block, turned into an
-    # additive (1 - mask) * MASK_VALUE. Handing it a pre-built additive -inf mask
-    # instead flattens every allowed score to the same constant, so attention
-    # stops depending on Q.K at all -- and a shape-only assertion never notices.
+    # in Module 12: a BINARY mask where 1 = attend and 0 = block. A pre-built
+    # additive -inf mask is rejected with ValueError.
     mask = create_causal_mask(seq_len)
     masked_output = block.forward(x, mask)
     assert masked_output.shape == (batch_size, seq_len, embed_dim)
@@ -964,6 +987,15 @@ def test_unit_transformer_block():
     large_block = TransformerBlock(embed_dim=128, num_heads=8, mlp_ratio=2)
     assert large_block.mlp.hidden_dim == 256  # 128 * 2
 
+    # Both residual adds must keep the backward path, so every weight receives a gradient
+    x_grad = Tensor(x.data, requires_grad=True)
+    graph_output = block.forward(x_grad, mask)
+    (graph_output * graph_output).sum().backward()
+    assert x_grad.grad is not None, "No gradient reached x. Add the residuals with Tensor +, not with .data"
+    for i, p in enumerate(params):
+        assert p.grad is not None, \
+            f"No gradient reached parameter {i} of {len(params)}. Add the residuals with Tensor +, not with .data"
+
     print("✅ TransformerBlock works correctly!")
 
 if __name__ == "__main__":
@@ -974,6 +1006,8 @@ r"""
 ### Understanding the Complete GPT Architecture
 
 GPT (Generative Pre-trained Transformer) integrates token and positional embeddings, stacked pre-LN transformer blocks, a final normalization layer, and an un-embedding projection head into a unified autoregressive generative system.
+
+You do not write this class. `GPT` lives in `tinytorch/models/transformer.py` and stacks the `EmbeddingLayer`, `TransformerBlock`, and `LayerNorm` you exported, followed by a `Linear` head without bias. Open the file and read its `forward` method, which calls these pieces in order.
 
 <div align="center">
   <img src="transformer_gpt_architecture.svg" alt="Complete GPT Architecture: From Token IDs to Generation" width="560px">
@@ -1021,12 +1055,12 @@ $$P(w_i) = \frac{\exp(z_i / T)}{\sum_{j=1}^V \exp(z_j / T)}$$
 
 | Architecture Tier | Parameters | Layers ($L$) | Heads ($H$) | Hidden Dim ($d_{\text{embed}}$) | MLP / FFN Dim ($d_{\text{ff}}$) | Context Window ($S$) | Primary Deployment Profile |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|:---|
-| **TinyTorch GPT** | $\approx 200\text{K}$ | $2$ | $4$ | $64$ | $256$ | $128$ | CPU educational inspection |
+| **TinyTorch GPT** | $\approx 112\text{K}$ ($V = 28$) | $2$ | $4$ | $64$ | $256$ | $128$ | CPU educational inspection |
 | **GPT-2 Small** | $124\text{M}$ | $12$ | $12$ | $768$ | $3{,}072$ | $1{,}024$ | Edge devices & consumer GPUs |
 | **Llama 3 (8B)** | $8.0\text{B}$ | $32$ | $32$ | $4{,}096$ | $14{,}336$ | $8{,}192$ | Single workstation GPU ($24\text{ GB}$ VRAM at FP16) |
 | **GPT-3 (175B)** | $175\text{B}$ | $96$ | $96$ | $12{,}288$ | $49{,}152$ | $2{,}048$ | Multi-GPU node and beyond ($8\times\text{A100}$ per node) |
 
-Two notes on that table. The $4\times$ expansion this module builds is an empirical convention, not a law, and the newest models have already left it. Llama 3's $d_{\text{ff}} = 14{,}336$ is $3.5d$ rather than $4d$ because SwiGLU splits the up-projection across three matrices instead of two, so a smaller width holds the same parameter budget. Llama 3 8B also needs more than $16\text{ GB}$ in practice, since $16\text{ GB}$ is exactly its FP16 weights with nothing left for the KV cache or activations.
+Two notes on that table. The $4\times$ expansion this module builds is an empirical convention, not a law, and the newest models have already left it. Llama 3's $d_{\text{ff}} = 14{,}336$ is $3.5d$ rather than $4d$. SwiGLU uses three matrices instead of two (two up-projections and one down-projection), so a width of $\frac{8}{3}d$ would match the $8d^2$ budget. Llama 3 chooses $3.5d$, which spends about $31\%$ more parameters than that. Llama 3 8B also needs more than $16\text{ GB}$ in practice, since $16\text{ GB}$ is exactly its FP16 weights with nothing left for the KV cache or activations.
 """
 
 # %% [markdown]
@@ -1254,10 +1288,10 @@ Now that we've built all the components, let's see how they work together in a c
 Complete Workflow Visualization:
 
 1. Text Input:
-   "hello world" → Tokenization → [15496, 1917]
+   "hello world" → Tokenization → [31373, 995]   (GPT-2's token IDs)
 
 2. Model Processing:
-   [15496, 1917]
+   [31373, 995]
         ↓ Token Embedding
    [[0.1, 0.5, ...], [0.3, -0.2, ...]]  # Vector representations
         ↓ + Position Embedding
@@ -1267,10 +1301,10 @@ Complete Workflow Visualization:
         ↓ Transformer Block 2
    [[0.1, 0.9, ...], [0.7, 0.3, ...]]   # Further processed
         ↓ Final LayerNorm + LM Head
-   [[0.1, 0.05, 0.8, ...], [...]]       # Probability over vocab
+   [[0.1, 0.05, 0.8, ...], [...]]       # Logits over vocab
 
 3. Generation:
-   Model predicts next token: "!" (token 33)
+   Model predicts next token: "!" (token 0)
    New sequence: "hello world!"
 ```
 
@@ -1286,7 +1320,7 @@ def demonstrate_transformer_integration():
     """
     Demonstrate complete transformer pipeline.
 
-    This simulates training a small language model on a simple vocabulary.
+    This runs an untrained model on a simple vocabulary to check that the pieces connect.
     """
     print("🔗 Integration Demo: Complete Language Model Pipeline")
     print("Building a mini-GPT for character-level text generation")
@@ -1376,6 +1410,8 @@ Transformer memory consumption divides into four distinct categories with differ
 | **FFN Activations** | $M_{\text{FFN}} = B \times S \times 4d \times L \times 4$ | $\mathcal{O}(B \cdot S \cdot d \cdot L)$ | Short sequences ($S \ll d$) | Activation recomputation (checkpointing) |
 | **Attention Logits** | $M_{\text{attn}} = B \times L \times H \times S^2 \times 4$ | $\mathcal{O}(B \cdot L \cdot H \cdot S^2)$ | Long sequences ($S \ge 4{,}096$) | FlashAttention (online softmax tiling) |
 | **KV Cache (Serving)** | $M_{\text{KV}} = 2 \times B \times L \times S \times d \times 2$ | $\mathcal{O}(B \cdot L \cdot S \cdot d)$ | Multi-user generation | PagedAttention, Grouped-Query Attention (GQA) |
+
+The KV cache row assumes FP16 ($2$ bytes per value), the usual serving precision, and its first factor of $2$ counts keys and values. The other rows assume FP32.
 
 The parameter row carries a $\approx$ on purpose. It counts the two vocabulary projections and the $12 L d^2$ of block matrices, and it drops the learned positional table, every bias vector, and every LayerNorm scale and shift. For the configuration in Question 3 below those omissions come to $565{,}248$ parameters, about $1.9\%$ of the true total, which is close enough for capacity planning and wrong for an exact count.
 
@@ -1593,11 +1629,11 @@ If the singular values of $W_l$ deviate even slightly from unity ($\lambda \ne 1
 
 **2. The Additive Gradient Highway**:
 With residual connections ($x_{l+1} = x_l + F_l(x_l)$), unrolling the recurrence yields $x_L = x_0 + \sum_{l=0}^{L-1} F_l(x_l)$. Differentiating produces:
-$$\frac{\partial \mathcal{L}}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} \left( I + \sum_{l=0}^{L-1} \frac{\partial F_l}{\partial x_l} \right)$$
-The identity matrix $I$ carries the gradient at unity gain. Even if all layer Jacobians $\frac{\partial F_l}{\partial x_l}$ vanish, the error signal still propagates directly back to the initial embeddings $x_0$.
+$$\frac{\partial \mathcal{L}}{\partial x_0} = \frac{\partial \mathcal{L}}{\partial x_L} \left( I + \sum_{l=0}^{L-1} \frac{\partial F_l}{\partial x_0} \right)$$
+The identity matrix $I$ carries the gradient at unity gain. Even if every $\frac{\partial F_l}{\partial x_0}$ vanishes, the error signal still propagates directly back to the initial embeddings $x_0$.
 
 **3. Pre-LN vs Post-LN Gradient Mechanics**:
-- **Post-LN** ($x_{l+1} = \text{LN}(x_l + F_l(x_l))$): The residual stream is repeatedly normalized by $\frac{1}{\sigma_l}$. Gradients in late layers scale with the norm of earlier activations, causing gradient variance to explode near the input and requiring warm-up schedules.
+- **Post-LN** ($x_{l+1} = \text{LN}(x_l + F_l(x_l))$): The residual stream is repeatedly normalized by $\frac{1}{\sigma_l}$. At initialization the expected gradients of the layers near the output are large (Xiong et al., 2020), so a full-size learning rate can destabilize early training, which is why Post-LN models usually use a warm-up schedule.
 - **Pre-LN** ($x_{l+1} = x_l + F_l(\text{LN}(x_l))$): The residual stream remains completely clean and unscaled. Gradients flow directly through $I$, allowing models with 100+ layers to train reliably without warmup.
 
 ---

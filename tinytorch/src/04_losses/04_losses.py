@@ -365,7 +365,8 @@ class MSEFunction(Function):
         TODO: Implement MSE loss calculation
 
         APPROACH:
-        1. Require matching, nonempty shapes: each prediction has one target
+        1. Require matching, nonempty shapes and raise ValueError otherwise: each
+           prediction has one target
         2. Compute difference: predictions - targets
         3. Square the differences: diff²
         4. Take mean across all elements
@@ -455,6 +456,10 @@ def test_unit_mse_loss():
     random_loss = loss_fn.forward(random_pred, random_target)
     assert random_loss.data >= 0, f"MSE loss should be non-negative, got {random_loss.data}"
 
+    # Every element counts, whatever the shape
+    grid_loss = loss_fn(Tensor([[1, 2], [3, 4]]), Tensor([[0, 2], [3, 2]]))
+    assert grid_loss.shape == (), f"MSE averages over all elements to one number, got shape {grid_loss.shape}"
+
     # Broadcasting would compare each prediction with every target by mistake.
     with np.testing.assert_raises(ValueError):
         loss_fn(Tensor([[1.0], [2.0]]), Tensor([1.0, 2.0]))
@@ -535,9 +540,10 @@ class CrossEntropyFunction(Function):
         TODO: Implement cross-entropy loss with numerical stability
 
         APPROACH:
-        1. Require nonempty logits (..., classes) and targets (...)
-        2. Check targets are finite integers with 0 <= t < num_classes,
-           then compute log-softmax of logits (numerically stable)
+        1. Require nonempty logits (..., classes) and targets (...), and raise
+           ValueError otherwise
+        2. Check targets are finite integers with 0 <= t < num_classes, and raise
+           ValueError otherwise, then compute log-softmax of logits (numerically stable)
         3. Select log-probabilities for correct classes
         4. Return negative mean of selected log-probabilities
 
@@ -547,14 +553,17 @@ class CrossEntropyFunction(Function):
         >>> targets = Tensor([0, 1])  # First sample is class 0, second is class 1
         >>> loss = loss_fn(logits, targets)
         >>> print(f"Cross-Entropy Loss: {loss.data:.4f}")
+        Cross-Entropy Loss: 0.5200
 
         HINTS:
-        - Use LogSoftmax().forward(logits) for numerical stability (the array-level log-softmax you wrote above)
+        - Use LogSoftmax().forward(logits) for numerical stability (the array-level log-softmax given above)
         - Tensor stores float32; validate whole-number labels before targets.astype(int)
         - num_classes is logits.shape[-1]; validate before indexing, because
         NumPy would let a negative target silently select the wrong class
         and would raise a bare IndexError for one that is too large
-        - Use np.arange(batch_size) for row indexing: log_probs[np.arange(batch_size), targets]
+        - Flatten first so that one rule covers every shape. Reshape log_probs to
+        (-1, num_classes) and targets to (-1,), then select with
+        log_probs[np.arange(targets.size), targets]
         - Return negative mean: -np.mean(selected_log_probs)
         """
         ### BEGIN SOLUTION
@@ -653,8 +662,16 @@ def test_unit_cross_entropy_loss():
     assert not np.isnan(large_loss.data), "Loss should not be NaN with large logits"
     assert not np.isinf(large_loss.data), "Loss should not be infinite with large logits"
 
-    for invalid_targets in ([0.5, 1], [-1, 1], [[0], [1]]):
-        with np.testing.assert_raises(ValueError):
+    # Sequence-shaped logits (batch, positions, classes) score every position
+    seq_logits = np.array([[[2.0, 0.0], [0.0, 1.0]], [[0.0, 3.0], [1.0, 0.0]]])  # (2, 2, 2)
+    seq_targets = np.array([[0, 1], [0, 0]])
+    seq_loss = loss_fn(Tensor(seq_logits), Tensor(seq_targets))
+    flat_loss = loss_fn(Tensor(seq_logits.reshape(-1, 2)), Tensor(seq_targets.reshape(-1)))
+    assert np.allclose(seq_loss.data, flat_loss.data), \
+        f"Logits (..., classes) should average over every position: expected {flat_loss.data}, got {seq_loss.data}"
+
+    for invalid_targets in ([0.5, 1], [-1, 1], [0, 3], [[0], [1]]):
+        with np.testing.assert_raises(ValueError, msg=f"targets {invalid_targets} should be rejected"):
             loss_fn(uniform_logits, Tensor(invalid_targets))
 
     print("✅ CrossEntropyLoss works correctly!")
@@ -894,7 +911,7 @@ Each loss function creates different learning pressures on your model:
 | **Large Error ($0.9$)** | $0.810$ | $2.303$ | BCE/CE penalty accelerates logarithmically toward asymptote |
 | **Extreme Outlier ($1.0^-$)** | $1.000$ | $15.942$ (clamped, float32) | Cross-entropy generates an emergency restorative gradient |
 
-*MSE scales quadratically (gentle on confident wrong guesses, sensitive to outliers). BCE/CE scales logarithmically, generating explosive gradient updates when the model is confidently wrong.*
+*MSE scales quadratically (gentle on confident wrong guesses, sensitive to outliers). Both losses grow as the probability assigned to the correct class falls. For cross-entropy, the gradient with respect to the correct class's logit grows in magnitude as that probability falls. TinyTorch clips BCE probabilities, so beyond the clipping limit the loss is constant and its gradient is zero.*
 
 ### Pitfall: CrossEntropyLoss Takes Raw Logits
 
@@ -914,8 +931,8 @@ ce(Tensor([[5.0, 1.0, 0.1]]),    Tensor([0]))  # 0.0254  correct: raw logits
 ce(Tensor([[0.975, 0.018, 0.007]]), Tensor([0]))  # 0.5675  wrong: already softmaxed
 ```
 
-Probabilities sum to $1$, so their spread can never exceed $1$ and no logit gap can exceed
-$e \approx 2.72$ after the second exponentiation. The model's confidence is flattened away.
+Probabilities sum to $1$, so their spread can never exceed $1$, and after the second exponentiation no class can
+score more than $e \approx 2.72$ times another. The model's confidence is flattened away.
 Training still runs, the loss still falls, and it plateaus early with no obvious cause. Two
 checks catch it. Feed the loss a deliberately confident correct example and confirm the loss
 is near zero rather than near $\ln C$, and grep your forward pass for a `softmax` before the
@@ -1020,7 +1037,7 @@ def analyze_loss_sensitivity():
 
     print(f"\n💡 Sensitivity Insights:")
     print("   - MSE grows quadratically with error distance")
-    print("   - BCE grows logarithmically, heavily penalizing wrong confident predictions")
+    print("   - BCE grows ever faster as the correct class's probability falls, until clipping stops it")
     print("   - Both encourage correct predictions but with different curvatures")
 
 if __name__ == "__main__":
@@ -1057,10 +1074,12 @@ A common systems pitfall is treating multi-class cross-entropy as matrix multipl
 | :--- | :--- | :--- |
 | **Input Buffer** | $\mathbf{\hat{y}} \in \mathbb{R}^B$ ($4B$ bytes) | $\mathbf{z} \in \mathbb{R}^{B \times C}$ ($4BC$ bytes) |
 | **Intermediate 1** | Residual $(\mathbf{\hat{y}} - \mathbf{y}) \in \mathbb{R}^B$ ($4B$ bytes) | Row Maximums $\mathbf{m} \in \mathbb{R}^{B \times 1}$ ($4B$ bytes) |
-| **Intermediate 2** | Squared Residuals $(\mathbf{\hat{y}} - \mathbf{y})^2 \in \mathbb{R}^B$ ($4B$ bytes) | Exponentials $e^{\mathbf{z} - \mathbf{m}} \in \mathbb{R}^{B \times C}$ ($4BC$ bytes) |
-| **Intermediate 3** | *(None)* | Normalizer $\sum_c e^{z_{b,c}-m_b} \in \mathbb{R}^{B \times 1}$ ($4B$ bytes) |
-| **Intermediate 4** | *(None)* | Gathered Log-Probs $\mathbf{z}_{y^*} \in \mathbb{R}^B$ ($4B$ bytes) |
-| **Total Transient Footprint** | $\approx 3B \times 4 \text{ bytes} = 12B \text{ bytes}$ | $\approx (2BC + 3B) \times 4 \text{ bytes}$ |
+| **Intermediate 2** | Squared Residuals $(\mathbf{\hat{y}} - \mathbf{y})^2 \in \mathbb{R}^B$ ($4B$ bytes) | Shifted Logits $\mathbf{z} - \mathbf{m} \in \mathbb{R}^{B \times C}$ ($4BC$ bytes) |
+| **Intermediate 3** | *(None)* | Exponentials $e^{\mathbf{z} - \mathbf{m}} \in \mathbb{R}^{B \times C}$ ($4BC$ bytes) |
+| **Intermediate 4** | *(None)* | Normalizer $\sum_c e^{z_{b,c}-m_b} \in \mathbb{R}^{B \times 1}$ ($4B$ bytes) |
+| **Intermediate 5** | *(None)* | Log-Probabilities $\log \mathbf{p} \in \mathbb{R}^{B \times C}$ ($4BC$ bytes) |
+| **Intermediate 6** | *(None)* | Gathered Log-Probs $\mathbf{z}_{y^*} \in \mathbb{R}^B$ ($4B$ bytes) |
+| **Total Transient Footprint** | $\approx 3B \times 4 \text{ bytes} = 12B \text{ bytes}$ | $\approx (4BC + 3B) \times 4 \text{ bytes}$ |
 """
 
 # %% nbgrader={"grade": false, "grade_id": "analyze-numerical-stability", "solution": false}
@@ -1384,7 +1403,7 @@ Epoch 2: Loss = 1.8
 Epoch 3: Loss = inf
 ```
 
-The model uses CrossEntropyLoss with raw logits reaching values like [150, -80, 200].
+The model uses CrossEntropyLoss with raw logits reaching values like [150, -80, 200], for a sample whose correct class is class 1.
 
 Why did loss become infinite? What code change fixes this?
 

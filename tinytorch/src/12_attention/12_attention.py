@@ -56,7 +56,7 @@ from tinytorch.core.attention import scaled_dot_product_attention, MultiHeadAtte
 
 **Why this matters:**
 - **Learning:** Unveils the inner mechanics of attention as soft dynamic routing across queries, keys, and values.
-- **Production:** Mirrors PyTorch's `torch.nn.MultiheadAttention` and `torch.nn.functional.scaled_dot_product_attention`. One convention is inverted, so port masks with care. TinyTorch marks the positions to keep (1 = attend, 0 = block), while PyTorch's boolean `attn_mask` marks the positions to block.
+- **Production:** Mirrors PyTorch's `torch.nn.MultiheadAttention` and `torch.nn.functional.scaled_dot_product_attention`. Port masks with care, because PyTorch has two conventions. TinyTorch marks the positions to keep (1 = attend, 0 = block), as the boolean `attn_mask` of `scaled_dot_product_attention` does, while the boolean `attn_mask` of `nn.MultiheadAttention` marks the positions to block.
 - **Consistency:** Unifies tensor transformations and attention projections in `tinytorch.core.attention`.
 """
 
@@ -138,7 +138,7 @@ where queries ($Q$), keys ($K$), and values ($V$) represent learned linear proje
 r"""
 ## 📐 Foundations: Attention Mathematics & The Causal Engine
 
-The attention mechanism implements a differentiable soft key-value store. Given a continuous query vector $\mathbf{q}_i$, the model computes compatibility scores against all available key vectors $\mathbf{k}_j$, normalizes these scores into a probability simplex via softmax, and computes a convex combination of value vectors $\mathbf{v}_j$.
+Each token makes three vectors. Its query says what it is looking for, its key says what it offers, and its value is what it hands over when another token's query matches its key. In this sense the attention mechanism implements a differentiable soft key-value store. Given a continuous query vector $\mathbf{q}_i$, the model computes compatibility scores against all available key vectors $\mathbf{k}_j$, normalizes these scores into a probability simplex via softmax, and computes a convex combination of value vectors $\mathbf{v}_j$.
 
 <div align="center">
   <img src="causal_attention_engine.svg" alt="The Causal Attention Engine Architecture" width="760px">
@@ -149,6 +149,7 @@ The attention mechanism implements a differentiable soft key-value store. Given 
 1. **Similarity Scoring (Raw Matrix Multiplication)**:
    For query token $i$ and key token $j$:
    $$\text{RawScore}_{i, j} = \mathbf{q}_i^\top \mathbf{k}_j = \sum_{d=1}^{d_k} Q_{i, d} K_{j, d} \implies S = Q K^\top \in \mathbb{R}^{B \times S \times S}$$
+   The letter $S$ does two jobs from here on. As a size it is the sequence length, and as a matrix it holds the scores.
 2. **Variance Scaling ($1/\sqrt{d_k}$)**:
    Dividing by $\sqrt{d_k}$ preserves unit variance when queries and keys have zero mean and unit variance, preventing dot products from growing excessively large:
    $$S_{\text{scaled}} = \frac{S}{\sqrt{d_k}}$$
@@ -452,7 +453,7 @@ if __name__ == "__main__":
 """
 ### Bringing It Together: Scaled Dot-Product Attention
 
-Now that you've built each piece -- scoring, scaling, and masking -- let's compose
+Now that you have seen each piece -- scoring, scaling, and masking -- let's compose
 them into the complete attention mechanism. Notice how the composition reads like
 a recipe: compute scores, scale them, optionally mask, softmax, apply to values.
 
@@ -499,7 +500,7 @@ def scaled_dot_product_attention(Q: Tensor, K: Tensor, V: Tensor, mask: Optional
     4. Apply Softmax to get probability weights
     5. Multiply weights @ V for attended values
 
-    SUB-PROBLEMS (you already implemented these):
+    SUB-PROBLEMS (given above):
     - _compute_attention_scores: Q @ K^T similarity matrix
     - _scale_scores: divide by sqrt(d_k) for stable softmax
     - _apply_mask: block future positions with MASK_VALUE (-inf)
@@ -606,6 +607,14 @@ def test_unit_scaled_dot_product_attention():
         "Masked attention weights should equal softmax over the allowed (keep=1) keys only"
     assert np.allclose(output_masked.data, ref_out_m, atol=1e-5), \
         "Masked attention output should equal softmax(masked QKᵀ/√d_k)·V"
+
+    # Q, K, and V must all receive gradients, or the projections in front of them never train
+    q, k, v = (Tensor(t.data, requires_grad=True) for t in (Q, K, V))
+    graph_output, _ = scaled_dot_product_attention(q, k, v, mask)
+    (graph_output * graph_output).sum().backward()
+    for name, t in (("Q", q), ("K", k), ("V", v)):
+        assert t.grad is not None, \
+            f"No gradient reached {name}. Compute with Tensor operations such as weights.matmul(V), not with .data"
 
     print("✅ scaled_dot_product_attention works correctly!")
 
@@ -803,17 +812,19 @@ class MultiHeadAttention:
         1. Extract input dimensions and validate embed_dim
         2. Project input to Q, K, V using linear layers
         3. Call _split_heads() to separate into parallel heads
-        4. Apply scaled_dot_product_attention to all heads at once
-        5. Call _merge_heads() to recombine heads
-        6. Apply output projection
+        4. If the mask has 3 axes, add a head axis so that every head uses it:
+           reshape (batch or 1, seq_len, seq_len) to (mask.shape[0], 1, seq_len, seq_len)
+        5. Apply scaled_dot_product_attention to all heads at once
+        6. Call _merge_heads() to recombine heads
+        7. Apply output projection
 
-        SUB-PROBLEMS (you already implemented these):
+        SUB-PROBLEMS (given above):
         - _split_heads: reshape 3D -> 4D for parallel head processing
         - _merge_heads: reshape 4D -> 3D to recombine head outputs
 
         Args:
             x: Input tensor (batch_size, seq_len, embed_dim)
-            mask: Optional attention mask (batch_size, seq_len, seq_len)
+            mask: Optional attention mask (batch_size or 1, seq_len, seq_len)
 
         Returns:
             output: Attended representation (batch_size, seq_len, embed_dim)
@@ -1035,6 +1046,17 @@ def test_unit_multihead_attention():
     output_small = mha_small.forward(x_small)
     assert output_small.shape == (1, 5, 32)
 
+    # create_causal_mask in Module 13 returns one (1, S, S) mask for the whole batch
+    shared_mask = Tensor(np.tril(np.ones((1, seq_len, seq_len))))
+    assert np.allclose(mha.forward(x, shared_mask).data, output_masked.data, atol=1e-6), \
+        "A (1, S, S) mask should apply to every item in the batch: add the head axis with mask.shape[0], not batch_size"
+
+    # Every projection must receive a gradient, or it never trains
+    (output_masked * output_masked).sum().backward()
+    for name, proj in (("q_proj", mha.q_proj), ("k_proj", mha.k_proj), ("v_proj", mha.v_proj), ("out_proj", mha.out_proj)):
+        assert proj.weight.grad is not None, \
+            f"No gradient reached {name}. Compute with Tensor operations and the given helpers, not with .data"
+
     print("✅ MultiHeadAttention works correctly!")
 
 if __name__ == "__main__":
@@ -1073,7 +1095,7 @@ Example Attention Patterns in Language:
    I → I (self-reference at end)
 ```
 
-Let's see these patterns emerge in our implementation.
+The next cell only checks shapes, row sums, and masks on random weights. Patterns like these appear after training.
 """
 
 # %%
@@ -1313,7 +1335,7 @@ $$\text{Total Attention Activation Memory (all layers)} = B \times L \times H \t
 #### The Three Systems Bottlenecks
 
 1. **Memory Capacity Wall**: As context length $S$ scales from $2\text{K} \to 32\text{K} \to 128\text{K}$, the memory consumed by attention matrices dwarfs parameter storage by orders of magnitude.
-2. **Arithmetic Intensity Deficit**: Attention logit computation involves $\mathcal{O}(S^2)$ multiply-accumulate operations to produce an $\mathcal{O}(S^2)$ tensor, followed by memory-bandwidth-bound softmax normalization ($\mathcal{O}(1)\text{ FLOPs/byte}$).
+2. **Arithmetic Intensity Deficit**: Attention logit computation involves $\mathcal{O}(S^2 d_k)$ multiply-accumulate operations to produce an $\mathcal{O}(S^2)$ tensor, followed by memory-bandwidth-bound softmax normalization ($\mathcal{O}(1)\text{ FLOPs/byte}$).
 3. **The IO Memory Wall**: In naive attention implementations, the full $S \times S$ matrix is repeatedly transferred between off-chip High-Bandwidth Memory (HBM) and fast on-chip SRAM. This memory traffic bottleneck spurred the development of **FlashAttention** (Dao et al., 2022), which tiles the softmax computation to eliminate global memory materialization entirely. Module 17 will build the cache-aware tiling and operator fusion that FlashAttention rests on, and Module 18 will build the inference-time reuse (KV caching) that avoids recomputing keys and values altogether.
 """
 
@@ -1473,7 +1495,7 @@ This immense activation footprint is why modern large-scale training pipelines e
 
 **What you built:** Attention mechanisms that let tokens interact with each other.
 
-**Why it matters:** Before attention, models processed tokens independently. Attention lets
+**Why it matters:** The embedding and Linear layers process each token independently. Attention lets
 each token "look at" every other token and decide what's relevant. This is how transformers
 understand that "it" refers to "the cat" in a sentence!
 
@@ -1541,7 +1563,7 @@ Congratulations! You've built the attention mechanism that revolutionized deep l
 
 ### Systems Insights Discovered
 - **Quadratic scaling**: Attention memory grows as n^2, limiting context lengths
-- **Memory bottlenecks**: Attention matrices dominate memory in transformers (~154.62 GB per sequence at GPT-3 scale)
+- **Memory bottlenecks**: Attention matrices grow with the square of the sequence length (~154.62 GB per sequence at GPT-3 scale)
 - **Multi-head parallelism**: Different heads can specialize in different relationship types
 - **Production challenges**: Understanding why attention efficiency research is crucial
 

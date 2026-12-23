@@ -375,6 +375,8 @@ GELU (Gaussian Error Linear Unit) scales inputs by their probability under a sta
 
 $$\text{GELU}(x) = x \cdot \Phi(x) = x \cdot P(X \le x), \quad X \sim \mathcal{N}(0, 1)$$
 
+Module 02 used a sigmoid approximation. This one uses tanh and is closer to the exact GELU, so the values differ slightly:
+
 $$\text{Fast Approximation: } \quad \text{GELU}(x) \approx 0.5 x \left( 1 + \tanh\left( \sqrt{\frac{2}{\pi}} \left( x + 0.044715 x^3 \right) \right) \right)$$
 
 ### Activation Functions Comparison
@@ -382,7 +384,7 @@ $$\text{Fast Approximation: } \quad \text{GELU}(x) \approx 0.5 x \left( 1 + \tan
 | Function | Formulation | Derivative Properties | Zero-Crossing Behavior | Hardware Implementation |
 | :--- | :--- | :--- | :--- | :--- |
 | **ReLU** | $\max(0, x)$ | Piecewise constant: $f'(x) \in \{0, 1\}$ | Non-differentiable kink at $x = 0$; dying neuron vulnerability | Single compare-and-select instruction (`vmaxps`) |
-| **GELU** | $x \cdot \Phi(x)$ | Smooth everywhere; non-monotonic dip near $-0.17$ | Smooth curvature around origin; allows negative gradient flow | High transcendental cost; requires polynomial or tanh approximation |
+| **GELU** | $x \cdot \Phi(x)$ | Smooth everywhere; non-monotonic, with a minimum of $-0.17$ near $x = -0.75$ | Smooth curvature around origin; allows negative gradient flow | High transcendental cost; requires polynomial or tanh approximation |
 | **Sigmoid** | $\frac{1}{1 + e^{-x}}$ | $f'(x) = f(x)(1 - f(x))$ | Inflection point at $x = 0$; flat saturation for $\lvert x \rvert > 4$ | Exponential lookup / Taylor expansion |
 | **Swish / SiLU** | $x \cdot \sigma(\beta x)$ | $f'(x) = \sigma(x) + x \sigma(x)(1 - \sigma(x))$ | Self-gated smooth activation; widely adopted in LLaMA | Highly fusible with linear gate projections (SwiGLU) |
 
@@ -427,7 +429,7 @@ def fused_gelu(x: Tensor) -> Tensor:
     >>> result = fused_gelu(x)
     >>> print(result.data)
     [-0.04540231 -0.15880801  0.          0.84119199  1.95459769]
-    # Notice: smooth transition through 0, positive bias
+    # Notice: smooth transition through 0, small negative outputs for negative inputs
 
     MEMORY EFFICIENCY:
     - Unfused: 7 temporary arrays × input_size × 4 bytes, each kept alive as a Tensor
@@ -485,8 +487,9 @@ def test_unit_fused_gelu():
     assert result.data[0] > result.data[1] < result.data[2], \
         "GELU should retain its nonmonotonic negative dip"
 
-    # GELU has positive bias (unlike ReLU)
-    assert result.data[3] > 0.8, "GELU(1) should be close to 1"
+    # Known values: GELU(1) is about 0.841, and GELU(-1) is slightly negative (unlike ReLU)
+    assert np.isclose(result.data[3], 0.841, atol=1e-3), \
+        f"GELU(1) should be about 0.841, got {result.data[3]}. Use the tanh formula in the docstring."
     assert result.data[1] > -0.2, "GELU(-1) should be slightly negative"
 
     # Test numerical stability with extreme values
@@ -517,7 +520,7 @@ if __name__ == "__main__":
 """
 ### Unfused GELU: One Tensor per Step
 
-Now build the deliberately unfused counterpart. Write the same GELU as eight
+The next function is the deliberately unfused counterpart. It writes the same GELU as eight
 separate steps, wrapping each intermediate in its own `Tensor` so every stage
 stays alive until the function returns. That gives us something to compare the
 compact expression against, both for allocation peak and for wall-clock time.
@@ -726,8 +729,8 @@ Note the seam you are about to hit. `tiled_matmul` below defaults to $t = 64$, n
 | :--- | :--- | :--- |
 | **Outer Loop Mechanics** | Interpreted Python `for i0, j0, k0` loop overhead | Multi-threaded assembly dispatch with branch prediction |
 | **Micro-Kernel Tiling** | Invokes separate NumPy sub-array slices | Register-level unrolling ($8 \times 8$ or $16 \times 16$ accumulator registers) |
-| **Prefetching** | Reactive on-demand page faults | Software and hardware asynchronous prefetch (`prefetcht0`) |
-| **Educational Value** | Directly exposes block-accumulation order $C_{\text{tile}} += A_{\text{tile}} @ B_{\text{tile}}$ | High peak performance, but opaque closed-source binary |
+| **Prefetching** | None of its own; each block product relies on the BLAS call inside NumPy | Software and hardware asynchronous prefetch (`prefetcht0`) |
+| **Educational Value** | Directly exposes block-accumulation order $C_{\text{tile}} += A_{\text{tile}} @ B_{\text{tile}}$ | High peak performance, but the block order is hidden inside the library |
 """
 
 # %% nbgrader={"grade": false, "grade_id": "tiled-matmul", "solution": true}
@@ -859,6 +862,14 @@ def test_unit_tiled_matmul():
         result = tiled_matmul(a, b, tile_size=tile_size)
         assert result.shape == (128, 128), f"Wrong shape for tile_size={tile_size}"
 
+    # Three different sizes, none a multiple of the tile: M=5, K=7, N=3
+    a_odd = Tensor(np.arange(35, dtype=np.float32).reshape(5, 7))
+    b_odd = Tensor(np.arange(21, dtype=np.float32).reshape(7, 3))
+    result = tiled_matmul(a_odd, b_odd, tile_size=2)
+    assert result.shape == (5, 3), f"(5, 7) @ (7, 3) must give (5, 3), got {result.shape}"
+    assert np.allclose(result.data, a_odd.data @ b_odd.data), \
+        "Wrong product: i runs over M=5, j over N=3, k over K=7, and the last tile of each is partial"
+
     # Test shape validation
     try:
         wrong_a = Tensor(rng.standard_normal((128, 64)).astype(np.float32))
@@ -866,7 +877,7 @@ def test_unit_tiled_matmul():
         tiled_matmul(wrong_a, wrong_b)
         assert False, "Should have raised ValueError for shape mismatch"
     except ValueError as e:
-        assert "shape mismatch" in str(e).lower()
+        assert "shape mismatch" in str(e).lower(), f"Say 'shape mismatch' in the ValueError, got: {e}"
 
     print("✅ tiled_matmul works correctly!")
 
@@ -905,9 +916,9 @@ Every output pixel $y[n, c_{\text{out}}, h, w]$ is the inner product of the flat
 
 $$X_{\text{col}} \in \mathbb{R}^{(N \cdot H_{\text{out}} \cdot W_{\text{out}}) \times (C_{\text{in}} \cdot K_h \cdot K_w)}$$
 
-$$W_{\text{row}} \in \mathbb{R}^{(C_{\text{in}} \cdot K_h \cdot K_w) \times C_{\text{out}}}$$
+$$W_{\text{matrix}} \in \mathbb{R}^{(C_{\text{in}} \cdot K_h \cdot K_w) \times C_{\text{out}}}$$
 
-$$Y_{\text{col}} = X_{\text{col}} @ W_{\text{row}} \in \mathbb{R}^{(N \cdot H_{\text{out}} \cdot W_{\text{out}}) \times C_{\text{out}}}$$
+$$Y_{\text{col}} = X_{\text{col}} @ W_{\text{matrix}} \in \mathbb{R}^{(N \cdot H_{\text{out}} \cdot W_{\text{out}}) \times C_{\text{out}}}$$
 
 Reshaping $Y_{\text{col}}$ from $(N \cdot H_{\text{out}} \cdot W_{\text{out}}, C_{\text{out}})$ back to $(N, C_{\text{out}}, H_{\text{out}}, W_{\text{out}})$ yields the exact convolution output.
 
@@ -1080,11 +1091,12 @@ def test_unit_im2col():
         f"Columns must be ordered (channel, kernel row, kernel column), got {first_patch}"
 
     # Shape follows the convolution output formula with stride and padding
-    batch = Tensor(rng.standard_normal((2, 3, 8, 8)).astype(np.float32))
+    # (height and width differ, so out_h and out_w cannot be confused)
+    batch = Tensor(rng.standard_normal((2, 3, 8, 6)).astype(np.float32))
     padded_cols = im2col(batch, kernel_size=3, stride=1, padding=1)
-    assert padded_cols.shape == (2 * 8 * 8, 3 * 3 * 3), f"Wrong shape with padding: {padded_cols.shape}"
+    assert padded_cols.shape == (2 * 8 * 6, 3 * 3 * 3), f"Wrong shape with padding: {padded_cols.shape}"
     strided_cols = im2col(batch, kernel_size=3, stride=2, padding=1)
-    assert strided_cols.shape == (2 * 4 * 4, 3 * 3 * 3), f"Wrong shape with stride 2: {strided_cols.shape}"
+    assert strided_cols.shape == (2 * 4 * 3, 3 * 3 * 3), f"Wrong shape with stride 2: {strided_cols.shape}"
 
     # Padding supplies zeros: the first patch of a padded image has a zero border
     corner = im2col(Tensor(np.ones((1, 1, 3, 3), dtype=np.float32)), kernel_size=3, padding=1).data[0]
@@ -1095,7 +1107,14 @@ def test_unit_im2col():
         im2col(Tensor(np.ones((3, 8, 8))), kernel_size=3)
         assert False, "Should reject a 3D tensor"
     except ValueError as e:
-        assert "4D" in str(e)
+        assert "4D" in str(e), f"Say '4D' in the ValueError, got: {e}"
+
+    # A kernel larger than the padded input is rejected
+    try:
+        im2col(Tensor(np.ones((1, 1, 2, 2))), kernel_size=3)
+        assert False, "Raise ValueError when the kernel does not fit the padded input (step 1)"
+    except ValueError:
+        pass
 
     print("✅ im2col works correctly!")
 
@@ -1106,7 +1125,7 @@ if __name__ == "__main__":
 r"""
 ### Convolution Through One Matrix Multiply
 
-With the patch matrix unrolled, the forward spatial convolution reduces to three sequential algebraic steps:
+The forward spatial convolution reduces to four sequential algebraic steps, starting with the patch matrix:
 
 | Step | Operation | Tensor Transformation | Output Shape |
 | :--- | :--- | :--- | :--- |
@@ -1221,14 +1240,15 @@ def test_unit_im2col_conv2d():
 
     from tinytorch.core.spatial import Conv2d
 
-    x = Tensor(rng.standard_normal((2, 3, 8, 8)).astype(np.float32))
+    # Height and width differ, so a swapped out_h and out_w shows
+    x = Tensor(rng.standard_normal((2, 3, 8, 6)).astype(np.float32))
 
     # Same padding, stride 1, with bias
     conv = Conv2d(3, 4, kernel_size=3, padding=1)
     conv.bias.data[:] = rng.standard_normal(4)
     fast = im2col_conv2d(x, conv.weight, conv.bias, stride=1, padding=1)
     reference = conv(x)
-    assert fast.shape == reference.shape == (2, 4, 8, 8), f"Wrong output shape: {fast.shape}"
+    assert fast.shape == reference.shape == (2, 4, 8, 6), f"Wrong output shape: {fast.shape}"
     assert np.allclose(fast.data, reference.data, atol=1e-5), \
         f"Differs from Conv2d by up to {np.abs(fast.data - reference.data).max():.2e}"
 
@@ -1236,7 +1256,7 @@ def test_unit_im2col_conv2d():
     conv_strided = Conv2d(3, 5, kernel_size=3, stride=2, bias=False)
     fast_strided = im2col_conv2d(x, conv_strided.weight, None, stride=2, padding=0)
     reference_strided = conv_strided(x)
-    assert fast_strided.shape == reference_strided.shape == (2, 5, 3, 3), \
+    assert fast_strided.shape == reference_strided.shape == (2, 5, 3, 2), \
         f"Wrong strided shape: {fast_strided.shape}"
     assert np.allclose(fast_strided.data, reference_strided.data, atol=1e-5), \
         "Strided im2col convolution differs from Conv2d"
@@ -1253,7 +1273,7 @@ def test_unit_im2col_conv2d():
         im2col_conv2d(Tensor(np.ones((1, 2, 8, 8))), conv.weight, padding=1)
         assert False, "Should reject input with the wrong number of channels"
     except ValueError as e:
-        assert "channels" in str(e).lower()
+        assert "channels" in str(e).lower(), f"Say 'channels' in the ValueError, got: {e}"
 
     print("✅ im2col_conv2d works correctly!")
 
@@ -1306,7 +1326,7 @@ Transmitting a unit gradient ($1.0$) from each patch back through `col2im` revea
 
 Computing $\frac{\partial \mathcal{L}}{\partial W} = X_{\text{col}}^T G$ requires keeping the unrolled patch matrix $X_{\text{col}}$ resident in memory throughout the forward pass until the backward pass runs. For deep networks, retaining $K^2 \times$ expanded buffers across all layers can exhaust GPU VRAM.
 
-In production memory-constrained training, frameworks employ **Activation Checkpointing**, which discards $X_{\text{col}}$ during forward and re-runs `im2col` on the fly during backward. That trades roughly $20$ to $30\%$ extra forward computation for an order-of-magnitude reduction in peak memory residency.
+In production memory-constrained training, frameworks employ **Activation Checkpointing**, which discards $X_{\text{col}}$ during forward and re-runs `im2col` on the fly during backward. That trades a second `im2col` per layer for a saved buffer about $K^2$ times smaller at stride 1.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "col2im", "solution": true}
@@ -1325,7 +1345,8 @@ def col2im(cols: Tensor, x_shape: Tuple[int, int, int, int], kernel_size: int,
 
     APPROACH:
     1. Recover N, C, H, W from x_shape and compute out_h and out_w with the
-       same formula as im2col
+       same formula as im2col. Raise ValueError if cols.shape does not match
+       (N * out_h * out_w, C * k * k), and say "does not match" in the message
     2. Undo im2col's final reshape and transpose: reshape cols to
        (N, out_h, out_w, C, k, k), then transpose(0, 3, 4, 5, 1, 2) to
        (N, C, k, k, out_h, out_w)
@@ -1415,7 +1436,7 @@ def test_unit_col2im():
     # Adjoint identity: col2im is the transpose of im2col, so for any x and c,
     # sum(im2col(x) * c) == sum(x * col2im(c)). Checked with stride and padding.
     for stride, padding in ((1, 0), (1, 1), (2, 1)):
-        x = Tensor(rng.standard_normal((2, 3, 7, 7)))
+        x = Tensor(rng.standard_normal((2, 3, 5, 8)))  # height and width differ on purpose
         cols = im2col(x, kernel_size=3, stride=stride, padding=padding)
         c = Tensor(rng.standard_normal(cols.shape))
         back = col2im(c, x.shape, kernel_size=3, stride=stride, padding=padding)
@@ -1430,7 +1451,7 @@ def test_unit_col2im():
         col2im(Tensor(np.ones((4, 4))), (1, 1, 3, 3), kernel_size=3)
         assert False, "Should reject a patch matrix that does not match the parameters"
     except ValueError as e:
-        assert "does not match" in str(e)
+        assert "does not match" in str(e), f"Check cols.shape first and say it 'does not match', got: {e}"
 
     print("✅ col2im works correctly!")
 
@@ -1446,13 +1467,13 @@ Combining `im2col` (forward gathering) and `col2im` (backward scatter-accumulati
 | Execution Phase | Operational Step | Mathematical Transformation | Saved State | Output Shape |
 | :--- | :--- | :--- | :--- | :--- |
 | **Forward Pass** | 1. Patch Unroll | $X_{\text{col}} = \text{im2col}(X, K, s, p)$ | Saved on `self` for backward | $(R, C_{\text{in}} K^2)$ |
-| | 2. Filter Reshape | $W_{\text{row}} = W.\text{reshape}(C_{\text{out}}, -1)^T$ | Saved on `self` for backward | $(C_{\text{in}} K^2, C_{\text{out}})$ |
-| | 3. Dense GEMM | $Y_{\text{col}} = X_{\text{col}} W_{\text{row}} + b$ | — | $(R, C_{\text{out}})$ |
+| | 2. Filter Reshape | $W_{\text{matrix}} = W.\text{reshape}(C_{\text{out}}, -1)^T$ | Saved on `self` for backward | $(C_{\text{in}} K^2, C_{\text{out}})$ |
+| | 3. Dense GEMM | $Y_{\text{col}} = X_{\text{col}} W_{\text{matrix}} + b$ | — | $(R, C_{\text{out}})$ |
 | | 4. Spatial Reshape | $Y = Y_{\text{col}}.\text{reshape}(N, H_{\text{out}}, W_{\text{out}}, C_{\text{out}})^T$ | Returned tensor | $(N, C_{\text{out}}, H_{\text{out}}, W_{\text{out}})$ |
 | **Backward Pass** | 1. Gradient Reshape | $G = \text{grad\_output}.\text{transpose}.\text{reshape}(R, C_{\text{out}})$ | — | $(R, C_{\text{out}})$ |
 | | 2. Filter Gradient | $\nabla_W = X_{\text{col}}^T G$ | Returned gradient | $(C_{\text{out}}, C_{\text{in}}, K, K)$ |
 | | 3. Bias Gradient | $\nabla_b = \sum_{r} G_r$ | Returned gradient | $(C_{\text{out}},)$ |
-| | 4. Input Gradient | $\nabla_X = \text{col2im}(G W_{\text{row}}^T, \text{shape}(X), K, s, p)$ | Returned gradient | $(N, C_{\text{in}}, H, W)$ |
+| | 4. Input Gradient | $\nabla_X = \text{col2im}(G W_{\text{matrix}}^T, \text{shape}(X), K, s, p)$ | Returned gradient | $(N, C_{\text{in}}, H, W)$ |
 
 `stride` and `padding` arrive as keyword arguments during `apply`. The gradient semantics match Module 09's `Conv2dFunction` exactly, and the unit test below checks that against it. The call signature does not match. Module 09's version is `Conv2dFunction.apply(x, weight, bias, layer=self)`, whose only keyword is `layer`, and it reads its stride and padding off that layer object rather than taking them as keywords of its own.
 """
@@ -1578,7 +1599,7 @@ def test_unit_im2col_conv2d_function():
     for stride, padding in ((1, 1), (2, 0)):
         conv = Conv2d(3, 4, kernel_size=3, stride=stride, padding=padding)
         conv.bias.data[:] = rng.standard_normal(4)
-        x_data = rng.standard_normal((2, 3, 7, 7)).astype(np.float32)
+        x_data = rng.standard_normal((2, 3, 5, 8)).astype(np.float32)  # height and width differ on purpose
 
         # Reference: Module 09's loops
         x_ref = Tensor(x_data, requires_grad=True)
@@ -1875,9 +1896,9 @@ def analyze_tiling_effectiveness():
     print("└───────┴───────────┴" + "┴".join(cell for _ in tile_sizes) + "┘")
 
     print("\n💡 What the sweep shows (the parenthesized factor is slowdown vs BLAS):")
-    print("   • Every tile size loses to one np.matmul call, by a few times at best")
-    print("     and by well over an order of magnitude at the small tile sizes.")
-    print("     OpenBLAS already blocks for L1 and L2, in assembly, and our tile")
+    print("   • Small tiles lose to one np.matmul call; the factors above say by how much.")
+    print("     The gap closes as the tile approaches N, where the loop becomes one call.")
+    print("     The BLAS library already blocks for L1 and L2, in assembly, and our tile")
     print("     loop pays Python overhead on top of that")
     print("   • Time falls as the tile GROWS, the opposite of what the 32 KB L1")
     print("     derivation predicts, because fewer, larger block products mean")
@@ -2170,7 +2191,7 @@ prose, and the table below is engineering opinion, not output.
 Two things that table does not capture. First, kernel fusion means a *compiled*
 fused kernel; rewriting a NumPy expression more compactly, as this module's 📊
 measurement shows, buys allocation peak and not time. Second, "graph
-optimization" is the one row whose value swings hardest on hardware, which is
+optimization" is the one column whose value swings hardest on hardware, which is
 exactly why it is the wrong first move on a device you do not control.
 
 ### Implementation Priority Framework
@@ -2404,7 +2425,7 @@ Your `fused_gelu` writes the computation as one compact NumPy expression:
 - **Why Intermediate Arrays Are Still Allocated in NumPy**:
   In standard CPython, operator expressions (`x**3`, `* 0.044715`, `+ x`, `np.tanh(...)`) execute sequentially through operator overloading. Each binary operation instantiates a temporary intermediate NumPy array buffer on the heap, traversing DRAM back and forth.
 - **Extra Copies Retained by `unfused_gelu`**:
-  `unfused_gelu` wraps every single intermediate NumPy array in a `Tensor` object with autograd tracking graphs, gradient pointers, and execution metadata, adding significant Python interpreter reference-counting and memory allocation overhead.
+  `unfused_gelu` wraps every single intermediate NumPy array in a `Tensor`, which copies the array and keeps it alive until the function returns. No autograd graph is recorded.
 - **Requirements for a True Compiled Fused Kernel**:
   A dedicated JIT compiler (such as OpenAI Triton, CUDA C++, or PyTorch Inductor) compiles the entire mathematical expression into a single compiled GPU thread kernel. It loads each scalar input $x[i]$ into a processor register, evaluates the entire polynomial and hyperbolic tangent within hardware registers, and writes directly to the destination array $y[i]$ in a single memory pass.
 - **Why Reduced Memory Traffic Is Critical for Transformer Inference**:
@@ -2431,9 +2452,9 @@ Your `Im2colConv2dFunction` saves the unrolled patch matrix in forward and consu
 - **20-Layer CNN Storage Comparison**:
   Holding patch matrices across 20 identical convolutional layers requires $\approx 20 \times 4.72\text{ MB} \approx \mathbf{94.4\text{ MB}}$, compared to only $\approx 10.5\text{ MB}$ if retaining only the input feature maps.
 - **Recomputing `cols` on Backward (Activation Checkpointing)**:
-  Recomputing `cols` during backward adds $\approx 20\text{--}30\%$ extra forward computation time. It is chosen in large-scale training (or on microcontrollers with $\le 1\text{ MB}$ SRAM) when GPU VRAM capacity is exhausted by batch size or high image resolution.
+  Recomputing `cols` during backward runs `im2col` a second time. In this NumPy implementation that copy can be most of the forward pass, so measure it before choosing. Recomputation is chosen in large-scale training (or on microcontrollers with $\le 1\text{ MB}$ SRAM) when GPU VRAM capacity is exhausted by batch size or high image resolution.
 - **Why `col2im` Cannot Be a Single Matrix Multiply**:
-  Overlapping convolutional receptive fields cause multiple distinct patch columns to map to the *exact same physical pixel coordinate*. Accumulating their gradients requires a spatial **scatter-add** reduction (in-place accumulation $\mathrel{+}=$), which cannot be expressed as a standard linear matrix transformation without creating an impractically large, sparse permutation matrix.
+  Overlapping convolutional receptive fields cause entries from several patch rows to map to the *exact same physical pixel coordinate*. Accumulating their gradients requires a spatial **scatter-add** reduction (in-place accumulation $\mathrel{+}=$), which cannot be expressed as a standard linear matrix transformation without creating an impractically large, sparse 0/1 matrix.
 """
 
 # %% [markdown]
@@ -2445,8 +2466,8 @@ GELU comparison that exposes the cost of retaining intermediate Tensor objects,
 and a convolution that runs as one matrix multiply.
 
 **Why it matters:** The speedups in this module are not evenly distributed. Moving
-a convolution out of Python loops into a single BLAS call is worth two to three
-orders of magnitude, because the multiply-adds stop being interpreted. Rewriting a
+a convolution out of Python loops into a single BLAS call makes it hundreds to
+thousands of times faster, because the multiply-adds stop being interpreted. Rewriting a
 NumPy expression more compactly is worth nothing on the clock, because both spellings
 already run the same compiled array operations; what it buys is a lower allocation
 peak. And a Python tile loop is slower than the library call it wraps, because that
@@ -2504,7 +2525,7 @@ Congratulations! You've mastered the fundamental techniques for accelerating neu
 ### Key Accomplishments
 - Built **vectorized operations** using optimized BLAS and measured their timing
 - Compared **GELU implementations** with different intermediate Tensor allocation costs; actual kernel fusion remains a production bridge
-- Built **cache-aware tiling**, then measured it against one BLAS call and found the library's own blocking wins at every tile size
+- Built **cache-aware tiling**, then measured it against one BLAS call and found that small tiles lose badly to the library's own blocking
 - Lowered **convolution to one matrix multiply** with im2col and checked it against Module 09's Conv2d
 - Wrote its **backward pass** with col2im, so a convolution can train through two matmuls and a scatter-add instead of seven nested loops
 - Analyzed **arithmetic intensity patterns** and their impact on the roofline model
@@ -2516,7 +2537,7 @@ Congratulations! You've mastered the fundamental techniques for accelerating neu
 - **Roofline Model**: Operations with high arithmetic intensity (FLOPs/byte) scale better
 - **Memory Bandwidth**: Often the limiting factor for modern accelerators
 - **Cache Awareness**: Tiling is how a GEMM kernel is built. Written from Python it loses to the library, and larger tiles beat the L1-sized ones the capacity derivation points at, because interpreter overhead binds before cache capacity does
-- **Lowering**: im2col turns a convolution into a GEMM by copying each pixel up to k×k times; the same multiply-adds run thousands of times faster once they leave the Python interpreter
+- **Lowering**: im2col turns a convolution into a GEMM by copying each pixel up to k×k times; the same multiply-adds run hundreds to thousands of times faster once they leave the Python interpreter
 - **Kernel Fusion**: A compiled fused kernel can eliminate intermediate arrays. Rewriting a NumPy expression more compactly does not fuse anything, so it lowers the allocation peak (36 MB to 20 MB here) without making the wall clock faster
 - **Optimization Strategy**: Start simple (vectorization), add complexity as needed
 
@@ -2529,6 +2550,9 @@ In production, these techniques enable:
 ### Ready for Next Steps
 Your acceleration implementations provide the foundation for advanced optimization modules.
 The performance analysis skills transfer directly to production optimization workflows.
+
+`Linear` and `Conv2d` still use their original loops. To use the fast versions, call
+`vectorized_matmul` or `Im2colConv2dFunction.apply` yourself.
 
 Export with: `tito module complete 17`
 

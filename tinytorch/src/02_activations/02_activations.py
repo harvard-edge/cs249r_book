@@ -151,7 +151,7 @@ Every module-like object in TinyTorch answers `parameters()`. Module 03 will use
 it to collect the weights a layer trains, and Module 07 will hand that list to
 an optimizer. An activation owns no weights, so it returns an empty list; the
 method exists so a stack of layers and activations can be walked with one
-uniform call. You write only the `forward()` of each `Function`; the wrappers
+uniform call. You write the `forward()` of Sigmoid, ReLU and Softmax. Tanh, GELU and all the wrappers
 are given.
 """
 
@@ -572,7 +572,7 @@ $$\begin{bmatrix} -1.0 & 0.0 & 1.0 \end{bmatrix} \xrightarrow{\text{GELU}} \begi
   <img src="gelu_curve.svg" alt="GELU vs ReLU Curvature" width="320px">
 </div>
 
-**Why GELU matters**: Unlike ReLU's sharp non-differentiable hinge at $x = 0$, GELU provides smooth non-zero gradients everywhere, eliminating the "dying neuron" failure mode in deep Transformers.
+**Why GELU matters**: Unlike ReLU's sharp non-differentiable hinge at $x = 0$, GELU is smooth, and its gradient is non-zero for almost every input. This helps deep Transformers avoid the "dying neuron" failure mode, in which a unit outputs zero for every input and stops learning.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "gelu-impl", "solution": true}
@@ -603,6 +603,8 @@ class GELUFunction(Function):
         HINT: The 1.702 constant is empirically fitted so that sigmoid(1.702x) ≈ Φ(x)
         """
         ### BEGIN SOLUTION role="scaffold"
+        # x is already an array here, so call SigmoidFunction.forward directly; Sigmoid expects a Tensor.
+        # At x = -inf the product is -inf * 0 = NaN, but the true limit is 0, so that case is set by hand.
         # Overflow in the scaled gate means saturation, which sigmoid handles.
         with np.errstate(over="ignore"):
             sig = SigmoidFunction().forward(1.702 * x)
@@ -684,11 +686,11 @@ if __name__ == "__main__":
 r"""
 ### Softmax: The Probability Distributor
 
-Softmax generalizes the sigmoid function to multidimensional vectors, converting unconstrained logit scores $\mathbf{z}$ into a normalized categorical probability distribution that sums to $1.0$.
+Softmax generalizes the sigmoid function to multidimensional vectors, converting unconstrained logit scores $\mathbf{z}$ into a normalized categorical probability distribution that sums to $1.0$. A logit is the raw score a network gives a class before any normalization. It can be any real number, and a larger one means the network favors that class more.
 
 #### Mathematical Formulation & Numerical Stabilization
 
-Directly computing exponentials $\exp(z_i)$ can overflow 32-bit floating point registers (e.g. $\exp(89) > 10^{38}$). Subtracting the maximum value $\max(\mathbf{z})$ provides exact mathematical invariance while guaranteeing the exponent is $\le 0$:
+Directly computing exponentials $\exp(z_i)$ can overflow 32-bit floating point registers (e.g. $\exp(89) \approx 4.5 \times 10^{38}$, above the float32 maximum of $3.4 \times 10^{38}$). Subtracting the maximum value $\max(\mathbf{z})$ provides exact mathematical invariance while guaranteeing the exponent is $\le 0$:
 
 $$\text{Softmax}(\mathbf{z})_i = \frac{e^{z_i - \max(\mathbf{z})}}{\sum_{j=1}^C e^{z_j - \max(\mathbf{z})}}$$
 
@@ -724,7 +726,8 @@ class SoftmaxFunction(Function):
 
         APPROACH:
         1. Find the maximum along the chosen dimension, keeping dimensions
-        2. Replace an all-negative-infinity maximum with zero before subtracting
+        2. Replace an all-negative-infinity maximum with zero before subtracting,
+           because -inf minus -inf is NaN
         3. Compute exponentials and their sum along the same dimension
         4. Replace a zero sum with one, so fully masked slices remain zero
         5. Divide by the safe sum and return the NumPy array
@@ -975,7 +978,7 @@ def analyze_activation_performance():
     print("   4. For hidden layers: ReLU's speed advantage adds up!")
 
     print("\nREAL-WORLD IMPLICATIONS:")
-    print("   - ResNet uses ReLU: billions of activations per forward pass")
+    print("   - ResNet uses ReLU: millions of activations per image")
     print("   - GPT uses GELU: worth the cost for better gradients")
     print("   - Sigmoid/Tanh: reserved for output layers or gates")
     print("=" * 60)
@@ -1039,6 +1042,14 @@ def test_module():
     # Check that last dimension sums to 1
     last_dim_sums = np.sum(result_last.data, axis=-1)
     assert np.allclose(last_dim_sums, 1.0), "Last dimension should sum to 1"
+
+    result_first = softmax(data_3d, dim=0)
+    first_dim_sums = np.sum(result_first.data, axis=0)
+    assert np.allclose(first_dim_sums, 1.0), "With dim=0 the sums along axis 0 should be 1; check that forward uses self.dim"
+
+    # Each row subtracts its own maximum, so a large row must not flatten a small one
+    rows = softmax(Tensor([[1000, 0], [0, 0]]))
+    assert np.allclose(rows.data[1], 0.5), f"Row [0, 0] should give [0.5, 0.5], got {rows.data[1]}; take the maximum along self.dim"
 
     print("✅ Softmax handles different dimensions correctly!")
 

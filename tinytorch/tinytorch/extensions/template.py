@@ -91,7 +91,7 @@ HOW TO BUILD YOUR OWN EXTENSION IN 5 STEPS
 
 4. CREATE UNIT TESTS:
    cp tests/extensions/test_template.py tests/extensions/test_my_extension.py
-   pytest tinytorch/tests/extensions/test_my_extension.py
+   pytest tests/extensions/test_my_extension.py
    Tests must pass on a machine without your hardware: cover the fallback
    path, and check the native path against NumPy whenever it is available.
 

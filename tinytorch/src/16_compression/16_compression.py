@@ -190,7 +190,7 @@ if __name__ == "__main__":
 r"""
 ### Model Compression Concepts
 
-Deep neural networks are typically over-parameterized: their parameter matrices contain extensive statistical redundancy. While over-parameterization facilitates convex optimization dynamics during gradient descent training, inference requires only a fraction of the trained weight volume.
+Deep neural networks are typically over-parameterized: their parameter matrices contain extensive statistical redundancy. While over-parameterization makes gradient descent training easier, inference requires only a fraction of the trained weight volume.
 
 Model compression bridges the gap between research models and production edge constraints by eliminating redundant parameters, factorizing low-rank manifolds, and distilling dark knowledge into compact student topologies.
 
@@ -276,7 +276,7 @@ $$p_k = \sigma\left(\frac{z}{T}\right)_k = \frac{\exp(z_k / T)}{\sum_{j=1}^C \ex
 </div>
 </div>
 
-At $T=1$, the softmax distribution is peaked, suppressing inter-class correlations ("dark knowledge"). At $T=3\text{--}5$, minor class probabilities roughly double, exposing structural similarities between related semantic categories (e.g., distinguishing between a sedan and an SUV versus a truck). On the three-class example tabulated later in this module, the smallest class goes from $0.140$ at $T=1$ to $0.261$ at $T=3$ and $0.289$ at $T=5$. The effect is a factor of two, which is enough to carry a usable gradient where there was almost none, and it is not the factor of ten or more that "orders of magnitude" would promise.
+At $T=1$, the softmax distribution is peaked, suppressing inter-class correlations ("dark knowledge"). At $T=3\text{--}5$, minor class probabilities grow, exposing structural similarities between related semantic categories (e.g., distinguishing between a sedan and an SUV versus a truck). On the three-class example tabulated later in this module, the smallest class goes from $0.140$ at $T=1$ to $0.261$ at $T=3$ and $0.289$ at $T=5$. For that class the effect is about a factor of two, and it is not the factor of ten or more that "orders of magnitude" would promise.
 
 **The missing $T^2$.** Softening the distributions also shrinks their gradients. Differentiating $\mathcal{L}_{\text{soft}}$ through $z_s / T$ brings out a factor of $1/T$ on each side, so the soft gradient scales as $1/T^2$. Hinton et al. (2015) therefore multiply the soft term by $T^2$, which keeps its gradient magnitude comparable across temperatures and lets $\alpha$ mean the same thing at $T = 10$ as at $T = 2$:
 
@@ -298,7 +298,7 @@ where $U_r \in \mathbb{R}^{M \times r}$, $\Sigma_r = \text{diag}(\sigma_1, \dots
 </div>
 </div>
 
-By absorbing $\Sigma_r$ into $U_r$ or $V_r^T$, the linear projection $y = x W^T$ is factorized into two cascaded low-rank operations:
+By absorbing $\Sigma_r$ into $U_r$ or $V_r^T$, the linear projection $y = x W$ is factorized into two cascaded low-rank operations:
 
 $$A = U_r \sqrt{\Sigma_r} \in \mathbb{R}^{M \times r}, \quad B = \sqrt{\Sigma_r} V_r^T \in \mathbb{R}^{r \times N} \implies W \approx A B$$
 
@@ -423,6 +423,8 @@ In an unstructured setting, pruning computes an empirical magnitude threshold ac
 
 $$\tau = \text{Quantile}\left(\{|W_{i, j}|\}, \, S\right), \quad \Omega_{i, j} = \mathbf{1}(|W_{i, j}| \ge \tau), \quad W_{\text{pruned}} = W \odot \Omega$$
 
+The code ranks the $n$ magnitudes and removes the smallest $\lfloor S \cdot n \rfloor$ instead of computing $\tau$, so it selects exactly that many entries even when several weights have the same magnitude. Weights that are already zero count toward the target. If the model already has more zeros than the target calls for, they all remain zero.
+
 | Pipeline Step | Operational Description | Concrete Example Values | State Transformation |
 | :--- | :--- | :--- | :--- |
 | **1. Collect Weights** | Flatten all layer parameter tensors into a single array | $L_1: [2.1, 0.08, -1.8, 0.04, 3.2, \dots]$, $L_2: [0.7, 2.4, -0.05, \dots]$ | 20 FP32 parameters |
@@ -437,6 +439,8 @@ $$\tau = \text{Quantile}\left(\{|W_{i, j}|\}, \, S\right), \quad \Omega_{i, j} =
 | **Dense Tensor** | Flat buffer $N \times 4\text{ B}$ | $20 \times 4 = 80\text{ B}$ | $20 \times 4 = 80\text{ B}$ ($0\times$ saving) | $20 \times 4 = 80\text{ B}$ ($0\times$ saving) | Baseline ($1.0\times$) |
 | **Coordinate (COO)** | $(\text{val}, \text{idx}) \to 4\text{ B} + 4\text{ B}$ | $20 \times 8 = 160\text{ B}$ ($2\times$ overhead) | $10 \times 8 = 80\text{ B}$ ($0\times$ saving) | $2 \times 8 = 16\text{ B}$ ($80\%$ saving) | Requires sparse BLAS; slower than dense below $85\%$ |
 | **Compressed Row (CSR)** | $\text{val}[4\text{B}] + \text{col}[2\text{B}] + \text{ptr}$ | $20 \times 6 + 12 = 132\text{ B}$ | $10 \times 6 + 12 = 72\text{ B}$ ($10\%$ saving) | $2 \times 6 + 12 = 24\text{ B}$ ($70\%$ saving) | Speedup only at $\ge 85\%$ sparsity |
+
+The $12$ bytes in the CSR row are three $4$-byte row pointers, for a matrix of two rows.
 
 ### Global vs. Layer-Wise Pruning
 
@@ -460,6 +464,7 @@ def magnitude_prune(model, sparsity: float = 0.9):
     2. Calculate absolute values to get magnitudes
     3. Rank magnitudes and select floor(sparsity * weight_count) entries
     4. Zero those entries in-place; stable ordering breaks magnitude ties
+    5. Return the same model
 
     EXAMPLE:
     >>> # Create model with explicit layer composition
@@ -565,6 +570,17 @@ def test_unit_magnitude_prune():
     assert big_sparsity <= 40, (
         f"A global threshold should spare most of the large-magnitude layer, "
         f"got {big_sparsity:.1f}% (a per-layer threshold gives 50%)")
+
+    # A case to check by hand: signs, the exact count, and the return value.
+    # The magnitudes are 1 to 8, and 30% of 8 is 2.4, so the two smallest go.
+    layer = Linear(4, 2)
+    layer.weight.data = np.array([[-8.0, 1.0], [7.0, -2.0], [-6.0, 3.0], [5.0, -4.0]])
+    result = magnitude_prune(layer, sparsity=0.3)
+    assert result is layer, "Return the same model: callers write pruned = magnitude_prune(model, ...)"
+    expected = np.array([[-8.0, 0.0], [7.0, 0.0], [-6.0, 3.0], [5.0, -4.0]])
+    assert np.array_equal(layer.weight.data, expected), (
+        f"Rank by absolute value and zero only the 2 smallest, keeping the signs: "
+        f"expected {expected.tolist()}, got {layer.weight.data.tolist()}")
 
     print("✅ magnitude_prune works correctly!")
 
@@ -731,6 +747,7 @@ def test_unit_structured_prune():
     weight = layer1.weight.data
     zero_channels = np.sum(np.all(weight == 0, axis=0))
     assert zero_channels >= 1, f"Expected at least 1 zero channel, got {zero_channels}"
+    assert np.all(weight[:, 5] == 0), "The lowest-norm channel (5) should be the one pruned"
 
     # Check that non-zero channels are completely preserved
     # This is structured pruning - entire channels are zero or non-zero
@@ -871,7 +888,7 @@ def low_rank_approximate(
             f"rank_ratio={rank_ratio} gives rank {target_rank} for a {m}x{n} matrix, "
             f"above the break-even rank r* = {break_even_rank:.1f}. The factors would "
             f"hold {target_rank * (m + n + 1):,} parameters against {m * n:,} dense. "
-            f"Use rank_ratio <= {break_even_rank / max_rank:.3f}."
+            f"The largest rank that does not increase storage is {int(break_even_rank)}."
         )
 
     # Copy the slices so they release the full SVD backing arrays. Views
@@ -966,15 +983,15 @@ The parameter, footprint, and latency columns follow directly from the $10\times
 
 ### Temperature Scaling: Revealing Dark Knowledge
 
-At standard temperature $T = 1$, standard softmax exponentiates dominant logits, crushing sub-dominant probabilities to near zero. Temperature scaling softens this distribution, revealing fine-grained cross-class relationships:
+At standard temperature $T = 1$, standard softmax exponentiates the logits, which can give the largest one nearly all of the probability. Temperature scaling softens this distribution, revealing fine-grained cross-class relationships:
 
 $$p_i(z, T) = \frac{\exp(z_i / T)}{\sum_{j=1}^C \exp(z_j / T)}$$
 
 | Distribution Parameter | Class 1 (Cat) | Class 2 (Dog) | Class 3 (Car) | Distribution Entropy | Gradient Signal Dynamics |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Teacher Raw Logits $z$** | $1.0$ | $2.0$ | $0.5$ | — | Unbounded linear pre-activations |
-| **Standard Softmax ($T = 1$)** | $0.231$ | $0.628$ | $0.140$ | $0.91\text{ nats}$ | Hardened decisions; negligible gradient on negative classes |
-| **Softened Softmax ($T = 3$)** | $0.308$ | $0.431$ | $0.261$ | $1.08\text{ nats}$ | Reveals dog/cat visual overlap ("dark knowledge"); rich gradients |
+| **Standard Softmax ($T = 1$)** | $0.231$ | $0.629$ | $0.140$ | $0.91\text{ nats}$ | Hardened decisions; less signal from negative classes |
+| **Softened Softmax ($T = 3$)** | $0.308$ | $0.430$ | $0.261$ | $1.08\text{ nats}$ | Reveals dog/cat visual overlap ("dark knowledge"); rich gradients |
 | **Extreme Softmax ($T = 10$)** | $0.327$ | $0.362$ | $0.311$ | $1.10\text{ nats}$ | High entropy; approaches uniform distribution ($1/C = 0.333$, maximum entropy $\ln 3 = 1.099$) |
 
 ### Distillation Loss Formulation
@@ -994,7 +1011,7 @@ $$\mathcal{L}_{\text{hard}} = \text{CrossEntropy}\left(q(z_S, 1), \, y_{\text{tr
 
 Both loss components average across mini-batch samples, ensuring scale-invariant optimization regardless of batch dimension. The teacher parameters remain strictly frozen; autograd gradients flow only through the student's log-probability computational graph.
 
-Note what is absent from $\mathcal{L}_{\text{total}}$ above. Hinton et al. scale the soft term by $T^2$ to hold its gradient magnitude steady as the temperature rises, and you will implement the version without that factor, exactly as written. 📐 derives why the factor exists and what it costs to leave out, which is that $\alpha$ stops meaning the same thing when you change $T$.
+Note what is absent from $\mathcal{L}_{\text{total}}$ above. Hinton et al. scale the soft term by $T^2$ to hold its gradient magnitude steady as the temperature rises, and the code below implements the version without that factor, exactly as written. 📐 derives why the factor exists and what it costs to leave out, which is that $\alpha$ stops meaning the same thing when you change $T$.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "distillation", "solution": true}
@@ -1210,10 +1227,10 @@ Industrial model compression cascades multiple complementary techniques in seque
 
 | Pipeline Stage | Applied Technique | Storage Format Assumed | Footprint | Cumulative Size Reduction | Illustrative Accuracy | Inference Latency |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Stage 0** | Baseline Dense Model | Dense FP32, $26.2\text{M}$ parameters | $100\text{ MB}$ | $1.0\times$ (Baseline) | $100.0\%$ | $500\text{ ms}$ |
+| **Stage 0** | Baseline Dense Model | Dense FP32, $25\text{M}$ parameters | $100\text{ MB}$ | $1.0\times$ (Baseline) | $100.0\%$ | $500\text{ ms}$ |
 | **Stage 1** | Magnitude Pruning ($80\%$ scalar sparsity) | CSR: $4\text{ B}$ value $+\ 2\text{ B}$ column index | $30\text{ MB}$ | $3.3\times$ | $98.1\%$ | $500\text{ ms}$ (unchanged) |
-| **Stage 2** | Structured Pruning ($30\%$ channels excised) | Dense FP32, smaller dimensions | $21\text{ MB}$ | $4.8\times$ | $96.4\%$ | $350\text{ ms}$ |
-| **Stage 3** | Low-Rank SVD at $r = \min(M, N)/8$ on the large projections | Factorized $A B$ matrices | $13\text{ MB}$ | $7.6\times$ | $95.2\%$ | $220\text{ ms}$ |
+| **Stage 2** | Structured Pruning ($30\%$ channels excised) | CSR, smaller dimensions | $21\text{ MB}$ | $4.8\times$ | $96.4\%$ | $350\text{ ms}$ |
+| **Stage 3** | Low-Rank SVD at $r = \min(M, N)/8$ on the large projections | Factorized $A B$ matrices | $19\text{ MB}$ | $5.2\times$ | $95.2\%$ | $220\text{ ms}$ |
 | **Stage 4** | Knowledge Distillation + Retraining | Dense FP32 student | $5\text{ MB}$ | $20.0\times$ | $93.5\%$ | $50\text{ ms}$ |
 
 $$\text{Total Compression} = \frac{\text{Initial Size}}{\text{Final Size}} = \frac{100\text{ MB}}{5\text{ MB}} = 20\times, \quad \text{Speedup} = \frac{500\text{ ms}}{50\text{ ms}} = 10\times$$
@@ -1224,9 +1241,9 @@ The accuracy column is illustrative. It shows the shape of the trade (each stage
 
 - **Stage 1.** Eighty percent sparsity leaves $5{,}000{,}000$ nonzeros. Their values alone occupy $5{,}000{,}000 \times 4\text{ B} = 20\text{ MB}$, but a bare value array is not something a kernel can multiply with, because nothing records where the values belong. COO pays a $4$-byte index per value, so $5{,}000{,}000 \times 8\text{ B} = 40\text{ MB}$ ($2.5\times$). CSR pays a $2$-byte column index per value plus one $4$-byte row pointer per row, so $5{,}000{,}000 \times 6\text{ B} = 30\text{ MB}$ ($3.3\times$), with the pointer array about $20\text{ KB}$ for a $5120$-wide layer. The table quotes CSR, the cheapest format that actually works. The $5.0\times$ this row used to claim was the value-only number.
 - **Stage 1 latency.** Unchanged. A dense kernel loads the zeros like any other number, and $80\%$ sparsity sits below the $\ge 85\%$ break-even a sparse kernel needs. This stage bought bytes, not time.
-- **Stage 2.** Excising $30\%$ of the channels drops $30\%$ of every affected matrix, so bytes and FLOPs both scale by $0.70$: $30\text{ MB} \to 21\text{ MB}$ and $500\text{ ms} \to 350\text{ ms}$.
-- **Stage 3.** At $r = \min(M, N)/8$, a square projection stores $r(M + N) = N^2/4$, a factor of $0.25$. Applied to the half of the parameters that sit in large projections, $10.5 + 0.25 \times 10.5 = 13.1\text{ MB}$, and the same factor on those layers' FLOPs gives $350 \to 220\text{ ms}$. The rank matters far more than the word "reduction". At the $50\%$ rank this row used to claim, $r = N/2$ is exactly the break-even $r^*$ derived in 📐, and the factorization would come out slightly *larger* than the dense matrix it replaced.
-- **Stage 4.** The student is a different dense architecture, so its $5\text{ MB}$ is a design choice rather than a transformation of Stage 3's $13\text{ MB}$.
+- **Stage 2.** Excising $30\%$ of the channels drops $30\%$ of every affected matrix, so bytes and FLOPs both scale by $0.70$: $30\text{ MB} \to 21\text{ MB}$ and $500\text{ ms} \to 350\text{ ms}$. This counts only the pruned columns, not the matching rows of the next layer.
+- **Stage 3.** At $r = \min(M, N)/8$, a square projection stores $r(M + N) = N^2/4$, a factor of $0.25$. Applied to the half of the parameters that sit in large projections, whose dense size is $35\text{ MB}$, the dense factors take $0.25 \times 35 = 8.75\text{ MB}$, and $10.5 + 8.75 = 19.25\text{ MB}$. The same factor on those layers' FLOPs gives $350 \to 220\text{ ms}$. The rank matters far more than the word "reduction". At the $50\%$ rank this row used to claim, $r = N/2$ is exactly the break-even $r^*$ derived in 📐, and the factorization would come out slightly *larger* than the dense matrix it replaced.
+- **Stage 4.** The student is a different dense architecture, so its $5\text{ MB}$ is a design choice rather than a transformation of Stage 3's $19\text{ MB}$.
 
 ### The Zeros Are Not Sticky: Fine-Tuning Un-Prunes a Model
 
@@ -1250,7 +1267,7 @@ With that loop the same run holds at $50.0\%$ sparsity through fine-tuning inste
 | Target Platform | Memory & Latency SLA | Recommended Strategy Cascade | Hardware Constraints & Rationale |
 | :--- | :--- | :--- | :--- |
 | **Mobile Smartphone** | Footprint $< 10\text{ MB}$<br>Latency $< 100\text{ ms}$ | 1. Knowledge Distillation ($10\times$ student)<br>2. Structured Pruning ($50\%$ channels)<br>3. Post-Training Quantization (INT8) | Limited DRAM bandwidth ($30\text{--}50\text{ GB/s}$); NEON/NPU tensor accelerators favor contiguous dense buffers over irregular sparse formats. |
-| **Embedded Edge IoT** | Footprint $< 50\text{ MB}$<br>Latency $< 200\text{ ms}$ | 1. Structured Pruning ($30\%$ channels)<br>2. Low-Rank Factorization ($50\%$ rank)<br>3. INT8 / FP16 Mixed Precision | Tight SRAM cache limits ($256\text{ KB}\text{--}2\text{ MB}$); factorized GEMMs keep intermediate working sets resident in SRAM. |
+| **Embedded Edge IoT** | Footprint $< 50\text{ MB}$<br>Latency $< 200\text{ ms}$ | 1. Structured Pruning ($30\%$ channels)<br>2. Low-Rank Factorization ($r = \min(M, N)/8$)<br>3. INT8 / FP16 Mixed Precision | Tight SRAM cache limits ($256\text{ KB}\text{--}2\text{ MB}$); factorized GEMMs keep intermediate working sets resident in SRAM. |
 | **Cloud Multi-Tenant** | Target: Max Throughput<br>Cost / Query SLA | 1. Conservative Magnitude Pruning ($50\%$ sparsity)<br>2. 2:4 Structured Sparsity (Ampere+ Tensor Cores)<br>3. Dynamic Batching + FP8 / BF16 | High compute density; leverages native NVIDIA 2:4 sparse tensor core acceleration for $2\times$ throughput without capacity loss. |
 """
 
@@ -1587,10 +1604,10 @@ def analyze_compression_techniques():
     print("💡 Key Insights:")
     print("   • Magnitude pruning achieves higher sparsity (80%+)")
     print("   • Structured pruning creates hardware-friendly patterns")
-    print("   • Every row above repeats: both techniques hit their target ratio by")
-    print("     construction (prune_count = int(sparsity * size)), so neither number")
-    print("     moves with model size. Scale changes what compression costs in accuracy,")
-    print("     not what it achieves in sparsity")
+    print("   • Every row above repeats: each technique removes a fixed fraction by")
+    print("     construction (the structured row is below 50% because the head is")
+    print("     kept), so neither number moves with model size. Scale changes what")
+    print("     compression costs in accuracy, not what it achieves in sparsity")
     print("   • Compression ratio = 1 / (1 - sparsity), counting values only")
 
 if __name__ == "__main__":

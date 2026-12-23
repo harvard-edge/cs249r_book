@@ -299,6 +299,8 @@ $$-128 = \frac{x_{\min}}{s} + z \implies z = \left\lfloor -128 - \frac{x_{\min}}
 | **GEMM Arithmetic Overhead** | Cross-terms $\sum x_i z_w$ require compensation logic | Cross-terms cancel out entirely ($\mathcal{O}(1)$ bias update) |
 | **Typical Target Domain** | Activations post-ReLU ($\ge 0$, highly skewed) | Weights & activations centered at zero (GELU, LayerNorm) |
 
+This module uses the asymmetric scheme for weights too, so that one function covers every tensor.
+
 ### Quantization Error and Signal-to-Noise Ratio (SQNR)
 
 When discretizing a continuous tensor, rounding introduces quantization noise $\epsilon = x - \hat{x}$:
@@ -451,7 +453,8 @@ def quantize_int8(tensor: Tensor) -> Tuple[Tensor, float, int]:
     # [-128, 127]. Clamping it there destroys the affine mapping and silently
     # corrupts every value.
     # Widening the range so it straddles zero is what PyTorch and TFLite do,
-    # and it costs at most one quantization level of precision.
+    # and it is what keeps zero_point in range. The price is a larger step when the
+    # data sits far from zero: [100, 101] is quantized with the step of [0, 101].
     min_val = min(min_val, 0.0)
     max_val = max(max_val, 0.0)
 
@@ -501,6 +504,10 @@ def test_unit_quantize_int8():
     assert np.all(q_tensor.data <= INT8_MAX_VALUE)
     assert isinstance(scale, float)
     assert isinstance(zero_point, int)
+    assert INT8_MIN_VALUE <= zero_point <= INT8_MAX_VALUE, (
+        f"zero_point {zero_point} is not an INT8 code. Values from 1 to 6 do not reach zero, "
+        f"so widen the range to include 0 before computing scale (step 3)."
+    )
 
     # Test dequantization preserves approximate values
     dequantized = (q_tensor.data - zero_point) * scale
@@ -586,7 +593,7 @@ $$\hat{x} = (q - z) \times s$$
 | **Quantized Code** | $q \in [-128, 127]$ (INT8) | Raw quantized coordinate | Integer tensor | $q = [-128, -27, 127]$ |
 | **Zero Point Offset** | $z \in [-128, 127]$ | Center subtraction $(q - z)$ | Zero-centered integer | $q - z = [-89, 12, 166]$ (for $z = -39$) |
 | **Scale Expansion** | $s \in \mathbb{R}^+$ | Continuous scaling $\times s$ | Reconstructed FP32 | $\hat{x} = [-1.5008, 0.2024, 2.7993]$ |
-| **Error Bound** | $|\hat{x} - x|$ | Pointwise absolute error | Bounded by $\le s/2$ | $\epsilon = [0.0008, 0.0024, 0.0007] \le 0.0084$ |
+| **Error Bound** | $\lvert\hat{x} - x\rvert$ | Pointwise absolute error | Bounded by $\le s/2$ | $\epsilon = [0.0008, 0.0024, 0.0007] \le 0.0084$ |
 
 **Systems Significance of Dequantization:**
 - **Inference Emulation**: In systems without native INT8 GEMM accelerators, weights are stored packed in INT8 (saving $4\times$ memory and disk bandwidth) and dequantized on-the-fly into vector registers before executing FP32 BLAS routines.
@@ -689,7 +696,7 @@ r"""
 | **Weight Storage** | FP32 (4 bytes / weight) | INT8 codes in FP32 (1 byte modeled) | Packed INT8 (`int8_t`, 1 byte physical) |
 | **Weight Memory Footprint** | $N \times M \times 4$ bytes | $N \times M \times 1 + 8$ bytes modeled | $N \times M \times 1 + 8$ bytes physical |
 | **Execution Path** | Direct FP32 GEMM: $Y = X W + b$ | Dequantize $\hat{W} \to$ FP32 GEMM | Integer Tensor Core GEMM $\to$ Rescale |
-| **Memory Bandwidth Demand** | $100\%$ (baseline) | $25\%$ weight streaming bandwidth | $25\%$ weight & activation bandwidth |
+| **Memory Bandwidth Demand** | $100\%$ (baseline) | No reduction: codes are float32 and are dequantized first | $25\%$ weight & activation bandwidth |
 | **Dynamic Calibration** | Not required | Optional input calibration | Required for activation scales |
 
 ### Quantized Forward Pass Mathematics
@@ -907,7 +914,8 @@ class QuantizedLinear:
            plus a 4-byte zero point, so a layer with a bias pays 16 bytes. The
            calibrated input scale is activation state, not stored weight, so it
            is deliberately excluded.
-        4. Return original_bytes, quantized_bytes, and original / quantized.
+        4. Return a dictionary with keys original_bytes, quantized_bytes, and
+           compression_ratio (original / quantized).
 
         EXAMPLE:
         >>> QuantizedLinear(Linear(4, 3)).memory_usage()['quantized_bytes']
@@ -984,6 +992,32 @@ def test_unit_quantized_linear():
     error = np.mean(np.abs(original_output.data - quantized_output.data))
     assert error < 0.1, f"Quantization error too high: {error}"
 
+    # The layer must compute with its stored codes, not with the FP32 original
+    weight = dequantize_int8(quantized.q_weight, quantized.weight_scale, quantized.weight_zero_point)
+    bias = dequantize_int8(quantized.q_bias, quantized.bias_scale, quantized.bias_zero_point)
+    assert np.allclose(quantized_output.data, x.data @ weight.data + bias.data, atol=1e-5), (
+        "forward must use the dequantized q_weight and q_bias, not original_layer"
+    )
+
+    # Calibration covers all samples together, then forward rounds and saturates
+    identity = Linear(1, 1, bias=False)
+    identity.weight = Tensor([[1.0]])
+    calibrated = QuantizedLinear(identity)
+    calibrated.calibrate([Tensor([[0.51]]), Tensor([[2.55]]), Tensor([[1.0]])])
+    assert np.isclose(calibrated.input_scale, 0.01) and calibrated.input_zero_point == -128, (
+        f"Samples 0.51, 2.55 and 1.0 with zero included span [0, 2.55]: expected scale 0.01 and "
+        f"zero point -128, got {calibrated.input_scale} and {calibrated.input_zero_point}. "
+        f"Use one range over all samples."
+    )
+    saturated = calibrated.forward(Tensor([[1.004], [5.0], [-1.0]])).data.ravel()
+    assert np.allclose(saturated, [1.0, 2.55, 0.0], atol=1e-4), (
+        f"After calibration forward must round x onto the input grid and clip to [-128, 127]: "
+        f"1.004, 5.0 and -1.0 should become 1.00, 2.55 and 0.00, got {saturated}"
+    )
+    assert calibrated.memory_usage()['quantized_bytes'] == 1 + 8, (
+        "This layer has one weight and no bias, so packed storage is 1 code byte + 8 metadata bytes = 9"
+    )
+
     # Test memory usage
     memory_info = quantized.memory_usage()
     print(f"  Compression ratio: {memory_info['compression_ratio']:.2f}×")
@@ -1059,7 +1093,7 @@ Before calibrating a layer's input scale, we must extract the exact distribution
 | :--- | :--- | :--- | :--- |
 | **Input Batch** | Calibration Dataset | Unlabeled domain samples $\{x^{(1)}, \dots, x^{(N)}\}$ | $(B, d_{\text{in}})$ |
 | **Prefix Forward** | Subgraph `layers[0:i]` | Forward pass with `training=False` (disabling dropout) | $(B, d_{\text{intermediate}})$ |
-| **Activation Tap** | Layer $i$ Input Buffer | Collect intermediate tensors without gradient tracking | Stored activations for calibration |
+| **Activation Tap** | Layer $i$ Input Buffer | Collect intermediate tensors | Stored activations for calibration |
 """
 
 # %% nbgrader={"grade": false, "grade_id": "collect_layer_inputs", "solution": true}
@@ -1509,8 +1543,11 @@ def test_unit_measure_layer_bytes():
     # Test QuantizedLinear layer
     q_linear = QuantizedLinear(linear)
     params_q, bytes_q = _measure_layer_bytes(q_linear, is_quantized=True)
-    assert params_q > 0, "QuantizedLinear should have params"
-    assert bytes_q < bytes_, f"Quantized bytes ({bytes_q}) should be less than FP32 ({bytes_})"
+    assert params_q == 55, f"Count weight and bias codes: expected 55, got {params_q}"
+    assert bytes_q == 55 + 16, (
+        f"Expected 55 code bytes + 16 metadata bytes = 71, got {bytes_q}. "
+        f"Use layer.memory_usage()['quantized_bytes']."
+    )
 
     print(f"  FP32: {params} params, {bytes_} bytes")
     print(f"  INT8: {params_q} params, {bytes_q} bytes")
@@ -1528,10 +1565,11 @@ The aggregation function `analyze_model_sizes` traverses original and quantized 
 
 | Metric Name | Mathematical Definition | Physical Systems Meaning |
 | :--- | :--- | :--- |
-| **`original_mb`** | $\sum_{\ell \in \mathcal{M}_{\text{orig}}} \text{bytes}(\ell) / 10^6$ | Total memory consumed by FP32 baseline weights |
-| **`quantized_mb`** | $\sum_{\ell \in \mathcal{M}_{\text{quant}}} \text{bytes}(\ell) / 10^6$ | Memory consumed by modeled INT8 packed weights + metadata |
+| **`original_bytes`** | $\sum_{\ell \in \mathcal{M}_{\text{orig}}} \text{bytes}(\ell)$ | Total memory consumed by FP32 baseline weights |
+| **`quantized_bytes`** | $\sum_{\ell \in \mathcal{M}_{\text{quant}}} \text{bytes}(\ell)$ | Memory consumed by modeled INT8 packed weights + metadata |
 | **`compression_ratio`** | $\text{original\_bytes} / \text{quantized\_bytes}$ | Multiplicative factor of model size reduction ($\approx 3.8\times \text{--} 4.0\times$) |
-| **`memory_saved_mb`** | $\text{original\_mb} - \text{quantized\_mb}$ | Physical memory footprint liberated for KV cache or other models |
+| **`memory_saved_mb`** | $(\text{original\_bytes} - \text{quantized\_bytes}) / 10^6$ | Physical memory footprint liberated for KV cache or other models |
+| **`memory_saved_percent`** | $100 \times (\text{original\_bytes} - \text{quantized\_bytes}) / \text{original\_bytes}$ | The same saving as a share of the FP32 baseline |
 """
 
 # %% nbgrader={"grade": false, "grade_id": "analyze_model_sizes", "solution": true}
@@ -1553,7 +1591,8 @@ def analyze_model_sizes(original_model, quantized_model) -> Dict[str, float]:
         quantized_model: Model after quantization
 
     Returns:
-        Dictionary with compression metrics
+        Dictionary with keys original_params, quantized_params, original_bytes,
+        quantized_bytes, compression_ratio, memory_saved_mb, memory_saved_percent
 
     EXAMPLE:
     >>> baseline = Sequential(Linear(100, 50), Linear(50, 10))
@@ -1641,6 +1680,12 @@ def test_unit_analyze_model_sizes():
     # Verify compression achieved
     assert comparison['compression_ratio'] > 2.0, "Should achieve significant compression"
     assert comparison['memory_saved_percent'] > 50, "Should save >50% memory"
+    # 5,560 parameters: 22,240 FP32 bytes against 5,560 codes + 32 metadata bytes
+    expected = {'original_params': 5560, 'quantized_params': 5560, 'original_bytes': 22240,
+                'quantized_bytes': 5592, 'memory_saved_mb': 0.016648}
+    for key, value in expected.items():
+        assert key in comparison, f"Missing key: {key}"
+        assert np.isclose(comparison[key], value), f"{key}: expected {value}, got {comparison[key]}"
 
     print(f"  Compression ratio: {comparison['compression_ratio']:.1f}x")
     print(f"  Memory saved: {comparison['memory_saved_percent']:.1f}%")
@@ -1844,9 +1889,9 @@ Empirical sensitivity profiling reveals that certain network components (e.g., t
 
 # %% [markdown]
 """
-### Measuring Quantization Savings with Profiler
+### Modeling Quantization Savings from a Profiler Baseline
 
-Now let's use the Profiler tool from Module 14 to measure the actual memory savings from quantization. This demonstrates end-to-end workflow: profile baseline (M14) -> apply quantization (M15) -> measure savings (M14+M15).
+Now let's use the Profiler from Module 14 to measure the FP32 baseline, then model what packed INT8 storage would save. TinyTorch keeps the codes in float32, so the Profiler itself sees no reduction. This demonstrates end-to-end workflow: profile baseline (M14) -> apply quantization (M15) -> model savings (M15).
 
 This is the production workflow: measure -> compress -> validate -> deploy.
 """
@@ -1856,8 +1901,8 @@ This is the production workflow: measure -> compress -> validate -> deploy.
 from tinytorch.perf.profiling import Profiler
 
 def explore_quantization_with_profiler():
-    """Demonstrate memory savings using Profiler from Module 14."""
-    print("Measuring Quantization Memory Savings with Profiler")
+    """Model packed INT8 savings from a baseline measured by Module 14's Profiler."""
+    print("Modeling Quantization Memory Savings from a Profiler Baseline")
     print("=" * 70)
 
     profiler = Profiler()
@@ -2056,7 +2101,7 @@ For weights uniformly distributed in $[-0.1, 0.1]$:
   $$|\epsilon|_{\max} = \frac{s}{2} = \frac{0.00078431}{2} \approx \mathbf{0.00039216} \text{ (or } 3.922 \times 10^{-4}\text{)}$$
 - **Signal-to-noise ratio approximately**:
   $$\text{SQNR} \approx 6.02 \times b + 1.76 \text{ dB} = 6.02 \times 8 + 1.76 \approx \mathbf{49.92 \text{ dB}}$$
-- **Analytical Confirmation**: For a uniform distribution $U(-A, A)$, signal power is $\sigma_x^2 = \frac{(2A)^2}{12} = \frac{0.04}{12} \approx 0.003333$. Rounding noise power is $\sigma_q^2 = \frac{s^2}{12} = \frac{(0.2/255)^2}{12} \approx 5.126 \times 10^{-8}$. Then $\text{SQNR} = 10 \log_{10}\left(\frac{\sigma_x^2}{\sigma_q^2}\right) = 10 \log_{10}(65025) \approx 48.13 \text{ dB}$, confirming excellent reconstruction fidelity with $< 0.04\%$ maximum pointwise distortion.
+- **Analytical Confirmation**: For a uniform distribution $U(-A, A)$, signal power is $\sigma_x^2 = \frac{(2A)^2}{12} = \frac{0.04}{12} \approx 0.003333$. Rounding noise power is $\sigma_q^2 = \frac{s^2}{12} = \frac{(0.2/255)^2}{12} \approx 5.126 \times 10^{-8}$. Then $\text{SQNR} = 10 \log_{10}\left(\frac{\sigma_x^2}{\sigma_q^2}\right) = 10 \log_{10}(65025) \approx 48.13 \text{ dB}$. (The $+1.76$ in the rule above is for a full-scale sine; a uniform input does not get it.) The largest pointwise error is about $0.2\%$ of the range.
 
 ### Question 3: Hardware Efficiency
 Modern processors have specialized INT8 instructions (such as AVX-512 VNNI `VPDPBUSD` or ARM NEON `SDOT`):
@@ -2141,7 +2186,7 @@ You've built an INT8 quantization simulator that measures rounding error and mod
 ### Key Accomplishments
 - Built INT8 quantization with proper scaling and zero-point calculation
 - Implemented QuantizedLinear layer with calibration support
-- Created model-level quantization for complete neural networks
+- Created model-level quantization for models built from `Sequential`
 - Measured per-layer sensitivity by quantizing one Linear layer at a time and comparing outputs
 - Measured the memory savings analytically (INT8 storage is simulated in float32 here)
 - All tests pass (validated by `test_module()`)

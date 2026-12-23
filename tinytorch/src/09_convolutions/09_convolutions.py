@@ -179,7 +179,7 @@ Where:
 
 The sum above, and the one every `Conv2d` in this module computes, is *cross-correlation*, not convolution. True convolution flips the kernel before sliding it, reading $W[K_h - 1 - m, K_w - 1 - n]$ where the formula above reads $W[m, n]$. Every production framework, PyTorch and TensorFlow and JAX alike, skips the flip, because a kernel that is learned rather than designed simply absorbs it and the two operations reach identical solutions. The mathematical name stuck to the engineering shortcut, so `Conv2d` everywhere means the un-flipped sum, and the flip only matters when you port a hand-designed filter in from signal processing.
 
-Also note that $S_h, S_w$ and $P_h, P_w$ are written separately here because that is the general case. TinyTorch's `Conv2d` takes one integer for stride and one for padding, so $S_h = S_w$ and $P_h = P_w$ always; handing it a tuple raises a bare `TypeError` from the arithmetic rather than a helpful message. `MaxPool2d` and `AvgPool2d` do accept a tuple stride, so the layers are not interchangeable on that argument.
+Also note that the two strides $S_h, S_w$ are written separately here, and the two paddings $P_h, P_w$ below, because that is the general case. TinyTorch's `Conv2d` accepts an integer or a `(S_h, S_w)` tuple for stride, as `MaxPool2d` and `AvgPool2d` do, but only one integer for padding, so $P_h = P_w$ always; handing it a padding tuple raises a bare `TypeError` from the arithmetic rather than a helpful message.
 
 ---
 
@@ -367,10 +367,6 @@ Only the spatial dimensions $(H, W)$ are padded. The batch ($B$) and channel ($C
 # %% [markdown]
 r"""
 ### Step 3: The Convolution Loops
-
-<div align="center">
-  <img src="convolution_margin_im2col.svg" alt="Receptive Field Patch Extraction" width="280px">
-</div>
 
 For each output coordinate $(b, c_{\text{out}}, h, w)$, we slice the corresponding multi-channel input patch and compute its inner product against filter kernel $W[c_{\text{out}}]$:
 
@@ -693,19 +689,19 @@ class Conv2d:
         """
         Forward pass through Conv2d layer.
 
-        TODO: Compose input validation, spatial dimension calculation, and Conv2dFunction.apply.
+        TODO: Compose input validation and Conv2dFunction.apply.
 
         APPROACH:
-        1. Validate input is 4D (shared helper)
-        2. Compute output spatial dimensions
-        3. Pad input if needed
-        4. Run the sliding window convolution loops
-        5. Add bias
+        1. Validate the input: call validate_4d_input(x, "Conv2d"), then raise a
+           ValueError that mentions "channels" if x.shape[1] != self.in_channels,
+           and one that mentions "kernel" if _compute_output_shape gives a size
+           below 1, which means the kernel does not fit
+        2. Return Conv2dFunction.apply(x, self.weight, self.bias, layer=self)
+           When self.bias is None, leave it out of the call.
 
-        Steps 3-5 run inside Conv2dFunction.apply, which records the operation for backward.
-
-        Each step is a separate helper you implement below.
-        See the individual helper docstrings for details.
+        Conv2dFunction pads the input, runs your loops, and adds the bias, using
+        the helpers above. Going through apply records the operation for backward,
+        so the filters can train.
 
         EXAMPLE:
         >>> conv = Conv2d(3, 16, kernel_size=3, padding=1)
@@ -752,7 +748,7 @@ $$\text{dim}_{\text{out}} = \left\lfloor \frac{\text{dim}_{\text{in}} + 2 \cdot 
 
 - **Same padding** ($32 \times 32, K=3, P=1, S=1$): $(32 + 2 - 3)/1 + 1 = 32$
 - **Valid padding** ($32 \times 32, K=3, P=0, S=1$): $(32 + 0 - 3)/1 + 1 = 30$
-- **Downsampling** ($32 \times 32, K=3, P=0, S=2$): $(32 + 0 - 3)/2 + 1 = 15$
+- **Downsampling** ($32 \times 32, K=3, P=0, S=2$): $\lfloor (32 + 0 - 3)/2 \rfloor + 1 = 15$
 
 **What we're testing**: Output dimension formula for various configurations
 **Why it matters**: Wrong dimensions cause silent shape bugs in CNNs
@@ -1018,6 +1014,45 @@ def test_unit_conv2d() -> None:
     assert np.allclose(out6.data, expected6, atol=1e-5), \
         "Conv2d output should equal bias[oc] + sum over in-channels and kernel window of x_pad * W (no kernel flip)"
 
+    # Test 7: A rectangular kernel with a different stride on each axis, and no bias.
+    # With bias=False, self.bias is None and must be left out of Conv2dFunction.apply.
+    print("  Testing a rectangular kernel and unequal strides...")
+    conv7 = Conv2d(1, 1, kernel_size=(1, 2), stride=(2, 1), bias=False)
+    conv7.weight.data[...] = [[[[1.0, 10.0]]]]
+    x7 = Tensor([[[[0.0, 1.0], [2.0, 3.0], [4.0, 5.0]]]])
+    out7 = conv7(x7)
+    assert np.allclose(out7.data, [[[[10.0], [54.0]]]]), \
+        f"kernel_size and stride are (height, width) pairs: use the first for rows and the second for columns. Got {out7.data}"
+
+    # Test 8: Gradients reach the input, the filter, and the bias.
+    # These are the numbers of the backward-route figure above.
+    print("  Testing gradients...")
+    conv8 = Conv2d(1, 1, kernel_size=2)
+    conv8.weight.data[...] = [[[[1.0, 0.0], [-1.0, 1.0]]]]
+    conv8.bias.data[...] = 1.0
+    x8 = Tensor([[[[1.0, 2.0, 0.0], [0.0, 1.0, 3.0], [2.0, 1.0, 0.0]]]], requires_grad=True)
+    out8 = conv8(x8)
+    assert out8._grad_fn is not None, \
+        "The output has no backward path, so the filters can never train. Return Conv2dFunction.apply(...) from forward, not Tensor(output)"
+    out8.backward(np.array([[[[0.0, 1.0], [0.0, 0.0]]]]))
+    assert conv8.bias.grad is not None, "No gradient reached the bias: pass self.bias to Conv2dFunction.apply when it is not None"
+    assert np.allclose(conv8.weight.grad, [[[[2.0, 0.0], [1.0, 3.0]]]]), \
+        f"Filter gradient should be the input window [[2, 0], [1, 3]], got {conv8.weight.grad}"
+    assert np.allclose(conv8.bias.grad, [1.0]), f"Bias gradient should be [1], got {conv8.bias.grad}"
+    assert np.allclose(x8.grad, [[[[0.0, 1.0, 0.0], [0.0, -1.0, 1.0], [0.0, 0.0, 0.0]]]]), \
+        f"Input gradient should be the filter placed over the window it read, got {x8.grad}"
+
+    # Test 9: Inputs that do not fit the layer (1 channel, 2x2 kernel) are refused
+    print("  Testing input validation...")
+    for shape, word in (((1, 3, 3), "4D"), ((1, 2, 3, 3), "channels"), ((1, 1, 1, 1), "kernel")):
+        result = "no error"
+        try:
+            conv8(Tensor(np.ones(shape)))
+        except Exception as e:
+            result = f"{type(e).__name__}: {e}"
+        assert result.startswith("ValueError") and word in result, \
+            f"An input of shape {shape} should raise a ValueError that mentions '{word}'. Got {result}"
+
     print("✅ Conv2d works correctly!")
 
 if __name__ == "__main__":
@@ -1058,7 +1093,7 @@ $$\mathbf{Y}_{\text{max}} = \begin{bmatrix} 6 & 8 \\ 9 & 7 \end{bmatrix}, \qquad
 
 | Advantage | Systems Rationale | Trade-off / Cost |
 | :--- | :--- | :--- |
-| **Translation Invariance** | Small pixel shifts do not change window maximum | Loses precise spatial localization |
+| **Translation Invariance** | Small pixel shifts often leave the window maximum unchanged | Loses precise spatial localization |
 | **Compute Reduction** | Halves spatial dimensions, cutting subsequent FLOPs by $4\times$ | Small objects (< pooling window) may be lost |
 | **Zero Learnable Parameters** | Aggregates without adding weights or optimizer states | Backward still needs each window's argmax, so something has to store it or find it again |
 
@@ -1178,7 +1213,7 @@ class MaxPool2d:
     Args:
         kernel_size: Size of pooling window (int or tuple)
         stride: Integer or (height, width) strides (default: kernel_size)
-        padding: Zero-padding added to input (default: 0)
+        padding: Border added to input, filled with -inf so it never wins (default: 0)
     """
 
     def __init__(self, kernel_size: int | tuple[int, int],
@@ -1195,7 +1230,8 @@ class MaxPool2d:
 
         HINT: Default stride equals kernel_size for non-overlapping windows.
         Max pooling pads with -infinity, so a window that lies entirely in the
-        padding would output -inf. PyTorch raises ValueError in that case; so do we.
+        padding would output -inf. PyTorch rejects that case with a
+        RuntimeError; we raise ValueError.
         """
         ### BEGIN SOLUTION role="scaffold"
         # Handle kernel_size as int or tuple
@@ -1832,7 +1868,7 @@ In training mode, the statistics $\mu_c$ and $\sigma_c^2$ are functions of every
 
 Summing all three partial derivatives yields the closed-form gradient w.r.t. input $x_i$:
 
-$$\frac{\partial \mathcal{L}}{\partial x_i} = \frac{\gamma}{N \sqrt{\sigma_c^2 + \epsilon}} \left[ N \frac{\partial \mathcal{L}}{\partial \widehat{x}_i} - \sum_{j=1}^N \frac{\partial \mathcal{L}}{\partial \widehat{x}_j} - \widehat{x}_i \sum_{j=1}^N \left( \frac{\partial \mathcal{L}}{\partial \widehat{x}_j} \cdot \widehat{x}_j \right) \right]$$
+$$\frac{\partial \mathcal{L}}{\partial x_i} = \frac{1}{N \sqrt{\sigma_c^2 + \epsilon}} \left[ N \frac{\partial \mathcal{L}}{\partial \widehat{x}_i} - \sum_{j=1}^N \frac{\partial \mathcal{L}}{\partial \widehat{x}_j} - \widehat{x}_i \sum_{j=1}^N \left( \frac{\partial \mathcal{L}}{\partial \widehat{x}_j} \cdot \widehat{x}_j \right) \right]$$
 
 In **eval mode**, the running statistics are frozen constants. The mean and variance paths contribute zero gradient, and the expression collapses to:
 
@@ -1911,7 +1947,7 @@ The `BatchNorm2d` layer manages two learnable parameter tensors (`gamma`, `beta`
 - **Training**: Computes mini-batch statistics across axes $(0, 2, 3)$, standardizes, and updates running statistics via EMA ($\text{momentum} = 0.1$).
 - **Inference (`eval`)**: Freezes all running statistics, standardizing inputs deterministically with zero batch coupling.
 
-This layer deviates from PyTorch in one place worth knowing about. `running_var` here accumulates the *biased* batch variance, $\frac{1}{N} \sum (x - \mu)^2$, which is what `np.var` returns, while `torch.nn.BatchNorm2d` accumulates the *unbiased* estimate with $\frac{1}{N-1}$. The two differ by a factor of $\frac{N}{N-1}$, invisible at the $N = B \cdot H \cdot W$ in the thousands that a real feature map gives you, and worth a few percent at toy sizes. Load a PyTorch checkpoint into this layer and the eval-mode outputs drift by $\sqrt{\frac{N}{N-1}}$, since the variance enters through a square root.
+This layer deviates from PyTorch in one place worth knowing about. `running_var` here accumulates the *biased* batch variance, $\frac{1}{N} \sum (x - \mu)^2$, which is what `np.var` returns, while `torch.nn.BatchNorm2d` accumulates the *unbiased* estimate with $\frac{1}{N-1}$. The two differ by a factor of $\frac{N}{N-1}$, invisible at the $N = B \cdot H \cdot W$ in the thousands that a real feature map gives you, and worth a few percent at toy sizes. Loading a PyTorch checkpoint is safe, because eval mode uses the stored variance as is. Feed both layers the same training batches, though, and their eval-mode normalization scales differ by up to $\sqrt{\frac{N}{N-1}}$, since the variance enters through a square root.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "batchnorm2d-class", "solution": true}
@@ -2501,7 +2537,7 @@ As representations pass through alternating convolutions and pooling layers, the
 | **Conv2** | $3 \times 3$ | 1 | $3 \times 3$ | $8 \times 8$ ($64\text{ px}$) | Combinations of corners, textured patches |
 | **Pool2** | $2 \times 2$ | 2 | $2 \times 2$ | $10 \times 10$ ($100\text{ px}$) | Multi-part motifs spanning roughly a tenth of the $32 \times 32$ image |
 
-Each row applies the same recurrence. Carry a jump $j$ (the cumulative stride, starting at $1$) alongside the receptive field $r$, then for a layer with kernel $k$ and stride $s$ set $r \leftarrow r + (k - 1) \cdot j$ and $j \leftarrow j \cdot s$. Pool2 sees $r = 8 + (2 - 1) \cdot 2 = 10$, because by then every step of its window covers $j = 4$ input pixels.
+Each row applies the same recurrence. Carry a jump $j$ (the cumulative stride, starting at $1$) alongside the receptive field $r$, then for a layer with kernel $k$ and stride $s$ set $r \leftarrow r + (k - 1) \cdot j$ and $j \leftarrow j \cdot s$. Pool2 sees $r = 8 + (2 - 1) \cdot 2 = 10$, because each step of its window covers $j = 2$ input pixels; $j$ becomes $4$ only for the layer after it.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "simple-cnn", "solution": true}
@@ -2749,13 +2785,13 @@ def analyze_pooling_effects() -> None:
         (AvgPool2d(4, stride=4), "AvgPool 4×4"),
     ]
 
-    print(f"\n{'Operation':<15} {'Output Shape':<15} {'Feature Preservation'}")
+    print(f"\n{'Operation':<15} {'Output Shape':<15} {'Peak Preserved'}")
     print("-" * 60)
 
     for pool_op, name in pools:
         result = pool_op(x)
-        # Measure how much of the original pattern is preserved
-        preservation = np.sum(result.data > 0.1) / np.prod(result.shape)
+        # Measure how much of the edge's peak value survives pooling
+        preservation = np.max(result.data) / np.max(x.data)
         print(f"{name:<15} {str(result.shape):<15} {preservation:<.2%}")
 
         print(f"  Output:")
@@ -2765,7 +2801,7 @@ def analyze_pooling_effects() -> None:
     print("💡 Key Insights:")
     print("🔸 MaxPool preserves sharp features better (edge detection)")
     print("🔸 AvgPool smooths features (noise reduction)")
-    print("🔸 Larger pooling windows lose more spatial detail")
+    print("🔸 Larger windows with larger strides leave fewer output positions, so more spatial detail is lost")
     print("🚀 Choice depends on task: classification vs detection vs segmentation")
 
 if __name__ == "__main__":
@@ -2947,9 +2983,13 @@ The `im2col` algorithm lowers a multi-channel 2D convolution into a single dense
   <img src="im2col_unfolding.svg" alt="Spatial Unfolding into Level-3 BLAS GEMM" width="580px">
 </div>
 
+<div align="center">
+  <img src="convolution_margin_im2col.svg" alt="Receptive Field Patch Extraction" width="280px">
+</div>
+
 **Trade-off Analysis**:
 - **Memory Cost**: Overlapping spatial patches duplicate input data in memory by a factor of $K_h \cdot K_w$ ($9\times$ for $3 \times 3$ kernels) at stride $1$. The factor is really $\frac{K_h K_w}{S_h S_w}$, so it falls as stride grows and reaches $1\times$ exactly when $S = K$ and the patches stop overlapping.
-- **Compute Gain**: Transforming sliding loops into a standardized GEMM matrix ($X_{\text{col}} \in \mathbb{R}^{(C_{\text{in}} K_h K_w) \times (H_{\text{out}} W_{\text{out}})}$) unlocks vendor-tuned Level-3 BLAS (cuBLAS, CUTLASS, oneDNN) and GPU Tensor Cores, which reach a far larger fraction of peak hardware FLOPS than any loop nest you or a compiler would write by hand. That gap, not any reduction in arithmetic, is what pays for the duplicated memory.
+- **Compute Gain**: Transforming sliding loops into a standardized GEMM matrix ($X_{\text{col}} \in \mathbb{R}^{(H_{\text{out}} W_{\text{out}}) \times (C_{\text{in}} K_h K_w)}$, one patch per row) unlocks vendor-tuned Level-3 BLAS (cuBLAS, CUTLASS, oneDNN) and GPU Tensor Cores, which reach a far larger fraction of peak hardware FLOPS than any loop nest you or a compiler would write by hand. That gap, not any reduction in arithmetic, is what pays for the duplicated memory.
 - **Mobile / Edge Constraint**: On mobile devices with strict unified RAM budgets, materializing large intermediate `im2col` matrices causes out-of-memory crashes or thermal throttling. Mobile engines therefore favor direct convolutions or fused on-the-fly implicit GEMM.
 
 ---
@@ -2983,7 +3023,7 @@ r"""
 
 **What you built:** Convolutional and pooling layers that transform raw spatial pixels into structured, invariant feature representations.
 
-**Why it matters:** Unlike dense linear layers that treat every input coordinate independently, `Conv2d` leverages weight sharing and local receptive fields to detect patterns regardless of spatial position. Combined with pooling and batch normalization, you have built the foundational engine of modern computer vision.
+**Why it matters:** Unlike dense linear layers, which learn a separate weight for every input position, `Conv2d` leverages weight sharing and local receptive fields to detect patterns regardless of spatial position. Combined with pooling and batch normalization, you have built the foundational engine of modern computer vision.
 """
 
 # %%
@@ -3005,7 +3045,7 @@ def demo_convolutions() -> None:
     print(f"\nConv kernel: 3×3 sliding window")
     print(f"Output smaller: 8 - 3 + 1 = 6 (no padding)")
 
-    print("\n✨ Conv2d detects spatial patterns in images!")
+    print("\n✨ The same four small filters were applied at every position where they fit in the image!")
 
 # %%
 if __name__ == "__main__":

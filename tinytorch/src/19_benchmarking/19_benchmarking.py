@@ -149,8 +149,7 @@ def t_critical_95(dof: int) -> float:
     Two-sided 95% critical value t_{0.975, nu} for `dof` degrees of freedom.
 
     Table lookup up to nu = 30. Past that, the Cornish-Fisher expansion
-    t ~ z + (z^3 + z) / (4 nu) is within 0.15% of the true value and converges
-    to z from above, so the interval never comes out narrower than it should.
+    t ~ z + (z^3 + z) / (4 nu) is within 0.15% of the true value.
     """
     if dof < 1:
         raise ValueError("A confidence interval needs at least 1 degree of freedom (n >= 2)")
@@ -209,7 +208,7 @@ $$\bar{X} = \frac{1}{n} \sum_{i=1}^n X_i, \quad s = \sqrt{\frac{1}{n-1} \sum_{i=
 
 The standard error of the mean ($\text{SE}$) and the two-sided $95\%$ Student-$t$ confidence interval are given by:
 
-$$\text{SE} = \frac{s}{\sqrt{n}}, \quad \text{CI}_{95\%} = \left[ \bar{X} - t_{0.025, \, n-1} \frac{s}{\sqrt{n}}, \quad \bar{X} + t_{0.025, \, n-1} \frac{s}{\sqrt{n}} \right]$$
+$$\text{SE} = \frac{s}{\sqrt{n}}, \quad \text{CI}_{95\%} = \left[ \bar{X} - t_{0.975, \, n-1} \frac{s}{\sqrt{n}}, \quad \bar{X} + t_{0.975, \, n-1} \frac{s}{\sqrt{n}} \right]$$
 
 The critical value is Student's $t$, not the normal $z_{0.975} = 1.96$, because $s$
 is an estimate from the same $n$ samples rather than a known population value. The
@@ -522,11 +521,30 @@ def test_unit_precise_timer():
     print("🧪 Unit Test: precise_timer...")
 
     # Test basic timing
+    wall_start = time.perf_counter()
     with precise_timer() as timer:
         time.sleep(0.01)  # 10ms sleep
+    wall = time.perf_counter() - wall_start
 
     # Should be close to 0.01 seconds (allow some variance)
     assert timer.elapsed >= 0.005, f"Expected ~0.01s, got {timer.elapsed}s"
+    # The block cannot take longer than the clock running around it
+    assert timer.elapsed <= 10 * wall, (
+        f"elapsed={timer.elapsed} for a block that took {wall:.4f}s: record seconds, not milliseconds"
+    )
+
+    # An error inside the block must propagate, and the time is still recorded
+    raised = False
+    try:
+        with precise_timer() as timer:
+            time.sleep(0.01)
+            raise KeyError("model failed")
+    except KeyError:
+        raised = True
+    assert raised, "precise_timer swallowed the error: use try/finally, not try/except"
+    assert (getattr(timer, 'elapsed', None) or 0) >= 0.005, (
+        "elapsed was not recorded when the block raised: compute it in a finally block"
+    )
 
     # Test multiple uses
     times = []
@@ -750,6 +768,8 @@ def benchmark_run_latency_benchmark(self, input_shape: Tuple[int, ...] = (1, 28,
     2. Use Profiler for initial warmup measurement
     3. Collect multiple individual latency measurements
     4. Wrap results in BenchmarkResult for statistical analysis
+    5. Return {model name: BenchmarkResult}, with names from self.model_names
+       and latencies in milliseconds
 
     HINTS:
     - Use self.profiler.measure_latency() for warmup
@@ -822,6 +842,35 @@ def test_unit_benchmark_latency():
         assert r.mean >= 0.9, f"{name}: mean {r.mean:.3f}ms is below the 1ms sleep"
         assert r.ci_lower <= r.mean <= r.ci_upper
 
+    # Two models share a name, and each forward() sleeps longer than the one before,
+    # so the last run must appear among the samples.
+    class SlowingModel:
+        name = "twin"
+        def __init__(self):
+            self.shapes = []
+        def forward(self, x):
+            self.shapes.append(x.shape)
+            time.sleep(0.001 * len(self.shapes) ** 2)
+            return x
+
+    twins = [SlowingModel(), SlowingModel()]
+    wall_start = time.perf_counter()
+    results = Benchmark(twins, [], warmup_runs=2, measurement_runs=3).run_latency_benchmark(input_shape=(4, 6))
+    wall_ms = (time.perf_counter() - wall_start) * 1000
+    assert len(results) == 2, "Two models named 'twin' overwrote each other: use self.model_names as keys"
+    for model, r in zip(twins, results.values()):
+        calls = len(model.shapes)
+        assert set(model.shapes) == {(4, 6)}, f"forward() received {set(model.shapes)}, expected input_shape (4, 6)"
+        assert calls >= 5, f"forward() ran {calls} times, expected 2 warmup runs and 3 timed runs"
+        assert r.max_val >= 0.9 * calls ** 2, (
+            f"The last run slept {calls ** 2} ms but the largest sample is {r.max_val:.1f} ms: "
+            "time each run on its own instead of repeating one summary number"
+        )
+        assert sum(r.values) <= 2 * wall_ms, (
+            f"The samples add up to {sum(r.values):.0f} ms in a benchmark that took {wall_ms:.0f} ms: "
+            "report milliseconds"
+        )
+
     print("✅ Benchmark.run_latency_benchmark works correctly!")
 
 if __name__ == "__main__":
@@ -844,7 +893,8 @@ claim from a fake score of a real task, and the caller marks it `simulated`.
 
 Two properties make it defensible:
 
-- **Deterministic**: the same model and dataset always give the same number.
+- **Deterministic**: the same model and dataset give the same number, as long as
+  `repr(dataset)` is stable across runs and the model itself is deterministic.
 - **Output-dependent**: it measures what the model *computes*. It never reads
   the model's name or its position in the list.
 """
@@ -1088,12 +1138,13 @@ r"""
 ### Benchmark.run_memory_benchmark: Measuring Resource Consumption
 
 Memory benchmarking tracks how much RAM each model consumes during inference.
-We retain the Profiler's traced allocation peak even when it is small. This is
-distinguished from total process RSS or the static size of all model parameters:
+We retain the Profiler's peak even when it is small. It is the parameter bytes
+plus the traced peak of forward allocations, which is not the same as total
+process RSS:
 
 | Memory Dimension | Measurement Target | Scope & Definition | Systems Significance |
 | :--- | :--- | :--- | :--- |
-| **Traced Allocator Peak** | `memory_stats['peak_memory_mb']` | High-water mark of live forward tensor buffers | Determines minimal physical DRAM/SRAM working footprint |
+| **Peak (weights + forward)** | `memory_stats['peak_memory_mb']` | Parameter bytes plus the traced high-water mark of forward allocations | Determines minimal physical DRAM/SRAM working footprint |
 | **Static Weights** | $\sum_l \lvert W_l \rvert \times \text{sizeof}(\text{dtype})$ | Persistent model parameters in storage | Dictates flash storage requirements and transfer latency |
 | **Transient Activations** | Layer intermediate shapes $\mathcal{O}(B \times S \times D)$ | Execution buffers during layer evaluation | Opportunities for memory pooling and inplace reuse |
 | **Process RSS** | Resident Set Size reported by OS | Entire Python runtime, shared libraries, and heap | High-level system footprint influenced by OS page allocation |
@@ -1115,7 +1166,7 @@ def benchmark_run_memory_benchmark(self, input_shape: Tuple[int, ...] = (1, 28, 
 
     HINTS:
     - memory_stats['peak_memory_mb'] is the primary metric
-    - Parameter storage is a different metric; do not substitute it for allocator peaks
+    - That peak already includes the parameter bytes; do not add them again
     """
     ### BEGIN SOLUTION role="scaffold"
     results = {}
@@ -1466,7 +1517,7 @@ energy = base_cost + (latency/1000) * 2.0 + memory * 0.01   (Joules; illustrativ
 ```
 
 Charging memory additively rather than as $P_{\text{static}} \times t$ is a
-simplification, and an inspectable one. A model that is slow and small gets no
+simplification, and an inspectable one. A model that is fast and large gets no
 static-power credit for finishing quickly. Say so in a report rather than letting a
 reader assume the constants came off a power meter.
 """
@@ -1495,7 +1546,6 @@ def _benchsuite_estimate_energy_efficiency(self) -> Dict[str, BenchmarkResult]:
     for i, model in enumerate(self.models):
         model_name = self.benchmark.model_names[i]
 
-        # Energy roughly correlates with latency * memory usage
         if 'latency' in self.results and 'memory' in self.results:
             latency_result = self.results['latency'].get(model_name)
             memory_result = self.results['memory'].get(model_name)
@@ -1811,6 +1861,7 @@ def pareto_frontier(points: Dict[str, Tuple[float, ...]],
        a is at least as good as b on EVERY objective, and strictly better on ONE
     2. Respect lower_is_better per objective, so latency and accuracy can mix
     3. Keep a point when nothing else dominates it
+    4. Raise ValueError if any vector's length differs from len(lower_is_better)
 
     Args:
         points: {name: metric vector}, every vector the same length
@@ -1864,14 +1915,15 @@ def test_unit_pareto_frontier():
     points = {
         'fast':      (5.0, 0.80),
         'accurate': (40.0, 0.94),
-        'dominated': (40.0, 0.70),   # no faster than 'accurate', less accurate
+        'dominated': (5.0, 0.70),   # no faster than 'fast', less accurate
         'balanced': (12.0, 0.90),
     }
     frontier = pareto_frontier(points, (True, False))
-    assert frontier == ['fast', 'accurate', 'balanced'], frontier
     assert 'dominated' not in frontier, (
-        "'dominated' is beaten by 'accurate' on accuracy and tied on latency"
+        "'dominated' is beaten by 'fast' on accuracy and tied on latency: "
+        "strictly better on ONE objective is enough"
     )
+    assert frontier == ['fast', 'accurate', 'balanced'], frontier
 
     # Ties must both survive. Identical points do not dominate each other,
     # because dominance requires being strictly better somewhere.
@@ -1889,6 +1941,11 @@ def test_unit_pareto_frontier():
     try:
         pareto_frontier({'a': (1.0, 2.0), 'b': (1.0,)}, (True, False))
         assert False, "Should have raised ValueError for a short metric vector"
+    except ValueError:
+        pass
+    try:
+        pareto_frontier({'a': (1.0, 2.0), 'b': (1.0, 1.0)}, (True,))
+        assert False, "Should have raised ValueError: 2 objectives but 1 lower_is_better flag"
     except ValueError:
         pass
 
@@ -2211,10 +2268,9 @@ def test_unit_benchsuite_format_recs():
 
     class MeasuredModel:
         """Has evaluate(), so the measured recommendation path runs."""
-        def __init__(self, name, score, delay):
-            self.name, self.score, self.delay = name, score, delay
+        def __init__(self, name, score):
+            self.name, self.score = name, score
         def forward(self, x):
-            time.sleep(self.delay)
             return x * 0.5
         def evaluate(self, dataset):
             return self.score
@@ -2238,12 +2294,17 @@ def test_unit_benchsuite_format_recs():
     # dominated (slower than 'sharp' and less accurate than either).
     with tempfile.TemporaryDirectory() as tmp_dir:
         suite = BenchmarkSuite(
-            [MeasuredModel("quick", 0.80, 0.001),
-             MeasuredModel("sharp", 0.95, 0.010),
-             MeasuredModel("weak", 0.60, 0.020)],
+            [MeasuredModel("quick", 0.80),
+             MeasuredModel("sharp", 0.95),
+             MeasuredModel("weak", 0.60)],
             [{"data": "test"}], output_dir=tmp_dir,
             warmup_runs=0, measurement_runs=2)
         suite.run_full_benchmark()
+
+        # This test checks the wording, so give the latencies fixed values. A busy
+        # machine could reorder measured ones.
+        for name, ms in [("quick", 1.0), ("sharp", 10.0), ("weak", 20.0)]:
+            suite.results["latency"][name] = BenchmarkResult(f"{name}_latency", [ms, ms])
 
         text = "\n".join(suite._format_recommendations())
         assert "Synthetic accuracy probe" not in text, (
@@ -2363,7 +2424,8 @@ real ones.
 
 **Keyword Spotting**: Wake word detection from audio
 - Input: 1-second 16kHz audio samples
-- Task: Binary classification (keyword present/absent)
+- Task: MLPerf Tiny uses 12 classes on 49x10 audio features. This module simplifies
+  it to binary (keyword present/absent) on the raw waveform; the simplification is ours
 - Quality target (MLPerf Tiny): 90% top-1 accuracy
 - Latency ceiling: <100ms *(TinyTorch classroom threshold, not an MLPerf rule)*
 
@@ -2415,6 +2477,8 @@ it, so these four ceilings exist only to give this harness something to check.
 | `visual_wake_words` | `(1, 96, 96, 3)` | 96×96 RGB vision camera | $\ge 80\%$ | $< 200\text{ ms}$ |
 | `anomaly_detection` | `(1, 640)` | Multi-channel acoustic sensor | $\ge 0.85$ **AUC** upstream, simplified to $\ge 85\%$ accuracy here | $< 50\text{ ms}$ |
 | `image_classification`| `(1, 32, 32, 3)` | 32×32 CIFAR-10 RGB stream | $\ge 85\%$ (ResNet-8) | $< 150\text{ ms}$ |
+
+The image shapes are listed channels-last. `run_standard_benchmark` transposes the images it generates to channels-first, `(1, 3, 96, 96)` and `(1, 3, 32, 32)`, because Module 09's `Conv2d` expects that order.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "tinymlperf-init", "solution": true}
@@ -2432,8 +2496,8 @@ class MLPerf:
 
     EXAMPLE:
     >>> perf = MLPerf()
-    >>> results = perf.run_standard_benchmark(model, 'keyword_spotting')
-    >>> perf.generate_compliance_report(results)
+    >>> result = perf.run_standard_benchmark(model, 'keyword_spotting')
+    >>> perf.generate_compliance_report({'keyword_spotting': result})
     """
 
     def __init__(self, random_seed: int = 42):
@@ -2889,7 +2953,7 @@ the `_run_latency_test` and `_run_accuracy_test` helpers into the full protocol:
 | **Input Synthesis** | Seeded random generation (`seed=42`) | Generates $N$ reproducible synthetic tensors or consumes empirical inputs |
 | **Latency Sampling** | `_run_latency_test()` | 10% warmup discard, per-run latency distribution |
 | **Quality Evaluation** | `_run_accuracy_test()` | Top-1 accuracy score across measured predictions |
-| **Compliance Gating** | Threshold comparison | $\text{compliant} \iff (\text{accuracy} \ge \text{target}) \land (p_{90} \le \text{limit})$ |
+| **Compliance Gating** | Threshold comparison | $\text{compliant} \iff (\text{accuracy} \ge \text{target}) \land (p_{90} \le \text{limit})$, and only when the caller passed `labels` |
 
 ### Which Latency Statistic Gates, and How Many Samples It Needs
 
@@ -2927,8 +2991,8 @@ def mlperf_run_standard_benchmark(self, model: Any, benchmark_name: str,
     """
     Run a standardized MLPerf benchmark.
 
-    Pass your own `test_inputs` (a list of Tensors of the task's input shape)
-    and `labels` to measure a real test set; without them the inputs are
+    Pass your own `test_inputs` (a list of Tensors of the task's input shape,
+    images channels-first, e.g. (1, 3, 32, 32)) and `labels` to measure a real test set; without them the inputs are
     deterministic random data and the labels synthetic, so the protocol runs
     but the accuracy number means nothing.
 
@@ -3032,7 +3096,8 @@ def mlperf_run_standard_benchmark(self, model: Any, benchmark_name: str,
 
     print(f"   Results: {accuracy:.1%} accuracy, {p90_latency:.1f}ms p90 latency (gated), "
           f"{mean_latency:.1f}ms mean")
-    print(f"   Compliance: {'✅ PASS' if results['compliant'] else '❌ FAIL'}")
+    reason = " (synthetic labels never pass)" if labels is None else ""
+    print(f"   Compliance: {'✅ PASS' if results['compliant'] else '❌ FAIL'}{reason}")
 
     return results
     ### END SOLUTION
@@ -3324,7 +3389,7 @@ def mlperf_generate_compliance_report(self, results: Dict[str, Dict[str, Any]],
     # Generate and save human-readable summary
     summary_text = self._format_compliance_summary(report_data)
 
-    summary_path = output_path.replace('.json', '_summary.md')
+    summary_path = output_path.removesuffix('.json') + '_summary.md'
     with open(summary_path, 'w', encoding='utf-8') as f:
         f.write(summary_text)
 
@@ -3520,12 +3585,12 @@ Before implementing the comparison function, let's understand what makes optimiz
 
 ### Why Optimization Comparison is Complex
 
-When you optimize a model, you make trade-offs across multiple dimensions simultaneously:
+When you optimize a model, you make trade-offs across multiple dimensions simultaneously. The values below are illustrative, not measurements.
 
 | Optimization Technique | Accuracy Impact ($\Delta \text{Acc}$) | Latency Speedup | Memory Reduction | Energy Savings | Primary Trade-Off |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Quantization** (INT8 from FP32) | $-5\%$ | $2.1\times$ | $4.0\times$ | $1.8\times$ | Precision loss in low dynamic range |
-| **Structured Pruning** | $-2\%$ | $1.4\times$ | $3.2\times$ | $1.3\times$ | Sparse memory access vs density |
+| **Structured Pruning** | $-2\%$ | $1.4\times$ | $3.2\times$ | $1.3\times$ | Whole channels removed vs accuracy |
 | **Knowledge Distillation** | $-8\%$ | $1.9\times$ | $1.5\times$ | $1.7\times$ | Dark knowledge transfer fidelity |
 
 The challenge: Which is "best"? It depends entirely on your deployment constraints.
@@ -3550,7 +3615,7 @@ Our comparison engine implements a decision framework that:
 | **Accuracy-Preservation** | $\max_{\theta} \text{Accuracy}(\theta)$ | $\text{Latency}(\theta) \le \text{Lat}_{\text{max}}$ | Medical diagnostics, legal review |
 | **Balanced Deployment** | $\max_{\theta} \big[\alpha \frac{\text{Acc}}{\text{Acc}_0} + \beta \frac{\text{Lat}_0}{\text{Lat}} + \gamma \frac{\text{Mem}_0}{\text{Mem}}\big]$ | Multi-objective budget | Edge mobile, client-side web |
 
-This principled approach ensures recommendations match real deployment needs.
+`_generate_recommendations` applies the objectives but not the constraints, and its balanced score also counts energy and caps each speedup at 5. It takes the best ratio on each axis, so check your own accuracy target and latency limit before you act on a pick.
 """
 
 # %% [markdown]
@@ -3759,8 +3824,9 @@ def _generate_recommendations(all_improvements: Dict[str, Dict[str, float]]) -> 
     best_accuracy = None
     best_overall = None
 
-    best_latency_score = 0
-    best_memory_score = 0
+    # A ratio of 1.0 is the baseline itself, so a slower or larger variant is never picked
+    best_latency_score = 1.0
+    best_memory_score = 1.0
     best_accuracy_score = 0
     best_overall_score = 0
 
@@ -3800,12 +3866,14 @@ def _generate_recommendations(all_improvements: Dict[str, Dict[str, float]]) -> 
     return {
         'for_latency_critical': {
             'model': best_latency,
-            'reason': f"Best latency improvement: {best_latency_score:.2f}x faster",
+            'reason': (f"Best latency improvement: {best_latency_score:.2f}x faster" if best_latency
+                       else "No variant is faster than the baseline"),
             'use_case': "Real-time applications, edge devices with strict timing requirements"
         },
         'for_memory_constrained': {
             'model': best_memory,
-            'reason': f"Best memory reduction: {best_memory_score:.2f}x smaller",
+            'reason': (f"Best memory reduction: {best_memory_score:.2f}x smaller" if best_memory
+                       else "No variant is smaller than the baseline"),
             'use_case': "Mobile devices, IoT sensors, embedded systems"
         },
         'for_accuracy_preservation': {
@@ -3993,7 +4061,7 @@ def analyze_optimization_techniques(base_model: Any, optimized_models: List[Any]
         print(f"\n{opt_name}:")
         for metric, value in improvements.items():
             if 'speedup' in metric:
-                print(f"  {metric}: {value:.2f}x improvement")
+                print(f"  {metric}: {value:.2f}x (baseline / optimized)")
             elif 'retention' in metric:
                 print(f"  {metric}: {value:.1%}")
 
@@ -4005,8 +4073,7 @@ def analyze_optimization_techniques(base_model: Any, optimized_models: List[Any]
 
     print("\n🎯 Recommendations:")
     for use_case, rec in recommendations.items():
-        if rec['model']:
-            print(f"  {use_case}: {rec['model']} - {rec['reason']}")
+        print(f"  {use_case}: {rec['model'] or 'keep the baseline'} - {rec['reason']}")
 
     if scratch is not None:
         scratch.cleanup()
@@ -4493,11 +4560,11 @@ so the overhead a measurement pays is $\delta_{\text{timer}} \approx 70\text{ ns
   $$\text{Relative Error} = \frac{\delta_{\text{timer}}}{T_{\text{exec}}} = \frac{0.07\text{ }\mu\text{s}}{1000\text{ }\mu\text{s}} \times 100\% = \mathbf{0.007\%}$$
   Negligible, and this is the usual case. Timer overhead is almost never what
   distorts a benchmark; OS scheduling ($\delta_{\text{OS}}$, microseconds to
-  milliseconds) is, and it is three to five orders of magnitude larger.
+  milliseconds) is, and it is one to four orders of magnitude larger.
 - **Below what execution time does timer overhead exceed $1\%$?**
   $$T_{\text{exec}} < \frac{\delta_{\text{timer}}}{0.01} = \frac{70\text{ ns}}{0.01} = 7\text{ }\mu\text{s}$$
   *Systems implication: individual operator timing only becomes clock-limited in the
-  single-digit-microsecond range, which is roughly one $256 \times 256$ matmul. Below
+  single-digit-microsecond range, the range of a small matrix multiply. Below
   that, amortize by running an internal loop of $K = 100\text{--}1000$ iterations
   inside one timer block and dividing. Note what the amortization does and does not
   buy. It removes the clock cost, and it leaves the $\delta_{\text{OS}}$ term
@@ -4661,7 +4728,7 @@ Congratulations! You have built a professional, statistically rigorous benchmark
 - **The Critical Value Matters**: At $n = 10$ the normal constant $1.96$ reports an interval $13\%$ narrower than $t_{0.975,9} = 2.262$ allows. A CI is a claim, and the claim has to match the estimator.
 - **Metric Dimensionality**: Optimizing for speed without tracking memory or accuracy creates brittle models that fail silent SLA requirements.
 - **Filtering Is Not Choosing**: A Pareto frontier removes the variants nothing could justify and ranks nothing. Any single "best overall" number is a weighting, and a weighting that is not printed is a decision nobody reviewed.
-- **Hardware Realities**: A `perf_counter()` call costs about $35\text{ ns}$, so timer overhead only matters below roughly $7\text{ }\mu\text{s}$ of work. Scheduling jitter, three to five orders of magnitude larger, is what actually distorts a benchmark.
+- **Hardware Realities**: A `perf_counter()` call costs about $35\text{ ns}$, so timer overhead only matters below roughly $7\text{ }\mu\text{s}$ of work. Scheduling jitter, one to four orders of magnitude larger, is what actually distorts a benchmark.
 - **Percentiles Need Samples**: A $p_{99}$ over five samples is the maximum wearing a percentile's name, which is why MLPerf's server scenario mandates hundreds of thousands of queries.
 - **Production Integration**: Objective compliance checks and machine-readable JSON reports bridge experimental training to operational deployment.
 
@@ -4670,5 +4737,5 @@ Your benchmarking framework completes the Optimization Tier. Every component, fr
 
 Export with: `tito module complete 19`
 
-**Next**: Module 20 (Capstone) will integrate every single concept into an end-to-end production ML system!
+**Next**: In Module 20 (Capstone), you will benchmark a small model, prune and quantize it, measure it again, and record both results in one validated submission!
 """

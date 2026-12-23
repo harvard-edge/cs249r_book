@@ -34,7 +34,7 @@ Welcome to Module 11! You're about to build embedding layers that convert discre
 | **Modules 01–08** | Foundation & Training | `Tensor`, `Function`, `Linear`, `SGD`, `Adam`, `Trainer` | Completed |
 | **Modules 09–10** | Vision & Tokenization | `Conv2d`, `MaxPool2d`, `BPETokenizer`, `CharTokenizer` | Completed |
 | **Module 11** | **Continuous Embeddings** | `Embedding`, `PositionalEncoding`, `create_sinusoidal_embeddings`, `EmbeddingLayer` | **Active Subsystem** |
-| **Modules 12–13** | Language & Attention | `MultiHeadAttention`, `TransformerBlock`, `CausalSelfAttention` | Downstream Consumers |
+| **Modules 12–13** | Language & Attention | `MultiHeadAttention`, `TransformerBlock`, `create_causal_mask` | Downstream Consumers |
 
 ## 🎯 Learning Objectives
 By the end of this module, you will:
@@ -191,7 +191,7 @@ $$H_{b, t, :} = E_{\text{token}}[X_{b, t}, :] + P[t, :]$$
 | **Learned Positional** | $P \in \mathbb{R}^{T_{\text{max}} \times d_{\text{embed}}}$ | $T_{\text{max}} \times d_{\text{embed}}$ | Hard limit at $T_{\text{max}}$ (crashes if $T > T_{\text{max}}$) | BERT, GPT-2, OPT |
 | **Sinusoidal Positional** | $P_{(t, 2i)} = \sin\left(\frac{t}{10000^{2i/d}}\right)$ | $0$ (fixed math function) | Extrapolates to arbitrary $T$ | Original Transformer (Vaswani et al.) |
 | **Rotary (RoPE)** | Complex 2D rotation $\mathbf{R}_{\Theta, t}^d \mathbf{q}_t$ | $0$ (applied to Q/K vectors) | Superior relative length generalization | Llama 2/3, Mistral, Gemma |
-| **Relative Bias (ALiBi)** | Attention logit bias $-m \cdot \vert i - j \vert$ | $0$ (linear penalty in attention) | Extrapolates to $10\times$ training length | BLOOM, Falcon, MPT |
+| **Relative Bias (ALiBi)** | Attention logit bias $-m \cdot \vert i - j \vert$ | $0$ (linear penalty in attention) | Extrapolates to $10\times$ training length | BLOOM, MPT |
 """
 
 # %% [markdown]
@@ -384,7 +384,8 @@ class Embedding:
         TODO: Implement embedding lookup with validation and gradient tracking
 
         APPROACH:
-        1. Validate indices are within [0, vocab_size)
+        1. Validate indices: raise a ValueError that mentions "finite integers" if any
+           is not a whole number, and a ValueError if any is outside [0, vocab_size)
         2. Run the lookup through EmbeddingFunction.apply: its forward does the
            numpy advanced indexing weight[indices], and apply() records it for backward
 
@@ -500,6 +501,19 @@ def test_unit_embedding():
     params = embed.parameters()
     assert len(params) == 1, "Should have 1 parameter"
 
+    # Test 5: Each ID returns its own row, and an ID that names no row is refused
+    assert np.allclose(batch_output.data[1, 0], embed.weight.data[4]), "Token 4 should return row 4 of the weight table"
+    for bad_id, word in ((-1, ""), (100, ""), (0.5, "finite integers")):
+        result = "no error"
+        try:
+            embed.forward(Tensor([1, bad_id]))
+        except Exception as e:
+            result = f"{type(e).__name__}: {e}"
+        assert result.startswith("ValueError") and word in result, (
+            f"Token ID {bad_id} is not a whole number in [0, 100): check the IDs before the lookup and raise "
+            f"a ValueError (mention 'finite integers' when an ID is not a whole number). Got {result}"
+        )
+
     print("✅ Embedding layer works correctly!")
 
 if __name__ == "__main__":
@@ -552,6 +566,16 @@ def test_unit_embedding_backward():
     )
     assert np.allclose(grad[3], [0.0, 0.0]), (
         f"Row 3 is never looked up so its gradient must stay zero, got {grad[3]}"
+    )
+
+    # A batch of IDs, with a different gradient at every position
+    embed = Embedding(vocab_size=4, embed_dim=2)
+    batch_output = embed.forward(Tensor([[0, 2], [0, 1]]))
+    batch_output.backward(np.array([[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]]))
+    expected = [[6.0, 8.0], [7.0, 8.0], [3.0, 4.0], [0.0, 0.0]]
+    assert np.allclose(embed.weight.grad, expected), (
+        "Each row should sum the grad_output of the positions that used it. Flatten the indices and "
+        f"reshape grad_output to (num_indices, embed_dim). Expected {expected}, got {embed.weight.grad}"
     )
 
     print("✅ Embedding gradients accumulate correctly!")
@@ -851,14 +875,14 @@ where $pos \in [0, T-1]$ denotes sequence index and $i \in [0, d_{\text{embed}}/
 
 ### Numerical Fingerprint Across Channels ($d_{\text{embed}} = 8$)
 
-The wavelengths form a geometric progression from $2\pi$ to $10{,}000 \cdot 2\pi$. High-frequency channels alternate rapidly, while low-frequency channels change slowly across sequence steps:
+The wavelengths form a geometric progression from $2\pi$ toward $10{,}000 \cdot 2\pi$ (at $d_{\text{embed}} = 8$ the longest is $1{,}000 \cdot 2\pi$). High-frequency channels alternate rapidly, while low-frequency channels change slowly across sequence steps:
 
 | Position | Dim 0 ($\sin, \omega_0$) | Dim 1 ($\cos, \omega_0$) | Dim 2 ($\sin, \omega_1$) | Dim 3 ($\cos, \omega_1$) | Dim 4 ($\sin, \omega_2$) | Dim 5 ($\cos, \omega_2$) | Dim 6 ($\sin, \omega_3$) | Dim 7 ($\cos, \omega_3$) |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **$pos = 0$** | $+0.000$ | $+1.000$ | $+0.000$ | $+1.000$ | $+0.000$ | $+1.000$ | $+0.000$ | $+1.000$ |
-| **$pos = 1$** | $+0.841$ | $+0.540$ | $+0.099$ | $+0.995$ | $+0.010$ | $+1.000$ | $+0.001$ | $+1.000$ |
-| **$pos = 2$** | $+0.909$ | $-0.416$ | $+0.198$ | $+0.980$ | $+0.020$ | $+1.000$ | $+0.002$ | $+1.000$ |
-| **$pos = 3$** | $+0.141$ | $-0.990$ | $+0.295$ | $+0.956$ | $+0.030$ | $+1.000$ | $+0.003$ | $+1.000$ |
+| **$pos = 1$** | $+0.841$ | $+0.540$ | $+0.100$ | $+0.995$ | $+0.010$ | $+1.000$ | $+0.001$ | $+1.000$ |
+| **$pos = 2$** | $+0.909$ | $-0.416$ | $+0.199$ | $+0.980$ | $+0.020$ | $+1.000$ | $+0.002$ | $+1.000$ |
+| **$pos = 3$** | $+0.141$ | $-0.990$ | $+0.296$ | $+0.955$ | $+0.030$ | $+1.000$ | $+0.003$ | $+1.000$ |
 
 ### Mathematical Elegance: Relative Linear Projections
 By the angle addition theorem:
@@ -872,7 +896,7 @@ For any fixed offset $k$, $PE_{pos + k}$ is a **linear transformation** of $PE_{
 r"""
 ### Vectorized Sinusoidal Table Construction
 
-To avoid numerical underflow when computing $10000^{2i/d}$, we compute the frequency divisor in log-space:
+We compute the frequency divisor in log-space, the form most libraries use. It gives the same values as $1/10000^{2i/d}$:
 
 $$\omega_i = \exp\left(-\frac{2i}{d_{\text{embed}}} \cdot \ln(10000)\right)$$
 
@@ -902,10 +926,11 @@ def _compute_sinusoidal_table(max_len: int, embed_dim: int) -> np.ndarray:
     APPROACH:
     1. Create position indices as column vector: (max_len, 1)
     2. Compute frequency scaling (div_term) using exponential decay
-    3. Initialize zeros matrix of shape (max_len, embed_dim)
+    3. Initialize a float32 zeros matrix of shape (max_len, embed_dim)
     4. Fill even columns with sin(position * div_term)
     5. Fill odd columns with cos(position * div_term)
-    6. Handle odd embed_dim gracefully
+    6. If embed_dim is odd there is one fewer cosine column, so use
+       div_term[:embed_dim // 2] for the cosines
 
     EXAMPLE:
     >>> table = _compute_sinusoidal_table(4, 8)
@@ -1142,10 +1167,10 @@ Now let's assemble the complete production embedding pipeline that combines disc
 ### Why Scale by $\sqrt{d_{\text{embed}}}$?
 The argument in Vaswani et al. (2017) rests on the initializer that paper uses. It assumes $W_{\text{token}} \sim \mathcal{N}(0, 1/d_{\text{embed}})$, so each token row has norm $\mathcal{O}(1)$ and individual elements have typical magnitude $\mathcal{O}(1/\sqrt{d_{\text{embed}}})$.
 - Fixed sinusoidal encodings $P$ have amplitude on $[-1, 1]$ with variance $\approx 0.5$, so a row of $P$ has norm $\sqrt{d_{\text{embed}}/2} = 16.0$ at $d_{\text{embed}} = 512$.
-- Adding $P$ to an unscaled $E$ therefore lets the position signal drown out lexical identity by a factor of $\sqrt{d_{\text{embed}}}$ (at $d_{\text{embed}} = 512$ that is $\sqrt{512} \approx 22.6\times$).
+- Adding $P$ to an unscaled $E$ therefore lets the position signal drown out lexical identity by a factor of $\sqrt{d_{\text{embed}}/2}$ (at $d_{\text{embed}} = 512$ that is $16\times$).
 - Multiplying $E$ by $\sqrt{d_{\text{embed}}}$ balances the two signals before they enter the first self-attention block.
 
-**TinyTorch does not use that initializer, and the numbers move.** `Embedding.__init__` uses Xavier-uniform over $V + d_{\text{embed}}$, so the row variance is governed by the *vocabulary*, not by $d_{\text{embed}}$ alone. Measured at $V = 50{,}000$ and $d_{\text{embed}} = 512$, the weight variance is $3.96 \times 10^{-5}$ against the paper's $1/d_{\text{embed}} = 1.95 \times 10^{-3}$, about $50\times$ smaller, and a token row has norm $0.14$ rather than $\mathcal{O}(1)$. The real pre-scaling imbalance is then roughly $110\times$, not $22.6\times$, and after multiplying by $\sqrt{512}$ the token row reaches only $3.2$, so sinusoidal positions still dominate by about $5\times$. The scaling is the right idea, but its exact factor is tuned to an initializer this module does not use. Switching `Embedding.__init__` to $\mathcal{N}(0, 1/d_{\text{embed}})$ would make $\sqrt{d_{\text{embed}}}$ the exactly correct correction.
+**TinyTorch does not use that initializer, and the numbers move.** `Embedding.__init__` uses Xavier-uniform over $V + d_{\text{embed}}$, so the row variance is governed by the *vocabulary*, not by $d_{\text{embed}}$ alone. Measured at $V = 50{,}000$ and $d_{\text{embed}} = 512$, the weight variance is $3.96 \times 10^{-5}$ against the paper's $1/d_{\text{embed}} = 1.95 \times 10^{-3}$, about $50\times$ smaller, and a token row has norm $0.14$ rather than $\mathcal{O}(1)$. The real pre-scaling imbalance is then roughly $110\times$, not $16\times$, and after multiplying by $\sqrt{512}$ the token row reaches only $3.2$, so sinusoidal positions still dominate by about $5\times$. The scaling is the right idea, but its exact factor is tuned to an initializer this module does not use. Switching `Embedding.__init__` to $\mathcal{N}(0, 1/d_{\text{embed}})$ would bring the two row norms within a factor of $\sqrt{2}$.
 
 ---
 
@@ -1231,7 +1256,7 @@ class EmbeddingLayer:
                 f"Unknown positional encoding type: '{pos_encoding}'\n"
                 f"  ❌ pos_encoding must be 'learned', 'sinusoidal', or None\n"
                 f"  💡 'learned' = trainable position embeddings (task-specific but fixed max length)\n"
-                f"     'sinusoidal' = mathematical sin/cos patterns (no parameters, can extrapolate)\n"
+                f"     'sinusoidal' = mathematical sin/cos patterns (no parameters, table of max_seq_len rows)\n"
                 f"     None = no positional encoding (order-agnostic model)\n"
                 f"  🔧 Use: EmbeddingLayer(..., pos_encoding='learned') or pos_encoding='sinusoidal'"
             )
@@ -1550,7 +1575,7 @@ def analyze_embedding_memory_scaling():
         print(f"{name:<15} {vocab_size:<12,} {embed_dim:<12} {memory_mb:<15.1f} {params_m:<15.2f}")
 
     print("\n💡 Key Insights:")
-    print("• Embedding tables often dominate model memory (especially for large vocabularies)")
+    print("• Embedding tables can take a large share of model memory (small models with large vocabularies)")
     print("• Memory scales linearly with vocab_size × embed_dim")
     print("• Consider vocabulary pruning for memory-constrained environments")
 
@@ -1565,7 +1590,7 @@ def analyze_embedding_memory_scaling():
     print(f"No PE:          0.0 MB (0 parameters)")
 
     print("\n🚀 Production Implications:")
-    print("• GPT-3's embedding table: ~2.4 GB in FP32, ~1.2 GB in FP16 (50K vocab × 12K dims)")
+    print("• GPT-3's embedding table: ~2.5 GB in FP32, ~1.2 GB in FP16 (50K vocab × 12K dims)")
     print("• Learned PE adds memory but may improve task-specific performance")
     print("• Sinusoidal PE avoids gradient/optimizer storage; extend its table for longer sequences")
 
@@ -1869,8 +1894,8 @@ You implemented an embedding table with $V = 50{,}000$ and $d_{\text{embed}} = 5
 **2. The Untied Weights and Optimizer State Tax**:
 - **Untied Weights**: In architectures with separate input embedding and output classification heads (e.g. Llama models), this memory cost is paid twice, consuming $2 \times 102.4\text{ MB} = \mathbf{204.8\text{ MB}}$ in FP32.
 - **Adam Optimizer State**: For each parameter, Adam stores a 32-bit first moment ($m_t$) and 32-bit second moment ($v_t$), plus the gradient ($g_t$) and FP32 master weight ($16\text{ bytes/param}$ total during mixed-precision training):
-  $$\text{Optimizer Memory} = 25.6\text{M} \times 16\text{ B} = \mathbf{409.6\text{ MB}}$$
-  The optimizer states for the embedding table alone consume $4\times$ the storage of the forward weights!
+  $$\text{Training Memory} = 25.6\text{M} \times 16\text{ B} = \mathbf{409.6\text{ MB}}$$
+  Training state for the embedding table (weight, gradient, and both moments) takes $4\times$ the storage of the weights alone.
 
 ---
 
@@ -1900,7 +1925,7 @@ You evaluated both learned and sinusoidal positional encodings.
 **1. Parameter Budget**:
 - Learned PE ($T_{\text{max}} = 2{,}048$, $d_{\text{embed}} = 512$):
   $$\text{Parameters} = 2{,}048 \times 512 = \mathbf{1{,}048{,}576\text{ parameters}} \quad (4.19\text{ MB in FP32})$$
-- Sinusoidal PE: Exactly **$0$ trainable parameters** (generated deterministically on the fly).
+- Sinusoidal PE: Exactly **$0$ trainable parameters** (computed from a formula).
 
 **2. Failure Modes & Extrapolation Ceiling**:
 - When fed a sequence of length $T = 2{,}049$, learned positional encoding crashes (`ValueError: Sequence runs past the maximum: positions 0..2048 with max_seq_len=2048`). The model has no parameter vector for position index $2{,}048$ and cannot process the token without architectural surgery and retraining.
@@ -1949,7 +1974,8 @@ together. The gradient put them there, which is exactly how a real model ends up
 similar words near each other.
 
 Watch the last line too. Only the two rows that appeared in the batch receive any gradient
-at all, which is the sparsity that makes a 50,000-row table affordable to train.
+at all. TinyTorch still stores a full-size gradient array. Production libraries can store
+only the rows that were used.
 
 In the next module, you'll use attention to let these embeddings interact with each other.
 """
@@ -1989,7 +2015,7 @@ def demo_embeddings():
     print(f"After 20 steps,  cos(token 5, token 10) = {cosine(5, 10):+.3f}  (pulled together)")
     print(f"Rows that received any gradient: {touched} of {embed.vocab_size}")
 
-    print("\n✨ The geometry is learned, and only the rows you looked up are updated!")
+    print("\n✨ The geometry is learned, and only the rows you looked up received a gradient!")
 
 # %%
 if __name__ == "__main__":
@@ -2014,7 +2040,7 @@ Congratulations! You've built a complete embedding system that transforms discre
 - **Memory scaling**: Embedding tables grow linearly with vocab_size x embed_dim
 - **Lookup efficiency**: O(1) address arithmetic per token, though a table too large for cache still slows the gather down
 - **Positional trade-offs**: Learned PE is task-specific; sinusoidal PE extrapolates to longer sequences
-- **Production patterns**: GPT-3's embedding table alone uses ~2.4 GB in FP32 (~1.2 GB in FP16)
+- **Production patterns**: GPT-3's embedding table alone uses ~2.5 GB in FP32 (~1.2 GB in FP16)
 
 ### Ready for Next Steps
 Your embeddings implementation enables attention mechanisms and transformer architectures.

@@ -73,7 +73,7 @@ This module depends on Tensor and Activations.
 Ensure previous modules are completed and exported.
 
 **Dependency Flow**:
-$$\underbrace{\text{Module 01: Tensor}}_{\text{Data Container and Autograd}} \longrightarrow \underbrace{\text{Module 02: Activations}}_{\text{Nonlinear Functions}} \longrightarrow \underbrace{\text{Module 03: Layers}}_{\text{Parametric Architecture}}$$
+$$\underbrace{\text{Module 01: Tensor}}_{\text{Data Container and Operations}} \longrightarrow \underbrace{\text{Module 02: Activations}}_{\text{Nonlinear Functions}} \longrightarrow \underbrace{\text{Module 03: Layers}}_{\text{Parametric Architecture}}$$
 
 Students completing this module will have built the neural network
 layers that enable multi-layer architectures.
@@ -141,7 +141,7 @@ There is one layout difference worth knowing before you read PyTorch source. `to
 
 ### Weight Initialization: Preserving Signal Variance
 
-Random initialization is crucial for breaking symmetry and preventing signals from exploding or vanishing across deep cascades:
+If every weight started equal, all the hidden units in a layer would compute the same value and receive the same update, so they would never become different detectors. Random values break that symmetry. Random initialization is also crucial for preventing signals from exploding or vanishing across deep cascades:
 
 <div align="center">
   <img src="variance_waterfall.svg" alt="Signal Variance Across Layers" width="680px">
@@ -395,7 +395,9 @@ class Linear(Layer):
         APPROACH:
         1. Matrix multiply input with weights: xW
         2. Add bias if it exists
-        3. Return result as new Tensor
+        3. Return the Tensor those operations produce. Do not unwrap it to .data
+           and rewrap it, because Module 06 will follow the Tensor operations to
+           compute gradients
 
         EXAMPLE:
         >>> layer = Linear(3, 2)
@@ -504,6 +506,18 @@ def test_unit_linear_layer():
     assert len(params) == 2  # Weight and bias
     assert params[0] is layer.weight
     assert params[1] is layer.bias
+
+    # Hand-checkable values: identity weights, so y = x + b
+    small = Linear(2, 2)
+    small.weight.data = np.array([[1, 0], [0, 1]], dtype=np.float32)
+    small.bias.data = np.array([10, 20], dtype=np.float32)
+    y = small.forward(Tensor([[1, 2], [3, 4]]))
+    assert np.allclose(y.data, [[11, 22], [13, 24]]), f"y should be xW + b, got {y.data}"
+
+    small_no_bias = Linear(2, 2, bias=False)
+    small_no_bias.weight.data = np.array([[1, 0], [0, 1]], dtype=np.float32)
+    y = small_no_bias.forward(Tensor([[1, 2]]))
+    assert np.allclose(y.data, [[1, 2]]), f"With bias=False, y should be xW, got {y.data}"
 
     print("✅ Linear layer works correctly!")
 
@@ -774,7 +788,8 @@ class Dropout(Layer):
         1. Use _should_apply_dropout to check if dropout is needed
         2. Handle the special case p=1 (drop everything)
         3. Use _generate_dropout_mask to create the scaled mask
-        4. Element-wise multiply input by the mask
+        4. Element-wise multiply input by the mask. Use the Tensor *, not .data,
+           so that Module 06 can follow the operation
 
         EXAMPLE:
         >>> dropout = Dropout(0.5)
@@ -933,6 +948,97 @@ if __name__ == "__main__":
 
 # %% [markdown]
 """
+### 🧪 Unit Test: Dropout Layer
+
+This test validates our Dropout layer implementation works correctly.
+
+**What we're testing**: Training vs inference behavior, probability scaling, randomness
+**Why it matters**: Essential for preventing overfitting in neural networks
+**Expected**: Correct masking during training, passthrough during inference
+"""
+
+# %% nbgrader={"grade": true, "grade_id": "test-dropout", "locked": true, "points": 10}
+def test_unit_dropout_layer():
+    """🧪 Test Dropout layer implementation."""
+    # Isolate this graded test from earlier cells and preserve the learner's RNG.
+    global rng
+    previous_rng = rng
+    rng = np.random.default_rng(7)
+    try:
+        print("🧪 Unit Test: Dropout Layer...")
+
+        # Test dropout creation
+        dropout = Dropout(0.5)
+        assert dropout.p == 0.5
+
+        # Test inference mode (should pass through unchanged)
+        x = Tensor([1, 2, 3, 4])
+        y_inference = dropout.forward(x, training=False)
+        assert np.array_equal(x.data, y_inference.data), "Inference should pass through unchanged"
+
+        # Test training mode with zero dropout (should pass through unchanged)
+        dropout_zero = Dropout(0.0)
+        y_zero = dropout_zero.forward(x, training=True)
+        assert np.array_equal(x.data, y_zero.data), "Zero dropout should pass through unchanged"
+
+        # Test training mode with full dropout (should zero everything)
+        dropout_full = Dropout(1.0)
+        y_full = dropout_full.forward(x, training=True)
+        assert np.allclose(y_full.data, 0), "Full dropout should zero everything"
+
+        # Test training mode with partial dropout
+        # Note: This is probabilistic, so we test statistical properties
+        x_large = Tensor(np.ones((1000,)))  # Large tensor for statistical significance
+        y_train = dropout.forward(x_large, training=True)
+
+        # Count non-zero elements (approximately 50% should survive)
+        non_zero_count = np.count_nonzero(y_train.data)
+        expected = 500
+        # Use 3-sigma bounds: std = sqrt(n*p*(1-p)) = sqrt(1000*0.5*0.5) ≈ 15.8
+        std_error = np.sqrt(1000 * 0.5 * 0.5)
+        lower_bound = expected - 3 * std_error  # ≈ 453
+        upper_bound = expected + 3 * std_error  # ≈ 547
+        assert lower_bound < non_zero_count < upper_bound, \
+            f"Expected {expected}±{3*std_error:.0f} survivors, got {non_zero_count}"
+
+        # Test scaling (surviving elements should be scaled by 1/(1-p) = 2.0)
+        surviving_values = y_train.data[y_train.data != 0]
+        expected_value = 2.0  # 1.0 / (1 - 0.5)
+        assert np.allclose(surviving_values, expected_value), f"Surviving values should be {expected_value}"
+
+        # With no argument, the layer's own flag decides
+        dropout.eval()
+        assert np.array_equal(dropout.forward(x_large).data, x_large.data), \
+            "After eval(), forward(x) should pass x through; check that training=None uses self.training"
+        dropout.train()
+        assert np.any(dropout.forward(x_large).data == 0), "After train(), forward(x) should drop elements"
+
+        # Test no parameters
+        params = dropout.parameters()
+        assert len(params) == 0, "Dropout should have no parameters"
+
+        # Test invalid probability
+        try:
+            Dropout(-0.1)
+            assert False, "Should raise ValueError for negative probability"
+        except ValueError:
+            pass
+
+        try:
+            Dropout(1.1)
+            assert False, "Should raise ValueError for probability > 1"
+        except ValueError:
+            pass
+
+        print("✅ Dropout layer works correctly!")
+    finally:
+        rng = previous_rng
+
+if __name__ == "__main__":
+    test_unit_dropout_layer()
+
+# %% [markdown]
+"""
 ## 🏗️ Sequential: Layer Container for Composition
 
 `Sequential` chains layers together, calling forward() on each in order.
@@ -1029,90 +1135,6 @@ class Sequential:
 
 
 # %% [markdown]
-"""
-### 🧪 Unit Test: Dropout Layer
-
-This test validates our Dropout layer implementation works correctly.
-
-**What we're testing**: Training vs inference behavior, probability scaling, randomness
-**Why it matters**: Essential for preventing overfitting in neural networks
-**Expected**: Correct masking during training, passthrough during inference
-"""
-
-# %% nbgrader={"grade": true, "grade_id": "test-dropout", "locked": true, "points": 10}
-def test_unit_dropout_layer():
-    """🧪 Test Dropout layer implementation."""
-    # Isolate this graded test from earlier cells and preserve the learner's RNG.
-    global rng
-    previous_rng = rng
-    rng = np.random.default_rng(7)
-    try:
-        print("🧪 Unit Test: Dropout Layer...")
-
-        # Test dropout creation
-        dropout = Dropout(0.5)
-        assert dropout.p == 0.5
-
-        # Test inference mode (should pass through unchanged)
-        x = Tensor([1, 2, 3, 4])
-        y_inference = dropout.forward(x, training=False)
-        assert np.array_equal(x.data, y_inference.data), "Inference should pass through unchanged"
-
-        # Test training mode with zero dropout (should pass through unchanged)
-        dropout_zero = Dropout(0.0)
-        y_zero = dropout_zero.forward(x, training=True)
-        assert np.array_equal(x.data, y_zero.data), "Zero dropout should pass through unchanged"
-
-        # Test training mode with full dropout (should zero everything)
-        dropout_full = Dropout(1.0)
-        y_full = dropout_full.forward(x, training=True)
-        assert np.allclose(y_full.data, 0), "Full dropout should zero everything"
-
-        # Test training mode with partial dropout
-        # Note: This is probabilistic, so we test statistical properties
-        x_large = Tensor(np.ones((1000,)))  # Large tensor for statistical significance
-        y_train = dropout.forward(x_large, training=True)
-
-        # Count non-zero elements (approximately 50% should survive)
-        non_zero_count = np.count_nonzero(y_train.data)
-        expected = 500
-        # Use 3-sigma bounds: std = sqrt(n*p*(1-p)) = sqrt(1000*0.5*0.5) ≈ 15.8
-        std_error = np.sqrt(1000 * 0.5 * 0.5)
-        lower_bound = expected - 3 * std_error  # ≈ 453
-        upper_bound = expected + 3 * std_error  # ≈ 547
-        assert lower_bound < non_zero_count < upper_bound, \
-            f"Expected {expected}±{3*std_error:.0f} survivors, got {non_zero_count}"
-
-        # Test scaling (surviving elements should be scaled by 1/(1-p) = 2.0)
-        surviving_values = y_train.data[y_train.data != 0]
-        expected_value = 2.0  # 1.0 / (1 - 0.5)
-        assert np.allclose(surviving_values, expected_value), f"Surviving values should be {expected_value}"
-
-        # Test no parameters
-        params = dropout.parameters()
-        assert len(params) == 0, "Dropout should have no parameters"
-
-        # Test invalid probability
-        try:
-            Dropout(-0.1)
-            assert False, "Should raise ValueError for negative probability"
-        except ValueError:
-            pass
-
-        try:
-            Dropout(1.1)
-            assert False, "Should raise ValueError for probability > 1"
-        except ValueError:
-            pass
-
-        print("✅ Dropout layer works correctly!")
-    finally:
-        rng = previous_rng
-
-if __name__ == "__main__":
-    test_unit_dropout_layer()
-
-# %% [markdown]
 r"""
 ## 🔧 Integration: Bringing It Together
 
@@ -1148,7 +1170,7 @@ Understanding memory allocation lifecycles and computational FLOPs budgets allow
 | Memory Category | Allocation Lifecycle | Sizing Formula | Systems Trade-off |
 |:---|:---|:---|:---|
 | **Parameter Memory** | Static; persistent across epochs | $\sum (D_{\text{in}} \times D_{\text{out}} + D_{\text{out}}) \times 4\text{ B}$ | Scales with network width & depth; resident in GPU VRAM |
-| **Activation Memory** | Dynamic per forward pass; retained for backward | $B \times D_{\text{layer}} \times 4\text{ B}$ per layer | Dominates training footprint; linear in batch size $B$ |
+| **Activation Memory** | Dynamic per forward pass; retained for backward | $B \times D_{\text{layer}} \times 4\text{ B}$ per layer | Linear in batch size $B$; dominates once the batch is large relative to the layer widths |
 | **Temporary Buffer Memory** | Ephemeral during kernel execution | $B \times D_{\text{layer}} \times 4\text{ B}$ (e.g. dropout mask) | Peak allocated at layer forward/backward boundary |
 
 ### Computational Complexity & Hardware Profile
@@ -1228,6 +1250,7 @@ def analyze_layer_performance():
 
     # Add timing measurements
     print("\nLinear Layer Timing Analysis:")
+    print("This cell runs your Python-loop matmul many times and can take a minute or two.")
     print("Batch Size → Time (ms) → Throughput (samples/sec)")
 
     throughputs = []
@@ -1235,11 +1258,11 @@ def analyze_layer_performance():
         x = Tensor(rng.standard_normal((batch_size, 784)))
 
         # Warm up
-        for _ in range(10):
+        for _ in range(2):
             _ = layer.forward(x)
 
-        # Time multiple iterations
-        iterations = 100
+        # Time multiple iterations (fewer for the large batches, which run longer)
+        iterations = max(5, 100 * 32 // max(batch_size, 32))
         start = time.perf_counter()
         for _ in range(iterations):
             _ = layer.forward(x)
@@ -1368,7 +1391,7 @@ Answer these to deepen your understanding of layer operations and their systems 
 - What does this tell you about how hidden layer size affects model capacity?
 - If a Linear(784, 256) layer uses ~800KB of memory, how does this scale?
 
-**Real-world context**: Parameter memory is the floor, not the total. For the 784->256->128->10 network in this module the three layer outputs kept for backward come to 50.4 KB at batch 32, against 940.6 KB of parameters, roughly 0.05x, and even counting the 100.4 KB input batch the activations stay under a fifth of the weights. It would take a batch near 6,000 before the layer outputs alone matched the parameters. The ratio inverts in the architectures you will meet later. A transformer retains per-layer attention scores that grow with the square of the sequence length, and there activation memory really does dominate.
+**Real-world context**: Parameter memory is the floor, not the total. For the 784->256->128->10 network in this module the three layer outputs kept for backward come to 50.4 KB at batch 32, against 940.6 KB of parameters, roughly 0.05x, and even counting the 100.4 KB input batch the activations stay under a fifth of the weights. It would take a batch near 600 before the layer outputs alone matched the parameters. The ratio inverts in the architectures you will meet later. A transformer retains per-layer attention scores that grow with the square of the sequence length, and there activation memory really does dominate.
 
 ---
 
@@ -1411,7 +1434,7 @@ Answer these to deepen your understanding of layer operations and their systems 
 
 **Real-world implications**:
 - Whether the two orderings commute is a property of the specific activation, not a general law about layer order
-- An activation that passes through the origin with a non-negative slope commutes with the mask; anything with a non-zero output at zero does not, and then the ordering changes both the forward values and the training dynamics
+- Only an activation with f(c*x) = c*f(x) for every c >= 0, such as ReLU, commutes with the mask. Sigmoid fails at zero, and Tanh and GELU fail because of the 1/(1-p) scaling. For those the ordering changes both the forward values and the training dynamics
 
 ---
 
@@ -1503,7 +1526,7 @@ Congratulations! You've built the fundamental building blocks that make neural n
   weights once, while the activations kept for backward scale with batch size. For this
   module's 784->256->128->10 network that is 50.4 KB of layer outputs against 940.6 KB of
   parameters at batch 32, so the weights still dominate. Flipping the ratio takes either a
-  batch near 6,000 or a much wider architecture
+  batch near 600 or a much wider architecture
 - **Initialization is not cosmetic**: LeCun scaling (sqrt(1/fan_in)) holds variance at 1.0
   through a linear map, which is exactly what it was derived for. ReLU then zeros half the
   signal, so a Linear+ReLU pair loses roughly 2x. Stacking this module's own Linear and

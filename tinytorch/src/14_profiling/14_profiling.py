@@ -582,7 +582,7 @@ def _count_linear_flops(model, input_shape: Tuple[int, ...]) -> int:
 
     HINTS:
     - Use input_shape[-1] so the function works for any batch dimension
-    - Guard the missing-weight case with hasattr(model, 'weight')
+    - Guard the missing-weight case with hasattr(model, 'weight'), using out_features = 1
     - The factor of 2 is the multiply and the add, not the batch
 
     Args:
@@ -638,6 +638,12 @@ def test_unit_count_linear_flops():
     flops_b32 = _count_linear_flops(layer, (32, 128))
     assert flops_b1 == flops_b32, "FLOPs should be batch-independent"
     print("✅ Batch-independent FLOPs confirmed")
+
+    # Test 4: A sequence input runs the layer once per token
+    flops_seq = _count_linear_flops(layer, (2, 5, 128))
+    assert flops_seq == 5 * 128 * 64 * 2, \
+        f"Multiply by the 5 tokens per sample but not by the batch of 2: expected {5*128*64*2}, got {flops_seq}"
+    print("✅ Sequence positions counted")
 
     print("✅ _count_linear_flops works correctly!")
 
@@ -741,6 +747,7 @@ def test_unit_arithmetic_intensity():
                                   ridge_point=a100_ridge)
     assert abs(batched['intensity'] - 16.0) < 1e-9, f"Expected 16.0, got {batched['intensity']}"
     assert batched['regime'] == 'compute', "16 FLOP/B is above the A100 ridge of 9.6"
+    assert batched.get('ridge_point') == a100_ridge, "Return ridge_point in the dict so a table can print it"
     print(f"✅ Batch 32: {batched['intensity']:.2f} FLOP/B -> {batched['regime']}-bound")
 
     # Test 3: Sitting exactly on the ridge counts as compute-bound
@@ -856,6 +863,8 @@ def test_unit_analyze_bottleneck():
     result = _analyze_bottleneck(gflops_per_second=10.0, memory_bandwidth_mbs=500.0)
     assert result['is_memory_bound'] != result['is_compute_bound'], \
         "Memory-bound and compute-bound should be mutually exclusive"
+    assert _analyze_bottleneck(gflops_per_second=10.0, memory_bandwidth_mbs=2000.0)['bottleneck'] == 'memory', \
+        "2000 MB/s is above 10 GFLOP/s x 100 = 1000, so this is memory-bound"
     print(f"✅ Mutually exclusive: bottleneck = {result['bottleneck']}")
 
     print("✅ _analyze_bottleneck works correctly!")
@@ -1074,7 +1083,7 @@ r"""
 Training costs roughly three times what inference costs, and the split is worth
 knowing precisely, one unit forward and two units backward. The backward pass is
 twice the forward because it computes two gradients at every layer, one with
-respect to the inputs, so the chain rule can continue downstream, and one with
+respect to the inputs, so the chain rule can continue to earlier layers, and one with
 respect to the weights, so the optimizer has something to apply.
 
 This 2x is a rule of thumb, not a measurement. It holds well for the dense
@@ -1161,10 +1170,10 @@ if __name__ == "__main__":
 r"""
 ### Optimizer Memory: The Hidden Cost of Adam
 
-Optimizer state is the memory cost people forget. SGD keeps nothing between
+Optimizer state is the memory cost people forget. Plain SGD keeps nothing between
 steps, so it adds nothing. Adam keeps two running averages per parameter, the
-first and second moments built in Module 07, which doubles the gradient-sized
-footprint before a single activation is stored.
+first and second moments built in Module 07, which adds twice the gradient
+memory before a single activation is stored.
 
 For a large model that difference decides whether training fits at all. It is
 also why the choice of optimizer is a systems decision and not only a
@@ -1260,7 +1269,7 @@ against a real model and returns one report.
 | :--- | :--- | :--- |
 | **`count_parameters()`** | Static Model Topology | Iterates tensor weights and biases to sum total element count |
 | **`count_flops()`** | Computational Work | Arithmetic operations ($2 \times M \times K \times N$ for GEMMs) |
-| **`estimate_memory()`** | Memory Footprint | Parameter bytes, activation tensors, gradients, and optimizer buffers |
+| **`measure_memory()`** | Memory Footprint | Parameter bytes, input and output activations, and the traced allocation peak |
 | **`measure_latency()`** | Temporal Wall-Clock | Monotonic interval timer across warm and active forward executions |
 
 These four diagnostic probes are orchestrated by `Profiler.profile_forward_pass(model, input)` into a unified report dictionary.
@@ -1286,7 +1295,7 @@ class Profiler:
     ML model profiler for parameters, FLOPs, memory, and latency.
 
     Measures what pure NumPy can see, and is explicit about the rest. Parameter
-    and FLOP counts are exact. Latency is a median over repeated warm runs.
+    counts are exact, and FLOP counts follow the rules in count_flops. Latency is a median over repeated warm runs.
     Memory is an allocation footprint from tracemalloc, not device bytes moved,
     and the compute peak it divides by is a placeholder constant rather than a
     measured machine. Read the derived rates as relative indicators.
@@ -1414,7 +1423,9 @@ class Profiler:
         Rules cover Linear, Conv2d, flat Sequential chains, and GPT. Pooling
         propagates its output shape but uses the same one-operation-per-input
         estimate as other fallback layers. Custom shape-changing layers need
-        their own counting rule.
+        their own counting rule. Any other class, such as SimpleCNN or a
+        TransformerBlock on its own, falls back to its input size, which is
+        not a FLOP count, so count its layers one by one.
 
         TODO: Implement FLOP counting by dispatching to per-layer-type helpers
 
@@ -1726,6 +1737,9 @@ class Profiler:
         """
         Profile both forward and backward passes for training analysis.
 
+        total_memory_mb covers weights, activations, and gradients. Add the
+        entry for your optimizer from optimizer_memory_estimates.
+
         TODO: Use _estimate_backward_costs and _estimate_optimizer_memory helpers
 
         APPROACH:
@@ -1950,7 +1964,7 @@ $$\text{Memory}_{\text{FP32}} = P \times 4\text{ bytes}, \quad \text{Memory}_{\t
 | Architecture Scale | Parameter Count ($P$) | FP32 Footprint ($4\text{ B}$) | FP16 / BF16 Footprint ($2\text{ B}$) | INT8 Footprint ($1\text{ B}$) | Target Serving Hardware |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **GPT-2 Small** | $124\text{M}$ | $496\text{ MB}$ | $248\text{ MB}$ | $124\text{ MB}$ | Edge device / CPU socket |
-| **GPT-2 Medium** | $350\text{M}$ | $1.40\text{ GB}$ | $700\text{ MB}$ | $350\text{ MB}$ | Single consumer GPU ($4\text{ GB}$) |
+| **GPT-2 Medium** | $355\text{M}$ | $1.42\text{ GB}$ | $710\text{ MB}$ | $355\text{ MB}$ | Single consumer GPU ($4\text{ GB}$) |
 | **GPT-2 Large** | $774\text{M}$ | $3.10\text{ GB}$ | $1.55\text{ GB}$ | $774\text{ MB}$ | Single consumer GPU ($8\text{ GB}$) |
 | **GPT-2 XL** | $1,558\text{M}$ | $6.23\text{ GB}$ | $3.12\text{ GB}$ | $1.56\text{ GB}$ | Single workstation GPU ($16\text{ GB}$) |
 """
@@ -2019,7 +2033,7 @@ FLOPs (Floating Point Operations) quantify theoretical arithmetic work independe
 
 $$\text{FLOP}_{\text{Linear}} = 2 \cdot B \cdot d_{\text{in}} \cdot d_{\text{out}} + \underbrace{B \cdot d_{\text{out}}}_{\text{bias, dropped below}}$$
 
-The bias term is written once for completeness and then ignored, by `_count_linear_flops`, by 📐, and by the table below. For the first row it is $32 \times 3,072 = 98,304$ FLOPs against $150,994,944$, or $0.065\%$, and it stays under a tenth of a percent for any layer worth profiling. Dropping a term you have bounded is different from forgetting it, and knowing which terms you may drop is most of what FLOP accounting is.
+The bias term is written once for completeness and then ignored, by `_count_linear_flops`, by 📐, and by the table below. For the first row it is $32 \times 3,072 = 98,304$ FLOPs against $150,994,944$, or $0.065\%$, and it stays under a tenth of a percent once a layer has more than 500 inputs. Dropping a term you have bounded is different from forgetting it, and knowing which terms you may drop is most of what FLOP accounting is.
 
 $$\text{FLOP}_{\text{Conv2d}} = 2 \cdot B \cdot H_{\text{out}} \cdot W_{\text{out}} \cdot (C_{\text{in}} \cdot k_h \cdot k_w) \cdot C_{\text{out}}$$
 
@@ -2565,7 +2579,7 @@ def analyze_batch_size_effects():
           f"{throughputs[-1] / max(throughputs[0], 1e-9):.2f}.")
     print("Batching cannot buy throughput here, whatever this run happened to show.")
     print("TinyTorch's 2D matmul is an explicit Python loop over output elements, so it")
-    print("runs one iteration per sample. Per-sample cost is constant, total cost is")
+    print("runs out_features iterations per sample. Per-sample cost is constant, total cost is")
     print("exactly linear in batch, leaving nothing to amortize. A vectorized kernel")
     print("would instead show the factor climb as one weight load serves many samples,")
     print("which is what Module 17 adds. Peak memory grows with batch either way, so the")
@@ -2900,7 +2914,8 @@ kernel compute-bound. A faster device does not move a workload toward compute-bo
 moves the ridge point to the right and can strand a kernel that used to be fine. The
 Xeon clears its own ridge by a hair, which is a reminder that $I$ is a property of the
 kernel and the regime is a property of the pairing. (The PCIe H100 is rated at
-$51\text{ TFLOP/s}$ FP32, giving a ridge of $15.2$, which would flip this row.)
+$51\text{ TFLOP/s}$ FP32 but also has a slower memory system, about
+$2{,}000\text{ GB/s}$, so its ridge is $25.5$ and the row stays memory-bound.)
 
 ---
 
@@ -2953,9 +2968,9 @@ $$\eta = \frac{P_{\text{achieved}}}{P_{\text{peak}}} = \frac{10\text{ GFLOP/s}}{
 The hardware compute units are active for only 10% of total elapsed execution time; the system is severely bottlenecked.
 
 #### 2. Root Cause Diagnosis:
-Because doubling batch size does **not** improve arithmetic throughput, the workload is **not** simply under-batched, and it is not short of parallel work to fill the device. Note what this does not rule out. Its arithmetic intensity may still be far below the ridge point, and step 2 below raises it; batching is only one of the ways to do that, and here it is the one that has already failed. The root cause is:
-- **Memory Bandwidth Saturation**: The memory bus between DRAM and processor is already saturated at 100% capacity ($\text{BW}_{\text{achieved}} \approx \text{BW}_{\text{peak}}$). Increasing batch size simply scales compute and memory transfers proportionally, locking throughput at the memory bandwidth ceiling.
-- **Alternative Contributor (Small Sizes)**: High per-call runtime overhead (Python interpreter dispatch latency or asynchronous kernel launch overhead) dominating wall-clock time.
+Because doubling batch size does **not** improve arithmetic throughput, the workload is **not** simply under-batched, and it is not short of parallel work to fill the device. Note what this does not rule out. Its arithmetic intensity may still be far below the ridge point, and step 2 below raises it; batching is only one of the ways to do that, and doubling the batch did not help here. Two mechanisms could explain the unchanged throughput:
+- **Memory Bandwidth Saturation**: The kernel may already approach peak DRAM bandwidth ($\text{BW}_{\text{achieved}} \approx \text{BW}_{\text{peak}}$). If it also reads its weights from DRAM for every sample, doubling the batch doubles both the arithmetic and the weight traffic, so throughput stays at the memory bandwidth ceiling. Measuring the achieved bandwidth would confirm this.
+- **Interpreter Overhead**: Interpreter overhead paid once per output element, as in TinyTorch's Python matmul loop, also holds GFLOP/s constant as the batch grows. A fixed overhead per call does not fit, because a larger batch would spread it over more work and GFLOP/s would rise.
 
 #### 3. Profiling-Guided Optimization Strategy:
 1. **Refuse to write micro-kernel GEMM optimizations**: Optimizing matrix multiply algorithms will yield zero speedup because the ALU is already idle waiting on data.
@@ -2982,7 +2997,7 @@ As formalized by **Amdahl's Law**:
 
 $$S_{\text{overall}} = \frac{1}{(1 - f) + \frac{f}{s}}$$
 
-If an engineering team spends three months optimizing an unprofiled routine that accounts for only $f = 5\%$ of total execution time, even an infinite speedup ($s \to \infty$) improves total system throughput by a negligible **$5.2\%$**. Profiling identifies the true $80\%$ bottlenecks, ensuring that engineering hours directly translate to order-of-magnitude systems acceleration.
+If an engineering team spends three months optimizing an unprofiled routine that accounts for only $f = 5\%$ of total execution time, even an infinite speedup ($s \to \infty$) improves total system throughput by a negligible **$5.3\%$**. Profiling identifies the true $80\%$ bottlenecks, ensuring that engineering hours directly translate to order-of-magnitude systems acceleration.
 """
 
 # %% [markdown]
@@ -3037,7 +3052,7 @@ Congratulations! You've built a comprehensive profiling system for ML performanc
 - **Built complete Profiler class** with parameter, FLOP, memory, and latency measurement
 - **Implemented advanced profiling functions** for forward and backward pass analysis
 - **Discovered performance characteristics** through scaling and efficiency analysis
-- **Built a profiler that is explicit about what it cannot see**: exact counts, honest estimates, and named placeholders instead of invented precision
+- **Built a profiler that is explicit about what it cannot see**: exact parameter counts, honest estimates, and named placeholders instead of invented precision
 - **All tests pass** (validated by `test_module()`)
 
 ### Systems Insights Discovered

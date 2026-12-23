@@ -176,6 +176,7 @@ The `Trainer` orchestrates the mathematical lifecycle of neural network learning
    $$\|\mathbf{g}\|_2 = \sqrt{\sum_{p \in \mathcal{P}} \|\mathbf{g}_p\|_2^2} \implies \mathbf{g} \leftarrow \mathbf{g} \cdot \min\left(1.0, \frac{\text{max-norm}}{\|\mathbf{g}\|_2}\right)$$
 
 4. **Sample-Weighted Gradient Accumulation**:
+   A batch may be too large to fit in memory at once, because every activation is kept until the backward pass. Splitting it into smaller **microbatches**, running each forward and backward in turn, and adding up the gradients, weighted by microbatch size, gives the same update while holding only one microbatch's activations at a time. This assumes that splitting the batch leaves each sample's forward pass unchanged, including any random masks. Batch normalization can break that assumption during training, because it computes statistics across samples.
    For $K$ microbatches with batch sizes $n_1, \dots, n_K$ summing to effective batch size $B_{\text{eff}} = \sum_{i=1}^K n_i$:
    $$\nabla_{\boldsymbol{\theta}} \mathcal{L}_{\text{accum}} = \frac{1}{B_{\text{eff}}} \sum_{i=1}^K n_i \nabla_{\boldsymbol{\theta}} \mathcal{L}_{\text{batch}, i}$$
    Because loss functions return sample-averaged means, weighting each microbatch backward seed by $n_i$ preserves exact numerical equivalence to full-batch optimization regardless of batch sizing.
@@ -210,11 +211,13 @@ Learning rate scheduling governs optimization velocity across training epochs. S
 #### Why Cosine Scheduling Works
 
 Cosine annealing (Loshchilov & Hutter, 2016) provides three mathematical advantages over step-decay schedules:
-- **Zero Initial Derivative ($\frac{d\eta}{dt}\big|_{t=0} = 0$)**: Prevents sudden shock during the earliest optimization steps.
+- **Zero Initial Derivative ($\frac{d\eta}{dt}\big|_{t=0} = 0$)**: Keeps the rate near its maximum for the first epochs.
 - **Smooth Mid-Training Descent**: Linear-like monotonic decay across intermediate epochs.
 - **Zero Terminal Derivative ($\frac{d\eta}{dt}\big|_{t=T} = 0$)**: Asymptotes gracefully to $\eta_{\min}$, allowing parameters to settle without late-stage oscillations.
 
 $$\eta(t) = \eta_{\min} + \frac{1}{2}(\eta_{\max} - \eta_{\min})\left(1 + \cos\left(\frac{\pi t}{T}\right)\right)$$
+
+The table uses `max_lr = 0.1` and `min_lr = 0.01`.
 
 | Epoch Progress | Normalized Step | Cosine Multiplier | Effective Learning Rate | Convergence Regime |
 | :--- | :--- | :--- | :--- | :--- |
@@ -576,7 +579,7 @@ class Trainer:
 r"""
 ### Trainer.__init__: Setting Up the Training System
 
-The constructor binds all computational modules, stores hyperparameter policies, and initializes execution telemetry into a predictable state schema:
+The constructor stores the model, optimizer and loss, stores the optional scheduler and clipping threshold, and starts the counters and the history:
 
 | State Field | Attribute Identifier | Initial Value | Architectural Role |
 | :--- | :--- | :--- | :--- |
@@ -605,9 +608,8 @@ def trainer_init(self, model: Any, optimizer: Any, loss_fn: Any,
 
     APPROACH:
     1. Store model, optimizer, loss_fn, scheduler, and grad_clip_norm as attributes
-    2. Enable gradient tracking: set requires_grad=True on all model.parameters()
-    3. Initialize epoch=0, step=0, training_mode=True
-    4. Create history dict with keys: 'train_loss', 'eval_loss', 'learning_rates'
+    2. Initialize epoch=0, step=0, training_mode=True
+    3. Create history dict with keys: 'train_loss', 'eval_loss', 'learning_rates'
        (each mapping to an empty list)
 
     EXAMPLE:
@@ -841,10 +843,12 @@ def trainer_train_epoch(self, dataloader: Iterable[Tuple[Tensor, Tensor]],
     APPROACH:
     1. Call set_training_mode(self.model, True) (Module 03), which flags the model
        and every layer inside it, and set self.training_mode = True
-    2. Reset gradients and set the scheduler's learning rate for this epoch
+    2. Reset gradients. If there is a scheduler, set self.optimizer.lr to
+       get_lr(self.epoch) and append it to self.history['learning_rates']
     3. Process batches, counting both batches and samples in the current window
     4. After accumulation_steps batches, update using the actual sample count;
-       do the same for a partial window at the end of the epoch
+       do the same for a partial window at the end of the epoch, and add 1 to
+       self.step for each update
     5. Divide total loss by total samples, record it, and increment epoch
 
     HINT: The batch counter decides WHEN to step. The sample counter decides
@@ -1052,8 +1056,52 @@ def test_unit_trainer_train_epoch():
     tail_loss = tail_trainer.train_epoch(
         [(Tensor([[1.0]]), Tensor([[0.0]]))], accumulation_steps=4
     )
-    assert np.allclose(tail_model.weight.data, [[0.8]]), "Normalize by the actual tail size"
+    assert np.allclose(tail_model.weight.data, [[0.8]]), \
+        f"The leftover window should still update, averaged over its own samples: expected 0.8, got {tail_model.weight.data}"
+    assert tail_trainer.step == 1, f"The leftover window is an update too, so self.step should be 1, got {tail_trainer.step}"
     assert np.isclose(tail_loss, 1.0), "Accumulation must not scale the reported loss"
+
+    # The model is y = w * x with target 0, so the loss is mean((w * x)^2) and
+    # its gradient at w = 1 is 2 * mean(x^2).
+    x = np.array([[1.0], [2.0], [3.0], [4.0]])
+
+    def run_epoch(batch_sizes, accumulation_steps):
+        """Train one epoch from w = 1 on x, cut into batches of the given sizes."""
+        line = Linear(1, 1, bias=False)
+        line.weight.data[:] = 1.0
+        line_trainer = Trainer(line, SGD(line.parameters(), lr=0.5), MSELoss(),
+                               scheduler=CosineSchedule(max_lr=0.01, min_lr=0.001, total_epochs=10))
+        set_training_mode(line, False)                    # as if evaluation ran last
+        line.weight.grad = np.array([[100.0]], dtype=np.float32)   # left over from earlier work
+        batches, start = [], 0
+        for size in batch_sizes:
+            part = x[start:start + size]
+            batches.append((Tensor(part), Tensor(np.zeros_like(part))))
+            start += size
+        epoch_loss = line_trainer.train_epoch(batches, accumulation_steps=accumulation_steps)
+        return line_trainer, line, epoch_loss
+
+    # One batch of four: the gradient is 2 * mean([1, 4, 9, 16]) = 15, and w = 1 - 0.01 * 15 = 0.85
+    full_trainer, full, full_loss = run_epoch([4], 1)
+    assert np.isclose(full_trainer.optimizer.lr, 0.01), \
+        f"Set self.optimizer.lr to the scheduler's rate for this epoch: expected 0.01, got {full_trainer.optimizer.lr}"
+    assert full.training is True, "train_epoch should put the model back in training mode"
+    assert np.allclose(full.weight.data, 0.85), \
+        f"Clear old gradients first, then average the window over its 4 samples: expected 0.85, got {full.weight.data}"
+
+    # The same four samples as batches of 2, 1 and 1 in one window: the same update and the same loss
+    split_trainer, split, split_loss = run_epoch([2, 1, 1], 3)
+    assert np.allclose(split.weight.data, 0.85), \
+        f"Splitting a batch should not change the update, so count samples, not batches: expected 0.85, got {split.weight.data}"
+    assert np.isclose(full_loss, 7.5) and np.isclose(split_loss, 7.5), \
+        f"The epoch loss should be averaged over samples, not batches: expected 7.5 both times, got {full_loss} and {split_loss}"
+    assert split_trainer.step == 1, f"self.step counts optimizer updates: expected 1, got {split_trainer.step}"
+
+    # Three windows: w = (1 - 0.02 * 1) * (1 - 0.02 * 4) * (1 - 0.02 * 12.5) = 0.6762
+    three_trainer, three, _ = run_epoch([1, 1, 2], 1)
+    assert three_trainer.step == 3, f"Three windows are three updates: expected 3, got {three_trainer.step}"
+    assert np.allclose(three.weight.data, 0.6762), \
+        f"Reset the batch and sample counts after each update: expected 0.6762, got {three.weight.data}"
 
     # Test with scheduler
     model2 = SimpleModel()
@@ -1259,8 +1307,8 @@ Checkpointing serializes the complete training state to persistent storage, enab
 
 | Dictionary Key | Value Type | Semantic Payload | Recovery Invariant |
 | :--- | :--- | :--- | :--- |
-| `'epoch'` | `int` | Current completed epoch counter | Preserves training progress index |
-| `'step'` | `int` | Cumulative global optimizer steps | Preserves learning schedule age |
+| `'epoch'` | `int` | Current completed epoch counter | Preserves progress and the learning schedule's position |
+| `'step'` | `int` | Cumulative global optimizer steps | Preserves the count of parameter updates |
 | `'model_state'` | `Dict[int, np.ndarray]` | Deep copy of all parameter buffers | Restores exact floating-point weights |
 | `'optimizer_state'` | `Dict[str, Any]` | Moment buffers, update counts, betas, eps | Guarantees identical next gradient step |
 | `'scheduler_state'` | `Optional[Dict]` | Learning rate schedule bounds | Resumes continuous decay curve |
@@ -1406,7 +1454,7 @@ Loading restores model parameters, epoch counts, optimizer moment buffers, and l
 
 $$\text{checkpoint.pkl} \xrightarrow{\text{pickle.load()}} \mathcal{D}_{\text{checkpoint}} \implies \begin{cases} (t_{\text{epoch}}, t_{\text{step}}) \leftarrow (\mathcal{D}[\text{'epoch'}], \mathcal{D}[\text{'step'}]) \\ \boldsymbol{\Theta} \leftarrow \_ \text{set\_model\_state}(\mathcal{D}[\text{'model\_state'}]) \\ \mathbf{S}_{\text{opt}} \leftarrow \_ \text{set\_optimizer\_state}(\mathcal{D}[\text{'optimizer\_state'}]) \\ \text{policy}_{\text{lr}} \leftarrow \_ \text{set\_scheduler\_state}(\mathcal{D}[\text{'scheduler\_state'}]) \\ \mathcal{H} \leftarrow \mathcal{D}[\text{'history'}] \end{cases}$$
 
-Validation safeguards ensure that if model parameter shapes or optimizer buffer lengths do not match the checkpoint, a clear error is raised before mutating any in-memory state.
+If parameter shapes or optimizer buffers do not match the checkpoint, loading raises a clear error. It is not a rollback: counters, history, and possibly weights may already have changed, so rebuild the model and the Trainer after a failed load.
 """
 
 # %% nbgrader={"grade": false, "grade_id": "trainer-load-checkpoint", "solution": true}
@@ -1783,7 +1831,7 @@ def analyze_checkpoint_overhead():
     print("\n💡 Key Insights:")
     print("- Checkpoints include model state + optimizer state + training metadata")
     print("- Pickle's framing and metadata cost a roughly FIXED ~440 bytes here, not a percentage")
-    print("  The same 439-442 B sits on top of 440 B of weights (99.8%) and of 39.5 KB (1.1%)")
+    print("  The same 439-442 B sits on top of 440 B of weights (99.8%) and of 40.4 KB (1.1%)")
     print("- So serialization overhead is a small-model problem; it vanishes as the model grows")
     print("- This run used SGD(lr=0.01) with no momentum, so there is no optimizer state to save.")
     print("  Adam's two moment buffers would triple the parameter bytes, saved via get_momentum_state()")
@@ -2056,7 +2104,7 @@ Congratulations! You've built the complete training infrastructure that orchestr
 ### Systems Insights Discovered
 - **Memory scaling**: Training costs 3x the model in bytes with SGD plus momentum and 4x with Adam (params + grads + optimizer state), which is the 16 bytes per parameter the budget table names for FP32
 - **Gradient accumulation**: Trades time for memory, enabling larger effective batch sizes
-- **Checkpoint overhead**: Pickle's framing and metadata cost a fixed ~440 bytes, so the same overhead reads as 99.8% on a 440-byte model and 1.1% on a 39.5 KB one. Adam's two moment buffers, when the run has them, triple the parameter bytes on disk
+- **Checkpoint overhead**: Pickle's framing and metadata cost a fixed ~440 bytes, so the same overhead reads as 99.8% on a 440-byte model and 1.1% on a 40.4 KB one. Adam's two moment buffers, when the run has them, triple the parameter bytes on disk
 - **Scheduling behavior**: Cosine annealing balances aggressive initial learning with fine-tuning
 
 ### Ready for Next Steps

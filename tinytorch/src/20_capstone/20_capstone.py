@@ -81,7 +81,7 @@ save_submission(submission, "my_submission.json")
 
 **Why this matters:**
 - **Learning:** Complete workflow from raw model weights to shareable, reproducible evidence
-- **Production:** Standardized submission protocol mirroring MLPerf and Papers with Code standards
+- **Production:** Standardized submission protocol in the style of MLPerf
 - **Community:** Objective apples-to-apples performance comparisons across distinct hardware architectures
 - **Reproducibility:** Strict schema validation ensures experimental findings can be replicated and audited
 """
@@ -173,7 +173,6 @@ Professional ML systems rely on standardized, community-verified benchmarking fr
 | Benchmark Consortium | Primary Domain | Core Standards & Methodologies | Quality Guarantees |
 | :--- | :--- | :--- | :--- |
 | **MLPerf (MLCommons)** | AI Hardware & Systems | Fixed tasks, datasets, warmup rules, and percentile latency constraints | Level-playing-field evaluation across microarchitectures |
-| **Papers with Code** | Academic Research | Public leaderboards, tracked checkpoints, mandatory open reproducibility | Verifiable algorithmic claims backed by code artifacts |
 
 ### The Torch Olympics: The Competition This Capstone Is Named For
 
@@ -193,11 +192,13 @@ The floors are the whole point. Without them, the Latency Sprint is won by a mod
 
 ### Your Assignment
 
-1. Build `SimpleMLP`, `measure_latency`, and `measure_memory`, the three pieces this module leaves to you.
+1. Build `SimpleMLP`, the piece this module leaves to you, and read `measure_latency` and `measure_memory` until you can say what each one times or counts.
 2. Benchmark a baseline model and record it.
 3. Apply at least one transform from Modules 15 through 18, then benchmark again.
 4. Generate a submission carrying both reports, validate it, and check which events it qualifies for.
 5. **Read your own numbers and explain them.** For each axis, say which mechanism produced the number, and say plainly when an axis is measuring noise rather than an effect. The flagship workflow later in this module does exactly that. It regresses on storage and latency for reasons it names, and it refuses to interpret its own accuracy delta. That write-up, not a winning ratio, is the deliverable.
+
+Steps 2 to 4 are worked through on the toy model in `run_optimization_workflow_example`, except for the validation and the eligibility check. Add a cell after it for your own version, and call `validate_submission_schema` and `qualifies_event` there.
 
 Budget six to eight hours. Then repeat step 2 onward on a model you care about, one of your own milestone models rather than this 283-parameter toy.
 
@@ -249,9 +250,9 @@ Our `BenchmarkReport` class tracks everything required for end-to-end reproducib
 | **Model Characteristics** | `parameter_count`, `model_size_mb` | Parameter storage and hardware memory footprint |
 | **Inference Latency** | `latency_ms_mean`, `latency_ms_std`, `latency_ms_median` | Execution speed and statistical dispersion across runs |
 | **Tail Latency** | `latency_ms_p95`, `latency_ms_p99` | The percentiles an SLA is written against, from Module 19's `BenchmarkResult` |
-| **Throughput** | `throughput` ($\text{samples}/\text{sec}$) | Batch processing capacity under sustained load |
+| **Throughput** | `throughput_samples_per_sec` | Batch processing capacity under sustained load |
 | **Model Quality** | `accuracy` ($\% \text{ or ratio}$) | Preservation of functional predictive accuracy |
-| **System Context** | Platform, processor, Python / NumPy version, timestamp | Exact hardware and software environment for reproducibility |
+| **System Context** | Platform, Python / NumPy version, timestamp | Software environment for reproducibility |
 
 ### Latency vs. Throughput: A Critical Distinction
 
@@ -261,9 +262,11 @@ $$\text{Latency} = T_{\text{batch}=1} \quad [\text{ms}]$$
 
 $$\text{Throughput} = \frac{N_{\text{batch}}}{T_{\text{batch}}} \quad \left[\frac{\text{samples}}{\text{second}}\right]$$
 
-By Little's Law, the maximum concurrency $L$ that an engine can sustain without queuing delay is:
+By Little's Law, the average number of samples $L$ inside a system is:
 
 $$L = \text{Throughput} \times \text{Latency}$$
+
+Both factors must come from the same run. For a batch, the latency is the batch's own time, not $T_{\text{batch}=1}$.
 
 | Performance Metric | Physical Definition | Primary Use Case | Scaling Behavior |
 | :--- | :--- | :--- | :--- |
@@ -279,7 +282,7 @@ Single measurements lie. Reporting statistical dispersion reveals true system pr
 | Measurement Sequence | Individual Trials (ms) | Mean ($\mu$) | Standard Deviation ($s$) | Production Assessment |
 | :--- | :--- | :--- | :--- | :--- |
 | **Engine A (Consistent)** | $9.2, 10.1, 9.8, 10.5, 10.4$ | $10.0\text{ ms}$ | $0.5\text{ ms}$ | Predictable real-time compliance; low tail jitter |
-| **Engine B (Erratic)** | $5.2, 14.8, 8.1, 15.3, 6.6$ | $10.0\text{ ms}$ | $4.2\text{ ms}$ | Unacceptable tail spikes; causes frame drops and timeouts |
+| **Engine B (Erratic)** | $5.2, 14.8, 8.1, 15.3, 6.6$ | $10.0\text{ ms}$ | $4.7\text{ ms}$ | Unacceptable tail spikes; causes frame drops and timeouts |
 
 **Which model would you deploy?** Engine A, because deterministic execution is essential for production SLAs.
 
@@ -292,7 +295,7 @@ Our submission format follows a schema, enforced by `validate_submission_schema`
 - **Nested structure** organizes related data logically
 
 ```
-Submission schema (the fields validate_submission_schema requires):
+Submission schema (what generate_submission writes; validate_submission_schema requires a subset):
 {
   "tinytorch_version": "0.1.0",           ← Version tracking
   "submission_type": "capstone_benchmark", ← Classification
@@ -496,6 +499,13 @@ def test_unit_simple_mlp():
     assert output.shape == (5, 3), f"Expected output shape (5, 3), got {output.shape}"
     assert not np.isnan(output.data).any(), "Output should not contain NaN values"
 
+    # The layers must run in the order fc1 -> ReLU -> fc2
+    hidden = np.maximum(0, X.data @ model.fc1.weight.data + model.fc1.bias.data)
+    expected = hidden @ model.fc2.weight.data + model.fc2.bias.data
+    assert np.allclose(output.data, expected, atol=1e-5), (
+        "forward should compute fc2(relu(fc1(x))): apply ReLU once, between the two Linear layers"
+    )
+
     print("✅ SimpleMLP works correctly!")
 
 if __name__ == "__main__":
@@ -561,7 +571,7 @@ class BenchmarkReport:
 
         Measurements:
         1. Parameter count - Model capacity indicator
-        2. Model size (MB) - Deployment cost (assumes FP32)
+        2. Model size (MB) - Deployment cost (actual array bytes)
         3. Accuracy - Task performance (classification accuracy)
         4. Latency (mean ± std, and the median) - Inference speed and consistency,
            timed with Module 19's precise_timer after a few untimed warmup runs
@@ -612,9 +622,9 @@ class BenchmarkReport:
         p95_latency = latency_dist.percentile(95)
         p99_latency = latency_dist.percentile(99)
 
-        # Throughput: the same warmup-then-time shape you implement in measure_latency,
-        # applied to the WHOLE batch in one forward call. It is given rather than left as
-        # a second exercise because only the denominator differs: samples per second here,
+        # Throughput: the same warmup-then-time shape as measure_latency,
+        # applied to the WHOLE batch in one forward call.
+        # Only the denominator differs: samples per second here,
         # milliseconds per sample there. Read the two loops side by side.
         # This is deliberately NOT 1000 / latency; batching raises samples/second without
         # making any one sample faster (Foundations, "Latency vs. Throughput")
@@ -735,13 +745,13 @@ Each metric answers a specific production engineering and deployment question:
 | **"Is interactive inference fast enough?"**| `latency_ms_mean` | Forward pass duration ($\text{ms}$) | Frame rate budget ($< 16\text{ ms}$ or $< 100\text{ ms}$) |
 | **"Is execution latency predictable?"** | `latency_ms_std` | Latency dispersion / jitter | Distinguishing a steady engine from a jittery one |
 | **"What does the unlucky request see?"** | `latency_ms_p95`, `latency_ms_p99` | Tail percentiles ($\text{ms}$) | The SLA bound itself; the mean cannot express it |
-| **"Can the service scale under load?"** | `throughput` | Processed samples per second | Cloud server concurrency headroom |
+| **"Can the service scale under load?"** | `throughput_samples_per_sec` | Processed samples per second | Cloud server concurrency headroom |
 | **"How compute-heavy is the graph?"** | `parameter_count` | Total active scalar weights | Memory bus transfer volume |
 
 ### Design Choice: Warmup, Then Many Timed Iterations
 
 `measure_latency` executes untimed warmup iterations first, then `num_runs` timed trials. The default is $N=100$; the demos and tests in this module pass 10 or 50 so a top-to-bottom run finishes in seconds. Report the $N$ you used, because the number of trials is part of the measurement:
-- **Warmup is untimed**, ensuring first-call costs (physical frame allocations, instruction cache warming, and JIT compilation) stay out of the numbers
+- **Warmup is untimed**, ensuring first-call costs (physical frame allocations and instruction cache warming) stay out of the numbers
 - **Many timed runs** average out OS scheduler interrupts and garbage collection cycles; at $N=10$ the tail percentiles are barely meaningful, which is a reason to raise $N$ before quoting one
 - **The median is reported alongside mean $\pm$ std** because asymmetric tail outliers drag the mean; the submission compares medians for robust qualification
 - **The tail is reported too**, as `latency_ms_p95` and `latency_ms_p99`, taken from Module 19's `BenchmarkResult`. A report that stores only a center cannot state an SLA, and the tail is what the SLA is written against
@@ -1096,8 +1106,8 @@ These are the figures the techniques are *reported* to reach on production-scale
 | Optimization Strategy | Prioritized Dimensions | Incurred Cost | Typical Target Deployment |
 | :--- | :--- | :--- | :--- |
 | **Aggressive Quantization** | Speedup ($2.8\times$) + Compression ($4\times$) | Small accuracy delta ($-0.5\text{ to } -1.0\%$) | Edge mobile, embedded microcontrollers |
-| **Structured Pruning** | Compression ($2\times$) + Memory bandwidth | Small accuracy delta, indexing overhead | Cache-constrained serverless runtimes |
-| **Operator Fusion + KV Caching**| Latency speedup ($4.8\times$) | Transient SRAM working memory | Interactive LLM generation & real-time audio |
+| **Structured Pruning** | Compression ($2\times$) + Memory bandwidth | Small accuracy delta, whole channels lost | Cache-constrained serverless runtimes |
+| **Operator Fusion + KV Caching**| Latency speedup ($4.8\times$) | Persistent cache memory that grows with context | Interactive LLM generation & real-time audio |
 | **Balanced Optimization** | Pareto frontier sweet spot | Co-designed constraint envelope | General production microservices |
 
 ### Why Schema Validation Matters
@@ -1107,11 +1117,20 @@ Our submission format is designed to be validated:
 ```python
 # Valid submission (passes validation):
 {
-  "tinytorch_version": "0.1.0",      # ✓ Required, string
-  "timestamp": "2025-01-15 14:30",   # ✓ Required, string
-  "baseline": {                       # ✓ Required, object
-    "metrics": {                      # ✓ Required, object
-      "accuracy": 0.92                # ✓ Required, float in [0, 1]
+  "tinytorch_version": "0.1.0",             # ✓ Required, string
+  "submission_type": "capstone_benchmark",  # ✓ Required, string
+  "timestamp": "2025-01-15 14:30",          # ✓ Required, string
+  "system_info": {                          # ✓ Required, object
+    "platform": "macOS-14.0-arm64",
+    "python_version": "3.11.0"
+  },
+  "baseline": {                             # ✓ Required, object
+    "model_name": "simple_mlp",             # ✓ Required, string
+    "metrics": {                            # ✓ Required, object
+      "parameter_count": 1000,
+      "model_size_mb": 0.004,
+      "accuracy": 0.92,                     # ✓ Required, float in [0, 1]
+      "latency_ms_mean": 0.15
     }
   }
 }
@@ -1786,7 +1805,7 @@ def run_optimization_workflow_example() -> Dict[str, Any]:
     )
 
     # Display improvement summary. Ratios below 1.0x are regressions, and this pass
-    # produces three of them; read the closing summary for why each one happens.
+    # produces two of them; read the closing summary for why each one happens.
     if 'improvements' in submission:
         improvements = submission['improvements']
         print("\n  📈 Measured results (baseline / optimized):")
@@ -1810,8 +1829,7 @@ def run_optimization_workflow_example() -> Dict[str, Any]:
     print("="*70)
     imp = submission.get('improvements', {})
     regressed = sum(1 for v in (imp.get('speedup', 1.0), imp.get('compression_ratio', 1.0)) if v <= 1.0)
-    regressed += 1 if imp.get('accuracy_delta', 0.0) < 0 else 0
-    print(f"\n📉 {regressed} of 3 axes regressed, and each regression has a mechanical cause:")
+    print(f"\n📉 {regressed} of 2 ratios failed to improve, and each has a mechanical cause:")
     print(f"  - Compression {imp.get('compression_ratio', float('nan')):.2f}x: simulated quantization ADDS arrays.")
     print("    The rounded values live in new FP32 tensors and the reference weights stay,")
     print(f"    so dense storage doubles. Packing to real int8 is what buys the modeled")
@@ -1837,9 +1855,9 @@ def run_optimization_workflow_example() -> Dict[str, Any]:
     print("   you actually trained and the answer becomes readable.")
     print("\n🔭 Where to go next:")
     print("  - Try other sparsities, calibration data, or leaving a sensitive layer in FP32")
-    print("  - Benchmark milestone models (XOR, TinyDigits MLP/CNN, Transformer, etc.),")
+    print("  - Benchmark milestone models (TinyDigits MLP/CNN, Transformer, etc.),")
     print("    where the workload is big enough for an optimization to show a real win")
-    print("  - Keep this submission.json as your own before-and-after record")
+    print("  - Keep optimization_submission.json as your own before-and-after record")
 
     return submission
 
@@ -1862,7 +1880,7 @@ In production ML systems, optimizations are rarely deployed in isolation. System
 Two columns, because they answer two different questions. The analytic column asks what a deployment that packs int8 and skips zeros would store. The measured column reports what `run_optimization_workflow_example()` above actually observed on this machine, on the 283-parameter `SimpleMLP`, with nothing packed and nothing skipped.
 
 | Optimization Pass | Transformation Mechanism | Analytic Storage (packed int8) | Measured Storage (dense FP32) | Measured Latency |
-| :--- | :--- | :--- | :--- | :--- | :--- |
+| :--- | :--- | :--- | :--- | :--- |
 | **0. Baseline** | FP32 arrays, no transformation | $1{,}132\text{ B}$ ($1.0\times$) | $1{,}132\text{ B}$ ($1.0\times$) | $1.0\times$ reference |
 | **1. Magnitude Pruning** | Unstructured, zeroing the smallest half of the weights in place | Would reach $2.0\times$ if the format skipped zeros | $1{,}132\text{ B}$ ($1.0\times$), because a zeroed float still occupies 4 bytes | No change, because the matmul shape is identical |
 | **2. Simulated INT8 Quantization** | Round each array to 256 levels, keep the FP32 reference for comparison | $315\text{ B}$ ($3.59\times$, from `QuantizedLinear.memory_usage()`) | $2{,}264\text{ B}$ ($0.50\times$), reference plus rounded arrays, both FP32 | Slower, because `forward` dequantizes before the matmul |
@@ -1879,7 +1897,7 @@ The analytic factor is not $4.0\times$ even in principle, because each quantized
 The submission's `techniques_applied` list documents each applied pass for automated audit and community replication:
 
 ```json
-"techniques_applied": ["int8_quantization", "magnitude_pruning_0.5"]
+"techniques_applied": ["magnitude_pruning_0.5", "int8_quantization"]
 ```
 
 This ensures downstream deployment pipelines know the exact sequence of graph lowering transformations required to reproduce the numbers.
@@ -1965,7 +1983,7 @@ Modern ML systems aren't just individual components working in isolation. They a
 | Tier | Modules | Systems Responsibility | Artifacts & Dependencies |
 | :--- | :--- | :--- | :--- |
 | **Tier 1: Foundations** | `01_tensor` $\rightarrow$ `08_training` | N-D strided memory, autodiff DAG engine, loss optimization | `Tensor`, computational graph, SGD/Adam, mini-batch loops |
-| **Tier 2: Architectures** | `09_convolutions` $\rightarrow$ `13_transformers` | Spatial filtering, tokenization, multi-head causal attention | `Conv2d`, `BPETokenizer`, `MultiHeadAttention`, `TransformerLM` |
+| **Tier 2: Architectures** | `09_convolutions` $\rightarrow$ `13_transformers` | Spatial filtering, tokenization, multi-head causal attention | `Conv2d`, `BPETokenizer`, `MultiHeadAttention`, `GPT` |
 | **Tier 3: Optimization** | `14_profiling` $\rightarrow$ `18_memoization` | Bottleneck isolation, dynamic range mapping, state reuse | Analytic FLOP and parameter counters, roofline classification, INT8 asymmetric (affine) quantization, `KVCache` |
 | **Tier 4: Evaluation** | `19_benchmarking` $\rightarrow$ `20_capstone` | Statistical rigor, multi-objective comparison, standardized reporting | `BenchmarkReport`, `validate_submission_schema`, `OlympicEvent` eligibility rules |
 
@@ -1983,9 +2001,9 @@ Modern ML systems aren't just individual components working in isolation. They a
 The "single source of truth" design provides decisive architectural and systems advantages over maintaining dual `BasicTensor` and `GradTensor` class hierarchies:
 
 1. **Zero-Copy Memory Layout and Uniform Buffers**:
-   A single unified `Tensor` class encapsulates both the underlying storage buffer (`self.data: np.ndarray`) and execution metadata (`self.grad: Optional[np.ndarray]`, `self.requires_grad: bool`, `self._backward: Callable`). If separate `BasicTensor` and `GradTensor` classes existed:
+   A single unified `Tensor` class encapsulates both the underlying storage buffer (`self.data: np.ndarray`) and execution metadata (`self.grad: Optional[np.ndarray]`, `self.requires_grad: bool`, `self._grad_fn: Optional[Function]`). If separate `BasicTensor` and `GradTensor` classes existed:
    - Transitioning between inference/quantization and training would require wrapping, unwrapping, or copying the underlying raw data buffer, introducing $O(N)$ allocation overheads and cache thrashing.
-   - In-place quantization passes (e.g., `tensor.quantize_int8()`) or weight packing can mutate or alias the underlying array in-place without invalidating the container identity or DAG connections.
+   - In-place passes (e.g., `magnitude_prune(model)`) would have to handle both classes. With one class, they mutate the underlying array without invalidating the container identity or DAG connections.
 
 2. **Computational Graph Discovery and Polymorphic Dispatch**:
    When autograd traverses the DAG during backpropagation, every node in the graph expects identical interfaces. If an intermediate layer output were a `BasicTensor` while its weights were a `GradTensor`, every forward and backward operator would need combinatoric type checking:
@@ -2022,8 +2040,8 @@ $$\bar{T} = \frac{1}{N}\sum_{i=1}^N T_i, \quad s = \sqrt{\frac{1}{N-1}\sum_{i=1}
 
 | Measurement Strategy | Reported Latency | Statistical Validity | Systems Utility |
 | :--- | :--- | :--- | :--- |
-| **Single Measurement ($N=1$)** | $12.3\text{ ms}$ | Non-reproducible (Zero CI) | Useless: cannot detect whether a code change introduced a regression or caught a quiet OS tick. |
-| **Statistical Aggregate ($N=100$)** | $10.0\text{ ms} \pm 0.5\text{ ms}$ | Statistically sound ($p < 0.05$) | Actionable: regressions $> 0.5\text{ ms}$ can be flagged with high confidence in automated CI pipelines. |
+| **Single Measurement ($N=1$)** | $12.3\text{ ms}$ | Non-reproducible (no CI, because one sample has no spread) | Useless: cannot detect whether a code change introduced a regression or caught a quiet OS tick. |
+| **Statistical Aggregate ($N=100$)** | $10.0\text{ ms} \pm 0.5\text{ ms}$ | Statistically sound (the 95% CI of the mean is $\pm 0.1\text{ ms}$) | Actionable: regressions of a few tenths of a millisecond can be flagged with high confidence in automated CI pipelines. |
 
 **Reflection Question:** Your benchmark runs inference 100 times and reports mean latency. A production API serves 1 million requests/day. Which percentile (p50, p90, p99) matters more for user experience, and why isn't mean sufficient?
 
@@ -2094,7 +2112,7 @@ def good_benchmark(model, x_cached) -> float:
 
 **Systems Analysis & Solution:**
 
-**No, real online users will NOT experience $1.56\text{ ms}$ latency.** They will experience substantially higher latency, typically $8\text{ ms}$ to $15\text{ ms}$ or worse, for fundamental systems reasons:
+**No, real online users will NOT experience $1.56\text{ ms}$ latency.** They will experience substantially higher latency, about $4.5\text{ ms}$ with the numbers in item 1 ($3.0 + 47/32$) and more once item 2 applies, for fundamental systems reasons:
 
 1. **Fixed Kernel Launch and Dispatch Overheads**:
    Every model invocation incurs fixed runtime costs: Python interpreter function call dispatch, NumPy C-API binding overhead, CPU thread pool synchronization, and memory allocator tracking:
@@ -2113,7 +2131,7 @@ def good_benchmark(model, x_cached) -> float:
 
 ### Question 4: Making Results Machine-Readable
 
-Your submission is checked by `validate_submission_schema`, a hand-written Python validator: a list of required fields, an `isinstance` check per field, and a range assertion per numeric metric. Production stacks express the same contract declaratively instead, as a JSON Schema document or a Pydantic model, and get the checking for free. You wrote the checks by hand so the contract is readable on one screen; the pattern is what transfers.
+Your submission is checked by `validate_submission_schema`, a hand-written Python validator: a list of required fields, an `isinstance` check per field, and a range assertion per numeric metric. Production stacks express the same contract declaratively instead, as a JSON Schema document or a Pydantic model, and get the checking for free. The checks are written by hand so the contract is readable on one screen; the pattern is what transfers.
 
 **Unstructured vs Schema-Validated Payloads:**
 
@@ -2200,7 +2218,7 @@ When latency triples from $10\text{ ms}$ to $30\text{ ms}$ without any code chan
 
 **How Proper Benchmarking Prevents and Resolves This:**
 
-By capturing a comprehensive `system_info` snapshot in the benchmark schema:
+This module's `system_info` records the platform and the Python and NumPy versions. A production schema would also capture the rest of this snapshot:
 - `platform`: OS version, kernel release (`uname -r`)
 - `cpu`: Exact processor model, microarchitecture, core count, cache sizes (L1/L2/L3)
 - `python_version` & `numpy_version`: Runtime environment
@@ -2232,7 +2250,7 @@ You've completed an educational framework, but the patterns you learned apply di
 
 1. **Model Comparison**. The same workflow as Module 20, scaled across dozens of candidate checkpoints and quantization bit-widths.
 2. **Continuous Performance CI/CD**. Automated benchmarks on every pull request, catching latency regressions before they merge.
-3. **Reproducible Research Standards**. Aligning with MLPerf and Papers with Code submission guidelines.
+3. **Reproducible Research Standards**. Aligning with MLPerf submission guidelines.
 4. **Engineering Alignment**. An unambiguous, cross-functional scorecard for researchers, systems engineers, and product teams.
 
 **Reflection Question:** A CI job runs `BenchmarkReport` on every pull request and fails the build when `speedup` drops below $0.95\times$ against the last merged baseline. On this module's own `SimpleMLP`, single-sample latency measures about $0.02\text{ ms}$ with a standard deviation of the same order. Will that gate catch real regressions, and what has to change before it can?
@@ -2304,7 +2322,7 @@ r"""
 Congratulations! You've completed the TinyTorch capstone by building a professional benchmarking and submission system!
 
 ### Key Accomplishments
-- **Wrote the measurement core**: `SimpleMLP.__init__` and `forward`, `measure_latency` (warmup, then per-call `precise_timer` timing), and `measure_memory` (honor `size_bytes()`, otherwise sum array `nbytes`)
+- **Wrote the model and read the measurement core**: `SimpleMLP.__init__` and `forward`, then `measure_latency` (warmup, then per-call `precise_timer` timing), and `measure_memory` (honor `size_bytes()`, otherwise sum array `nbytes`)
 - **Read and applied the given contract**: `generate_submission`, `validate_submission_schema` and `qualifies_event` ship complete, and you used them to assemble, check, and rule on a submission
 - **Compared two models on three axes**: speedup, compression ratio, and accuracy delta, computed from the two reports rather than asserted
 - **Measured a regression honestly**: the flagship workflow reports $0.50\times$ compression and a sub-$1.0\times$ speedup, prints the modeled packed size beside the dense bytes so the two are never confused, and declines to interpret its own accuracy delta because the model underneath it was never trained
@@ -2338,5 +2356,20 @@ You started Module 01 with a simple Tensor class. Now you have:
 
 Export with: `tito module complete 20`
 
-**Next**: Run `tito milestone run 06` to put a trained model through this same profile, optimize, re-measure cycle, then point `BenchmarkReport` at your own milestone models (XOR, TinyDigits MLP and CNN, the Transformer) and compare them against each other. Congratulations on completing TinyTorch!
+`BenchmarkReport` calls `model.forward` and expects one row of class scores per sample. The TinyDigits MLP and CNN return that already. The XOR network returns one probability and the Transformer returns scores for every position, so wrap those two first:
+
+```python
+class ClassScores:
+    def __init__(self, model, to_scores):
+        self.model, self.to_scores = model, to_scores
+    def forward(self, x):
+        return Tensor(self.to_scores(self.model(x).data))
+    def parameters(self):
+        return self.model.parameters()
+
+ClassScores(xor_model, lambda p: np.hstack([1 - p, p]))   # two classes from one probability
+ClassScores(gpt_model, lambda s: s[:, -1, :])             # next-token scores at the last position
+```
+
+**Next**: Run `tito milestone run 06` to put a trained model through this same profile, optimize, re-measure cycle, then point `BenchmarkReport` at your own milestone models (TinyDigits MLP and CNN directly, XOR and the Transformer through `ClassScores`) and compare them against each other. Congratulations on completing TinyTorch!
 """

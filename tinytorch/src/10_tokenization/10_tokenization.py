@@ -584,12 +584,12 @@ $$\mathcal{V} \leftarrow \mathcal{V} \cup [\mathbf{\text{'he'}}]$$
 
 | Iteration | Most Frequent Pair | Merged Token | Post-Merge Representations | Vocab Growth |
 | :--- | :--- | :--- | :--- | :--- |
-| **Start** | — | — | `['h', 'e', 'l', 'l', 'o</w>']`, `['h', 'e', 'l', 'p</w>']` | $|\mathcal{V}| = 11$ |
-| **Iter 1** | `('h', 'e')` | `'he'` | `['he', 'l', 'l', 'o</w>']`, `['he', 'l', 'p</w>']` | $|\mathcal{V}| = 12$ |
-| **Iter 2** | `('he', 'l')` | `'hel'` | `['hel', 'l', 'o</w>']`, `['hel', 'p</w>']` | $|\mathcal{V}| = 13$ |
-| **Iter 3** | `('hel', 'l')` | `'hell'` | `['hell', 'o</w>']`, `['hel', 'p</w>']` | $|\mathcal{V}| = 14$ |
-| **Iter 4** | `('hell', 'o</w>')`| `'hello</w>'` | `['hello</w>']`, `['hel', 'p</w>']` | $|\mathcal{V}| = 15$ |
-| **Iter 5** | `('hel', 'p</w>')` | `'help</w>'` | `['hello</w>']`, `['help</w>']` | $|\mathcal{V}| = 16$ |
+| **Start** | — | — | `['h', 'e', 'l', 'l', 'o</w>']`, `['h', 'e', 'l', 'p</w>']` | $\lvert\mathcal{V}\rvert = 11$ |
+| **Iter 1** | `('h', 'e')` | `'he'` | `['he', 'l', 'l', 'o</w>']`, `['he', 'l', 'p</w>']` | $\lvert\mathcal{V}\rvert = 12$ |
+| **Iter 2** | `('he', 'l')` | `'hel'` | `['hel', 'l', 'o</w>']`, `['hel', 'p</w>']` | $\lvert\mathcal{V}\rvert = 13$ |
+| **Iter 3** | `('hel', 'l')` | `'hell'` | `['hell', 'o</w>']`, `['hel', 'p</w>']` | $\lvert\mathcal{V}\rvert = 14$ |
+| **Iter 4** | `('hell', 'o</w>')`| `'hello</w>'` | `['hello</w>']`, `['hel', 'p</w>']` | $\lvert\mathcal{V}\rvert = 15$ |
+| **Iter 5** | `('hel', 'p</w>')` | `'help</w>'` | `['hello</w>']`, `['help</w>']` | $\lvert\mathcal{V}\rvert = 16$ |
 
 **Systems Takeaway**: On this two-word corpus, frequent whole words collapse into single atomic tokens ($5\text{ tokens} \to 1\text{ token}$, an exact **$5\times$ compression**). On large-scale pretraining corpora, BPE spends its vocabulary budget discovering common morphological stems, prefixes, and roots!
 """
@@ -688,6 +688,12 @@ def test_unit_count_byte_pairs():
     empty_counts = _count_byte_pairs({}, Counter())
     assert len(empty_counts) == 0
 
+    # A pair can occur twice in one word: "banana" holds ('a', 'n') at two positions
+    banana_tokens = {"banana": ['b', 'a', 'n', 'a', 'n', 'a'+Tokenizer.TOK_EOW]}
+    banana_counts = _count_byte_pairs(banana_tokens, Counter({"banana": 2}))
+    assert banana_counts[('a', 'n')] == 4, \
+        f"Count every position: 2 positions x 2 words = 4, got {banana_counts[('a', 'n')]}"
+
     print("✅ Byte pair counting works correctly!")
 
 if __name__ == "__main__":
@@ -717,8 +723,8 @@ def _merge_pair(word_tokens: Dict[str, List[str]], pair: Tuple[str, str]) -> str
     """
     Merge one pair everywhere it occurs in all word token lists.
 
-    The caller decides which pair (during training, the most frequent one;
-    during encoding, each learned merge in order). This function scans every
+    The caller decides which pair (during training, the most frequent one).
+    Encoding repeats the same scan in `_apply_merges`. This function scans every
     word's tokens and replaces adjacent occurrences of the pair with a single
     concatenated token. Modifies word_tokens in place and returns the new
     merged token string.
@@ -808,6 +814,12 @@ def test_unit_merge_pair():
     _merge_pair(word_tokens_empty, ('x', 'y'))
     assert word_tokens_empty["ab"] == ['a', 'b'+Tokenizer.TOK_EOW], "No-match merge should leave tokens unchanged"
 
+    # A pair that occurs twice in one word is merged at both positions
+    banana_tokens = {"banana": ['b', 'a', 'n', 'a', 'n', 'a'+Tokenizer.TOK_EOW]}
+    _merge_pair(banana_tokens, ('a', 'n'))
+    assert banana_tokens["banana"] == ['b', 'an', 'an', 'a'+Tokenizer.TOK_EOW], \
+        f"Keep scanning after a merge, so that every occurrence is replaced. Got {banana_tokens['banana']}"
+
     print("✅ Byte pair merging works correctly!")
 
 if __name__ == "__main__":
@@ -825,7 +837,7 @@ The complete `BPETokenizer` composes these primitives into an end-to-end tokeniz
 
 | Pipeline Stage | Method | Systems Operation | Algorithmic Role |
 | :--- | :--- | :--- | :--- |
-| **Training** | `train(corpus)` | Greedy merge loop | Alternates pair counting and merging until $|\mathcal{V}| = V_{\text{target}}$ |
+| **Training** | `train(corpus)` | Greedy merge loop | Alternates pair counting and merging until $\lvert\mathcal{V}\rvert = V_{\text{target}}$ |
 | **Encoding** | `encode(text)` | Sequential merge replay | Decomposes text to characters, then applies merges in exact learned order |
 | **Decoding** | `decode(tokens)` | Array lookup & join | Maps integer IDs to subword strings, resolving space boundaries |
 
@@ -882,7 +894,7 @@ class BPETokenizer(Tokenizer):
             raise ValueError("vocab_size must be a positive integer")
         self.target_vocab_size = int(vocab_size)
         self.vocab = []
-        self.merges = []  # List of (pair, new_token) merges
+        self.merges = []  # List of merged pairs, in the order learned
         self.token_to_id = {}
         self.id_to_token = {}
         ### END SOLUTION
@@ -925,7 +937,7 @@ class BPETokenizer(Tokenizer):
         This one is a stepping stone, not a link in the pipeline. `train()` reaches
         pair extraction through `_count_byte_pairs`, which does the same walk across
         every word at once and weights each pair by its word's corpus frequency, so
-        no training or encoding path calls `_get_pairs`. Write it to make the adjacent
+        no training or encoding path calls `_get_pairs`. It is here to make the adjacent
         pair idea concrete on a single word, then read `_count_byte_pairs` as the
         frequency-weighted version of the same loop.
 
@@ -1193,6 +1205,10 @@ def test_unit_bpe_tokenizer():
     assert len(tokenizer.vocab) > 0
     assert Tokenizer.TOK_UNKNOWN in tokenizer.vocab
 
+    # The first merge must be one of the most frequent pairs: (h, e) and (e, l) both occur 3 times
+    assert tokenizer.merges[0] in [('h', 'e'), ('e', 'l')], \
+        f"The first merge should be one of the most frequent pairs, got {tokenizer.merges[0]}"
+
     # Test helper functions
     word_tokens = tokenizer._get_word_tokens("test")
     assert word_tokens[-1].endswith(Tokenizer.TOK_EOW), "Should have end-of-word marker"
@@ -1263,7 +1279,7 @@ Tokenization serves as the front-end CPU ingestion phase of modern deep learning
 
 | Processing Stage | Input Format | Output Format | Systems Implementation |
 | :--- | :--- | :--- | :--- |
-| **1. Text Normalization** | Raw input stream | Normalized UTF-8 string | Strips excess whitespace; handles Unicode canonicalization |
+| **1. Text Normalization** | Raw input stream | Normalized UTF-8 string | Strips excess whitespace |
 | **2. Subword Tokenization** | Cleaned text string | `list[int]` token IDs | `BPETokenizer.encode()` applies ordered merge replay |
 | **3. Batch Truncation** | Variable `list[list[int]]` | Bounded `list[list[int]]`, rows $\le T_{\max}$ | `tokenize_dataset()` enforces a length ceiling |
 | **4. Tensor Ingestion** | NumPy integer matrix | `Tensor(B, T)` | TinyTorch `Tensor` loaded to compute device |
@@ -1272,7 +1288,7 @@ Tokenization serves as the front-end CPU ingestion phase of modern deep learning
 Stage 3 caps the long sequences but leaves the short ones short, so the rows it hands
 to stage 4 are still ragged and `np.array()` on them raises `ValueError: setting an
 array element with a sequence`. Filling out a rectangular $(B, T)$ buffer needs a pad
-token and a mask, which Module 11 will add alongside the embedding table.
+token and a mask, which TinyTorch leaves to the caller.
 
 ### Integration Components Built
 
@@ -1624,6 +1640,7 @@ def benchmark_tokenization_speed():
     print("- Character tokenization: Fastest (simple dict lookup, O(n) complexity)")
     print("- BPE tokenization: Slower (requires merge rule application)")
     print("- Larger BPE vocab: Fewer final tokens but more merge operations")
+    print("  (BPE-500 and BPE-2000 match here because this small corpus runs out of pairs to merge)")
     print("- Decoding is typically faster than encoding")
     print("\n🚀 Production: Use Rust-based tokenizers (Hugging Face tokenizers library)")
     print("   Compiled tokenizers can be 10-100× faster than pure Python!")
@@ -1698,7 +1715,7 @@ if __name__ == "__main__":
 r"""
 ### Performance Analysis: Vocabulary Size vs Sequence Length
 
-The selection of vocabulary size $V$ governs a fundamental systems tension between **CPU memory allocation** (embedding parameter footprint) and **GPU compute complexity** (self-attention sequence scaling):
+The selection of vocabulary size $V$ governs a fundamental systems tension between **parameter memory** (embedding table footprint) and **GPU compute complexity** (self-attention sequence scaling):
 
 | Strategy | Target Vocab Size $V$ | Sequence Length $T$ (1k words) | Embedding Table ($D=4096$) | Attention Matrix Entries ($T^2$, per head) | Primary Systems Ceiling |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -1724,7 +1741,7 @@ Because attention scales **quadratically** with sequence length $T$ while embedd
 | **GPT-4 / ChatGPT** | Byte-level BPE (`cl100k_base`) | $100{,}277$ | $\approx 4.2\text{ chars/token}$ | Enhanced code & multilingual |
 | **Llama 3 (Meta)** | Byte-level BPE (`tiktoken`) | $128{,}256$ | $\approx 4.4\text{ chars/token}$ | Optimized code & multi-token words |
 | **BERT (Google)** | WordPiece | $30{,}522$ | $\approx 4.1\text{ chars/token}$ | Fixed English vocabulary |
-| **T5 (Google)** | SentencePiece Unigram | $32{,}128$ | $\approx 3.9\text{ chars/token}$ | Universal 100+ language support |
+| **T5 (Google)** | SentencePiece Unigram | $32{,}128$ | $\approx 3.9\text{ chars/token}$ | English, with French, German and Romanian |
 """
 
 # %% [markdown]
@@ -1863,7 +1880,7 @@ while the KV cache written during autoregressive generation scales linearly in $
 ---
 
 ### Question 3: Out-of-Vocabulary Robustness, Byte Fallback & Multilingual Fairness
-**Question**: Your `CharTokenizer` sends an unseen character to `<UNK>`, and your `BPETokenizer` sends an unseen subword to `<UNK>`. Production byte-level BPE has no `<UNK>` at all. What changed, and what did it cost?
+**Question**: Your `CharTokenizer` sends an unseen character to `<UNK>`, and your `BPETokenizer` does the same, although it can spell an unseen word from known pieces. Production byte-level BPE has no `<UNK>` at all. What changed, and what did it cost?
 
 **Real-world context**: Byte-level BPE seeds the base vocabulary with all $256$ raw byte values (`0x00` through `0xFF`) before learning a single merge, so any UTF-8 string is representable. Because merges are learned from corpus frequency, high-resource languages acquire long subwords ($4$ to $5$ characters per token) while low-resource scripts (Hindi, Thai, Arabic) and unusually indented code decompose toward individual bytes ($1$ to $3$ tokens per character). Autoregressive decoding emits one token per forward pass.
 

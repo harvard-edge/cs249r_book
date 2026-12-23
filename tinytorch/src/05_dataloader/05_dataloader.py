@@ -118,7 +118,7 @@ Imagine you have 50,000 images of cats and dogs, and you want to train a neural 
 
 | Stage | Component | Responsibility | Memory & I/O Characteristic |
 | :--- | :--- | :--- | :--- |
-| **1. Dataset Interface** | `Dataset` | Point-wise random access via `__getitem__(i)` | Zero-copy indexing or on-demand file I/O |
+| **1. Dataset Interface** | `Dataset` | Point-wise random access via `__getitem__(i)` | In-memory indexing (copies one sample) or on-demand file I/O |
 | **2. Index Permutation** | `Sampler` | Generate index schedule $\pi = [\pi_0, \pi_1, \dots, \pi_{N-1}]$ | $O(N)$ integer pointer array in host RAM |
 | **3. Batch Collation** | `DataLoader` | Slices $B$ samples and stacks into $(B, \dots)$ batch | Allocates contiguous batch tensor buffer |
 
@@ -268,9 +268,9 @@ TensorDataset takes multiple tensors and aligns them along axis 0 (the sample di
 
 | Sample Index $i$ | Features Tensor $\mathbf{X} \in \mathbb{R}^{N \times 3}$ | Labels Tensor $\mathbf{y} \in \mathbb{R}^{N}$ | Metadata Tensor $\mathbf{m}$ | Dataset Sample `dataset[i]` |
 | :---: | :---: | :---: | :---: | :--- |
-| **0** | $[1.2, 3.4, 5.6]$ | $0$ (cat) | `"image_001.jpg"` | $(\mathbf{x}_0, y_0, m_0)$ |
-| **1** | $[2.1, 4.3, 6.5]$ | $1$ (dog) | `"image_002.jpg"` | $(\mathbf{x}_1, y_1, m_1)$ |
-| **2** | $[3.0, 5.2, 7.4]$ | $0$ (cat) | `"image_003.jpg"` | $(\mathbf{x}_2, y_2, m_2)$ |
+| **0** | $[1.2, 3.4, 5.6]$ | $0$ (cat) | $1001$ (image ID) | $(\mathbf{x}_0, y_0, m_0)$ |
+| **1** | $[2.1, 4.3, 6.5]$ | $1$ (dog) | $1002$ | $(\mathbf{x}_1, y_1, m_1)$ |
+| **2** | $[3.0, 5.2, 7.4]$ | $0$ (cat) | $1003$ | $(\mathbf{x}_2, y_2, m_2)$ |
 | $\vdots$ | $\vdots$ | $\vdots$ | $\vdots$ | $\vdots$ |
 | **$N-1$** | $\mathbf{x}_{N-1}$ | $y_{N-1}$ | $m_{N-1}$ | $(\mathbf{x}_{N-1}, y_{N-1}, m_{N-1})$ |
 
@@ -527,7 +527,7 @@ Shuffling randomizes which samples appear in which batches, crucial for stochast
 
 | Training Mode | Epoch 1 Batch Sequence | Epoch 2 Batch Sequence | Gradient Variance & Bias |
 | :--- | :--- | :--- | :--- |
-| **Sequential** (`shuffle=False`) | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | Static batch trajectory; high risk of cyclic limit cycles |
+| **Sequential** (`shuffle=False`) | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | $[s_0, s_1], [s_2, s_3], [s_4, s_5]$ | Each sample stays in the same batch every epoch |
 | **Permuted** (`shuffle=True`) | $[s_2, s_0], [s_3, s_1], [s_5, s_4]$ | $[s_1, s_4], [s_0, s_5], [s_2, s_3]$ | Independent stochastic mini-batches; uniform state coverage |
 
 ### DataLoader as a Systems Component
@@ -569,7 +569,7 @@ class DataLoader:
     Wraps a dataset to provide batched iteration with optional shuffling.
     Essential for efficient training with mini-batch gradient descent.
 
-    TODO: Implement DataLoader with batching and shuffling
+    Only `__iter__` is left for you to write. The steps below show how the whole class works.
 
     APPROACH:
     1. Store dataset, batch_size, and shuffle settings
@@ -625,7 +625,7 @@ class DataLoader:
         HINT: Ceiling division handles uneven splits correctly
         """
         ### BEGIN SOLUTION role="scaffold"
-        # Calculate number of complete batches
+        # Round up, so a final partial batch counts too
         return (len(self.dataset) + self.batch_size - 1) // self.batch_size
         ### END SOLUTION
 
@@ -650,6 +650,9 @@ class DataLoader:
         HINTS:
         - Use random.shuffle() to randomize indices
         - Use range(0, len(indices), batch_size) to create chunks
+        - Use `yield` instead of `return` to hand back each batch. A method that
+          yields pauses after each batch and resumes when the for loop asks for
+          the next one, so only one batch is built at a time
         - Call self._collate_batch() to convert list of samples to batch tensors
         """
         ### BEGIN SOLUTION
@@ -718,6 +721,139 @@ class DataLoader:
         return tuple(batched_tensors)
         ### END SOLUTION
 
+# %% [markdown]
+"""
+### 🧪 Unit Test: DataLoader
+
+This test validates our DataLoader implementation with batching and shuffling.
+
+**What we're testing**: Batch creation, length calculation, shuffling, data preservation
+**Why it matters**: Core component for feeding data to training loops
+**Expected**: Correct batch sizes, proper shuffling, all data preserved
+"""
+
+# %% nbgrader={"grade": true, "grade_id": "test-dataloader", "locked": true, "points": 20}
+def test_unit_dataloader():
+    """🧪 Test DataLoader implementation."""
+    print("🧪 Unit Test: DataLoader...")
+
+    # Create test dataset
+    features = Tensor([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]])  # 5 samples
+    labels = Tensor([0, 1, 0, 1, 0])
+    dataset = TensorDataset(features, labels)
+
+    # Test basic batching (no shuffle)
+    loader = DataLoader(dataset, batch_size=2, shuffle=False)
+
+    # Test length calculation
+    assert len(loader) == 3, f"Expected 3 batches, got {len(loader)}"  # ceil(5/2) = 3
+
+    batches = list(loader)
+    assert len(batches) == 3, f"Expected 3 batches, got {len(batches)}"
+    in_order = np.concatenate([batch[0].data[:, 0] for batch in batches])
+    assert np.array_equal(in_order, [1, 3, 5, 7, 9]), f"shuffle=False must keep the dataset order, got {in_order}"
+
+    # Test first batch
+    batch_features, batch_labels = batches[0]
+    assert batch_features.data.shape == (2, 2), f"Wrong batch features shape: {batch_features.data.shape}"
+    assert batch_labels.data.shape == (2,), f"Wrong batch labels shape: {batch_labels.data.shape}"
+
+    # Test last batch (should have 1 sample)
+    batch_features, batch_labels = batches[2]
+    assert batch_features.data.shape == (1, 2), f"Wrong last batch features shape: {batch_features.data.shape}"
+    assert batch_labels.data.shape == (1,), f"Wrong last batch labels shape: {batch_labels.data.shape}"
+
+    # Test that data is preserved
+    assert np.array_equal(batches[0][0].data[0], [1, 2]), "First sample should be [1,2]"
+    assert batches[0][1].data[0] == 0, "First label should be 0"
+
+    # Test shuffling produces different order
+    loader_shuffle = DataLoader(dataset, batch_size=5, shuffle=True)
+    loader_no_shuffle = DataLoader(dataset, batch_size=5, shuffle=False)
+
+    batch_shuffle = list(loader_shuffle)[0]
+    batch_no_shuffle = list(loader_no_shuffle)[0]
+
+    # Note: This might occasionally fail due to random chance, but very unlikely
+    # We'll just test that both contain all the original data
+    shuffle_features = set(tuple(row) for row in batch_shuffle[0].data)
+    no_shuffle_features = set(tuple(row) for row in batch_no_shuffle[0].data)
+    expected_features = {(1, 2), (3, 4), (5, 6), (7, 8), (9, 10)}
+
+    assert shuffle_features == expected_features, "Shuffle should preserve all data"
+    assert no_shuffle_features == expected_features, "No shuffle should preserve all data"
+
+    for invalid_size in (0, -1, 1.5, True):
+        try:
+            DataLoader(dataset, batch_size=invalid_size)
+            assert False, "Invalid batch size must fail at construction"
+        except ValueError:
+            pass
+
+    print("✅ DataLoader works correctly!")
+
+if __name__ == "__main__":
+    test_unit_dataloader()
+
+# %% [markdown]
+"""
+### 🧪 Unit Test: DataLoader Deterministic Shuffling
+
+This test validates deterministic shuffling with fixed random seeds.
+
+**What we're testing**: Same seed produces same shuffle, different seeds produce different shuffles
+**Why it matters**: Reproducibility is crucial for debugging and research
+**Expected**: Identical batches with same seed, different batches with different seeds
+"""
+
+# %% nbgrader={"grade": true, "grade_id": "test-dataloader-deterministic", "locked": true, "points": 5}
+def test_unit_dataloader_deterministic():
+    """🧪 Test DataLoader deterministic shuffling with fixed seed."""
+    print("🧪 Unit Test: DataLoader Deterministic Shuffling...")
+
+    # Create test dataset
+    features = Tensor([[1, 2], [3, 4], [5, 6], [7, 8]])
+    labels = Tensor([0, 1, 0, 1])
+    dataset = TensorDataset(features, labels)
+
+    # Test that same seed produces same shuffle
+    random.seed(42)
+    loader1 = DataLoader(dataset, batch_size=2, shuffle=True)
+    batches1 = list(loader1)
+
+    random.seed(42)
+    loader2 = DataLoader(dataset, batch_size=2, shuffle=True)
+    batches2 = list(loader2)
+
+    # Should produce identical batches with same seed
+    for i, (batch1, batch2) in enumerate(zip(batches1, batches2)):
+        assert np.array_equal(batch1[0].data, batch2[0].data), \
+            f"Batch {i} features should be identical with same seed"
+        assert np.array_equal(batch1[1].data, batch2[1].data), \
+            f"Batch {i} labels should be identical with same seed"
+
+    # Test that different seeds produce different shuffles
+    random.seed(42)
+    loader3 = DataLoader(dataset, batch_size=2, shuffle=True)
+    batches3 = list(loader3)
+
+    random.seed(123)  # Different seed
+    loader4 = DataLoader(dataset, batch_size=2, shuffle=True)
+    batches4 = list(loader4)
+
+    # Should produce different batches with different seeds (very likely)
+    different = False
+    for batch3, batch4 in zip(batches3, batches4):
+        if not np.array_equal(batch3[0].data, batch4[0].data):
+            different = True
+            break
+
+    assert different, "Different seeds should produce different shuffles"
+
+    print("✅ Deterministic shuffling works correctly!")
+
+if __name__ == "__main__":
+    test_unit_dataloader_deterministic()
 
 # %% [markdown]
 r"""
@@ -730,7 +866,7 @@ Data augmentation is one of the most effective techniques for improving model ge
 | Training Regime | Input Sequence Across Epochs | Optimization Dynamic | Generalization Result |
 | :--- | :--- | :--- | :--- |
 | **No Augmentation** | Sample $i$ static across all epochs | Memorizes spatial pixel coordinates | High training accuracy, low validation accuracy |
-| **With Augmentation** | Flipped, shifted, cropped variants of $i$ | Invariant feature manifold learning | Robust generalization to unseen test samples |
+| **With Augmentation** | Flipped, shifted, cropped variants of $i$ | Learns features that survive small shifts and flips | Robust generalization to unseen test samples |
 
 ### Common Augmentation Strategies
 
@@ -1348,139 +1484,6 @@ if __name__ == "__main__":
     test_unit_augmentation()
 
 # %% [markdown]
-"""
-### 🧪 Unit Test: DataLoader
-
-This test validates our DataLoader implementation with batching and shuffling.
-
-**What we're testing**: Batch creation, length calculation, shuffling, data preservation
-**Why it matters**: Core component for feeding data to training loops
-**Expected**: Correct batch sizes, proper shuffling, all data preserved
-"""
-
-# %% nbgrader={"grade": true, "grade_id": "test-dataloader", "locked": true, "points": 20}
-def test_unit_dataloader():
-    """🧪 Test DataLoader implementation."""
-    print("🧪 Unit Test: DataLoader...")
-
-    # Create test dataset
-    features = Tensor([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]])  # 5 samples
-    labels = Tensor([0, 1, 0, 1, 0])
-    dataset = TensorDataset(features, labels)
-
-    # Test basic batching (no shuffle)
-    loader = DataLoader(dataset, batch_size=2, shuffle=False)
-
-    # Test length calculation
-    assert len(loader) == 3, f"Expected 3 batches, got {len(loader)}"  # ceil(5/2) = 3
-
-    batches = list(loader)
-    assert len(batches) == 3, f"Expected 3 batches, got {len(batches)}"
-
-    # Test first batch
-    batch_features, batch_labels = batches[0]
-    assert batch_features.data.shape == (2, 2), f"Wrong batch features shape: {batch_features.data.shape}"
-    assert batch_labels.data.shape == (2,), f"Wrong batch labels shape: {batch_labels.data.shape}"
-
-    # Test last batch (should have 1 sample)
-    batch_features, batch_labels = batches[2]
-    assert batch_features.data.shape == (1, 2), f"Wrong last batch features shape: {batch_features.data.shape}"
-    assert batch_labels.data.shape == (1,), f"Wrong last batch labels shape: {batch_labels.data.shape}"
-
-    # Test that data is preserved
-    assert np.array_equal(batches[0][0].data[0], [1, 2]), "First sample should be [1,2]"
-    assert batches[0][1].data[0] == 0, "First label should be 0"
-
-    # Test shuffling produces different order
-    loader_shuffle = DataLoader(dataset, batch_size=5, shuffle=True)
-    loader_no_shuffle = DataLoader(dataset, batch_size=5, shuffle=False)
-
-    batch_shuffle = list(loader_shuffle)[0]
-    batch_no_shuffle = list(loader_no_shuffle)[0]
-
-    # Note: This might occasionally fail due to random chance, but very unlikely
-    # We'll just test that both contain all the original data
-    shuffle_features = set(tuple(row) for row in batch_shuffle[0].data)
-    no_shuffle_features = set(tuple(row) for row in batch_no_shuffle[0].data)
-    expected_features = {(1, 2), (3, 4), (5, 6), (7, 8), (9, 10)}
-
-    assert shuffle_features == expected_features, "Shuffle should preserve all data"
-    assert no_shuffle_features == expected_features, "No shuffle should preserve all data"
-
-    for invalid_size in (0, -1, 1.5, True):
-        try:
-            DataLoader(dataset, batch_size=invalid_size)
-            assert False, "Invalid batch size must fail at construction"
-        except ValueError:
-            pass
-
-    print("✅ DataLoader works correctly!")
-
-if __name__ == "__main__":
-    test_unit_dataloader()
-
-# %% [markdown]
-"""
-### 🧪 Unit Test: DataLoader Deterministic Shuffling
-
-This test validates deterministic shuffling with fixed random seeds.
-
-**What we're testing**: Same seed produces same shuffle, different seeds produce different shuffles
-**Why it matters**: Reproducibility is crucial for debugging and research
-**Expected**: Identical batches with same seed, different batches with different seeds
-"""
-
-# %% nbgrader={"grade": true, "grade_id": "test-dataloader-deterministic", "locked": true, "points": 5}
-def test_unit_dataloader_deterministic():
-    """🧪 Test DataLoader deterministic shuffling with fixed seed."""
-    print("🧪 Unit Test: DataLoader Deterministic Shuffling...")
-
-    # Create test dataset
-    features = Tensor([[1, 2], [3, 4], [5, 6], [7, 8]])
-    labels = Tensor([0, 1, 0, 1])
-    dataset = TensorDataset(features, labels)
-
-    # Test that same seed produces same shuffle
-    random.seed(42)
-    loader1 = DataLoader(dataset, batch_size=2, shuffle=True)
-    batches1 = list(loader1)
-
-    random.seed(42)
-    loader2 = DataLoader(dataset, batch_size=2, shuffle=True)
-    batches2 = list(loader2)
-
-    # Should produce identical batches with same seed
-    for i, (batch1, batch2) in enumerate(zip(batches1, batches2)):
-        assert np.array_equal(batch1[0].data, batch2[0].data), \
-            f"Batch {i} features should be identical with same seed"
-        assert np.array_equal(batch1[1].data, batch2[1].data), \
-            f"Batch {i} labels should be identical with same seed"
-
-    # Test that different seeds produce different shuffles
-    random.seed(42)
-    loader3 = DataLoader(dataset, batch_size=2, shuffle=True)
-    batches3 = list(loader3)
-
-    random.seed(123)  # Different seed
-    loader4 = DataLoader(dataset, batch_size=2, shuffle=True)
-    batches4 = list(loader4)
-
-    # Should produce different batches with different seeds (very likely)
-    different = False
-    for batch3, batch4 in zip(batches3, batches4):
-        if not np.array_equal(batch3[0].data, batch4[0].data):
-            different = True
-            break
-
-    assert different, "Different seeds should produce different shuffles"
-
-    print("✅ Deterministic shuffling works correctly!")
-
-if __name__ == "__main__":
-    test_unit_dataloader_deterministic()
-
-
-# %% [markdown]
 r"""
 ## 🔧 Integration: Working with Real Datasets
 
@@ -1561,7 +1564,7 @@ project_root = next(p for p in [Path.cwd(), *Path.cwd().parents]
 with open(project_root / "datasets" / "tinydigits" / "train.pkl", 'rb') as f:
     data = pickle.load(f)
 images = Tensor(data['images'])  # (1000, 8, 8) float32
-labels = Tensor(data['labels'])  # (1000,) int64
+labels = Tensor(data['labels'])  # (1000,) float32
 
 dataset = TensorDataset(images, labels)
 loader = DataLoader(dataset, batch_size=32, shuffle=True)
@@ -1801,7 +1804,7 @@ Batch size creates a fundamental trade-off in resident memory versus hardware ex
 
 $$\text{Batch Memory Footprint} = B \times H \times W \times C \times 4\text{ bytes (float32)}$$
 
-Sizes below are decimal, so $1\text{ KB} = 10^3$ bytes and $1\text{ MB} = 10^6$ bytes. Every table and analysis cell in this module uses that convention.
+Sizes below are for a 28×28 grayscale image ($3{,}136\text{ B}$) and are decimal, so $1\text{ KB} = 10^3$ bytes and $1\text{ MB} = 10^6$ bytes. Every table and analysis cell in this module uses that convention.
 
 | Batch Size $B$ | Memory Footprint | Bytes per Batch | Host Loop Overhead | Accelerator Utilization |
 | :---: | :---: | :---: | :--- | :--- |
@@ -1817,7 +1820,7 @@ Shuffling seems simple, but let's measure its real systems cost:
 | :--- | :---: | :---: | :--- |
 | **1. Index Generation** | $O(N)$ | $\approx 36 N\text{ bytes}$ | Allocates `list(range(N))` in CPython |
 | **2. Fisher-Yates Shuffle** | $O(N)$ | $0\text{ bytes}$ | In-place random pointer swapping |
-| **3. Sample Access** | $O(1)$ | $0\text{ bytes}$ | Fast pointer index into memory |
+| **3. Sample Access** | $O(D)$ | $4D\text{ bytes}$ | Copies one row into a new Tensor |
 | **4. Collation Buffer** | $O(B \times D)$ | $4 B D\text{ bytes}$ | Contiguous float32 array allocated per batch |
 
 For $50,000$ samples: approximately $36 \times 50,000 \approx 1.8\text{ MB}$ for indices, which is negligible compared to model parameters and feature tensors.
@@ -1877,17 +1880,18 @@ def analyze_dataloader_performance():
 
     batch_size = 64
 
-    # No shuffle
-    loader_no_shuffle = DataLoader(dataset, batch_size=batch_size, shuffle=False)
-    start_time = time.perf_counter()
-    batches_no_shuffle = list(loader_no_shuffle)
-    time_no_shuffle = time.perf_counter() - start_time
+    # Time each case five times and keep the fastest, so that other work on the
+    # machine does not decide the comparison
+    def fastest_pass(loader):
+        times = []
+        for _ in range(5):
+            start_time = time.perf_counter()
+            list(loader)
+            times.append(time.perf_counter() - start_time)
+        return min(times)
 
-    # With shuffle
-    loader_shuffle = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-    start_time = time.perf_counter()
-    batches_shuffle = list(loader_shuffle)
-    time_shuffle = time.perf_counter() - start_time
+    time_no_shuffle = fastest_pass(DataLoader(dataset, batch_size=batch_size, shuffle=False))
+    time_shuffle = fastest_pass(DataLoader(dataset, batch_size=batch_size, shuffle=True))
 
     print(f"  No shuffle: {time_no_shuffle:.3f}s")
     print(f"  With shuffle: {time_shuffle:.3f}s")
@@ -2194,7 +2198,7 @@ class LazyImageDataset(Dataset):
         image = load_image(self.image_paths[idx])
         return Tensor(image), Tensor(self.labels[idx])
 
-# Memory usage: Only 32 images × batch_size at a time!
+# Memory usage: only one batch of images (32 here) is loaded at a time!
 dataset = LazyImageDataset(paths, labels)
 loader = DataLoader(dataset, batch_size=32)
 ```
@@ -2205,7 +2209,7 @@ loader = DataLoader(dataset, batch_size=32)
 
 **Your TensorDataset is perfect for small datasets (MNIST, CIFAR) but won't scale to ImageNet!**
 
-**Systems insight**: For large datasets, load data on-demand rather than upfront. Your DataLoader's `__getitem__` is called only when needed, enabling lazy loading patterns.
+**Systems insight**: For large datasets, load data on-demand rather than upfront. Your Dataset's `__getitem__` is called only when needed, enabling lazy loading patterns.
 
 ---
 
@@ -2230,7 +2234,8 @@ fetching only the samples in the current batch from the dataset. The 50 GB
 never has to be resident; only `batch_size` samples are, plus a list of
 integers whose size is independent of how large each sample is.
 
-**Memory usage:**
+**Memory usage:** At 1 KB per sample, 50 GB is 50 million samples.
+
 - Bad shuffle: 50GB (all samples in memory)
 - Your shuffle: approximately 1.8GB (50M Python list entries × ~36 bytes each)
 

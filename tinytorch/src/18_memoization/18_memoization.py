@@ -180,8 +180,8 @@ def profile_naive_generation():
     print("\n💡 Key Observations:")
     print("   • Latency grows QUADRATICALLY with sequence length")
     print("   • Each new token forces recomputation of ALL previous K,V pairs")
-    print("   • Doubling the sequence MORE than quadruples the time (5-6× measured above),")
-    print("     because the S×S score matrix also has to be allocated and streamed")
+    print("   • Doubling the sequence quadruples the S×S score matrix, which has to be allocated")
+    print("     and streamed. Compare that factor of 4 with the growth at the longer lengths")
 
     print("\n🎯 The Problem:")
     print("   K and V values for previous tokens NEVER change,")
@@ -215,7 +215,7 @@ Notice that the $i$-th row of $\mathbf{K}_{1:t}$ and $\mathbf{V}_{1:t}$ (for any
 
 $$\mathbf{k}_i = \mathbf{x}_i \mathbf{W}_K \in \mathbb{R}^{1 \times d_k}, \quad \mathbf{v}_i = \mathbf{x}_i \mathbf{W}_V \in \mathbb{R}^{1 \times d_v}$$
 
-Because weight matrices $\mathbf{W}_K, \mathbf{W}_V$ and token representations $\mathbf{x}_i$ are static during inference, recomputing historical keys and values at step $t$ performs 100% redundant matrix multiplications.
+Because weight matrices $\mathbf{W}_K, \mathbf{W}_V$ and token representations $\mathbf{x}_i$ are static during inference, recomputing historical keys and values at step $t$ performs 100% redundant matrix multiplications. The $\mathbf{x}_i$ stay fixed in every layer because the causal mask lets token $i$ attend only to positions up to $i$, so a new token cannot change the output of an earlier one. A model without a causal mask could not use this cache.
 
 ### Computational Complexity Analysis
 
@@ -250,16 +250,16 @@ $$\mathcal{N}_{\text{cached}}(S) = \sum_{t=1}^S 1 = S \in \mathcal{O}(S)$$
 
 ### Memory vs Compute Trade-Off Analysis
 
-| Execution Model | Persistent KV Storage | Projection FLOPs ($S$ tokens) | Attention Score FLOPs ($S$ tokens) | Recomputation Redundancy |
+| Execution Model | Persistent KV Storage | Projection FLOPs per Head and Layer ($S$ tokens) | Query-Key Pairs Scored per Head and Layer ($S$ tokens) | Recomputation Redundancy |
 |:---|:---|:---|:---|:---|
-| **Naive (No Cache)** | $\mathbf{0} \text{ bytes}$ (stateless) | $\frac{S(S+1)}{2} \cdot 4 d_{\text{model}} d_k \in \mathcal{O}(S^2)$ | $\sum_{t=1}^S t^2 \approx \frac{1}{3} S^3 \in \mathcal{O}(S^3)$ | $1 - \frac{2}{S+1} \approx 98\%$ wasted FLOPs |
+| **Naive (No Cache)** | $\mathbf{0} \text{ bytes}$ (stateless) | $\frac{S(S+1)}{2} \cdot 4 d_{\text{model}} d_k \in \mathcal{O}(S^2)$ | $\sum_{t=1}^S t^2 \approx \frac{1}{3} S^3 \in \mathcal{O}(S^3)$ | $1 - \frac{2}{S+1} \approx 98\%$ wasted projection FLOPs at $S = 100$ |
 | **Cached (`KVCache`)** | $2 \cdot L \cdot B \cdot H \cdot S_{\max} \cdot d_k \cdot 4 \text{ B}$ | $S \cdot 4 d_{\text{model}} d_k \in \mathcal{O}(S)$ | $\sum_{t=1}^S t = \frac{S(S+1)}{2} \in \mathcal{O}(S^2)$ | **0% redundant projection FLOPs** |
 
 ### Why a Decode Step Is Bound by Bytes, Not FLOPs
 
-One more fact decides how much the cache is actually worth. A decode step emits a single token, and to emit it the processor must read the *entire* weight set out of DRAM: every projection matrix and every MLP matrix, in every layer. That is hundreds of megabytes of traffic against a few megaflops of arithmetic, so the step finishes when the bytes arrive, not when the ALUs are done. Decoding is memory-bandwidth-bound, while the prefill of a long prompt, which reuses each loaded weight across many tokens, is compute-bound.
+One more fact decides how much the cache is actually worth. A decode step emits a single token, and to emit it the processor must read the *entire* weight set out of DRAM: every projection matrix and every MLP matrix, in every layer. That is hundreds of megabytes of traffic for only two floating-point operations per 4-byte weight, far fewer than the processor could do in that time, so the step finishes when the bytes arrive, not when the ALUs are done. Decoding is memory-bandwidth-bound, while the prefill of a long prompt, which reuses each loaded weight across many tokens, is compute-bound.
 
-The cache therefore removes redundant *bytes moved* as much as redundant FLOPs, and that is why its measured payoff is far smaller than its operation counts. The 📊 analysis at the end of this module makes the gap visible: the attention score-pair ratio climbs from $8.8\times$ to roughly $69\times$ while the measured wall-clock speedup only moves from $1.2\times$ to a little over $2\times$. Nothing is wrong with either number. The ratio counts arithmetic the cache eliminates; the clock also pays for weight reads, the MLP, prefix copies, and Python interpreter overhead, none of which the cache touches.
+The cache therefore removes redundant *bytes moved* as much as redundant FLOPs, and that is why its measured payoff is far smaller than its operation counts. The 📊 analysis at the end of this module makes the gap visible: the attention score-pair ratio climbs from $8.8\times$ to roughly $69\times$ while the measured wall-clock speedup only moves from $1.2\times$ to a little over $2\times$. Nothing is wrong with either number. The ratio counts arithmetic the cache eliminates; the clock also pays for weight reads and Python interpreter overhead, which the cache does not reduce, and for the prefix copies the cache adds.
 
 **Systems Takeaway**: DRAM *capacity* is the cheap resource; DRAM *bandwidth* is the scarce one and DRAM *latency* is the wall. Trading $\mathcal{O}(S)$ persistent cache capacity for a large reduction in redundant bytes and FLOPs per token is the standard architecture of LLM serving.
 """
@@ -411,11 +411,13 @@ class KVCache:
 
         APPROACH:
         1. Validate layer_idx is in range [0, num_layers-1]
-        2. Validate seq_pos hasn't exceeded max_seq_len
-        3. Retrieve the (key_cache, value_cache) tuple for this layer
-        4. Write new key to position seq_pos in key_cache using indexed assignment
-        5. Write new value to position seq_pos in value_cache using indexed assignment
-        6. Note: seq_pos is advanced externally via advance() after all layers
+        2. Raise ValueError if the cache is full (seq_pos >= max_seq_len)
+        3. Raise ValueError if key or value is not (batch_size, num_heads, 1, head_dim),
+           before writing anything: NumPy would broadcast a wrong shape silently
+        4. Retrieve the (key_cache, value_cache) tuple for this layer
+        5. Write new key to position seq_pos in key_cache using indexed assignment
+        6. Write new value to position seq_pos in value_cache using indexed assignment
+        7. Note: seq_pos is advanced externally via advance() after all layers
 
         This is the core caching operation - efficiently append new K,V
         to the cache without recomputation. This operation is O(1) because
@@ -447,7 +449,7 @@ class KVCache:
         - This is an in-place operation (modifies cache, returns None)
 
         Raises:
-            ValueError: If layer_idx is out of range or sequence is full
+            ValueError: If layer_idx is out of range, sequence is full, or a shape is wrong
         """
         ### BEGIN SOLUTION
         if not isinstance(layer_idx, (int, np.integer)) or not 0 <= layer_idx < self.num_layers:
@@ -658,6 +660,11 @@ def test_unit_kvcache():
     # Update layer 0 with first token
     cache.update(0, key1, value1)
 
+    for stored in cache.caches[0]:
+        assert not stored.data[:, :, 1:].any(), (
+            "update() should write slot seq_pos only: slice seq_pos:seq_pos+1, not seq_pos:"
+        )
+
     # Before advance, get() should return empty (seq_pos=0)
     cached_k, cached_v = cache.get(0)
     assert cached_k.shape == (batch_size, num_heads, 0, head_dim), "Before advance, cache should be empty"
@@ -685,16 +692,20 @@ def test_unit_kvcache():
     key_test = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
     value_test = Tensor(rng.standard_normal((batch_size, num_heads, 1, head_dim)))
 
-    # Update all layers with same token
-    cache.update(0, key_test, value_test)  # Layer 0
-    cache.update(1, key_test, value_test)  # Layer 1
-    cache.update(2, key_test, value_test)  # Layer 2
+    # Update all layers for one token, each with its own keys and values
+    for layer_idx in range(num_layers):
+        cache.update(layer_idx, Tensor(key_test.data + layer_idx), Tensor(value_test.data + layer_idx))
     cache.advance()
 
     # Each layer should have the cached token
     for layer_idx in range(num_layers):
         cached_k, cached_v = cache.get(layer_idx)
         assert cached_k.shape[2] == 1, f"Layer {layer_idx} should have 1 token"
+        assert (np.allclose(cached_k.data, key_test.data + layer_idx, atol=1e-5)
+                and np.allclose(cached_v.data, value_test.data + layer_idx, atol=1e-5)), (
+            f"Layer {layer_idx} should return the keys and values written to it: "
+            "use self.caches[layer_idx] in both update() and get()"
+        )
 
     # Test 5: Reset functionality
     cache.reset()
@@ -1196,7 +1207,7 @@ This helper coordinates the two-phase autoregressive generation pipeline: sequen
 | Execution Phase | Input Token Tensor | Active Cache Slice | Attention Mechanism | Arithmetic Complexity |
 |:---|:---|:---|:---|:---|
 | **Phase 1: Prefill** | Prompt tokens $t \in [0, P-1]$ sequentially | Populates slots $0 \dots P-1$ | Single query attending to current prefix | $\mathcal{O}(P)$ projections, $\mathcal{O}(P^2)$ attention |
-| **Phase 2: Decode Step 1** | Single token $\mathbf{x}_{P} \in \mathbb{R}^{1 \times 1}$ | Writes to slot $P$, reads $0 \dots P$ | Vector-matrix GEMV ($1 \times P$ scores) | 1 new projection, $P+1$ score pairs |
+| **Phase 2: Decode Step 1** | Single token $\mathbf{x}_{P} \in \mathbb{R}^{1 \times 1}$ | Writes to slot $P$, reads $0 \dots P$ | Vector-matrix GEMV ($1 \times (P+1)$ scores) | 1 new projection, $P+1$ score pairs |
 | **Phase 2: Decode Step $k$** | Single token $\mathbf{x}_{P+k-1} \in \mathbb{R}^{1 \times 1}$ | Writes to slot $P+k-1$, reads $0 \dots P+k-1$ | Vector-matrix GEMV ($1 \times (P+k)$ scores) | 1 new projection, $P+k$ score pairs |
 
 At each decode step, `cache.advance()` moves the write cursor forward by 1. When `temperature == 0.0`, greedy argmax selection is used; for non-zero temperatures, stable categorical sampling with logit scaling is applied.
@@ -1640,9 +1651,9 @@ def analyze_kvcache_speedup():
         gain runs roughly 1.2x at 10 tokens to a little over 2x at 100, so a
         10x longer generation buys under 2x more speedup. The score-pair ratio
         climbs far faster (about 8.8x to 69x) because it counts only the
-        arithmetic the cache eliminates. The clock also pays for weight reads,
-        the MLP, prefix copies, and Python overhead, which the cache leaves
-        untouched, and decoding is bandwidth-bound on those weight reads.
+        arithmetic the cache eliminates. The clock also pays for weight reads
+        and Python overhead, which the cache does not reduce, and for the
+        prefix copies it adds.
 
     Production Reality:
         This is why ChatGPT can generate responses in real-time.
@@ -2007,11 +2018,11 @@ Congratulations! You have completed the primary inference optimization that make
 ### Systems Insights Discovered
 - **Recomputation Elimination**: Caching $\mathbf{K}$ and $\mathbf{V}$ converts quadratic key/value projections from $\frac{S(S+1)}{2} \in \mathcal{O}(S^2)$ to $S \in \mathcal{O}(S)$, removing $4{,}950$ of $5{,}050$ projections at $S = 100$, which is $98\%$ of projection FLOPs.
 - **Memory Capacity Trade-off**: Cache memory scales as $\mathcal{M} = 2 \cdot L \cdot B \cdot H \cdot S_{\max} \cdot d_k \cdot 4 \text{ bytes}$ in float32. At high batch sizes or long contexts the cache dwarfs the weights: a 12-layer model with a 125M-parameter weight set carries a 1.208 GB cache at $B = 8$, $S_{\max} = 2{,}048$, which is $241.6\%$ of its 500 MB of weights.
-- **FLOP Counts Are Not Wall-Clock**: The module's own measurement separates the two. The attention score-pair ratio climbs from $8.8\times$ to about $69\times$ across generation lengths 10 to 100, while the measured speedup only moves from $1.2\times$ to a little over $2\times$, because a decode step is bound by the bytes of weights it must read, not by the arithmetic the cache eliminates.
+- **FLOP Counts Are Not Wall-Clock**: The module's own measurement separates the two. The attention score-pair ratio climbs from $8.8\times$ to about $69\times$ across generation lengths 10 to 100, while the measured speedup only moves from $1.2\times$ to a little over $2\times$, because every step, cached or not, still reads all the weights and pays Python's per-call overhead.
 - **Batching Amortization**: Because single-sequence decoding is memory-bandwidth bound, batching reuses each loaded weight matrix across several concurrent token vectors. At the running model's measured rates (500 tok/s at $B = 1$, 420 tok/s per sequence at $B = 8$) aggregate throughput rises $6.72\times$ for an $8\times$ linear rise in cache memory.
 
 ### Ready for Next Steps
-You now own a working cache, and it is worth being precise about what it does not yet do, because Modules 19 and 20 measure and serve exactly this code:
+You now own a working cache, and it is worth being precise about what it does not yet do, because Milestone 06 runs exactly this code:
 - **Batch size is pinned at 1.** `_create_cache_storage` allocates with `batch_size=1`, and `reset()` rewinds the cursor without touching the batch axis, so batched serving needs a cache allocated for it up front.
 - **Prefill is sequential.** A multi-token forward inside `cache.generation()` falls through to the original attention and writes nothing, so the prompt must be fed one token at a time. Production stacks prefill the whole prompt in one parallel pass.
 - **No eviction and no paging.** The buffer is one contiguous allocation per layer for the full context window, so a full cache raises an error rather than evicting, and idle sequences hold their slots. PagedAttention, attention sinks, and tiered offloading all live above this layer.
@@ -2020,5 +2031,5 @@ You now own a working cache, and it is worth being precise about what it does no
 
 Export with: `tito module complete 18`
 
-**Next**: In Module 19 (Benchmarking), you will measure and benchmark end-to-end latency, memory bandwidth utilization, and token throughput across TinyTorch models!
+**Next**: In Module 19 (Benchmarking), you will measure and benchmark latency, accuracy, and memory across TinyTorch models, with warmup, repeated runs, and confidence intervals!
 """
