@@ -14,7 +14,6 @@ lists the symbols that only it uses in its front matter: `notation-local: [\Queu
 | Run with | File | Rule |
 |---|---|---|
 | `check notation --scope strict` | `strict.py` | Every symbol is a registered macro that the chapter may use |
-| `check notation --scope consistency` | `consistency.py` | Bandwidth, bytes moved, peak rate, and latency are not bare letters (Volumes I and II) |
 | `check notation --scope collisions` | `collisions.py` | No section uses two symbols that look alike |
 | `check notation --scope coverage` | `coverage.py` | A notation page lists the symbols its chapters use, and no others |
 | `check notation --scope registry` | `registry.py` | The four notation pages agree with each other |
