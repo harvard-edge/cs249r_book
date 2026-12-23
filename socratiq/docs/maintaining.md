@@ -27,7 +27,7 @@ socratiq/
 │           ├── dialog.js       Report scope and export checks
 │           ├── model.mjs       Chapter and volume summaries
 │           └── preview.js      Screen and print views
-├── src_shared/                 Volume detection, providers and tutor policy
+├── src_shared/                 Volume detection, models and keys, tutor policy
 ├── src_shadow/js/              On-demand Study workspace
 │   └── reports/reading-pdf.js  Downloadable reading document
 ├── cloudflare/                 Tutor gateway and gateway tests
@@ -39,7 +39,10 @@ socratiq/
 Edit the source here, then run `npm run build:component` and `npm run verify:component`.
 The [build guide](../README.md#build-and-test) lists the generated book copies.
 The repository's `.github/workflows/socratiq-*.yml` files control CI and deployment.
-Chapter edits alone run the small catalog check to catch changes to titles and section anchors.
+A chapter edit runs two checks: that SocratiQ's chapter list still matches the book,
+and that the reader can grade the chapter's self-checks. Before a book release,
+`scripts/dropped_sections.py` lists the sections whose saved reading marks would be
+lost. The [release guide](releases.md#release-the-book-and-socratiq-together) shows how to run it.
 
 ## Where to put shared code
 
@@ -48,13 +51,17 @@ Chapter edits alone run the small catalog check to catch changes to titles and s
   `DAY_MS` for its stored day numbers. Study keeps milliseconds. Neither store
   should reinterpret historical dates when the learner travels.
 - Keep progress storage names and event routing in `progress/storage-keys.mjs`.
-  The ledger owns outcome precedence. Backup validation uses those outcomes but
-  applies stricter date and field checks to imported records.
+  `progress/ledger.mjs` decides which result to keep when a learner returns to a
+  question. Viewing an answer or choosing **Review later** never removes earlier
+  credit. Backup validation uses the same results but checks the dates and fields
+  of imported records more strictly.
 - Keep Study helpers under `src_shadow/js/`. Quiz links and fuzzy matching share
   `utils/paragraph-id.mjs`. Preserve the IDs because saved references depend on them.
-  Changing themes should reuse the manager for the same shadow root.
-- Share pure operations before sharing UI. Reader and Study each filter the DOM
-  before extracting figure parameters. Preserve each surface’s privacy exclusions.
+  `getThemeManager(shadowRoot)` always returns the same manager for one shadow
+  root. Call its `initializeTheme()` to apply the page's theme again.
+- Share functions that only compute before you share interface code. The reader and
+  Study tools each remove private parts of the page, such as hidden answers and
+  progress controls, from their copy before they read any text or figure from it. Keep both sets of exclusions.
   Check both bundles after moving imports. Keep optional model libraries out of
   the reader and avoid starting Study on module import.
 
@@ -94,11 +101,19 @@ the PDF header. The report tests inspect content and privacy separately.
 
 `auto-backup.js` keeps a file handle in memory only for the active page. It writes a new file in a folder the learner chooses, coalesces follow-up writes, and stops on conflicting changes or incomplete snapshots. Test folder cancellation, external edits, a write in another tab and navigation during a pending save. A manual download timestamp records a request. Never present it as proof the learner retained the file.
 
-The current ledger stores chapter stamps and graded corrections inline. An older open tab can rewrite those records without the new fields. A small optional compatibility copy in `socratiq_awards_v1:volN` ties chapter stamps to the original section IDs and reading dates, and corrections to the matching question, attempt and recovery dates. This copy never creates a section or answer. Reset and restore replace it along with the corresponding ledger. If storage is tight, saving the ledger takes priority. Clearing site data removes both copies. Keep a downloaded backup outside browser storage.
+The ledger records when each chapter was completed (its stamp) and when a missed question was later answered correctly (a correction). A tab still running an older version can save the ledger without these fields. Two small copies restore them, but only where the reading history still matches. `socratiq_awards_v1:volN` holds chapter awards and corrections. `socratiq_completions_v1:volN` holds completion dates. Neither creates a section or an answer. Reset and restore replace both along with the ledger. If storage is tight, saving the ledger takes priority. Clearing site data removes the copies too. Keep a downloaded backup outside browser storage.
 
-`collection.mjs` combines volume records with the trusted chapter and part list in `catalog.mjs`. Use `newlyEarned` to compare stable identifiers and stage changes after a learner action. On reload, restore or a change in another tab, update the baseline without replaying celebrations. `enamel.js` renders the same artwork for the dashboard and share card. Only trusted catalog metadata and public URLs may enter a shared caption.
+`collection.mjs` combines volume records with the trusted chapter and part list in `catalog.mjs`. Use `newlyEarned` to find the badges that a learner action has just earned or upgraded, so that only those are celebrated. On reload, restore or a change in another tab, update the baseline without replaying celebrations. `enamel.js` renders the same artwork for the dashboard and share card. Only trusted catalog metadata and public URLs may enter a shared caption.
 
-`overview.js` and `sidebar.js` use catalog paths to connect records to the book. Treat deferred ungraded items as pending work. Read and write browser records through `parseLedger` and `serializeLedger`. They store the prior `reviewed` or `practice` outcome with an optional `reviewLater` flag so older tabs can keep saving. An older tab that rewrites a record can drop that flag. Use the current reader to restore backups that contain the new `deferred` outcome. Preserve earlier attempts and exclude a deferral alone from practice totals, XP and awards. On changes in another tab, refresh the open dashboard without losing unfinished forms or dismissing guides. Keep restore previews subject to the stale-data check.
+`overview.js` and `sidebar.js` use catalog paths to connect records to the book.
+
+**Review later** has its own rules. The outcome is called `deferred`:
+
+- Treat a deferred question as pending work. Alone, it adds nothing to practice totals, XP or awards. Keep earlier attempts.
+- Read and write records through `parseLedger` and `serializeLedger`. In the browser they store `reviewed` or `practice`, which older versions know, plus a `reviewLater` flag. A tab running an older version can then still save. Such a tab can drop the flag.
+- Backups contain `deferred` itself, so restore them with the current reader, not an older version.
+
+When another tab changes the records, refresh the open dashboard without losing unfinished forms or closing a guide. Check again for changed data before a restore.
 
 The [learning design](learning-design.md) explains why practice, feedback and returning to a miss matter and which assumptions still need testing.
 
@@ -117,12 +132,14 @@ Backups are plain text. Never ask for an unredacted learner file in a public rep
 ## Ship a feature with help
 
 - Add a stable key in the `topics` registry in [guides.js](../src_reader/guides.js). Supply group, title, task instructions and an optional selector for a visible control in the current workspace. Describe what is saved or transmitted. A missing target leaves the instructions usable.
-- Keep the original baseline set unchanged. New keys automatically receive **New** inside Guides until opened or dismissed. Keep the same key for wording changes. Do not reset the tour flag or open a dialog on upgrade.
+- Do not change the `original` set in `guides.js`, which lists the first topics. New keys automatically receive **New** inside Guides until opened or dismissed. Keep the same key for wording changes. Do not reset the tour flag or open a dialog on upgrade.
 - Check the learner page linked from the [README](../README.md). Exercise search, keyboard focus, Escape, a narrow viewport and reopening after reload in `tests/reader-guides.spec.mjs`. A highlight must never submit a request.
+## Add a chapter, award or volume
+
 - For a chapter, update `catalog.mjs` in sidebar order. Keep the chapter directory ID and public path stable. Chapters outside a part still count toward the volume. Add the matching illustration to the volume's `motifsN.js` and check the catalog against the HTML book configuration with `node --test tests/catalog.test.mjs`.
-- For a habit, document its trigger and the evidence the ledger retains. Add a symbol in `enamel.js` and a public caption in `badge.js`. Keep names and links in trusted code. Never construct a public link from a bookmark, an imported title or the current query string.
+- For a habit award, such as a streak, document its trigger and the evidence the ledger retains. Add a symbol in `enamel.js` and a public caption in `badge.js`. Keep names and links in trusted code. Never construct a public link from a bookmark, an imported title or the current query string.
 - Test award thresholds, repeated actions, simultaneous unlocks, later rechecks, backup and restore. Inspect the dashboard icon and downloaded card at phone size. Test the chapter with both structured questions and recall alone.
-- For a new volume, register its title, numeral and web color in `catalog.mjs`, add its motif map in `enamel.js`, follow the embedding contract, add the volume to the book build and release target lists, and extend the production browser matrix. Check bookmarks, reset, isolation and return links. No fork of the reader is needed.
+- For a new volume, register its title, numeral and web color in `catalog.mjs`, add its motif map in `enamel.js` and in `tests/catalog.test.mjs`, follow the embedding contract, add the volume to `EMBEDS` in `scripts/deploy_component.py`, and extend `tests/reader-volume.spec.mjs`. To find the other lists, run `git grep -nE 'vol4|vol\[1-4\]' -- socratiq .github/workflows` from the repository root. Check bookmarks, reset, isolation and return links. No fork of the reader is needed.
 
 ## Check changes
 
@@ -134,22 +151,22 @@ Browser fixtures simulate learners. Review a rendered chapter with keyboard, tou
 
 - **Changed questions.** When the reader encounters structured questions again, it compares current keys with missed questions in the same section. An obsolete miss becomes inactive in the review queue. Its attempt and date still count. The old question becomes reviewable if its key returns. A legacy page without keys cannot establish that a question was removed. It offers recall and preserves the authored answer link.
 - **Removed sections.** Opening a chapter sets aside practice saved for sections that are no longer on that page, so other pages stop linking to it. Reading marks, attempts and dates stay. The practice returns if the section does. Until the reader opens that chapter, the old reminder stays and its link opens the chapter.
-- **Returning to practice.** The reader keeps the existing fragment link and focuses the first missed prompt after the page loads. It saves the result without the selected choice. A learner can retry from that prompt. Chapter links move keyboard focus to the heading. Completing sections out of order exposes the next chapter at the point of completion.
+- **Returning to practice.** The reader keeps the existing fragment link and focuses the first missed prompt after the page loads. It saves the result without the selected choice. A learner can retry from that prompt. Chapter links move keyboard focus to the heading. If a reader marks sections out of order, the link to the next chapter appears at whichever section completes the chapter.
 - **Calendar changes.** Streaks follow local calendar dates. Recheck the dashboard at midnight and when a suspended tab returns. Keep the alias when a new weekly board starts, and discard previous-week snapshots. Study counts each submitted quiz separately. A run of perfect quizzes can occur within one day.
 - **Incomplete storage.** A damaged ledger stops new writes to that ledger. A quota failure may still allow reading earlier records. A partial export identifies skipped volumes and asks for confirmation. Keep any earlier backups until the replacement has been checked. Never assume that a page-only change reached disk.
-- **Study excerpts.** The graph cache has a separate excerpt version. Older page headings can still match title-only quiz scores locally. Old excerpts stay out of AI requests until a visit rebuilds them. Section Quiz uses visible text from the section nearest the center of the viewport. A request with too little material should fail with guidance instead of including the entire page.
+- **Study excerpts.** The knowledge graph cache has its own `excerptVersion`, set in `src_shadow/js/libs/utils/tocExtractor.js`. Older page headings can still match title-only quiz scores locally. Old excerpts stay out of AI requests until a visit rebuilds them. Section Quiz uses visible text from the section nearest the center of the viewport. A request with too little material should fail with guidance instead of including the entire page.
 
 The browser release, progress backup, graph excerpt cache and book build have separate versions because their compatibility requirements differ. Rehearse upgrades using old records and the deployed HTML before shipping a new browser package.
 
 ## Maintaining local reading reports
 
-The report boundary lives under `src_reader/progress/reports/`. Keep learner declarations separate from reading records.
+The code for reading reports is in `src_reader/progress/reports/`. Keep what learners type about themselves separate from what the reader records.
 
-- `model.mjs` projects the mounted chapter checklist or a catalog selection into plain rows. Use live section titles for a chapter. Volume summaries use only this book’s chapter stamps and saved activity. Filter chapter rows before computing totals. A missing or damaged selection must never silently expand an assigned report. Missing storage yields unavailable totals. Never infer an unread chapter from a failed read, or a completion date from a badge.
+- `model.mjs` turns the open chapter's checklist, or a selection of chapters, into plain rows. Use live section titles for a chapter. Volume summaries use only this book’s chapter stamps and saved activity. Filter chapter rows before computing totals. A missing or damaged selection must never silently expand an assigned report. Missing storage yields unavailable totals. Never infer an unread chapter from a failed read, or a completion date from a badge.
 - `course.mjs` validates the versioned plan exchange file against the current catalog. Export only the course title, volume, chapter paths and date-only deadlines. Keep assignment selection independent of earned badges. Never auto-save an imported plan.
-- `plan-store.mjs` and `profile.js` store explicit saves in `socratiq_reading_plan_v2:<volume>` and `socratiq_report_profile_v2:<volume>`. Both stay outside activity backups. The old shared plan is projected onto the current volume until the first save, including an explicit clear. A shared profile is loaded only by request. Keep conflict checks inside the progress lock.
-- `ledger.mjs` records the device-local first completion day on a deliberate final mark. Opening a chapter, restoring marks or upgrading practice must never invent a date. The optional completion mirror only recovers a matching reading history. Test old tabs, resets, alias collisions, quota failures and time-zone changes.
+- `plan-store.mjs` and `profile.js` store explicit saves in `socratiq_reading_plan_v2:<volume>` and `socratiq_report_profile_v2:<volume>`. Both stay outside activity backups. A plan saved by an older version covers all volumes. The reader shows the part for this volume until the first save, which may be an empty plan. A report profile that an older version saved for all volumes is loaded only when the reader asks for it. Keep conflict checks inside the progress lock.
+- `ledger.mjs` records the device-local first completion day on a deliberate final mark. Opening a chapter, restoring marks or upgrading practice must never invent a date. The copy in `socratiq_completions_v1:volN` restores a date only when the reading history matches. Test old tabs, resets, alias collisions, quota failures and time-zone changes.
 - `dialog.js` owns the dashboard entry, dialog lifecycle and download. Keep the dialog outside the manuscript and excluded from tutor context. Discard stale asynchronous downloads when fields or progress change. `preview.js` supplies the visible checklist and the isolated print view.
-- `src_shadow/js/reports/reading-pdf.js` ships through the existing Study bundle so the lightweight reader stays independent of jsPDF. The version-checked loader must leave chat and its databases uninitialized. WinAnsi lines stay selectable. Other scripts use browser-shaped image lines. Use Print for a system-font alternative. Test long names, non-Latin text, page breaks, absence of hidden URLs or answer metadata, and loading Study after exporting.
+- `src_shadow/js/reports/reading-pdf.js` ships through the existing Study bundle so the lightweight reader stays independent of jsPDF. The version-checked loader must leave chat and its databases uninitialized. Text in Western European characters can be selected in the PDF. The browser draws lines in other scripts as images, so they cannot be selected. Use Print for a system-font alternative. Test long names, non-Latin text, page breaks, absence of hidden URLs or answer metadata, and loading Study after exporting.
 
 Run the report unit tests with `node --test tests/course.test.mjs tests/report*.test.mjs`. After building the component, exercise `reader-overview`, `reader-completion`, `reader-report` and `reader-plan` through the progress browser suite. Inspect actual PDF pages with a PDF renderer before release.
