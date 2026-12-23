@@ -222,7 +222,7 @@ class MLSysBookCLI:
         quality_table.add_row(_cmd("audit chapter-pdf|html"), "Per-chapter build audit ledger", _cmd("./binder/binder audit chapter-pdf --vol1 training"))
         quality_table.add_row(_cmd("release [--vol1|--vol2|--vol3|--vol4]"), "Run release gate and emit structured report", _cmd("./binder/binder release --dry-run --json"))
         quality_table.add_row(_cmd("fix <topic> <action>"), "Fix/manage content", _cmd("./binder/binder fix headers add"))
-        quality_table.add_row(_cmd("format <target>"), "Auto-format content", _cmd("./binder/binder format tables"))
+        quality_table.add_row(_cmd("format <target>"), "Auto-format content", _cmd("./binder/binder format prettify"))
         quality_table.add_row(_cmd("info stats [--by-chapter]"), "Book statistics (words, figs, ...)", _cmd("./binder/binder info stats --vol1"))
         quality_table.add_row(_cmd("info figures [--format csv]"), "Extract figure list", _cmd("./binder/binder info figures --vol1"))
         quality_table.add_row(_cmd("info concepts|headers|acronyms"), "Extract concepts, headers, acronyms", _cmd("./binder/binder info concepts --vol1"))

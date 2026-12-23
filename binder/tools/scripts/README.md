@@ -62,7 +62,7 @@ These are not in a subfolder because the review records in
 
 | Folder | Contents |
 | --- | --- |
-| `content/` | Manuscript formatting and editing: `format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`. Run through `./binder/binder format` and `./binder/binder debug`. |
+| `content/` | Manuscript formatting and editing: `format_div_spacing.py`, `format_python_in_qmd.py`, `section_splitter.py`. Run through `./binder/binder format` and `./binder/binder debug`. |
 | `maintenance/` | Baselines of older violations: `bib_lint.py` rebuilds the two for `check bib` and can tidy a `.bib` file; `regen_captions_baseline.py` rebuilds `captions_baseline.json`. |
 | `structure/` | `gen_structure.py` writes `books/shared/STRUCTURE.md`. |
 | `publish/` | `fetch_audio_overviews.py`. For the figure list of a volume, use `./binder/binder info figures`. |
