@@ -145,7 +145,8 @@ def lost():
             s.text(600, 108 + i * 40, lab, 23, INK, anchor='start')
         s.text(600, 290, 'no operations, no budget', 21, GRAY, anchor='start')
         if k >= 2:
-            s.cross(468, 188, 42, RED, sw=9)
+            for i in range(len(items)):
+                s.cross(492, 99 + i * 56, 13, RED, sw=6)
             s.text(280, 370, 'a crash erases all of it', 25, ROLE['fault'][2], weight='bold')
             s.text(730, 370, 'a transcript, not a record', 23, ROLE['model'][2], weight='bold')
             s.text(450, 424, 'Only what reached durable storage survives: the trajectory log', 23, ROLE['sys'][2], weight='bold')

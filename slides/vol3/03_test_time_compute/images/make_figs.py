@@ -79,6 +79,23 @@ class no_grid:
     def __exit__(self, *exc):
         sp.save = self.save
 
+class text_gap:
+    """Move the row names and values of a bar chart off the ends of the bars."""
+
+    def __enter__(self):
+        self.save = sp.save
+
+        def save(fig, path):
+            for ax in fig.axes:
+                for t in ax.texts:
+                    x, y = t.get_position()
+                    t.set_x(x - 0.03 if t.get_ha() == 'right' else x + 2.5)
+            self.save(fig, path)
+        sp.save = save
+
+    def __exit__(self, *exc):
+        sp.save = self.save
+
 def tag(ax, text, x=0.0, y=-0.22):
     ax.text(x, y, text, transform=ax.transAxes, fontsize=9, color=C['neutral'], ha='left', va='top')
 
@@ -170,7 +187,7 @@ def alloc():
 
 def passk():
     rows = [('1 candidate', 30.0, 'data', '30.0%'), ('2 candidates', 51.0, 'data', '51.0%'), ('4 candidates', 75.99, 'data', '76.0%'), ('8 candidates', 94.235199, 'data', '94.2%')]
-    with no_grid():
+    with no_grid(), text_gap():
         sp.hbars_steps(str(out / 'passk'), rows, '%', log=False, size=(2.7, 2.3), xlabel='Pool holds a pass (%)')
 
 def coverage():

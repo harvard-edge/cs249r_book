@@ -150,12 +150,12 @@ def fit_curve():
     fig, ax = plt.subplots(figsize=(3.5, 2.05))
     s = np.logspace(np.log2(2048), np.log2(131072), 200, base=2)
     ax.plot(s, (Q_(525.9947674, 'GB') / (s * Q_(327680, 'B'))).to('').magnitude, color=C['memory'], lw=2.6)
-    offsets = [(10, 4, 'left'), (10, 6, 'left'), (-4, 14, 'right')]
+    offsets = [(10, 4, 'left'), (-8, -26, 'right'), (-4, 14, 'right')]
     for x, (dx, dy, ha) in zip([8192, 32768, 131072], offsets):
-        y = {4: 195, 6: 48, 14: 12}[dy]
+        y = {4: 195, -26: 48, 14: 12}[dy]
         ax.plot(x, y, 'o', color=C['memory'], ms=9, mec='white', mew=1.5, zorder=3)
-        lab = {4: '195', 6: '48', 14: '12'}[dy] + ('  (repair)' if x == 32768 else '')
-        ax.annotate(lab, (x, y), xytext=(dx, dy), textcoords='offset points', ha=ha, fontsize=14, fontweight='bold', color=C['danger'] if x == 32768 else C['text'])
+        lab = {4: '195', -26: '48\n(repair)', 14: '12'}[dy]
+        ax.annotate(lab, (x, y), xytext=(dx, dy), textcoords='offset points', ha=ha, fontsize=14, linespacing=1.0, fontweight='bold', color=C['danger'] if x == 32768 else C['text'])
     ax.set_xscale('log', base=2)
     ax.set_yscale('log')
     ax.set_xticks([2048, 8192, 32768, 131072], ['2K', '8K', '32K', '128K'])

@@ -21,21 +21,20 @@ import contextlib, io
 C = sp.C
 plt = sp.plt
 out = Path(__file__).parent
-fig, ax = plt.subplots(figsize=(3.0, 1.45))
+fig, ax = plt.subplots(figsize=(2.6, 1.05))
 rows = [('Throughput', 15.0, 30.0, 'compute', '15–30×'), ('Performance per watt', 30.0, 80.0, 'data', '30–80×')]
 for i, (label, low, high, color_key, text) in enumerate(rows):
     y = 1 - i
-    ax.barh(y, high - low, left=low, color=C[color_key], height=0.55)
-    ax.text(0.9, y, label, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'])
+    ax.barh(y, high - low, left=low, color=C[color_key], height=0.4)
+    ax.text(1.12, y + 0.42, label, ha='left', va='center', fontsize=12, fontweight='bold', color=C['text'], bbox=dict(facecolor='white', edgecolor='none', pad=0.5))
     ax.text(high * 1.12, y, text, va='center', fontsize=14, fontweight='bold', color=C[color_key])
 ax.axvline(1, color=C['neutral'], lw=2)
-ax.text(1.12, -0.7, '2015 CPUs, GPUs = 1×', color=C['neutral'], fontsize=10, va='center')
 ax.set_xscale('log')
 ax.set_xlim(0.9, 400)
-ax.set_ylim(-1.0, 1.6)
+ax.set_ylim(-0.35, 1.7)
 ax.set_yticks([])
 ax.set_xticks([1, 10, 100])
-ax.set_xticklabels(['1×', '10×', '100×'])
+ax.set_xticklabels(['1×', '10×', '100×'], fontsize=12)
 ax.spines['left'].set_visible(False)
 ax.minorticks_off()
 ax.grid(axis='x', color=C['grid'], linewidth=0.6)
@@ -150,7 +149,7 @@ for k in (1, 2, 3):
         ax.text(ridge / 1.08 if left else ridge * 1.08, 1.25, f'ridge\n{ridge_text}', color=C[color_key], fontsize=10, fontweight='bold', ha='right' if left else 'left', va='bottom', alpha=alpha)
     sp.save(fig, out / f'roof_h100_step{k}.svg')
 PEAK16 = 989.0
-layers = [('GPT-2 XL decode, batch 1: 0.3%', 1.0, 'danger', (8, -7), 'left'), ('LayerNorm: 0.7%', 2.0, 'danger', (9, -2), 'left'), ('ResNet-50 FC head: 10.3%', 30.5, 'memory', (8, -4), 'left'), ('ResNet-50 stage-3 conv', 563.1, 'compute', (0, 16), 'center'), ('GPT-2 XL QKV prefill', 1046.7, 'compute', (0, -16), 'center')]
+layers = [('GPT-2 XL decode, batch 1: 0.3%', 1.0, 'danger', (8, -7), 'left'), ('LayerNorm: 0.7%', 2.0, 'danger', (9, -2), 'left'), ('ResNet-50 FC head: 10.3%', 30.5, 'memory', (8, -4), 'left'), ('ResNet-50 stage-3 conv', 563.1, 'compute', (4, 27), 'right'), ('GPT-2 XL\nQKV prefill', 1046.7, 'compute', (-1, 32), 'left')]
 reveal = [2, 3, 4, 5]
 for k, shown in enumerate(reveal, start=1):
     fig, ax = roof_axes()
@@ -165,7 +164,9 @@ for k, shown in enumerate(reveal, start=1):
         alpha = 1.0 if i < shown else 0.0
         y = min(PEAK16, BW * x)
         ax.plot([x], [y], 'o', ms=10, color=C[color_key], mec='white', mew=1.5, zorder=5, alpha=alpha)
-        ax.annotate(label, (x, y), xytext=offset, textcoords='offset points', ha=align, va='center', fontsize=11, fontweight='bold', color=C[color_key], alpha=alpha)
+        ax.annotate(label, (x, y), xytext=offset, textcoords='offset points', ha=align, va='center', fontsize=11, linespacing=1.2, fontweight='bold', color=C[color_key], alpha=alpha)
+        if x > PEAK16 / BW:  # a short line ties each roof label to its own dot
+            ax.annotate('', (x, y), xytext=(0, 19), textcoords='offset points', arrowprops=dict(arrowstyle='-', color=C[color_key], lw=1.4, alpha=alpha, shrinkA=0, shrinkB=0))
     sp.save(fig, out / f'layers_step{k}.svg')
 # Next-lecture slide: the one operating point it asks about, drawn for a column
 fig, ax = roof_axes(size=(3.5, 2.9))

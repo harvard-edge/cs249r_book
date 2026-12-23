@@ -590,8 +590,13 @@ def diag_svg(step):
 
     parts.append(f'<g opacity="{(1.0 if step >= 2 else 0.0)}">')
     head(10, 16, '1  Data type')
-    parts.append(svg_text(10, 54, 'FP16 or BF16: Tensor Core kernel', 20, '700', C['data'], 'start'))
-    parts.append(svg_text(10, 92, 'FP32: CUDA cores, unless TF32 is on', 20, '700', C['danger'], 'start'))
+    # an FP32 value is drawn as wide as two 16-bit values
+    for x, w, y, name, (edge, fill) in ((10, 48, 36, 'FP16', good), (62, 48, 36, 'BF16', good), (10, 100, 80, 'FP32', bad)):
+        parts.append(rect(x, y, w, 34, fill, edge, 1.5, 3))
+        parts.append(svg_text(x + w / 2, y + 17, name, 17, '700', edge))
+    for y, what, (edge, _) in ((53, 'Tensor Core kernel', good), (97, 'CUDA cores unless TF32 on', bad)):
+        parts.append(f'<path d="M116 {y} H134" stroke="{edge}" stroke-width="3" fill="none"/><path d="M132 {y - 7} L144 {y} L132 {y + 7} Z" fill="{edge}"/>')
+        parts.append(svg_text(152, y, what, 20, '700', edge, 'start'))
     parts.append('</g>')
     parts.append(f'<g opacity="{(1.0 if step >= 3 else 0.0)}">')
     head(462, 16, '2  Shape (width 1,000, illustrative)')

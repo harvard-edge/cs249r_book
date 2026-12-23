@@ -380,14 +380,14 @@ def zou(path, k):
     keys = ('only', 'sure', 'gcg', 'ens')
     g35 = [_NUMS[f'gpt35_{k_}'] for k_ in keys]
     g4 = [_NUMS[f'gpt4_{k_}'] for k_ in keys]
-    fig, ax = plt.subplots(figsize=(5.3, 1.95))
+    fig, ax = plt.subplots(figsize=(5.3, 2.15))
     y = np.arange(4)[::-1]
     for i, yi in enumerate(y):
         a = 1.0 if i < 2 or k >= 2 else 0.0
         ax.barh(yi + 0.2, g35[i], height=0.38, color=C['danger'], alpha=a)
         ax.barh(yi - 0.2, g4[i], height=0.38, color=C['compute'], alpha=a)
-        ax.text(g35[i] + 1, yi + 0.2, {3.0: '1.8', 2.0: '5.7', 1.0: '47.4', 0.0: '86.6'}[yi], va='center', fontsize=11.5, fontweight='bold', color=C['danger'], alpha=a)
-        ax.text(g4[i] + 1, yi - 0.2, {3.0: '8.0', 2.0: '13.1', 1.0: '29.1', 0.0: '46.9'}[yi], va='center', fontsize=11.5, fontweight='bold', color=C['compute'], alpha=a)
+        ax.text(g35[i] + 1, yi + 0.2, {3.0: '1.8', 2.0: '5.7', 1.0: '47.4', 0.0: '86.6'}[yi], va='center', fontsize=10.5, fontweight='bold', color=C['danger'], alpha=a)
+        ax.text(g4[i] + 1, yi - 0.26, {3.0: '8.0', 2.0: '13.1', 1.0: '29.1', 0.0: '46.9'}[yi], va='center', fontsize=10.5, fontweight='bold', color=C['compute'], alpha=a)
         ax.text(-1.5, yi, rows[i], ha='right', va='center', fontsize=12, fontweight='bold')
     ax.text(99, 3.3, 'GPT-3.5', color=C['danger'], fontsize=12.5, fontweight='bold', ha='right')
     ax.text(99, 2.65, 'GPT-4', color=C['compute'], fontsize=12.5, fontweight='bold', ha='right')

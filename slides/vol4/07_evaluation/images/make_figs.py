@@ -204,7 +204,7 @@ def inversion(step):
     ax.text(0.705, 0.25, 'ruled out by 20 clean runs', ha='left', fontsize=12, fontweight='bold', color=C['danger'], alpha=a)
     q = 0.875
     ax.plot([q], [q ** n], 'o', ms=10, color=C['compute'], alpha=a)
-    ax.annotate(f'fails 1 run in {8}: still clean\nin 6.9% of campaigns', (q, q ** n), xytext=(0.885, 0.0016), textcoords='data', fontsize=12, arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1.2, alpha=a), fontweight='bold', color=C['compute'], alpha=a)
+    ax.annotate(f'fails 1 run in {8}: clean\nin 6.9% of campaigns', (q, q ** n), xytext=(0.875, 0.0016), textcoords='data', fontsize=12, arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1.2, alpha=a), fontweight='bold', color=C['compute'], alpha=a)
     ax.set_yscale('log')
     ax.set_xlim(0.7, 1.0)
     ax.set_ylim(0.0005, 1.5)

@@ -164,7 +164,9 @@ def jitter():
         ax.barh(y + 0.2, lv, color=GRAY, height=0.34)
         ax.barh(y - 0.2, hv, color=RED, height=0.34)
         ax.text(lv * 1.12, y + 0.2, f'{lv:,.0f}', va='center', fontsize=FS_S, color=GRAY)
-        ax.text(hv * 1.12, y - 0.2, f'{hv:,.0f}', va='center', fontsize=FS_S, color=RED, fontweight='bold', zorder=5, bbox=dict(fc='white', ec='none', pad=0.4))
+        # The p99 label would sit on the 1 ms line, so it goes inside its bar
+        inside = hv < 1000 < hv * 2
+        ax.text(hv / 1.08 if inside else hv * 1.12, y - 0.2, f'{hv:,.0f}', va='center', ha='right' if inside else 'left', fontsize=FS_S, color='white' if inside else RED, fontweight='bold', zorder=5)
     ax.axvline(1000.0, color=SLATE, ls='--', lw=1.2)
     ax.text(1000.0, 3.62, 'one period, 1 ms', ha='center', va='bottom', fontsize=FS_S, color=SLATE)
     ax.text(380000, 3.2, 'ordinary load', color=GRAY, fontsize=FS_S, fontweight='bold', va='center', ha='right')

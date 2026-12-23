@@ -150,8 +150,8 @@ def ixplot(k):
                         for r in rows if r['interactivity_tok_s_user'] >= 50)
             user_rate, output = max(eligible, key=lambda point: (point[1], point[0]))
             ax.plot(user_rate, output, 'o', ms=9, mfc='none', mec=C[ck], mew=2, zorder=5)
-            ax.annotate(f'{output:,.0f}', (user_rate, output), xytext=(9, 7) if h == 'h100' else (6, 11),
-                        textcoords='offset points', ha='left', va='center',
+            ax.annotate(f'{output:,.0f}', (user_rate, output), xytext=(-2, -16) if h == 'h100' else (6, 11),
+                        textcoords='offset points', ha='center' if h == 'h100' else 'left', va='center',
                         fontsize=11, fontweight='bold', color=C[ck],
                         bbox=dict(fc='white', ec='none', alpha=0.85, pad=1))
         lx = LABX[h]

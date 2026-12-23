@@ -269,11 +269,11 @@ def stl():
         ax.text(0.03, -0.02, 'clearance limit', color=RED, fontsize=9.5, ha='left', va='top')
         ax.plot(t, a, color=GREEN, lw=2.5)
         ax.annotate('', xy=(1.0, 0), xytext=(1.0, 0.15), arrowprops=dict(arrowstyle='<->', color=GREEN, lw=1.6))
-        ax.text(0.0, 1.13, 'solid: $\\rho = +0.15$ m, passes', color=GREEN, fontsize=10.5, ha='left', va='center', fontweight='bold', transform=ax.transAxes)
+        ax.text(0.0, 1.21, 'solid: $\\rho = +0.15$ m, passes', color=GREEN, fontsize=10.5, ha='left', va='center', fontweight='bold', transform=ax.transAxes)
         if step >= 2:
             ax.plot(t, b, color=RED, lw=2.5, ls='--')
             ax.plot([1.15], [-0.04], 'o', color=RED, ms=6)
-            ax.text(0.0, 1.04, 'dashed: $\\rho = -0.04$ m, fails', color=RED, fontsize=10.5, ha='left', va='center', fontweight='bold', transform=ax.transAxes)
+            ax.text(0.0, 1.10, 'dashed: $\\rho = -0.04$ m, fails', color=RED, fontsize=10.5, ha='left', va='center', fontweight='bold', transform=ax.transAxes)
         ax.set_xlim(0, 2.0)
         ax.set_ylim(-0.15, 0.8)
         ax.set_xlabel('Time (s)')

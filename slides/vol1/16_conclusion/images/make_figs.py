@@ -130,7 +130,8 @@ def bars(path, rows, size, log=False, ticks=None, xlabel=None, xlim=None, fs=11,
         y = n - 1 - i
         ax.barh(y, v, color=C[ck], height=0.62)
         ax.text(-0.02, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=lfs or fs, color=C['text'], fontweight='bold')
-        ax.text(v * 1.15 if log else v + max(vals) * 0.02, y, txt, va='center', fontsize=fs, color=C[ck], fontweight='bold')
+        ax.text(v * 1.15 if log else v + max(vals) * 0.02, y, txt, va='center', fontsize=fs, color=C[ck], fontweight='bold',
+                bbox=dict(facecolor='white', edgecolor='none', pad=0.6))  # keeps gridlines off the label
     ax.set_yticks([])
     if log:
         ax.set_xscale('log')
@@ -258,8 +259,10 @@ def cycle(stem, steps=1, kinds_from=None, lit=None, trace=None):
                 g.text(x + 410, ly, kind, 22, C['neutral'], 'normal', 'end', first=kinds_from, italic=True, opacity=op)
     for x1, y1, x2, y2 in ((428, 40, 470, 40), (684, 144, 684, 186), (472, 380, 430, 380), (216, 186, 216, 144)):
         g.line(x1, y1, x2, y2, ARROW, sw=8)
-    ellipse(g, 450, 152, 92, 35, 'white', C['neutral'], dash='4 3')
-    g.text(450, 152, 'Conservation\nof complexity', 21, C['text'], 'bold')
+    # The trace highlights rows, so its oval sits lower and flatter to clear row 4.
+    cy, rx, ry = (155, 96, 33) if trace else (152, 92, 35)
+    ellipse(g, 450, cy, rx, ry, 'white', C['neutral'], dash='4 3')
+    g.text(450, cy, 'Conservation\nof complexity', 21, C['text'], 'bold')
     g.write(stem, steps)
 cycle('cycle', steps=2, kinds_from=2)
 cycle('cycle_trace', steps=2, trace=[(5, 1), (4, 1), (6, 1), (7, 1), (12, 2), (9, 2), (11, 2)])
@@ -285,7 +288,7 @@ for k in (1, 2):
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Share of the original request time (%)', fontsize=10)
     sp.save(fig, out / f'amdahl_step{k}.svg')
-sp.hbars(str(out / 'tail_measured.svg'), [('One server, median', 1.0, 'memory', '1 ms'), ('One server, p99', 10.0, 'memory', '10 ms'), ('Whole request, median', 40.0, 'danger', '40 ms'), ('Whole request, p99', 140.0, 'danger', '140 ms (14×)')], 'ms', log=False, xlabel='Latency (ms)', size=(4.6, 2.3))
+bars(out / 'tail_measured.svg', [('One server, median', 1.0, 'memory', '1 ms'), ('One server, p99', 10.0, 'memory', '10 ms'), ('Whole request, median', 40.0, 'danger', '40 ms'), ('Whole request, p99', 140.0, 'danger', '140 ms (14×)')], size=(4.6, 2.3), xlim=(0, 182), ticks=[(0, '0'), (50, '50'), (100, '100'), (150, '150')], xlabel='Latency (ms)', fs=13)
 bars(out / 'mtbf.svg', [('One GPU (MTTF)', 50000.0, 'neutral', '50,000 h (5.7 years)'), ('A three-week run', 504.0, 'memory', '504 h'), ('1,024 GPUs (MTBF)', 48.8, 'danger', f'48.8 h ({2.034505208:.0f} days)')], size=(2.4, 1.05), log=True, xlim=(10, 3000000.0), ticks=[(10, '10'), (1000, '1,000'), (100000, '100,000')], xlabel='Hours (log scale)', fs=10)
 bars(out / 'llama_mtbf.svg', [('Model, 16,384 GPUs', 3.05, 'neutral', '3.05 h'), ('Llama 3, measured', 3.1, 'danger', '3.1 h')], size=(1.5, 0.62), xlim=(0, 4.5), ticks=[(0, '0'), (1, '1'), (2, '2'), (3, '3'), (4, '4')], xlabel='Hours between interruptions', fs=10)
 g = Svg(900, 290)

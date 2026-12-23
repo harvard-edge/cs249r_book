@@ -556,7 +556,7 @@ for k in (1, 2, 3):
     if k >= 2:
         tt = np.linspace(TSTAR, 2 * TSTAR - 1e-06, 200)
         ax.fill_between(tt, 0, SLOPE * (tt - TSTAR), color=C['danger_l'])
-        ax.text(4.47, 3600, 'shaded cycle:\n½ × 1,107 × T²', fontsize=11, color=C['danger'], fontweight='bold', ha='center', va='bottom')
+        ax.text(1.5 * TSTAR, 4150, 'shaded cycle: ½ × 1,107 × T²', fontsize=11, color=C['danger'], fontweight='bold', ha='center', va='bottom')
     if k >= 3:
         for j in (1, 2, 3):
             ax.plot([j * TSTAR], [0], 's', ms=12, color=C['memory'], zorder=6, clip_on=False)
@@ -695,12 +695,13 @@ for k in (1, 2, 3):
 p = svg_open(900, 110)
 phases = ['Reproduce', 'Isolate', 'Bisect', 'Attribute', 'Validate', 'Prevent']
 for i, ph in enumerate(phases):
-    x = 4 + i * 150
+    w = 150 if i == 0 else 135.6  # the longest word gets a wider box
+    x = 4 if i == 0 else 166 + (i - 1) * 147.6
     last = i == len(phases) - 1
-    p.append(rect(x, 20, 138, 64, C['data_l'] if last else '#F4F4F4', C['data'] if last else '#999999', 3 if last else 2, 10))
-    p.append(text(x + 69, 61, ph, 24, C['data'] if last else C['text'], 'bold'))
+    p.append(rect(x, 20, w, 64, C['data_l'] if last else '#F4F4F4', C['data'] if last else '#999999', 3 if last else 2, 10))
+    p.append(text(x + w / 2, 61, ph, 23, C['data'] if last else C['text'], 'bold'))
     if i < len(phases) - 1:
-        p.append(line(x + 139, 52, x + 151, 52, '#555555', 2.5, None))
+        p.append(line(x + w + 1, 52, x + w + 13, 52, '#555555', 2.5, None))
 save_svg(p, 'checklist.svg')
 for k in (1, 2):
     fig, ax = plt.subplots(figsize=(3.6, 2.4))

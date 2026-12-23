@@ -272,6 +272,7 @@ def venn():
         s.save(f'venn_step{step}')
 
 def tempe_track():
+    yc = 1.17  # height of the class band; the gap below it holds a label and its pointer
     cls = [(-5.6, -5.2, 'vehicle', PETROL), (-5.2, -4.2, 'other', LGRAY), (-4.2, -3.8, 'vehicle', PETROL), (-3.8, -2.6, 'vehicle, other\nalternating', None), (-2.6, -1.5, 'bicycle', AMBER), (-1.5, -1.2, 'other', LGRAY), (-1.2, 0.0, 'bicycle', AMBER)]
     above = {0: -5.4, 2: -4.0, 5: -1.35}
     changes = [-5.2, -4.2, -2.6, -1.5, -1.2]
@@ -281,26 +282,27 @@ def tempe_track():
         fig.subplots_adjust(left=0.115, right=0.985, top=0.905, bottom=0.235)
         for i, (a, b, lab, col) in enumerate(cls):
             if col is None:
-                ax.barh(1, b - a, left=a, height=0.62, color='white', edgecolor=PETROL, hatch='//', lw=1.0)
+                ax.barh(yc, b - a, left=a, height=0.62, color='white', edgecolor=PETROL, hatch='//', lw=1.0)
             else:
-                ax.barh(1, b - a, left=a, height=0.62, color=col, edgecolor='white')
+                ax.barh(yc, b - a, left=a, height=0.62, color=col, edgecolor='white')
             if i in above:
-                ax.text(above[i], 1.36, lab, ha='center', va='bottom', fontsize=9.5, color=INK)
+                ax.text(above[i], yc + 0.36, lab, ha='center', va='bottom', fontsize=9.5, color=INK)
             else:
-                ax.text((a + b) / 2, 1, lab, ha='center', va='center', fontsize=9.5, linespacing=0.95, color='white' if col in (PETROL, AMBER) else INK, fontweight='bold', bbox=dict(fc='white', ec='none', pad=0.6) if col is None else None)
+                ax.text((a + b) / 2, yc, lab, ha='center', va='center', fontsize=9.5, linespacing=0.95, color='white' if col in (PETROL, AMBER) else INK, fontweight='bold', bbox=dict(fc='white', ec='none', pad=0.6) if col is None else None)
         for d in changes:
-            ax.plot([d, d], [0.68, 1.32], color=RED, lw=1.8, solid_capstyle='butt')
+            ax.plot([d, d], [yc - 0.32, yc + 0.32], color=RED, lw=1.8, solid_capstyle='butt')
         if step >= 2:
             for a, b, lab, col, tc in path:
                 ax.barh(0, b - a, left=a, height=0.62, color=col, edgecolor='white')
                 if lab:
                     ax.text((a + b) / 2, 0, lab, ha='center', va='center', fontsize=9.5, color=tc, fontweight='bold', linespacing=0.95)
-            ax.text(-1.35, 0.34, "partly in the SUV's lane", ha='center', va='bottom', fontsize=9.5, color=INK)
+            ax.text(-1.35, 0.5, "partly in the SUV's lane", ha='center', va='bottom', fontsize=9.5, color=INK)
+            ax.plot([-1.35, -1.35], [0.16, 0.46], color=INK, lw=1.0, solid_capstyle='butt')
             ax.annotate('', xy=(-1.2, -0.42), xytext=(-0.2, -0.42), arrowprops=dict(arrowstyle='<->', color=RED, lw=1.3), annotation_clip=False)
             ax.text(-1.25, -0.42, 'suppression, 1 s', ha='right', va='center', fontsize=9.5, color=RED, fontweight='bold')
-        ax.set_yticks([0, 1], ['predicted\npath', 'class'] if step >= 2 else ['', 'class'])
+        ax.set_yticks([0, yc], ['predicted\npath', 'class'] if step >= 2 else ['', 'class'])
         ax.tick_params(axis='y', length=0)
-        ax.set_ylim(-0.55, 1.62)
+        ax.set_ylim(-0.55, yc + 0.62)
         ax.set_xlim(-5.6, 0.0)
         ax.set_xticks([-5, -4, -3, -2, -1, 0])
         ax.set_xlabel('seconds before impact')

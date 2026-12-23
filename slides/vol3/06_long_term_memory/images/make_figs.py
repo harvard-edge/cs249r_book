@@ -427,9 +427,12 @@ def _time_ticks_save(fig, path):
         ax.set_xticklabels([names[t] for t in ticks])
         ax.xaxis.set_minor_locator(FixedLocator([10.0 ** e for e in range(-7, 2)]))
         ax.xaxis.set_minor_formatter(NullFormatter())
+        # White behind the value labels, so no gridline runs through them.
+        for t in ax.texts:
+            t.set_bbox(dict(facecolor='white', edgecolor='none', pad=1.0))
     _save(fig, path)
 sp.save = _time_ticks_save
-sp.hbars(out / 'exclusion.svg', [('Exclude 8 entries', 4e-07, 'data', '0.4 µs'), ('Check 50 candidates', 1.5e-06, 'data', '1.5 µs'), ('Re-index, local', 0.088, 'danger', '88 ms'), ('Re-index, remote batch', 0.21, 'danger', '210 ms'), ('Re-index, remote per file', 1.26, 'danger', '1.26 s')], '', log=True, size=(5.8, 2.7), xlabel='Added local work (log scale; stipulated costs)')
+sp.hbars(out / 'exclusion.svg', [('Exclude 8 entries', 4e-07, 'data', '0.4 µs'), ('Check 50 candidates', 1.5e-06, 'data', '1.5 µs'), ('Re-index, local', 0.088, 'danger', '88 ms'), ('Re-index, remote batch', 0.21, 'danger', '210 ms'), ('Re-index, remote per file', 1.26, 'danger', '1.26 s')], '', log=True, size=(5.8, 2.7), xlabel='Added work (log scale; stipulated costs)')
 sp.save = _no_grid_save
 sp.hbars_steps(str(out / 'ceff'), [('Policy A', 2.0, 'neutral', '2.00'), ('Policy B', 1.833333333, 'data', '1.83')], '', log=False, size=(4.6, 2.3), xlabel="Cost per accepted task (units of A's attempt cost)")
 sp.save = _save

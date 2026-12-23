@@ -158,10 +158,11 @@ def cell_ceilings():
 
 def derate_gap():
     fig, ax = plt.subplots(figsize=(5.4, 3.0))
-    v = np.linspace(0, 2.0, 400)
+    v = np.linspace(0, 2.0, 2001)
     v_nom, v_ceil = (1.5, 0.5471828024)
     ev = np.exp(-0.5 * ((v - v_nom) / 0.12) ** 2)
-    rt = np.exp(-0.5 * ((v - 0.45) / 0.06) ** 2)
+    # Peak at the 0.50 m/s mode speed; the narrow right side keeps the tail under the ceiling.
+    rt = np.exp(-0.5 * ((v - 0.50) / np.where(v < 0.50, 0.06, 0.015)) ** 2)
     ax.fill_between(v, 0, ev, color=NAVY, alpha=0.25)
     ax.plot(v, ev, color=NAVY, lw=2.5)
     ax.fill_between(v, 0, rt, color=RED, alpha=0.2)

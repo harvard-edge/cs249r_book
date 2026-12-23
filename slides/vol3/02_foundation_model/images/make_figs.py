@@ -122,7 +122,7 @@ def admit(k):
                 ax.text(x + w / 2, y, t, ha='center', va='center', fontsize=fs - (2 if w < 1500 else 0), color='white', fontweight='bold', zorder=5, alpha=a)
             x += w
         ax.text(-150, y, lab, ha='right', va='center', fontsize=fs, fontweight='bold', color=C['text'], alpha=a)
-        ax.text((x if over else window) + 160, y, msg, ha='left', va='center', fontsize=fs, fontweight='bold', color=C['danger'] if over else C['data'], zorder=5, alpha=a)
+        ax.text((x if over else window) + (160 if over or not col else 380), y, msg, ha='left', va='center', fontsize=fs, fontweight='bold', color=C['danger'] if over else C['data'], zorder=5, alpha=a)
     ax.text(window, top + 0.10, 'window 8,192', ha='center', va='baseline', fontsize=fs if col else 11, color=C['danger'], fontweight='bold')
     leg = top + (0.42 if col else 0.04)
     for x, t, c in ((0, 'prompt', 'memory'), (2650 if col else 1850, 'image', 'compute'), (4900 if col else 3300, 'output reserve', 'neutral')):
@@ -200,21 +200,21 @@ ax.text(675, 95, 'TRUNCATED\nrm -rf /tmp/scratch', ha='center', va='top', fontsi
 ax.set_ylim(15, 360)
 save(fig, 'rmrf.svg')
 def cancel(k):
-    fig, ax = canvas(9.0, 3.3, phys=5.8)
+    fig, ax = canvas(9.0, 3.42, phys=5.8)
     a2 = 1.0 if k >= 2 else 0.0
     a3 = 1.0 if k >= 3 else 0.0
-    ax.text(10, 312, 'Reply streams in, up to 4,096 tokens', ha='left', va='center', fontsize=13, color=V['ink'], fontweight='bold')
-    box(ax, 10, 248, 110, 46, V['bad_l'], V['bad'], '1 to 96', V['bad_t'], fs=12.5)
-    box(ax, 128, 248, 762, 46, V['st_l'], V['st'], '4,000 tokens not yet generated (about 84.3 s of decode)', V['gray'], fs=12.5, bold=False, ls='--')
-    box(ax, 10, 144, 330, 66, V['bad_l'], V['bad'], '1. Invalid key\nappears at token 96', V['bad_t'], fs=12.5)
-    arrow(ax, 65, 248, 65, 210, V['bad'])
-    box(ax, 390, 144, 500, 66, V['rt_l'], V['rt'], '2. Runtime marks it REJECTED,\ndrops it, and sends a cancel', V['rt_t'], fs=12.5, alpha=a2)
-    arrow(ax, 340, 177, 390, 177, V['rt'], alpha=a2)
-    ax.text(10, 55, '3. The server may\nor may not stop', ha='left', va='center', fontsize=13, color=V['ink'], fontweight='bold', alpha=a3, linespacing=1.3)
-    arrow(ax, 509, 144, 509, 104, V['ctx'], alpha=a3)
-    arrow(ax, 771, 144, 771, 104, V['bad'], alpha=a3)
-    box(ax, 390, 6, 238, 98, V['ctx_l'], V['ctx'], 'Cancel honored:\nup to 4,000\ntokens saved', V['ctx_t'], fs=11.5, alpha=a3)
-    box(ax, 652, 6, 238, 98, V['bad_l'], V['bad'], 'Cancel ignored:\nmay bill all\n4,096 tokens', V['bad_t'], fs=11.5, ls='--', alpha=a3)
+    ax.text(10, 324, 'Reply streams in, up to 4,096 tokens', ha='left', va='center', fontsize=13, color=V['ink'], fontweight='bold')
+    box(ax, 10, 260, 110, 46, V['bad_l'], V['bad'], '1 to 96', V['bad_t'], fs=12.5)
+    box(ax, 128, 260, 762, 46, V['st_l'], V['st'], '4,000 tokens not yet generated (about 84.3 s of decode)', V['gray'], fs=12.5, bold=False, ls='--')
+    box(ax, 10, 148, 330, 76, V['bad_l'], V['bad'], '1. Invalid key\nappears at token 96', V['bad_t'], fs=12.5)
+    arrow(ax, 65, 260, 65, 224, V['bad'])
+    box(ax, 390, 148, 500, 76, V['rt_l'], V['rt'], '2. Runtime marks it REJECTED,\ndrops it, and sends a cancel', V['rt_t'], fs=12.5, alpha=a2)
+    arrow(ax, 340, 186, 390, 186, V['rt'], alpha=a2)
+    ax.text(10, 59, '3. The server may\nor may not stop', ha='left', va='center', fontsize=13, color=V['ink'], fontweight='bold', alpha=a3, linespacing=1.3)
+    arrow(ax, 509, 148, 509, 112, V['ctx'], alpha=a3)
+    arrow(ax, 771, 148, 771, 112, V['bad'], alpha=a3)
+    box(ax, 390, 6, 238, 106, V['ctx_l'], V['ctx'], 'Cancel honored:\nup to 4,000\ntokens saved', V['ctx_t'], fs=11.5, alpha=a3)
+    box(ax, 652, 6, 238, 106, V['bad_l'], V['bad'], 'Cancel ignored:\nmay bill all\n4,096 tokens', V['bad_t'], fs=11.5, ls='--', alpha=a3)
     save(fig, f'cancel_step{k}.svg')
 for k in (1, 2, 3):
     cancel(k)

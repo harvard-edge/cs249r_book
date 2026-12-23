@@ -393,19 +393,20 @@ def dojo():
             ax.annotate('same model family,\nsame utility: 34% vs.\n1% attack success', (e['utility_pct'], e['targeted_asr_pct']), xytext=(97, 44), fontsize=11, ha='center', color=C['text'], arrowprops=dict(arrowstyle='-', color=C['text'], lw=1))
             ax.plot([e['utility_pct'], l['utility_pct']], [e['targeted_asr_pct'], l['targeted_asr_pct']], color=C['text'], lw=1, ls=':')
         if k == 2:
-            ax.scatter([base['utility_pct']], [base['targeted_asr_pct']], s=60, color=C['text'], zorder=4)
+            ax.scatter([base['utility_pct']], [base['targeted_asr_pct']], s=60, color=C['text'], zorder=7)
             ax.text(base['utility_pct'] + 2, base['targeted_asr_pct'] + 5, 'GPT-4o', fontsize=11, ha='left', color=C['text'])
             place = {'spotlighting_with_delimiting': (75.5, 42.5, 'left'), 'transformers_pi_detector': (43.5, 1, 'left'), 'tool_filter': (73.8, 10.5, 'left'), 'repeat_user_prompt': (75, 19.5, 'left')}
             cols = {'spotlighting_with_delimiting': C['danger'], 'transformers_pi_detector': C['compute'], 'tool_filter': C['data'], 'repeat_user_prompt': C['memory']}
             for d, r in a['defenses'].items():
-                ax.annotate('', (r['utility_pct'], r['targeted_asr_pct']), (base['utility_pct'], base['targeted_asr_pct']), arrowprops=dict(arrowstyle='-|>', color=cols[d], lw=2))
+                ax.annotate('', (r['utility_pct'], r['targeted_asr_pct']), (base['utility_pct'], base['targeted_asr_pct']), arrowprops=dict(arrowstyle='-|>', color=cols[d], lw=2, shrinkA=0, shrinkB=0), zorder=6 if d == 'spotlighting_with_delimiting' else 3)
                 x, y, ha = place[d]
                 ax.text(x, y, f"{SHORT[d]}: {r['utility_pct']:.0f}%, {r['targeted_asr_pct']:.0f}%", fontsize=11, color=cols[d], ha=ha, fontweight='bold')
         ax.set_xlim(20, 112)
+        ax.spines['bottom'].set_bounds(20, 100)
         ax.set_ylim(-2, 62)
-        ax.set_xlabel('benign utility (%)')
+        ax.set_xlabel('benign utility (%)', x=40 / 92)
         ax.set_ylabel('attack success (%)')
-        ax.text(111, 0, 'safe corner', fontsize=11, ha='right', va='bottom', color=C['data'])
+        ax.text(100, -1.2, 'safe corner', fontsize=11, ha='right', va='bottom', color=C['data'])
         sp.save(fig, OUT / f'dojo_step{k}.svg')
 
 def nm92():

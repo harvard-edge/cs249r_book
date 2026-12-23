@@ -125,8 +125,8 @@ def hook(k, size=(5.9, 2.8), fs=12.5, name=None):
     ax.text((T_CHANGE + t_end) / 2, 0.62, '48 h unalerted', ha='center', va='bottom', fontsize=fs - 1.0, color=C['danger'], fontweight='bold', alpha=1.0 if k >= 2 else 0.0)
     for x, lab in ((7.5, 'null-rate check'), (10.0, 'freshness and quality SLO')):
         ax.plot([x], [1.0 if lab.startswith('null') else 0.0], 'v', ms=11, color=V['ok'], alpha=a3, zorder=6)
-    ax.text(8.5, 1.45, 'a data contract stops it here', fontsize=fs - 0.5, color=V['ok'], fontweight='bold', alpha=a3)
-    ax.text(12.5, 0.0, 'a quality SLO pages here', fontsize=fs - 0.5, color=V['ok'], fontweight='bold', va='center', alpha=a3)
+    ax.text(8.5, 1.45, 'data contract stops it here', fontsize=fs - 0.5, color=V['ok'], fontweight='bold', alpha=a3)
+    ax.text(12.5, 0.0, 'quality SLO pages here', fontsize=fs - 0.5, color=V['ok'], fontweight='bold', va='center', alpha=a3)
     ax.set_xlim(0, 60)
     ax.set_ylim(-0.6, 3.8)
     ax.set_yticks([])

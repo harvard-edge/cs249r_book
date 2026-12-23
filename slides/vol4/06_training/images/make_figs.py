@@ -232,15 +232,15 @@ HELD = (C['compute_l'], C['compute'])
 ASK = ('white', C['memory'])
 
 def cells_support():
-    fig, ax = plt.subplots(figsize=(3.3, 2.15))
+    fig, ax = plt.subplots(figsize=(3.55, 2.15))
     fills = [[GREEN, GRAY], [GRAY, GRAY], [GRAY, GRAY]]
     labels = [['supported', 'absent'], ['absent', 'absent'], ['absent', 'absent']]
-    grid(ax, fills, labels, fs=10.5)
+    grid(ax, fills, labels, fs=10)
     for c, s in enumerate(SPEEDS):
         ax.text(c + 0.47, 3.0, s, ha='center', va='bottom', fontsize=12, color=C['text'], linespacing=1.0)
     for r, p in enumerate(PLATES):
         ax.text(-0.08, 2 - r + 0.45, p, ha='right', va='center', fontsize=12, color=C['text'])
-    ax.set_xlim(-1.25, 2.0)
+    ax.set_xlim(-1.12, 2.0)
     ax.set_ylim(-0.1, 3.55)
     sp.save(fig, out / 'cells_support.svg')
 
@@ -260,7 +260,7 @@ def next_cell():
     sp.save(fig, out / 'next_cell.svg')
 
 def odd(k):
-    fig, axs = plt.subplots(1, 3, figsize=(6.6, 2.35), gridspec_kw={'width_ratios': [1.6, 1, 1]})
+    fig, axs = plt.subplots(1, 3, figsize=(7.4, 2.35), gridspec_kw={'width_ratios': [1.6, 1, 1]})
     fast = RED
     specs = [('latch-bc-01', [[GREEN, fast], [GRAY, fast], [GRAY, fast]], [['declared', 'out'], ['absent', 'out'], ['absent', 'out']], 1), ('latch-res-03', [[HELD, fast], [GRAY, fast], [GRAY, fast]], [['held', 'out'], ['absent', 'out'], ['absent', 'out']], 2), ('bc-recovery-02', [[GREEN, fast], [ASK, fast], [GRAY, fast]], [['declared', 'out'], ['requested', 'out'], ['absent', 'out']], 3)]
     for i, (ax, (title, fills, labels, s)) in enumerate(zip(axs, specs)):

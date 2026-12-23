@@ -455,7 +455,7 @@ for y, n, ck, verdict in ((1, 1000, 'danger', 'could miss the bar'), (0, 2500, '
     ax.text(-0.02, y, f'{n:,} images', transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'])
     ax.text(97.35, y, f'{96 - h:.1f} to {96 + h:.1f}%: {verdict}', ha='left', va='center', fontsize=11, fontweight='bold', color=C[ck])
 ax.axvline(95, color=C['text'], lw=1.8, ls='--', zorder=0)
-ax.text(94.93, 0.5, 'bar: 95%', ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'])
+ax.text(94.84, 0.5, 'bar: 95%', ha='right', va='center', fontsize=11, fontweight='bold', color=C['text'])
 ax.set_xlim(94, 99.9)
 ax.set_ylim(-0.6, 1.6)
 ax.set_yticks([])

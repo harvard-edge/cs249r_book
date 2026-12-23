@@ -304,7 +304,7 @@ ax.set_ylim(0, 165)
 ax.set_ylabel('Weights only (MB)')
 sp.save(fig, out / 'epc.svg')
 fig, ax = plt.subplots(figsize=(3.0, 2.0))
-labels = ['Plaintext', 'AES', 'FHE']
+labels = ['Plaintext\n ', 'AES\n ', 'FHE\n ']  # blank second line keeps the baseline level with epc.svg
 vals = [20.0, 20.5, 200.0 * 1000.0]
 ax.bar(range(3), vals, color=[C['neutral'], C['neutral'], C['danger']], width=0.62)
 for i, (v, t) in enumerate(zip(vals, ['20 ms', '20.5 ms', '200 s'])):

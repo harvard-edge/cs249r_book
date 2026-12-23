@@ -44,6 +44,16 @@ OUT = Path(__file__).parent
 DATA = OUT / 'data'
 KITTI_CAM = DATA / 'kitti/sync/image_02_0000000000.png'
 
+def recall_bar():
+    """The kit's step 4 stopping-budget bar, with the brake onset row that the
+    kit adds at step 5, so all four segments named so far carry a label."""
+    kit = Path(__file__).resolve().parents[3] / 'assets' / 'kit' / 'vol4'
+    five = (kit / 'budget_bar_step5.svg').read_text().splitlines()
+    i = next(k for k, line in enumerate(five) if 'brake onset' in line)
+    bar = (kit / 'budget_bar_step4.svg').read_text()
+    row = '\n'.join(five[i - 1:i + 1])
+    (Path(__file__).resolve().parent / 'recall_bar.svg').write_text(bar.replace('</svg>', row + '\n</svg>'))
+
 def cm(w, h):
     return (w / 2.54, h / 2.54)
 
@@ -605,6 +615,7 @@ def kitti_sat():
     ax2.text(250, h[255] - 0.3, '7.5%', color=C['veto'], fontsize=10.5, fontweight='bold', ha='right', va='top')
     save(fig, 'kitti_sat')
 if __name__ == '__main__':
+    recall_bar()
     aisle()
     kitti_overlay()
     guard()

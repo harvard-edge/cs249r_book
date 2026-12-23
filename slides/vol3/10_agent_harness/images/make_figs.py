@@ -524,8 +524,9 @@ def ceiling():
     ax.text(14, len(rows) - 1 - 0.2, 'accepted runs halted', va='center', fontsize=11, color=C['memory'], fontweight='bold')
     ax.set_xlim(0, 60)
     ax.set_xticks([0, 10, 20, 30, 40])
+    ax.spines['bottom'].set_bounds(0, 40)
     ax.tick_params(labelsize=11)
-    ax.set_xlabel('Runs the ceiling halts (%)', fontsize=11)
+    ax.set_xlabel('Runs the ceiling halts (%)', fontsize=11, x=20 / 60)
     ax.spines['left'].set_visible(False)
     sp.save(fig, OUT / 'ceiling_bars.svg')
 

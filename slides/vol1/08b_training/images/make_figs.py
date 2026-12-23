@@ -39,6 +39,22 @@ def label(ax, x, y, text, color, shown=True, **kw):
     kw.setdefault('fontsize', 12)
     kw.setdefault('fontweight', 'bold')
     return ax.text(x, y, text, color=color, alpha=1.0 if shown else 0.0, **kw)
+def hbars_clear(path, rows, unit, **kw):
+    """sp.hbars with a white background behind each value label, so that no
+    gridline runs through the text."""
+    plain_save = sp.save
+
+    def save(fig, target):
+        values = {r[3] for r in rows}
+        for t in fig.axes[0].texts:
+            if t.get_text() in values:
+                t.set_bbox(dict(facecolor='white', edgecolor='none', pad=0.6))
+        plain_save(fig, target)
+    sp.save = save
+    try:
+        sp.hbars(path, rows, unit, **kw)
+    finally:
+        sp.save = plain_save
 names = ['FP32', 'Mixed\nprecision', 'Flash-\nAttention', '2 micro-\nbatches']
 TOTAL_KEYS = ['fp32_step_gb', 'mp_step_gb', 'flash_step_gb', 'accum_step_gb']
 totals = [_NUMS[k] for k in TOTAL_KEYS]
@@ -253,7 +269,7 @@ ax.set_ylabel('Loss scale S', fontsize=11)
 ax.grid(color=C['grid'], lw=0.5)
 ax.set_axisbelow(True)
 sp.save(fig, out / 'scaler_trace.svg')
-sp.hbars(out / 'precision_days_col.svg', [('FP32', 518.0, 'neutral', '518 days'), ('TF32', 70.0, 'memory', '70 days'), ('BF16', 35.0, 'compute', '35 days, $3,370')], 'days', log=False, size=(3.9, 2.2), xlabel='Days on one H100, 50% utilization')
+hbars_clear(out / 'precision_days_col.svg', [('FP32', 518.0, 'neutral', '518 days'), ('TF32', 70.0, 'memory', '70 days'), ('BF16', 35.0, 'compute', '35 days, $3,370')], 'days', log=False, size=(3.9, 2.2), xlabel='Days on one H100, 50% utilization')
 mem = mlsysim.physics.memory
 PROJ = 419.4304
 FFN = 419.4304
@@ -399,7 +415,7 @@ for k in (1, 2):
         axb.spines['bottom'].set_alpha(0)
         axb.xaxis.label.set_alpha(0)
     sp.save(fig, out / f'tile_grid_step{k}.svg')
-sp.hbars(out / 'flash_store.svg', [('Standard attention', 138.4, 'danger', '138.4 MB'), ('FlashAttention', 4.2, 'memory', '4.2 MB: Q, K, V, O,\nand m, l per row')], 'MB', xlabel='MB stored per head, 4,096 tokens (log scale)', size=(4.0, 2.2))
+hbars_clear(out / 'flash_store.svg', [('Standard attention', 138.4, 'danger', '138.4 MB'), ('FlashAttention', 4.2, 'memory', '4.2 MB: Q, K, V, O,\nand m, l per row')], 'MB', xlabel='MB stored per head, 4,096 tokens (log scale)', size=(4.0, 2.2))
 bs = np.arange(0, 41)
 PER_SEQ = 2.6738688
 FIT = 23.14973192
@@ -462,7 +478,7 @@ for k in (1, 2):
     ax.set_axisbelow(True)
     sp.save(fig, out / f'sqrt_ckpt_step{k}.svg')
 krows = [('No recompute', 19.6, 'neutral', '19.6 ms'), ('Full recompute', 27.2, 'danger', '27.2 ms (+39%)'), ('Selective recompute', 20.9, 'data', '20.9 ms (+7%)')]
-sp.hbars(out / 'selective_recompute.svg', krows, 'ms', log=False, size=(4.9, 2.6), xlabel='One 22B GPT layer, forward + backward, A100 (ms)')
+hbars_clear(out / 'selective_recompute.svg', krows, 'ms', log=False, size=(4.9, 2.6), xlabel='One 22B GPT layer, forward + backward, A100 (ms)')
 
 # --- Pass 2 vector \mlsyssteps replacements for Explore animations + §8.7 sharding ---
 def _box(x, y, w, h, fc, ec, sw=2.4, rx=8, dash=''):
@@ -627,7 +643,7 @@ def zero_shard_steps():
         ('+ weights\n(ZeRO-3, FSDP)', [(2, '', 'memory'), (2, '', 'network'), (12, '', 'compute')], '16 GB', 3),
     ]
     for k in (1, 2, 3):
-        fig, ax = plt.subplots(figsize=(5.4, 2.65))
+        fig, ax = plt.subplots(figsize=(5.4, 3.0))
         for i, (name, segs, tot_txt, req) in enumerate(zrows):
             y = 3 - i
             shown = k >= req
@@ -638,7 +654,7 @@ def zero_shard_steps():
                 if txt and w >= 14:
                     label(ax, x + w / 2, y, txt, 'white', shown, ha='center', va='center', fontsize=10.5)
                 x += w
-            ax.text(-2, y, name, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'] if shown else 'white', linespacing=1.0)
+            ax.text(-2, y, name, ha='right', va='center', fontsize=12, fontweight='bold', color=C['text'] if shown else 'white', linespacing=1.2)
             tcol = C['danger'] if x > CAP else C['data']
             bb = dict(facecolor='white', edgecolor='none', pad=1.2) if shown else None
             label(ax, x + 2.5, y, tot_txt, tcol, shown, va='center', fontsize=11.5, bbox=bb)

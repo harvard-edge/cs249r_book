@@ -344,7 +344,7 @@ def horizon():
     ax.plot(xs, ys, color=PURPLE, lw=2.5)
     ax.plot([short], [90.4], 'o', color=GREEN, ms=8)
     ax.plot([long_], [36.6], 'o', color=RED, ms=8)
-    ax.text(14, 90.4 + 2, '90.4% at 10 turns', fontsize=8.5, color=GREEN, fontweight='bold')
+    ax.text(17, 90.4 - 2, '90.4% at 10 turns', fontsize=8.5, color=GREEN, fontweight='bold')
     ax.text(97, 36.6 - 16, '36.6% at 100 turns', fontsize=8.5, color=RED, fontweight='bold', ha='right')
     ax.set_xlim(0, 104)
     ax.set_ylim(0, 105)
@@ -402,7 +402,7 @@ def seams():
         b = []
         for i, (l, r, f1, f2) in enumerate(SEAMS):
             x = 6 + i * 178
-            body = card(x - 2, 10, 84, 64, l, None, BLUE_L, BLUE, size=17) + card(x + 86, 10, 84, 64, r, None, BLUE_L, BLUE, size=17)
+            body = [box(x - 2, 10, 84, 64, BLUE_L, BLUE), text(x + 40, 48, l, 17), box(x + 86, 10, 84, 64, BLUE_L, BLUE), text(x + 128, 48, r, 17)]
             body.append(f'<line x1="{x + 83}" y1="0" x2="{x + 83}" y2="84" stroke="{RED}" stroke-width="4" stroke-dasharray="7 5"/>')
             body.append(text(x + 83, 120, f1, 20, RED, weight='bold'))
             body.append(text(x + 83, 146, f2, 20, RED, weight='bold'))

@@ -126,6 +126,7 @@ def scaffold():
     ax.set_xlim(0, 125)
     ax.set_xlabel('Terminal-Bench 2.0 accuracy (%), one dot per scaffold', x=0.4)
     ax.set_xticks([0, 25, 50, 75, 100])
+    ax.spines['bottom'].set_bounds(0, 100)  # the space past 100 only holds labels
     ax.grid(axis='x', color=sp.C['grid'], lw=0.6)
     ax.tick_params(axis='y', length=0)
     axis_type(ax, 12)

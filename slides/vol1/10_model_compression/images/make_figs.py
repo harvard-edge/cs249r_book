@@ -65,6 +65,7 @@ def bars(path, rows, shown, log=False, xlim=None, xlabel=None, size=sp.SIZE, vli
         if 'over' in r:
             ax.barh(y, r['over'], color=C[r['over_color']], height=0.34, alpha=1.0 if over_vis else 0.0, zorder=3)
         tx = x_end * 1.25 if log else x_end + (xlim[1] if xlim else 1) * 0.012
+        tx = r.get('text_x', tx)
         text = r['text']
         if over_vis and 'over_text' in r:
             text = r['over_text']
@@ -72,6 +73,8 @@ def bars(path, rows, shown, log=False, xlim=None, xlabel=None, size=sp.SIZE, vli
         ax.text(tx, y, text, va='center', fontsize=text_size, bbox=bb, zorder=4, color=C[r.get('over_color', r['color']) if over_vis else r['color']], fontweight='bold', alpha=1.0 if vis else 0.0)
         if 'over_text' in r:
             ax.text(tx, y, r['over_text'], va='center', fontsize=text_size, alpha=0.0)
+        if 'inside' in r:
+            ax.text(x_end - (xlim[1] if xlim else 1) * 0.015, y, r['inside'], va='center', ha='right', fontsize=text_size, color='white', fontweight='bold', alpha=1.0 if vis else 0.0)
     for x, label, ck in vlines:
         ax.axvline(x, color=C[ck], lw=1.5, ls='--', zorder=1)
         ax.text(x, n - 0.45, ' ' + label, color=C[ck], fontsize=axis_size or 10, fontweight='bold', va='bottom', ha='left')
@@ -240,7 +243,7 @@ ax.set_xticks([])
 ax.spines['left'].set_visible(False)
 ax.spines['bottom'].set_visible(False)
 sp.save(fig, out / 'width075.svg')
-distil_rows = [dict(label='Parameters', value=60.0, color='neutral', text='60% (40% fewer)'), dict(label='Inference speed', value=160.0, color='compute', text='160% (1.6× faster)'), dict(label='Language score', value=97.0, color='neutral', text='97%')]
+distil_rows = [dict(label='Parameters', value=60.0, color='neutral', inside='60%', text='40% fewer', text_x=105), dict(label='Inference speed', value=160.0, color='compute', inside='160%', text='1.6× faster'), dict(label='Language score', value=97.0, color='neutral', inside='97%', text='')]
 bars(out / 'distilbert.svg', distil_rows, [1, 1, 1], xlim=(0, 260), size=(4.4, 2.3), boxed=True, vlines=[(100, 'BERT', 'neutral')], xticks=[(0, '0'), (100, '100'), (200, '200')], label_size=15, text_size=15, axis_size=14, xlabel='DistilBERT relative to BERT (%)')
 soft1 = [85, 10, 5]
 soft4 = [48, 28, 24]

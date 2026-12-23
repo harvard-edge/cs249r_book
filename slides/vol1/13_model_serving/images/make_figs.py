@@ -312,10 +312,12 @@ for k in (1, 2, 3):
     ax.text(W + 0.4, 0.75, 'dispatch', ha='left', fontsize=12, color=C['compute'])
     for t in rng_arrivals:
         ax.plot([t, t], [-0.35, 0.35], color=C['text'], lw=2)
-    ax.annotate('', (W, -0.95), xytext=(rng_arrivals[0], -0.95), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.5))
-    ax.text(W + 0.4, -0.95, 'first arrival\'s wait', ha='left', va='center', fontsize=11, color=C['danger'])
+    ax.annotate('', (W, -0.65), xytext=(rng_arrivals[0], -0.65), arrowprops=dict(arrowstyle='<->', color=C['danger'], lw=1.5))
+    ax.text((rng_arrivals[0] + W) / 2, -1.15, 'first arrival\'s wait', ha='center', va='center', fontsize=11, color=C['danger'])
     acap = 1.0 if k == 3 else 0.0  # drawn invisibly in steps 1 and 2 so every step has the same size
-    ax.annotate('cap reached: dispatch early', (26.1, 0.4), xytext=(29.8, 1.75), fontsize=12, color=C['data'], ha='right', va='bottom', alpha=acap, arrowprops=dict(arrowstyle='-', color=C['data'], alpha=acap))
+    # Window 1 holds 6 arrivals without reaching the cap, so the cap is 7, met by the seventh arrival of window 3
+    ax.annotate('', (28.4, -0.55), xytext=(28.4, 0.55), arrowprops=dict(arrowstyle='-|>', color=C['data'], lw=2, alpha=acap))
+    ax.annotate('cap reached: dispatch early', (28.4, 0.6), xytext=(29.8, 1.75), fontsize=12, color=C['data'], ha='right', va='bottom', alpha=acap, arrowprops=dict(arrowstyle='-', color=C['data'], alpha=acap))
     ax.set_xlim(0, 30)
     ax.set_ylim(-1.6, 1.6)
     ax.set_yticks([])

@@ -240,7 +240,7 @@ for k in (1, 2):
         left = 0
         for lab, v, col in parts:
             ax.barh(y, v * scale, 0.56, left=left, color=col, edgecolor='white', alpha=al)
-            label(ax, left + v * scale / 2 - (55 if left == 0 else 0), y, lab, 'white', shown, ha='center', va='center', fontsize=11, linespacing=1.0)
+            label(ax, left + v * scale / 2 - (55 if left == 0 else 0), y, lab, 'white', shown, ha='center', va='center', fontsize=10 if left == 0 else 11, linespacing=1.0)
             left += v * scale
         ax.barh(y, act * scale, 0.56, left=left, color=C['data_l'], edgecolor=C['data'], hatch='//', alpha=al)
         label(ax, left + act * scale / 2, y + 0.33, 'activations', C['data'], shown, ha='center', va='bottom', fontsize=11.5)
@@ -365,7 +365,7 @@ for k, upto in ((1, 2), (2, 3), (3, 6)):
     ax.set_xticks(range(len(chain)), [c[0] for c in chain], fontsize=12)
     ax.set_ylim(0, 66)
     ax.set_ylabel('Hours of wall clock')
-    ax.text(0, 18.5, 'derived', ha='center', fontsize=12.5, color=C['neutral'], fontweight='bold')
+    ax.text(0, 20.5, 'derived', ha='center', fontsize=12.5, color=C['neutral'], fontweight='bold')
     sp.save(fig, out / f'pod_chain_step{k}.svg')
 sp.hbars(out / 'delivered.svg', [('Decode, batch 1\n(FP16)', 0.34, 'memory', '0.34%, a bound'), ('Local training\n(FP16)', 45.0, 'compute', '45%, assumed'), ('Llama 3 405B\n(BF16)', 41.0, 'data', '41% MFU, measured'), ('8,192-GPU scenario\n(FP16)', 19.0, 'network', '19%, derived')], '%', log=False, xlabel='Share of peak that becomes progress, %', size=(4.3, 2.9))
 # State per GPU as pipeline stages are added: 2,800 GB / (8 GPUs x stages) (Sec. 2.5.3)
@@ -519,10 +519,10 @@ def _node_numa(step):
     b += text(460, 379, 'NVSwitch fabric (450 GB/s per GPU, any-to-any)', 26, tc, 'bold')
     # Caption banner
     caps = {
-        1: ('1. NVSwitch G0 ↔ G6: 450 GB/s, zero PCIe or socket hops', V2['c1_text']),
-        2: ('2. Fast path from local memory: DRAM 0 → CPU 0 → PCIe sw 0 → G0', '#15803d'),
-        3: ('3. GPUDirect RDMA: NIC N0 → PCIe sw 0 → G0 (skips CPU and DRAM)', V2['c2_text']),
-        4: ('4. Slow path across sockets: DRAM 1 → CPU 1 → CPU 0 → G0', V2['red_text']),
+        1: ('NVSwitch G0 ↔ G6: 450 GB/s, zero PCIe or socket hops', V2['c1_text']),
+        2: ('Fast path from local memory: DRAM 0 → CPU 0 → PCIe sw 0 → G0', '#15803d'),
+        3: ('GPUDirect RDMA: NIC N0 → PCIe sw 0 → G0 (skips CPU and DRAM)', V2['c2_text']),
+        4: ('Slow path across sockets: DRAM 1 → CPU 1 → CPU 0 → G0', V2['red_text']),
     }
     cap, ccol = caps[step]
     b += text(460, 434, cap, 26, ccol, 'bold')

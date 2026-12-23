@@ -259,12 +259,12 @@ def head_miss(k):
     if k >= 2:
         None
         ax.text(42, 100 * 0.1159822213 + 5, 'p = 5%', color=C['compute'], fontsize=15, fontweight='bold', ha='left')
-    for sc, key, ck, off in [(SimpleNamespace(miss=0.904382075, name='A failure mode seen ten times under a 1 percent head sample', occurrences=10, retention_probability=0.01), 'hs1_miss', 'danger', (8, 10)), (SimpleNamespace(miss=0.59049, name='A failure mode seen five times under a 10 percent head sample', occurrences=5, retention_probability=0.1), 'hs10_miss', 'memory', (-24, -24)), (SimpleNamespace(miss=0.3584859224, name='A failure mode seen twenty times under a 5 percent head sample', occurrences=20, retention_probability=0.05), 'hs5_miss', 'compute', (10, 6))]:
+    for sc, key, ck, off in [(SimpleNamespace(miss=0.904382075, name='A failure mode seen ten times under a 1 percent head sample', occurrences=10, retention_probability=0.01), 'hs1_miss', 'danger', (8, 10)), (SimpleNamespace(miss=0.59049, name='A failure mode seen five times under a 10 percent head sample', occurrences=5, retention_probability=0.1), 'hs10_miss', 'memory', (-20, -36)), (SimpleNamespace(miss=0.3584859224, name='A failure mode seen twenty times under a 5 percent head sample', occurrences=20, retention_probability=0.05), 'hs5_miss', 'compute', (10, 6))]:
         if key == 'hs5_miss' and k < 2:
             continue  # step 1 shows only the question mark
         n, v = ({'hs1_miss': 10, 'hs10_miss': 5, 'hs5_miss': 20}[key], 100 * {'hs1_miss': 0.904382075, 'hs10_miss': 0.59049, 'hs5_miss': 0.3584859224}[key])
         ax.plot([n], [v], 'o', ms=10, color=C[ck], mec='white', mew=1.5, zorder=5)
-        ax.annotate(f"{ {'hs1_miss': '90', 'hs10_miss': '59', 'hs5_miss': '36'}[key]}%", (n, v), xytext=off, textcoords='offset points', fontsize=15, fontweight='bold', color=C[ck])
+        ax.annotate(f"{ {'hs1_miss': '90', 'hs10_miss': '59', 'hs5_miss': '36'}[key]}%", (n, v), xytext=off, textcoords='offset points', fontsize=15, fontweight='bold', color=C[ck], bbox=dict(fc='white', ec='none', pad=0.5))
     if k < 2:
         n, v = (20, 100 * 0.3584859224)
         ax.plot([n], [v], 'o', ms=12, mfc='white', mec=C['compute'], mew=2.5)

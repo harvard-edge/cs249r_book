@@ -499,8 +499,8 @@ def takeover():
             ax.axvline(x, color=C['grid'], lw=1, zorder=0)
             ax.text(x, 1.62, lab, ha='center', va='bottom', fontsize=11.5, color=C['text'])
         look = 5.0
-        ax.annotate('', (tt - look + 0.08, 1.24), (tt - 0.05, 1.24), arrowprops=dict(arrowstyle='<->', color=C['memory'], lw=1.8))
-        ax.text(0.18, 1.31, '5 s lookback, frozen at takeover', ha='left', fontsize=10.4, color=C['memory'], fontweight='bold')
+        ax.annotate('', (tt - look + 0.08, 1.16), (tt - 0.05, 1.16), arrowprops=dict(arrowstyle='<->', color=C['memory'], lw=1.8))
+        ax.text(tt - look / 2, 1.4, '5 s lookback, frozen at takeover', ha='center', va='center', fontsize=10.4, color=C['memory'], fontweight='bold', bbox=dict(facecolor='white', edgecolor='none', pad=1.0))
         a2, a3 = (alpha(k >= 2), alpha(k >= 3))
         for x, lab, col in (((td + tt) / 2, 'drift', C['danger']), ((tt + tb) / 2, 'blend', C['neutral']), ((tb + ts) / 2, 're-orient', C['neutral']), ((ts + tr) / 2, 'stabilized', C['data'])):
             ax.text(x, -0.28, lab, ha='center', va='center', fontsize=11, fontweight='bold', color=col, alpha=a2)

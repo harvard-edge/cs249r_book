@@ -311,7 +311,7 @@ def waterfall(path, step, compare=False):
         if compare:
             ax.bar(i + 0.29, llama[i], 0.18, color='white', edgecolor=C['text'], lw=1.4)
             if llama[i] < 100:
-                ax.text(i + (0.37 if i == 3 else 0.29), llama[i] + 3, f'{llama[i]}%', ha='center', va='bottom', fontsize=11, color=C['text'])
+                ax.text(i + (0.43 if i == 3 else 0.29), llama[i] + 3, f'{llama[i]}%', ha='center', va='bottom', fontsize=11, color=C['text'])
     if compare:
         ax.text(1.75, 134, 'hollow bars: Llama 3 405B\non its dedicated cluster', ha='left', va='top', fontsize=11.5, color=C['text'], linespacing=1.15)
     ax.set_xticks(range(4), names, fontsize=11.5)

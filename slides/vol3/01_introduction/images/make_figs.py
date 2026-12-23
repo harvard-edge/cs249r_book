@@ -213,6 +213,11 @@ def calls_hist():
     ax.text(med + 2, ax.get_ylim()[1] * 0.92, 'median 33 calls', fontsize=12, fontweight='bold', va='top')
     ax.text(70, ax.get_ylim()[1] * 0.62, 'accepted (324)', color=C['data'], fontsize=12, fontweight='bold')
     ax.text(70, ax.get_ylim()[1] * 0.42, 'rejected (176)', color=C['danger'], fontsize=12, fontweight='bold')
+    # The end bars are too short to see, so arrows mark the shortest and longest runs.
+    lo, hi = min(ok + bad), max(ok + bad)
+    for x, word, y in ((lo, 'shortest', 72), (hi, 'longest', 34)):
+        ax.annotate(f'{word}\n{x}', (x, 3), xytext=(x, y), ha='center', va='bottom', fontsize=11, fontweight='bold', linespacing=1.05,
+                    arrowprops=dict(arrowstyle='-|>', color=C['text'], lw=1.3, shrinkA=1, shrinkB=0))
     ax.set_xlabel("Model calls in one task's trajectory")
     ax.set_ylabel('Tasks')
     ax.set_xlim(0, 125)

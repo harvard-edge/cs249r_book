@@ -166,7 +166,7 @@ STATIC = 24.0
 SCORES = 201.326592
 PERTOK = 85.5638016
 STEP = 310.8903936
-parts = [(STATIC, '', 'neutral'), (PERTOK, f'activations {PERTOK:.0f}', 'data'), (SCORES, f'attention scores {SCORES:.0f}', 'danger')]
+parts = [(STATIC, '', 'neutral'), (PERTOK, f'activations\n{PERTOK:.0f}', 'data'), (SCORES, f'attention scores\n{SCORES:.0f}', 'danger')]
 for k in range(1, 4):
     fig, ax = plt.subplots(figsize=(5.8, 1.9))
     x = 0
@@ -176,9 +176,9 @@ for k in range(1, 4):
         label(ax, x + w / 2, 0, text, 'white', shown, ha='center', va='center', fontsize=11)
         x += w
     label(ax, 0, -0.38, f'static {STATIC:.0f}', C['neutral'], True, va='top', fontsize=11)
-    label(ax, STEP + 1, 0, f' {STEP:.0f} GB', C['text'], k == 3, va='center', fontsize=13)
+    label(ax, STEP + 6, 0, f'{STEP:.0f} GB', C['text'], k == 3, va='center', fontsize=13)
     ax.axvline(CAP, color=C['memory'], lw=2, ls='--', zorder=0)
-    ax.text(CAP + 3, 0.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=11, fontweight='bold', va='bottom')
+    ax.text(CAP + 6, 0.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=11, fontweight='bold', va='bottom')
     ax.set_xlim(0, 360)
     ax.set_ylim(-0.75, 0.75)
     ax.set_yticks([])
@@ -190,8 +190,8 @@ L_REST = 112.0
 L_LORA = 0.109051904
 L_ACT = 36.5
 ft_rows = [
-    ('Full fine-tune', [(L_W, 'W', 'memory'), (L_REST, 'grads, master, Adam  112', 'compute'), (L_ACT, 'act.', 'data')], '165 GB (no fit)'),
-    ('LoRA adapters', [(L_W, 'W', 'memory'), (L_LORA, '', 'compute'), (L_ACT, 'act. 36.5', 'data')], '53 GB (fits)'),
+    ('Full fine-tune', [(L_W, 'W', 'memory'), (L_REST, 'grads, master, Adam  112', 'compute'), (L_ACT, 'act.\n36.5', 'data')], '165 GB (no fit)'),
+    ('LoRA adapters', [(L_W, 'W', 'memory'), (L_LORA, '', 'compute'), (L_ACT, 'act.\n36.5', 'data')], '53 GB\n(fits)'),
 ]
 for k in (1, 2, 3):
     fig, ax = plt.subplots(figsize=(5.8, 2.25))
@@ -206,9 +206,9 @@ for k in (1, 2, 3):
                 label(ax, x + w / 2, y, text, 'white', shown, ha='center', va='center', fontsize=12.5)
             x += w
         ax.text(-2, y, name, ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'] if shown else 'white')
-        label(ax, max(x, CAP) + 3, y, total, C['danger'] if x > CAP else C['data'], shown, va='center', fontsize=13)
+        label(ax, x + 3, y, total, C['danger'] if x > CAP else C['data'], shown, va='center', fontsize=13)
     ax.axvline(CAP, color=C['memory'], lw=2, ls='--', zorder=0)
-    ax.text(CAP + 2, 1.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=12.5, fontweight='bold', va='bottom')
+    ax.text(CAP + 4, 1.42, 'H100: 85.9 GB (80 GiB)', color=C['memory'], fontsize=12.5, fontweight='bold', va='bottom')
     ax.set_xlim(0, 228)
     ax.set_ylim(-0.55, 1.78)
     ax.set_yticks([])

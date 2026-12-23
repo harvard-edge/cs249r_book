@@ -23,6 +23,11 @@ MARGINS = {}
 def _fixed_save(fig, path):
     if MARGINS:
         for ax in fig.axes:
+            for t in ax.texts:
+                # Value labels sit on white, so no gridline runs through the text.
+                if t.get_ha() == 'left':
+                    t.set_bbox(dict(facecolor='none' if t.get_alpha() == 0 else 'white', edgecolor='none', pad=1))
+                    t.set_zorder(0.8)
             if ax.get_xscale() == 'linear':
                 ax.set_xticks([0, 10000, 20000])
                 ax.xaxis.set_major_formatter(lambda v, _: comma(v))

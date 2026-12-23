@@ -103,7 +103,8 @@ def roles(step, name='roles', size=(5.9, 2.5), fs=13, legend=True):
     ax.set_xlabel('Share of transcript characters (%)', fontsize=fs - 1)
     ax.tick_params(axis='x', labelsize=fs - 1)
     if not legend:
-        ax.text(38, len(rows) - 0.35, 'observations', fontsize=fs - 1, color=C['data'], fontweight='bold', ha='center')
+        ax.text(0, len(rows) - 0.35, 'prompt', fontsize=fs - 1, color=C['neutral'], fontweight='bold')
+        ax.text(42, len(rows) - 0.35, 'observations', fontsize=fs - 1, color=C['data'], fontweight='bold', ha='center')
         ax.text(100, len(rows) - 0.35, 'model output', fontsize=fs - 1, color='#334155', fontweight='bold', ha='right')
         ax.set_ylim(-0.6, len(rows) + 0.1)
         sp.save(fig, out / f'{name}_step{step}.svg')

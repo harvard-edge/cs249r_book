@@ -49,7 +49,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'assets' / 'kit'))
 import slideplot as sp
 out = Path(__file__).parent
 plt = sp.plt
+
+
+def _white_labels(fig, path):
+    # Value labels sit on white, so no gridline runs through the text.
+    for ax in fig.axes:
+        for t in ax.texts:
+            if t.get_ha() == 'left':
+                t.set_bbox(dict(facecolor='none' if t.get_alpha() == 0 else 'white', edgecolor='none', pad=1))
+                t.set_zorder(0.8)
+    _save(fig, path)
+_save = sp.save
+sp.save = _white_labels
 sp.hbars_steps(out / 'ops_ladder', [('Hand-written rules', 100, 'neutral', '100 comparisons'), ('HOG features + SVM', 8000, 'neutral', '8,000 operations'), ('Neural network', 109184, 'compute', '109,184 MACs  = 1,100× rules')], 'ops', xlabel='Work to classify one 28×28 digit (log scale)')
+sp.save = _save
 z = np.linspace(-6, 6, 600)
 sig = 1 / (1 + np.exp(-z))
 dsig = sig * (1 - sig)
@@ -87,6 +100,8 @@ def training_flops(path, step):
     if step == 3:
         ax.annotate('Input gradients\n0.57 M (layer 1 skips it)', (left - 0.28, 0.28), xytext=(left + 0.3, 0.62), fontsize=11, color=sp.C['network'], fontweight='bold', ha='left', arrowprops=dict(arrowstyle='-', color=sp.C['network'], lw=1))
         ax.text(left + 0.3, -0.05, '14.5 M = 2.08× forward', fontsize=13, fontweight='bold', color=sp.C['text'], va='center')
+        for t in ax.texts[-2:]:
+            t.set_bbox(dict(facecolor='white', edgecolor='none', pad=1))
     ax.set_xlim(0, 21.5)
     ax.set_ylim(-0.5, 0.95)
     ax.set_yticks([])
@@ -278,7 +293,7 @@ def depth_width():
 
 def mnist_roofline(step):
     tf = lambda q: q.to('Tflop/s').magnitude
-    ai = np.logspace(-1.8, 3, 400)
+    ai = np.logspace(-1.8, 3.5, 400)
     fig, ax = plt.subplots(figsize=(5.5, 2.3))
     machines = [('Desktop CPU', 'host', '#8B5A2B', '--', (12, -8)), ('Data-center accelerator', 'accelerator', K['memory'], '-', (10, -10))]
     i1, i32 = (0.4946727687, 11.89932147)
@@ -286,7 +301,7 @@ def mnist_roofline(step):
         peak = tf({'host': Q_(1000000000000.0, 'flop / s'), 'accelerator': Q_(67000000000000.0, 'flop / s')}[key])
         bw = {'host': 0.05, 'accelerator': 3.35}[key]
         ax.plot(ai, np.minimum(peak, bw * ai), color=col, lw=2.5, ls=ls)
-        ax.text(900, peak * 1.4, name, color=col, fontsize=11, fontweight='bold', ha='right', va='bottom')
+        ax.text(2800, peak * 1.4, name, color=col, fontsize=11, fontweight='bold', ha='right', va='bottom')
         pts = [('batch 1', i1, tf({'host': Q_(24733638440.0, 'flop / s'), 'accelerator': Q_(1657153775000.0, 'flop / s')}[key]))]
         if step >= 2:
             pts.append(('batch 32', i32, tf({'host': Q_(594966073300.0, 'flop / s'), 'accelerator': Q_(39862726910000.0, 'flop / s')}[key])))
@@ -295,11 +310,12 @@ def mnist_roofline(step):
             rate_lbl = f'{y * 1000:,.0f} GFLOP/s' if y < 1 else f'{y:.1f} TFLOP/s' if y < 10 else f'{y:,.0f} TFLOP/s'
             up = key == 'accelerator'
             left = up and lab == 'batch 1'
-            ax.annotate(f'{lab}:\n{rate_lbl}' if lab == 'batch 1' else f'{lab}: {rate_lbl}', (x, y), xytext=(-10, 6) if left else (10, -4) if up else off, textcoords='offset points', ha='right' if left else 'left', va='bottom' if left else 'top', fontsize=12, color=K['text'])
-    ax.text(max((r.to('flop/byte').magnitude for r in {'host': Q_(20.0, 'flop / B'), 'accelerator': Q_(20.0, 'flop / B')}.values())) * 2.5, 0.0004, 'ridge ≈ 20 FLOP/byte\non both machines', fontsize=10.5, color=K['text'], ha='left', va='bottom')
+            ax.annotate(f'{lab}:\n{rate_lbl}' if lab == 'batch 1' else f'{lab}: {rate_lbl}', (x, y), xytext=(-10, 6) if left else (10, -4) if up else off, textcoords='offset points', ha='right' if left else 'left', va='bottom' if left else 'top', fontsize=12, color=K['text'], zorder=1.5, bbox=dict(facecolor='white', edgecolor='none', pad=0.5))
+    ax.text(max((r.to('flop/byte').magnitude for r in {'host': Q_(20.0, 'flop / B'), 'accelerator': Q_(20.0, 'flop / B')}.values())) * 2.5, 0.0004, 'ridge ≈ 20 FLOP/byte\non both machines', fontsize=10.5, color=K['text'], ha='left', va='bottom', zorder=1.5, bbox=dict(facecolor='white', edgecolor='none', pad=0.5))
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(ai[0], ai[-1])
+    ax.set_xticks([0.1, 1, 10, 100, 1000])
     ax.set_ylim(0.0002, 400)
     ax.minorticks_off()
     ax.set_xlabel('Arithmetic intensity (FLOP/byte)')
