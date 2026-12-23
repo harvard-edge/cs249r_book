@@ -172,6 +172,7 @@ let openChat = { id: null, waiting: 0, saved: null };
 function saveNow(shadowEle, chat) {
   // Copy the messages now, because the reader may open another chat meanwhile.
   const messages = shadowEle.querySelector("#message-container").cloneNode(true);
+  if (chat.id === null && !messages.firstElementChild) return Promise.resolve();
   const previous = chat.saved;
   chat.saved = (async () => {
     // One save at a time, so a new chat is created once and then updated.
@@ -195,6 +196,13 @@ export async function saveOpenChat(shadowEle) {
 function saveBeforeLeaving(shadowEle) {
   if (!openChat.waiting) return openChat.saved?.catch(() => {});
   return saveNow(shadowEle, openChat).catch(error => console.error("Could not save the chat:", error));
+}
+
+// Drop waiting saves of a deleted chat. If the reader continues it, the messages
+// still on screen are saved as a new chat.
+async function forgetOpenChat(isDeleted) {
+  await openChat.saved?.catch(() => {});
+  if (isDeleted(openChat)) openChat = { id: null, waiting: 0, saved: null };
 }
 
 // Helper function to validate and convert ID
@@ -279,6 +287,7 @@ export async function deleteChat(key) {
     if (!dbManager) {
       throw new Error('Database not initialized');
     }
+    await forgetOpenChat(chat => chat.id === key);
     await dbManager.delete('tinyMLDB_chats', key);
     return true;
   } catch (error) {
@@ -294,6 +303,7 @@ export async function clearAllRows() {
       throw new Error('Database not initialized');
     }
     
+    await forgetOpenChat(() => true);
     // Get all entries and delete them one by one
     const entries = await dbManager.getAll('tinyMLDB_chats');
     for (const entry of entries) {

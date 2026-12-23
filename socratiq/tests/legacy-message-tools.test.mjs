@@ -363,5 +363,15 @@ test('built chat saves an edit in the reopened chat and leaves the others alone'
     await expect.poll(saved, {timeout: 15000}).toEqual([[edited, third], [first, second], [third]]);
     await page.reload(); await open();
     await expect(study.locator('details.user-input-resubmit .editable-text')).toHaveText([third], {timeout: 60000});
+
+    // A chat deleted right after an answer stays deleted, and an empty chat is not saved.
+    await ask(study, second);
+    await study.locator('#new-chat-btn').click();
+    await study.locator('#delete-chat-3').click();
+    await expect(study.locator('#load-chat-3')).toHaveCount(0);
+    await study.locator('#new-chat').click();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('quizSubmitted')));
+    await page.waitForTimeout(3000);
+    assert.deepEqual(await saved(), [[edited, third], [first, second]]);
   });
 });
