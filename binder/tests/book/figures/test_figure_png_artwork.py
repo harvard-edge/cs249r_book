@@ -90,7 +90,7 @@ def test_verified_png_has_intrinsic_geometry_exact_embedded_bytes_and_one_fetch(
         assert page.locator('.mlsys-diagram-panel img').get_attribute('src') == '/art.png'
         assert page.locator('figcaption').all_text_contents() == ['Original caption']
         page.get_by_role('tab', name='Explore', exact=True).click()
-        page.locator('.mlsys-explore-panel svg').screenshot(path='/tmp/figure-png-wrapper-verified.png')
+        page.locator('.mlsys-explore-panel svg').screenshot()
         browser.close()
 
 

@@ -130,7 +130,8 @@ def test_check_catalog_error_codes_and_default_scopes_match_codebase():
     catalog = yaml.safe_load(catalog_path.read_text(encoding="utf-8"))
     all_py = "\n".join(
         p.read_text(encoding="utf-8", errors="ignore")
-        for p in (REPO_ROOT / "binder").rglob("*.py")
+        for folder in ("cli", "topics", "tools")
+        for p in (REPO_ROOT / "binder" / folder).rglob("*.py")
     )
 
     missing_codes = []

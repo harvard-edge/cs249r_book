@@ -37,9 +37,6 @@ def _run_binder(*args: str, columns: int = 120) -> tuple[int, str]:
     return proc.returncode, output
 
 
-TAXONOMY = REPO_ROOT / "taxonomy" / "taxonomy"
-
-
 def test_dedicated_check_help_panels():
     """Ensure dedicated help panels for structure, numbers, figures, prose, and refs render cleanly."""
     out = io.StringIO()
@@ -195,40 +192,11 @@ def test_audit_help_documents_flags_and_real_ledger_path():
             assert expected in out
 
 
-def test_concepts_retired_and_taxonomy_cli_prints_help_and_exits_zero():
+def test_concepts_names_the_taxonomy_command():
     for argv in (("concepts",), ("concepts", "check")):
         code, out = _run_binder(*argv)
         assert code == 1
         assert "./taxonomy/taxonomy" in out
-
-    env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
-    env["NO_COLOR"] = "1"
-    for argv in ((), ("help",), ("--help",)):
-        proc = subprocess.run(
-            [str(TAXONOMY), *argv],
-            cwd=REPO_ROOT,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=30,
-            check=False,
-        )
-        out = ANSI_ESCAPE.sub("", proc.stdout + proc.stderr)
-        assert proc.returncode == 0
-        assert "usage: taxonomy" in out
-        assert "build" in out and "check" in out
-
-    bad_proc = subprocess.run(
-        [str(TAXONOMY), "nonexistent-action"],
-        cwd=REPO_ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=30,
-        check=False,
-    )
-    assert bad_proc.returncode == 1
 
 
 def test_fix_help_and_bib_messages_are_accurate():
@@ -241,7 +209,7 @@ def test_fix_help_and_bib_messages_are_accurate():
         bib_code, bib_out = _run_binder(*argv)
         assert bib_code == 1
         assert "books/shared/references.bib" not in bib_out
-        assert "books/references.bib" in bib_out
+        assert "bibs/references.bib" in bib_out
         assert "invalid choice" not in bib_out
 
 

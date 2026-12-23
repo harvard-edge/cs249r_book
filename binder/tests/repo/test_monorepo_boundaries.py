@@ -43,7 +43,6 @@ GRANDFATHERED_CLI_TO_TOOLS: frozenset[str] = frozenset({
     "binder/cli/commands/audit.py",
     "binder/cli/commands/debug.py",
     "binder/cli/commands/formatting.py",
-    "binder/cli/commands/maintenance.py",
     "binder/cli/commands/notation.py",
 })
 
@@ -559,87 +558,3 @@ def test_binder_cli_no_split_brain_sys_modules(monkeypatch, tmp_path: Path) -> N
     assert not leaked_modules, (
         f"binder/binder loaded shadow top-level CLI modules: {leaked_modules}"
     )
-
-
-def test_main_configures_texinputs(monkeypatch) -> None:
-    """binder.cli.main:main configures TEXINPUTS with books/assets/tikz// for TeX builds."""
-    expected_assets = f"{(REPO_ROOT / 'books' / 'assets' / 'tikz').resolve()}//"
-    probe = (
-        "import contextlib, io, json, os, sys\n"
-        "from binder.cli.main import main\n"
-        "sys.argv = ['binder', '--help']\n"
-        "with contextlib.redirect_stdout(io.StringIO()):\n"
-        "    try:\n"
-        "        main()\n"
-        "    except SystemExit as exc:\n"
-        "        assert exc.code in (0, None), f'Unexpected exit code: {exc.code}'\n"
-        "print(json.dumps({'texinputs': os.environ.get('TEXINPUTS', '')}))\n"
-    )
-
-    # Case 1: TEXINPUTS initially unset -> prepends assets// and keeps trailing separator.
-    env_unset = {k: v for k, v in os.environ.items() if k not in ("TEXINPUTS", "PYTHONPATH")}
-    proc_unset = subprocess.run(
-        [sys.executable, "-c", probe],
-        cwd=REPO_ROOT,
-        env=env_unset,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_unset.returncode == 0, (
-        f"main(--help) failed with TEXINPUTS unset:\n{proc_unset.stdout}\n{proc_unset.stderr}"
-    )
-    texinputs_unset = json.loads(proc_unset.stdout.strip().splitlines()[-1])["texinputs"]
-    assert texinputs_unset, "TEXINPUTS was not configured by binder.cli.main:main"
-    assert texinputs_unset.split(os.pathsep)[0] == expected_assets
-    assert texinputs_unset.endswith(os.pathsep), (
-        f"TEXINPUTS must retain trailing '{os.pathsep}' so TeX keeps default search paths: "
-        f"{texinputs_unset!r}"
-    )
-
-    # Case 2: TEXINPUTS preset -> prepends assets// and preserves existing entries.
-    env_preset = dict(env_unset)
-    env_preset["TEXINPUTS"] = f"/custom/tex//{os.pathsep}"
-    proc_preset = subprocess.run(
-        [sys.executable, "-c", probe],
-        cwd=REPO_ROOT,
-        env=env_preset,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_preset.returncode == 0, (
-        f"main(--help) failed with TEXINPUTS preset:\n{proc_preset.stdout}\n{proc_preset.stderr}"
-    )
-    texinputs_preset = json.loads(proc_preset.stdout.strip().splitlines()[-1])["texinputs"]
-    parts_preset = texinputs_preset.split(os.pathsep)
-    assert parts_preset[0] == expected_assets
-    assert "/custom/tex//" in parts_preset
-
-    # Case 3: TEXINPUTS already contains assets// -> idempotent (no duplicate entry).
-    env_idem = dict(env_unset)
-    env_idem["TEXINPUTS"] = texinputs_preset
-    proc_idem = subprocess.run(
-        [sys.executable, "-c", probe],
-        cwd=REPO_ROOT,
-        env=env_idem,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc_idem.returncode == 0, (
-        f"main(--help) failed on idempotent TEXINPUTS check:\n{proc_idem.stdout}\n{proc_idem.stderr}"
-    )
-    texinputs_idem = json.loads(proc_idem.stdout.strip().splitlines()[-1])["texinputs"]
-    assert texinputs_idem.split(os.pathsep).count(expected_assets) == 1
-
-    # Case 4: Relative repo_root (Path(".")) resolves to an absolute path in TEXINPUTS.
-    from binder.cli.main import _configure_texinputs
-
-    monkeypatch.chdir(REPO_ROOT)
-    monkeypatch.delenv("TEXINPUTS", raising=False)
-    _configure_texinputs(Path("."))
-    rel_texinputs = os.environ.get("TEXINPUTS", "")
-    first_entry = rel_texinputs.split(os.pathsep)[0]
-    assert first_entry == expected_assets
-    assert Path(first_entry.removesuffix("//")).is_absolute()

@@ -2,6 +2,7 @@
 
 import re
 import shlex
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -59,3 +60,38 @@ def test_shared_hook_starts_for_every_file_that_rechecks_the_book(path):
     assert (ROOT / path).exists(), f"{path} moved: update the check or _precommit_runner.py"
     changed = f"{path}example.py" if path.endswith("/") else path
     assert re.search(HOOKS["book-check-all"]["files"], changed)
+
+
+@pytest.mark.parametrize("name", ["books/vol1/images/a.svg", "books/vol4/01_a/images/svg/b.svg"])
+def test_svg_figures_have_their_currency_checked(name):
+    hook = HOOKS["book-check-svg-currency"]
+    assert re.search(hook["files"], name)
+    assert hook["entry"].endswith("check pre-commit --scope currency")
+
+
+@pytest.mark.parametrize(
+    "command, checks",
+    [
+        (["rm", "-q", "books/a.png"], True),
+        (["mv", "books/a.png", "books/b.png"], True),
+        (["rm", "-q", "notes.txt"], False),
+    ],
+)
+def test_a_commit_that_only_deletes_rechecks_the_book(tmp_path, command, checks):
+    """pre-commit itself starts no hook for a deleted file."""
+    program = tmp_path / "binder" / "binder"
+    program.parent.mkdir()
+    program.write_text("#!/bin/sh\necho checked\n")
+    program.chmod(0o755)
+    (tmp_path / "books").mkdir()
+    (tmp_path / "books" / "a.png").write_text("x")
+    (tmp_path / "notes.txt").write_text("x")
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com"]
+    for words in (["init", "-q"], ["add", "."], ["commit", "-qm", "start"], command):
+        subprocess.run([*git, *words], cwd=tmp_path, check=True)
+    hook = HOOKS["book-check-deletions"]
+    assert hook["always_run"] and not hook["pass_filenames"]
+    run = subprocess.run(
+        shlex.split(hook["entry"]), cwd=tmp_path, check=True, capture_output=True, text=True
+    )
+    assert run.stdout == ("checked\n" if checks else "")

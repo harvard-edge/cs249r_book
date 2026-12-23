@@ -11,13 +11,15 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
-# TinyTorch has its own binder/ folder, for mybinder.org.
-_BINDER_FILE = re.compile(r"(?<![\w./-])binder/[\w./*-]+\.(?:py|lua|sh|json|yml|yaml|txt)\b")
+# A path that starts with binder/, up to a space, a quote, or a shell character.
+_BINDER_PATH = re.compile(r"(?<![\w./-])(?:\./)?(binder/[\w./*-]*[\w*])")
+# Written by a build or by an earlier step, so not in the repository.
+_GENERATED = ("binder/vscode-ext/node_modules", "binder/tools/notation/node_modules")
 
 
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda path: path.name)
-def test_every_binder_file_in_a_workflow_exists(workflow):
-    if workflow.name.startswith("tinytorch-"):
-        pytest.skip("its binder/ folder is tinytorch/binder/")
-    named = set(_BINDER_FILE.findall(workflow.read_text(encoding="utf-8")))
+def test_every_binder_path_in_a_workflow_exists(workflow):
+    lines = workflow.read_text(encoding="utf-8").splitlines()
+    code = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+    named = {path for path in _BINDER_PATH.findall(code) if not path.startswith(_GENERATED)}
     assert not sorted(path for path in named if not any(ROOT.glob(path)))

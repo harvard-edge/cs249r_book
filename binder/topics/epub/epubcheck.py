@@ -62,7 +62,11 @@ def faults(epub: Path) -> Iterator[tuple[str, Finding]]:
         message = f"epubcheck exited with code {run.returncode} and wrote no report."
         yield "", Finding(0, "epubcheck-invocation-error", message, run.stderr.strip()[:500])
         return
-    yield from _read(report)
+    found = list(_read(report))
+    if run.returncode and not found:
+        message = f"epubcheck exited with code {run.returncode} but reported no fault."
+        found = [("", Finding(0, "epubcheck-invocation-error", message, run.stderr.strip()[:500]))]
+    yield from found
 
 
 def _read(report: dict) -> Iterator[tuple[str, Finding]]:

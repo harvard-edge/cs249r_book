@@ -1,18 +1,17 @@
 """Audit ledger model and JSON serialization.
 
 The ledger is the single source of truth for what the scanner found,
-what the fixer applied, and what the verifier confirmed. Format per
-Pass 15 plan section 3.
+what the fixer applied, and what the verifier confirmed.
 
 Issue lifecycle:
   open                  - fresh from scanner, not yet acted on
   fixed-script-lane     - script lane applied the fix, awaiting verify
-  fixed-subagent-lane   - subagent returned an edit, applied, awaiting verify
+  fixed-subagent-lane   - an AI model returned an edit, applied, awaiting verify
   verified              - verify stage passed
   committed-<sha>       - committed in this commit
   failed-script-lane    - script's safety check failed, rolled back
   failed-verification   - verify stage rejected
-  failed-subagent-parse - subagent returned non-JSON or malformed output
+  failed-subagent-parse - an AI model returned non-JSON or malformed output
   accepted              - protected context, never touch
   deferred              - out of scope for this run
 """
@@ -58,7 +57,7 @@ ALL_STATUSES = (
 class Issue:
     """A single editorial issue found by the scanner.
 
-    Fields map 1:1 to the JSON schema in Pass 15 plan section 3.
+    Each field is a key of the issue in the JSON file.
 
     Required fields (scanner must set):
       id               - unique id within the ledger, e.g. "vol1-h3-titlecase-0042"
@@ -148,7 +147,7 @@ class Ledger:
         self.issues.append(issue)
 
     def summary(self) -> dict[str, Any]:
-        """Compute summary counts for the Pass 15 plan §3 schema."""
+        """Count the issues by category and by status."""
         by_category: dict[str, int] = {}
         by_status: dict[str, int] = {status: 0 for status in ALL_STATUSES}
         for issue in self.issues:

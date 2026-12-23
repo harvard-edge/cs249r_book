@@ -127,7 +127,7 @@ def test_no_stray_build_artifacts(vol: str) -> None:
     strays = [
         str(p.relative_to(CONTENTS))
         for p in sorted((CONTENTS / vol).rglob("*"))
-        if p.is_file() and p.suffix in {".quarto_ipynb", ".ipynb_checkpoints"}
+        if p.suffix in {".quarto_ipynb", ".ipynb_checkpoints"} or p.name == ".ipynb_checkpoints"
     ]
     assert not strays, "Build artifacts in content tree:\n  " + "\n  ".join(strays)
 

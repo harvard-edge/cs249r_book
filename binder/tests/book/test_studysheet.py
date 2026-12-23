@@ -129,7 +129,8 @@ def test_study_sheets_page_is_in_the_volume_site(vol):
 def test_volume_list_covers_every_sheet_in_book_order(vol):
     sheets = build.book_order(vol)
     parts = build.book_parts(vol)
-    assert [t.parent.name for t in sheets] == [t.parent.name for t in build.book_order(vol)]
+    assert sheets and set(sheets) == set(build.sheets(vol))
+    assert [t.parent.name for t in sheets] == sorted(t.parent.name for t in sheets)
     assert all(build.chapter_title(t) and "{" not in build.chapter_title(t) for t in sheets)
     assert set(parts) >= {t.parent.name for t in sheets}, "every sheet's chapter is in the sidebar"
     assert build.volume_url(vol).endswith(f"MLSysBook-StudySheets-Vol{vol[3:]}.pdf")

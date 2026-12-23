@@ -1,4 +1,4 @@
-"""The per-checkout build lock stops two builds from colliding in one worktree."""
+"""Processes: one build at a time in a checkout, and stopping a build stops its children."""
 
 from __future__ import annotations
 
@@ -15,7 +15,14 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 
-from binder.cli.core.process import BUILD_LOCK_NAME, BuildInProgress, build_lock  # noqa: E402
+from binder.cli.core.process import (  # noqa: E402
+    BUILD_LOCK_NAME,
+    BuildInProgress,
+    build_lock,
+    interrupts_as_keyboard_interrupt,
+    start_process_group,
+    stop_process_group,
+)
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="flock is POSIX only")
 
@@ -88,3 +95,24 @@ def test_separate_worktrees_do_not_contend(tmp_path: Path) -> None:
     finally:
         holder.kill()
         holder.wait()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+def test_stop_process_group_kills_a_child_that_ignores_sigterm():
+    process = start_process_group([
+        sys.executable, "-c",
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)",
+    ], stdout=subprocess.PIPE, text=True)
+    assert process.stdout.readline().strip() == "ready"
+    started = time.monotonic()
+    stop_process_group(process, grace_seconds=0.5)
+    assert process.returncode == -signal.SIGKILL
+    assert time.monotonic() - started < 10
+
+
+def test_interrupt_context_raises_keyboard_interrupt_and_restores_handlers():
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    with interrupts_as_keyboard_interrupt():
+        with pytest.raises(KeyboardInterrupt):
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+    assert {sig: signal.getsignal(sig) for sig in previous} == previous

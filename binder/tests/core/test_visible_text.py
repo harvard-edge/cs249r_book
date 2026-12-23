@@ -37,10 +37,8 @@ def test_to_token_not_overmatched():
     assert to_visible(r"$a \to b$") == "a → b"
 
 
-def test_complex_math_is_stable():
-    # we don't fully render; we just need identical in == identical out
-    s = r"a $\sqrt{N_L}$ model"
-    assert to_visible(s) == to_visible(s)
+def test_a_root_keeps_its_braces():
+    assert to_visible(r"a $\sqrt{N_L}$ model") == "a √{N_L} model"
 
 
 def test_whitespace_collapsed():

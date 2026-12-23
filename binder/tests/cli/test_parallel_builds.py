@@ -31,11 +31,6 @@ from binder.cli.core.parallel import (
     plan_build_jobs,
     run_jobs,
 )
-from binder.cli.core.process import (
-    interrupts_as_keyboard_interrupt,
-    start_process_group,
-    stop_process_group,
-)
 from binder.cli.main import MLSysBookCLI
 
 FAKE_BINDER = textwrap.dedent('''\
@@ -201,27 +196,6 @@ def test_a_build_that_exceeds_its_timeout_is_stopped(repo, tmp_path):
     assert not result.ok
     assert result.returncode is None
     assert result.note == "timed out after 1s"
-
-
-@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
-def test_stop_process_group_kills_a_child_that_ignores_sigterm():
-    process = start_process_group([
-        sys.executable, "-c",
-        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('ready', flush=True); time.sleep(60)",
-    ], stdout=subprocess.PIPE, text=True)
-    assert process.stdout.readline().strip() == "ready"
-    started = time.monotonic()
-    stop_process_group(process, grace_seconds=0.5)
-    assert process.returncode == -signal.SIGKILL
-    assert time.monotonic() - started < 10
-
-
-def test_interrupt_context_raises_keyboard_interrupt_and_restores_handlers():
-    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
-    with interrupts_as_keyboard_interrupt():
-        with pytest.raises(KeyboardInterrupt):
-            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-    assert {sig: signal.getsignal(sig) for sig in previous} == previous
 
 
 @pytest.fixture

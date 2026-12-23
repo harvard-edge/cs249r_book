@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from binder.cli.commands.validate import ValidateCommand
-from binder.cli.main import MLSysBookCLI
 
 
 def check(tmp_path, capsys, *args):
@@ -52,12 +51,6 @@ def test_empty_source_folder_is_not_a_success(tmp_path, capsys):
     ok, summary = check(tmp_path, capsys, "code", "--scope", "lego-units", "--path", str(tmp_path))
     assert not ok
     assert "No .qmd files" in summary["message"]
-
-
-@pytest.mark.parametrize("target", ["--vol2", "-2", "vol2", "--vol4"])
-def test_explicit_volume_excludes_all(target):
-    with pytest.raises(ValueError, match="--all"):
-        MLSysBookCLI._parse_build_args(None, ["html", target, "--all"])
 
 
 @pytest.mark.parametrize("group", ["json", "code"])

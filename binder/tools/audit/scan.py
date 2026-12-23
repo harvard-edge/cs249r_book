@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pass 15 audit scanner.
+"""Scan the chapters for editorial issues.
 
 Walks a configurable content tree, runs every registered check function
 against every .qmd file, and writes an audit-ledger.json.
@@ -9,8 +9,7 @@ Usage:
     python3 binder/tools/audit/scan.py --scope vol3 --categories compound-prefix-closeup,abbreviation-first-use
     python3 binder/tools/audit/scan.py --scope all --output my-ledger.json
 
-The scanner is READ-ONLY. It never modifies files. It is the SCAN stage
-of the five-stage cycle (see Pass 15 plan section 2).
+The scanner is READ-ONLY. It never modifies files.
 """
 
 from __future__ import annotations
@@ -319,7 +318,7 @@ def main() -> int:
     after the accept-list is applied; otherwise returns 0.
     """
     parser = argparse.ArgumentParser(
-        description="Pass 15 audit scanner",
+        description="Scan the chapters for editorial issues",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(

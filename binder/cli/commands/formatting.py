@@ -28,6 +28,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from binder.cli.core.discovery import display_path
+from binder.cli.core.qmd import iter_qmd_files
 from binder.topics.prose import spelling_dict
 from binder.topics.prose.format import fix_terms
 from binder.topics.tables.format import align_tables
@@ -123,13 +124,12 @@ class FormatCommand:
                 if not p.is_absolute():
                     p = (Path.cwd() / p).resolve()
                 if p.is_dir():
-                    result.extend(sorted(p.rglob("*.qmd")))
+                    result.extend(iter_qmd_files(p))
                 elif p.suffix == ".qmd" and p.exists():
                     result.append(p)
             return result
         # Default: all content files
-        base = self.config_manager.book_dir
-        return sorted(base.rglob("*.qmd"))
+        return iter_qmd_files(self.config_manager.book_dir)
 
     # ------------------------------------------------------------------
     # Help

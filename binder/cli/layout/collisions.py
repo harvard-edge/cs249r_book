@@ -48,6 +48,8 @@ def report_collisions(
     Chars sharing a y-baseline within 2pt are clustered as one
     logical line, so running-header content (page number + chapter
     title on slightly different baselines) is not double-counted.
+
+    Returns False if anything was found.
     """
     if not pdf_path.exists():
         console.print(f"[red]PDF not found:[/red] {pdf_path}")
@@ -126,7 +128,7 @@ def report_collisions(
 
     if as_csv:
         write_csv(header_collisions + footer_collisions)
-        return True
+        return not (header_collisions or footer_collisions)
 
     if not header_collisions and not footer_collisions:
         console.print(
@@ -153,7 +155,7 @@ def report_collisions(
             f"  p.{item.label} sheet {item.sheet} {item.chapter} "
             f"y={item.y:.0f}: [dim]{item.snippet}[/dim]"
         )
-    return True
+    return False
 
 
 def write_csv(findings: List[CollisionFinding]) -> None:

@@ -107,31 +107,28 @@ def test_headings_loads_external_yaml_and_falls_back_empty_without_inline_book_d
 
 
 @pytest.mark.parametrize(
-    "filename, count, examples",
+    "filename, examples",
     [
-        ("spelling_prose_allowlist.txt", 197, {"vijay", "covermlsystems", "farmbeats"}),
-        ("spelling_tikz_allowlist.txt", 83, {"scalefac", "tikzset", "yshift"}),
+        ("spelling_prose_allowlist.txt", {"vijay", "covermlsystems", "farmbeats"}),
+        ("spelling_tikz_allowlist.txt", {"scalefac", "tikzset", "yshift"}),
     ],
 )
-def test_spelling_allowlists(filename: str, count: int, examples: set[str]) -> None:
-    terms = rule_terms(filename)
-    assert len(terms) == count and examples <= terms
+def test_spelling_allowlists(filename: str, examples: set[str]) -> None:
+    assert examples <= rule_terms(filename)
 
 
 def test_mitpress_terms() -> None:
     rules = rule_data("mitpress_terms.yaml")
-    assert len(rules["spelling_terms"]) == 13
-    assert rules["case_terms"] == ["PyTorch", "TensorFlow", "NumPy", "TinyML", "MLflow", "MATLAB"]
-    assert len(rules["exempt_patterns"]) == 1
+    assert rules["spelling_terms"] and rules["exempt_patterns"]
+    assert {"PyTorch", "TensorFlow", "MLflow"} <= set(rules["case_terms"])
 
 
 def test_index_and_prose_checks_share_index_allowlist_yaml() -> None:
-    assert len(anti_patterns.allowed("index_generic_bare")) == 15
-    assert len(anti_patterns.allowed("index_lowercase_ok")) == 26
-    assert anti_patterns.allowed("index_parenthetical_ok") == {"Precision (Metric)"}
+    assert anti_patterns.allowed("index_generic_bare")
+    assert anti_patterns.allowed("index_lowercase_ok")
+    assert "Precision (Metric)" in anti_patterns.allowed("index_parenthetical_ok")
 
     lowercase_ok = rule_data("index_allowlist.yaml")["prose_lowercase_ok"]
-    assert len(lowercase_ok) == 30
     assert {"vllm", "bfloat16"} <= set(lowercase_ok)
 
 

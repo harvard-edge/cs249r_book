@@ -28,7 +28,6 @@ SKIP_PATH_SUBSTRINGS = (
     "test_constants_allowlist.py",
     "map_constants.py",
     "remove_constants.py",
-    "/book/tools/audit/_",
     ".tmp_lego_patch.py",
     "/defaults.py",
 )
@@ -91,8 +90,6 @@ def _scan_file(path: Path, legacy: set[str]) -> list[tuple[int, str, str]]:
     return hits
 
 def test_no_legacy_symbols_imported_from_constants() -> None:
-    if not MANIFEST_PATH.exists():
-        return
     legacy = _legacy_symbols()
     violations: list[str] = []
     for root in SCAN_ROOTS:

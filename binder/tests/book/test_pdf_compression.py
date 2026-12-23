@@ -5,8 +5,6 @@ from pathlib import Path
 import pymupdf
 import pytest
 
-from binder.cli.core.margin_geometry import scan_page
-
 SCRIPT = Path(__file__).resolve().parents[3] / "shared/scripts/compress_pdf.py"
 spec = importlib.util.spec_from_file_location("book_pdf_compression", SCRIPT)
 compression = importlib.util.module_from_spec(spec)
@@ -90,32 +88,3 @@ def test_refuses_to_overwrite_input(manuscript):
     with pytest.raises(ValueError, match="different"):
         compression.compress_lossless(manuscript, manuscript)
     assert manuscript.read_bytes() == original
-
-
-def test_trim_check_finds_text_omitted_by_normal_extraction():
-    with pymupdf.open() as document:
-        page = document.new_page(width=576, height=720)
-        page.insert_text((100, 745), "Paragraph hidden below the page")
-        assert "Paragraph hidden" not in page.get_text()
-        findings = scan_page(page, 10)
-        assert any(f.issue == "trim-overflow-bottom" and f.bbox[3] > page.rect.height
-                   for f in findings)
-
-
-@pytest.mark.parametrize("printer_marks", [False, True])
-def test_trim_check_uses_actual_page_geometry(printer_marks):
-    with pymupdf.open() as document:
-        page = document.new_page(width=612 if printer_marks else 576,
-                                 height=756 if printer_marks else 720)
-        if printer_marks:
-            page.set_trimbox(pymupdf.Rect(18, 18, 594, 738))
-        page.insert_text((100, 730 if printer_marks else 700), "Text inside the trim")
-        assert not any(f.issue.startswith("trim-overflow-") for f in scan_page(page, 10))
-
-
-def test_existing_cover_printer_label_exemption_survives_unclipped_scan():
-    with pymupdf.open() as document:
-        page = document.new_page(width=612, height=756)
-        page.set_trimbox(pymupdf.Rect(18, 18, 594, 738))
-        page.insert_text((590, 752), "3")
-        assert not any(f.issue.startswith("trim-overflow-") for f in scan_page(page, 1))

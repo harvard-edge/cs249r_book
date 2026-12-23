@@ -14,8 +14,14 @@ def test_no_test_file_lies_outside_a_folder():
 def test_the_readme_describes_every_folder():
     readme = (TESTS / "README.md").read_text(encoding="utf-8")
     folders = {path.relative_to(TESTS).parent.as_posix() for path in FILES}
-    folders = {"topics/<topic>" if name.startswith("topics") else name for name in folders}
+    folders = {"topics/<topic>" if name.startswith("topics/") else name for name in folders}
     assert sorted(name for name in folders if f"`{name}/`" not in readme) == []
+
+
+def test_topic_folders_match_the_topics():
+    ours = {path.parent.name for path in FILES if path.parent.parent.name == "topics"}
+    theirs = {path.parent.name for path in (TESTS.parent / "topics").glob("*/__init__.py")}
+    assert ours == theirs
 
 
 def test_file_names_are_unique():

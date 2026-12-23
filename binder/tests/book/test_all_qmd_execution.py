@@ -5,6 +5,9 @@ import pytest
 from binder.cli.core.cell_runner import first_failure
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+# Runs every chapter; leave it out with `-m "not slow"`.
+pytestmark = pytest.mark.slow
+
 BOOKS_DIR = REPO_ROOT / "books"
 VOL_DIRS = [BOOKS_DIR / f"vol{i}" for i in range(1, 5)]
 

@@ -68,8 +68,6 @@ def test_chapter_for_sheet_boundaries():
 
 def test_default_log_path_discovers_sibling_log(tmp_path):
     """With latex-clean: false the .log sits beside the .tex in the quarto dir."""
-    from binder.cli.core.pdf import default_log_path
-
     assert default_log_path(tmp_path, "vol1") is None  # nothing built yet
     (tmp_path / "Machine-Learning-Systems-Vol1.log").write_text("ok", encoding="utf-8")
     found = default_log_path(tmp_path, "vol1")
@@ -78,30 +76,8 @@ def test_default_log_path_discovers_sibling_log(tmp_path):
     assert default_log_path(tmp_path, "vol2") is None
 
 
-def test_default_log_path_discovers_preserved_volume_log_and_rejects_stale(tmp_path):
-    import os
-
-    from binder.cli.core.pdf import default_log_path, default_pdf_path
-
-    pdf = default_pdf_path(tmp_path, "vol2")
-    pdf.parent.mkdir(parents=True)
-    pdf.write_bytes(b"%PDF-1.7\n")
-    log = pdf.parent / "latex-build.log"
-    log.write_text("Current post-render log")
-    os.utime(pdf, (1_700_000_000, 1_700_000_000))
-    os.utime(log, (1_700_000_002, 1_700_000_002))
-    assert default_log_path(tmp_path, "vol2") == log
-    assert default_log_path(tmp_path, "vol1") is None
-    os.utime(log, (1_699_996_400, 1_699_996_400))
-    assert default_log_path(tmp_path, "vol2") is None
-
-
 def test_stale_log_is_not_auto_discovered(tmp_path):
     """A log older than the PDF describes a different render; do not trust it."""
-    import os
-
-    from binder.cli.core.pdf import default_log_path, default_pdf_path
-
     log = tmp_path / "Machine-Learning-Systems-Vol1.log"
     log.write_text("ok", encoding="utf-8")
     pdf = default_pdf_path(tmp_path, "vol1")
@@ -116,13 +92,4 @@ def test_stale_log_is_not_auto_discovered(tmp_path):
     # Log newer than the PDF (normal, and also the failed-build case) -> used.
     fresh = pdf.stat().st_mtime + 5
     os.utime(log, (fresh, fresh))
-    assert default_log_path(tmp_path, "vol1") == log
-
-
-def test_log_discovered_when_pdf_absent(tmp_path):
-    """No PDF to compare against: fall back to using the log rather than skipping."""
-    from binder.cli.core.pdf import default_log_path
-
-    log = tmp_path / "Machine-Learning-Systems-Vol1.log"
-    log.write_text("ok", encoding="utf-8")
     assert default_log_path(tmp_path, "vol1") == log

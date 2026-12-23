@@ -4,12 +4,85 @@ from __future__ import annotations
 
 import re
 import shutil
-from collections import defaultdict
 from pathlib import Path
 
 from rich.console import Console
 
+from binder.cli.core.qmd import iter_qmd_files
+
 console = Console()
+
+_REFERENCE = re.compile(r"\[\^([^\]]+)\]")
+_DEFINITION = re.compile(r"\[\^([^\]]+)\]:")
+
+
+def _definitions(lines: list[str]) -> dict[str, range]:
+    """Return the lines of each footnote definition, with its indented continuation."""
+    found: dict[str, range] = {}
+    fenced = False
+    for start, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        match = _DEFINITION.match(line)
+        if fenced or not match or match[1] in found:
+            continue
+        end = start + 1
+        for i in range(start + 1, len(lines)):
+            if lines[i].startswith(("    ", "\t")):
+                end = i + 1
+            elif lines[i].strip():
+                break
+        found[match[1]] = range(start, end)
+    return found
+
+
+def _ends_paragraph(line: str, following: str) -> bool:
+    """Tell whether the paragraph or table that *line* belongs to ends before *following*."""
+    following = following.strip()
+    if following.startswith("|"):
+        return not line.strip().startswith("|")
+    return not following or following.startswith(("#", ":::", "```"))
+
+
+def _reorganize(text: str) -> str:
+    """Put each definition after the paragraph that first cites it.
+
+    A definition that nothing cites stays where it is.
+    """
+    lines = text.split("\n")
+    definitions = _definitions(lines)
+    inside = {i for span in definitions.values() for i in span}
+    cited = {
+        note
+        for i, line in enumerate(lines)
+        if i not in inside
+        for note in _REFERENCE.findall(line)
+        if note in definitions
+    }
+    moved: set[int] = set()
+    for note in cited:
+        span = definitions[note]
+        moved.update(span)
+        if span.stop < len(lines) - 1 and not lines[span.stop].strip():
+            moved.add(span.stop)  # the blank line that set it apart
+
+    kept = [i for i in range(len(lines)) if i not in moved]
+    result: list[str] = []
+    pending: list[str] = []
+    placed: set[str] = set()
+    for i, following in zip(kept, [*kept[1:], None]):
+        result.append(lines[i])
+        if i not in inside:
+            for note in _REFERENCE.findall(lines[i]):
+                if note in cited and note not in placed:
+                    pending.append(note)
+                    placed.add(note)
+        if pending and _ends_paragraph(lines[i], "" if following is None else lines[following]):
+            for note in pending:
+                result += ["", *(lines[j] for j in definitions[note])]
+            pending = []
+    text = "\n".join(result)
+    return text.rstrip("\n") + "\n" if moved and text.endswith("\n") else text
 
 
 def fix_footnotes(root: Path, action: str, dry_run: bool, backup: bool) -> bool:
@@ -17,9 +90,7 @@ def fix_footnotes(root: Path, action: str, dry_run: bool, backup: bool) -> bool:
     ref_pat = re.compile(r"\[\^([^]]+)\]")
     def_pat = re.compile(r"^\[\^([^]]+)\]:\s*(.+)$", re.MULTILINE)
 
-    files = (
-        sorted(root.rglob("*.qmd")) if root.is_dir() else ([root] if root.suffix == ".qmd" else [])
-    )
+    files = iter_qmd_files(root)
     if not files:
         console.print("[yellow]No .qmd files found.[/yellow]")
         return False
@@ -102,69 +173,7 @@ def fix_footnotes(root: Path, action: str, dry_run: bool, backup: bool) -> bool:
             content = "\n".join(new_lines)
 
         elif action == "reorganize":
-            # Move definitions to after their first reference paragraph
-            fn_defs_map = {}
-            for m in def_pat.finditer(content):
-                fn_defs_map[m.group(1)] = m.group(2)
-            fn_refs_map: dict[str, list[int]] = defaultdict(list)
-            lines = content.split("\n")
-            for line_num, line in enumerate(lines):
-                for m in ref_pat.finditer(line):
-                    fn_id = m.group(1)
-                    dm = def_pat.match(line)
-                    if dm and dm.group(1) == fn_id:
-                        continue
-                    fn_refs_map[fn_id].append(line_num)
-
-            if not fn_defs_map:
-                continue
-
-            # Remove existing defs
-            skip_lines: set[int] = set()
-            for i, line in enumerate(lines):
-                if def_pat.match(line):
-                    skip_lines.add(i)
-
-            new_lines = []
-            processed: set[str] = set()
-            for i, line in enumerate(lines):
-                if i in skip_lines:
-                    continue
-                new_lines.append(line)
-
-                # Check for refs in this line
-                line_refs = []
-                for m in ref_pat.finditer(line):
-                    fn_id = m.group(1)
-                    if fn_id in fn_defs_map and fn_id not in processed:
-                        line_refs.append(fn_id)
-
-                if line_refs:
-                    # Find paragraph end
-                    para_end = i
-                    for j in range(i + 1, len(lines)):
-                        if j in skip_lines:
-                            continue
-                        next_line = lines[j].strip()
-                        if (
-                            not next_line
-                            or next_line.startswith("#")
-                            or next_line.startswith(":::")
-                            or next_line.startswith("```")
-                            or next_line.startswith("|")
-                            or def_pat.match(lines[j])
-                        ):
-                            break
-                        para_end = j
-
-                    if i == para_end:
-                        new_lines.append("")
-                        for fn_id in line_refs:
-                            if fn_id in fn_defs_map:
-                                new_lines.append(f"[^{fn_id}]: {fn_defs_map[fn_id]}")
-                                processed.add(fn_id)
-
-            content = "\n".join(new_lines)
+            content = _reorganize(content)
 
         if content != original:
             total_modified += 1
