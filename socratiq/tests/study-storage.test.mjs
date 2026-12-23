@@ -151,7 +151,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         const run=async(remove,openFirst,opensItself)=>{
           const id=42;
           await manager.put('tinyMLDB_chats',{id,title:'Constructed chat',html_content:'<p>Constructed chat</p>'});
-          storage.clearMessageContainer(document);
+          await storage.clearMessageContainer(document);
           // The reader clicks the row just before or just after deleting it.
           const steps=opensItself ? [remove(id)] : openFirst ? [storage.loadChat(document,id),remove(id)] : [remove(id),storage.loadChat(document,id)];
           await Promise.all(steps);
@@ -238,25 +238,25 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         await manager.put('current_chapter',{chapter:1,title:'Constructed original deck',customMetadata:'retain current metadata'});
         const dump=async()=>Object.fromEntries(await Promise.all(names.map(async name=>[name,await manager.getAll(name)])));
         const before=await dump();
-        const save=cards=>new FlashcardStore().saveCards(cards);
-        const originalPut=IDBObjectStore.prototype.put;
-        IDBObjectStore.prototype.put=function(value,...rest){
-          const request=originalPut.call(this,value,...rest);
+        const store=new FlashcardStore(), deck={chapter:1};
+        const originalAdd=IDBObjectStore.prototype.add;
+        IDBObjectStore.prototype.add=function(value,...rest){
+          const request=originalAdd.call(this,value,...rest);
           if(this.name==='cards' && value.question==='Constructed forced abort') request.addEventListener('success',()=>this.transaction.abort());
           return request;
         };
         let rejected=false;
-        try {await Promise.race([save([{id:'constructed-old',chapter:1,question:'Constructed updated question',tags:['new']},{id:'constructed-new',chapter:1,question:'Constructed forced abort',answer:'Constructed answer',tags:['new']}]),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Constructed save timeout')),2000))]);}
+        try {await store.addCards([{id:'constructed-first',question:'Constructed first question',answer:'Constructed answer',tags:['new']},{id:'constructed-new',question:'Constructed forced abort',answer:'Constructed answer',tags:['new']}],deck);}
         catch {rejected=true;}
-        finally {IDBObjectStore.prototype.put=originalPut;}
+        finally {IDBObjectStore.prototype.add=originalAdd;}
         const afterAbort=await dump();
-        await save([{id:'constructed-old',chapter:1,question:'Constructed updated question',answer:'Constructed updated answer',tags:['new']}]);
-        await new FlashcardStore().selectDeck({chapter:1});
+        await store.updateCard('constructed-old',{question:'Constructed updated question',answer:'Constructed updated answer'});
+        await store.selectDeck(deck);
         const afterSave=await dump();
-        await save([{id:'constructed-old',chapter:1,question:'Constructed editor update',tags:[]}]);
+        await store.updateCard('constructed-old',{question:'Constructed editor update'});
         const afterEdit=await dump();
         let collisionRejected=false;
-        try {await save([{id:'constructed-other',chapter:1,question:'Constructed collision',tags:[]}]);}
+        try {await store.addCards([{id:'constructed-other',question:'Constructed collision',tags:[]}],deck);}
         catch {collisionRejected=true;}
         return {before,afterAbort,rejected,afterSave,afterEdit,collisionRejected,afterCollision:await dump()};
       });
@@ -266,10 +266,10 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
       assert.equal(result.afterSave.cards.find(card=>card.id==='constructed-old').customMetadata,'retain card metadata');
       assert.equal(result.afterSave.current_chapter[0].customMetadata,'retain current metadata');
       assert.deepEqual(result.afterSave.cards.find(card=>card.id==='constructed-other'),result.before.cards.find(card=>card.id==='constructed-other'));
-      assert.deepEqual(result.afterSave.card_tags.map(tag=>tag.tag).sort(),['new','other']);
+      assert.deepEqual(result.afterSave.card_tags,result.before.card_tags);
       assert.equal(result.afterEdit.cards.find(card=>card.id==='constructed-old').question,'Constructed editor update');
       assert.equal(result.afterEdit.cards.find(card=>card.id==='constructed-old').answer,'Constructed updated answer');
-      assert.deepEqual(result.afterEdit.card_tags.map(tag=>tag.tag),['other']);
+      assert.deepEqual(result.afterEdit.card_tags,result.before.card_tags);
       assert.ok(result.collisionRejected);
       assert.deepEqual(result.afterCollision,result.afterEdit);
     }));
@@ -292,9 +292,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         await manager.put('card_tags',{id:'a_b_c',card_id:'a_b',tag:'c',customMetadata:'retain delimiter tag metadata'});
         await manager.put('card_tags',{id:'untouched_keep',card_id:'untouched',tag:'keep',customMetadata:'retain untouched legacy key'});
         const store=new FlashcardStore();
-        await store.saveCards(cards);
-        const afterSave=await manager.getAll('card_tags');
-        // Exercise the import writer too, with both colliding ID types in one file.
+        // Both colliding ID types are in one file.
         await store.mergeImportedData({chapter_card_sets:[{chapter:1,title:'Constructed imported collision deck',cards:cards.map(card=>({...card,answer:'Constructed imported answer'}))}]});
         const afterImport=await manager.getAll('card_tags');
         // A tag that cannot be written rolls the card back as well.
@@ -305,24 +303,23 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
           return request;
         };
         let insertRejected=false;
-        try {await store.saveCards([{id:'constructed-aborted-insert',chapter:1,question:'Constructed abort',answer:'Constructed answer',tags:['abort']}]);}
+        try {await store.addCards([{id:'constructed-aborted-insert',question:'Constructed abort',answer:'Constructed answer',tags:['abort']}],{chapter:1});}
         catch {insertRejected=true;}
         finally {IDBObjectStore.prototype.put=originalPut;}
-        return {afterSave,afterImport,insertRejected,expectedTags:cards.flatMap(card=>card.tags).length+1,abortedCard:await manager.get('cards','constructed-aborted-insert')};
+        return {afterImport,insertRejected,expectedTags:cards.flatMap(card=>card.tags).length+1,abortedCard:await manager.get('cards','constructed-aborted-insert')};
       });
-      for(const rows of [result.afterSave,result.afterImport]) {
-        assert.equal(rows.length,result.expectedTags);
-        assert.equal(rows.find(row=>row.card_id===1).canonicalMetadata,'retain existing canonical metadata');
-        assert.equal(rows.find(row=>row.card_id===1).customMetadata,'retain numeric tag metadata');
-        assert.equal(rows.find(row=>row.card_id==='a_b').customMetadata,'retain delimiter tag metadata');
-        assert.ok(rows.filter(row=>row.card_id!=='untouched').every(row=>Array.isArray(row.id)));
-        assert.equal(rows.find(row=>row.card_id==='untouched').id,'untouched_keep');
-        assert.equal(new Set(rows.map(row=>JSON.stringify(row.id))).size,rows.length);
-        assert.ok(rows.some(row=>row.card_id===1 && row.tag==='common'));
-        assert.ok(rows.some(row=>row.card_id==='1' && row.tag==='common'));
-        assert.ok(rows.some(row=>row.card_id==='a_b' && row.tag==='c'));
-        assert.ok(rows.some(row=>row.card_id==='a' && row.tag==='b_c'));
-      }
+      const rows=result.afterImport;
+      assert.equal(rows.length,result.expectedTags);
+      assert.equal(rows.find(row=>row.card_id===1).canonicalMetadata,'retain existing canonical metadata');
+      assert.equal(rows.find(row=>row.card_id===1).customMetadata,'retain numeric tag metadata');
+      assert.equal(rows.find(row=>row.card_id==='a_b').customMetadata,'retain delimiter tag metadata');
+      assert.ok(rows.filter(row=>row.card_id!=='untouched').every(row=>Array.isArray(row.id)));
+      assert.equal(rows.find(row=>row.card_id==='untouched').id,'untouched_keep');
+      assert.equal(new Set(rows.map(row=>JSON.stringify(row.id))).size,rows.length);
+      assert.ok(rows.some(row=>row.card_id===1 && row.tag==='common'));
+      assert.ok(rows.some(row=>row.card_id==='1' && row.tag==='common'));
+      assert.ok(rows.some(row=>row.card_id==='a_b' && row.tag==='c'));
+      assert.ok(rows.some(row=>row.card_id==='a' && row.tag==='b_c'));
       assert.ok(result.insertRejected);
       assert.equal(result.abortedCard,undefined);
     }));
@@ -336,13 +333,13 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         const drafts=[{question:'Constructed "quoted" question\n```python\nprint("bandwidth")\n```',answer:'Constructed first line\nSecond line with "quotes" and \\backslash',chapter:999}];
         const cards=async()=>(await store.exportToJSON()).chapter_card_sets;
         const attempts=[];
-        for (const answer of ['```json\n'+JSON.stringify(drafts)+'\n```','[{"question":"Constructed valid prefix","answer":"Constructed answer"},{"question":"Constructed malformed"}]','Constructed refusal','']) {
+        for (const answer of ['```json\n'+JSON.stringify(drafts)+'\n```','[{"question":"Constructed valid prefix","answer":"Constructed answer"},{"question":"Constructed malformed"}]','Constructed refusal','[]','']) {
           DuckAI.getInstance=async()=>({async *generateFlashcards(){yield answer.slice(0,20);yield answer.slice(20);}});
           attempts.push(await store.addCardsFromText('Constructed source',deck).then(made=>made.length,()=>'rejected'));
         }
         return {drafts,attempts,sets:await cards()};
       });
-      assert.deepEqual(result.attempts,[1,'rejected','rejected','rejected']);
+      assert.deepEqual(result.attempts,[1,'rejected','rejected','rejected','rejected']);
       assert.deepEqual(result.sets.map(set=>[set.chapter,set.title,set.cards.length]),[[42,'Constructed named message deck',1]]);
       const [card]=result.sets[0].cards;
       assert.deepEqual([card.question,card.answer,card.chapter,card.tags],[result.drafts[0].question,result.drafts[0].answer,42,['AI-Generated']]);

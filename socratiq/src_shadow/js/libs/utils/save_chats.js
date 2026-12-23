@@ -15,7 +15,8 @@ async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLD
     const transaction = manager.db.transaction(storeName, 'readwrite');
     const store = transaction.objectStore(storeName);
     let id;
-    transaction.oncomplete = () => resolve({ id, version: null });
+    const version = crypto.randomUUID();
+    transaction.oncomplete = () => resolve({ id, version });
     transaction.onabort = () => reject(transaction.error || new Error('Chat save aborted'));
     transaction.onerror = () => reject(transaction.error);
     // Choose the next numeric key inside the same write transaction. Counting
@@ -32,7 +33,7 @@ async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLD
         transaction.abort();
         return;
       }
-      store.add({ id, title, html_content: htmlContent, date: new Date().toISOString() });
+      store.add({ id, title, html_content: htmlContent, date: new Date().toISOString(), version });
     };
   });
 }
@@ -62,17 +63,25 @@ function extractVisibleText(element) {
 
 // The chat in #message-container. Opening or starting a chat replaces this object,
 // so a save that is still waiting cannot write one chat over another.
-// version is the last_updated value that this tab last read or wrote.
+// version is the one this tab last read or wrote. requests counts calls of
+// saveOpenChat, and waiting those still in their pause.
 let openChat = newChat();
 
 function newChat(id = null, version = null) {
-  return { id, version, waiting: 0, saved: null, failed: false };
+  return { id, version, requests: 0, waiting: 0, saved: null, failed: false };
 }
+
+// Every save gives a chat a new version. Chats from earlier versions have only a date.
+const versionOf = chat => chat.version ?? chat.last_updated ?? null;
 
 // Deletions so far, and the one still running, so that a chat cannot be opened
 // while it is being deleted.
 let deletions = 0;
 let deleting = Promise.resolve();
+
+// Counts the chats that the reader has opened or started. A slow one gives up when
+// the reader has chosen another.
+let choices = 0;
 
 function saveNow(shadowEle, chat) {
   // Copy the messages now, because the reader may open another chat meanwhile.
@@ -82,8 +91,12 @@ function saveNow(shadowEle, chat) {
   chat.saved = (async () => {
     // One save at a time, so a new chat is created once and then updated.
     await previous?.catch(() => {});
-    chat.failed = true;
-    Object.assign(chat, await saveMessages(messages, chat.id, { version: chat.version }), { failed: false });
+    try {
+      Object.assign(chat, await saveMessages(messages, chat.id, { version: chat.version }), { failed: false });
+    } catch (error) {
+      chat.failed = true;
+      throw error;
+    }
     if (chat === openChat) saveRecentIDToLocal(chat.id);
   })();
   return chat.saved;
@@ -92,6 +105,7 @@ function saveNow(shadowEle, chat) {
 /** Save the open chat after a pause that lets its buttons and diagrams appear. */
 export async function saveOpenChat(shadowEle) {
   const chat = openChat;
+  chat.requests += 1;
   chat.waiting += 1;
   await new Promise(resolve => setTimeout(resolve, 2000));
   chat.waiting -= 1;
@@ -99,14 +113,46 @@ export async function saveOpenChat(shadowEle) {
   await (chat === openChat ? saveNow(shadowEle, chat) : chat.saved);
 }
 
-// Resolves with false, after telling the reader, if the chat could not be saved.
-function saveBeforeLeaving(shadowEle) {
-  const save = openChat.waiting || openChat.failed ? saveNow(shadowEle, openChat) : openChat.saved;
-  return Promise.resolve(save).then(() => true, error => {
-    console.error("Could not save the chat:", error);
-    alert(shadowEle, "The last messages of the previous chat could not be saved.", "error");
-    return false;
+// Saves the open chat, then runs work, which may read the database. Starts again if a
+// new save began meanwhile, so the caller can replace the chat at once afterwards.
+// Resolves with work's result, or with false, after telling the reader, if the chat
+// could not be saved.
+async function saveBeforeLeaving(shadowEle, work = () => true) {
+  while (true) {
+    const chat = openChat;
+    const { requests } = chat;
+    const save = chat.waiting || chat.failed ? saveNow(shadowEle, chat) : chat.saved;
+    try {
+      await save;
+    } catch (error) {
+      console.error("Could not save the chat:", error);
+      alert(shadowEle, "The last messages could not be saved, so this chat stays open.", "error");
+      return false;
+    }
+    const { saved } = chat;
+    const result = await work();
+    if (chat === openChat && chat.requests === requests && chat.saved === saved) return result;
+  }
+}
+
+// CSS that would load a file from another site. url(#name) points into the chat itself.
+const REMOTE_CSS = /(?:url|src|image|image-set|cross-fade)\(\s*(?!["']?#)|\\/i;
+const CSS_ATTRIBUTES = ['style', 'fill', 'stroke', 'filter', 'mask', 'clip-path', 'cursor', 'marker-start', 'marker-mid', 'marker-end'];
+
+// Returns the stored messages as a fragment. They keep their quiz forms, but nothing
+// that loads remote resources or submits anywhere (a saved beacon or phishing form).
+function safeMessages(html) {
+  const messages = DOMPurify.sanitize(html, {
+    RETURN_DOM_FRAGMENT: true,
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'image', 'feimage', 'link', 'meta', 'base', 'video', 'audio', 'source'],
+    FORBID_ATTR: ['action', 'formaction', 'src', 'srcset', 'poster', 'background'],
   });
+  for (const element of messages.querySelectorAll('*')) {
+    for (const name of CSS_ATTRIBUTES) {
+      if (REMOTE_CSS.test(element.getAttribute(name) ?? '')) element.removeAttribute(name);
+    }
+  }
+  return messages;
 }
 
 /**
@@ -142,8 +188,11 @@ function validateAndConvertId(id) {
   return numId;
 }
 
-// Saves the open chat, then replaces it with the stored one.
+// Saves the open chat, then replaces it with the stored one. If it cannot be saved it
+// stays open, so that nothing is lost. Resolves with true, with false if the chat was
+// not opened, or with null if the reader has chosen another one meanwhile.
 export async function loadChat(shadowEle, id) {
+  const choice = ++choices;
   try {
     const validId = validateAndConvertId(id);
     
@@ -164,28 +213,27 @@ export async function loadChat(shadowEle, id) {
       return false;
     }
 
-    // First, so that opening the current chat again shows its latest answer.
-    // If it cannot be saved it stays open, so that nothing is lost.
-    if (!await saveBeforeLeaving(shadowEle)) return false;
-    // Count first: another deletion can start while this one is awaited.
-    const deletionsBefore = deletions;
-    await deleting;
-    const data = await dbManager.getByKey('tinyMLDB_chats', validId);
-    if (deletions !== deletionsBefore) return loadChat(shadowEle, validId);
-    if (!data || !data.html_content) {
+    const data = await saveBeforeLeaving(shadowEle, async () => {
+      let stored;
+      let deletionsBefore;
+      do {
+        // Count first: another deletion can start while this one is awaited.
+        deletionsBefore = deletions;
+        await deleting;
+        stored = await dbManager.getByKey('tinyMLDB_chats', validId);
+      } while (deletions !== deletionsBefore);
+      return stored;
+    });
+    if (choice !== choices) return null;
+    if (data === false) return false;
+    if (!data?.html_content) {
       console.warn(`No data found for chat ID: ${validId}`);
       return false;
     }
 
-    // Restored chats keep quiz forms, but nothing that loads remote resources
-    // on restore or submits anywhere (a saved beacon or phishing form).
-    const messages = DOMPurify.sanitize(data.html_content, {
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'link', 'meta', 'base', 'video', 'audio', 'source'],
-      FORBID_ATTR: ['action', 'formaction', 'srcset', 'background'],
-    });
-    saveBeforeLeaving(shadowEle);
-    openChat = newChat(validId, data.last_updated ?? null);
-    element.innerHTML = messages;
+    const messages = safeMessages(data.html_content);
+    openChat = newChat(validId, versionOf(data));
+    element.replaceChildren(messages);
     saveRecentIDToLocal(validId);
 
     const { reinitializeQuizButtons } = await import('../../components/quiz/load_quiz.js');
@@ -286,16 +334,17 @@ async function saveChatWithId(id, htmlContent, version) {
   return new Promise((resolve, reject) => {
     const transaction = manager.db.transaction('tinyMLDB_chats', 'readwrite');
     const store = transaction.objectStore('tinyMLDB_chats');
-    const saved = { success: false, id, version: new Date().toISOString() };
+    const saved = { success: false, id, version: crypto.randomUUID() };
     transaction.oncomplete = () => resolve(saved);
     transaction.onabort = () => reject(transaction.error || new Error('Chat update aborted'));
     transaction.onerror = () => reject(transaction.error);
     const request = store.get(id);
     request.onsuccess = () => {
       if (!request.result) return;
-      if (version !== undefined && (request.result.last_updated ?? null) !== version) return;
+      if (version !== undefined && versionOf(request.result) !== version) return;
       saved.success = true;
-      store.put({ ...request.result, html_content: htmlContent, last_updated: saved.version });
+      store.put({ ...request.result, html_content: htmlContent,
+        last_updated: new Date().toISOString(), version: saved.version });
     };
   });
 }
@@ -314,14 +363,11 @@ export function retrieveRecentIDFromLocal() {
   catch { return null; }
 }
 
-// Start a new, unsaved chat.
-export function clearMessageContainer(shadowEle) {
-  const messageContainer = shadowEle.querySelector("#message-container");
-  if (messageContainer) {
-    saveBeforeLeaving(shadowEle);
-    openChat = newChat();
-    messageContainer.innerHTML = '';
-  } else {
-    console.error('Message container not found');
-  }
+// Starts a new, unsaved chat once the open one is saved. If that fails, the open chat
+// stays.
+export async function clearMessageContainer(shadowEle) {
+  const choice = ++choices;
+  if (!await saveBeforeLeaving(shadowEle) || choice !== choices) return;
+  openChat = newChat();
+  shadowEle.querySelector("#message-container").replaceChildren();
 }

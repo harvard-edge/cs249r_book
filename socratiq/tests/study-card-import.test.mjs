@@ -77,8 +77,14 @@ test('import shortens intervals that earlier versions let grow without limit', (
 test('Anki cards that start with # survive import and a round trip', () => {
   const cards = text => AnkiConverter.parseAnkiCSV(text).chapter_card_sets[0].cards.map(card => card.question);
   assert.deepEqual(cards('#separator:tab\n#html:true\n#tag one\tBack one\nFront two\tBack two'), ['#tag one', 'Front two']);
-  assert.deepEqual(cards('#include <stdio.h>\tA C header\nFront two\tBack two'), ['#include &lt;stdio.h&gt;', 'Front two']);
+  assert.deepEqual(cards('#include <stdio.h>\tA C header\nFront two\tBack two'), ['#include <stdio.h>', 'Front two']);
+  // Without a header, the first other line tells the separator.
+  assert.deepEqual(cards('#hash,answer\nFront two,Back two'), ['#hash', 'Front two']);
+  assert.deepEqual(cards('#hash,answer'), ['#hash']);
+  assert.deepEqual(cards('# A comment, with a comma\nFront one\tBack one'), ['Front one']);
   const input = backup();
   input.chapter_card_sets[0].cards[0].question = '#hashtag question';
   assert.deepEqual(cards(AnkiConverter.convertToAnkiFormat(input)), ['#hashtag question']);
+  input.chapter_card_sets[0].cards[0].question = 'a < b && c';
+  assert.deepEqual(cards(AnkiConverter.convertToAnkiFormat(input)), ['a < b && c']);
 });

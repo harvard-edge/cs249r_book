@@ -71,7 +71,7 @@ export function validateFlashcardImport(data) {
             const interval = Math.min(card.interval ?? 0, MAX_INTERVAL_DAYS);
             const latest = Date.now() + MAX_INTERVAL_DAYS * 86400000;
             const nextReviewDate = Date.parse(card.nextReviewDate) > latest ? new Date(latest).toISOString() : card.nextReviewDate ?? null;
-            return { repetitions: 0, easeFactor: 2.5, ...card, interval, nextReviewDate, id, chapter: set.chapter, tags: [...tags], reviewHistory: reviewHistory.map(review => ({ ...review })) };
+            return { repetitions: 0, easeFactor: 2.5, ...card, interval, nextReviewDate, id, chapter: set.chapter, tags: [...new Set(tags)].filter(Boolean), reviewHistory: reviewHistory.map(review => ({ ...review })) };
         });
         return { ...set, cards };
     });

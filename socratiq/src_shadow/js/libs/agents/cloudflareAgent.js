@@ -391,7 +391,10 @@ function getCurrentSettings() {
 export function serviceName() {
   const { enabled, provider, endpoint } = getCurrentSettings().customAPI ?? {};
   if (!enabled) return 'shared';
-  return [provider, URL.canParse(endpoint) ? new URL(endpoint).host : ''].join(' ').trim();
+  if (!URL.canParse(endpoint)) return provider;
+  // One host can offer several services. A key in the address is left out.
+  const { host, pathname } = new URL(endpoint);
+  return `${provider} ${host}${pathname.replace(/\/$/, '')}`;
 }
 
 // Identifies the service that the next request would use. The result holds the

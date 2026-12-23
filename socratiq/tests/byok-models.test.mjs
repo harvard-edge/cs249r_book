@@ -17,7 +17,7 @@ import {
   saveByokConfig,
 } from '../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../src_shadow/js/libs/agents/custom-api-adapter.js';
-import { tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src_shadow/js/libs/agents/cloudflareAgent.js';
+import { serviceName, tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src_shadow/js/libs/agents/cloudflareAgent.js';
 
 const KEY = 'constructed-key';
 const messages = [{ role: 'system', content: 'Policy' }, { role: 'user', content: 'Question' }];
@@ -254,7 +254,22 @@ test('a personal key counts as cleared only when every copy is gone', () => {
     blocked[name].setItem = blocked[name].removeItem = () => { throw new Error('Constructed blocked storage'); };
     clearByokConfig(blocked);
     assert.equal(isByokCleared(blocked), false, name);
+    // The browser refuses access to the store, or to what is in it.
+    assert.equal(isByokCleared({ sessionStore: makeStore(), localStore: makeStore(), [name]: null }), false, name);
+    assert.equal(isByokCleared({ sessionStore: makeStore(), localStore: makeStore(),
+      [name]: { getItem() { throw new Error('Constructed blocked storage'); } } }), false, name);
   }
+});
+
+test('two services on one host have different names, and a name holds no key', () => {
+  const name = path => {
+    globalThis.window = undefined;
+    globalThis.localStorage = makeStore({ userSettings: JSON.stringify({ customAPI: {
+      enabled: true, provider: 'openai', model: 'constructed', apiKey: KEY, endpoint: `https://user:secret@constructed.example${path}` } }) });
+    return serviceName();
+  };
+  assert.equal(name('/one/v1/?key=secret'), 'openai constructed.example/one/v1');
+  assert.equal(name('/two/v1'), 'openai constructed.example/two/v1');
 });
 
 test('an address with a code is left alone unless a sign-in was started', async () => {
@@ -299,6 +314,7 @@ test('Study Tools accepts each normal ending and rejects every other one', async
     // A damaged event may have held part of the answer.
     ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{"con\n\n' + lines(chat(' more')) + 'data: [DONE]\n\n'],
     ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{"con\ndata: [DONE]\n\n'],
+    ['openai', lines(chat('Text')) + 'data: broken json\n\ndata: [DONE]\n\n'],
     ['anthropic', lines(text('Text'))],
     ['anthropic', lines(text('Text'), { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })],
     ['anthropic', lines(text('Text'), ...stop('refusal'))],

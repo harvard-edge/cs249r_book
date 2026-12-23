@@ -37,7 +37,7 @@ test('flashcard exports, imports, active selections and starter cards preserve u
     await db.put('cards', {chapter:1111,id:'old',question:'Old',answer:'Answer',tags:['one']});
     const loaded = await store.loadLibrary();
     const before = await store.exportToJSON();
-    await store.saveCards([{id:'new',chapter:5555,question:'New',answer:'Answer'}], loaded.currentChapter);
+    await store.addCards([{id:'new',question:'New',answer:'Answer'}], loaded.currentChapter);
     const after = await store.exportToJSON();
     let rejected = false;
     try {

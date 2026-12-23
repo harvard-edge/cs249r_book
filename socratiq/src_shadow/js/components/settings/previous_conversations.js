@@ -1,7 +1,7 @@
 // The Previous Conversations dialog: lists, searches, opens and deletes saved chats.
 
 import { getDBInstance, resetSocratiqDB } from '../../libs/utils/indexDb.js';
-import { loadChat, deleteChat, clearAllRows, forgetOpenChat } from "../../libs/utils/save_chats";
+import { loadChat, clearMessageContainer, deleteChat, clearAllRows, forgetOpenChat } from "../../libs/utils/save_chats";
 import {alert, scrollToBottomSmooth} from "../../libs/utils/utils.js";
 import { enableTooltip } from '../tooltip/tooltip.js';
 
@@ -88,9 +88,10 @@ const prev_chats = `
 </div>
 `;
  
-// Chats saved before 0.4.0 have a list of words as their title.
+// The title as text. Chats saved before 0.4.0 have a list of words.
 function titleOf({ title }) {
-  return (Array.isArray(title) ? title.join(", ") : title) || "Untitled conversation";
+  const words = [title].flat().filter(word => typeof word === "string" || typeof word === "number");
+  return words.join(", ") || "Untitled conversation";
 }
 
 function addItem(shadowEle, entry) {
@@ -157,15 +158,6 @@ function addItem(shadowEle, entry) {
   }
 }
 
-function triggerResetChat() {
-  const event = new CustomEvent("resetAIChat", {
-    detail: {
-      containerId: "reset",
-    },
-  });
-  window.dispatchEvent(event);
-}
-
 // Lists the saved chats that contain the text in the search field, or all of them.
 async function showChats(shadowEle) {
   const needle = shadowEle.querySelector("#chat-search").value.trim().toLowerCase();
@@ -188,7 +180,8 @@ async function showChats(shadowEle) {
 // Opens the chat with this id and closes the dialog.
 async function rowClicked(shadowEle, id) {
   try {
-    const result = await loadChat(shadowEle, id, "socratiqDB", "tinyMLDB_chats");
+    const result = await loadChat(shadowEle, id);
+    if (result === null) return; // The reader has chosen another chat.
     if (result) {
       alert(shadowEle, "Loading chat " + id, "success");
       toggleModal(shadowEle);
@@ -269,8 +262,8 @@ export function setupModal_loadchats(shadowEle) {
   const initiateLoadChatsBtn = shadowEle.querySelector("#new-chat-btn");
   enableTooltip(newChatsBtn, "Start a new chat or load a previous chat", shadowEle);
 
-  newChatsBtn.addEventListener("click", () => {
-    triggerResetChat();
+  newChatsBtn.addEventListener("click", async () => {
+    await clearMessageContainer(shadowEle);
     toggleModal(shadowEle);
   });
 
