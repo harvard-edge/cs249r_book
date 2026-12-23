@@ -18,6 +18,10 @@ The preview notes below run from newest to oldest. Where they differ, the newer
 note describes 0.4.0. Reports, plans and profiles now cover one volume at a
 time, which replaces the all-books report and shared plan of preview build 1.4.0.
 
+### Progress
+
+- Stop reminding readers about a section that has left the book once they open its chapter. Their credit stays.
+
 ### Preview build 1.5.0
 
 - Track one volume at a time. See a chapter checklist, first recorded completion dates, practice counts and the next assignment.

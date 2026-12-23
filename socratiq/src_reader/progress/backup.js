@@ -36,7 +36,7 @@ function validateItem(item) {
   fields(item, ['key', 'result', 'firstAttempt', 'lastMiss', 'recovery', 'inactive', 'recheckAfter', 'corrected']);
   if ('corrected' in item) requireValid(validCorrection(item));
   if ('recheckAfter' in item) requireValid(day(item.recheckAfter) && day(item.firstAttempt));
-  if ('inactive' in item) requireValid(item.inactive === true && item.result !== 'reviewed' && item.key !== 'recall');
+  if ('inactive' in item) requireValid(item.inactive === true && item.result !== 'reviewed');
   requireValid(typeof item.key === 'string' && itemID.test(item.key) && outcomes.includes(item.result));
   requireValid(item.result === 'reviewed' ? item.firstAttempt === null
     : day(item.firstAttempt) || (item.result === 'deferred' && item.firstAttempt === null));
