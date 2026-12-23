@@ -10,7 +10,8 @@ name: '💬 SocratiQ · 👁️ Preview (Dev)'
 # Flow:
 #   1. VALIDATE — socratiq-validate-dev.yml
 #   2. PACKAGE  — socratiq-build-component.yml
-#   3. DEPLOY   — replace the reader files in each volume, then check them online
+#   3. CHECK    — stop if dev has newer reader files
+#   4. DEPLOY   — replace the reader files in each volume, then check them online
 #
 # Triggers:
 #   - push: dev branch, the shipped reader files or the scripts that deploy them
@@ -46,9 +47,27 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     uses: ./.github/workflows/socratiq-build-component.yml
 
+  # GitHub keeps one waiting deployment. An outdated run must stop before it
+  # joins the queue, or it would push a newer preview out of that place.
+  current:
+    name: '🔎 Check For Newer Reader Files'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: socratiq/scripts
+      - name: Refuse reader files that dev has replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash socratiq/scripts/release_guard.sh dev books/shared/assets/scripts/socratiq
+
   preview:
     name: '👁️ Deploy Reader (Dev)'
-    needs: build
+    needs: current
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -81,19 +100,11 @@ jobs:
       - name: Stage the four existing volume embeds
         id: stage
         run: python3 socratiq/scripts/deploy_component.py stage main
-      # An older run must not replace a newer preview. Other dev commits may land
-      # while this validates, so compare only the shipped files.
+      # Checked again, because this job may have waited for another deployment.
       - name: Refuse reader files that dev has replaced
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          shipped() { gh api "repos/$GITHUB_REPOSITORY/contents/books/shared/assets/scripts/socratiq?ref=$1" --jq '.[] | "\(.name) \(.sha)"'; }
-          built=$(shipped "$GITHUB_SHA")
-          latest=$(shipped dev)
-          if [[ -z "$built" || "$built" != "$latest" ]]; then
-            echo "::error::dev has newer reader files. Run the preview again from the current revision."
-            exit 1
-          fi
+        run: bash socratiq/scripts/release_guard.sh dev books/shared/assets/scripts/socratiq
       - name: Update the dev mirror
         env:
           VERSION: ${{ steps.stage.outputs.version }}

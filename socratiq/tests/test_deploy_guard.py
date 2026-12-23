@@ -41,6 +41,17 @@ class ReleaseGuard(unittest.TestCase):
                     MAIN_TIP: (json.dumps({"object": {"sha": sha}}), status)})
                 self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
 
+    def test_a_preview_may_deploy_until_its_files_are_replaced(self):
+        def files(sha):
+            return (json.dumps([{"name": "reader.js", "sha": sha}]), 0) if sha else ("{}", 1)
+
+        for ours, latest, allowed in (("1", "1", True), ("1", "2", False), ("", "1", False), ("1", "", False), ("", "", False)):
+            with self.subTest(ours=ours, latest=latest):
+                request = "api repos/owner/repo/contents/reader/files?ref="
+                result = self.run_guard("dev", "reader/files", responses={
+                    request + SHA: files(ours), request + "dev": files(latest)})
+                self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
+
     def test_a_missing_branch_name_fails(self):
         self.assertNotEqual(self.run_guard().returncode, 0)
 
@@ -53,7 +64,7 @@ BROWSER_CONDITION = (
     "(inputs.rollback != '' && needs.guard.result == 'skipped' && "
     "needs.build.result == 'skipped'))")
 GATEWAY_CONDITION = (
-    "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
+    "needs.guard.outputs.gate_status == 'ok' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' "
     "&& inputs.confirm == 'PUBLISH'")
 
 
@@ -142,15 +153,22 @@ class LiveWorkflows(unittest.TestCase):
                 for name in ("publish-live", "preview-dev", "build-component")}
         for name in ("publish-live", "preview-dev"):
             self.assertEqual(jobs[name]["build"]["uses"], "./.github/workflows/socratiq-build-component.yml")
-        self.assertEqual(jobs["preview-dev"]["preview"]["needs"], "build")
+        self.assertEqual(jobs["preview-dev"]["build"]["if"], "github.ref == 'refs/heads/dev'")
+        self.assertEqual((jobs["preview-dev"]["current"]["needs"], jobs["preview-dev"]["preview"]["needs"]), ("build", "current"))
         self.assertEqual(jobs["build-component"]["validate"]["uses"], "./.github/workflows/socratiq-validate-dev.yml")
         self.assertEqual(jobs["build-component"]["package"]["needs"], "validate")
 
-    def run_step(self, workflow, job, name, gh, **env):
-        """Run one workflow step with a stand-in `gh` whose body is `gh`."""
+    def run_shared_guard(self, gh):
+        """Run the shared guard's step as a release calls it, with a stand-in `gh`."""
         import yaml
-        steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
-        step = next(step for step in steps if name in step.get("name", ""))
+        workflow = yaml.safe_load((WORKFLOWS / "infra-publish-guard.yml").read_text())
+        inputs = {name: value.get("default", "") for name, value in workflow[True]["workflow_call"]["inputs"].items()}
+        values = {"${{ inputs.%s }}" % name: str(value) for name, value in inputs.items()}
+        values.update({"${{ inputs.validate_workflow }}": "socratiq-validate-dev.yml", "${{ secrets.GITHUB_TOKEN }}": "",
+                       "${{ github.repository_owner }}": "owner", "${{ github.event.repository.name }}": "repo"})
+        job = workflow["jobs"]["guard"]
+        self.assertFalse({"if", "continue-on-error"} & set(job))
+        step, = job["steps"]
         self.assertLessEqual(set(step), {"name", "id", "env", "run"})
         with tempfile.TemporaryDirectory() as folder:
             stand_in = Path(folder, "gh")
@@ -159,7 +177,7 @@ class LiveWorkflows(unittest.TestCase):
             output = Path(folder, "output")
             result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True, env={
                 "PATH": f"{folder}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
-                "GITHUB_STEP_SUMMARY": os.devnull, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": SHA, **env})
+                "GITHUB_STEP_SUMMARY": os.devnull, **{name: values[value] for name, value in step["env"].items()}})
             return result.returncode == 0, output.read_text() if output.exists() else ""
 
     def test_shared_guard_needs_a_recent_green_run(self):
@@ -182,26 +200,21 @@ class LiveWorkflows(unittest.TestCase):
                 # Answer only the right request, through the workflow's own filter.
                 gh = ('[[ $2 == "repos/owner/repo/actions/workflows/socratiq-validate-dev.yml/runs?branch=dev&"* ]] || exit 1\n'
                       f"jq -c \"$4\" <<< '{json.dumps({'workflow_runs': runs})}'")
-                passed, output = self.run_step(
-                    "infra-publish-guard.yml", "guard", "Query latest", gh, OWNER="owner", REPO="repo",
-                    WORKFLOW="socratiq-validate-dev.yml", BRANCH="dev", MAX_AGE="1440", EVENT="")
+                passed, output = self.run_shared_guard(gh)
                 self.assertEqual((passed, "gate_status=ok" in output), (allowed, allowed))
 
-    def test_shared_guard_reads_dev_by_default(self):
+    def test_an_outdated_preview_stops_before_queueing_and_before_deploying(self):
         import yaml
-        inputs = yaml.safe_load((WORKFLOWS / "infra-publish-guard.yml").read_text())[True]["workflow_call"]["inputs"]
-        self.assertEqual((inputs["branch"]["default"], inputs["max_age_minutes"]["default"]), ("dev", 1440))
-
-    def test_preview_refuses_replaced_reader_files(self):
-        folder = "repos/owner/repo/contents/books/shared/assets/scripts/socratiq?ref="
-        for built, latest, allowed in (("1", "1", True), ("1", "2", False), ("", "1", False), ("1", "", False), ("", "", False)):
-            files = {SHA: built, "dev": latest}
-            gh = "case $2 in\n" + "".join(
-                f"'{folder}{ref}') [[ -n '{sha}' ]] || exit 1; echo '[{{\"name\": \"reader.js\", \"sha\": \"{sha}\"}}]' ;;\n"
-                for ref, sha in files.items()) + "*) exit 1 ;;\nesac | jq -r \"$4\""
-            with self.subTest(built=built, latest=latest):
-                passed, _ = self.run_step("socratiq-preview-dev.yml", "preview", "Refuse reader files", "set -o pipefail\n" + gh)
-                self.assertEqual(passed, allowed)
+        jobs = yaml.safe_load((WORKFLOWS / "socratiq-preview-dev.yml").read_text())["jobs"]
+        run = "bash socratiq/scripts/release_guard.sh dev books/shared/assets/scripts/socratiq"
+        self.assertNotIn("concurrency", jobs["current"])
+        for job in (jobs["current"], jobs["preview"]):
+            self.assertFalse({"if", "continue-on-error"} & set(job))
+        steps = jobs["preview"]["steps"]
+        push = next(i for i, step in enumerate(steps) if "deploy_push.sh main" in step.get("run", ""))
+        for step in (jobs["current"]["steps"][-1], steps[push - 1]):
+            self.assertLessEqual(set(step), {"name", "env", "run"})
+            self.assertEqual((step["run"], step["env"]), (run, {"GH_TOKEN": "${{ github.token }}"}))
 
     def test_cache_purge_follows_both_releases(self):
         import yaml
