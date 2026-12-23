@@ -96,13 +96,15 @@
     upper.x = scale(upper.x, outputScale);
     upper.y = scale(upper.y, outputScale);
     const originalOutput = polygon(highlighted[1]).map(project);
-    const top = Math.min(...outputPoints.map(p => project(p).y)) - 3;
     const box = svg.viewBox.baseVal;
+    // Label and line sizes below are for a drawing 125.356 units wide.
+    const unit = box.width / 125.356;
+    const top = Math.min(...outputPoints.map(p => project(p).y)) - 3 * unit;
     svg.setAttribute('viewBox', `${box.x} ${top} ${box.width} ${box.y + box.height - top}`);
 
     const outputPlane = svgNode('g', {transform: `translate(${outputCenter * (1-outputScale)} ${outputBottom * (1-outputScale)}) scale(${outputScale})`});
     for (const el of [...svg.children]) {
-      if (violet.includes(el) || highlighted.includes(el) || /clip-(?:0|1|4|5)\)/.test(el.getAttribute('clip-path') || '')) outputPlane.append(el);
+      if ([el, ...el.querySelectorAll('path')].some(p => violet.includes(p) || highlighted.includes(p))) outputPlane.append(el);
     }
     highlighted.forEach(p => { p.style.visibility = 'hidden'; });
     const windowGroup = svgNode('g', {'data-mlsys-focus': ''});
@@ -179,7 +181,7 @@
     const storedCount = () => current.position ? current.index + Number(current.phase === 'write' && !movingPhase) : 0;
     const windowVisible = () => current.position && movingPhase !== 'move';
     const sumReady = () => (movingPhase || current.phase) === 'write' || (!movingPhase && current.phase === 'combine');
-    const outputCell = points => svgNode('polygon', {points: pointList(points), fill: '#a64ca6', stroke: '#000', 'stroke-width': '.24'});
+    const outputCell = points => svgNode('polygon', {points: pointList(points), fill: '#a64ca6', stroke: '#000', 'stroke-width': .24 * unit});
 
     function drawOutputs() {
       outputLayer.replaceChildren();
@@ -195,7 +197,7 @@
     function paintDiagramValues() {
       valueLayer.replaceChildren();
       function text(content, x, y, size, fill, attrs = {}) {
-        const label = svgNode('text', {x, y, 'font-size': size, fill, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-family': 'system-ui, sans-serif', ...attrs});
+        const label = svgNode('text', {x, y, 'font-size': size * unit, fill, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-family': 'system-ui, sans-serif', ...attrs});
         label.textContent = String(content);
         valueLayer.append(label);
       }
@@ -203,27 +205,27 @@
       example.inputs.forEach((line, row) => line.forEach((value, col) => {
         const c = center(corners(lower, col, row));
         const active = windowVisible() && row >= pos.row && row < pos.row + 3 && col >= pos.column && col < pos.column + 3;
-        text(value, c.x, c.y, 4.4, active ? '#161616' : '#475569', {'data-input-row': row, 'data-input-col': col, 'font-weight': active ? '700' : '400', 'paint-order': 'stroke', stroke: active ? '#ff8000' : '#fff', 'stroke-width': '.35'});
+        text(value, c.x, c.y, 4.4, active ? '#161616' : '#475569', {'data-input-row': row, 'data-input-col': col, 'font-weight': active ? '700' : '400', 'paint-order': 'stroke', stroke: active ? '#ff8000' : '#fff', 'stroke-width': .35 * unit});
       }));
       example.positions.slice(0, storedCount()).forEach(({row, column, output}, i) => {
         const c = center(corners(upper, column, row));
-        text(output, c.x, c.y, output < 0 ? 3.7 : 4.1, '#fff', {'font-weight': '650', 'data-output-index': i, 'paint-order': 'stroke', stroke: '#6e246e', 'stroke-width': '.12'});
+        text(output, c.x, c.y, output < 0 ? 3.7 : 4.1, '#fff', {'font-weight': '650', 'data-output-index': i, 'paint-order': 'stroke', stroke: '#6e246e', 'stroke-width': .12 * unit});
       });
       if (windowVisible()) {
         const col = pos.column, row = pos.row + selectedRow;
         const outline = [at(lower, col, row), at(lower, col+3, row), at(lower, col+3, row+1), at(lower, col, row+1)];
-        valueLayer.append(svgNode('polygon', {points: pointList(outline), fill: 'none', stroke: '#185c9e', 'stroke-width': '.65', 'data-focused-row': selectedRow}));
+        valueLayer.append(svgNode('polygon', {points: pointList(outline), fill: 'none', stroke: '#185c9e', 'stroke-width': .65 * unit, 'data-focused-row': selectedRow}));
       }
-      const kernelX = 96, kernelY = top + 10, cell = 8;
-      text('Shared filter', kernelX + cell * 1.5, kernelY - 5, 3.6, '#222', {'font-weight': '600', 'data-mlsys-keep': ''});
+      const kernelX = 96 * unit, kernelY = top + 10 * unit, cell = 8 * unit;
+      text('Shared filter', kernelX + cell * 1.5, kernelY - 5 * unit, 3.6, '#222', {'font-weight': '600', 'data-mlsys-keep': ''});
       example.weights.forEach((row, r) => row.forEach((weight, col) => {
-        valueLayer.append(svgNode('rect', {x: kernelX + col*cell, y: kernelY + r*cell, width: cell, height: cell, fill: pos && r === selectedRow ? '#d9ecff' : '#f4f5f7', stroke: '#7c8490', 'stroke-width': '.18'}));
+        valueLayer.append(svgNode('rect', {x: kernelX + col*cell, y: kernelY + r*cell, width: cell, height: cell, fill: pos && r === selectedRow ? '#d9ecff' : '#f4f5f7', stroke: '#7c8490', 'stroke-width': .18 * unit}));
         text(weight, kernelX + (col+.5)*cell, kernelY + (r+.5)*cell, 4.6, '#222', {'data-kernel-row': r, 'data-kernel-col': col});
       }));
       if (sumReady()) {
-        const x = 94, y = kernelY + cell*3 + 5;
-        valueLayer.append(svgNode('rect', {x, y, width: 30, height: 10, rx: 1.5, fill: '#eef0ff', stroke: '#7662a2', 'stroke-width': '.25'}));
-        text(`Sum = ${pos.output}`, x+15, y+5, 4.2, '#46236d', {'data-diagram-sum': pos.output, 'font-weight': '600', 'data-mlsys-keep': ''});
+        const x = 94 * unit, y = kernelY + cell*3 + 5 * unit;
+        valueLayer.append(svgNode('rect', {x, y, width: 30 * unit, height: 10 * unit, rx: 1.5 * unit, fill: '#eef0ff', stroke: '#7662a2', 'stroke-width': .25 * unit}));
+        text(`Sum = ${pos.output}`, x + 15 * unit, y + 5 * unit, 4.2, '#46236d', {'data-diagram-sum': pos.output, 'font-weight': '600', 'data-mlsys-keep': ''});
       }
     }
 
@@ -329,7 +331,7 @@
         const target = center(end.output);
         step.position.patch.forEach((line, row) => line.forEach((_, col) => {
           const source = center(corners(lower, step.position.column + col, step.position.row + row));
-          const dot = svgNode('circle', {cx: 0, cy: 0, r: '.72', fill: '#2455d6', stroke: '#fff', 'stroke-width': '.15'});
+          const dot = svgNode('circle', {cx: 0, cy: 0, r: .72 * unit, fill: '#2455d6', stroke: '#fff', 'stroke-width': .15 * unit});
           particles.append(dot);
           animate(dot, [{transform: `translate(${source.x}px,${source.y}px)`, opacity: 1}, {offset: .8, opacity: 1}, {transform: `translate(${target.x}px,${target.y}px)`, opacity: 0}], {easing: 'ease-in-out'});
         }));
