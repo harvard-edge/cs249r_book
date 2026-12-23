@@ -401,7 +401,7 @@ JUMP_SIGNPOSTS = [
         "after",
         """::: {.column-margin}
 **↪ Jump ahead:** @sec-capstone  
-*Integrating distilled student models into the final production optimization pipeline.*
+*Integrating low-rank factorization into the final production optimization pipeline.*
 :::
 
 """
@@ -471,7 +471,7 @@ JUMP_SIGNPOSTS = [
         "after",
         """::: {.column-margin}
 **↩ Jump back:** @sec-quantization  
-*Synthesizing INT8 quantization, distillation, and KV caching into a coherent serving pipeline.*
+*Synthesizing INT8 quantization, low-rank factorization, and KV caching into a coherent serving pipeline.*
 :::
 
 """

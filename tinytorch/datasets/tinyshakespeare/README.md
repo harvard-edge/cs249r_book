@@ -40,4 +40,4 @@ full_text = dm.get_tinyshakespeare(sample_only=False)
 
 ## Milestone Mapping
 
-* **Milestone 05 Part 1 (`01_tinygpt_shakespeare.py`):** Trains a 119K-parameter Pre-LN TinyGPT model to learn Shakespearean dialogue cadence and character vocabulary.
+* **Milestone 05 Part 1 (`01_tinygpt_shakespeare.py`):** Trains a 112K-parameter Pre-LN TinyGPT model to learn Shakespearean dialogue cadence and character vocabulary.

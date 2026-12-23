@@ -4,46 +4,38 @@ title: "Milestone 07: Custom Kernels (2024)"
 
 :::{.callout-note title="Milestone Info"}
 
-**Hardware Acceleration Milestone** | Difficulty: ●●●●● | Time: 30–45 min | Prerequisites: Modules 01, 06, 09, 14, 17
+**Hardware Acceleration Milestone** | Difficulty: ●●●● | Time: 30–45 min | Prerequisites: Modules 01, 06, 09, 14, 17
 :::
 
 :::{.callout-tip title="What You'll Learn"}
 
 - Why a blocked matrix multiply must handle the ragged last tile on every axis
-- How im2col turns a sliding-window convolution into one matrix multiply, and why col2im is its adjoint
-- Why a fast kernel that computes the wrong answer is not an optimization
-- What compiled C++ SIMD, Apple Metal (MPS), and OpenAI Triton kernels change relative to NumPy, measured on your machine
-- How modern inference engines (vLLM, TensorRT-LLM, FlashAttention) eliminate memory traffic
+- How im2col turns a sliding-window convolution into one matrix multiply, and how col2im sends gradients back
+- How much faster compiled kernels run on your machine than the versions you wrote
 :::
 
 ## Overview
 
-**In 2024, Python is the control plane of AI, but native silicon executes the workload.**
+In Module 17 you wrote three kernels: a matrix multiplication that works in cache-sized blocks, a GELU activation written as one expression, and a convolution that runs as one matrix multiplication. A faster kernel is useful only if it gives the right answer, and mistakes often hide in unusual shapes, such as a matrix whose size is not a multiple of the block size. This milestone checks your kernels on those shapes.
 
-Across Parts I, II, and III, you built a complete framework from first principles in Python and NumPy: tensors, reverse-mode autograd, multi-head attention, autoregressive Transformers, quantization, and KV caching. You proved that pure NumPy code can train MLPs and run TinyGPT.
+It then times them against compiled kernels that come with TinyTorch. Production systems use compiled kernels for two reasons:
 
-Yet production AI systems face the **memory wall**. Every time a Python interpreter dispatches an operation (a matrix multiplication, an addition, or an activation function), intermediate tensors are allocated in DRAM. For large language models, memory bandwidth (not arithmetic compute) is the primary bottleneck.
-
-To break through this bottleneck, production systems bypass high-level framework runtimes and write custom hardware kernels:
-
-1. **Operator Fusion:** Combining linear projections, bias additions, and activation functions into a single kernel execution, keeping intermediate values in fast L1/L2 caches or GPU SRAM.
-2. **Hardware-Specific Instruction Sets:** Exploiting AVX-512 and ARM NEON SIMD vector units on CPUs, Apple Metal compute shaders on macOS M-series chips, and OpenAI Triton / CUDA kernels on NVIDIA GPUs.
-
-Every one of those kernels rests on ideas you implemented in Module 17: blocking a matrix multiply into cache-sized tiles, lowering convolution to one GEMM, and fusing an elementwise chain into one pass. Milestone 07 checks that your versions are correct on the shapes that break naive kernels, then times them against native kernels built on the same ideas.
+1. **Hardware instructions.** Vector instructions on a CPU, or the many cores of a GPU, perform several operations at once.
+2. **Fewer passes over memory.** NumPy writes the result of each operation to an array before starting the next. A kernel that combines operations can keep the intermediate values in registers. This matters most for operations that do little arithmetic on each value they read.
 
 ## What You'll Recreate
 
 `01_custom_kernels.py` runs in two parts.
 
-1. **Part A, the pass gate: YOUR Module 17 kernels.**
+1. **Part A, the pass gate: your Module 17 kernels.**
    - `tiled_matmul` on ragged shapes (sizes that are not a multiple of the tile on any axis, 1-wide matrices, a matrix smaller than one tile) and several tile sizes.
    - `fused_gelu` against the tanh-approximation formula computed in float64.
    - `im2col_conv2d` on odd spatial sizes, stride 2, and padding, against a direct convolution.
-   - `col2im`, checked as the adjoint of `im2col`: $\langle \text{im2col}(x), g\rangle = \langle x, \text{col2im}(g)\rangle$.
+   - `col2im`, checked as the adjoint of `im2col`: $\langle \text{im2col}(x), g\rangle = \langle x, \text{col2im}(g)\rangle$. If this equality holds, `col2im` returns each gradient to the pixels it came from.
    - 30 cases in all, each compared with NumPy within float32 tolerance.
 2. **Part B, context: bundled native kernels.** The same GEMM and bias + GELU run on kernels that ship with TinyTorch in `tinytorch/extensions/`, and the script prints their timings next to yours:
    - **C++ SIMD:** a matrix multiply and a fused bias + GELU compiled on the fly with your C++ compiler (AVX2 or NEON, with OpenMP when available) and bound through `ctypes`.
-   - **Apple Metal (MPS):** a matrix multiply on the Apple GPU through PyTorch's MPS backend (`torch.matmul`, a library call). This optional path needs PyTorch (`pip install torch`), which TinyTorch itself never imports.
+   - **Apple Metal (MPS):** a matrix multiply on the Apple GPU through PyTorch's MPS backend (`torch.matmul`, a library call). This optional path needs PyTorch (`pip install torch`). You can complete the milestone without it.
    - **NVIDIA CUDA:** the shared-memory tiled SGEMM from Extension 8, compiled with `nvcc` on first use and bound through `ctypes`. It needs the CUDA toolkit and an NVIDIA GPU, but not PyTorch.
    - **OpenAI Triton:** a fused bias + GELU kernel, run only when a CUDA GPU with Triton is present.
 
@@ -56,30 +48,20 @@ Every one of those kernels rests on ideas you implemented in Module 17: blocking
 | Module | Component | What It Provides |
 |--------|-----------|------------------|
 | 01 | Tensor | The tensor type the kernels take and return |
-| 06 | Autograd | Backward pass for the im2col convolution |
-| 09 | Convolutions | The `Conv2d` reference that im2col must reproduce |
-| 14 | Profiling | Latency and memory measurement |
-| 17 | Acceleration | YOUR `tiled_matmul`, `fused_gelu`, `im2col`, `im2col_conv2d`, and `col2im` |
+| 06 | Autograd | The gradient rules behind Module 17's convolution |
+| 09 | Convolutions | The sliding-window convolution that Module 17 speeds up |
+| 14 | Profiling | The timing methods you use to judge a kernel |
+| 17 | Acceleration | Your `tiled_matmul`, `fused_gelu`, `im2col`, `im2col_conv2d`, and `col2im` |
 
 : **Prerequisite modules for the Custom Kernels milestone.** {#tbl-milestone-07-prerequisites}
 
 ## Running the Milestone
 
-Run the milestone using `tito`:
-
 ```bash
 tito milestone run 07
 ```
 
-You can also use semantic aliases:
-
-```bash
-tito milestone run kernels
-tito milestone run triton
-tito milestone run metal
-```
-
-All three aliases run the same script. Part B detects your hardware and times whichever bundled kernels can run:
+Part B detects your hardware and times whichever bundled kernels can run:
 
 - **On macOS (Apple Silicon):** C++ SIMD and Apple Metal MPS.
 - **On Linux/Windows with NVIDIA GPUs:** C++ SIMD, CUDA (with `nvcc` installed), and OpenAI Triton.
@@ -87,13 +69,14 @@ All three aliases run the same script. Part B detects your hardware and times wh
 
 The milestone passes when every Part A case matches NumPy, with or without a compiler or GPU. If Module 17 is not exported, it prints INCOMPLETE and exits with status 1; if any of your kernels disagrees with NumPy, it names the failing cases, explains what to fix, and exits with status 1.
 
-## What Makes This Special
+## What a Pass Tells You
 
-When Milestone 07 passes:
+- Your tiled matrix multiply handles the partial last tile on every axis, for every tile size tested.
+- Your im2col convolution gives the same result as a direct sliding window, including with stride and padding.
+- Your fused GELU matches the formula computed in float64, and your `col2im` returns gradients to the right pixels.
 
-- Your tiled matrix multiply covers the ragged last tile on every axis, for every tile size tested.
-- Your im2col lowering computes exactly the convolution a direct sliding window computes, including stride and padding.
-- Your fused GELU matches the float64 formula, and your `col2im` scatters every gradient back to the pixel it came from.
-- Every native kernel that ran on your machine was timed on the same problem, so you can see what compiled SIMD or a GPU changes relative to your NumPy-backed tiles.
+The timings are separate from the pass. They show how the bundled kernels compare with yours on one problem size and one machine.
 
-You have journeyed from Frank Rosenblatt's 1958 Perceptron to the tiling and lowering ideas inside 2024's custom kernels, understanding every single layer of the stack.
+## What's Next
+
+[Extending TinyTorch](../extensions.qmd) explains how the bundled kernels work and how to write one. If you have not finished the Optimization tier, continue with [Module 18](../modules/18_memoization.qmd).

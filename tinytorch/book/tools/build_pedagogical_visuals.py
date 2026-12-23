@@ -118,12 +118,12 @@ def gen_02_softmax_cliff():
   <path d="M225,60 H255" stroke="#9ca3af" stroke-width="1.2" fill="none" marker-end="url(#arrow-gray)"/>
   <text x="268" y="65" font-size="10.5" fill="#4b5563">Exponentiate: <tspan font-family="monospace">e^100 ≈ 2.68 x 10^43 &gt; 3.4 x 10^38 (Float32 Max)</tspan></text>
   <path d="M45,85 H600" stroke="#fca5a5" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="45" y="105" font-size="11" font-weight="700" fill="#dc2626">Result: [2.2e4, 5.1e21, +Inf] / +Inf = [0.0, 0.0, NaN]  --> Model training collapses</text>
+  <text x="45" y="105" font-size="11" font-weight="700" fill="#dc2626">Result: [2.2e4, 5.2e21, +Inf] / +Inf = [0.0, 0.0, NaN]  --> Model training collapses</text>
 
   <!-- Bottom Panel: Stable Softmax (Max Subtraction) -->
   <rect x="30" y="145" width="620" height="115" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.5"/>
   <rect x="30" y="145" width="620" height="24" rx="2" fill="#ff8246" stroke="#ff8246" stroke-width="1.5"/>
-  <text x="45" y="162" font-size="11" font-weight="700" fill="#ffffff">STABLE SOFTMAX: Safe LogSumExp with Running Maximum Subtraction</text>
+  <text x="45" y="162" font-size="11" font-weight="700" fill="#ffffff">STABLE SOFTMAX: Subtract the Row Maximum First</text>
 
   <text x="45" y="190" font-size="11" fill="#1f2937">Shift by m = max(z) = 100.0: <tspan font-family="monospace">z - 100 = [-90, -50, 0]</tspan></text>
   <path d="M375,185 H405" stroke="#ff8246" stroke-width="1.2" fill="none" marker-end="url(#arrow-orange)"/>
@@ -141,7 +141,7 @@ def gen_03_linear_flow():
     content = f"""{HEADER.format(height=h)}
   <rect x="30" y="20" width="620" height="200" rx="2" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
   <rect x="30" y="20" width="620" height="26" rx="2" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.2"/>
-  <text x="45" y="37" font-size="11" font-weight="700" fill="#1f2937">LINEAR LAYER DIMENSION FLOW: Why Weights Are Transposed (x @ W.T + b)</text>
+  <text x="45" y="37" font-size="11" font-weight="700" fill="#1f2937">LINEAR LAYER DIMENSION FLOW (x @ W + b)</text>
 
   <rect x="50" y="70" width="110" height="70" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
   <text x="105" y="95" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">Input X</text>
@@ -150,15 +150,15 @@ def gen_03_linear_flow():
   <text x="175" y="110" font-size="16" font-weight="700" fill="#1f2937">@</text>
 
   <rect x="205" y="60" width="130" height="90" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.5"/>
-  <text x="270" y="90" text-anchor="middle" font-size="12" font-weight="700" fill="#c85a17">Weight.T</text>
+  <text x="270" y="90" text-anchor="middle" font-size="12" font-weight="700" fill="#c85a17">Weight W</text>
   <text x="270" y="110" text-anchor="middle" font-size="11" font-family="monospace" fill="#c85a17">(D_in, D_out)</text>
-  <text x="270" y="130" text-anchor="middle" font-size="9" fill="#6b7280">W stored as (D_out, D_in)</text>
+  <text x="270" y="130" text-anchor="middle" font-size="9" fill="#6b7280">stored in this shape</text>
 
   <text x="350" y="110" font-size="16" font-weight="700" fill="#1f2937">+</text>
 
   <rect x="375" y="75" width="95" height="60" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
   <text x="422" y="100" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">Bias b</text>
-  <text x="422" y="120" text-anchor="middle" font-size="11" font-family="monospace" fill="#6b7280">(1, D_out)*</text>
+  <text x="422" y="120" text-anchor="middle" font-size="11" font-family="monospace" fill="#6b7280">(D_out,)*</text>
 
   <text x="485" y="110" font-size="16" font-weight="700" fill="#1f2937">=</text>
 
@@ -244,25 +244,25 @@ def gen_09_im2col():
 
   <rect x="240" y="65" width="150" height="110" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
   <text x="315" y="85" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2937">Unfolded Matrix X_col</text>
-  <text x="315" y="102" text-anchor="middle" font-size="9" font-family="monospace" fill="#6b7280">(C_in*Kh*Kw, H_out*W_out)</text>
-  <rect x="280" y="115" width="22" height="50" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
-  <text x="291" y="145" text-anchor="middle" font-size="8" font-weight="700" fill="#c85a17">col</text>
+  <text x="315" y="102" text-anchor="middle" font-size="9" font-family="monospace" fill="#6b7280">(H_out*W_out, C_in*Kh*Kw)</text>
+  <rect x="265" y="125" width="100" height="20" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
+  <text x="315" y="138" text-anchor="middle" font-size="8" font-weight="700" fill="#c85a17">one patch = one row</text>
 
   <text x="400" y="125" font-size="14" font-weight="700" fill="#1f2937">@</text>
 
   <rect x="420" y="70" width="105" height="100" rx="2" fill="#ffffff" stroke="#1f2937" stroke-width="1.2"/>
   <text x="472" y="90" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2937">Filter Bank</text>
-  <text x="472" y="110" text-anchor="middle" font-size="10" font-weight="700" fill="#1f2937">W_row</text>
-  <text x="472" y="130" text-anchor="middle" font-size="9" font-family="monospace" fill="#6b7280">(C_out, K_dim)</text>
+  <text x="472" y="110" text-anchor="middle" font-size="10" font-weight="700" fill="#1f2937">W_row.T</text>
+  <text x="472" y="130" text-anchor="middle" font-size="8" font-family="monospace" fill="#6b7280">(C_in*Kh*Kw, C_out)</text>
 
   <text x="535" y="125" font-size="14" font-weight="700" fill="#1f2937">=</text>
 
   <rect x="550" y="75" width="95" height="90" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.5"/>
   <text x="597" y="110" text-anchor="middle" font-size="11" font-weight="700" fill="#c85a17">Y_col</text>
-  <text x="597" y="130" text-anchor="middle" font-size="8" font-family="monospace" fill="#6b7280">(C_out, H*W)</text>
-  <text x="597" y="150" text-anchor="middle" font-size="8" fill="#c85a17">reshape to (C,H,W)</text>
+  <text x="597" y="130" text-anchor="middle" font-size="7" font-family="monospace" fill="#6b7280">(H_out*W_out, C_out)</text>
+  <text x="597" y="150" text-anchor="middle" font-size="8" fill="#c85a17">reshape, then transpose</text>
 
-  <text x="50" y="200" font-size="9.5" fill="#4b5563">• Overlapping spatial patches are unrolled into columns; spatial dot products become a single matrix multiply.</text>
+  <text x="50" y="200" font-size="9.5" fill="#4b5563">• Overlapping spatial patches are unrolled into rows; spatial dot products become a single matrix multiply.</text>
   <text x="50" y="218" font-size="9.5" fill="#4b5563">• Trades memory footprint (K^2 buffer replication) for massive vendor GEMM library speedups.</text>
 {FOOTER}"""
     save("09_im2col-unfolding.svg", content)
@@ -278,22 +278,22 @@ def gen_10_bpe_merge():
   <text x="45" y="37" font-size="11" font-weight="700" fill="#1f2937">BYTE-PAIR ENCODING (BPE): Progressive Vocabulary Construction by Pair Frequency</text>
 
   <rect x="50" y="65" width="160" height="40" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1"/>
-  <text x="130" y="89" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2937">['l', 'o', 'w', '_']</text>
+  <text x="130" y="89" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2937">['l', 'o', 'w&lt;/w&gt;']</text>
   <text x="50" y="120" font-size="9.5" fill="#6b7280">Step 0: Base character tokens</text>
 
   <path d="M220,85 H260" stroke="#ff8246" stroke-width="1.5" fill="none" marker-end="url(#arrow-orange)"/>
-  <text x="222" y="77" font-size="8.5" font-weight="700" fill="#c85a17">Rank #1</text>
+  <text x="222" y="77" font-size="8.5" font-weight="700" fill="#c85a17">Rank #0</text>
 
   <rect x="270" y="65" width="160" height="40" rx="2" fill="#ffffff" stroke="#9ca3af" stroke-width="1"/>
-  <text x="350" y="89" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2937">['lo', 'w', '_']</text>
+  <text x="350" y="89" text-anchor="middle" font-size="11" font-family="monospace" fill="#1f2937">['lo', 'w&lt;/w&gt;']</text>
   <text x="270" y="120" font-size="9.5" fill="#6b7280">Step 1: Merge ('l', 'o') -> 'lo'</text>
 
   <path d="M440,85 H480" stroke="#ff8246" stroke-width="1.5" fill="none" marker-end="url(#arrow-orange)"/>
-  <text x="442" y="77" font-size="8.5" font-weight="700" fill="#c85a17">Rank #2</text>
+  <text x="442" y="77" font-size="8.5" font-weight="700" fill="#c85a17">Rank #1</text>
 
   <rect x="490" y="65" width="145" height="40" rx="2" fill="#fff1e8" stroke="#ff8246" stroke-width="1.5"/>
-  <text x="562" y="89" text-anchor="middle" font-size="11" font-family="monospace" font-weight="700" fill="#c85a17">['low', '_']</text>
-  <text x="490" y="120" font-size="9.5" font-weight="700" fill="#c85a17">Step 2: Merge ('lo', 'w') -> 'low'</text>
+  <text x="562" y="89" text-anchor="middle" font-size="11" font-family="monospace" font-weight="700" fill="#c85a17">['low&lt;/w&gt;']</text>
+  <text x="490" y="120" font-size="9.5" font-weight="700" fill="#c85a17">Step 2: Merge ('lo', 'w&lt;/w&gt;')</text>
 
   <line x1="50" y1="145" x2="610" y2="145" stroke="#e2e8f0" stroke-width="1"/>
   <text x="50" y="168" font-size="9.5" fill="#4b5563">• Characters outside the trained alphabet map to &lt;UNK&gt; (ID 0); byte-level BPE starts from 256 bytes instead.</text>
@@ -385,7 +385,7 @@ def gen_15_zero_point():
   <text x="50" y="75" font-size="10" font-weight="700" fill="#1f2937">ASYMMETRIC INT8 (Min-Max):</text>
   <line x1="50" y1="95" x2="380" y2="95" stroke="#9ca3af" stroke-width="2"/>
   <circle cx="50" cy="95" r="4" fill="#1f2937"/>
-  <text x="50" y="115" text-anchor="middle" font-size="9" font-family="monospace">min (q=-128)</text>
+  <text x="38" y="115" text-anchor="start" font-size="9" font-family="monospace">min (q=-128)</text>
   <circle cx="160" cy="95" r="5" fill="#ef4444"/>
   <text x="160" y="115" text-anchor="middle" font-size="9" font-family="monospace" fill="#ef4444">0.0 (q=Z)</text>
   <circle cx="380" cy="95" r="4" fill="#1f2937"/>
@@ -394,7 +394,7 @@ def gen_15_zero_point():
   <text x="50" y="150" font-size="10" font-weight="700" fill="#c85a17">SYMMETRIC INT8 (AbsMax):</text>
   <line x1="50" y1="170" x2="380" y2="170" stroke="#ff8246" stroke-width="2.5"/>
   <circle cx="50" cy="170" r="4" fill="#c85a17"/>
-  <text x="50" y="190" text-anchor="middle" font-size="9" font-family="monospace">-M (q=-127)</text>
+  <text x="38" y="190" text-anchor="start" font-size="9" font-family="monospace">-M (q=-127)</text>
   <circle cx="215" cy="170" r="6" fill="#ff8246"/>
   <text x="215" y="190" text-anchor="middle" font-size="10" font-family="monospace" font-weight="700" fill="#c85a17">0.0 (q = Z = 0)</text>
   <circle cx="380" cy="170" r="4" fill="#c85a17"/>
@@ -405,8 +405,9 @@ def gen_15_zero_point():
   <text x="430" y="105" font-size="9" fill="#1f2937">Integer dot product:</text>
   <text x="430" y="125" font-size="9.5" font-family="monospace" fill="#c85a17">Σ (Q_x - Z_x)(Q_w - Z_w)</text>
   <text x="430" y="145" font-size="9" fill="#4b5563">When <tspan font-family="monospace" font-weight="700">Z_w = 0</tspan>, the cross-term</text>
-  <text x="430" y="160" font-size="9.5" font-family="monospace" fill="#c85a17">- Z_x * Σ Q_w</text>
-  <text x="430" y="178" font-size="8.5" fill="#4b5563">cancels completely on integer hardware!</text>
+  <text x="430" y="160" font-size="9.5" font-family="monospace" fill="#c85a17">- Z_w * Σ Q_x</text>
+  <text x="430" y="174" font-size="8.5" fill="#4b5563">is zero. The term - Z_x * Σ Q_w remains</text>
+  <text x="430" y="186" font-size="8.5" fill="#4b5563">and is precomputed from the weights.</text>
 {FOOTER}"""
     save("15_zero-point-centering.svg", content)
 

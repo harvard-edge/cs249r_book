@@ -61,9 +61,9 @@ def gen_14_profiling_margin_roofline():
     <text x="92" y="14" text-anchor="middle" font-size="6.5" font-weight="bold" fill="#c85a17">Ridge Point</text>
 
     <!-- Workload Points -->
-    <!-- Attention: Memory Bound -->
+    <!-- GELU: Memory Bound -->
     <circle cx="52" cy="38" r="3" fill="#ff8246" stroke="#c85a17" stroke-width="0.8"/>
-    <text x="52" y="27" text-anchor="middle" font-size="6" font-weight="bold" fill="#c85a17">Attention</text>
+    <text x="52" y="27" text-anchor="middle" font-size="6" font-weight="bold" fill="#c85a17">GELU</text>
     <text x="52" y="49" text-anchor="middle" font-size="5" fill="#6b7280">Mem-Bound</text>
 
     <!-- Dense GEMM: Compute Bound -->
@@ -124,7 +124,7 @@ def gen_15_quantization_margin_grid():
 
     <!-- Quantized Point q -->
     <rect x="122.5" y="45.5" width="5" height="5" fill="#c85a17"/>
-    <text x="125" y="60" text-anchor="middle" font-size="6" font-family="monospace" font-weight="bold" fill="#c85a17">q = 86</text>
+    <text x="125" y="60" text-anchor="middle" font-size="6" font-family="monospace" font-weight="bold" fill="#c85a17">q = 72</text>
 
     <!-- Footnote Badge -->
     <rect x="25" y="68" width="140" height="12" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="0.6"/>
@@ -179,7 +179,7 @@ def gen_16_compression_margin_temperature():
       <!-- Base axis -->
       <line x1="0" y1="35" x2="80" y2="35" stroke="#9ca3af" stroke-width="0.8"/>
       <text x="40" y="44" text-anchor="middle" font-size="6" font-weight="bold" fill="#c85a17">Dark Knowledge Revealed</text>
-      <text x="40" y="52" text-anchor="middle" font-size="5.5" fill="#6b7280">p = [0.22, 0.12, 0.38, ...]</text>
+      <text x="40" y="52" text-anchor="middle" font-size="5.5" fill="#6b7280">p = [0.18, 0.13, 0.42, ...]</text>
     </g>
 
     <!-- Bottom summary line -->
@@ -288,7 +288,7 @@ def gen_18_memoization_margin_kvcache():
 
       <!-- Active Write Slot (t) -->
       <rect x="105" y="0" width="26" height="24" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1.2"/>
-      <text x="118" y="15" text-anchor="middle" font-size="5.8" font-family="monospace" font-weight="bold" fill="#c85a17">K_t, V_t</text>
+      <text x="118" y="15" text-anchor="middle" font-size="4.8" font-family="monospace" font-weight="bold" fill="#c85a17">K_t, V_t</text>
 
       <!-- Empty / Unused Slots -->
       <rect x="134" y="0" width="22" height="24" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.8" stroke-dasharray="2 2"/>
@@ -304,7 +304,7 @@ def gen_18_memoization_margin_kvcache():
 
     <!-- Bottom complexity comparison -->
     <rect x="25" y="62" width="145" height="13" rx="1" fill="#f8fafc" stroke="#cbd5e1" stroke-width="0.6"/>
-    <text x="97.5" y="71" text-anchor="middle" font-size="6.2" font-weight="bold" fill="#1f2937">Decode step FLOPs: O(S²) → O(1) new math</text>
+    <text x="97.5" y="71" text-anchor="middle" font-size="6.2" font-weight="bold" fill="#1f2937">Per step: rows projected t → 1, scores t² → t</text>
   </g>
 </svg>
 """
@@ -348,7 +348,7 @@ def gen_19_benchmarking_margin_latency():
 
     <!-- Annotation badge -->
     <rect x="18" y="66" width="154" height="12" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="0.6"/>
-    <text x="95" y="75" text-anchor="middle" font-size="5.8" font-weight="bold" fill="#c85a17">Warmup isolates steady state from cold JIT spikes</text>
+    <text x="95" y="75" text-anchor="middle" font-size="5.8" font-weight="bold" fill="#c85a17">Warmup isolates steady state from cold-start spikes</text>
   </g>
 </svg>
 """
@@ -482,19 +482,19 @@ def gen_21_extensions_margin_systolic():
 
   <g transform="translate(15, 28)">
     <!-- Diagonal wavefront guide line behind cells -->
-    <line x1="45" y1="20" x2="160" y2="78" stroke="#ff8246" stroke-width="1" stroke-dasharray="2 2"/>
-    <text x="166" y="52" font-size="6" font-weight="bold" fill="#c85a17">Wavefront</text>
+    <line x1="150" y1="12" x2="58" y2="80" stroke="#ff8246" stroke-width="1" stroke-dasharray="2 2"/>
+    <text x="153" y="12" font-size="6" font-weight="bold" fill="#c85a17">Wavefront</text>
 
     <!-- 3x3 PE (Processing Element) Grid -->
     <!-- Row 0 -->
-    <rect x="65" y="15" width="18" height="18" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1"/>
-    <text x="74" y="26" text-anchor="middle" font-size="5.8" font-weight="bold" fill="#c85a17">PE₀₀</text>
+    <rect x="65" y="15" width="18" height="18" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="0.8"/>
+    <text x="74" y="26" text-anchor="middle" font-size="5.8" fill="#1f2937">PE₀₀</text>
 
     <rect x="95" y="15" width="18" height="18" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="0.8"/>
     <text x="104" y="26" text-anchor="middle" font-size="5.8" fill="#1f2937">PE₀₁</text>
 
-    <rect x="125" y="15" width="18" height="18" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="0.8"/>
-    <text x="134" y="26" text-anchor="middle" font-size="5.8" fill="#1f2937">PE₀₂</text>
+    <rect x="125" y="15" width="18" height="18" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1"/>
+    <text x="134" y="26" text-anchor="middle" font-size="5.8" font-weight="bold" fill="#c85a17">PE₀₂</text>
 
     <!-- Row 1 -->
     <rect x="65" y="37" width="18" height="18" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="0.8"/>
@@ -507,14 +507,14 @@ def gen_21_extensions_margin_systolic():
     <text x="134" y="48" text-anchor="middle" font-size="5.8" fill="#1f2937">PE₁₂</text>
 
     <!-- Row 2 -->
-    <rect x="65" y="59" width="18" height="18" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="0.8"/>
-    <text x="74" y="70" text-anchor="middle" font-size="5.8" fill="#1f2937">PE₂₀</text>
+    <rect x="65" y="59" width="18" height="18" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1"/>
+    <text x="74" y="70" text-anchor="middle" font-size="5.8" font-weight="bold" fill="#c85a17">PE₂₀</text>
 
     <rect x="95" y="59" width="18" height="18" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="0.8"/>
     <text x="104" y="70" text-anchor="middle" font-size="5.8" fill="#1f2937">PE₂₁</text>
 
-    <rect x="125" y="59" width="18" height="18" rx="1" fill="#fff1e8" stroke="#ff8246" stroke-width="1"/>
-    <text x="134" y="70" text-anchor="middle" font-size="5.8" font-weight="bold" fill="#c85a17">PE₂₂</text>
+    <rect x="125" y="59" width="18" height="18" rx="1" fill="#f1f5f9" stroke="#9ca3af" stroke-width="0.8"/>
+    <text x="134" y="70" text-anchor="middle" font-size="5.8" fill="#1f2937">PE₂₂</text>
 
     <!-- Streaming Inputs -->
     <!-- Input A from left -->
@@ -528,7 +528,7 @@ def gen_21_extensions_margin_systolic():
     <text x="74" y="2" text-anchor="middle" font-size="6" font-weight="bold" fill="#1f2937">B[j]</text>
 
     <!-- Footnote: Latency formula -->
-    <text x="104" y="85" text-anchor="middle" font-size="5.8" fill="#6b7280">Rhythmic lock-step: Latency = 2N - 1 cycles</text>
+    <text x="104" y="85" text-anchor="middle" font-size="5.8" fill="#6b7280">Far corner starts at cycle 2N - 1</text>
   </g>
 </svg>
 """

@@ -191,7 +191,7 @@ def build_cases(repo_root: Path) -> list[Case]:
         Case("fix images compress", "./binder/binder fix images compress --all --smart-compression", 120),
         Case("fix repo-health", "./binder/binder fix repo-health", 120),
         Case("publish script help vol1", "bash books/shared/scripts/mit_press/mit-press-release.sh --help", 30, allow_nonzero_exit=True),
-        Case("extract figures help", "python3 binder/tools/scripts/publish/extract_figures.py --help", 30),
+        Case("figure list", "./binder/binder info figures --vol1", 60),
     ]
 
     for stage, hook_id in hook_entries:

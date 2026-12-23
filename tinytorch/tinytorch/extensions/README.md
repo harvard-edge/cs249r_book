@@ -15,7 +15,7 @@ Every optimization in modern machine learning maps to one of four fundamental sy
 | Boundary | Extension Class / Protocol | Physical System Bottleneck | Example Implementations |
 |:---|:---|:---|:---|
 | **1. Autograd Boundary** | Subclass `Function`<br>(`forward` / `backward`) | Graph node allocations & activation memory retention | `checkpoint.py`<br>`template.py` (`CustomScaledShift`) |
-| **2. Architectural Boundary** | Subclass `Layer`<br>(`parameters`, weight freezing) | Parameter storage & Adam optimizer memory wall ($16\times$ weight bytes) | `lora.py` (`LoRALinear`)<br>`template.py` (`CustomResidualBlock`) |
+| **2. Architectural Boundary** | Subclass `Layer`<br>(`parameters`, weight freezing) | Parameter storage & Adam optimizer memory wall (16 bytes per trained parameter) | `lora.py` (`LoRALinear`)<br>`template.py` (`CustomResidualBlock`) |
 | **3. Training Dynamics** | Parameter gradient hooks / `Optimizer` wrapper | Float16 numerical underflow & gradient stability | `loss_scaler.py` (`LossScaler`)<br>`template.py` (`CustomGradientTransform`) |
 | **4. Silicon Boundary (FFI)** | `ctypes` C-ABI, CUDA, Triton, Metal Performance Shaders | DRAM bandwidth memory wall & interpreter latency | `simd_ops.py`, `cpp_simd_gemm.cpp`<br>`cuda_ops.py`, `cuda_sgemm.cu`<br>`mps_ops.py`, `triton_gelu.py`, `compile.py`<br>`template.py` (`custom_accelerated_op`) |
 
@@ -64,9 +64,9 @@ def my_accelerated_op(x: Union[Tensor, np.ndarray]) -> Union[Tensor, np.ndarray]
 ```
 
 ### Step 4: Write Unit Tests with Parity Verification
-Create a matching test file in `tinytorch/tests/extensions/`:
+Create a matching test file in `tests/extensions/`:
 ```bash
-cp tinytorch/tests/extensions/test_template.py tinytorch/tests/extensions/test_my_extension.py
+cp tests/extensions/test_template.py tests/extensions/test_my_extension.py
 ```
 Verify that:
 1. Inputs as `Tensor` return `Tensor` with matching shapes and correct gradients.
@@ -76,7 +76,7 @@ Verify that:
 
 Run your new test suite:
 ```bash
-pytest tinytorch/tests/extensions/test_my_extension.py -v
+pytest tests/extensions/test_my_extension.py -v
 ```
 
 ### Step 5: Export Public Symbols
@@ -108,21 +108,21 @@ __all__ = [
   - *Impact:* Converts $O(L)$ activation memory scaling into sublinear $O(\sqrt{L})$ with uniform segment partitioning, at the cost of a modest $33\%$ computational re-evaluation overhead.
 
 - **`loss_scaler.py` (`LossScaler`)**
-  - *Bottleneck:* IEEE 754 float16 exponent underflow during backpropagation (gradients smaller than $5.96 \times 10^{-8}$ underflow to zero).
-  - *Mechanism:* Multiplies forward loss by dynamic scale factor $S$ ($2^{16}$ default) to shift small gradients into representable float16 range, checks for non-finite values (`inf`/`nan`), unscales gradients prior to optimizer stepping, and dynamically halves or doubles $S$.
+  - *Bottleneck:* IEEE 754 float16 exponent underflow during backpropagation (gradients smaller than about $2.98 \times 10^{-8}$ underflow to zero).
+  - *Mechanism:* Multiplies forward loss by a scale factor $S$ ($2^{16}$ default) to shift small gradients into representable float16 range, then unscales gradients before the optimizer step. The scale is fixed; dynamic scaling is a suggested project.
   - *Impact:* Prevents gradient underflow across four orders of magnitude during mixed-precision training.
 
 - **`compile.py` (`compile_graph`)**
   - *Bottleneck:* Intermediate tensor materialization in DRAM during eager execution of elementwise operator chains.
-  - *Mechanism:* Traces eager AST operations, builds a symbolic compute graph, and fuses sequential elementwise operations (`add`, `mul`, `relu`, `gelu`) into a single unified Python or compiled loop.
-  - *Impact:* Eliminates redundant DRAM round-trips, slashing memory bandwidth traffic by $40\%$.
+  - *Mechanism:* Runs the function on placeholder nodes that record `+` and `*`, and returns the whole expression as Python source.
+  - *Impact:* Shows the capture half of a compiler. It does not fuse; NumPy still materializes the intermediate.
 
 ### Hardware Acceleration Kernels
 
 - **`cpp_simd_gemm.cpp` & `simd_ops.py` (`simd_matmul`, `simd_fused_bias_gelu`)**
   - *Bottleneck:* Python bytecode interpreter overhead ($0.12\text{ GFLOP/s}$) and CPU cache-line thrashing.
   - *Mechanism:* Bypasses the Python interpreter via raw `ctypes` pointer passing (`.data.ctypes.data_as`), organizes computation into $64 \times 64$ cache-blocked tiles, orders loops in $i, k, j$ sequence for contiguous memory access and compiler vectorization (AVX2 on x86, ARM NEON on Apple Silicon), and multithreads across cores using OpenMP.
-  - *Impact:* Delivers up to a $170\times$ speedup over interpreted Python and an $8.6\times$ speedup over unfused activations.
+  - *Impact:* Delivers up to a $180\times$ speedup over interpreted Python and an $8.6\times$ speedup over unfused activations.
 
 - **`mps_ops.py` (`mps_matmul`)**
   - *Bottleneck:* CPU core saturation on large matrix products ($n \ge 1024$).
@@ -187,17 +187,17 @@ All extensions are thoroughly validated through automated test suites:
 
 ```bash
 # Run all extension tests
-pytest tinytorch/tests/extensions/ -v
+pytest tests/extensions/ -v
 
 # Run CUDA SGEMM tests (all stages; NumPy fallback without a GPU)
-pytest tinytorch/tests/extensions/test_cuda_ops.py -v
+pytest tests/extensions/test_cuda_ops.py -v
 
 # Run template tests
-pytest tinytorch/tests/extensions/test_template.py -v
+pytest tests/extensions/test_template.py -v
 
 # Run hardware kernel tests (SIMD, MPS, Triton fallbacks)
-pytest tinytorch/tests/extensions/test_hardware_ops.py -v
+pytest tests/extensions/test_hardware_ops.py -v
 
 # Verify that code listings match documentation
-python3 tinytorch/book/tools/listings.py --check
+python3 book/tools/listings.py --check
 ```

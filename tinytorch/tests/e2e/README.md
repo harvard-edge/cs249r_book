@@ -51,10 +51,10 @@ Before any release, run:
 
 ```bash
 # Quick sanity check
-make e2e-quick
+make test-e2e-quick
 
 # Full validation (recommended before release)
-make e2e-full
+make test-e2e-full
 ```
 
 ## What Gets Tested

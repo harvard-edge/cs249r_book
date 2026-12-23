@@ -57,7 +57,7 @@ TinyTorch supports three assignment staging tiers via `--tier <tier>`:
 
 | Release Tier | CLI Flag | Student Implementation Scope | Best For |
 |:---|:---|:---|:---|
-| **Student** *(Default)* | `--tier student` | **52 core regions** (189 secondary helper blocks scaffolded) | Standard 16-week university courses (Harvard CS249r model); see the sample schedule below |
+| **Student** *(Default)* | `--tier student` | **54 core regions** (185 secondary helper blocks scaffolded) | Standard 16-week university courses (Harvard CS249r model); see the sample schedule below |
 | **Challenge** | `--tier challenge` | Regions marked `role="challenge"` *(currently unannotated: no `role="challenge"` region exists yet, so `tito nbgrader generate --tier challenge` refuses rather than emit the full reference)* | Advanced graduate courses, hackathons, honors tracks |
 | **Instructor** | `--tier instructor` | **0 Blocks** (complete reference solutions retained) | Solution keys, grading rubrics, and TA references |
 
@@ -69,6 +69,7 @@ In a standard course, students should build the foundational mechanisms without 
 ### **Hardware Extensions Track (`tinytorch.extensions`)**
 To expose students to production accelerator bridging without breaking the pure-NumPy curriculum:
 - **`simd_ops.py` / `cpp_simd_gemm.cpp`**: C++ matrix multiply and fused bias + GELU, vectorized for AVX2/NEON and compiled on first use. Multithreaded only when an OpenMP runtime is present (on macOS, `brew install libomp`); `simd_build_info()` reports which build a student got.
+- **`cuda_ops.py`**: Matrix multiply on an NVIDIA GPU through CUDA; falls back to NumPy.
 - **`triton_gelu.py`**: Triton kernel that fuses bias + GELU on an NVIDIA GPU; needs PyTorch and Triton, falls back to NumPy.
 - **`mps_ops.py`**: Matrix multiply on the Apple GPU through PyTorch's MPS backend; needs PyTorch, falls back to NumPy.
 
@@ -76,7 +77,7 @@ Hardware extensions are optional and ungraded, and every one falls back to NumPy
 
 ### **1. Prepare Assignments**
 ```bash
-# Stage student assignment (default: 52 core regions)
+# Stage student assignment (default: 54 core regions)
 tito nbgrader generate 01_tensor --tier student
 
 # Or stage full challenge assignment
@@ -244,7 +245,7 @@ def backward(self, gradient=None):
     if gradient is None:
         gradient = np.ones_like(self.data)
 
-    self.grad = gradient
+    self.grad = gradient if self.grad is None else self.grad + gradient
 
     if self.grad_fn is not None:
         # Compute gradients for inputs
@@ -277,7 +278,8 @@ def backward(self, gradient=None):
             inp.backward(grad)
 ```
 **Why Good**:
-- Correct logic
+- Correct traversal
+- Overwrites `self.grad`, so a tensor used twice gets the wrong gradient
 - Missing `requires_grad` check (minor issue)
 - Assumes grads is always iterable (may fail for single input)
 - Works for most cases but less robust
@@ -301,6 +303,8 @@ def backward(self, grad):
 ```python
 def forward(self, x):
     """Forward pass with explicit loops for clarity."""
+    requires_grad = x.requires_grad
+    x = x.data
     batch_size, in_channels, height, width = x.shape
     out_height = (height - self.kernel_size + 2 * self.padding) // self.stride + 1
     out_width = (width - self.kernel_size + 2 * self.padding) // self.stride + 1
@@ -323,11 +327,9 @@ def forward(self, x):
                     w_end = w_start + self.kernel_size
 
                     window = x[b, :, h_start:h_end, w_start:w_end]
-                    output[b, oc, oh, ow] = np.sum(
-                        window * self.weight[oc] + self.bias[oc]
-                    )
+                    output[b, oc, oh, ow] = np.sum(window * self.weight[oc]) + self.bias[oc]
 
-    return Tensor(output, requires_grad=x.requires_grad)
+    return Tensor(output, requires_grad=requires_grad)
 ```
 **Why Excellent**:
 - Clear output shape calculation
@@ -386,7 +388,7 @@ def forward(self, x):
 def forward(self, query, key, value, mask=None):
     """Scaled dot-product attention with numerical stability."""
     # Compute attention scores
-    scores = np.dot(query, key.T) / np.sqrt(self.d_k)
+    scores = np.matmul(query, np.swapaxes(key, -1, -2)) / np.sqrt(self.d_k)
 
     # Apply mask if provided
     if mask is not None:
@@ -397,7 +399,7 @@ def forward(self, query, key, value, mask=None):
     attention_weights = exp_scores / np.sum(exp_scores, axis=-1, keepdims=True)
 
     # Apply attention to values
-    output = np.dot(attention_weights, value)
+    output = np.matmul(attention_weights, value)
 
     return output, attention_weights
 ```
@@ -416,7 +418,8 @@ def forward(self, q, k, v):
     return np.dot(weights, v)
 ```
 **Why Good**:
-- Correct implementation
+- Correct formula
+- `k.T` works only for unbatched 2D input
 - Missing numerical stability (may overflow)
 - Missing mask support
 - Works but less robust
@@ -495,12 +498,10 @@ def forward(self, q, k, v):
 - **Key Concept**: Professional benchmarking with standardized reporting
 - **Capstone**: Demonstrate framework capabilities with reproducible results
 
-> **Before you grade on it**: `tito benchmark capstone` does not yet measure the
-> student's model. It prints fixed placeholder values, identical for every
-> student, and says so on screen (`tito/commands/benchmark.py:308-316` sets
-> `is_placeholder: True`). Grade Module 20 on the submission the student
-> generates from their own `BenchmarkReport` inside the notebook, not on that
-> command's output.
+> **Before you grade on it**: `tito benchmark capstone` is not implemented. It
+> says so, exits with an error, and saves nothing. Grade Module 20 on the
+> submission the student generates from their own `BenchmarkReport` inside the
+> notebook.
 
 ## 🎯 Learning Objectives
 
@@ -551,11 +552,13 @@ Look for:
 ### **3. Make Performance Visible**
 ```python
 # Use profilers liberally
-with TimeProfiler("operation"):
-    result = expensive_operation()
+from tinytorch.perf.profiling import Profiler
+
+profiler = Profiler()
+print(profiler.measure_latency(model, x))
 
 # Show memory usage
-print(f"Memory: {get_memory_usage():.2f} MB")
+print(profiler.measure_memory(model, x.shape))
 ```
 
 ### **4. Encourage Systems Questions**
@@ -576,8 +579,8 @@ tito module reset XX  # Reset specific module if needed
 
 **Module Import Errors**
 ```bash
-# Rebuild package
-tito dev export --all
+# Re-export the student's own notebook (never `tito dev export`, which installs the reference solutions)
+tito module complete XX
 ```
 
 **Test Failures**
@@ -590,15 +593,17 @@ tito module test MODULE --verbose
 
 **Database Locked**
 ```bash
-# Clear NBGrader database
-rm gradebook.db
-tito nbgrader init
+# Close every program that has the gradebook open, then retry the command.
+# If it stays locked, find the process that holds it (macOS and Linux):
+lsof assignments/gradebook.db
 ```
+
+Do not move or replace `gradebook.db` while it is locked. It holds the recorded grades.
 
 **Missing Submissions**
 ```bash
 # Check submission directory
-ls submitted/*/MODULE/
+ls assignments/submitted/*/MODULE/
 ```
 
 ## 📊 Sample Schedule (16 Weeks)

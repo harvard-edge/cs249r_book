@@ -605,7 +605,7 @@ The `binder/tools/scripts/` directory contains supporting automation:
 - **`audit/`** - Citation-claim audit packet workflow documentation
 - **`content/`** - Content and formatting helpers
 - **`maintenance/`** - Baseline regeneration helpers (`regen_captions_baseline.py`, supports `--dry-run`)
-- **`publish/`** - Release and media-deployment helpers (`extract_figures.py`, `fetch_audio_overviews.py`)
+- **`publish/`** - Release and media-deployment helpers (`fetch_audio_overviews.py`)
 - **`structure/`** - `gen_structure.py`, which writes `books/shared/STRUCTURE.md`
 
 CI workflow and GHCR container cleanup helpers live under [`scripts/infra/`](../../scripts/infra/README.md).

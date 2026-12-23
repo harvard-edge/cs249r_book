@@ -26,7 +26,7 @@ optimizer.step()                        # 4. Update parameter trajectories
 
 Underneath that straightforward step, the optimizer coordinates extensive per-parameter state:
 
-1. **Auxiliary moment buffer tracking:** For every registered parameter, adaptive optimizers allocate and maintain persistent first-moment (momentum $m_t$) and second-moment (uncentered variance $v_t$) tensors, tripling the parameter memory footprint.
+1. **Auxiliary moment buffer tracking:** For every registered parameter, adaptive optimizers allocate and maintain persistent first-moment (momentum $m_t$) and second-moment (uncentered variance $v_t$) tensors, tripling the memory held for each weight, or quadrupling it once the gradient is counted.
 2. **Bias correction during early iterations:** Because running moments are initialized to zeros, early estimates are biased toward zero. The runtime computes exponential decay correction factors ($1 - \beta_1^t$ and $1 - \beta_2^t$) to rescale steps during initial warm-up.
 3. **Decoupled weight decay (AdamW):** Rather than adding $L_2$ penalties to the gradient (which distorts moment estimates), the optimizer directly shrinks weight values ($W \leftarrow W(1 - \eta \lambda)$) independently of the adaptive gradient scale.
 
@@ -66,7 +66,7 @@ for step in range(6):
 
 The $y$ coordinate behaves. It shrinks by three percent a step, from $1.0$ to $0.833$ after six steps. The $x$ coordinate explodes: $-2$, $4$, $-8$, $16$, $-32$, $64$. Each step multiplies $x$ by $1 - 0.03 \times 100 = -2$, so it flips sign and doubles. Any $\eta$ above $0.02$ makes the magnitude grow, because $|1 - 100\eta|$ exceeds one. At exactly $0.02$, $x$ alternates between $1$ and $-1$ without approaching zero.
 
-Lower the learning rate to $\eta = 0.019$ and $x$ is tamed. It still flips sign every step, but each flip shrinks it by ten percent, and after fifty steps it is $0.005$. Now $y$ is the problem. It shrinks by $1.9$ percent per step, so after 100 steps it is still $0.147$ and after 250 steps it is $0.008$. One knob serves two masters. The steep direction sets a ceiling on $\eta$, and the flat direction wants a floor a hundred times higher.
+Lower the learning rate to $\eta = 0.019$ and $x$ is tamed. It still flips sign every step, but each flip shrinks it by ten percent, and after fifty steps it is $0.005$. Now $y$ is the problem. It shrinks by $1.9$ percent per step, so after 100 steps it is still $0.147$ and after 250 steps it is $0.008$. One knob serves two masters. The steep direction sets a ceiling on $\eta$, and the flat direction would tolerate a rate a hundred times higher.
 
 The two-coordinate example isolates a problem that also arises in networks: one shared learning rate must serve directions with different curvature, meaning different rates of change of the gradient. The optimizers below use gradient history to respond to that mismatch. None guarantees convergence for an arbitrary loss or learning rate.
 
@@ -108,11 +108,11 @@ If a transformer model contains 1 billion parameters stored in float32 (4 GB of 
 
 ### Adam: a step size for every parameter
 
-As the workhorse optimizer powering deep architectures from recurrent networks to modern transformers, Adam (Adaptive Moment Estimation) addresses the severe ill-conditioning of non-convex loss landscapes. By maintaining independent running averages of both past gradients and squared gradients, it automatically computes an individual adaptive step size for every parameter coordinate. Consider a two-element gradient $[100,1]$. Plain SGD at learning rate $0.1$ would move the coordinates by $[10,0.1]$. Adam's first bias-corrected estimates are $\hat m=[100,1]$ and $\hat v=[10000,1]$, so division by $\sqrt{\hat v}$ gives $[1,1]$. Ignoring the small numerical-stability term, both coordinates move by $0.1$. Adam obtains these scales from two running averages, one of the gradient and one of its square:
+As the workhorse optimizer powering deep architectures from recurrent networks to modern transformers, Adam (Adaptive Moment Estimation) addresses the severe ill-conditioning of non-convex loss landscapes. By maintaining independent running averages of both past gradients and squared gradients, it automatically computes an individual adaptive step size for every parameter coordinate. Consider a two-element gradient $[100,1]$. Plain SGD at learning rate $0.1$ would move the coordinates by $[10,0.1]$. Adam's first estimates, after a correction explained below, are $\hat m=[100,1]$ and $\hat v=[10000,1]$, so division by $\sqrt{\hat v}$ gives $[1,1]$. Ignoring the small numerical-stability term, both coordinates move by $0.1$. Adam obtains these scales from two running averages, one of the gradient and one of its square:
 
 $$m \leftarrow \beta_1 m + (1 - \beta_1)\, g, \qquad v \leftarrow \beta_2 v + (1 - \beta_2)\, g^2.$$
 
-The first, $m$, tracks the direction. The second, $v$, tracks the scale. Both are averages, so $\beta_1$ and $\beta_2$ are the fractions of history retained, with defaults $0.9$ and $0.999$. The squaring in $v$ is elementwise, so each parameter gets its own scale.
+The first, $m$, tracks the direction. The second, $v$, tracks the scale. (This $v$ is not the momentum velocity of the previous section, which uses the same letter.) Both $m$ and $v$ are averages, so $\beta_1$ and $\beta_2$ are the fractions of history retained, with defaults $0.9$ and $0.999$. The squaring in $v$ is elementwise, so each parameter gets its own scale.
 
 Both averages start at zero, which biases them low at first. At the very first step, $m = 0.1\, g$, a tenth of the true gradient. Adam corrects this by dividing by $1 - \beta^t$, where $t$ counts updates of this parameter from one:[^fn-adam-bias-correction]
 
@@ -126,15 +126,15 @@ $$\theta \leftarrow \theta - \eta\, \frac{\hat{m}}{\sqrt{\hat{v}} + \epsilon},$$
 
 with $\epsilon$ a tiny constant, $10^{-8}$ by default, that prevents division by zero when the squared-gradient estimate is zero. A missing gradient, `None`, skips the update altogether; a present array of zeros still runs the update.
 
-The thing to see in that formula is the ratio. For a parameter whose gradient is steady, $\hat{m} \approx g$ and $\sqrt{\hat{v}} \approx |g|$, so the ratio is about $\pm 1$ and the parameter moves by about $\eta$ per step regardless of how large its gradient is. On the ravine, this normalization makes the first movements of $x$ and $y$ nearly equal despite their different gradient magnitudes. Later movements depend on the histories stored in both averages. The price is two extra numbers per parameter, $m$ and $v$, kept alive between steps.
-
 ::: {.column-margin}
 ![](assets/images/diagrams/07_optimizers-margin-memory.svg){width="100%" fig-alt="AdamW 16-byte parameter memory breakdown showing 4 bytes each for weights, gradients, first moments, and second moments."}
 
 *AdamW quadruples parameter memory footprint: 16 bytes per scalar weight in FP32.*
 :::
 
-![**Optimization trajectories in an ill-conditioned ravine**: On an anisotropic loss surface ($100x^2 + y^2$), plain SGD oscillates violently across the steep walls while making negligible progress along the gentle valley floor. AdamW computes coordinate-wise adaptive step sizes from first and second gradient moments, driving directly toward the global minimum. The right panel counts the 16 bytes per parameter that AdamW keeps in float32: weight, gradient, and two moments.](assets/images/diagrams/07_ravine-optimization.svg){#fig-ravine-optimization width="100%" fig-alt="Contour plot of an elongated loss ravine comparing two optimization trajectories, SGD zig-zagging between steep walls and AdamW taking an efficient direct path to the center, beside a panel listing the four 4-byte values AdamW stores per parameter."}
+The thing to see in that formula is the ratio. For a parameter whose gradient is steady, $\hat{m} \approx g$ and $\sqrt{\hat{v}} \approx |g|$, so the ratio is about $\pm 1$ and the parameter moves by about $\eta$ per step regardless of how large its gradient is. On the ravine, this normalization makes the first movements of $x$ and $y$ nearly equal despite their different gradient magnitudes. Later movements depend on the histories stored in both averages. The price is two extra numbers per parameter, $m$ and $v$, kept alive between steps.
+
+![**Optimization trajectories in an ill-conditioned ravine (schematic)**: On an anisotropic loss surface ($\tfrac{1}{2}(100x^2 + y^2)$), plain SGD oscillates across the steep walls while making slow progress along the gentle valley floor. AdamW computes coordinate-wise adaptive step sizes from first and second gradient moments, so its early steps are nearly equal in both directions. The sketch omits the overshoot that AdamW can show near the minimum. The right panel counts the 16 bytes per parameter that AdamW keeps in float32: weight, gradient, and two moments.](assets/images/diagrams/07_ravine-optimization.svg){#fig-ravine-optimization width="100%" fig-alt="Contour plot of an elongated loss ravine comparing two optimization trajectories, SGD zig-zagging between steep walls and AdamW taking an efficient direct path to the center, beside a panel listing the four 4-byte values AdamW stores per parameter."}
 
 ### Weight decay and adaptive scaling
 
@@ -159,19 +159,13 @@ For the weight above, an adaptive update of $0.1$ therefore gives $0.999-0.1=0.8
 
 ### What a learning rate means
 
-Selecting and tuning the learning rate $\eta$ is the single most sensitive hyperparameter decision in deep learning systems, directly governing training stability and convergence speed. Because SGD and adaptive optimizers apply the learning rate to fundamentally different mathematical quantities—unnormalized gradient vectors vs. normalized, scale-invariant direction vectors—the effective meaning of $\eta$ changes between optimizer families. The two families give $\eta$ different units, which is why their customary values differ by about a factor of ten. For SGD the step is $\eta g$, so a safe rate depends on the curvature of the loss. The ravine above diverged along its steep axis for any $\eta$ above $2/100$; a loss with ten times that curvature would need a rate ten times smaller. There is no universal SGD rate, only a rate for a given loss. For Adam the normalized step $\hat m / (\sqrt{\hat v} + \epsilon)$ has magnitude close to one when a coordinate's gradients agree in sign and less when they do not, so $\eta$ approximately bounds how far any parameter moves in one step, whatever the scale of its gradient (Kingma and Ba, 2015). That is why an Adam rate carries between models more readily than an SGD rate. TinyTorch's defaults follow the usual convention, $0.01$ for SGD and $0.001$ for Adam and AdamW, and the course milestones use those values: SGD at 0.01 for the digit networks of [Synthesis I](synthesis_01.qmd#sec-milestone-1) and [Synthesis II](synthesis_02.qmd#sec-milestone-2), and Adam at 0.001 for the attention routing task; the TinyGPT runs raise AdamW to between 0.002 and 0.008.
+The learning rate $\eta$ affects both whether training is stable and how fast it converges. SGD applies it to the unnormalized gradient, and Adam applies it to a normalized direction, so the two families give $\eta$ different units. That is why their customary values differ by about a factor of ten. For SGD the step is $\eta g$, so a safe rate depends on the curvature of the loss. The ravine above diverged along its steep axis for any $\eta$ above $2/100$; a loss with ten times that curvature would need a rate ten times smaller. There is no universal SGD rate, only a rate for a given loss. For Adam the normalized step $\hat m / (\sqrt{\hat v} + \epsilon)$ has magnitude close to one when a coordinate's gradients agree in sign and less when they do not, so $\eta$ approximately bounds how far any parameter moves in one step, whatever the scale of its gradient (Kingma and Ba, 2015). That is why an Adam rate carries between models more readily than an SGD rate. TinyTorch's defaults follow the usual convention, $0.01$ for SGD and $0.001$ for Adam and AdamW, and the course milestones use those values: SGD at 0.01 for the digit networks of [Synthesis I](synthesis_01.qmd#sec-milestone-1) and [Synthesis II](synthesis_02.qmd#sec-milestone-2), and Adam at 0.001 for the attention routing task; the TinyGPT runs raise AdamW to between 0.002 and 0.008.
 
 The batch size moves the rate as well. Averaging $B$ independent per-example gradients divides the variance of the estimate by $B$, so a larger batch gives a more reliable direction and can support a larger step. Goyal and colleagues (2017) turned this into a rule for SGD: when the batch grows by a factor of $k$, multiply the learning rate by $k$, and ramp the rate up over the first few epochs. With it they trained ResNet-50 on ImageNet at batches of up to 8,192 images without losing accuracy, and accuracy fell at larger batches. The rule is an empirical regularity for a family of models, not a law, and it is the reason a learning rate reported without its batch size is incomplete.
 
 ---
 
 ## The Code
-
-::: {.column-margin}
-![](assets/images/diagrams/07_optimizers-margin-source.svg){width="100%" fig-alt="Source code mapping card for Module 07 Optimizers showing file path, exported package, and tested primitives."}
-
-*Source Code Mapping: Module 07 extracts SGD with momentum, Adam moment trackers, and AdamW decoupled weight decay directly from the working repository.*
-:::
 
 ### The base class, and why `zero_grad()` sets `None`
 
@@ -183,11 +177,17 @@ Because `backward()` accumulates gradients via `+=`, omitting `optimizer.zero_gr
 
 Clearing must remove the previous objective's gradient without removing the optimizer's history. The `backward()` traversal from @sec-autograd accumulates into `.grad`, so a second batch otherwise adds to the previous batch's gradient. Assigning `None` releases the parameter's reference to its gradient array instead of filling it with zeros.[^fn-zero-grad-set-to-none] TinyTorch's backward traversal allocates a zero buffer when it first reaches the parameter, then adds the incoming contribution. The avoided work is the explicit clearing pass; the next backward pass still initializes storage.
 
-[^fn-zero-grad-set-to-none]: In PyTorch, calling \texttt{zero\_grad} with \texttt{set\_to\_none=True} frees gradient memory buffers rather than filling them with zeros. This eliminates memory bandwidth overhead by skipping zero-fill memory writes; subsequent backward operations allocate and write gradients without reading previous zeros across the memory bus.
+[^fn-zero-grad-set-to-none]: In PyTorch, calling `zero_grad` with `set_to_none=True` frees gradient memory buffers rather than filling them with zeros. This eliminates memory bandwidth overhead by skipping zero-fill memory writes; subsequent backward operations allocate and write gradients without reading previous zeros across the memory bus.
 
 The constructor copies the supplied parameter list, retains the original tensors, and rejects duplicates so the same tensor cannot be updated twice in one step. It preserves existing parameter gradient state without clearing any gradients already present. `zero_grad()` clears the gradients. `step()` is left for each subclass to define.
 
 {{< include _listings/07_optimizers/Optimizer.qmd >}}
+
+::: {.column-margin}
+![](assets/images/diagrams/07_optimizers-margin-source.svg){width="100%" fig-alt="Source code mapping card for Module 07 Optimizers showing file path, exported package, and tested primitives."}
+
+*Source Code Mapping: Module 07 extracts SGD with momentum, Adam moment trackers, and AdamW decoupled weight decay directly from the working repository.*
+:::
 
 Parameters must have `requires_grad=True` before the forward pass that will be differentiated. TinyTorch layer parameters (such as `Linear.weight` and `Linear.bias`) enable this flag at construction, while arbitrary tensors default to `requires_grad=False`. The optimizer does not mutate `requires_grad`; it simply stores references to the tensors passed to it. `Function.apply` inspects `requires_grad` during the forward pass to build the autograd graph. If a tensor was evaluated with `requires_grad=False`, running `backward()` produces no gradient for it, and the optimizer step leaves its data untouched. The optimizer also does not discover parameters by traversing the computation graph: a tensor omitted from `params` will never be updated, even if autograd computed its gradient. @Lst-optimizers-recording demonstrates how `requires_grad` controls gradient generation and optimizer updates.
 
@@ -239,7 +239,7 @@ Run SGD on the ravine from $(1,1)$ with $\eta=0.019$ and `momentum=0.9`, supplyi
 
 ### AdamW
 
-The standard optimizer for modern foundation models—including GPT, LLaMA, and Vision Transformers—is **AdamW** (Loshchilov & Hutter, 2019). By applying weight decay directly to parameter buffers rather than blending it into gradient moment accumulators, AdamW restores true scale-invariant regularization across all weights. AdamW replaces SGD's one velocity buffer with a pair of arrays per parameter tensor. A $(2,3)$ weight therefore has $(2,3)$ first- and second-moment arrays, but only one integer update count: all entries of that tensor receive a gradient together. The elementwise arithmetic supplies a different scale for each scalar weight without requiring a separate learning-rate setting for each one.
+**AdamW** (Loshchilov & Hutter, 2019) is a standard optimizer for transformer models, including GPT, LLaMA, and Vision Transformers. It applies weight decay directly to the parameters instead of blending it into the moment estimates, so every weight that has a gradient is multiplied by the same factor $1 - \eta\lambda$ before the adaptive update is subtracted. AdamW replaces SGD's one velocity buffer with a pair of arrays per parameter tensor. A $(2,3)$ weight therefore has $(2,3)$ first- and second-moment arrays, but only one integer update count: all entries of that tensor receive a gradient together. The elementwise arithmetic supplies a different scale for each scalar weight without requiring a separate learning-rate setting for each one.
 
 On the same ravine, start AdamW at $(1,1)$ with $\eta=0.1$ and `weight_decay=0.0` to isolate adaptive scaling. After 100 steps, both coordinates are approximately $0.002937$. This is a reproducible result for this loss and these settings, not evidence that AdamW permits an arbitrary learning rate. The gradient history and the numerical-stability term still affect the trajectory.
 
@@ -391,5 +391,5 @@ An optimizer reads each parameter's gradient and changes the array held by that 
 
 - **Kingma and Ba** (2015). "[Adam: a method for stochastic optimization](https://arxiv.org/abs/1412.6980)." *ICLR*. The moment estimates, the bias correction, and the bound on the effective step used above.
 - **Loshchilov and Hutter** (2019). "[Decoupled weight decay regularization](https://arxiv.org/abs/1711.05101)." *ICLR*. Why decay folded into Adam's gradient is not the same as decay applied to the weights, the difference AdamW makes.
-- **Sutskever et al.** (2013). "[On the importance of initialization and momentum in deep learning](https://proceedings.mlr.press/v28/sutskever13.html)." *ICML*. Momentum's role in training deep networks, with the velocity form this chapter implements.
+- **Sutskever et al.** (2013). "[On the importance of initialization and momentum in deep learning](https://proceedings.mlr.press/v28/sutskever13.html)." *ICML*. Momentum's role in training deep networks. The paper places the learning rate inside the velocity, and this chapter, like PyTorch, applies it afterward. The two agree while the rate is constant.
 - **Goyal et al.** (2017). "[Accurate, large minibatch SGD: training ImageNet in 1 hour](https://arxiv.org/abs/1706.02677)." *arXiv*. The linear scaling rule and warmup discussed with learning rates above.

@@ -116,7 +116,7 @@ The plugin extracts `WHAT:`, `WHY:`, and `STUDENT LEARNING:` (or `HOW:`) section
 ## 🏃 Running Tests
 
 ### Fast Developer Test Suite (Recommended)
-Skips slow training loops and long benchmark runs (< 2 minutes, ~1,400 tests):
+Skips slow training loops and long benchmark runs (< 2 minutes, ~2,260 tests):
 ```bash
 pytest -m "not slow" -q
 ```
@@ -143,7 +143,7 @@ pytest tests/integration/ -v
 ```
 
 ### Pre-Release Quality Gates
-Evaluates all 33 architectural, pedagogical, and structural release gates:
+Evaluates all 34 architectural, pedagogical, and structural release gates:
 ```bash
 python tools/release_check.py --fast
 ```

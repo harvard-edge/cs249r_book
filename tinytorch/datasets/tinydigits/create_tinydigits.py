@@ -14,7 +14,6 @@ Target sizes:
 """
 
 import numpy as np
-rng = np.random.default_rng(7)
 import pickle
 from pathlib import Path
 
@@ -32,8 +31,8 @@ def create_tinydigits():
     print(f"   Range: [{images.min():.3f}, {images.max():.3f}]")
     print(f"   ✓ Normalized to [0, 1]")
 
-    # Set random seed for reproducibility
-    rng = np.random.default_rng(7)
+    # The legacy generator with seed 42 reproduces the shipped files exactly.
+    rng = np.random.RandomState(42)
 
     # Create balanced splits
     train_images, train_labels = [], []

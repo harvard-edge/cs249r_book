@@ -65,6 +65,12 @@ Release body. Omit any section that has no entries for a given release.
 - `Engine.solve` checks an execute-in-place MCU's training state against SRAM;
   LoRA keeps the frozen base weights in flash.
 
+### Bug Fixes
+
+- `calc_canfd_frame_bits` charges the CRC delimiter, and a stuff bit that
+  follows BRS, at the data rate, where ISO 11898-1:2015 sends them. An 8-byte
+  frame is 32 nominal plus 115 data bits (was 34 plus 113), 55.0 us at 1/5 Mbps.
+
 ### Breaking Changes
 
 - `Systems.Fabrics.InfiniBand_GXDR` is now `Systems.Fabrics.InfiniBand_GDR`,
