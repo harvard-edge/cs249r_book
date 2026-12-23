@@ -5,7 +5,7 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, isByokCleared, KEY_NOT_CLEARED, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
@@ -27,8 +27,6 @@ export class SettingsManager {
         sliderValue: 1,
         selectedDropdownValue: "",
         checkboxes: {},
-        modalDisplayed: false,
-        pushContent: false,
         customAPI: {
           provider: "",
           endpoint: "",
@@ -39,13 +37,12 @@ export class SettingsManager {
         }
       };
       this.loadSettings();
-      this.initializeMenuBehavior();
     }
     this.isInitializing = false;
   }
 
   // Connects the controls to the stored settings, then sends the current system
-  // prompt and settings to index.js. Call it once.
+  // prompt and settings to actions.js. Call it once.
   init() {
     this.isInitializing = true;
     if (!this.isNoSlider) {
@@ -80,7 +77,7 @@ export class SettingsManager {
       this.initializeCustomAPISettings();
       this.initializeLearnerPreferences();
 
-      this.dispatchAndUpdate("init", true);
+      this.sendSystemPrompt();
       this.dispatchAndUpdate_settings("init", true);
     } else {
       const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
@@ -113,7 +110,7 @@ export class SettingsManager {
         if (slider) slider.value = String(level);
         this.updateSlider(level);
         this.isInitializing = initializing;
-        if (!initializing) this.dispatchAndUpdate('learnerPreferences', level);
+        if (!initializing) this.sendSystemPrompt();
       }
       refresh();
     });
@@ -133,15 +130,15 @@ export class SettingsManager {
     });
   }
 
-  // Sends the system prompt to index.js. The arguments are not used.
-  dispatchAndUpdate(key, value) {
+  // Sends the system prompt to actions.js.
+  sendSystemPrompt() {
     const event = new CustomEvent("aiActionCompleted", {
       detail: { type: "system_prompt", text: this.generateSystemPrompt() },
     });
     window.dispatchEvent(event);
   }
 
-  // Sends the settings to index.js and confirms the change to the reader.
+  // Sends the settings to actions.js and confirms the change to the reader.
   dispatchAndUpdate_settings(key, value) {
     const event = new CustomEvent("aiActionCompleted", {
       detail: {
@@ -212,7 +209,7 @@ export class SettingsManager {
     this.saveSettings();
 
     if (id === "show-answers") {
-      this.dispatchAndUpdate(id, isChecked);
+      this.sendSystemPrompt();
     } else {
       this.dispatchAndUpdate_settings(id, isChecked);
     }
@@ -299,9 +296,6 @@ export class SettingsManager {
         if (["number", "string"].includes(typeof saved.sliderValue) && saved.sliderValue !== "" && Number.isInteger(slider) && slider >= 0 && slider <= 3) {
           this.settings.sliderValue = slider;
         }
-        for (const key of ["modalDisplayed", "pushContent"]) {
-          if (typeof saved[key] === "boolean") this.settings[key] = saved[key];
-        }
         if (typeof saved.selectedDropdownValue === "string" && saved.selectedDropdownValue.length <= 1024) {
           this.settings.selectedDropdownValue = saved.selectedDropdownValue;
         }
@@ -328,18 +322,16 @@ export class SettingsManager {
 
     const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
     if (this.settings.customAPI.saveLocally !== true || isGithubIo) this.settings.customAPI.apiKey = '';
-    if (typeof readActiveByokConfig === "function") {
-      const byok = readActiveByokConfig();
-      if (byok?.enabled) {
-        this.settings.customAPI = {
-          provider: byok.provider === "openrouter" ? "open-router" : byok.provider,
-          endpoint: byok.endpoint,
-          model: byok.model,
-          apiKey: byok.apiKey,
-          saveLocally: Boolean(byok.saveLocally && !isGithubIo),
-          enabled: true,
-        };
-      }
+    const byok = readActiveByokConfig();
+    if (byok?.enabled) {
+      this.settings.customAPI = {
+        provider: byok.provider === "openrouter" ? "open-router" : byok.provider,
+        endpoint: byok.endpoint,
+        model: byok.model,
+        apiKey: byok.apiKey,
+        saveLocally: Boolean(byok.saveLocally && !isGithubIo),
+        enabled: true,
+      };
     }
     const preferenceLevel = readLearnerPreferences().level;
     // A valid shared preference takes precedence after reader edits.
@@ -355,9 +347,6 @@ export class SettingsManager {
 
   initializeDifficultyDropdown() {
     const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
-    difficultyDropdowns.forEach(dropdown => {
-    });
-    
     difficultyDropdowns.forEach(dropdown => {
       if (!dropdown.dataset.initialized) {
         const currentLevel = dropdown.querySelector('.current-difficulty-level');
@@ -438,7 +427,7 @@ export class SettingsManager {
           return;
         }
 
-        dropdownHandler.handleDifficultySelection(dropdown, index, aiMessageComponent);
+        dropdownHandler.handleDifficultySelection(dropdown, index);
       });
     });
 
@@ -449,58 +438,6 @@ export class SettingsManager {
         options.classList.add('hidden');
       }
     });
-  }
-
-  updatePushContent(isPushed) {
-    this.settings.pushContent = isPushed;
-    this.saveSettings();
-    
-    const menu = this.allShadow.querySelector('#text-selection-menu');
-    const isMenuOpen = menu && menu.classList.contains('translate-x-0');
-    
-    if (isMenuOpen) {
-      if (isPushed && window.innerWidth >= 1180) {
-        document.body.style.marginRight = '400px';
-      } else {
-        document.body.style.marginRight = '0';
-      }
-      document.body.style.transition = 'margin-right 0.3s ease-in-out';
-    } else if (window.innerWidth < 1180) {
-      document.body.style.marginRight = '0';
-    }
-  }
-
-  initializeMenuBehavior() {
-    const toggle = this.shadowEle.querySelector('#push-content-toggle');
-    
-    if (!toggle) {
-      console.warn('Push content toggle not found');
-      return;
-    }
-    
-    const isPushEnabled = this.settings.pushContent || false;
-    
-    toggle.checked = isPushEnabled;
-    document.body.classList.toggle('push-content-enabled', isPushEnabled);
-    document.body.classList.toggle('push-content-disabled', !isPushEnabled);
-    
-    toggle.addEventListener('change', (e) => {
-      const isPushed = e.target.checked;
-      this.updatePushContent(isPushed);
-    });
-    
-    window.addEventListener('menuDisplayModeChanged', (e) => {
-      const isPushed = e.detail.pushContent;
-      document.body.classList.toggle('push-content-enabled', isPushed);
-      document.body.classList.toggle('push-content-disabled', !isPushed);
-    });
-    
-    const menuToggle = this.allShadow.querySelector('#menu-toggle');
-    if (menuToggle) {
-      menuToggle.addEventListener('change', (e) => {
-        document.body.classList.toggle('menu-open', e.target.checked);
-      });
-    }
   }
 
   initializeDifficultyDropdownToggle() {
@@ -694,11 +631,9 @@ export class SettingsManager {
     });
 
     openRouterSsoButton?.addEventListener("click", () => {
-      if (typeof startOpenRouterPKCE === "function") {
-        void startOpenRouterPKCE().catch((err) => {
-          showPopover(this.shadowEle, err?.message || "Could not start OpenRouter SSO", "error");
-        });
-      }
+      void startOpenRouterPKCE().catch((err) => {
+        showPopover(this.shadowEle, err?.message || "Could not start OpenRouter SSO", "error");
+      });
     });
 
     if (typeof window !== "undefined") {
@@ -753,6 +688,7 @@ export class SettingsManager {
   }
 
   resetCustomAPISettings() {
+    const erased = this.settings.customAPI.apiKey || this.unerasedKey;
     this.settings.customAPI = {
       provider: "",
       endpoint: "",
@@ -763,19 +699,20 @@ export class SettingsManager {
     };
     
     this.saveSettings(this.settings.customAPI);
-    if (typeof clearByokConfig === "function") {
-      this.isSyncingByok = true;
-      try { clearByokConfig(); } finally { this.isSyncingByok = false; }
-    }
+    this.isSyncingByok = true;
+    try { clearByokConfig(); } finally { this.isSyncingByok = false; }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
     
-    showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
+    const cleared = isByokCleared();
+    this.unerasedKey = cleared ? null : erased;
+    if (cleared) showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
+    else showPopover(this.shadowEle, KEY_NOT_CLEARED, "error", 8000);
   }
 
   // Applies and stores the service, then tells the reader panel. Returns false,
   // with nothing changed, if the key does not fit the provider's format.
   updateCustomAPI(provider, endpoint, model, apiKey, saveLocally, enabled) {
-    if (enabled && apiKey && typeof validateByokKeyFormat === "function") {
+    if (enabled && apiKey) {
       const check = validateByokKeyFormat(provider || "google-gemini", apiKey);
       if (!check.valid) {
         showPopover(this.shadowEle, check.reason, "error");
@@ -793,29 +730,38 @@ export class SettingsManager {
     };
     
     // A key that another tab stored since stays, and this tab keeps its own for the session.
-    const keepStored = typeof keepsStoredKey === "function" && keepsStoredKey(previous, this.settings.customAPI);
+    // A key that this tab failed to erase is not another tab's: compare as if it were
+    // still in use here.
+    const { unerasedKey } = this;
+    const keepStored = unerasedKey
+      ? keepsStoredKey({ ...previous, apiKey: unerasedKey, saveLocally: true }, { ...this.settings.customAPI, apiKey: apiKey || unerasedKey })
+      : keepsStoredKey(previous, this.settings.customAPI);
     if (keepStored) this.settings.customAPI.saveLocally = false;
     this.saveSettings(keepStored ? undefined : this.settings.customAPI);
-    if (typeof saveByokConfig === "function") {
-      this.isSyncingByok = true;
-      try {
-        saveByokConfig({
-          enabled: Boolean(enabled),
-          provider: provider || "google-gemini",
-          endpoint: endpoint || "",
-          model: model || "",
-          apiKey: apiKey || "",
-          saveLocally: this.settings.customAPI.saveLocally,
-        }, { keepStored });
-      } finally {
-        this.isSyncingByok = false;
-      }
+    this.isSyncingByok = true;
+    try {
+      saveByokConfig({
+        enabled: Boolean(enabled),
+        provider: provider || "google-gemini",
+        endpoint: endpoint || "",
+        model: model || "",
+        apiKey: apiKey || "",
+        saveLocally: this.settings.customAPI.saveLocally,
+      }, { keepStored });
+    } finally {
+      this.isSyncingByok = false;
     }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
     // With this tab's key erased, use the service that another tab remembered.
     if (keepStored && !apiKey) window.dispatchEvent(new Event("socratiq:byok-changed"));
     
-    if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
+    // If another tab stored a key of its own, that one is meant to stay.
+    // The warning comes again at the next change if the key is still there.
+    const erased = !this.settings.customAPI.apiKey && !keepStored && (previous.apiKey || this.unerasedKey);
+    this.unerasedKey = erased && !isByokCleared() ? erased : null;
+    if (this.unerasedKey) {
+      showPopover(this.shadowEle, KEY_NOT_CLEARED, "error");
+    } else if (enabled && previous.apiKey && byokNeedsKey(this.settings.customAPI)) {
       showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
     } else if (enabled && provider && endpoint) {
       showPopover(this.shadowEle, `Custom API configured: ${this.settings.customAPI.provider}`, "success");

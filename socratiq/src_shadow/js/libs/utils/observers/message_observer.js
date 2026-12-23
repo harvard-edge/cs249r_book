@@ -106,7 +106,7 @@ export class MessageObserver {
           contentContainer.id = 'markdown-preview';
         }
 
-        this.dropdownHandler.handleDifficultySelection(dropdown, index, aiMessageComponent);
+        this.dropdownHandler.handleDifficultySelection(dropdown, index);
       });
     });
 

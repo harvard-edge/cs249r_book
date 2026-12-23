@@ -71,6 +71,13 @@ run the commands from the repository root.
 4. Publish the book and check a chapter in each volume.
 5. Publish SocratiQ. Only now announce features that the new guides describe.
 
+**🌐 All · 🚀 Publish (Live)** can do steps 4 and 5 in one run. Dispatch it on
+`dev` with `deploy_book` and `deploy_socratiq` on. It publishes SocratiQ last, as a
+separate run on `main` with the same checks, and only if nothing before it
+failed. Both options are off by default. You cannot check the chapters in
+between, so publish the two by hand when the self-check markup or section
+anchors have changed.
+
 If step 1 fails for a later release, do not publish the book yet. First
 release a SocratiQ version that handles both the old and new pages and confirm
 it is live. Then publish the book. Drop support for the old pages in a later

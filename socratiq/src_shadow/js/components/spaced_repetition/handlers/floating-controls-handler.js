@@ -1,36 +1,12 @@
 // Floating toolbar for the flashcard modal. It appears when the regular control
 // row scrolls out of view, and its buttons click the regular controls.
-// The caller must also call setupEventListeners after construction.
 export class FloatingControlsHandler {
     constructor(modal) {
         this.modal = modal;
         this.shadowRoot = modal.shadowRoot;
 
-        if (!this.checkRequiredElements()) {
-            throw new Error("Required elements not found in DOM");
-        }
-
         this.setupFloatingControls();
-    }
-
-    checkRequiredElements() {
-        const requiredSelectors = [
-            '#sr-modal-content',
-            '#sr-sidebar',
-            '#sr-modal-content-container',
-            '#sr-controls-container'
-        ];
-
-        const missingElements = requiredSelectors.filter(selector => {
-            const element = this.shadowRoot.querySelector(selector);
-            if (!element) {
-                console.error(`Missing required element: ${selector}`);
-                return true;
-            }
-            return false;
-        });
-
-        return missingElements.length === 0;
+        this.setupEventListeners();
     }
 
     setupFloatingControls() {
@@ -170,7 +146,7 @@ export class FloatingControlsHandler {
         
         floatingControls.querySelector('#floating-stats').addEventListener('click', () => {
             this.shadowRoot.querySelector('#showStats')?.click();
-            const statsSection = this.shadowRoot.querySelector('#statsSection');
+            const statsSection = this.shadowRoot.querySelector('#statsView');
             if (statsSection) {
                 statsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
@@ -201,4 +177,4 @@ export class FloatingControlsHandler {
             }, 100);
         });
     }
-} 
+}

@@ -1,7 +1,7 @@
 // The Add Context button of the chat input. Its menu offers the same kinds of items as
 // the @ menu in smartInput.js.
 
-import {addToCopyContainer} from './send_text_highlight.js';
+import {addToCopyContainer} from './quoted-passages.js';
 import {searchTaxonomyItems} from '../../../../src_shared/taxonomy-map.js';
 
 export function insertContextButton(shadowRoot) {

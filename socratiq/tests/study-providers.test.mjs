@@ -40,7 +40,8 @@ test('a failed partial stream is surfaced without appending a second provider', 
   settings({}); const called = [];
   globalThis.fetch = async url => {called.push(url); return new Response(frame('Constructed partial') + 'data: {"error":{"message":"Constructed failure"}}\n');};
   let observed = '';
-  await assert.rejects(async () => {for await (const chunk of tryMultipleProvidersStream({prompt:'Constructed prompt'})) observed += chunk;}, /Constructed failure/);
+  await assert.rejects(async () => {for await (const chunk of tryMultipleProvidersStream({prompt:'Constructed prompt'})) observed += chunk;},
+    error => error.incomplete && /Constructed failure/.test(error.cause.message));
   assert.equal(observed, 'Constructed partial'); assert.equal(called.length, 1);
 });
 test('disabled custom API does not suppress the configured provider', async () => {
@@ -238,4 +239,25 @@ test('custom Gemini uses mode-specific endpoints with consistent rate limit hand
     'https://constructed.invalid/models/example:streamGenerateContent?alt=sse',
     'https://constructed.invalid/models/example:generateContent',
   ]);
+});
+
+test('a connection that breaks after some text marks the answer as incomplete', async () => {
+  const personal = {customAPI: {enabled: true, provider: 'openai', model: 'constructed', apiKey: 'constructed-key', saveLocally: true, endpoint: 'https://constructed.invalid/v1/chat/completions'}};
+  for (const config of [{}, personal]) {
+    globalThis.window = undefined;
+    settings(config);
+    const answer = async text => {
+      globalThis.fetch = async () => new Response(new ReadableStream({
+        start(controller) { if (text) controller.enqueue(new TextEncoder().encode(frame(text) + '\n')); },
+        // Runs once the text above has been read.
+        pull(controller) { controller.error(new TypeError('Constructed connection reset')); },
+      }, {highWaterMark: 0}), {headers: {'content-type': 'text/event-stream'}});
+      let seen = '';
+      try { for await (const chunk of tryMultipleProvidersStream({prompt: 'Constructed prompt'})) seen += chunk; }
+      catch (error) { return {seen, incomplete: Boolean(error.incomplete)}; }
+    };
+    assert.deepEqual(await answer('Partial'), {seen: 'Partial', incomplete: true});
+    // Without any text there is nothing to keep, so Study tools show passages of the page.
+    assert.deepEqual(await answer(''), {seen: '', incomplete: false});
+  }
 });

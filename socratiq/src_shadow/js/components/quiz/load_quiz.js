@@ -1,23 +1,10 @@
 // Draws a quiz as a chat message, shows its result, and reconnects the quizzes of a
-// saved chat. index.js imports this file, so it is imported here only when needed.
+// saved chat.
 
 import { validQuiz, sourceForQuote } from './validation.js';
 import {createButtonGroup} from './create_quiz_button_grp'
 import { enhanceQuizSubmit } from './quiz-storage.js';
 import { initializePersistentTooltips } from '../tooltip/persistentTooltip.js';
-let cachedSaveChatHistory = null;
-
- async function saveIndexChatHistory() {
-    if (!cachedSaveChatHistory) {
-      const { saveChatHistory } = await import('../../index.js');
-      cachedSaveChatHistory = saveChatHistory;
-      await saveChatHistory();
-    }
-
-    else {
-       await cachedSaveChatHistory();
-    }
-  }
 
 function attachQuizSubmitListener(button, handler) {
     let pending = false;
@@ -36,12 +23,7 @@ function attachQuizSubmitListener(button, handler) {
     button.addEventListener('click', listener);
 }
 
-export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attributes='', contentWithSources=null, context=null) {
-    // Earlier section callers passed captured context in the source-list slot.
-    if (!context && contentWithSources && !Array.isArray(contentWithSources)) {
-        context = contentWithSources;
-        contentWithSources = context.content?.sources || null;
-    }
+export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWithSources = null, context = null, quizType = 'section'} = {}) {
     const quizPageUrl = context?.url || window.location.href;
     const sourcePageUrls = [...new Set((contentWithSources || []).map(source => source.pageUrl).filter(Boolean))];
     const quizForm = shadowRoot.querySelector('#quiz-form');
@@ -53,10 +35,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         quizForm.setAttribute('role', 'status');
         quizForm.textContent = 'No usable quiz was generated. Try another passage or generate a new quiz.';
         return;
-    }
-
-    if (attributes && attributes['final-review']) {
-        quizForm.classList.add('final-review-quiz');
     }
 
     const generateUniqueId = () => {
@@ -86,12 +64,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
             background-color: #333;
         }
 
-        .final-review-quiz {
-            background-color: #EFE4D4;  /* Lighter version of #E0C9A6 */
-            padding: 20px;
-            border-radius: 8px;
-        }
-
     `;
     shadowRoot.appendChild(style);
 
@@ -101,7 +73,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         quizForm.classList.add('socratiq-quiz');
         
         quizForm.setAttribute('data-quiz', JSON.stringify(quizData));
-        quizForm.setAttribute('chapter-title', chapterTitle);
+        quizForm.setAttribute('data-quiz-type', quizType);
         quizForm.setAttribute('data-quiz-title', title);
         quizForm.setAttribute('data-context-url', quizPageUrl);
         quizForm.setAttribute('data-source-page-urls', JSON.stringify(sourcePageUrls));
@@ -213,7 +185,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         const buttonGroup = createButtonGroup(shadowRoot);
         quizForm.appendChild(buttonGroup);
 
-        window.dispatchEvent(new CustomEvent('quizSubmitted'));
+        window.dispatchEvent(new CustomEvent('quizSubmitted', {detail: {form: quizForm}}));
     }
 
     function handleExplanationRequest() {
@@ -231,7 +203,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
     // Cancel the generation scroll and show the question in its final layout.
     // This also avoids motion for readers who request reduced animation.
     quizForm.querySelector('h4')?.scrollIntoView({behavior: 'instant', block: 'start'});
-    await saveIndexChatHistory();
 }
 
 // Show precisely the selection captured before the IndexedDB transaction.
@@ -289,7 +260,7 @@ async function handleReinitializedQuizSubmit(event, form, quizTitle) {
                     handleReinitializedExplanation(form);
                 }, { once: true });
 
-                window.dispatchEvent(new CustomEvent('quizSubmitted'));
+                window.dispatchEvent(new CustomEvent('quizSubmitted', {detail: {form}}));
                 
             },
             form,
@@ -324,7 +295,7 @@ async function handleReinitializedExplanation(form) {
 export function reinitializeQuizButtons(shadowRoot) {
     const aiMessages = shadowRoot.querySelectorAll('.ai-message-chat');
     
-    aiMessages.forEach((message, index) => {
+    aiMessages.forEach((message) => {
         const quizForm = message.querySelector('.socratiq-quiz');
         const submitButton = message.querySelector('.socratiq-quiz-submit');
 

@@ -117,7 +117,6 @@ export function copy_download(shadowEle, clone) {
                 
                 const params = new URLSearchParams(window.location.search);
                 params.set('shared_messages', encodedContent);
-                params.set('widget_access', 'true');
                 
                 const shareURL = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
                 
@@ -191,23 +190,7 @@ export function copy_download(shadowEle, clone) {
                               clone.querySelector('.text-sm.text-zinc-800')?.textContent || 
                               clone.textContent;
 
-                const modal = SpacedRepetitionModal.instance;
-                if (!modal) {
-                    throw new Error('Spaced repetition modal not initialized');
-                }
-
-                const result = await modal.storageHandler.addFlashcardsFromText(content);
-
-                if (result.success) {
-                    const count = result.flashcards.length;
-                    showPopover(shadowEle, `Created ${count} flashcard${count === 1 ? '' : 's'}!`, "success", 3000);
-                } else {
-                    showPopover(shadowEle, "Failed to create flashcards", "error", 3000);
-                }
-
-            } catch (error) {
-                console.error('Failed to create flashcards:', error);
-                showPopover(shadowEle, "Error creating flashcards", "error", 3000);
+                await SpacedRepetitionModal.instance.addCardsFromText(content);
             } finally {
                 setTimeout(() => {
                     srButton.disabled = false;

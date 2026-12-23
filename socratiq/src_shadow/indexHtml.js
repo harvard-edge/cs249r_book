@@ -17,11 +17,10 @@ export const htmlContent = `
 
   <!-- Overlay container with fixed positioning -->
   <div class="fixed inset-0 z-9999" style="pointer-events: none;">
-    <!-- Slide-out menu container -->
+    <!-- Study tools panel -->
     <div id="text-selection-menu"
-      class="absolute right-0 top-0 h-full transform translate-x-full duration-300 ease-in-out"
+      class="absolute right-0 top-0 h-full transform translate-x-0"
       style="width: 100%; max-width: 400px; pointer-events: auto;">
-      <!-- Actual slide-out menu with defined max-width -->
       <div class="p-4 bg-gray-100 dark:bg-zinc-700 shadow-lg rounded-lg h-full flex flex-col overflow-auto"
         style="max-width: 400px; background-color: var(--socratiq-hover, #fcf8f9); border-left: 1px solid var(--socratiq-border, #d8c5cb); box-shadow: 0 22px 64px rgba(31,14,22,0.22);">
 
@@ -171,8 +170,8 @@ export const htmlContent = `
                 </svg>
               </button>
               <button id='copy-btn' class="w-6 h-6 p-1 mr-1 flex items-center justify-center hover:text-blue-700"
-                title="Copy"><svg id="copy-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
-                  stroke-width="1.5" stroke="currentColor">
+                title="Copy"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"
+                  stroke-width="1.5" stroke="currentColor" class="icons">
                   <path stroke-linecap="round" stroke-linejoin="round"
                     d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 0 1 1.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 0 0-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 0 1-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 0 0-3.375-3.375h-1.5a1.125 1.125 0 0 1-1.125-1.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H9.75" />
                 </svg>
@@ -315,20 +314,7 @@ export const htmlContent = `
     </div>
 
 
-    <label for="menu-toggle" id="toggleButton"
-      class="cursor-pointer p-4 bg-blue-500 text-white absolute top-1/2 right-0 transform -translate-y-1/2"
-      style="pointer-events: auto; transform: translateY(-50%) translateX(-5px); z-index:9999">
-      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"
-        class="w-6 h-6">
-        <path stroke-linecap="round" stroke-linejoin="round"
-          d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
-      </svg>
-    </label>
-
   </div>
-
-  <!-- Hidden checkbox to hold the state -->
-  <input type="checkbox" id="menu-toggle" class="hidden" />
 
   <style>
     .no-scrollbar::-webkit-scrollbar {
@@ -651,21 +637,6 @@ export const htmlContent = `
             <strong>Using SocratiQ AI:</strong> The shared AI service uses Groq. Custom AI requests use only the provider you select.
           </p>
         </div>
-      </div>
-
-      <!-- Add this at the top of the settings modal -->
-      <div class="mb-3 border-b border-zinc-200 dark:border-zinc-700 pb-2.5">
-        <label class="flex items-center justify-between">
-          <span class="text-sm font-medium text-zinc-900 dark:text-zinc-300">
-            Push content when menu opens
-          </span>
-          <div class="relative inline-block w-10 mr-2 align-middle select-none">
-            <input type="checkbox" id="push-content-toggle" 
-              class="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer"/>
-            <label for="push-content-toggle" 
-              class="toggle-label block overflow-hidden h-6 rounded-full bg-gray-300 cursor-pointer"></label>
-          </div>
-        </label>
       </div>
 
       <!-- Difficulty Level Dropdown -->

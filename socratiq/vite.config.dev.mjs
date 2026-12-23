@@ -22,7 +22,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 4175,
     open: process.stdout.isTTY && process.env.BROWSER !== 'none'
-      ? fixture + '/index.html?socratiq=true' : false,
+      ? fixture + '/index.html' : false,
     headers,
     fs: {allow: ['src_shadow', 'src_shared', 'node_modules'].map(dir => resolve(root, dir))},
   },

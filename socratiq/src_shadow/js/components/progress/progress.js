@@ -72,7 +72,7 @@ export async function removeElementById(clone, elementId) {
 }
 
 // Shows every check mark that is still hidden.
-export function revealSVGs(clone) {
+function revealSVGs(clone) {
   if(turnOffProgress) return
 
   const svgElements = clone.querySelectorAll("svg.hidden");
@@ -107,7 +107,7 @@ function addItem(shadowEle, text, index) {
 }
 
 // Polls for an element. If the time runs out, the callback is never called.
-export function waitForElementToDisplay(
+function waitForElementToDisplay(
   selector,
   clone,
   callback,

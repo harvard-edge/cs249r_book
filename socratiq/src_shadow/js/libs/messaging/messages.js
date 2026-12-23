@@ -23,7 +23,7 @@ export function get_message_element(shadowEle, type, ele='') {
     if (type === 'ai') {
       if (!ele) {
         clone = cloneElementById(shadowEle, "ai-message", '', 'message-container');
-        const currentDifficulty = window.current_difficulty || 1;
+        const currentDifficulty = window.current_difficulty ?? 1;
         clone.setAttribute('data-difficulty', currentDifficulty);
         updateDropdownText(clone, currentDifficulty);
       } else {

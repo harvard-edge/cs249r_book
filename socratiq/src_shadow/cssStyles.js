@@ -1,11 +1,10 @@
 // All styles for the Study tools shadow root, as one string that index.js injects.
-// Tailwind utilities, KaTeX and Boarding.js styles come first so the rules here win.
+// Tailwind utilities and KaTeX styles come first so the rules here win.
 
 import utilities from './resources/study-utilities.css?inline';
 import katex from 'katex/dist/katex.min.css?inline';
-import {boardingStyles} from './js/libs/utils/boarding-styles.js';
 
-export const styles = `${utilities}\n${katex}\n${boardingStyles}
+export const styles = `${utilities}\n${katex}
 
 /* SIMPLE THEME SYSTEM - NO !important */
 :host,
@@ -149,23 +148,12 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     z-index: 9999;
     position: fixed;
   }
-  
-  
+
   /* If the icons class is for SVGs within the buttons, adjust their size here */
   .icons {
       width: 24px; /* Adjust SVG size as needed */
       height: 24px; /* Adjust SVG size as needed */
       margin: auto;
-  }
-  .icon-tiny
-  {
-      width: 12px; /* Adjust SVG size as needed */
-      height: 12px; /* Adjust SVG size as needed */
-  }
-  
-  .icons-left {
-    width: 24px; /* Adjust SVG size as needed */
-    height: 24px; /* Adjust SVG size as needed */
   }
   /*  */
   
@@ -210,33 +198,14 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
       overflow-x: auto; /* Enable horizontal scrolling on small devices */
     }
   }
-  
-  
+
   /* iframe */
   
   /* body {
       margin: 0;
       padding: 0;
   } */
-  
-  /* .iframe-container {
-      position: relative;
-      background-color: transparent ;
-      max-width: 200px;
-      border: none;
-      max-height: fit-content;
-      overflow: hidden;
-      border: 2px solid black;
-      overflow: visible;
-      max-height: 300px; 
-      overflow-y: auto; 
-      box-sizing: border-box;
-      background-color: #fff;
-  
-  } */
-  
-  
-  
+
   #markdown-preview {
       /* min-width: 50px; */
       width: 100%;
@@ -283,26 +252,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
       overflow-wrap: break-word !important;
       max-width: 100% !important;
   }
-    
-    .iframe-container .markdown-preview {
-      border: none;
-      max-height: 300px; /* set maximum height */
-      overflow-y: auto; /* show scrollbars when needed */
-    }
-  
-    
-  
-  
-  
-  
-  
-  .button-row{
-      display: flex;
-      justify-content: last baseline;
-      gap: 10px;
-      flex-direction: row;
-      background-color: transparent;
-  }
   
   #quiz-form {
       margin-bottom: 1rem; /* Tailwind class mb-4 */
@@ -337,8 +286,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     .submit-quiz-btn:hover {
       background-color: var(--socratiq-accent-strong, #74132f); /* Tailwind class hover:bg-blue-600 */
     }
-    
-  
+
     #quiz form{
       display: block;
       /* flex-direction: column; */
@@ -358,7 +306,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
       text-align: center; /* Tailwind class text-center */
     }
     
-    details > .spoiler-content,
     details > p,
     details > em {
       color: var(--socratiq-text, #1f2328);
@@ -375,18 +322,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
       color: #f87171;
       margin-left: 8px;
   }
-  
-  
-  /* Style adjustments */
-   .icon-button {
-      cursor: pointer;
-      padding: 10px 20px;
-      background-color: #000; /* Make buttons black */
-      color: #fff; /* Text color white for contrast */
-      border: none;
-      border-radius: 5px;
-      margin: 20px;
-    }
   /* ///////////////////////////////////////////////////////////////////// */
       /* General styles for the slider */
     input[type=range] {
@@ -400,15 +335,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
       opacity: 0.9;
       transition: opacity .2s; /* Transition for the slider */
     }
-    
-  /* Initially hide the popup div */
-  
-  /* Show the popup div when hovering over the button or the popup div itself */
-  .hover-btn:hover + .popup-content, .popup-content:hover {
-    visibility: visible;
-    opacity: 1;
-    transition-delay: 0s; /* Make popup appear immediately */
-  }
     
     /* Style for Webkit browsers like Chrome, Safari */
     input[type=range]::-webkit-slider-thumb {
@@ -449,53 +375,13 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
       background: var(--socratiq-accent, #74132f);
     }
   
-    /* Show the popup div on hover */
-    .hover-btn:hover + .popup-content, .popup-content:hover {
-      display: block;
-    }
-  
     /* Style for the slider */
     .slider {
       width: 100%;
       margin: 20px 0;
       
     }
-  
-    /* Slider labels */
-    .slider-labels {
-      display: flex;
-      justify-content: space-between;
-    }
-  
-    /* Style adjustments for checkboxes */
-    .checkbox-container {
-      margin: 10px 0;
-    }
-  
-    /* Making the icons black, assuming SVG icons */
-    .icon-button img {
-      filter: brightness(0) invert(0); /* A general way to make images black */
-    }
-  
-    .icon-button {
-      color: white;
-      margin: auto;
-    }
-  
-    .button-and-popup-container {
-      position: relative;
-      display: inline-block; /* Or any other display type that suits your layout */
-    }
-    
-    .settings-button:hover + .popup-content,
-  .popup-content:hover {
-    visibility: visible; /* Show the popup */
-    opacity: 1;
-    transition: opacity 0.5s ease;
-    transition-delay: 0s; /* React immediately when hovered */
-  }
-  
-  
+
   /* Initially hide the modal */
   .modal {
     display: none;
@@ -518,9 +404,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     left: 50%;
     transform: translate(-50%, -50%);  
   } */
-  
-  
-  
+
   #popover-container .overflow-auto {
     max-height: 250px;
     overflow: auto;
@@ -550,26 +434,13 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     text-decoration: none;
     cursor: pointer;
   }
-  
-  
-  
+
   @keyframes fadeInUp {
     from { opacity: 0; transform: translateY(20px); }
     to { opacity: 1; transform: translateY(0); }
   }
-  @keyframes fadeOutDown {
-    from { opacity: 1; transform: translateY(0); }
-    to { opacity: 0; transform: translateY(20px); }
-  }
   .animate-fadeInUp {
     animation: fadeInUp 0.5s ease-out forwards;
-  }
-  .animate-fadeOutDown {
-    animation: fadeOutDown 0.5s ease-out forwards;
-  }
-  
-  .rotate-180 {
-    transform: rotate(180deg);
   }
   
   /* 
@@ -577,7 +448,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     top: -0.3rem; 
   } */
 
-    
     #enter-btn {
   transition: transform 0.2s ease, color 0.2s ease;
 }
@@ -594,8 +464,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
 #enter-btn:hover svg {
   transform: rotate(-45deg) scale(1.1);
 }
-  
-  
+
   /* HEADINGS LISTS */
   
   /* Overriding Tailwind styles with higher specificity */
@@ -634,8 +503,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
       padding: 0;           /* Removes the default padding */
       margin: 0;            /* Removes the default margin */
     }
-    
-  
+
     /* LIGHT MODE // / // DARK MODE */
     
     .dark-mode {
@@ -654,48 +522,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   .dark-mode a {
       color: var(--link-color);
   }
-  
-  .dark-mode .secondary-background {
-      /* background-color: var(--secondary-background-color); */
-  }
-  
-  .dark-mode .bordered {
-      /* border: 1px solid var(--border-color); */
-  }
-  
-  
-  .light-mode {
-    --background-color: #ffffff;
-    --text-color: #333333;
-    --border-color: #ddd;
-    --link-color: var(--socratiq-accent, #8e1537);
-    --secondary-background-color: #f9f9f9;
-  }
-  
-  .light-mode {
-    background-color: var(--background-color);
-    color: var(--text-color);
-  }
-  
-  .light-mode a {
-    color: var(--link-color);
-  }
-  
-  .light-mode .secondary-background {
-    background-color: var(--secondary-background-color);
-  }
-  
-  .light-mode .bordered {
-    border: 1px solid var(--border-color);
-  }
-  
-  
-  .icon-mini {
-    height: 1rem;
-    width: 1rem;
-  }
-  
-  
+
   /* Add the CSS class for the button */
   .followup-button {
     cursor: pointer; /* Optional: Changes the mouse cursor on hover */
@@ -705,15 +532,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   .followup-button:hover {
     color: var(--socratiq-accent, #8e1537);
   }
-  
-  
-  #menu-toggle:checked~label {
-    background-color: var(--socratiq-accent-strong, #74132f);
-    /* Darker shade for active state */
-  }
-  
 
-  
   #input-container {
     position: relative;
   }
@@ -750,13 +569,11 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     display: flex;
     align-items: center;
   }
-  
-  
+
   #copy-container.hidden {
     display: none !important; /* Hide copy-container when no items are present */
   }
-  
-  
+
   @keyframes inner-pulse {
     0% {
       box-shadow: inset 0 0 10px rgba(var(--socratiq-accent-rgb, 142, 21, 55), 0.7), inset 0 0 20px rgba(var(--socratiq-accent-rgb, 142, 21, 55), 0.5);
@@ -773,8 +590,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     animation: inner-pulse 1.5s ease-in-out infinite;
     border-radius: 6px;
   }
-  
-  
+
   #context-button,
   #quiz-button,
   #flashcards-button {
@@ -826,17 +642,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     }
   }
   
-  .big-quiz-btn-disabled {
-    background-color: #666 !important;
-    color: #ccc !important;
-    cursor: not-allowed !important;
-  }
-  
-  .big-quiz-btn-disabled:hover {
-    background-color: #666 !important;
-    color: #ccc !important;
-  }
-  
   /* smart input */
   
   .at-mentions-dropup {
@@ -859,13 +664,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   
   .at-mention-item {
     transition: background-color 0.2s;
-  }
-  
-  .hidden-mention {
-    display: none !important;
-    position: absolute !important;
-    visibility: hidden !important;
-    pointer-events: none !important;
   }
   
   .folder-filters {
@@ -1006,8 +804,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     opacity: 0;
     transition: opacity 0.2s;
   } */
-  
-  
+
   /* prev chats */
   #popover-container {
     z-index: 102;  
@@ -1044,7 +841,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
     box-shadow: 0 0 0 2px rgba(var(--socratiq-accent-rgb, 142, 21, 55), 0.2);
   }
 
-
   /* Customize scrollbar for Webkit browsers (Chrome, Safari, etc.) */
 #message-container::-webkit-scrollbar {
   width: 4px; /* thin scrollbar */
@@ -1071,7 +867,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   scrollbar-color: var(--socratiq-accent, #8e1537) transparent;
   overflow-x: hidden; /* hide horizontal scrollbar */
 }
-
 
 .mermaid-container {
     background-color: #f8f9fa;
@@ -1115,200 +910,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
 
 .ink-mde-details {
   display: none !important;
-}
-
-.sr-notification {
-    background: white;
-    border-radius: 4px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-    margin: 8px;
-    padding: 12px;
-    min-width: 200px;
-    animation: slideIn_2 0.3s ease-out;
-}
-
-.sr-notification-content {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.sr-spinner {
-    width: 16px;
-    height: 16px;
-    border: 2px solid #f3f3f3;
-    border-top: 2px solid var(--socratiq-accent, #8e1537);
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-}
-
-
-@keyframes slideIn_2 {
-    from {
-        transform: translateX(100%);
-        opacity: 0;
-    }
-    to {
-        transform: translateX(0);
-        opacity: 1;
-    }
-}
-
-.sr-notification.success {
-    background: #e6ffe6;
-    border-left: 4px solid #28a745;
-}
-
-.sr-notification.error {
-    background: #ffe6e6;
-    border-left: 4px solid #dc3545;
-}
-
-.sr-notification.saving {
-    background: #e6f3ff;
-    border-left: 4px solid var(--socratiq-accent, #8e1537);
-}
-
-.save-button-content {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-}
-
-
-#saveCard:disabled {
-    opacity: 0.75;
-    cursor: not-allowed;
-}
-     .boarding-highlight {
-        background: rgba(255, 255, 255, 0.1);
-        border-radius: 4px;
-        box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.5);
-    }
-
-    .boarding-popover {
-        background: var(--socratiq-bg, #ffffff);
-        color: var(--socratiq-text, #1f2328);
-        border-radius: 8px;
-        box-shadow: 0 2px 15px rgba(0, 0, 0, 0.2);
-        padding: 20px;
-        max-width: 300px;
-    }
-
-    .boarding-popover-title {
-        font-size: 18px;
-        font-weight: bold;
-        margin-bottom: 10px;
-        color: var(--socratiq-text, #1f2328);
-    }
-
-    .boarding-popover-description {
-        font-size: 14px;
-        line-height: 1.5;
-        margin-bottom: 15px;
-        color: var(--socratiq-muted, #6b7280);
-    }
-
-    .boarding-button {
-        background: var(--socratiq-accent, #8e1537);
-        color: white;
-        border: none;
-        padding: 8px 16px;
-        border-radius: 4px;
-        cursor: pointer;
-    }
-
-    .boarding-button:hover {
-        background: var(--socratiq-accent-strong, #74132f);
-    }
-
-#floating-ai-btn .menu-item {
-  display: flex !important;
-  align-items: center !important;
-  padding: 8px 16px !important;
-  gap: 8px !important;
-  cursor: pointer !important;
-  transition: transform 0.2s ease !important;
-}
-
-#floating-ai-btn .menu-item:hover {
-  transform: scale(1.05) !important;
-}
-
-#floating-ai-btn {
-  padding: 2px !important;
-  background: rgb(75, 85, 99) !important;
-  border-radius: 4px !important;
-  min-width: 140px !important;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.1) !important;
-}
-
-#floating-ai-btn .menu-divider {
-  height: 1px !important;
-  background: rgba(255, 255, 255, 0.1) !important;
-  margin: 4px 0 !important;
-}
-
-/* Boarding.js specific styles */
-.socratiq-onboarding .boarding-popover,
-.sr-onboarding .boarding-popover {
-    max-width: 300px !important;
-    max-height: 80vh !important;
-    overflow-y: auto !important;
-    position: fixed !important;
-    background: var(--socratiq-bg, #ffffff) !important;
-    color: var(--socratiq-text, #1f2328) !important;
-    border-radius: 8px !important;
-    box-shadow: 0 2px 15px rgba(0, 0, 0, 0.2) !important;
-    padding: 20px !important;
-    z-index: 99999 !important;
-    word-break: break-word !important;
-    transform-origin: center center !important;
-    transition: opacity 0.3s ease-in-out !important;
-}
-
-/* Prevent content from causing unwanted scrolling */
-.socratiq-onboarding .boarding-popover-content,
-.sr-onboarding .boarding-popover-content {
-    max-height: calc(80vh - 100px) !important;
-    overflow-y: auto !important;
-    scrollbar-width: thin !important;
-    padding-right: 5px !important;
-}
-
-/* Custom scrollbar for the popover content */
-.socratiq-onboarding .boarding-popover-content::-webkit-scrollbar,
-.sr-onboarding .boarding-popover-content::-webkit-scrollbar {
-    width: 4px !important;
-}
-
-.socratiq-onboarding .boarding-popover-content::-webkit-scrollbar-track,
-.sr-onboarding .boarding-popover-content::-webkit-scrollbar-track {
-    background: transparent !important;
-}
-
-.socratiq-onboarding .boarding-popover-content::-webkit-scrollbar-thumb,
-.sr-onboarding .boarding-popover-content::-webkit-scrollbar-thumb {
-    background: rgba(0, 0, 0, 0.2) !important;
-    border-radius: 4px !important;
-}
-
-/* Ensure popovers stay within viewport bounds */
-@media screen and (max-width: 768px) {
-    .socratiq-onboarding .boarding-popover,
-    .sr-onboarding .boarding-popover {
-        max-width: 260px !important;
-        font-size: 14px !important;
-    }
-}
-
-/* Add these new styles */
-.push-content-enabled #mybody {
-  transition: margin-left 0.3s ease-in-out;
-}
-
-.push-content-enabled.menu-open #mybody {
-  margin-left: -400px; /* Adjust based on your menu width */
 }
 
 /* Toggle switch styles */
@@ -1379,20 +980,12 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
 :host([data-theme="dark"]) .at-mentions-dropup,
 :host([data-socratiq-theme="dark"]) .folder-filters,
 :host([data-theme="dark"]) .folder-filters,
-:host([data-socratiq-theme="dark"]) .folder-btn,
-:host([data-theme="dark"]) .folder-btn,
 :host([data-socratiq-theme="dark"]) .folder-filter,
 :host([data-theme="dark"]) .folder-filter,
-:host([data-socratiq-theme="dark"]) #context-search,
-:host([data-theme="dark"]) #context-search,
-:host([data-socratiq-theme="dark"]) #context-results > div,
-:host([data-theme="dark"]) #context-results > div,
 :host([data-socratiq-theme="dark"]) .results-container,
 :host([data-theme="dark"]) .results-container,
 :host([data-socratiq-theme="dark"]) .at-mention-item,
-:host([data-theme="dark"]) .at-mention-item,
-:host([data-socratiq-theme="dark"]) .mention-item,
-:host([data-theme="dark"]) .mention-item {
+:host([data-theme="dark"]) .at-mention-item {
   background: var(--socratiq-study-surface-elevated, #161b22) !important;
   background-color: var(--socratiq-study-surface-elevated, #161b22) !important;
   color: var(--socratiq-study-text, #e6edf3) !important;
@@ -1413,15 +1006,11 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   color: var(--socratiq-study-text, #e6edf3) !important;
 }
 :host([data-socratiq-theme="dark"]) #newDeckBtn,
-:host([data-theme="dark"]) #newDeckBtn,
-:host([data-socratiq-theme="dark"]) #createDeckBtn,
-:host([data-theme="dark"]) #createDeckBtn {
+:host([data-theme="dark"]) #newDeckBtn {
   color: var(--socratiq-accent, #E85D75) !important;
 }
 :host([data-socratiq-theme="dark"]) #socratiq-knowledge-graph-modal > div,
 :host([data-theme="dark"]) #socratiq-knowledge-graph-modal > div,
-:host([data-socratiq-theme="dark"]) #knowledge-graph-modal > div,
-:host([data-theme="dark"]) #knowledge-graph-modal > div,
 :host([data-socratiq-theme="dark"]) .knowledge-graph-sidebar,
 :host([data-theme="dark"]) .knowledge-graph-sidebar,
 :host([data-socratiq-theme="dark"]) .knowledge-graph-actions,
@@ -1530,7 +1119,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   #sr-modal-content_inner > .grid {
     display: flex;
     flex-direction: column;
-    margin-top: 28px;
+    margin-top: 44px;
     gap: 8px;
     overflow-y: auto !important;
   }

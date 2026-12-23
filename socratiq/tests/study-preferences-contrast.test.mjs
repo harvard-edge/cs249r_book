@@ -13,7 +13,7 @@ test('production study learner preference text meets normal-text contrast in bot
   const server = createServer((request, response) => {
     if (request.url === '/study.js') {response.setHeader('Content-Type', 'text/javascript'); response.end(bundle); return;}
     response.setHeader('Content-Type', 'text/html');
-    response.end('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><body><main><h1>Constructed contrast fixture</h1><p>A textbook passage.</p></main><script>window.__SOCRATIQ_EMBEDDED__=true</script><script type="module" src="/study.js"></script></body></html>');
+    response.end('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><body><main><h1>Constructed contrast fixture</h1><p>A textbook passage.</p></main><script type="module" src="/study.js"></script></body></html>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await testBrowser.launch({headless: true});

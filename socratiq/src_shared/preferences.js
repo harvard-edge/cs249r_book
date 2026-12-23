@@ -1,7 +1,7 @@
 // Local learner preferences, shared by the focused reader and lazy study workspace.
-export const PREFERENCES_KEY = 'socratiq_learner_preferences_v1';
-export const SELECTION_CLIP_KEY = 'socratiq_selection_clip_v1';
-export const PREFERENCE_LIMITS = Object.freeze({background: 1200, instructions: 800});
+const PREFERENCES_KEY = 'socratiq_learner_preferences_v1';
+const SELECTION_CLIP_KEY = 'socratiq_selection_clip_v1';
+const PREFERENCE_LIMITS = Object.freeze({background: 1200, instructions: 800});
 export const SELECTION_CLIP_OPTIONS = Object.freeze([
   {id: 'explain', label: 'Explain this', shortLabel: 'Explain this', default: true},
   {id: 'ask', label: 'Ask…', shortLabel: 'Ask…', default: true},
@@ -22,7 +22,7 @@ let temporaryClipActions = null;
 const clean = (value, limit) => typeof value === 'string'
   ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, limit) : '';
 
-export function normalizeClipActions(input) {
+function normalizeClipActions(input) {
   if (!Array.isArray(input)) return [...DEFAULT_CLIP_ACTIONS];
   const valid = SELECTION_CLIP_OPTIONS
     .map(option => option.id)

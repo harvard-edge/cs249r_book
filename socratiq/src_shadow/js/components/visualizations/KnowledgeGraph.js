@@ -2,7 +2,6 @@ import * as d3 from 'd3';
 import { enableTooltip } from '../tooltip/tooltip.js';
 
 import { generateProgressReport } from '../progressReport/progressReport.js';
-import { getDBInstance } from '../../libs/utils/indexDb.js';
 import { getAllChapterMapEntries } from '../../libs/utils/tocExtractor.js';
 import { escapeSidebarText } from '../../utils/sanitize.js';
 import { TAXONOMY_GROUPS, resolveChapterTaxonomy } from '../../../../src_shared/taxonomy-map.js';
@@ -117,27 +116,6 @@ export class KnowledgeGraph {
             return '#8e1537';
         }
         return '#999';
-    }
-
-    async getChapterSummaries() {
-        try {
-            const dbManager = await getDBInstance();
-            if (!dbManager) {
-                throw new Error('Database not initialized');
-            }
-            
-            const summaries = {};
-            const allSummaries = await dbManager.getAll('chapterSummaries');
-            
-            allSummaries.forEach(summary => {
-                summaries[summary.chapterId] = summary;
-            });
-            
-            return summaries;
-        } catch (error) {
-            console.error('Error getting chapter summaries:', error);
-            return {};
-        }
     }
 
     async initData() {
@@ -1475,7 +1453,7 @@ export class KnowledgeGraph {
             .on('mouseover', (event, d) => {
                 this.showNodeTooltip(event, d);
             })
-            .on('mouseout', (event, d) => {
+            .on('mouseout', () => {
                 this.hideNodeTooltip();
             })
             .on('click', (event, d) => {
@@ -2173,7 +2151,7 @@ function createLoadingSpinner() {
     spinner.appendChild(style);
     return spinner;
 }
-export function showKnowledgeGraph(shadowRoot) {
+function showKnowledgeGraph(shadowRoot) {
     if (!modalInstance) {
         const modal = document.createElement('div');
         modal.id = 'socratiq-knowledge-graph-modal';

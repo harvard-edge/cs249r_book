@@ -22,7 +22,7 @@
     }
 }
 
-export function removeElementByHtmlId(id, shadowEle) {
+function removeElementByHtmlId(id, shadowEle) {
     const elementsToRemove = shadowEle.querySelectorAll(`#${id}`);
     elementsToRemove.forEach(element => {
         element.remove();

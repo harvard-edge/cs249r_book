@@ -7,6 +7,7 @@ import {readFile} from 'node:fs/promises';
 import {createServer as createHttpServer} from 'node:http';
 import {createHash} from 'node:crypto';
 import {createServer} from 'vite';
+import {expect} from '@playwright/test';
 import {testBrowser} from './study-test-browser.mjs';
 import {safeSourceUrl, safeSourcePosition} from '../src_shadow/js/components/tooltip/source-url.js';
 
@@ -257,5 +258,19 @@ test('complete built widget preserves validated HTTPS navigation through an inte
     await action.click();
     await page.waitForURL('https://example.test/constructed-source');
     assert.deepEqual(httpsNavigations, ['https://example.test/constructed-source']);
+  });
+});
+
+test('a source link to another page scrolls to the passage and keeps the rest of the address', {timeout: 90000}, async () => {
+  const link = '/constructed-other-page/?keep=1#section';
+  await builtFixture(link, 700, async ({page, action}) => {
+    await action.click();
+    await expect.poll(() => page.evaluate(() => window.scrollY), {timeout: 30000}).toBe(700);
+    assert.equal(page.url(), bundleOrigin + link);
+    assert.equal(await page.locator('#widget-chat-container').isHidden(), true, 'Study tools stay closed');
+    const id = await page.locator('main p').getAttribute('data-fuzzy-id');
+    await page.goto(`${bundleOrigin}/constructed-other-page/?scroll-to=${encodeURIComponent(id)}&keep=1#section`);
+    await expect(page.locator('main .custom-reference-highlight')).toHaveText(/^Training adjusts/, {timeout: 30000});
+    assert.equal(page.url(), bundleOrigin + link);
   });
 });

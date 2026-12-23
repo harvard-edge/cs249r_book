@@ -43,7 +43,7 @@ function ensureTooltipStyles(shadowRoot) {
     }
 }
 
-function createTooltipTemplate(shadowRoot) {
+function createTooltipTemplate() {
     const tooltip = document.createElement('div');
     tooltip.className = 'tooltip-container-socratiQ';
     tooltip.style.cssText = `
@@ -103,7 +103,7 @@ function handleMouseEnter(event) {
 
     let tooltip = document.querySelector('.tooltip-container-socratiQ');
     if (!tooltip) {
-        tooltip = createTooltipTemplate(shadowEl);
+        tooltip = createTooltipTemplate();
     }
 
     tooltip.textContent = tooltipText;

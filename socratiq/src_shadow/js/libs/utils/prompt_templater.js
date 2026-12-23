@@ -1,7 +1,7 @@
 /**
  * Fill {{variable}} placeholders in a prompt from the matching keys of data.
  * A placeholder with no matching key stays in the prompt and logs a warning.
- * Used by index.js for the progress report prompt.
+ * Used by answers/progress-report.js for the progress report prompt.
  */
 export function fillPromptTemplate(prompt, data) {
     if (!prompt || !data) {

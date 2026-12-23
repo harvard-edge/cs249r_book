@@ -1,83 +1,84 @@
 import * as d3 from 'd3';
 
-// D3 views in the flashcard window: a network of decks and cards, and a heatmap of
-// activity by date.
+// How well a card is known, from its latest rating. The index is the level.
+const LEVELS = [
+    { label: 'Not reviewed', color: 'rgba(247, 230, 234, 0.85)' },
+    { label: 'Reset or hard', color: 'rgba(233, 155, 178, 0.85)' },
+    { label: 'Good', color: 'rgba(181, 61, 95, 0.85)' },
+    { label: 'Memorized', color: 'rgba(92, 14, 36, 0.85)' }
+];
+const DECK_COLOR = 'rgba(75, 85, 99, 0.7)';
+
+function cardLevel({ lastRating }) {
+    if (lastRating === null) return 0;
+    return lastRating < 3 ? 1 : lastRating === 3 ? 2 : 3;
+}
+
+// D3 views in the flashcard window: a network of decks and cards, and a calendar of
+// reviews. Create it after the window; openCard is called with a clicked card.
 export class FlashcardVisualization {
-    constructor(shadowRoot) {
+    constructor(shadowRoot, openCard) {
         this.shadowRoot = shadowRoot;
-        this.width = 600;
-        this.height = 400;
+        this.openCard = openCard;
+        // Wide enough for the 13 months of the calendar.
+        this.width = 780;
+        this.height = 480;
         this.margin = { top: 20, right: 20, bottom: 30, left: 40 };
-        this.svg = null;
-        this.tooltip = null;
-        this.simulation = null;
-        this.initialized = false;
         this.currentView = 'network';
-        this.chapterSets = null;
-        this.reviewData = null;
-        this.isDark = false;
+        this.decks = [];
+        this.chapterSets = new Map();
+        this.reviewData = {};
+        this.initialize();
+    }
+
+    get isDark() {
+        return this.shadowRoot.host.getAttribute('data-socratiq-theme') === 'dark';
     }
 
     getTextColor() {
         return this.isDark ? '#9ca3af' : '#6b7280';
     }
 
-    updateTheme() {
-        const hostElement = this.shadowRoot.host;
-        const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
-        this.isDark = currentTheme === 'dark';
+    // Stores the decks and their cards by deck number, and redraws.
+    setLibrary(decks, chapterSets) {
+        this.decks = decks;
+        this.chapterSets = chapterSets;
+        this.draw();
+    }
+
+    // Stores the number of reviews by date, and redraws.
+    setActivity(reviewData) {
+        this.reviewData = reviewData;
+        this.draw();
     }
 
     showNetworkView() {
         this.currentView = 'network';
-        this.updateTheme();
-        if (this.chapterSets) {
-            this.svg.selectAll('*').remove();
-            this.drawNetworkGraph();
-        }
+        this.draw();
     }
 
     showHeatmapView() {
         this.currentView = 'heatmap';
-        this.updateTheme();
-        if (this.reviewData) {
-            this.svg.selectAll('*').remove();
-            this.drawHeatmap();
-        }
+        this.draw();
     }
 
-    update(data) {
-        if (!this.initialized && !this.initialize()) return;
-        // data must match currentView: a Map of deck to cards for the network view, or
-        // counts by date for the heatmap.
-        
-        this.updateTheme();
-        
-        if (this.currentView === 'network') {
-            this.chapterSets = data;
-            this.drawNetworkGraph();
-        } else {
-            this.reviewData = data;
-            this.drawHeatmap();
-        }
+    draw() {
+        this.simulation.stop();
+        this.svg.selectAll('*').remove();
+        d3.select(this.svg.node().ownerSVGElement).style('background-color', this.isDark ? '#0d1117' : '#ffffff');
+        if (this.currentView === 'network') this.drawNetworkGraph();
+        else this.drawHeatmap();
     }
 
     drawHeatmap() {
-        if (!this.reviewData) return;
-        
         const cellSize = 10;
         const cellPadding = 2;
         const today = new Date();
         const weekWidth = cellSize + cellPadding;
 
         // The range covers six months on each side of the current month.
-        const startDate = new Date(today);
-        startDate.setMonth(today.getMonth() - 6);
-        startDate.setDate(1);
-        const endDate = new Date(today);
-        endDate.setMonth(today.getMonth() + 6);
-
-        this.svg.selectAll('*').remove();
+        const startDate = new Date(today.getFullYear(), today.getMonth() - 6, 1);
+        const endDate = new Date(today.getFullYear(), today.getMonth() + 7, 0);
 
         const container = this.svg.append('g')
             .attr('transform', `translate(${this.margin.left + 30}, ${this.margin.top + 20})`);
@@ -89,18 +90,11 @@ export class FlashcardVisualization {
             .attr('fill', this.getTextColor())
             .text('Daily review activity (centered on current month)');
 
-        const monthPositions = [];
-        let monthCount = -6;
-        while (monthCount <= 6) {
-            const date = new Date(today);
-            date.setMonth(today.getMonth() + monthCount);
-            monthPositions.push({
-                month: date.toLocaleString('default', { month: 'short' }),
-                x: (monthCount + 6) * 4.5 * weekWidth,
-                current: monthCount === 0
-            });
-            monthCount++;
-        }
+        const monthPositions = d3.timeMonths(startDate, endDate).map(date => ({
+            month: date.toLocaleString('default', { month: 'short' }),
+            x: d3.timeWeek.count(startDate, date) * weekWidth,
+            current: date.getMonth() === today.getMonth() && date.getFullYear() === today.getFullYear()
+        }));
 
         container.selectAll('.month-label')
             .data(monthPositions)
@@ -161,11 +155,11 @@ export class FlashcardVisualization {
             .attr('y', d => d.date.getDay() * (cellSize + cellPadding))
             .attr('fill', d => colorScale(d.count))
             .append('title')
-            .text(d => `${d.date.toDateString()}\n${d.count} reviews`);
+            .text(d => `${d.date.toDateString()}\n${d.count} review${d.count === 1 ? '' : 's'}`);
 
         const legendY = 7 * (cellSize + cellPadding) + 20;
         const legend = container.append('g')
-            .attr('transform', `translate(${this.width - 250}, ${legendY})`);
+            .attr('transform', `translate(${this.width - 290}, ${legendY})`);
 
         legend.append('text')
             .attr('class', 'text-xs font-mono')
@@ -202,7 +196,7 @@ export class FlashcardVisualization {
             .selectAll('tspan')
             .data([
                 'How to use this heatmap:',
-                '• Darker colors indicate more review sessions',
+                '• Darker colors indicate more reviews',
                 '• Look for patterns in your study habits',
                 '• Regular, spaced practice (consistent color) is better than cramming (dark spots)',
                 '• Aim for consistent daily reviews rather than long gaps'
@@ -215,93 +209,53 @@ export class FlashcardVisualization {
     }
 
     initialize() {
-        
-        try {
-            const container = this.shadowRoot.querySelector('#visualization-container');
-            if (!container) {
-                console.error("Visualization container not found");
-                return false;
-            }
+        const container = this.shadowRoot.querySelector('#visualization-container');
+        const svg = d3.select(container)
+            .append('svg')
+            .attr('width', '100%')
+            .attr('height', '100%')
+            .attr('viewBox', `0 0 ${this.width} ${this.height}`)
+            .attr('class', 'rounded-lg shadow-lg');
 
-            const hostElement = this.shadowRoot.host;
-            const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
-            this.isDark = currentTheme === 'dark';
+        const zoom = d3.zoom()
+            .scaleExtent([0.1, 4])
+            .on('zoom', (event) => {
+                mainGroup.attr('transform', event.transform);
+            });
 
-            container.innerHTML = '';
-            
-            const svg = d3.select(container)
-                .append('svg')
-                .attr('width', '100%')
-                .attr('height', '100%')
-                .attr('viewBox', `0 0 ${this.width} ${this.height}`)
-                .attr('class', 'rounded-lg shadow-lg')
-                .style('background-color', this.isDark ? '#0d1117' : '#ffffff');
+        svg.call(zoom);
 
-            const zoom = d3.zoom()
-                .scaleExtent([0.1, 4])
-                .on('zoom', (event) => {
-                    mainGroup.attr('transform', event.transform);
-                });
+        const mainGroup = svg.append('g');
+        this.svg = mainGroup;
 
-            svg.call(zoom);
-
-            const mainGroup = svg.append('g');
-            this.svg = mainGroup;
-
-            this.tooltip = d3.select(container)
-                .append('div')
-                .attr('class', 'absolute hidden p-2 rounded shadow-lg text-sm z-50')
-                .style('pointer-events', 'none')
-                .style('background-color', this.isDark ? '#0d1117' : '#ffffff')
-                .style('color', this.isDark ? '#e6edf3' : '#1f2328')
-                .style('border', `1px solid ${this.isDark ? '#30363d' : '#d0d7de'}`);
-
-            this.simulation = d3.forceSimulation()
-                .force("link", d3.forceLink().id(d => d.id).distance(100))
-                .force("charge", d3.forceManyBody().strength(-400))
-                .force("center", d3.forceCenter(this.width / 2, this.height / 4))
-                .force("collision", d3.forceCollide().radius(d => d.radius + 5));
-
-            this.initialized = true;
-            return true;
-
-        } catch (error) {
-            console.error("Error initializing visualization:", error);
-            return false;
-        }
+        this.simulation = d3.forceSimulation();
     }
 
     drawNetworkGraph() {
-        
-        // Stop the previous simulation, which would keep running otherwise.
-        if (this.simulation) {
-            this.simulation.stop();
-        }
-    
         const container = this.svg.append("g")
             .attr("transform", `translate(${this.margin.left}, ${this.margin.top})`);
     
         const nodes = [];
         const links = [];
     
-        for (const [chapterNum, cards] of this.chapterSets) {
+        for (const { chapter: chapterNum, title } of this.decks) {
+            const cards = this.chapterSets.get(chapterNum) || [];
             nodes.push({
                 id: `chapter-${chapterNum}`,
                 type: 'chapter',
-                name: `Chapter ${chapterNum}`,
+                name: title,
                 radius: 30,
                 chapter: chapterNum,
                 cardCount: cards.length
             });
 
-            cards.forEach((card, cardIndex) => {
+            cards.forEach(card => {
                 nodes.push({
                     id: `card-${card.id}`,
                     type: 'card',
                     card: card,
-                    cardIndex: cardIndex,
                     radius: 8,
-                    quality: card.quality || 0,
+                    level: cardLevel(card),
                     chapter: chapterNum
                 });
 
@@ -332,24 +286,12 @@ export class FlashcardVisualization {
             .attr("class", "node-group")
             .style("cursor", "pointer")
             .on("click", (event, d) => {
-                if (d.type !== 'chapter') {
-                    // The modal listens for this event and opens the card.
-                    const showCardEvent = new CustomEvent('show-card', {
-                        detail: {
-                            chapterNum: d.chapter,
-                            cardIndex: d.cardIndex ?? (d.index - 1),
-                            card: d.card
-                        },
-                        bubbles: true,
-                        composed: true
-                    });
-                    this.shadowRoot.dispatchEvent(showCardEvent);
-                }
+                if (d.type === 'card') this.openCard(d.card);
             });
 
         nodeGroup.append("circle")
             .attr("r", d => d.radius)
-            .attr("fill", d => this.getNodeColor(d));
+            .attr("fill", d => d.type === 'chapter' ? DECK_COLOR : LEVELS[d.level].color);
 
         nodeGroup.append("text")
             .attr("class", "text-[10px] fill-gray-600 dark:fill-gray-300 pointer-events-none")
@@ -357,7 +299,7 @@ export class FlashcardVisualization {
             .attr("text-anchor", "middle")
             .text(d => {
                 if (d.type === 'chapter') {
-                    return this.truncateText(`Chapter ${d.chapter} (${d.cardCount})`, 20);
+                    return `${this.truncateText(d.name, 20)} (${d.cardCount})`;
                 } else {
                     const cleanQuestion = d.card.question.replace(/#\w+/g, '').trim();
                     return this.truncateText(cleanQuestion, 30);
@@ -365,29 +307,22 @@ export class FlashcardVisualization {
             });
 
         const legend = this.svg.append("g")
-            .attr("transform", `translate(${this.margin.left}, ${this.height - 160})`);
+            .attr("transform", `translate(${this.margin.left}, ${this.height - 100})`);
 
         legend.append("text")
             .attr("class", "text-xs font-mono")
             .attr("y", -20)
             .attr("fill", this.getTextColor())
-            .text("Flashcard network: Chapters (large) connected to their cards (small)");
-
-        const qualityLevels = [
-            { label: "Not Started", quality: 0 },
-            { label: "Just Started", quality: 1 },
-            { label: "Learning", quality: 2 },
-            { label: "Almost Done", quality: 3 }
-        ];
+            .text("Flashcard network: decks (large) connected to their cards (small)");
 
         const legendSpacing = 25;
-        qualityLevels.forEach((level, i) => {
+        LEVELS.forEach((level, i) => {
             const group = legend.append("g")
                 .attr("transform", `translate(0, ${i * legendSpacing})`);
 
             group.append("circle")
                 .attr("r", 6)
-                .attr("fill", this.getNodeColor({ type: 'card', quality: level.quality }));
+                .attr("fill", level.color);
 
             group.append("text")
                 .attr("class", "text-[10px]")
@@ -423,23 +358,6 @@ export class FlashcardVisualization {
             .on("end", this.dragended.bind(this)));
     }
 
-    getNodeColor(d) {
-        if (d.type === 'chapter') {
-            return 'rgba(75, 85, 99, 0.7)';
-        }
-        
-        // Crimson scale: darker means a higher review quality.
-        const blueScale = {
-            0: 'rgba(247, 230, 234, 0.85)',  // lightest crimson
-            1: 'rgba(233, 155, 178, 0.85)',
-            2: 'rgba(181, 61, 95, 0.85)',
-            3: 'rgba(142, 21, 55, 0.85)',
-            4: 'rgba(92, 14, 36, 0.85)'     // darkest crimson
-        };
-        
-        return blueScale[d.quality] || blueScale[0];
-    }
-
     dragstarted(event, d) {
         if (!event.active) this.simulation.alphaTarget(0.3).restart();
         d.fx = d.x;
@@ -460,16 +378,4 @@ export class FlashcardVisualization {
     truncateText(text, maxLength) {
         return text.length > maxLength ? text.substring(0, maxLength - 3) + '...' : text;
     }
-
-    getChapterTitle(chapter) {
-        return `Deck ${chapter}`;
-    }
-
-    // Stores new counts by date and redraws the heatmap if it is showing.
-    updateHeatmapData(reviewData) {
-        this.reviewData = reviewData;
-        if (this.currentView === 'heatmap') {
-            this.drawHeatmap();
-        }
-    }
-} 
+}

@@ -1,7 +1,7 @@
 // Enlarges a diagram from the chat in an overlay.
 
 // Shows a copy of the figure. It closes with its button, a click outside, or Escape.
-export function renderModal(shadowRoot, imageElement) {
+function renderModal(shadowRoot, imageElement) {
     const existingModal = shadowRoot.querySelector('.image-modal-overlay');
     if (existingModal) existingModal.remove();
   

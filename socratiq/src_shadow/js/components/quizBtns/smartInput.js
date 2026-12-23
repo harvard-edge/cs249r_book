@@ -1,7 +1,7 @@
 // The menu that opens when a reader types @ in the chat input. It offers the page's
 // sections, subsections and keywords, book topics, and the passage open in the reader.
 
-import {addToCopyContainer} from '../highlight_menu/send_text_highlight.js';
+import {addToCopyContainer} from '../highlight_menu/quoted-passages.js';
 import {searchTaxonomyItems} from '../../../../src_shared/taxonomy-map.js';
 let currentFilter = null;
 

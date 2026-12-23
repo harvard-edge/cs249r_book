@@ -48,9 +48,12 @@ Compared with the build of November 24, 2026:
 - Stop keeping a second copy of a remembered key in the older Study Tools settings. A copy saved by an earlier version goes away the next time you save your personal AI settings. Connecting a service for one session in the reader does not erase a key that another tab remembers while the reader is open. A tab whose chosen service has no key uses the complete service another tab has remembered, if there is one.
 - In Study Tools, turning off your personal model or erasing its key removes the key from both the current tab and this browser's saved settings. Saving an unrelated setting no longer brings back a key you cleared in another tab, and changing the model leaves a newer key from another tab in place.
 - Ask the built-in Gemini, Claude and GPT models for little or no thinking. In the reader, and for Claude in Study Tools, allow extra output for models that still think, so answers are less likely to be cut short.
-- Report an answer from a personal provider as incomplete when it is cut off, declined, interrupted or ended by an error. Study Tools previously showed some of these as complete. It now keeps the partial text of a chat answer with a note instead of reporting a network error. Copied and saved text carries the same note. It also no longer repeats a quiz request that was declined or cut off. A quiz request that fails for another reason is repeated only at the same service.
+- Report an answer from a personal provider as incomplete when it is cut off, declined, interrupted or ended by an error. Study Tools previously showed some of these as complete. It now keeps the partial text of a chat answer or progress report with a note instead of reporting a network error. Copied and saved text carries the same note. It also no longer repeats a quiz request that was declined or cut off. A quiz request that fails for another reason is repeated only at the same service.
 - Repeat a rate-limited question automatically only with the service that was busy. If you connect, change or turn off a personal model while the reader waits, press Retry to ask the current one.
 - Keep Ollama working in Study Tools after the page reloads.
+- Mark an Ollama answer as incomplete when part of it arrived damaged.
+- Say so when your key could not be erased from this browser, instead of reporting that it is gone.
+- Send your last progress evaluation only to the AI service that wrote it.
 
 ### Study chat
 
@@ -58,14 +61,32 @@ Compared with the build of November 24, 2026:
 - Save new answers and edits in the chat you have open. After you reopened a saved chat, they could replace a different one. An answer you just received is also kept when you switch chats right away.
 - Clear a chat from the screen when you delete it, so a late answer or diagram cannot save it again. "Reset SocratiQ" right after an answer no longer brings that chat back.
 - Wait for an answer to finish before you resend its edited question. Your edit stays while the answer arrives.
+- Keep the messages of both tabs when the same chat is open in two. The second tab saves its version as a new chat.
+- Keep the part of an answer that has arrived when you leave a chat before it is finished, with a note that says so.
+- Keep the text that has arrived when the connection breaks during an answer, with a note. It used to be replaced by passages from the page.
+- Leave the open chat alone when a quiz, report or answer for an earlier chat finishes late.
+- Never delete a newer chat from a list that another tab has made out of date.
+- Keep a chat on screen, and say so, when it cannot be saved before you open another one or start a new one. The chat you chose last is always the one that opens.
+- List saved chats under a readable title, and show no chats when none matches a search.
+- Scroll to the passage when a source link opens another page.
 - Press Enter to confirm Japanese, Chinese or Korean characters without sending an unfinished question.
 - Copy and download the answer on screen, never the one before it, and attach a diagram to an answer when you ask for one by editing the question.
 
 ### Quizzes and flashcards
 
 - Reject quizzes that cannot be graded, and use one grade for the result, the statistics and the report.
+- Count a quiz as cumulative only if it covers the whole page, whatever its title says.
 - Make a short quiz from the page when the AI service is unavailable.
 - Keep quiz results separate for each volume, and keep flashcard decks when you import cards or change pages.
+- Save a card from a quiz to the selected deck. Such cards used to be stored where the flashcard window could not find them. It now recovers them.
+- Save each rating, edit, move and deletion of a flashcard as you make it. If one cannot be saved, the window says so and shows the card as it was. Two tabs no longer undo each other's ratings and edits.
+- Load flashcards from earlier versions that have unusual fields, keep their tags in a separate place or store deck numbers as text.
+- Keep `<`, `>` and `&` as typed in flashcard text files. Cards that start with `#` are no longer skipped in comma-separated files.
+- Schedule reviews at most ten years ahead, so a well-known card no longer makes a downloaded library impossible to import. Import cards whose text begins with `#`.
+
+### Removed
+
+- The setting **Push content when menu opens** and the separate tour of the Study tools panel. The reader's own tour and **Guides** remain.
 
 ### Releases
 

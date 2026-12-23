@@ -6,6 +6,7 @@ const validatorURL = new URL('../src_shadow/js/components/spaced_repetition/util
 const validatorSource = await readFile(validatorURL, 'utf8');
 const validatorModule = `data:text/javascript;base64,${Buffer.from(validatorSource).toString('base64')}`;
 const { validateFlashcardImport } = await import(validatorModule);
+const { FlashCard } = await import('../src_shadow/js/components/spaced_repetition/spaced-repetition.js');
 const ankiSource = (await readFile(new URL('../src_shadow/js/components/spaced_repetition/utils/anki-converter.js', import.meta.url), 'utf8')).replace("'./import-validation.js'", JSON.stringify(validatorModule));
 const { AnkiConverter } = await import(`data:text/javascript;base64,${Buffer.from(ankiSource).toString('base64')}`);
 const backup = () => ({ chapter_card_sets: [{ chapter: 1, cards: [{ id: 'constructed-card', question: 'Constructed question', answer: 'Constructed answer', customField: { source: 'constructed fixture' } }] }] });
@@ -64,4 +65,49 @@ test('import validation rejects duplicate card ids across chapters', () => {
   assert.throws(() => validateFlashcardImport(numeric));
   const distinct = { chapter_card_sets: [{ chapter: 1, cards: [{ id: 7, question: 'Q1', answer: 'A1' }, { id: 8, question: 'Q2', answer: 'A2' }] }] };
   assert.equal(validateFlashcardImport(distinct).chapter_card_sets[0].cards.length, 2);
+});
+
+test('import shortens intervals that earlier versions let grow without limit', () => {
+  const input = backup();
+  Object.assign(input.chapter_card_sets[0].cards[0], { interval: 2000000, nextReviewDate: '+007500-01-01T00:00:00.000Z' });
+  const [card] = validateFlashcardImport(input).chapter_card_sets[0].cards;
+  assert.equal(card.interval, 3650);
+  assert.ok(Date.parse(card.nextReviewDate) - Date.now() <= 3650 * 86400000);
+});
+
+test('Anki cards that start with # survive import and a round trip', () => {
+  const cards = text => AnkiConverter.parseAnkiCSV(text).chapter_card_sets[0].cards.map(card => card.question);
+  assert.deepEqual(cards('#separator:tab\n#html:true\n#tag one\tBack one\nFront two\tBack two'), ['#tag one', 'Front two']);
+  assert.deepEqual(cards('#include <stdio.h>\tA C header\nFront two\tBack two'), ['#include <stdio.h>', 'Front two']);
+  // Without a header, the first other line tells the separator.
+  assert.deepEqual(cards('#hash,answer\nFront two,Back two'), ['#hash', 'Front two']);
+  assert.deepEqual(cards('#hash,answer'), ['#hash']);
+  assert.deepEqual(cards('# A comment, with a comma\nFront one\tBack one'), ['Front one']);
+  const input = backup();
+  input.chapter_card_sets[0].cards[0].question = '#hashtag question';
+  assert.deepEqual(cards(AnkiConverter.convertToAnkiFormat(input)), ['#hashtag question']);
+  input.chapter_card_sets[0].cards[0].question = 'a < b && c';
+  assert.deepEqual(cards(AnkiConverter.convertToAnkiFormat(input)), ['a < b && c']);
+});
+
+test('import reads deck numbers stored as text and ignores a position that is no number', () => {
+  const card = {id: 'a', question: 'Q', answer: 'A', chapter: '7', position: {toString: null, valueOf: null}};
+  const result = validateFlashcardImport({chapter_card_sets: [{chapter: '7', title: 'Constructed', cards: [card]}],
+    current_chapter: {chapter: '7', title: 'Constructed'}});
+  assert.deepEqual([result.chapter_card_sets[0].chapter, result.chapter_card_sets[0].cards[0].chapter, result.current_chapter.chapter], [7, 7, 7]);
+  assert.ok(!('position' in result.chapter_card_sets[0].cards[0]));
+  // The window checks a file, and the store checks it again.
+  assert.deepEqual(validateFlashcardImport(result), result);
+  const bare = validateFlashcardImport({chapter_card_sets: [{chapter: 1, cards: [{question: 'Q', answer: 'A'}]}]});
+  assert.deepEqual(validateFlashcardImport(bare), bare);
+  assert.throws(() => validateFlashcardImport({chapter_card_sets: [{chapter: '7', cards: []}, {chapter: 7, cards: []}]}));
+  assert.throws(() => validateFlashcardImport({chapter_card_sets: [{chapter: 'seven', cards: []}]}));
+});
+
+test('a stored field cannot replace a method of the card', () => {
+  const card = FlashCard.fromData({question: 'Q', answer: 'A', review: null, lastRating: 5, isDue: 1, note: 'kept'});
+  card.review(3);
+  assert.equal(card.lastRating, 3);
+  assert.equal(card.reviewHistory.length, 1);
+  assert.equal(card.note, 'kept');
 });

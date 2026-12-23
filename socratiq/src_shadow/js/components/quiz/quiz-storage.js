@@ -243,7 +243,7 @@ async function saveQuizResult(incorrectQuestions, score, title, quizType = 'sect
         return;
     }
     
-    const isCumulative = quizType === 'cumulative' || title.toLowerCase().includes('cumulative');
+    const isCumulative = quizType === 'cumulative';
     const metadata = {
         ...quizMetadata(title, pageUrl, sourcePageUrls),
         quizType: isCumulative ? 'cumulative' : 'section',
@@ -338,6 +338,12 @@ function captureAttempt(form) {
     return {quizData, answers, incorrectQuestions, score};
 }
 
+// 'cumulative' for a quiz about the whole page, otherwise 'section'. Quizzes saved
+// before 0.4.0 have no type, but the title of a cumulative one says so.
+export function quizTypeOf(form, title) {
+    return form.dataset.quizType || (/cumulative/i.test(title || '') ? 'cumulative' : 'section');
+}
+
 // Wraps a quiz's submit handler. It grades and saves the attempt, then calls the
 // original handler with it. The wrapper returns false, and the learner can submit
 // again, if the quiz is invalid, has unanswered questions, or could not be saved.
@@ -381,7 +387,7 @@ export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
         const radios = quizForm.querySelectorAll('input[type="radio"]');
         radios.forEach(input => { input.disabled = true; });
 
-        const quizType = quizTitle.toLowerCase().includes('cumulative') ? 'cumulative' : 'section';
+        const quizType = quizTypeOf(quizForm, quizTitle);
         
         try {
             await persistQuizSubmission(incorrectQuestions, score, quizTitle, quizType, pageUrl, sourcePageUrls, quizData, answers);
@@ -420,18 +426,6 @@ export async function getQuizStats() {
         };
     } catch (error) {
         console.error('Error getting quiz stats:', error);
-        throw error;
-    }
-}
-
-export async function getIncorrectQuestions() {
-    try {
-        const dbManager = await initDB();
-        const incorrectQuestions = await dbManager.getByKey('ongoingIncorrectQuestions', 'current');
-        
-        return incorrectQuestions ? incorrectQuestions.questions : [];
-    } catch (error) {
-        console.error('Error getting incorrect questions:', error);
         throw error;
     }
 }
@@ -611,32 +605,6 @@ async function updatePageCompletionFromCumulativeQuiz(quizTitle, score, pageUrl,
     } catch (error) {
         console.error('Error updating page completion from cumulative quiz:', error);
         if (storage) throw error;
-    }
-}
-
-// Returns undefined if the page has no quiz record, and false on a database error.
-export async function isPageCompletedByCumulativeQuiz(pageUrl) {
-    try {
-        const dbManager = await initDB();
-        const normalizedUrl = normalizeUrlForCumulativeQuiz(pageUrl);
-        const record = await dbManager.getByKey('cumulativeQuizScores', normalizedUrl);
-        return record && record.completedByCumulativeQuiz;
-    } catch (error) {
-        console.error('Error checking cumulative quiz completion:', error);
-        return false;
-    }
-}
-
-// Returns the page's quiz history record, undefined if there is none, or null on a
-// database error.
-export async function getCumulativeQuizRecord(pageUrl) {
-    try {
-        const dbManager = await initDB();
-        const normalizedUrl = normalizeUrlForCumulativeQuiz(pageUrl);
-        return await dbManager.getByKey('cumulativeQuizScores', normalizedUrl);
-    } catch (error) {
-        console.error('Error getting cumulative quiz record:', error);
-        return null;
     }
 }
 

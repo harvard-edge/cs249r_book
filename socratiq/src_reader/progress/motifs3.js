@@ -75,7 +75,7 @@ export const motifs3 = {
     shape('M-10 0L0 -10L10 0L0 10Z', gold);
     line('M-16 9L-9 16M9 -16L16 -9');
   },
-  '13_evaluation'({gold, paper, ink, col, shape, line}) {
+  '13_evaluation'({gold, paper, col, shape, line}) {
     shape('M-19 -22H19V24H-19Z', paper);
     shape('M-9 -27H9V-16H-9Z', gold);
     line('M-11 3L-3 11L11 -6', col, 6);

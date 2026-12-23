@@ -20,14 +20,14 @@ let lastTOCExtractionTime = 0;
 
 /**
  * Collect the page headings with a short text snippet each. Retries while the page has
- * no headings. Returns window.pageTOC, or an empty list, if another extraction is
+ * no headings. Returns an empty list if another extraction is
  * running or started less than a second ago. Options: contentSelector,
  * headingSelector, waitTime (ms) and maxRetries.
  */
-export async function extractPageTOC(options = {}) {
+async function extractPageTOC(options = {}) {
   const now = Date.now();
   if (tocExtractionInProgress || (now - lastTOCExtractionTime < 1000)) {
-    return window.pageTOC || [];
+    return [];
   }
   
   tocExtractionInProgress = true;
@@ -252,7 +252,7 @@ export async function saveTOCToChapterMap(tocData, url, title) {
 }
 
 // Returns the page's record, or null if there is none or the database fails.
-export async function getTOCFromChapterMap(url) {
+async function getTOCFromChapterMap(url) {
   try {
     const db = await getDBInstance();
     if (!db) {

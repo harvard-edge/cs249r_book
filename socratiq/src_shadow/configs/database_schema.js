@@ -2,7 +2,8 @@
 // Readers have data in these stores. Do not rename a store or change a keyPath.
 // Missing stores and indexes are added when the database opens, so an addition here
 // needs no version change.
-// Some stores, such as quizHighScores_, are no longer written to.
+// Some stores, such as chapterSummaries, quizTitles and quizHighScores_, are no
+// longer written to.
 export const DB_CONFIGS = {
   name: "socratiqDB",
   version: 3,
