@@ -68,7 +68,9 @@ notes          (error)   Every frame has a note that opens with
                          note tags (NARRATE:, ENGAGE:, WARN:, LINK:, FLEX:,
                          LAND:, BEAT:); notes total 68 to 73 minutes; no
                          note over 220 words (keeps Portrait US Letter study
-                         notes cleanly clear of the footer); no \\note between
+                         notes cleanly clear of the footer); no \\frac,
+                         \\sqrt, or \\sum in a note (PowerPoint notes are plain text,
+                         so write a/b or "the square root of"); no \\note between
                          frames and no \\mlsysnote replaced before a theme
                          frame uses it.
                (warning) Untagged title, divider, or closing notes
@@ -1145,6 +1147,10 @@ def rule_notes(deck, vol, out):
             if voice:
                 out("notes", "warning", f.num, deck.line_of(off),
                     f"note speaks to the instructor (\"{voice.group(0)}\"); address the learner and move classroom mechanics into \\notecue{{Teach}}{{...}}")
+            stacked = re.search(r"\\(?:[dt]?frac|sqrt|sum|prod|int)(?![A-Za-z])", text)
+            if stacked:
+                out("notes", "error", f.num, deck.line_of(off),
+                    f"note uses {stacked.group(0)}, which PowerPoint notes cannot show; write a/b or say it in words")
             n = len(detex(re.sub(r"\\[A-Za-z]+", " ", text)).split())
             if n > NOTE_WORD_LIMIT:
                 out("notes", "error", f.num, deck.line_of(off),

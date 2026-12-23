@@ -302,7 +302,7 @@ clean:
 		-name "*.synctex.gz" -o -name "*.bbl" -o -name "*.blg" \
 	\) -delete 2>/dev/null
 	@find $(VOL1_SRC) $(VOL2_SRC) $(VOL3_SRC) $(VOL4_SRC) -name "*.pdf" ! -path "*/images/*" -delete 2>/dev/null
-	@rm -rf $(BUILD_DIR)
+	@rm -rf $(BUILD_DIR) assets/release.tex
 	@echo "Done. Source directories and build output are clean."
 
 # =============================================================================
@@ -353,8 +353,8 @@ kit:
 # this deck's SVGs (and its volume's kit), then builds the presenting PDF.
 #   make deck V=2 D=06_distributed_training
 # Record the release version that every deck prints and stores in its file
-# properties: make stamp VERSION=0.2.0. The publish workflow runs this; delete
-# assets/release.tex to go back to development copies.
+# properties: make stamp VERSION=0.2.0. The publish workflow runs this; `make
+# clean` removes the stamp, which goes back to development copies.
 .PHONY: stamp
 stamp:
 	@echo "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || { echo "Usage: make stamp VERSION=X.Y.Z"; exit 1; }

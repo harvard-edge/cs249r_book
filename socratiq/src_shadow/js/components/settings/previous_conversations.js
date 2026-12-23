@@ -1,5 +1,5 @@
 import { getDBInstance, resetSocratiqDB } from '../../libs/utils/indexDb.js';
-import { loadChat,deleteChat, clearAllRows} from "../../libs/utils/save_chats";
+import { loadChat, deleteChat, clearAllRows, forgetOpenChat } from "../../libs/utils/save_chats";
 import {alert, scrollToBottomSmooth} from "../../libs/utils/utils.js";
 import { enableTooltip } from '../tooltip/tooltip.js';
 
@@ -144,7 +144,7 @@ function addItem(shadowEle, entry) {
 
   deleteButton.addEventListener("click", async (e) => {
     e.stopPropagation(); // Prevent chat loading when deleting
-    await deleteChat(entry.id);
+    await deleteChat(entry.id, shadowEle);
     populateListAndShowPopover(shadowEle);
   });
 
@@ -331,7 +331,7 @@ export function setupModal_loadchats(shadowEle) {
   if (clearAllButton) {
     clearAllButton.addEventListener("click", async () => {
       try {
-        await clearAllRows();
+        await clearAllRows(shadowEle);
         const listContainer = shadowEle.querySelector("#list-container");
         if (listContainer) {
           listContainer.innerHTML = "";
@@ -352,6 +352,7 @@ export function setupModal_loadchats(shadowEle) {
       const confirmed = confirm("Clear saved conversations, flashcards, and quizzes? Learning preferences and custom API settings will remain. This page will reload.");
       if (confirmed) {
         try {
+          await forgetOpenChat(shadowEle);
           await resetSocratiqDB();
           alert(shadowEle, "SocratiQ has been reset. Refreshing...", "success");
           setTimeout(() => {
