@@ -53,8 +53,10 @@ Study sheets follow the same rule, because students print them. The publish
 workflow runs `build.py --release X.Y.Z`, which puts the version and month in
 the footer of both pages and in the PDF properties, and the release stops if any
 page lacks it. Other builds say "development copy". All volumes share one study
-sheets version. The sheets are release files with no site of their own, so they
-have no `release-manifest.json` or footer pill, and no `site_only` option.
+sheets version. Their page, `mlsysbook.ai/studysheets/`, belongs to the main site,
+so the study sheets workflow publishes only `release-manifest.json` there, and the
+site deploy keeps that file. The page shows the version above the downloads. With
+no site of their own, the sheets have no `site_only` option.
 
 Tier A projects additionally produce:
 
@@ -196,7 +198,7 @@ shared/release/release-card.html                ← about-page snippet
 .github/workflows/kits-publish-live.yml
 .github/workflows/labs-publish-live.yml
 .github/workflows/instructors-publish-live.yml
-.github/workflows/studysheets-publish-live.yml   ← no manifest: release files only
+.github/workflows/studysheets-publish-live.yml
 
 # Per-project Quarto/Next config: meta tag + pill include
 staffml/app/src/components/Footer.tsx    ← StaffML uses build-time bake
