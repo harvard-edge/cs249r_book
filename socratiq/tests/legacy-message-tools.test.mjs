@@ -75,17 +75,20 @@ async function ask(study, question = 'Explain memory bandwidth.') {
   await expect(message.locator('.st-send-btn')).toBeVisible();
   return message;
 }
-const savedChats = (page, text) => page.evaluate(text => new Promise(resolve => {
+const savedRows = page => page.evaluate(() => new Promise(resolve => {
   const request = indexedDB.open('socratiqDB');
-  request.onerror = () => resolve(false);
+  request.onerror = () => resolve([]);
   request.onsuccess = () => {
     const db = request.result;
-    if (!db.objectStoreNames.contains('tinyMLDB_chats')) { db.close(); resolve(false); return; }
+    if (!db.objectStoreNames.contains('tinyMLDB_chats')) { db.close(); resolve([]); return; }
     const rows = db.transaction('tinyMLDB_chats', 'readonly').objectStore('tinyMLDB_chats').getAll();
-    rows.onsuccess = () => { db.close(); resolve(JSON.stringify(rows.result).includes(text)); };
-    rows.onerror = () => { db.close(); resolve(false); };
+    rows.onsuccess = () => { db.close(); resolve(rows.result); };
+    rows.onerror = () => { db.close(); resolve([]); };
   };
-}), text);
+}));
+const savedChats = async (page, text) => JSON.stringify(await savedRows(page)).includes(text);
+// Which of the given questions each saved chat contains, oldest chat first.
+const savedQuestions = async (page, questions) => (await savedRows(page)).map(row => questions.filter(question => row.html_content.includes(question)));
 // Playwright cannot stream a response, so hand the page one it feeds in two parts:
 // the passage now, and the rest when the test calls window.finishAnswer().
 const holdNextAnswer = page => page.evaluate(passage => {
@@ -323,5 +326,42 @@ test('built chat never puts a late diagram in a newer answer, and stops waiting 
     await waiting[2].fulfill({status: 500, json: {}});
     await expect(message.locator('.skeleton-loader, .loader')).toHaveCount(0);
     await expect(message).toContainText(passage);
+  });
+});
+test('built chat saves an edit in the reopened chat and leaves the others alone', {timeout: 90000}, async () => {
+  await fixture(async ({page, study, requests, open}) => {
+    const [first, second, edited, third] = ['What is bandwidth?', 'What is latency?', 'What limits bandwidth?', 'What is throughput?'];
+    const saved = () => savedQuestions(page, [first, second, edited, third]);
+    const choose = async row => { await study.locator('#new-chat-btn').click(); await study.locator(row).click(); };
+    await ask(study, first);
+    await expect.poll(saved, {timeout: 15000}).toEqual([[first]]);
+    await choose('#new-chat');
+    await ask(study, second);
+    await expect.poll(saved, {timeout: 15000}).toEqual([[first], [second]]);
+
+    await choose('#load-chat-1');
+    const box = study.locator('details.user-input-resubmit');
+    await expect(box.locator('.editable-text')).toHaveText([first]);
+    await box.evaluate(node => { node.open = true; });
+    const sent = requests.length;
+    await box.locator('.editable-text').fill(edited);
+    await box.locator('.editable-text').press('Enter');
+    await expect.poll(() => requests.length).toBe(sent + 1);
+    await expect.poll(saved, {timeout: 15000}).toEqual([[edited], [second]]);
+
+    // Leaving a chat right after an answer keeps the answer in that chat.
+    await ask(study, third);
+    await choose('#load-chat-2');
+    await expect(study.locator('details.user-input-resubmit .editable-text')).toHaveText([second]);
+    await page.waitForTimeout(3000);
+    assert.deepEqual(await saved(), [[edited, third], [second]]);
+
+    // So does starting a new one, which is saved on its own.
+    await ask(study, first);
+    await choose('#new-chat');
+    await ask(study, third);
+    await expect.poll(saved, {timeout: 15000}).toEqual([[edited, third], [first, second], [third]]);
+    await page.reload(); await open();
+    await expect(study.locator('details.user-input-resubmit .editable-text')).toHaveText([third], {timeout: 60000});
   });
 });

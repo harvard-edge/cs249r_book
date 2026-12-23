@@ -165,6 +165,38 @@ export async function listAllRows(dbName, storeName) {
   });
 }
 
+// The chat in #message-container. Opening or starting a chat replaces this object,
+// so a save that is still waiting cannot write one chat over another.
+let openChat = { id: null, waiting: 0, saved: null };
+
+function saveNow(shadowEle, chat) {
+  // Copy the messages now, because the reader may open another chat meanwhile.
+  const messages = shadowEle.querySelector("#message-container").cloneNode(true);
+  const previous = chat.saved;
+  chat.saved = (async () => {
+    // One save at a time, so a new chat is created once and then updated.
+    await previous?.catch(() => {});
+    chat.id = await saveMessages(messages, chat.id);
+    if (chat === openChat) saveRecentIDToLocal(chat.id);
+  })();
+  return chat.saved;
+}
+
+/** Save the open chat after a pause that lets its buttons and diagrams appear. */
+export async function saveOpenChat(shadowEle) {
+  const chat = openChat;
+  chat.waiting += 1;
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  chat.waiting -= 1;
+  // A reader who left this chat meanwhile already had it saved.
+  await (chat === openChat ? saveNow(shadowEle, chat) : chat.saved);
+}
+
+function saveBeforeLeaving(shadowEle) {
+  if (!openChat.waiting) return openChat.saved?.catch(() => {});
+  return saveNow(shadowEle, openChat).catch(error => console.error("Could not save the chat:", error));
+}
+
 // Helper function to validate and convert ID
 function validateAndConvertId(id) {
   if (id === null || id === undefined) {
@@ -207,12 +239,17 @@ export async function loadChat(shadowEle, id) {
       return false;
     }
 
+    // First, so that opening the current chat again shows its latest answer.
+    await saveBeforeLeaving(shadowEle);
     const data = await dbManager.getByKey('tinyMLDB_chats', validId);
     if (!data || !data.html_content) {
       console.warn(`No data found for chat ID: ${validId}`);
       return false;
     }
 
+    saveBeforeLeaving(shadowEle);
+    openChat = { id: validId, waiting: 0, saved: null };
+    saveRecentIDToLocal(validId);
     // Restored chats keep quiz forms, but nothing that loads remote resources
     // on restore or submits anywhere (a saved beacon or phishing form).
     element.innerHTML = DOMPurify.sanitize(data.html_content, {
@@ -224,8 +261,6 @@ export async function loadChat(shadowEle, id) {
     const { reinitializeQuizButtons } = await import('../../components/quiz/load_quiz.js');
     // reinitializeQuizButtons(shadowEle);
     
-    saveRecentIDToLocal(validId);
-
     initializeAllMessageButtons(shadowEle);
     reinitializeEditableInputs(shadowEle);
     reinitializeButtonListeners(shadowEle);
@@ -315,8 +350,11 @@ export async function loadLastSavedRowIntoElement(shadowEle) {
  * @return {string} The updated or new chat id.
  */
 export async function determineAndSaveChat(shadowEle, id, topic = null) {
+  return saveMessages(shadowEle.querySelector("#message-container"), id, topic);
+}
+
+async function saveMessages(element, id, topic = null) {
   try {
-    const element = shadowEle.querySelector("#message-container");
     if (!element) {
       throw new Error("Element '#message-container' not found.");
     }
@@ -395,15 +433,16 @@ export function retrieveRecentIDFromLocal() {
 }
 
 
-// Function to clear message container and return null for an ID
+// Start a new, unsaved chat.
 export function clearMessageContainer(shadowEle) {
   const messageContainer = shadowEle.querySelector("#message-container");
   if (messageContainer) {
+    saveBeforeLeaving(shadowEle);
+    openChat = { id: null, waiting: 0, saved: null };
     messageContainer.innerHTML = '';
   } else {
     console.error('Message container not found');
   }
-  return undefined;
 }
 
 

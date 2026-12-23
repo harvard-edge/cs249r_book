@@ -36,6 +36,7 @@ time, which replaces the all-books report and shared plan of preview build 1.4.0
 ### Study chat
 
 - Show your question above each answer in a box you can edit and send again. Recent preview builds showed its HTML code instead. HTML inside an AI answer still appears as plain text.
+- Save new answers and edits in the chat you have open. After you reopened a saved chat, they could replace a different one. An answer you just received is also kept when you switch chats right away.
 - Wait for an answer to finish before you resend its edited question. Your edit stays while the answer arrives.
 - Press Enter to confirm Japanese, Chinese or Korean characters without sending an unfinished question.
 - Copy and download the answer on screen, never the one before it, and attach a diagram to an answer when you ask for one by editing the question.
