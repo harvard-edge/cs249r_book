@@ -91,15 +91,16 @@ test('constructed legacy settings and import corruption preserve stored data', {
       const { clearByokConfig, saveByokConfig } = await import(url);
       if (apiKey) saveByokConfig({ enabled: true, provider: 'openai', apiKey, saveLocally: true }); else clearByokConfig();
     }, { url: byokModule, apiKey }));
-    const scenario = (saveLocally, steps) => page.evaluate(async ({ saveLocally, steps, module }) => {
+    const scenario = (saveLocally, steps, connected = true) => page.evaluate(async ({ saveLocally, steps, connected, module }) => {
       const { SettingsManager, setupModal } = await import('/js/components/settings/settings.js');
       const { htmlContent } = await import('/indexHtml.js');
       const { tryMultipleProvidersSingle } = await import('/js/libs/agents/cloudflareAgent.js');
-      const { readActiveByokConfig, saveByokConfig } = await import(module);
+      const { clearByokConfig, readActiveByokConfig, saveByokConfig } = await import(module);
       const keys = { old: 'sk-ant-constructed-first-key', new: 'sk-constructed-second-key' };
       const keyIn = value => Object.keys(keys).filter(name => value?.includes(keys[name])).join() || 'none';
       localStorage.setItem('userSettings', '{"customAPI":{}}');
-      saveByokConfig({ enabled: true, provider: 'anthropic', model: 'claude-haiku-5-5', apiKey: keys.old, saveLocally });
+      if (!connected) clearByokConfig();
+      else saveByokConfig({ enabled: true, provider: 'anthropic', model: 'claude-haiku-5-5', apiKey: keys.old, saveLocally });
       const host = document.createElement('div');
       const root = host.attachShadow({ mode: 'open' });
       root.innerHTML = htmlContent;
@@ -113,9 +114,14 @@ test('constructed legacy settings and import corruption preserve stored data', {
       for (const [id, value] of [[], ...steps]) {
         root.querySelectorAll('.popover-socratiq').forEach(popover => popover.remove());
         if (id === 'other tab') {
+          // Another tab's storage writes arrive a moment later, userSettings last.
+          const arrived = new Promise(resolve => {
+            const listen = ({ key }) => { if (key === 'userSettings') { window.removeEventListener('storage', listen); resolve(); } };
+            window.addEventListener('storage', listen);
+            setTimeout(resolve, 10000);
+          });
           await window.inOtherTab(keys[value]);
-          // Another tab's storage writes arrive a moment later.
-          for (let wait = 0; wait < 500 && keyIn(localStorage.getItem('userSettings')) !== (value ?? 'none'); wait++) await new Promise(resolve => setTimeout(resolve, 20));
+          await arrived;
         }
         else if (id === 'close') field('#modal1 #close-btn').click();
         else if (id && value === undefined) field(id).click();
@@ -142,7 +148,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
       const result = { results, model: field('#api-model').value, endpoint: field('#api-endpoint').value };
       host.remove();
       return result;
-    }, { saveLocally, steps, module: byokModule });
+    }, { saveLocally, steps, connected, module: byokModule });
 
     for (const saveLocally of [true, false]) {
       const stored = saveLocally ? 'old,old,old' : 'none,none,old';
@@ -194,11 +200,24 @@ test('constructed legacy settings and import corruption preserve stored data', {
       await check('a local address needs no key for any provider', [['#ai-provider', 'openai'], ['#api-key', 'new'], ['#api-endpoint', 'http://localhost:1234/v1/chat/completions'], ['close']],
         [unfinished('openai'), switched, local, local]);
     }
+    // Open Study Tools follow another tab, unless they hold a key of their own as above.
+    const shared = { study: 'mlsysbook.ai none', reader: 'shared', form: ' none false', stored: 'none,none,none', status: 'Free shared model', waiting: false };
+    const joined = { study: 'api.openai.com new', reader: 'openai new', form: 'openai new true', stored: 'new,new,none', status: 'Connected: OpenAI (gpt-6-luna)', waiting: false };
+    assert.deepEqual((await scenario(false, [['other tab', 'new'], ['other tab'], ['#custom-api-toggle'], ['#custom-api-toggle'], ['other tab', 'new']], false)).results,
+      [shared, joined, shared, { ...shared, form: 'google-gemini none false', waiting: true }, { ...shared, form: 'google-gemini none false' }, joined]);
     await otherTab.close();
 
     // A cut-off reported by the provider is not a network failure.
     const cutOff = [{ choices: [{ delta: { content: 'Constructed partial answer.' } }] }, { choices: [{ delta: {}, finish_reason: 'length' }] }];
-    await page.route('https://api.openai.com/**', route => route.fulfill({ contentType: 'text/event-stream', headers: { 'access-control-allow-origin': '*' }, body: cutOff.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') }));
+    const quiz = JSON.stringify({ questions: [{ question: 'Constructed paid question', answers: [{ text: 'A', correct: true }, { text: 'B', correct: false }] }] });
+    const quizEndings = [{ message: { content: quiz }, finish_reason: 'length' }, { message: { content: null, refusal: 'Declined' }, finish_reason: 'stop' }];
+    let quizRequests = 0;
+    await page.route('https://api.openai.com/**', route => {
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+      if (route.request().method() !== 'POST') return route.fulfill({ headers });
+      if (route.request().postDataJSON().stream) return route.fulfill({ contentType: 'text/event-stream', headers, body: cutOff.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') });
+      return route.fulfill({ headers, json: { choices: [quizEndings[quizRequests++ % 2]] } });
+    });
     await page.evaluate(() => {
       window.customAPISettings = { enabled: true, provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-6-luna', apiKey: 'sk-constructed-second-key', saveLocally: false };
       window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'query', text: 'Constructed cut-off question' } }));
@@ -209,6 +228,13 @@ test('constructed legacy settings and import corruption preserve stored data', {
     assert.match(answer, /Constructed partial answer\./);
     assert.match(answer, /Your AI provider stopped before the answer was complete/);
     assert.doesNotMatch(answer, /unable to connect|Related Content Found/);
+    // One quiz request each for a cut-off and a refusal: a retry would charge the reader again.
+    for (const sent of [1, 2]) {
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'quiz', title: 'Constructed quiz', text: 'Encryption protects constructed data. A constructed key controls access to the protected data.' } })));
+      for (let attempt = 0; attempt < 100 && quizRequests < sent; attempt++) await page.waitForTimeout(100);
+      await page.waitForTimeout(2500);
+      assert.equal(quizRequests, sent);
+    }
     const readerClear = await page.evaluate(async () => {
       const { SettingsManager } = await import('/js/components/settings/settings.js');
       const { htmlContent } = await import('/indexHtml.js');

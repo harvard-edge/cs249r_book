@@ -110,15 +110,17 @@ const LEAST_EFFORT = new Map([
   ['openrouter/openai/gpt-6-luna', 'none'],
 ]);
 
+export function isOfficialHost({ provider, endpoint }) {
+  try {
+    const official = BYOK_PROVIDERS[normalizeProviderId(provider)].endpoint;
+    return new URL(endpoint || official).host === new URL(official).host;
+  } catch { return false; }
+}
+
 // The same name on another host can be a different model, so both tables apply
 // only at the provider's own address.
-function lookupModel(table, { provider, model, endpoint }) {
-  const id = normalizeProviderId(provider);
-  try {
-    const official = BYOK_PROVIDERS[id].endpoint;
-    if (new URL(endpoint || official).host !== new URL(official).host) return undefined;
-  } catch { return undefined; }
-  return table.get(`${id}/${model}`);
+function lookupModel(table, config) {
+  return isOfficialHost(config) ? table.get(`${normalizeProviderId(config.provider)}/${config.model}`) : undefined;
 }
 
 /**
@@ -141,8 +143,8 @@ export function byokOutputFields(config, maxTokens) {
   const id = normalizeProviderId(config.provider);
   const effort = lookupModel(LEAST_EFFORT, config);
   const limit = maxTokens && effort && effort !== 'none' ? maxTokens + THINKING_TOKENS : maxTokens;
-  // OpenAI's reasoning models reject the older max_tokens name.
-  const limitField = id === 'openai' ? 'max_completion_tokens' : 'max_tokens';
+  // OpenAI's reasoning models reject the older max_tokens name. Compatible servers may know only that one.
+  const limitField = id === 'openai' && isOfficialHost(config) ? 'max_completion_tokens' : 'max_tokens';
   return {
     ...(limit ? { [limitField]: limit } : {}),
     ...(effort ? (id === 'anthropic' ? { output_config: { effort } } : { reasoning_effort: effort }) : {}),
@@ -170,7 +172,11 @@ export function normalizeFinishReason(reason) {
 
 /** The one rule for a complete service: it has a key, or it runs on this computer. */
 export function byokNeedsKey({ provider, endpoint, apiKey } = {}) {
-  return !apiKey && provider !== 'ollama' && !/^https?:\/\/(localhost|127\.0\.0\.1)([:/]|$)/.test(String(endpoint || '').trim());
+  if (apiKey) return false;
+  try {
+    const address = String(endpoint || '').trim() || (provider === 'ollama' ? BYOK_PROVIDERS.ollama.endpoint : '');
+    return !['localhost', '127.0.0.1'].includes(new URL(address).hostname);
+  } catch { return true; }
 }
 
 /**
@@ -374,7 +380,8 @@ export function readActiveByokConfig(options = {}) {
       sessionAccessSucceeded = true;
       if (sessionRaw && sessionRaw.length <= 8192) {
         const parsed = JSON.parse(sessionRaw);
-        if (parsed?.version === 1) {
+        // Turned off in this tab leaves the choice to the browser's saved settings.
+        if (parsed?.version === 1 && parsed.enabled) {
           const cfg = normalizeByokConfig(migrateSavedModel(parsed));
           setMemoryByokConfig(cfg);
           return cfg;
@@ -476,7 +483,9 @@ export function saveByokConfig(input, {
       };
     }
     const rawLegacy = keepStored ? null : localStore?.getItem('userSettings');
-    const legacy = rawLegacy && rawLegacy.length <= 65536 ? JSON.parse(rawLegacy) : null;
+    // Without saved settings, still record the choice of a personal model, so a
+    // new tab asks for a session-only key instead of using the shared service.
+    const legacy = rawLegacy && rawLegacy.length <= 65536 ? JSON.parse(rawLegacy) : (rawLegacy || keepStored || !config.enabled ? null : {});
     if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
       legacy.customAPI = {
         enabled: config.enabled,

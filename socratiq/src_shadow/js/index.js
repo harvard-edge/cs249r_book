@@ -1821,8 +1821,10 @@ async function generateQuiz(params, passage) {
       const response = await query_agent_groq_serverless(params, token);
       const questions = Array.isArray(response) ? response : Object.values(response ?? {})[0];
       if (validQuiz(questions)) return {questions, offline: false};
-    } catch {
+    } catch (error) {
       // An unavailable provider leaves the captured passage usable offline.
+      // A refused or cut-off answer was already paid for, so do not ask again.
+      if (error.incomplete) break;
     }
   }
   const questions = passage ? createQuiz(passage) : [];

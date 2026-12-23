@@ -247,7 +247,7 @@ test('Focused Reader footer displays Free shared model status and connects/disco
   expect(storageCheck.persisted).toBeNull();
   expect(storageCheck.legacyKey).toBe('');
 
-  // Study Tools can point a key at a proxy. A model edit here keeps it there; a new key goes to the provider.
+  // Study Tools can point a key at a proxy. A model edit or a new key here keeps that address, and the panel says so.
   const endpointAfterConnect = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('socratiq_byok_session_v1')).endpoint);
   await page.evaluate(() => {
     const saved = JSON.parse(sessionStorage.getItem('socratiq_byok_session_v1'));
@@ -258,7 +258,8 @@ test('Focused Reader footer displays Free shared model status and connects/disco
   expect(await endpointAfterConnect()).toBe('https://constructed-proxy.invalid/v1/messages');
   await byokBox.locator('.reader-byok-key').fill('sk-ant-constructed-another-key');
   await byokBox.getByRole('button', {name: 'Connect model', exact: true}).click();
-  expect(await endpointAfterConnect()).toBe('https://api.anthropic.com/v1/messages');
+  expect(await endpointAfterConnect()).toBe('https://constructed-proxy.invalid/v1/messages');
+  await expect(byokBox.locator('.reader-byok-status')).toContainText('at your saved custom address.');
 
   await byokBox.getByRole('button', {name: 'Use free shared model', exact: true}).click();
   await expect(page.locator('#socratiq-reader .reader-model-status')).toHaveText('Free shared model');
@@ -306,4 +307,44 @@ test('A key saved in one tab is never redirected or replaced by a model edit in 
   for (const newer of saved.slice(0, 2)) expect(newer).toContain('sk-constructed-newer-key');
   expect(JSON.parse(saved[2])).toMatchObject({apiKey: oldKey, model: 'constructed-edit', endpoint: 'https://constructed-proxy.invalid/v1', saveLocally: false});
   await other.close();
+});
+
+const connectModel = async (tab, fields) => {
+  const box = tab.locator('#socratiq-reader .reader-byok-box');
+  for (const [name, value] of Object.entries(fields)) await box.locator(`.reader-byok-${name}`).fill(value);
+  await box.getByRole('button', {name: 'Connect model', exact: true}).click();
+  return tab.evaluate(() => JSON.parse(sessionStorage.getItem('socratiq_byok_session_v1')));
+};
+const openModelSettings = async (tab, link) => {
+  await tab.goto('/vol1/chapter/');
+  await tab.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+  await tab.getByRole('button', {name: link, exact: true}).click();
+};
+
+test('A new tab asks for a session-only key instead of using the shared model', async ({page, context}) => {
+  const footer = tab => tab.locator('#socratiq-reader .reader-model-status');
+  // Only the reader is used, so Study Tools has saved nothing.
+  await openModelSettings(page, 'Connect your own Gemini or Claude');
+  await connectModel(page, {key: 'AIzaConstructedSessionKey0000'});
+  const other = await context.newPage();
+  await openModelSettings(other, 'Manage model');
+  await expect(footer(other)).toHaveText('Google Gemini needs its API key');
+  await expect(footer(page)).toHaveText('Connected: Google Gemini (gemini-3.5-flash-lite)');
+  await other.getByRole('button', {name: 'Use free shared model', exact: true}).click();
+  await expect(footer(other)).toHaveText('Free shared model');
+  await other.close();
+});
+
+test('The reader edits a keyless local service and keeps its address', async ({page}) => {
+  await page.goto('/vol1/chapter/');
+  const local = 'http://localhost:1234/v1/chat/completions';
+  await page.evaluate(endpoint => sessionStorage.setItem('socratiq_byok_session_v1', JSON.stringify({version: 1, modelChecked: true, enabled: true, provider: 'openai', model: 'constructed-model', endpoint, apiKey: '', saveLocally: false})), local);
+  await openModelSettings(page, 'Manage model');
+  expect(await connectModel(page, {model: 'constructed-edit'})).toMatchObject({enabled: true, model: 'constructed-edit', endpoint: local, apiKey: ''});
+  expect(await connectModel(page, {key: 'sk-constructed-another-key'})).toMatchObject({endpoint: local});
+  await expect(page.locator('#socratiq-reader .reader-byok-status')).toContainText('at your saved custom address.');
+  // An unreadable saved address is kept and reported too, so the key never moves to another host.
+  await page.evaluate(() => sessionStorage.setItem('socratiq_byok_session_v1', JSON.stringify({version: 1, modelChecked: true, enabled: true, provider: 'openai', model: 'constructed-model', endpoint: 'not a url', apiKey: 'sk-constructed-old-key', saveLocally: false})));
+  expect(await connectModel(page, {key: 'sk-constructed-third-key'})).toMatchObject({endpoint: 'not a url'});
+  await expect(page.locator('#socratiq-reader .reader-byok-status')).toContainText('at your saved custom address.');
 });

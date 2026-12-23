@@ -7,6 +7,7 @@ import {
   BYOK_PROVIDERS,
   BYOK_SESSION_KEY,
   buildByokRequest,
+  byokNeedsKey,
   clearByokConfig,
   parseByokEvent,
   readActiveByokConfig,
@@ -300,17 +301,43 @@ test('a personal model that is on never falls back to the shared service', async
     assert.deepEqual((await contacted(stores)).hosts, ['localhost:1234', 'localhost:1234']);
     // Without its key a service cannot be used: here, and in a new tab after a session-only key.
     saveByokConfig({ enabled: true, provider: 'openai' }, stores);
-    const newTab = makeStore({ userSettings: '{}' });
-    saveByokConfig({ enabled: true, provider: 'openai', apiKey: KEY }, { sessionStore: makeStore(), localStore: newTab });
-    for (const incomplete of [stores, { localStore: newTab }]) {
+    // The second tab opens with no saved Study settings at all.
+    const [newTab, unused] = [makeStore({ userSettings: '{}' }), makeStore()];
+    for (const localStore of [newTab, unused]) saveByokConfig({ enabled: true, provider: 'openai', apiKey: KEY }, { sessionStore: makeStore(), localStore });
+    assert.ok(!unused.getItem('userSettings').includes(KEY));
+    for (const incomplete of [stores, { localStore: newTab }, { localStore: unused }]) {
       const { hosts, messages } = await contacted(incomplete);
       assert.deepEqual(hosts, []);
       assert.match(messages[0], /needs its API key/);
       assert.match(messages[1], /Complete your custom API settings/);
     }
+    clearByokConfig({ sessionStore: makeStore(), localStore: unused });
+    assert.equal(readActiveByokConfig({ sessionStore: makeStore(), localStore: unused }).enabled, false);
+    // A model that was never on leaves no record.
+    const untouched = makeStore();
+    saveByokConfig({ enabled: false }, { sessionStore: makeStore(), localStore: untouched });
+    assert.equal(untouched.getItem('userSettings'), null);
   } finally {
     if (session === undefined) delete globalThis.sessionStorage; else globalThis.sessionStorage = session;
   }
+});
+
+test('only an address on this computer works without a key', () => {
+  const needsKey = (provider, endpoint) => byokNeedsKey({ provider, endpoint, apiKey: '' });
+  for (const provider of ['openai', 'ollama']) {
+    for (const local of ['http://localhost:1234/v1', 'http://LOCALHOST:1234/v1', 'https://127.0.0.1/v1']) assert.equal(needsKey(provider, local), false, local);
+    for (const remote of ['https://constructed.invalid/v1', 'https://localhost:80@constructed.invalid/v1', 'https://localhost.constructed.invalid/v1', 'not a url']) assert.equal(needsKey(provider, remote), true, remote);
+  }
+  assert.equal(needsKey('ollama', ''), false);
+  assert.equal(needsKey('openai', ''), true);
+  assert.equal(byokNeedsKey({ provider: 'openai', endpoint: 'https://constructed.invalid/v1', apiKey: KEY }), false);
+});
+
+test('only the official OpenAI host gets the newer output limit name', () => {
+  const body = endpoint => JSON.parse(buildByokRequest({ config: { enabled: true, provider: 'openai', model: 'typed', endpoint, apiKey: KEY }, messages }).body);
+  const [official, local] = [body(BYOK_PROVIDERS.openai.endpoint), body('http://localhost:1234/v1/chat/completions')];
+  assert.deepEqual([official.max_completion_tokens, official.max_tokens], [2048, undefined]);
+  assert.deepEqual([local.max_completion_tokens, local.max_tokens], [undefined, 2048]);
 });
 
 test('a session-only key never reaches shared storage', () => {

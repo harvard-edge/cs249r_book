@@ -1,7 +1,7 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
@@ -771,10 +771,9 @@ export class SettingsManager {
     });
 
     if (typeof window !== "undefined") {
-      window.addEventListener("socratiq:byok-changed", () => {
-        if (this.isSyncingByok || typeof readActiveByokConfig !== "function") return;
+      const loadActive = () => {
         const cfg = readActiveByokConfig();
-        this.settings.customAPI = {
+        const next = {
           provider: cfg.enabled ? (cfg.provider === "openrouter" ? "open-router" : cfg.provider) : "",
           endpoint: cfg.enabled ? cfg.endpoint : "",
           model: cfg.enabled ? cfg.model : "",
@@ -782,7 +781,20 @@ export class SettingsManager {
           saveLocally: Boolean(cfg.enabled && cfg.saveLocally),
           enabled: Boolean(cfg.enabled),
         };
+        const active = this.settings.customAPI;
+        // Nothing changed for this tab, so an unfinished form stays.
+        if (!next.enabled && !active.enabled && !active.apiKey) return;
+        if (Object.keys(next).every(key => next[key] === active[key])) return;
+        this.settings.customAPI = next;
         showActive();
+        this.dispatchAndUpdate_settings("init", true);
+      };
+      window.addEventListener("socratiq:byok-changed", () => {
+        if (!this.isSyncingByok) loadActive();
+      });
+      // Another tab connected, changed or removed the personal model. A tab with its own session key keeps it.
+      window.addEventListener("storage", ({ key }) => {
+        if ([null, BYOK_PERSISTED_KEY, "userSettings"].includes(key)) loadActive();
       });
     }
   }

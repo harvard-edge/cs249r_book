@@ -18,6 +18,7 @@ import {
   BYOK_PROVIDERS,
   BYOK_PERSISTED_KEY,
   byokNeedsKey,
+  isOfficialHost,
   keepsStoredKey,
   readActiveByokConfig,
   saveByokConfig,
@@ -397,29 +398,30 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const provider = byokProviderSelect.value;
     const spec = BYOK_PROVIDERS[provider] || BYOK_PROVIDERS['google-gemini'];
     const apiKey = byokKeyInput.value.trim();
-    if (!apiKey && provider !== 'ollama') {
+    // Keep the address saved for this provider, which Study Tools can set.
+    const active = readActiveByokConfig();
+    const sameProvider = active.enabled && active.provider === provider;
+    const endpoint = sameProvider ? active.endpoint : spec.endpoint;
+    if (byokNeedsKey({ provider, endpoint, apiKey })) {
       byokStatusNode.textContent = 'Paste an API key or use Sign in with OpenRouter.';
       return;
     }
     const validation = validateByokKeyFormat(provider, apiKey);
-    if (!validation.valid) {
+    if (apiKey && !validation.valid) {
       byokStatusNode.textContent = validation.reason;
       return;
     }
-    // A key stays with the address it was saved for, which Study Tools can set.
-    const active = readActiveByokConfig();
-    const sameKey = active.enabled && active.provider === provider && active.apiKey === apiKey;
-    if (apiKey && apiKey === loadedKey && !sameKey) {
+    if (apiKey && apiKey === loadedKey && !(sameProvider && active.apiKey === apiKey)) {
       loadedKey = byokKeyInput.value = '';
       refreshByokStatus();
-      byokStatusNode.textContent = `This key is no longer saved here. Paste a key for ${spec.shortLabel}'s own address, or set a custom address in Study tools.`;
+      byokStatusNode.textContent = 'This key is no longer saved here. Paste your key again. If it needs a custom address, set that in Study tools first.';
       return;
     }
     const next = {
       enabled: true,
       provider,
       model: byokModelInput.value.trim() || spec.defaultModel,
-      endpoint: sameKey ? active.endpoint : spec.endpoint,
+      endpoint,
       apiKey,
       saveLocally: byokRememberInput.checked,
       authMethod: 'manual',
@@ -427,7 +429,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const keepStored = keepsStoredKey(active, next);
     const saved = saveByokConfig(keepStored ? { ...next, saveLocally: false } : next, { keepStored });
     refreshByokUI();
-    const label = `Selected ${spec.shortLabel} (${saved.model}).`;
+    const label = `Selected ${spec.shortLabel} (${saved.model})${isOfficialHost(saved) ? '' : ' at your saved custom address'}.`;
     byokStatusNode.textContent = label;
     if (saved.saveLocally && apiKey) {
       let confirmed = false;
