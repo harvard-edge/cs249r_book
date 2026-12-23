@@ -17,10 +17,10 @@ A browser deployment cannot supply missing quiz markup to an older chapter.
 Those chapters keep their authored questions and answer links and offer a
 separate self-assessed recall exercise. Automatic grading requires the
 structured quiz items emitted by the current book filter.
-For a coordinated release, publish compatible book HTML first. Both book
-publishers preserve the installed reader and Study pair, even before the
-first browser promotion. An incomplete pair stops the build. A new volume
-without either script starts with its book's bundled files.
+
+Both book publishers preserve the installed reader and Study pair, even
+before the first browser promotion. An incomplete pair stops the build. A new
+volume without either script starts with its book's bundled files.
 
 During the first live promotion the publisher checks that all unpinned
 volumes use identical bytes. It archives those original scripts with a
@@ -31,6 +31,61 @@ be used for a new release.
 Mixed pins, divergent legacy copies or an existing bootstrap archive during
 initialization stop promotion. Inspect the destination before retrying.
 After promotion the book publishers preserve the active manifest too.
+
+## Release the book and SocratiQ together
+
+A book release never updates SocratiQ, so for a while either the live reader
+meets the new pages or a new reader meets the old ones. Publish the book first
+and SocratiQ right after it. A reader saves progress by chapter and section
+anchor. If SocratiQ went first, it would save progress for sections that the
+new book then removes.
+
+This order needs a live reader that works on the new pages. Check out the
+branch with the new book, before it reaches `main`. Install Quarto and the
+test tools (`(cd socratiq && npm ci && npx playwright install chromium)`), then
+run the commands from the repository root.
+
+1. Download the live reader and run the self-check test against it:
+
+   ```sh
+   (rm -f /tmp/live-reader.js &&
+     curl -fLo /tmp/live-reader.js https://mlsysbook.ai/vol1/shared/assets/scripts/socratiq/reader.js &&
+     cd socratiq && SOCRATIQ_READER=/tmp/live-reader.js npm run test:quizzes)
+   ```
+
+   The first release is an exception. The live build of November 24, 2026 has
+   no graded self-checks, so every chapter fails with a timeout waiting for
+   `.sq-overview`. Any other failure is a real problem. Build the new book and
+   replace `reader.js` and `study.js` in the rendered output, not in
+   `books/shared`, with the live files. Serve that folder with
+   `python3 -m http.server`, since `quarto preview` would render it again.
+   Then check that a chapter has no console errors, the tutor opens and the
+   answers unfold.
+2. List the published sections that the new book drops or moves:
+
+   ```sh
+   git fetch origin gh-pages:refs/remotes/origin/gh-pages &&
+     python3 socratiq/scripts/dropped_sections.py vol1 vol2 vol3 vol4
+   ```
+
+   Leave out a volume that you do not publish. A heading inside a comment
+   still counts as present, so delete retired sections.
+
+   Progress saved for a listed section no longer matches. Restore an anchor
+   that was renamed by accident, commit it and check again.
+3. Merge the new book into `dev` and wait until the book preview has been
+   published, so that the tests and the SocratiQ preview use the new pages.
+   Then prepare SocratiQ up to the last step before going live: version,
+   tests, preview on `dev`, merge to `main`, and an approver who is available.
+   The sections below describe each step.
+4. Publish the book and check a chapter in each volume.
+5. Publish SocratiQ. Only now announce features that the new guides describe.
+
+If step 1 fails for a later release, do not publish the book yet. First
+release a SocratiQ version that handles both the old and new pages and confirm
+it is live. Then publish the book. Drop support for the old pages in a later
+version. After the book is out, do not roll SocratiQ back past the version
+that handles both. Restore the previous book first if you must.
 
 ## Prepare and check a version
 
@@ -63,16 +118,17 @@ SOCRATIQ_READER_BROWSER=webkit npm run test:progress
 SOCRATIQ_READER_BROWSER=firefox npm run test:progress
 npm run test:local
 npm run test:gateway
+npm run test:quizzes
 python3 -m unittest discover -s tests -p 'test_deploy*.py'
 ```
 
 The deployment tests read the workflow files and need PyYAML
-(`python3 -m pip install PyYAML`).
+(`python3 -m pip install PyYAML`). The self-check test needs Quarto.
 
-Run the version command once per intended release. Omit it when checking an
+Run the version command once per intended release, with `patch` instead of
+`minor` for a release that only has compatible fixes. Omit it when checking an
 already versioned candidate. Review and commit the source, tests, package files
-and generated artifacts in `books/shared/assets/scripts/socratiq/` and
-`binder/tools/scripts/socratiQ/bundle.js` together. Keep `dist/` untracked.
+and generated artifacts in `books/shared/assets/scripts/socratiq/` together. Keep `dist/` untracked.
 Do not change released bytes under an existing version. A repeat publish of
 the same bytes is safe.
 
@@ -89,8 +145,12 @@ the same bytes is safe.
   The confirmation job reads the environment before scheduling deployment.
   Missing reviewers, self-approval or an unrestricted branch policy stop
   both publishing and rollback. Verify the branch rule selects only main.
-- Each volume home must already load exactly one shared reader script with
-  the matching `data-volume`. Each site must already contain regular `reader.js` and `study.js` files
+- Each volume home and chapter page must already load exactly one shared
+  reader script with the matching `data-volume` and the production
+  `data-endpoint`. A page without one stops the release. A rollback reports
+  such pages as warnings and continues, because it replaces only the scripts.
+  Publish the book to repair them.
+- Each site must already contain regular `reader.js` and `study.js` files
   under `vol1` through `vol4` at `shared/assets/scripts/socratiq/`.
   A missing volume or different deployment prefix stops publication.
   No model keys or Cloudflare secrets are needed in these browser workflows.

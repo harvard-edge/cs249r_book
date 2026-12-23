@@ -76,7 +76,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # Where pin files live: beside the content, never under binder/ (2026-12-18).
 PINS_GLOBS = ("books/vol*/*/*_pins.yml", "mlsysim/*_pins.yml",
               "tinytorch/src/*/*_pins.yml", "staffml/app/src/**/*_pins.yml")
-GLYPH_OUTLINES_PATH = REPO_ROOT / "binder" / "tools" / "audits" / "svg_glyph_outlines.json"
+GLYPH_OUTLINES_PATH = REPO_ROOT / "binder" / "tools" / "audit" / "svg_glyph_outlines.json"
 CELL_RE = re.compile(r"^```\{python\}[^\n]*\n(.*?)^```", re.S | re.M)
 
 

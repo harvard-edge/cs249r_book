@@ -7,21 +7,36 @@ checks.
 **Fmt / notation audit** (inline `{python}` numbers, spurious `.0`): see
 [`fmt/README.md`](fmt/README.md).
 
-### Registry migration build (constants → zoos)
+**Taxonomy scripts** (`archive_taxonomy.py`, `inventory_taxonomy.py`,
+`migrate_taxonomy_ledger.py`, `reconstruct_taxonomy_evaluation.py`,
+`review_taxonomy.py`, `taxonomy_packet.py`): moved to
+[`taxonomy/scripts/`](../../../taxonomy/scripts/README.md) alongside the
+standalone [`./taxonomy/taxonomy`](../../../taxonomy/taxonomy) CLI (see
+[`taxonomy/ARCHITECTURE.md`](../../../taxonomy/ARCHITECTURE.md)).
 
-End-to-end gate for the completed `mlsysim` registry migration:
+## Top-Level Audit and Verification Scripts
+
+End-to-end registry gate for the completed `mlsysim` migration:
 
 ```bash
-python3 binder/tools/audit/check_registry_migration_build.py
+./binder/binder check registry
 ```
 
-Individual tools:
+Remaining top-level audit and verification entry points under `binder/tools/audit/`:
 
 | Script | Purpose |
 |--------|---------|
-| `book_check_registry_sources.py` | Ban legacy flat constants / alias paths in QMD LEGO cells |
-| `generate_appendix_constants.py --verify` | Execute appendix assumption-table cells against live registries |
-| `audit_mlsysim_drift.py` | Detect hand-coded canonical constant drift |
+| `generate_appendix_constants.py` | Verify (`--verify`) or regenerate appendix assumption-table LEGO cells against live `mlsysim` registries |
+| `appendix_lineage.py` | Book-side lineage gates for numbers appearing in assumption appendices |
+| `book_check_lego_quantity_flow.py` | Advisory audit for LEGO quantity-flow and source discipline |
+| `book_check_lego_scenario_inputs.py` | Advisory audit for LEGO scenario inputs that should move into `mlsysim` |
+| `lego_focal_verify.py` | Verify LEGO focal-point coherence across QMD chapters |
+| `chapter_html_verify.py` | Build chapter HTML, audit rendered output, and record pass/fail in a ledger |
+| `chapter_pdf_verify.py` | Build chapter PDF, audit TeX/PDF output, and record pass/fail in a ledger |
+| `check_rendered_html.py` | Scan a built HTML volume for reader-visible defects |
+| `audit_mlsysim_drift.py` | Detect hand-coded constant drift; `--verify-table` backs `check registry --scope drift-table` |
+| `registry_pins.py` | Check pinned static-text numbers (`*_pins.yml`) against their source; backs `check registry --scope pins` |
+| `svg_glyph_outlines.py` | Maintain the trusted glyph-outline table that SVG pins read |
 
 ---
 
@@ -31,30 +46,23 @@ Individual tools:
 binder/tools/audit/
 ├── README.md                      — this file
 ├── __init__.py
-├── protected_contexts.py          — LineWalker + inline span detection
+├── _project_config.py             — bridge to binder/cli/core/project_config.py
 ├── ledger.py                      — Issue + Ledger JSON model
 ├── scan.py                        — scanner CLI
 ├── accept_list.py                 — persistent false-positive accept-list
-├── accepted_fps.json              — accepted false positives
-├── verify.py                      — structural verification checks
-├── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
-└── checks/
-    ├── __init__.py
-    ├── vs_period.py               — bare 'vs' → 'vs.'
-    ├── compound_prefix.py         — pre-/non- close-up (strict 6-term list)
-    ├── percent_symbol.py          — '%' → 'percent' in body prose
-    ├── lowercase_prose_references.py  — 'Chapter 12' → 'chapter 12'
-    ├── acknowledgements_spelling.py   — British → American
-    ├── binary_units.py            — GiB/TiB in prose (detection only)
-    └── h3_titlecase.py            — H3+ headings in title case (detection only)
+├── topic_checks.py                — runs checks from `binder/topics/` as scan categories
+├── fmt/                           — inline {python} fmt / precision audit suite (see fmt/README.md)
+└── math_render/                   — rendered HTML/PDF math-leak audits (see math_render/README.md)
 ```
+
+Book-owned editorial rules (`abbreviations.yaml`, `concept_terms.yaml`, `heading_rules.yaml`) and the accept-list (`accepted_fps.json`) live under [`books/config/binder/`](../../../books/config/binder/README.md).
 
 The scanner is read-only. It reports issues; an editor decides each fix in
 context.
 
 ### Persistent accept-list
 
-`accept_list.py` + `accepted_fps.json` together record editorial verdicts on
+`accept_list.py` + `books/config/binder/baselines/accepted_fps.json` together record editorial verdicts on
 scanner false positives (proper-noun-heavy headings, named principles,
 legislation, after-colon CMS 8.158 caps, D·A·M/C³ taxonomy axes). After every
 scan, matching issues are flipped from `open` to `accepted` and tagged with the
@@ -75,11 +83,15 @@ python3 binder/tools/audit/scan.py --scope vol1 --accept-list /tmp/draft.json
 
 ### Scan usage
 
-All commands are from the repo root.
+All commands are from the repo root. `--scope` supports all four volumes
+(`vol1`, `vol2`, `vol3`, `vol4`), `all` (Volumes I–IV), `both` (`vol1` +
+`vol2`), or an explicit file or directory path:
 
 ```bash
 python3 binder/tools/audit/scan.py --scope vol2 --verbose
-python3 binder/tools/audit/scan.py --scope vol1 --output vol1-ledger.json --verbose
+python3 binder/tools/audit/scan.py --scope vol4 --verbose
+python3 binder/tools/audit/scan.py --scope all --output all-ledger.json --verbose
+python3 binder/tools/audit/scan.py --scope books/vol1/01_introduction --verbose
 ```
 
 Produces `audit-ledger.json` (or the path given by `--output`).
@@ -88,69 +100,23 @@ Produces `audit-ledger.json` (or the path given by `--output`).
 
 ## Check categories
 
-| Category | Rule | Notes |
+The scan runs these checks from [`binder/topics/`](../../topics/README.md), which
+`./binder/binder check` also runs. `topic_checks.py` lists them:
+
+| Category | Module | Notes |
 |---|---|---|
-| `vs-period` | §10.10 | Bare `vs` in prose |
-| `compound-prefix-closeup` | §10.8 | Strict 6-term list, no extrapolation |
-| `percent-symbol` | §10.2 | HTML attribute filter (width=N%) |
-| `lowercase-prose-references` | §10.4 | Hand-written "Chapter 12" |
-| `acknowledgements-spelling` | §10.7 | British → American |
-| `binary-units-in-prose` | §1 | Detection only |
-| `h3-titlecase` | §10.9 | Per-heading judgment required |
+| `compound-prefix-closeup` | `topics/prose/compound_prefix.py` | Strict 6-term list, no extrapolation (§10.8) |
+| `concept-term-capitalization` | `topics/prose/concept_caps.py` | Concept-term capitalization (§10.3) |
+| `abbreviation-first-use` | `topics/prose/abbreviation_first_use.py` | First-use abbreviation expansion (§10.6) |
+| `latin-running-text` | `topics/prose/latin_abbrevs.py` | Latin abbreviations in running prose |
+| `alt-text-style` | `topics/prose/alt_text_style.py` | Figure alt-text style |
+| `notation-consistency` | `topics/notation/consistency.py` | Bandwidth, bytes moved, peak rate, and latency are not bare letters |
+| `index-placement` | `topics/index/forbidden_contexts.py` | Index marker placement |
 
 ---
 
-## Validation anchors
+## Self-tests and unit tests
 
-Scan times on a cold run from the repo root:
-
-```
-$ python3 binder/tools/audit/scan.py --scope vol1 -v
-Total: 629 issues across 34 files (0.4s)
-
-$ python3 binder/tools/audit/scan.py --scope vol2 -v
-Total: 969 issues across 39 files (0.4s)
-```
-
-### Steady-state anchor (2026-04-08)
-
-| Category | vol1 open | vol1 accepted | vol2 open | vol2 accepted |
-|---|---:|---:|---:|---:|
-| vs-period | 0 | 0 | 0 | 0 |
-| compound-prefix-closeup | 0 | 0 | 0 | 0 |
-| percent-symbol | 0 | 0 | 0 | 0 |
-| lowercase-prose-references | 0 | 0 | 0 | 0 |
-| acknowledgements-spelling | 0 | 0 | 0 | 0 |
-| binary-units-in-prose | 0 | 0 | 0 | 0 |
-| h3-titlecase | **61** | 0 | **29** | 0 |
-| concept-term-capitalization | **19** | 0 | **62** | 0 |
-| abbreviation-first-use | **163** | 0 | **111** | 0 |
-| **TOTAL** | **243** | 0 | **202** | 0 |
-
-Item D uses file-level exclusions for `glossary.qmd` (glossaries are
-definitions, not first uses) and excludes the `SIFT` homonym (CV meaning vs
-fault-tolerance meaning).
-
-Reproduce with `python3 binder/tools/audit/scan.py --scope vol1 -v`.
-Run the detector self-tests with:
-
-```bash
-PYTHONPATH=binder/tools python3 binder/tools/audit/checks/h3_titlecase.py
-PYTHONPATH=binder/tools python3 binder/tools/audit/checks/concept_term_capitalization.py
-PYTHONPATH=binder/tools python3 binder/tools/audit/checks/abbreviation_first_use.py
-```
-
-Expect `41/41 passed`, `32/32 passed`, and `17/17 passed`.
-
----
-
-## Adversarial test coverage
-
-- `protected_contexts.py`: 14 adversarial tests covering bold definitions,
-  callout titles, table headers, sentence starts, index entries, @-refs,
-  citations, footnote refs, fig-cap attributes, inline code, and inline math.
-- `compound_prefix.py`: 21 tests covering the strict 6-term list,
-  domain-compound preservation, acronym/proper-noun continuation, and
-  case preservation.
-
-Run the adversarial tests inline with each check module during development.
+Reproduce a scan with `python3 binder/tools/audit/scan.py --scope vol1 -v`.
+The checks are tested through the pytest suite under
+[`binder/tests/`](../../tests/README.md).

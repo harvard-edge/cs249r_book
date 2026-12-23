@@ -18,7 +18,7 @@ test('taxonomy sync preserves the checked-in mapping when chapter data is missin
   await copyFile(new URL('../scripts/sync-taxonomy.mjs', import.meta.url), script);
   await writeFile(output, 'previous');
   const run = () => spawnSync(process.execPath, [script], {encoding: 'utf8'});
-  assert.match(run().stderr, /binder concepts build/);
+  assert.match(run().stderr, /taxonomy\/taxonomy build/);
   const chapters = ['vol1', 'vol2', 'vol3'].map(volume => ({chapter: volume + '/01_intro', volume}));
   const groups = [...'FSPQT'].map(code => ({code, label: code}));
   const areas = [{code:'F1', rows:[{code:'F1.1', label:'Example', book_chapters:chapters}]}];

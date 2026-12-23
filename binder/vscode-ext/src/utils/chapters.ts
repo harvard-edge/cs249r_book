@@ -1,7 +1,15 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BuildFormat, ChapterInfo, ChapterOrderSource, VolumeId, VolumeInfo } from '../types';
+import {
+  BuildFormat,
+  ChapterInfo,
+  ChapterOrderSource,
+  VOLUME_IDS,
+  VOLUME_LABELS,
+  VolumeId,
+  VolumeInfo,
+} from '../types';
 
 function toDisplayName(dirName: string): string {
   return dirName
@@ -146,7 +154,7 @@ export function discoverChapters(repoRoot: string): VolumeInfo[] {
     .getConfiguration('mlsysbook')
     .get<ChapterOrderSource>('chapterOrderSource', 'auto');
 
-  for (const vol of ['vol1', 'vol2'] as VolumeId[]) {
+  for (const vol of VOLUME_IDS) {
     const contentsDir = path.join(repoRoot, 'books', vol);
     if (!fs.existsSync(contentsDir)) {
       continue;
@@ -175,7 +183,7 @@ export function discoverChapters(repoRoot: string): VolumeInfo[] {
 
     volumes.push({
       id: vol,
-      label: vol === 'vol1' ? 'Volume I' : 'Volume II',
+      label: VOLUME_LABELS[vol],
       chapters,
     });
   }

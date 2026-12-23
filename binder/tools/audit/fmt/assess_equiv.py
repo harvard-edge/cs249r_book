@@ -5,7 +5,7 @@ assess_equiv.py — Before/after EQUIVALENCE diff for the fmt migration.
 This is the migration's value-equivalence gate. It does NOT reimplement cell
 execution — it reuses the existing audit stack:
 
-  * ``cell_exec.py``      — headless shared-namespace exec (matplotlib-safe)
+  * ``cell_exec``         — headless shared-namespace exec (matplotlib-safe)
   * ``audit_prose.py``    — exec cells + substitute ``{python}`` refs into prose
                             (the *composite* "value-in-prose" preview)
 
@@ -51,13 +51,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-# reuse the canonical exec + ref machinery (which uses cell_exec.py)
-from audit_prose import (  # noqa: E402
-    evaluate_qmd, INLINE_PY,
-)
-from cell_exec import qmd_blocks
-from visible_text import to_visible  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+from binder.cli.core.cell_exec import INLINE_PY, evaluate_qmd, qmd_blocks  # noqa: E402
+from binder.cli.core.visible_text import to_visible  # noqa: E402
 
 
 def collect_value_exports(ns: dict) -> dict:

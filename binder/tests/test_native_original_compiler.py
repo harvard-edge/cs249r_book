@@ -172,5 +172,5 @@ def test_current_mechanism_roster_runtime_identities_survive_native_addition():
     registry['vol4:fig-native-test'] = dict(source_sha1='source',art_sha1='art')
     selected = {key:manifest[key] for key in keys}
     selected['vol4:fig-native-test'] = dict(name='original-native-test',script='original-player.js',stylesheet='original-player.css',shared_player=True)
-    compiler.apply_implementations(registry, selected)
+    compiler.apply_implementations(REAL_EXT, registry, selected)
     assert {key:registry[key] for key in keys} == before

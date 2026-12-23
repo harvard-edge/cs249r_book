@@ -384,15 +384,15 @@ python3 -m unittest discover -s tests -p 'test_deploy*.py'
 SOCRATIQ_READER_BROWSER=webkit npm run test:progress
 SOCRATIQ_READER_BROWSER=firefox npm run test:progress
 npm run test:gateway
+npm run test:quizzes  # needs Quarto
 npm run test:reader:browser
 cd ..
 python -m pytest -q binder/tests/test_socratiq_html_integration.py --confcutdir=binder/tests
 ```
 
 The reader build writes `books/shared/assets/scripts/socratiq/reader.js`. The
-study build writes `books/shared/assets/scripts/socratiq/study.js` and the legacy
-artifact at `binder/tools/scripts/socratiQ/bundle.js`. Commit generated artifacts
-with their source changes. Both builds embed WOFF2 math fonts without duplicate
+study build writes `books/shared/assets/scripts/socratiq/study.js`. Commit
+generated artifacts with their source changes. Both builds embed WOFF2 math fonts without duplicate
 TTF/WOFF copies. Quarto stages the shared directory in every volume;
 the study loader resolves its URL beside the deployed reader script, preserving
 the volume prefix. The `socratiq-validate.yml` workflow checks rebuild drift and

@@ -261,7 +261,7 @@ def test_plan_resolves_chapter_patterns_and_each_chapter(discovery):
     (dict(formats=["pdf"], volumes=[]), "Select volumes"),
     (dict(formats=["pdf"], volumes=["vol1", "vol2"], chapters=["01_intro"]), "exactly one volume"),
     (dict(formats=["pdf"], volumes=["vol1"], chapters=["01_intro"], each_chapter=True), "not both"),
-    (dict(formats=["pdf"], volumes=["tinytorch"]), "Parallel builds support"),
+    (dict(formats=["pdf"], volumes=["vol99"]), "Parallel builds support"),
 ])
 def test_plan_rejects_invalid_requests(discovery, kwargs, message):
     with pytest.raises(ValueError, match=message):
@@ -287,7 +287,7 @@ def test_parallel_worker_count_must_be_positive(args):
 
 
 def test_cli_parallel_build_plans_jobs_and_reports_failure(discovery, monkeypatch, tmp_path):
-    import cli.core.parallel as cli_parallel
+    import binder.cli.core.parallel as cli_parallel
 
     captured = {}
 
