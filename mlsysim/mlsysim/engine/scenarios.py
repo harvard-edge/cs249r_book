@@ -559,6 +559,7 @@ class Scenarios(Registry):
     SmallMlpDispatch = _optimization_framework.SmallMlpDispatch
     Gpt3BlockDispatch = _optimization_framework.Gpt3BlockDispatch
     ElementwisePairFusion = _optimization_framework.ElementwisePairFusion
+    ElementwiseFiveOpFusion = _optimization_framework.ElementwiseFiveOpFusion
     ResNet50CompileBreakeven = _optimization_framework.ResNet50CompileBreakeven
     Dense100kLayerJacobianFp32 = _optimization_framework.Dense100kLayerJacobianFp32
     ResNet50Fp32AdamBatch64 = _optimization_framework.ResNet50Fp32AdamBatch64

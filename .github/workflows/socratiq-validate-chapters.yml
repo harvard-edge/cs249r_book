@@ -1,0 +1,74 @@
+name: '💬 SocratiQ · ✅ Validate (Chapters)'
+
+# =============================================================================
+# SocratiQ — Chapter Catalog & Self-Checks
+# =============================================================================
+#
+# Checks chapter edits against SocratiQ. An edit can change a title, remove the
+# last trackable section, or add a self-check the reader cannot grade.
+# socratiq-validate-dev.yml covers changes to SocratiQ itself.
+#
+# Triggers:
+#   - push: dev branch, chapter sources
+#   - pull_request: same paths
+#   - workflow_dispatch: manual
+#
+# Deploys to: N/A (validate only)
+#
+# =============================================================================
+
+on:
+  pull_request:
+    paths:
+      - 'books/vol*/[0-9]*/*.qmd'
+      - '.github/workflows/socratiq-validate-chapters.yml'
+      - 'socratiq/tests/quiz-contract.mjs'
+  push:
+    branches: [dev]
+    paths:
+      - 'books/vol*/[0-9]*/*.qmd'
+      - '.github/workflows/socratiq-validate-chapters.yml'
+      - 'socratiq/tests/quiz-contract.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  catalog:
+    name: '📚 Check Catalog & Self-Checks'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /books/_extensions/
+            /books/config/
+            /books/shared/assets/images/icons/callouts/
+            /books/shared/assets/scripts/socratiq/
+            /books/shared/filters/
+            /books/vol*/[0-9]*/*.qmd
+            /socratiq/package*.json
+            /socratiq/src_reader/progress/
+            /socratiq/tests/catalog.test.mjs
+            /socratiq/tests/quiz-contract.mjs
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: socratiq/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: socratiq
+      - run: node --test tests/catalog.test.mjs
+        working-directory: socratiq
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: release
+      - run: npx playwright install --with-deps chromium
+        working-directory: socratiq
+      - name: Answer every authored self-check in the reader
+        run: npm run test:quizzes
+        working-directory: socratiq

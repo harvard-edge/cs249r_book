@@ -94,7 +94,7 @@ Engineering decisions are also comparative. A new configuration, `candidate_v2`,
 # └─────────────────────────────────────────────────────────────────────────────
 import statistics
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_word
 
 class ScaffoldSpread:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -107,6 +107,7 @@ class ScaffoldSpread:
         _by_model.setdefault(_r["model"], []).append(_r["accuracy"])
     _by_model = (lambda bm=_by_model, ms=_min_scaffolds: {m: v for m, v in bm.items() if len(v) >= ms})()
     _spreads = {m: max(v) - min(v) for m, v in _by_model.items()}
+    min_spread = min(_spreads.values())
     widest = max(_spreads, key=_spreads.get)
     widest_lo, widest_hi, widest_n = min(_by_model[widest]), max(_by_model[widest]), len(_by_model[widest])
     median_spread = statistics.median(_spreads.values())
@@ -115,9 +116,17 @@ class ScaffoldSpread:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0 <= median_spread <= widest_hi - widest_lo <= 1, "Median and maximum accuracy spreads must be ordered and bounded")
     check(widest_hi - widest_lo > 0.2, "Prose says the widest spread exceeds 20 points")
+    check(_min_scaffolds == 5, "Prose: match the figure cutoff of five scaffolds")
+    check(len({(r["model"], r["harness"]) for r in _rows}) == len(_rows), "Prose: one entry per model and scaffold")
+    check(widest == "claude-opus-4-6", "The annotated Opus row must have the widest spread")
+    check(max(_spreads.values()) - sorted(_spreads.values())[-2] > 1e-15, "Prose: unique largest unrounded spread")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_models_str = fmt_int(len(_by_model))
+    n_models_word_str = fmt_word(len(_by_model))
+    min_spread_str = fmt_int(round(100 * min_spread))
+    max_spread_str = fmt_int(round(100 * _spreads[widest]))
+    widest_lo_str = fmt_int(round(100 * widest_lo))
     widest_lo_pct_str = fmt_percent(round(widest_lo, 2), precision=0, style="prose")
     widest_hi_pct_str = fmt_percent(round(widest_hi, 2), precision=0, style="prose")
     widest_n_str = fmt_int(widest_n)
@@ -125,7 +134,7 @@ class ScaffoldSpread:
     median_se_str = fmt_int(round(100 * median_se))
 ```
 
-::: {#fig-vol3-scaffold-spread fig-env="figure" fig-pos="htb" fig-cap="**One Model, Many Scaffolds**: Each row is one model; each dot is its accuracy on the same terminal-task benchmark inside a different agent scaffold, with the bar spanning lowest to highest and the count of scaffolds at right. Diamonds mark the benchmark's own reference scaffold. Rows are sorted by median accuracy, and for many models the within-row spread rivals the gap between neighboring model generations, so a reported score describes a configuration, not a model. Data from @merrill2026terminal leaderboard entries via @epochai2026benchmarks." fig-alt="Horizontal dot plot with nine model names on the vertical axis and accuracy from 0 to 100 percent on the horizontal axis. Each row has at least five markers. A red diamond marks the reference scaffold when present, and blue dots mark the other scaffolds. A light blue bar spans the lowest and highest values. A label at right gives the spread in points and the number of scaffolds. Spreads range from 6 to 22 points. An annotation on the Claude Opus 4.6 row points to its range from 58 to 80 percent."}
+::: {#fig-vol3-scaffold-spread fig-env="figure" fig-pos="htb" fig-cap="**One Model, Many Scaffolds**: Each row is one model; each dot is its accuracy on the same terminal-task benchmark inside a different agent scaffold, with the bar spanning lowest to highest and the count of scaffolds at right. Diamonds mark the benchmark's own reference scaffold. Rows are sorted by median accuracy, and for many models the within-row spread rivals the gap between neighboring model generations, so a reported score describes a configuration, not a model. Data from @merrill2026terminal leaderboard entries via @epochai2026benchmarks." fig-alt="Horizontal dot plot with `{python} ScaffoldSpread.n_models_word_str` model names on the vertical axis and accuracy from 0 to 100 percent on the horizontal axis. Each row has at least five markers. A red diamond marks the reference scaffold when present, and blue dots mark the other scaffolds. A light blue bar spans the lowest and highest values. A label at right gives the spread in points and the number of scaffolds. Spreads range from `{python} ScaffoldSpread.min_spread_str` to `{python} ScaffoldSpread.max_spread_str` points. An annotation on the Claude Opus 4.6 row points to its range from `{python} ScaffoldSpread.widest_lo_str` to `{python} ScaffoldSpread.widest_hi_pct_str`."}
 
 ```{python}
 #| echo: false
@@ -212,7 +221,7 @@ plt.close()
 
 :::
 
-The widest row in @fig-vol3-scaffold-spread is one model scored between `{python} ScaffoldSpread.widest_lo_pct_str` and `{python} ScaffoldSpread.widest_hi_pct_str` across `{python} ScaffoldSpread.widest_n_str` scaffolds. The median spread across the `{python} ScaffoldSpread.n_models_str` models is `{python} ScaffoldSpread.median_spread_str` points. Individual leaderboard scores have a median reported standard error of about `{python} ScaffoldSpread.median_se_str` points. Each score belongs to a full configuration, and several components can differ between entries. To estimate the effect of revising the recovery policy in `candidate_v2`, for example, the team would compare the two policies on the same tasks with the model, prompt, and tools held fixed.
+The annotated row in @fig-vol3-scaffold-spread records one model scored between `{python} ScaffoldSpread.widest_lo_pct_str` and `{python} ScaffoldSpread.widest_hi_pct_str` across `{python} ScaffoldSpread.widest_n_str` scaffolds; its spread is the widest before rounding, though a second row shares the same rounded point label. The median spread across the `{python} ScaffoldSpread.n_models_str` models is `{python} ScaffoldSpread.median_spread_str` points. Individual leaderboard scores have a median reported standard error of about `{python} ScaffoldSpread.median_se_str` points. Each score belongs to a full configuration, and several components can differ between entries. To estimate the effect of revising the recovery policy in `candidate_v2`, for example, the team would compare the two policies on the same tasks with the model, prompt, and tools held fixed.
 
 Transforming noisy, individual agent trials into a defensible release decision requires an end-to-end evaluation pipeline. That pipeline begins with an acceptance contract, which specifies precisely what evidence credits a task, which invariants must hold, and how missing or malformed artifacts are penalized. To make trials interpretable and secure, the evaluation system isolates task fixtures behind a protected grading boundary that sits beyond the agent's reach. Behind this boundary, the grading harness partitions criteria between deterministic mechanical checks (static analysis, invariant assertions, hidden unit tests) and calibrated judgments for open-ended properties.
 
@@ -308,13 +317,13 @@ Aggregating criterion verdicts to the trial level short-circuits on failure. An 
 
 :::
 
-Once the observation window closes, incomplete, timed-out, or unresolvable trials must still remain in the evaluation denominator under a declared rule, because dropping them changes the underlying population being measured. Unless a contract declares otherwise, this chapter applies a single default. An unresolved trial stays in the count $\EvaluationTrialCount$ and is not accepted, so a point estimate of the accepted fraction, the acceptance estimator of @eq-vol3-task-acceptance, treats it as a non-acceptance. Reports list unresolved trials separately from established failures and add the two bounds obtained by resolving every open verdict as accepted or every one as failed, showing how far missing evidence could still move the result.
+Once the observation window closes, incomplete, timed-out, or unresolvable trials must still remain in the evaluation denominator under a declared rule, because dropping them changes the underlying population being measured. Unless a contract declares otherwise, this chapter applies a single default. An unresolved trial stays in the total trial count $\EvaluationTrialCount$ and is not accepted, so the accepted-fraction estimator of @eq-vol3-task-acceptance (accepted trials divided by all $\EvaluationTrialCount$ assigned trials) treats it as a non-acceptance. Reports list unresolved trials separately from established failures and add the two bounds obtained by resolving every open verdict as accepted or every one as failed, showing how far missing evidence could still move the result.
 
 The acceptance contract formalizes the necessary conditions for crediting an individual trial. However, the validity of comparative benchmarks across multiple systems depends equally on the stability and isolation of the underlying evaluation harness. A silently updated package dependency, an unpinned base container image, or data leakage that exposes test suites to the model can move benchmark scores by more than the difference being measured without reflecting any genuine improvement in system architecture or agent capability.
 
 ## Hermetic Evaluation Gyms {#sec-vol3-evaluation-gyms}
 
-If a trial of `candidate_v2` on `pool_repair_01` inherits mutated state from an earlier run or reaches live external endpoints that shift between attempts, the observed score difference against `baseline_v1` measures environmental contamination rather than an architectural improvement. Both systems must execute against the declared task under equivalent starting conditions, and the evaluator must verify every result directly against the artifact generated during that specific trial. An **evaluation gym**\index{Evaluation gym!definition} provides the task's interactive environment, establishes controlled starting conditions, and exposes clean interfaces for capturing trial evidence. Its **hermetic boundary**\index{Hermetic boundary!definition} explicitly specifies which dependencies are provisioned or simulated and which external network and filesystem interactions are blocked. This boundary serves as an experimental contract: it fixes the declared experimental conditions without requiring either identical model responses or absolute production fidelity. A stochastic environment qualifies as hermetic once every source of non-determinism is declared, bounded, and systematically recorded.
+If a trial of `candidate_v2` on `pool_repair_01` inherits mutated state from an earlier run or reaches live external endpoints that shift between attempts, the observed score difference against `baseline_v1` cannot be attributed to an architectural improvement. Both systems must execute against the declared task under equivalent starting conditions, and the evaluator must verify every result directly against the artifact generated during that specific trial. An **evaluation gym**\index{Evaluation gym!definition} provides the task's interactive environment, establishes controlled starting conditions, and exposes clean interfaces for capturing trial evidence. Its **hermetic boundary**\index{Hermetic boundary!definition} explicitly specifies which dependencies are provisioned or simulated and which external network and filesystem interactions are blocked. This boundary serves as an experimental contract: it fixes the declared experimental conditions without requiring either identical model responses or absolute production fidelity. A stochastic environment qualifies as hermetic once every source of non-determinism is declared, bounded, and systematically recorded.
 
 ### Task fixtures {#sec-vol3-evaluation-gyms-fixtures}
 
@@ -367,7 +376,7 @@ Resetting the sandbox between runs protects the starting state, but a trial can 
 ↩ Sealed tests outrank visible tests among the closure evidence levels established in @sec-vol3-intro-invariant-closure, because the agent never sees their definitions and cannot reach where they run.
 :::
 
-Submitted code stays untrusted after the agent process stops. If an evaluation harness imports the candidate package directly into the Python interpreter running the grading assertions, the submitted code can monkey-patch core assertions, manipulate built-in object prototypes, or rewrite test runner hooks. Similarly, if secret test files are mounted into the filesystem where candidate code can inspect directory trees or read file contents, the tests are irrevocably compromised. Mounting files as read-only prevents direct overwrites, but it provides zero protection against exfiltration or inspection.
+Submitted code stays untrusted after the agent process stops. If an evaluation harness imports the candidate package directly into the Python interpreter running the grading assertions, the submitted code can monkey-patch core assertions, overwrite bindings in the `builtins` module, or rewrite test runner hooks. Similarly, if secret test files are mounted into the filesystem where candidate code can inspect directory trees or read file contents, the tests are irrevocably compromised. Mounting files as read-only prevents direct overwrites, but it provides zero protection against exfiltration or inspection.
 
 ::: {.column-margin .margin-pointer}
 ↩ Why code running inside the supervisor's own interpreter can reach the supervisor's state is established in @sec-vol3-sandboxes-object-graph.
@@ -393,7 +402,9 @@ An evaluation suite can also leak methodologically even when the sandboxes remai
 
 [^fn-goodhart-holdout-evaluation]: **Goodhart's Law and the Held-Out Suite**: The selection pressure that breaks an imperfect check during search (@sec-vol3-test-time-compute-selection-pressure) acts on an evaluation suite in the same way. A held-out suite used to choose among prompts has become a control target, so its score drifts from measuring the task population toward measuring fit to the suite. The simplest remedy is procedural. Retire a suite into development use once it has steered decisions, and hold a fresh one for the release claim. \index{Goodhart's law!held-out evaluation}
 
-Alongside provenance and leakage defenses, public agent benchmarks trade off the broader set of gym controls (task fixtures, interactive dependencies, isolated graders, and coverage limits) in different ways. SWE-bench presents real-world repository issues and validates generated patches against task-specific test suites [@jimenez2024swebench]. Its harness checks both `FAIL_TO_PASS` assertions (verifying that the reported defect is resolved) and `PASS_TO_PASS` assertions (verifying that existing functionality has not regressed) [@jimenez2024swebench], grounding correctness in runtime behavior rather than static code similarity. GAIA takes the opposite tack on tool-assisted questions, specifying a concise, unambiguous ground truth and grading only the normalized final answer by exact match [@mialon2023gaia]. Exact-match grading is inexpensive and deterministic, but it treats the trajectory as a black box, observing nothing about the cost, safety, or validity of the intermediate steps.
+### Public benchmark gyms {#sec-vol3-evaluation-gyms-benchmarks}
+
+Validating a repository patch against live tests demands a different gym from grading a final answer by exact match, so public agent benchmarks trade off task fixtures, interactive dependencies, isolated graders, and coverage limits in distinct ways. SWE-bench presents real-world repository issues and validates generated patches against task-specific test suites [@jimenez2024swebench]. Its harness checks both `FAIL_TO_PASS` assertions (verifying that the reported defect is resolved) and `PASS_TO_PASS` assertions (verifying that existing functionality has not regressed) [@jimenez2024swebench], grounding correctness in runtime behavior rather than static code similarity. GAIA takes the opposite tack on tool-assisted questions, specifying a concise, unambiguous ground truth and grading only the normalized final answer by exact match [@mialon2023gaia]. Exact-match grading is inexpensive and deterministic, but it treats the trajectory as a black box, observing nothing about the cost, safety, or validity of the intermediate steps.
 
 Stateful benchmarks move past final-answer matching by inspecting the environment itself, yet narrow checks still leave blind spots. WebArena deploys functional web applications inside isolated containers and grades tasks by querying the resulting database and application state rather than parsing agent transcripts [@zhou2024webarena]. Targeted state assertions, however, verify only the specific records they query. If an agent completes an e-commerce purchase while accidentally deleting unrelated order records along the way, a narrow state query on the target order still registers a pass. Catching unintended mutations requires explicit side-effect checks alongside task-outcome checks, which is why constraint compliance stands as a separate dimension in @tbl-vol3-eval-contract-hierarchy.
 
@@ -438,7 +449,7 @@ The **false-acceptance rate**\index{False acceptance rate!evaluation checks} con
 ↩ The precision of a passing verdict, and its collapse at a low valid rate, is established in @sec-vol3-test-time-compute-check-precision.
 :::
 
-The distinction matters when the system under test changes, for two reasons. First, failure among accepted cases ($\Pr(\ReferenceAssessedFailure\mid \GraderAcceptanceEvent)$) depends on the overall prevalence of failures in the submissions, so a candidate that fails more often increases the share of bad outputs among accepted runs even if the grader's false-acceptance rate stays fixed. Second, the false-acceptance rate ($\Pr(\GraderAcceptanceEvent\mid \ReferenceAssessedFailure)$) itself can shift when a new candidate fails in ways that were rare in the original calibration set, exposing blind spots in the grader. Each candidate's audit therefore rechecks both rates rather than borrowing a historical false-acceptance figure.
+The distinction matters when the system under test changes, for two reasons. First, failure among accepted cases ($\Pr(\ReferenceAssessedFailure\mid \GraderAcceptanceEvent)$) depends on the overall prevalence of failures in the submissions, so a candidate that fails more often increases the share of bad outputs among accepted runs even if the grader's false-acceptance and false-rejection rates stay fixed. Second, the false-acceptance rate ($\Pr(\GraderAcceptanceEvent\mid \ReferenceAssessedFailure)$) itself can shift when a new candidate fails in ways that were rare in the original calibration set, exposing blind spots in the grader. Each candidate's audit therefore rechecks both rates rather than borrowing a historical false-acceptance figure.
 
 Building the calibration set for those audits requires the same provenance discipline as a task benchmark. Cases come from the intended task population, with deliberate coverage of important failure modes assessed independently against the same versioned rubric, and any examples used to tune the grader stay out of the calibration split. When a set oversamples failures to measure the false-acceptance rate with sufficient precision, the report states that sampling design so its unweighted error fraction is not misread as a deployment rate. Because human reference assessors also err, the calibration record preserves their adjudication procedure alongside any unresolved labels.
 
@@ -526,7 +537,37 @@ When an updated agent configuration (`candidate_v2`) passes several more sampled
 
 ### Tasks and repeated runs {#sec-vol3-evaluation-resampling}
 
-Running the same 20 repair tasks ten times each produces 200 trials, yet treating those 200 trials as independent tasks understates the uncertainty of the benchmark whenever task difficulty varies across the workload. The acceptance contract separated a task from a trial, and statistical analysis sharpens that distinction. A *task* specifies the evaluation problem (a concrete problem description, an environment fixture such as a container filesystem and database snapshot, and an automated verification contract), while a *run* is one trial of a configuration on that task. The words run and trial name the same execution; run is used here because the statistics count repetitions of a task. Generating a second candidate patch for a connection-pool defect is another run of that same task, not a new problem instance. Because agentic execution relies on stochastic token sampling, network I/O, and asynchronous tool interactions, outcomes fluctuate across repeated runs of identical tasks even when running at temperature zero or with fixed random seeds, for the serving-path reasons traced in @sec-vol3-foundation-model-repetition-replay.
+```{python}
+#| echo: false
+#| label: calc-vol3-evaluation-repeated-trials
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ REPEATED TRIALS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-vol3-evaluation-resampling
+# │ Goal:    Distinguish sampled tasks from repeated trials.
+# │ Show:    Task count, runs per task, and total trials.
+# │ How:     Multiply the number of tasks by the common run count.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int, fmt_word
+
+class RepeatedTrials:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    tasks = 20  # scenario assumption: distinct repair tasks
+    runs = 10  # scenario assumption: runs per task
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    trials = tasks * runs
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(tasks == 20 and runs == 10 and trials == 200, "Prose: ten runs on each of twenty tasks produce two hundred trials")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    tasks_str = fmt_int(tasks)
+    runs_word_str = fmt_word(runs)
+    trials_str = fmt_int(trials)
+```
+
+Running the same `{python} RepeatedTrials.tasks_str` repair tasks `{python} RepeatedTrials.runs_word_str` times each produces `{python} RepeatedTrials.trials_str` trials, yet treating those `{python} RepeatedTrials.trials_str` trials as independent tasks understates the uncertainty of the benchmark whenever task difficulty varies across the workload. The acceptance contract separated a task from a trial, and statistical analysis sharpens that distinction. A *task* specifies the evaluation problem (a concrete problem description, an environment fixture such as a container filesystem and database snapshot, and an automated verification contract), while a *run* is one trial of a configuration on that task. The words run and trial name the same execution; run is used here because the statistics count repetitions of a task. Generating a second candidate patch for a connection-pool defect is another run of that same task, not a new problem instance. Because agentic execution relies on stochastic token sampling, network I/O, and asynchronous tool interactions, outcomes fluctuate across repeated runs of identical tasks even when running at temperature zero or with fixed random seeds, for the serving-path reasons traced in @sec-vol3-foundation-model-repetition-replay.
 
 Let $\AttemptPassProbability_i$ be a fixed system's probability of acceptance on task $\TaskIndex$ under the declared execution and grading protocol. Suppose tasks are independently sampled from a specified population, and $\PerTaskRunCount$ runs are independent conditional on each task. Let $\EstimatedAcceptanceProbability$ be the task-averaged estimate, the mean over the $\EvaluationSampleCount$ tasks of each task's fraction of accepted runs. With the same number of runs per task,
 
@@ -540,8 +581,6 @@ In contrast to sampling from a broader task population, evaluating a fixed bench
 
 ### Confidence intervals for acceptance {#sec-vol3-evaluation-wilson}
 
-Once independent task units are defined, reporting an uncertainty interval around their sample mean still requires care, because when a safety or reliability check records zero violations across 50 sampled tasks, the textbook Wald confidence interval collapses to zero width and falsely claims that future violations are impossible. In general, when an evaluation protocol executes a single run across each of $\EvaluationSampleCount$ independently sampled tasks and observes $\AcceptedSampleCount$ acceptances, the empirical proportion $\EstimatedAcceptanceProbability=\AcceptedSampleCount/\EvaluationSampleCount$ (the $\PerTaskRunCount=1$ case of the task-averaged estimate) estimates the true population acceptance probability. A confidence interval quantifies the uncertainty from that finite sample size. It does not account for grader error, unhandled task timeouts, test-set contamination, or shifts in the underlying task distribution, which demand independent operational controls.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-evaluation-single-interval
@@ -549,13 +588,13 @@ Once independent task units are defined, reporting an uncertainty interval aroun
 # │ SINGLE-PROPORTION INTERVAL WIDTH AND CLEAN-RECORD BOUND
 # ├─────────────────────────────────────────────────────────────────────────────
 # │ Context: @sec-vol3-evaluation-wilson and @fig-vol3-sample-size-confidence-intervals.
-# │ Goal: Quantify the 0-of-50 Wilson upper bound and 1/sqrt(N) single-rate scaling.
-# │ Show: Zero-event Wilson upper limit, N=100 half-widths, and N for +/-2-point target.
-# │ How:  Scenarios.FiftyTaskIntervals (Wilson at 0 of 50) and
+# │ Goal: Quantify the zero-event Wilson upper bound and 1/sqrt(N) single-rate scaling.
+# │ Show: Zero-event Wilson upper limit, planning half-widths, and target sample size.
+# │ How:  Scenarios.FiftyTaskIntervals and
 # │       Scenarios.AcceptanceRatePlanning (ProportionPlanningModel).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_int, fmt_percent, check
+from mlsysim.fmt import fmt_math, fmt, fmt_int, fmt_percent, fmt_word, MarkdownStr, check
 
 class SingleIntervalScale:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -566,34 +605,83 @@ class SingleIntervalScale:
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     z = intervals.result.z_critical
-    zero_upper = intervals.result.wilson[0][1]
+    zero_count, low_count, mid_count = intervals.successes
+    zero_wald = intervals.result.wald[zero_count]
+    zero_lower, zero_upper = intervals.result.wilson[zero_count]
+    low_wald_lo, low_wald_hi = intervals.result.wald[low_count]
+    low_wilson_lo, low_wilson_hi = intervals.result.wilson[low_count]
+    mid_rate = mid_count / intervals.trials
+    mid_limits = zip(intervals.result.wald[mid_count], intervals.result.wilson[mid_count])
     planned = plan.result
     half_small = planned.half_width
     wilson_half_small = planned.wilson_half_width
     n_for_target = planned.samples_for_target
+    alpha = 1 - intervals.confidence
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(zero_count == 0 and zero_wald[0] == zero_wald[1], "With no acceptances Wald must collapse to a point")
+    check(low_wald_lo < 0 < low_wilson_lo, "Only the Wald interval extends below zero")
+    check(all(abs(a - b) < 0.01 for a, b in mid_limits), "The final intervals nearly coincide")
+    # sample_size_confidence_intervals.svg draws the sample sizes, rates, widths and interval limits below.
     check(intervals.trials == 50 and abs(zero_upper - z * z / (50 + z * z)) < 1e-12, "Wilson zero-count algebra")
     check(abs(zero_upper - 0.07135) < 0.0005, "0-of-50 Wilson upper limit near 7.13 percent")
     check(abs(half_small - 0.098) < 0.0005, "Half-width at N=100, p=0.5")
     check(abs(wilson_half_small - half_small) < 0.003, "Wilson close to normal at p=0.5")
     check(n_for_target == 2401, "Tasks for a 2-point half-width")
+    check(small_n == 100, "Prose: first labeled sample uses one hundred tasks")
+    check(plan.rate == 0.5, "Prose: planning example uses the maximum-variance rate")
+    check(round(100 * zero_upper, 2) == 7.13, "Prose: zero-event Wilson upper endpoint rounds to 7.13 percent")
+    check(
+        tuple(round(100 * x, 2) for x in intervals.result.wald.get(2, ())) == (-1.43, 9.43),
+        "Prose: Wald limits for two acceptances match the printed interval",
+    )
+    check(
+        tuple(round(100 * x, 2) for x in intervals.result.wilson.get(2, ())) == (1.1, 13.46),
+        "Prose: Wilson limits for two acceptances match the printed interval",
+    )
+    check(25 in intervals.successes, "Prose: panel B includes the 25-acceptance case")
+    check(abs(z - 1.9599639845400534) < 1e-12, "Prose: normal quantile is approximately 1.96")
+    check(intervals.confidence == 0.95 and plan.confidence == 0.95, "Prose: both intervals use 95 percent confidence")
+    check(abs(alpha - 0.05) < 1e-12, "Prose: interval significance is 0.05")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    zero_count_str = fmt_int(zero_count)
+    zero_wald_word_str = fmt_word(round(100 * zero_wald[0]))
+    zero_lower_str = fmt_int(round(100 * zero_lower))
+    low_count_str = fmt_int(low_count)
+    low_count_word_str = fmt_word(low_count)
+    low_wald_lo_str = MarkdownStr(f"minus {fmt(-100 * low_wald_lo, precision=2)}")
+    low_wald_hi_str = fmt(100 * low_wald_hi, precision=2)
+    low_wilson_lo_str = fmt(100 * low_wilson_lo, precision=2)
+    low_wilson_hi_str = fmt(100 * low_wilson_hi, precision=2)
+    mid_count_str = fmt_int(mid_count)
+    mid_rate_pct_str = fmt_percent(mid_rate, precision=0, style="prose")
     zero_upper_pct_str = fmt_percent(zero_upper, precision=2, style="prose")
     small_n_str = fmt_int(small_n)
     half_small_pp_str = fmt(100 * half_small, precision=1)
     wilson_half_pp_str = fmt(100 * wilson_half_small, precision=1)
     target_pp_str = fmt(100 * target_half_width, precision=0)
     n_for_target_str = fmt_int(n_for_target)
+    trials_str = fmt_int(intervals.trials)
+    z_str = fmt(z, precision=2)
+    z_math = fmt_math(rf"\IntervalNormalQuantile\approx {z_str}")
+    alpha_str = fmt(alpha, precision=2)
+    alpha_math = fmt_math(rf"\StatisticalSignificanceLevel={alpha_str}")
+    interval_confidence_pct_str = fmt_percent(intervals.confidence, precision=0, style="prose")
+    confidence_pct_str = fmt_percent(plan.confidence, precision=0, style="prose")
+    rate_str = fmt(plan.rate, precision=1)
+    rate_math = fmt_math(rf"\AcceptanceProbability={rate_str}")
+    upper_formula_math = fmt_math(rf"\IntervalNormalQuantile^2/({trials_str}+\IntervalNormalQuantile^2)")
 ```
 
-The standard Wald interval, $\EstimatedAcceptanceProbability\pm \IntervalNormalQuantile\sqrt{\EstimatedAcceptanceProbability(1-\EstimatedAcceptanceProbability)/\EvaluationSampleCount}$, breaks down in the extreme-probability regimes characteristic of safety and reliability gating. Empirical variance vanishes when every observed run succeeds or fails. Near the boundaries, the formula can also produce impossible interval endpoints below zero or above one.[^fn-wald-interval-coverage] The **Wilson score interval**\index{Wilson score interval!definition} [@wilson1927probable] avoids both failures by using the hypothesized rate, not the observed one, in the variance:[^fn-wilson-score-inversion]
+Once independent task units are defined, reporting an uncertainty interval around their sample mean still requires care, because when a safety or reliability check records zero violations across `{python} SingleIntervalScale.trials_str` sampled tasks, the textbook Wald confidence interval collapses to zero width and falsely claims that future violations are impossible. In general, when an evaluation protocol executes a single run across each of $\EvaluationSampleCount$ independently sampled tasks and observes $\AcceptedSampleCount$ acceptances, the empirical proportion $\EstimatedAcceptanceProbability=\AcceptedSampleCount/\EvaluationSampleCount$ (the $\PerTaskRunCount=1$ case of the task-averaged estimate) estimates the true population acceptance probability. A confidence interval quantifies the uncertainty from that finite sample size. It does not account for grader error, unhandled task timeouts, test-set contamination, or shifts in the underlying task distribution, which demand independent operational controls.
+
+The standard Wald interval, $\EstimatedAcceptanceProbability\pm \IntervalNormalQuantile\sqrt{\EstimatedAcceptanceProbability(1-\EstimatedAcceptanceProbability)/\EvaluationSampleCount}$, breaks down in the extreme-probability regimes characteristic of safety and reliability checks. Empirical variance vanishes when every observed run succeeds or fails. Near the boundaries, the formula can also produce impossible interval endpoints below zero or above one.[^fn-wald-interval-coverage] The **Wilson score interval**\index{Wilson score interval!definition} [@wilson1927probable] avoids both failures by using the hypothesized rate, not the observed one, in the variance:[^fn-wilson-score-inversion]
 
 $$\WilsonIntervalCenter=\frac{\AcceptedSampleCount+\IntervalNormalQuantile^2/2}{\EvaluationSampleCount+\IntervalNormalQuantile^2},\qquad
 [\AcceptanceIntervalLowerLimit,\AcceptanceIntervalUpperLimit]=\WilsonIntervalCenter\pm\frac{\IntervalNormalQuantile}{\EvaluationSampleCount+\IntervalNormalQuantile^2}\sqrt{\frac{\AcceptedSampleCount(\EvaluationSampleCount-\AcceptedSampleCount)}{\EvaluationSampleCount}+\frac{\IntervalNormalQuantile^2}{4}}.$$ {#eq-wilson-interval}
 
-Here $\IntervalNormalQuantile=\SignificanceCriticalQuantile$ is the lower-tail standard-normal quantile at $1-\StatisticalSignificanceLevel/2$ for two-sided confidence level $1-\StatisticalSignificanceLevel$ ($\IntervalNormalQuantile\approx 1.96$ at $\StatisticalSignificanceLevel=0.05$). For zero acceptances in 50 independent tasks, @eq-wilson-interval gives a lower limit of zero and an upper limit of $\IntervalNormalQuantile^2/(50+\IntervalNormalQuantile^2)$, or `{python} SingleIntervalScale.zero_upper_pct_str` at 95 percent confidence, which panel B of @fig-vol3-sample-size-confidence-intervals marks. Read with the outcomes reversed, the same arithmetic prices a clean record: zero observed violations in 50 tasks remains consistent with a violation rate up to `{python} SingleIntervalScale.zero_upper_pct_str`.
+Here $\IntervalNormalQuantile=\SignificanceCriticalQuantile$ is the lower-tail standard-normal quantile at $1-\StatisticalSignificanceLevel/2$ for two-sided confidence level $1-\StatisticalSignificanceLevel$ (`{python} SingleIntervalScale.z_math` at `{python} SingleIntervalScale.alpha_math`). For zero acceptances in `{python} SingleIntervalScale.trials_str` independent tasks, @eq-wilson-interval gives a lower limit of zero and an upper limit of `{python} SingleIntervalScale.upper_formula_math`, or `{python} SingleIntervalScale.zero_upper_pct_str` at `{python} SingleIntervalScale.interval_confidence_pct_str` confidence, which panel B of @fig-vol3-sample-size-confidence-intervals marks. Read with the outcomes reversed, the same arithmetic prices a clean record: zero observed violations in `{python} SingleIntervalScale.trials_str` tasks remains consistent with a violation rate up to `{python} SingleIntervalScale.zero_upper_pct_str`.
 
 [^fn-wald-interval-coverage]: **Wald Interval Coverage**: A systematic study of binomial intervals found that the Wald interval's actual coverage oscillates erratically with both $\EvaluationSampleCount$ and $\AcceptanceProbability$, stays poor at sample sizes that textbook rules of thumb call safe, and recommended the Wilson interval for small samples [@brown2001interval]. Agent evaluation lives in exactly that regime: suites of tens of tasks, and violation rates near zero, where a nominal 95 percent Wald interval can promise far more than it delivers. \index{Wald interval!coverage failure}
 
@@ -601,9 +689,9 @@ Here $\IntervalNormalQuantile=\SignificanceCriticalQuantile$ is the lower-tail s
 
 Across interior rates, the confidence interval half-width for a single proportion scales as
 $$\IntervalNormalQuantile\sqrt{\AcceptanceProbability(1-\AcceptanceProbability)/\EvaluationSampleCount},$$ {#eq-vol3-eval-half-width}
-reaching its maximum at $\AcceptanceProbability=0.5$. Because the precision in @eq-vol3-eval-half-width improves only as $1/\sqrt{\EvaluationSampleCount}$, halving the margin of error requires a fourfold increase in evaluation tasks. At $\AcceptanceProbability=0.5$ and 95 percent confidence, `{python} SingleIntervalScale.small_n_str` independent tasks give a half-width of about `{python} SingleIntervalScale.half_small_pp_str` percentage points (the Wilson interval gives `{python} SingleIntervalScale.wilson_half_pp_str`), and a half-width of `{python} SingleIntervalScale.target_pp_str` points needs `{python} SingleIntervalScale.n_for_target_str` tasks. The half-width curves in @fig-vol3-sample-size-confidence-intervals flatten long before they reach the `{python} SingleIntervalScale.target_pp_str`-point half-width target, and near zero or full acceptance only the Wilson interval stays inside $[0,1]$ with a nonzero width.
+reaching its maximum at `{python} SingleIntervalScale.rate_math`. Because the precision in @eq-vol3-eval-half-width improves only as $1/\sqrt{\EvaluationSampleCount}$, halving the margin of error requires a fourfold increase in evaluation tasks. At `{python} SingleIntervalScale.rate_math` and `{python} SingleIntervalScale.confidence_pct_str` confidence, `{python} SingleIntervalScale.small_n_str` independent tasks give a half-width of about `{python} SingleIntervalScale.half_small_pp_str` percentage points (the Wilson interval gives `{python} SingleIntervalScale.wilson_half_pp_str`), and a half-width of `{python} SingleIntervalScale.target_pp_str` points needs `{python} SingleIntervalScale.n_for_target_str` tasks. The half-width curves in @fig-vol3-sample-size-confidence-intervals flatten long before they reach the `{python} SingleIntervalScale.target_pp_str`-point half-width target, and near zero or full acceptance only the Wilson interval stays inside $[0,1]$ with a nonzero width.
 
-::: {#fig-vol3-sample-size-confidence-intervals fig-env="figure" fig-pos="htb" fig-cap="**How Many Tasks an Interval Needs**: Panel A plots the normal-approximation half-width at 95 percent confidence against the number of independent tasks for three acceptance probabilities. At $\AcceptanceProbability=0.5$, `{python} SingleIntervalScale.small_n_str` tasks give about ±`{python} SingleIntervalScale.half_small_pp_str` points, and `{python} SingleIntervalScale.n_for_target_str` tasks reach the dashed ±`{python} SingleIntervalScale.target_pp_str`-point target. Panel B compares Wald and Wilson intervals, in percent, for 50 tasks. With no acceptances, the Wald interval collapses to zero width, while the Wilson upper limit is `{python} SingleIntervalScale.zero_upper_pct_str`. With two acceptances, the Wald lower limit falls below zero, an impossible probability. At 25 acceptances the two intervals nearly coincide." fig-alt="Two panels. Panel A: line chart of normal-approximation half-width in points, from 0 to 20, against independent tasks from 0 to 2,500, with a solid dark curve for p equal to 0.5, a dashed curve for 0.2, and a dotted light curve for 0.05, each labeled at its right end. All three fall steeply and then flatten. Two points on the p equal to 0.5 curve are labeled, 100 tasks at plus or minus 9.8 points and 2,401 tasks where the curve meets a dashed horizontal line at 2 points. Panel B: three rows of horizontal intervals at 50 tasks, each with a gray Wald interval above a blue Wilson interval and the bracketed limits printed at the right. With 0 of 50 accepted, Wald is a single point at zero, labeled zero width, and Wilson extends from 0 to 7.13 percent. With 2 of 50, the Wald interval, from minus 1.43 to 9.43 percent, extends into a red-shaded region below zero, while the Wilson interval, from 1.10 to 13.46 percent, stays above zero. With 25 of 50, the two intervals nearly coincide around 50 percent."}
+::: {#fig-vol3-sample-size-confidence-intervals fig-env="figure" fig-pos="htb" fig-cap="**How Many Tasks an Interval Needs**: Panel A plots the normal-approximation half-width at `{python} SingleIntervalScale.confidence_pct_str` confidence against the number of independent tasks for three acceptance probabilities. At $\AcceptanceProbability=0.5$, `{python} SingleIntervalScale.small_n_str` tasks give about ±`{python} SingleIntervalScale.half_small_pp_str` points, and `{python} SingleIntervalScale.n_for_target_str` tasks reach the dashed ±`{python} SingleIntervalScale.target_pp_str`-point target. Panel B compares Wald and Wilson intervals, in percent, for `{python} SingleIntervalScale.trials_str` tasks. With no acceptances, the Wald interval collapses to zero width, while the Wilson upper limit is `{python} SingleIntervalScale.zero_upper_pct_str`. With `{python} SingleIntervalScale.low_count_word_str` acceptances, the Wald lower limit falls below zero, an impossible probability. At `{python} SingleIntervalScale.mid_count_str` acceptances the two intervals nearly coincide." fig-alt="Two panels. Panel A: line chart of normal-approximation half-width in points, from 0 to 20, against independent tasks from 0 to 2,500, with a solid dark curve for p equal to 0.5, a dashed curve for 0.2, and a dotted light curve for 0.05, each labeled at its right end. All three fall steeply and then flatten. Two points on the p equal to 0.5 curve are labeled, `{python} SingleIntervalScale.small_n_str` tasks at plus or minus `{python} SingleIntervalScale.half_small_pp_str` points and `{python} SingleIntervalScale.n_for_target_str` tasks where the curve meets a dashed horizontal line at `{python} SingleIntervalScale.target_pp_str` points. Panel B: three rows of horizontal intervals at `{python} SingleIntervalScale.trials_str` tasks, each with a gray Wald interval above a blue Wilson interval and the bracketed limits printed at the right. With `{python} SingleIntervalScale.zero_count_str` of `{python} SingleIntervalScale.trials_str` accepted, Wald is a single point at `{python} SingleIntervalScale.zero_wald_word_str`, labeled zero width, and Wilson extends from `{python} SingleIntervalScale.zero_lower_str` to `{python} SingleIntervalScale.zero_upper_pct_str`. With `{python} SingleIntervalScale.low_count_str` of `{python} SingleIntervalScale.trials_str`, the Wald interval, from `{python} SingleIntervalScale.low_wald_lo_str` to `{python} SingleIntervalScale.low_wald_hi_str` percent, extends into a red-shaded region below zero, while the Wilson interval, from `{python} SingleIntervalScale.low_wilson_lo_str` to `{python} SingleIntervalScale.low_wilson_hi_str` percent, stays above zero. With `{python} SingleIntervalScale.mid_count_str` of `{python} SingleIntervalScale.trials_str`, the two intervals nearly coincide around `{python} SingleIntervalScale.mid_rate_pct_str`."}
 ![](images/svg/sample_size_confidence_intervals.svg)
 :::
 
@@ -626,17 +714,27 @@ import math
 import statistics
 from statistics import NormalDist
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int
+from mlsysim.fmt import fmt, fmt_percent, fmt_word, check, fmt_int
 
 class RankTies:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Epoch AI standardized evaluations (@epochai2026benchmarks)
     _rows = load_series("vol3/13_evaluation/data/epoch_swe_bench_verified_runs.csv").entries
-    _top = 25
-    _z = NormalDist().inv_cdf(0.5 + 0.95 / 2)
+    _top = 25  # scenario assumption: compare the highest-scoring runs
+    _confidence = 0.95  # scenario assumption: two-sided normal intervals
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _ranked = sorted(_rows, key=lambda r: -r["mean_score"])
     _shown = _ranked[:_top]
+    _z = NormalDist().inv_cdf((1 + _confidence) / 2)
+    # The test uses full precision. The figure specifies two decimals for z.
+    _bar_scale = 100 * float(fmt(_z, precision=2))
+    _half_widths = (lambda scale, rows: [scale * r["stderr"] for r in rows])(_bar_scale, _shown)
+    _bars = [(100 * r["mean_score"] - w, 100 * r["mean_score"] + w) for r, w in zip(_shown, _half_widths)]
+    min_endpoint = min(lo for lo, hi in _bars)
+    max_endpoint = max(hi for lo, hi in _bars)
+    min_width = 2 * min(_half_widths)
+    max_width = 2 * max(_half_widths)
     _pairs = list(zip(_shown[:-1], _shown[1:]))
     tied = (
         lambda pairs=_pairs, z=_z: int(sum(abs(a["mean_score"] - b["mean_score"]) < z * math.hypot(a["stderr"], b["stderr"]) for a, b in pairs))
@@ -647,18 +745,34 @@ class RankTies:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(tied >= len(_pairs) - 2, "Prose says the comparison leaves nearly every neighboring pair unresolved")
     check(0.04 < needed_gap < 0.07, "Prose says a pair needs about five points to separate")
+    check(len({r["model"] for r in _ranked}) == len(_ranked), "Prose: count distinct model identifiers")
+    check(len(_shown) == 25, "Prose: show twenty-five ranks")
+    check(_confidence == 0.95, "Prose: intervals use 95 percent confidence")
+    check(math.isclose(_z, NormalDist().inv_cdf(0.975), rel_tol=1e-12), "Prose: two-sided normal critical value")
+    check(_bar_scale == 196, "Figure: use 1.96 standard errors in percentage points")
+    check(
+        all(a[0] < b[1] and b[0] < a[1] for a, b in zip(_bars, _bars[1:])),
+        "Prose: every adjacent pair of bars overlaps",
+    )
+    check(math.isclose(_typical_se, 0.0195930021395086), "Prose: typical standard error is about two points")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    min_endpoint_str = fmt_int(round(min_endpoint))
+    max_endpoint_str = fmt_int(round(max_endpoint))
+    min_width_str = fmt_int(round(min_width))
+    max_width_str = fmt_int(round(max_width))
+    confidence_pct_str = fmt_percent(_confidence, style="symbol")
     n_models_str = fmt_int(len(_ranked))
     top_n_str = fmt_int(len(_shown))
     tied_str = fmt_int(tied)
     n_pairs_str = fmt_int(len(_pairs))
     needed_gap_str = fmt_int(round(100 * needed_gap))
+    typical_se_word_str = fmt_word(round(100 * _typical_se))
 ```
 
 Published leaderboards show how quickly intervals of this kind swallow a ranking. @Fig-vol3-leaderboard-rank-ties plots the `{python} RankTies.top_n_str` highest-scoring of one evaluator's `{python} RankTies.n_models_str` model runs on a repository-repair benchmark [@jimenez2024swebench], all under the same scaffold, with 95 percent intervals built from each run's reported standard error [@epochai2026benchmarks].
 
-::: {#fig-vol3-leaderboard-rank-ties fig-env="figure" fig-pos="htb" fig-cap="**Neighboring Ranks Remain Unresolved in This Comparison**: The `{python} RankTies.top_n_str` highest-scoring of `{python} RankTies.n_models_str` models on a repository-repair benchmark, each run by one evaluator under one scaffold, with 95 percent intervals from the reported standard errors. Treating runs as independent, the score differences for `{python} RankTies.tied_str` of the `{python} RankTies.n_pairs_str` neighboring pairs fall below the threshold for distinguishing them. A claim of practical equivalence would require an interval for the difference that fits within a prespecified tolerance. Model identifiers are the evaluator's, including the reasoning-effort suffix. Data from @epochai2026benchmarks runs of @jimenez2024swebench." fig-alt="Dot plot of 25 model identifiers on the vertical axis, sorted by score, against tasks resolved from about 67 to 87 percent. Each dot has a horizontal interval bar about 7 to 8 points wide, and the bars of adjacent rows overlap along the whole list."}
+::: {#fig-vol3-leaderboard-rank-ties fig-env="figure" fig-pos="htb" fig-cap="**Neighboring Ranks Remain Unresolved in This Comparison**: The `{python} RankTies.top_n_str` highest-scoring of `{python} RankTies.n_models_str` models on a repository-repair benchmark, each run by one evaluator under one scaffold, with 95 percent intervals from the reported standard errors. Treating runs as independent, the score differences for `{python} RankTies.tied_str` of the `{python} RankTies.n_pairs_str` neighboring pairs fall below the threshold for distinguishing them. A claim of practical equivalence would require an interval for the difference that fits within a prespecified tolerance. Model identifiers are the evaluator's, including the reasoning-effort suffix. Data from @epochai2026benchmarks runs of @jimenez2024swebench." fig-alt="Dot plot of 25 model identifiers on the vertical axis, sorted by score, against tasks resolved from about `{python} RankTies.min_endpoint_str` to `{python} RankTies.max_endpoint_str` percent. Each dot has a horizontal interval bar about `{python} RankTies.min_width_str` to `{python} RankTies.max_width_str` points wide, and the bars of adjacent rows overlap along the whole list."}
 
 ```{python}
 #| echo: false
@@ -680,12 +794,12 @@ from mlsysim import Literature
 from binder.tools.figures import style as book_style
 
 fig, ax, COLORS, plt = book_style.setup_plot(figsize=(5.1, 5.6))
-rows = sorted(book_style.load_series("vol3/13_evaluation/data/epoch_swe_bench_verified_runs.csv").entries, key=lambda r: -r["mean_score"])[:25][::-1]
+rows = RankTies._shown[::-1]
 y = np.arange(len(rows))
 ax.errorbar(
     [100 * r["mean_score"] for r in rows],
     y,
-    xerr=[196 * r["stderr"] for r in rows],
+    xerr=RankTies._half_widths[::-1],
     fmt="o",
     color=COLORS["BlueLine"],
     elinewidth=1.4,
@@ -694,7 +808,7 @@ ax.errorbar(
 )
 ax.set_yticks(y)
 ax.set_yticklabels([r["model"] for r in rows], fontsize=9)
-ax.set_xlabel("Tasks resolved (%), with 95% interval")
+ax.set_xlabel(f"Tasks resolved (%), with {RankTies.confidence_pct_str} interval")
 ax.grid(axis="y", visible=False)
 plt.show()
 plt.close()
@@ -702,32 +816,11 @@ plt.close()
 
 :::
 
-For two scores with the typical standard error of about two points, the independent-samples test needs a gap of about `{python} RankTies.needed_gap_str` points to distinguish them, a threshold that `{python} RankTies.tied_str` of the `{python} RankTies.n_pairs_str` neighboring pairs in @fig-vol3-leaderboard-rank-ties fail to clear. A leaderboard rank is therefore a weak signal for deciding whether one configuration improves on another.
+For two scores with the typical standard error of about `{python} RankTies.typical_se_word_str` points, the independent-samples test needs a gap of about `{python} RankTies.needed_gap_str` points to distinguish them, a threshold that `{python} RankTies.tied_str` of the `{python} RankTies.n_pairs_str` neighboring pairs in @fig-vol3-leaderboard-rank-ties fail to clear. A leaderboard rank is therefore a weak signal for deciding whether one configuration improves on another.
 
 ### Paired outcome comparison {#sec-vol3-evaluation-paired}
 
 When `candidate_v2` and `baseline_v1` are evaluated as two independent cohorts, or judged by whether their separate confidence intervals overlap, between-task difficulty variance swamps the comparison and can hide a genuine gain or conceal regressions on previously solved tasks. Comparing system versions under causal and statistical release evidence (principle \ref{pri-vol3-release-evidence}) instead requires running the baseline and candidate on separate, comparably initialized executions of each sampled task, with matched criteria and allowances, and keeping each task's pair of outcomes together. @Tbl-vol3-mcnemar-contingency organizes a hypothetical complete comparison drawn from a prespecified cohort that never included the pending `ws_r19` trial.
-
-| Baseline outcome | Candidate accepted                   | Candidate rejected                  |
-|:-----------------|:-------------------------------------|:------------------------------------|
-| Accepted         | $\ConcordantTaskCount_{11}=70$       | $\BaselineOnlyAcceptedTaskCount=12$ |
-| Rejected         | $\CandidateOnlyAcceptedTaskCount=18$ | $\ConcordantTaskCount_{00}=50$      |
-
-: **Paired task outcomes**: One baseline run and one candidate run on each of 150 independently sampled tasks. Counts are illustrative, with no missing verdicts; execution order and fixtures follow the prespecified comparison protocol. {#tbl-vol3-mcnemar-contingency}
-
-The baseline's accepted count is $\ConcordantTaskCount_{11}+\BaselineOnlyAcceptedTaskCount$ and the candidate's is $\ConcordantTaskCount_{11}+\CandidateOnlyAcceptedTaskCount$. The observed difference is
-
-$$\EstimatedPairedAcceptanceDifference=\CandidateAcceptanceEstimate-\BaselineAcceptanceEstimate=\frac{\CandidateOnlyAcceptedTaskCount-\BaselineOnlyAcceptedTaskCount}{\EvaluationSampleCount}.$$
-
-The discordant pairs determine the net gain, while the concordant pairs still count in $\EvaluationSampleCount$ and in the uncertainty. Marginal counts alone cannot reveal whether the candidate gained tasks without losing any or traded many wins for many losses.
-
-**McNemar's test**\index{McNemar's test!definition}[^fn-mcnemar-paired-test] [@mcnemar1947note] asks whether the paired marginal probabilities are equal. Under that null, and conditional on $\DiscordantPairCount=\BaselineOnlyAcceptedTaskCount+\CandidateOnlyAcceptedTaskCount>0$ discordant pairs, candidate wins are $\operatorname{Binomial}(\DiscordantPairCount,1/2)$, and the exact two-sided test sums the symmetric tails:
-
-$$\ObservedSignificanceLevel=\min\!\left(1,\;2\sum_{j=0}^{\min(\BaselineOnlyAcceptedTaskCount,\CandidateOnlyAcceptedTaskCount)}\binom{\DiscordantPairCount}{\CandidateWinCount}2^{-\DiscordantPairCount}\right).$$
-
-[^fn-mcnemar-paired-test]: **McNemar's Test**: The test was introduced for psychological measurements in which the same subjects are classified twice, so the two proportions are correlated and cannot be compared as independent samples. Its central move is to discard concordant pairs from the test statistic, since a task both configurations pass, or both fail, says nothing about which is better. The interval for $\PairedAcceptanceDifference$ still uses those pairs, because they set the precision of the estimate. \index{McNemar's test!concordant pairs}
-
-A release decision usually asks a magnitude question instead of an equality question. **Noninferiority**\index{Noninferiority!definition} is the claim that the candidate loses no more than a declared tolerance $\NoninferiorityTolerance$, and it needs an interval $[\PairedDifferenceLowerLimit,\PairedDifferenceUpperLimit]$ for $\PairedAcceptanceDifference$ itself. Napkin math \ref{nbk-vol3-evaluation-wilson-superiority} uses Newcombe's paired-score method 10 [@newcombe1998improved], which combines the candidate and baseline Wilson intervals of @eq-wilson-interval through a continuity-corrected estimate of their within-pair correlation. Positive within-pair dependence can therefore narrow the interval even when both marginal counts stay fixed. The result is nominal and approximate, valid for one prespecified look under independent paired sampling. @Sec-vol3-appendix-math-newcombe states the interval in full, and the paired bootstrap [@efron1979bootstrap] serves statistics that lack such an analytic interval.
 
 ```{python}
 #| echo: false
@@ -753,7 +846,7 @@ A release decision usually asks a magnitude question instead of an equality ques
 #      method 10, exact McNemar).
 from mlsysim import Scenarios
 from mlsysim.physics import calc_newcombe_paired_difference
-from mlsysim.fmt import fmt, fmt_int, check
+from mlsysim.fmt import fmt_math, fmt_percent, fmt, fmt_int, check
 
 class PairedAcceptance:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -785,6 +878,10 @@ class PairedAcceptance:
     for cells, expected in [((20, 2, 12, 16), (0.0562, 0.3292)), ((27, 0, 0, 27), (-0.0351, 0.0351))]:
         _, lo, hi = calc_newcombe_paired_difference(cells[0], cells[2], cells[1], cells[3], z)
         check(abs(lo - expected[0]) < 0.00005 and abs(hi - expected[1]) < 0.00005, "Newcombe Table III")
+    check(abs(100 * tolerance - round(100 * tolerance)) < 1e-12, "Prose: whole-point tolerance shown must equal the margin used for planning")
+    check((n11, b, c, n00) == (70, 12, 18, 50), "Prose: paired table shows all four outcome counts")
+    check(n == n11 + b + c + n00, "Prose: each task contributes one pair")
+    check(scenario.confidence == 0.95, "Prose: nominal paired interval uses 95 percent confidence")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # All formatted exports are consumed below.
@@ -799,11 +896,38 @@ class PairedAcceptance:
     clear_width_pp_str = fmt(100 * (delta + tolerance), precision=0)
     n_if_gain_holds_str = fmt_int(n_if_gain_holds)
     n_if_no_gain_str = fmt_int(round(n_if_no_gain, -2))
+    n11_str, n00_str = fmt_int(n11), fmt_int(n00)
+    both_math = fmt_math(rf"\ConcordantTaskCount_{{11}}={n11_str}")
+    baseline_math = fmt_math(rf"\BaselineOnlyAcceptedTaskCount={b_str}")
+    candidate_math = fmt_math(rf"\CandidateOnlyAcceptedTaskCount={c_str}")
+    neither_math = fmt_math(rf"\ConcordantTaskCount_{{00}}={n00_str}")
+    confidence_pct_str = fmt_percent(scenario.confidence, precision=0, style="prose")
 ```
+
+| Baseline outcome | Candidate accepted                         | Candidate rejected                        |
+|:-----------------|:-------------------------------------------|:------------------------------------------|
+| Accepted         | `{python} PairedAcceptance.both_math`      | `{python} PairedAcceptance.baseline_math` |
+| Rejected         | `{python} PairedAcceptance.candidate_math` | `{python} PairedAcceptance.neither_math`  |
+
+: **Paired task outcomes**: One baseline run and one candidate run on each of `{python} PairedAcceptance.n_str` independently sampled tasks. Counts are illustrative, with no missing verdicts; execution order and fixtures follow the prespecified comparison protocol. {#tbl-vol3-mcnemar-contingency}
+
+The baseline's accepted count is $\ConcordantTaskCount_{11}+\BaselineOnlyAcceptedTaskCount$ and the candidate's is $\ConcordantTaskCount_{11}+\CandidateOnlyAcceptedTaskCount$. The observed difference is
+
+$$\EstimatedPairedAcceptanceDifference=\CandidateAcceptanceEstimate-\BaselineAcceptanceEstimate=\frac{\CandidateOnlyAcceptedTaskCount-\BaselineOnlyAcceptedTaskCount}{\EvaluationSampleCount}.$$
+
+The discordant pairs determine the net gain, while the concordant pairs still count in $\EvaluationSampleCount$ and in the uncertainty. Marginal counts alone cannot reveal whether the candidate gained tasks without losing any or traded many wins for many losses.
+
+**McNemar's test**\index{McNemar's test!definition}[^fn-mcnemar-paired-test] [@mcnemar1947note] asks whether the paired marginal probabilities are equal. Under that null, and conditional on $\DiscordantPairCount=\BaselineOnlyAcceptedTaskCount+\CandidateOnlyAcceptedTaskCount>0$ discordant pairs, candidate wins are $\operatorname{Binomial}(\DiscordantPairCount,1/2)$, and the exact two-sided test sums the symmetric tails:
+
+$$\ObservedSignificanceLevel=\min\!\left(1,\;2\sum_{j=0}^{\min(\BaselineOnlyAcceptedTaskCount,\CandidateOnlyAcceptedTaskCount)}\binom{\DiscordantPairCount}{\CandidateWinCount}2^{-\DiscordantPairCount}\right).$$
+
+[^fn-mcnemar-paired-test]: **McNemar's Test**: The test was introduced for psychological measurements in which the same subjects are classified twice, so the two proportions are correlated and cannot be compared as independent samples. Its central move is to discard concordant pairs from the test statistic, since a task both configurations pass, or both fail, says nothing about which is better. The interval for $\PairedAcceptanceDifference$ still uses those pairs, because they set the precision of the estimate. \index{McNemar's test!concordant pairs}
+
+A release decision usually asks a magnitude question instead of an equality question. **Noninferiority**\index{Noninferiority!definition} is the claim that the candidate loses no more than a declared tolerance $\NoninferiorityTolerance$, and it needs an interval $[\PairedDifferenceLowerLimit,\PairedDifferenceUpperLimit]$ for $\PairedAcceptanceDifference$ itself. Napkin math \ref{nbk-vol3-evaluation-wilson-superiority} uses Newcombe's paired-score method 10 [@newcombe1998improved], which combines the candidate and baseline Wilson intervals of @eq-wilson-interval through a continuity-corrected estimate of their within-pair correlation. Positive within-pair dependence can therefore narrow the interval even when both marginal counts stay fixed. The result is nominal and approximate, valid for one prespecified look under independent paired sampling. @Sec-vol3-appendix-math-newcombe states the interval in full, and the paired bootstrap [@efron1979bootstrap] serves statistics that lack such an analytic interval.
 
 ::: {#nbk-vol3-evaluation-wilson-superiority .callout-notebook title="A paired gain and an inconclusive gate"}
 
-**Problem**: For the `{python} PairedAcceptance.n_str` task pairs in @tbl-vol3-mcnemar-contingency, does the candidate establish noninferiority under a prespecified tolerance of `{python} PairedAcceptance.tolerance_pp_str` percentage points, that is, $\PairedDifferenceLowerLimit>-\NoninferiorityTolerance$ for the lower endpoint of a nominal 95 percent paired-score interval? If not, how many pairs would the gate need?
+**Problem**: For the `{python} PairedAcceptance.n_str` task pairs in @tbl-vol3-mcnemar-contingency, does the candidate establish noninferiority under a prespecified tolerance of `{python} PairedAcceptance.tolerance_pp_str` percentage points, that is, $\PairedDifferenceLowerLimit>-\NoninferiorityTolerance$ for the lower endpoint of a nominal `{python} PairedAcceptance.confidence_pct_str` paired-score interval? If not, how many pairs would the gate need?
 
 **Math**: The observed gain is $\EstimatedPairedAcceptanceDifference=(\CandidateOnlyAcceptedTaskCount-\BaselineOnlyAcceptedTaskCount)/\EvaluationSampleCount=$ (`{python} PairedAcceptance.c_str` $-$ `{python} PairedAcceptance.b_str`)/`{python} PairedAcceptance.n_str`, or `{python} PairedAcceptance.delta_pp_str` points. Method 10 gives the interval from `{python} PairedAcceptance.lower_pp_str` to `{python} PairedAcceptance.upper_pp_str` points, so the lower half-width $\EstimatedPairedAcceptanceDifference-\PairedDifferenceLowerLimit$ is `{python} PairedAcceptance.lower_width_pp_str` points. Clearing the gate needs that half-width below $\EstimatedPairedAcceptanceDifference+\NoninferiorityTolerance$, `{python} PairedAcceptance.clear_width_pp_str` points. If the assumed candidate-minus-baseline difference is at or below the degradation threshold, even an interval of vanishing width cannot put its lower endpoint above that threshold. Here the difference exceeds the threshold. Half-widths shrink approximately as $1/\sqrt{\EvaluationSampleCount}$, so the required count is $\RequiredTaskPairCount\approx \EvaluationSampleCount\left[(\EstimatedPairedAcceptanceDifference-\PairedDifferenceLowerLimit)/(\EstimatedPairedAcceptanceDifference+\NoninferiorityTolerance)\right]^2$.
 
@@ -837,7 +961,7 @@ class PairedAcceptance:
 #      variance of Scenarios.RepairCandidatePairedComparison.
 from statistics import NormalDist
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_int, fmt_multiple, fmt_percent, check
+from mlsysim.fmt import fmt_math, fmt, fmt_int, fmt_multiple, fmt_percent, check
 
 class SampleSizeScale:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -868,8 +992,10 @@ class SampleSizeScale:
     check(abs(arm_large - 2450) < 1e-6 and abs(arm_small - 9800) < 1e-6, "Two-arm planning counts")
     check(abs(arm_small / arm_large - 4) < 1e-9, "Halving the difference quadruples N")
     check(abs(discordant - 0.2) < 1e-12 and abs(diff - 0.04) < 1e-12, "Worked-table discordance")
-    check(0.35 < paired_share < 0.45, "Pairing removes most of the variance")
+    check(round(paired_share, 2) == 0.40, "Prose: pairing leaves about 40 percent of the variance")
     check(abs(paired_half - 0.0713) < 0.0005, "Matches the worked interval's scale")
+    check(z_alpha == 1.96 and z_beta == 0.84, "Prose: planning uses the stated significance and power quantiles")
+    check(alpha == 0.05 and power == 0.80 and plan.rate == 0.5, "Prose: planning significance, power, and pooled rate")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     alpha_pct_str = fmt_percent(alpha, precision=0, style="prose")
@@ -882,13 +1008,23 @@ class SampleSizeScale:
     paired_share_pct_str = fmt_percent(round(paired_share, 2), precision=0, style="prose")
     paired_half_pp_str = fmt(100 * paired_half, precision=1)
     independent_mult_str = fmt_multiple(independent_mult, precision=1)
+    z_alpha_str = fmt(z_alpha, precision=2)
+    z_beta_str = fmt(z_beta, precision=2)
+    alpha_str = fmt(alpha, precision=2)
+    power_str = fmt(power, precision=2)
+    rate_str = fmt(plan.rate, precision=1)
+    z_alpha_math = fmt_math(rf"\SignificanceCriticalQuantile\approx {z_alpha_str}")
+    z_beta_math = fmt_math(rf"\StatisticalPowerQuantile\approx {z_beta_str}")
+    alpha_math = fmt_math(rf"\StatisticalSignificanceLevel={alpha_str}")
+    power_math = fmt_math(rf"1-\StatisticalFalseNegativeRate={power_str}")
+    rate_math = fmt_math(rf"\PooledAcceptanceProbability={rate_str}")
 ```
 
 These planning counts follow from the same $1/\sqrt{\EvaluationSampleCount}$ scaling that governs a single proportion (@sec-vol3-evaluation-wilson), yet detecting a difference between two configurations is considerably more demanding than estimating a single rate. For two independent arms with average acceptance probability $\PooledAcceptanceProbability$, minimum detectable difference $\MinimumDetectableEffect$, two-sided significance $\StatisticalSignificanceLevel$, and power $1-\StatisticalFalseNegativeRate$, a standard planning estimate of the tasks needed per arm is
 
 $$\TasksPerComparisonArm\approx\frac{2\,(\SignificanceCriticalQuantile+\StatisticalPowerQuantile)^2\,\PooledAcceptanceProbability(1-\PooledAcceptanceProbability)}{\MinimumDetectableEffect^2}.$$ {#eq-vol3-eval-planning-power}
 
-Here $\SignificanceCriticalQuantile$ and $\StatisticalPowerQuantile$ denote the lower-tail standard-normal quantiles at $1-\StatisticalSignificanceLevel/2$ and $1-\StatisticalFalseNegativeRate$ ($\SignificanceCriticalQuantile\approx 1.96$ and $\StatisticalPowerQuantile\approx 0.84$ at $\StatisticalSignificanceLevel=0.05$ and $1-\StatisticalFalseNegativeRate=0.80$). @Sec-vol3-appendix-math-bootstrap derives the fuller equal-arm form, which keeps the pooled variance under the null but uses each arm's own variance under the alternative, and states its assumptions; @eq-vol3-eval-planning-power replaces the alternative variance with the pooled one. Because the denominator scales with $\MinimumDetectableEffect^2$, resolving a small improvement on uncorrelated arms requires thousands of tasks unless paired evaluation removes the shared task-to-task variance. With a `{python} SampleSizeScale.alpha_pct_str` two-sided significance target and `{python} SampleSizeScale.power_pct_str` power at $\PooledAcceptanceProbability=0.5$, @eq-vol3-eval-planning-power asks for about `{python} SampleSizeScale.arm_large_str` tasks per arm to detect a `{python} SampleSizeScale.delta_large_pp_str`-point difference and `{python} SampleSizeScale.arm_small_str` per arm for a `{python} SampleSizeScale.delta_small_pp_str`-point difference.
+Here $\SignificanceCriticalQuantile$ and $\StatisticalPowerQuantile$ denote the lower-tail standard-normal quantiles at $1-\StatisticalSignificanceLevel/2$ and $1-\StatisticalFalseNegativeRate$ (`{python} SampleSizeScale.z_alpha_math` and `{python} SampleSizeScale.z_beta_math` at `{python} SampleSizeScale.alpha_math` and `{python} SampleSizeScale.power_math`). @Sec-vol3-appendix-math-bootstrap derives the fuller equal-arm form, which keeps the pooled variance under the null but uses each arm's own variance under the alternative, and states its assumptions; @eq-vol3-eval-planning-power replaces the alternative variance with the pooled one. Because the denominator scales with $\MinimumDetectableEffect^2$, resolving a small improvement on uncorrelated arms requires thousands of tasks unless paired evaluation removes the shared task-to-task variance. With a `{python} SampleSizeScale.alpha_pct_str` two-sided significance target and `{python} SampleSizeScale.power_pct_str` power at `{python} SampleSizeScale.rate_math`, @eq-vol3-eval-planning-power asks for about `{python} SampleSizeScale.arm_large_str` tasks per arm to detect a `{python} SampleSizeScale.delta_large_pp_str`-point difference and `{python} SampleSizeScale.arm_small_str` per arm for a `{python} SampleSizeScale.delta_small_pp_str`-point difference.
 
 Pairing preserves within-task dependence, reducing the variance of the difference when candidate and baseline outcomes have positive covariance. Each task's candidate-minus-baseline outcome takes the value $-1$, $0$, or $+1$, so with discordant fraction $\DiscordantPairFraction$ the paired estimate has variance $(\DiscordantPairFraction-\PairedAcceptanceDifference^2)/\EvaluationSampleCount$. The worked table has `{python} SampleSizeScale.discordant_pct_str` discordant pairs, which puts the paired variance at about `{python} SampleSizeScale.paired_share_pct_str` of the variance two independent arms would have at the same acceptance rates. The same precision therefore needs well under half as many tasks per arm. On the worked table this normal-approximation variance gives a symmetric half-width of about ±`{python} SampleSizeScale.paired_half_pp_str` points, which can be computed by hand and sits close to the `{python} PairedAcceptance.lower_width_pp_str`-point lower half-width of the asymmetric method-10 interval in napkin math \ref{nbk-vol3-evaluation-wilson-superiority}. Estimation, detection, and noninferiority thus need different counts, and a paired plan also rests on an assumed discordance rate that the study must later report as observed.
 
@@ -898,7 +1034,11 @@ Pairing preserves within-task dependence, reducing the variance of the differenc
 *Pairing the worked comparison leaves about `{python} SampleSizeScale.paired_share_pct_str` of the independent-arm variance.*
 :::
 
-A powered noninferiority plan combines that paired variance with the distance from the anticipated gain to the negative tolerance. Before collecting the release sample, the evaluation team fixes the anticipated gain, discordant fraction, tolerance, and target power. Under a fixed-variance normal approximation, a single candidate-minus-baseline outcome has variance equal to the discordant fraction minus the squared anticipated gain; multiplying that per-pair variance by the squared sum of the confidence and power quantiles and dividing by the squared sum of the anticipated gain and tolerance (which must be positive) yields the required number of task pairs. Both quantiles appear inside that squared sum because the sample must absorb two distinct margins between the true anticipated gain and the noninferiority boundary. At 95 percent two-sided confidence, the 1.96 quantile sets the half-width between the future observed difference and its lower confidence bound. The power quantile adds the room needed so that even if chance pulls the observed difference below the true anticipated gain, its lower bound still clears the negative tolerance with the target probability.
+A powered noninferiority plan combines that paired variance with the distance from the anticipated gain to the negative tolerance. Before collecting the release sample, the evaluation team fixes the anticipated gain, discordant fraction, tolerance, and target power. Under a fixed-variance normal approximation, a single candidate-minus-baseline outcome has variance $\DiscordantPairFraction - \PairedAcceptanceDifference^2$; for $\PairedAcceptanceDifference + \NoninferiorityTolerance > 0$, the required number of task pairs is
+
+$$\RequiredTaskPairCount \approx \frac{(\SignificanceCriticalQuantile + \StatisticalPowerQuantile)^2\,(\DiscordantPairFraction - \PairedAcceptanceDifference^2)}{(\PairedAcceptanceDifference + \NoninferiorityTolerance)^2}.$$ {#eq-vol3-eval-paired-planning-power}
+
+In @eq-vol3-eval-paired-planning-power, the confidence and power quantiles ($\SignificanceCriticalQuantile$ and $\StatisticalPowerQuantile$) appear together inside the numerator's squared sum because the sample must absorb two distinct margins between the true anticipated gain and the noninferiority boundary. At 95 percent two-sided confidence, the 1.96 quantile sets the half-width between the future observed difference and its lower confidence bound. The power quantile adds the room needed so that even if chance pulls the observed difference below the true anticipated gain, its lower bound still clears the negative tolerance with the target probability.
 
 That fixed-variance formula is a planning approximation rather than exact method-10 power, since it assumes independent pairs, complete verdicts, one planned look, and a variance held fixed at its planning value. Rare outcomes, clustering, a changed discordance pattern, or direct calibration of the paired-score check requires a design-specific power assessment. Every comparison so far also executes each configuration once per task; once a workload runs a task repeatedly, either to search a candidate pool or to serve recurring requests, both the reliability metric and its cost change.
 
@@ -960,6 +1100,7 @@ class PassPowK:
     check(0.42 < pow_hi < 0.44 and 0.16 < pow_lo < 0.18, "Eight-run consistency")
     check(at_k_hi > 0.999, "Availability near one")
     check(0.986 < p_needed < 0.988 and 7 < fail_cut < 8, "Rate needed for the target")
+    check(abs(2 * (1 - p_better) - (1 - p_hi)) < 1e-12, "Prose: improved failure probability is half the original")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     p_hi_str = fmt(p_hi, precision=1)
@@ -1045,7 +1186,7 @@ The divergence between near-certain availability and an eight-run consistency of
 # How: Scenarios.TwoTaskTypeConsistency (TaskMixConsistencyModel) and
 #      Scenarios.CappedCandidateSelection (CappedSelectionCostModel).
 from mlsysim import Scenarios, USD
-from mlsysim.fmt import fmt, fmt_int, fmt_percent, fmt_usd, check
+from mlsysim.fmt import fmt_word, fmt, fmt_int, fmt_percent, fmt_usd, check
 
 class SelectionMetrics:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -1074,6 +1215,7 @@ class SelectionMetrics:
     sequential_per_accepted = cost.sequential_per_accepted
     hybrid_premium = (hybrid_per_accepted / sequential_per_accepted) - 1
     doubled_p_per_accepted = cost.doubled_rate_per_accepted  # sequential policy, generator twice as good
+    cost_ratio = (generation / verification).to("").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Endpoints, path cap, and independent arithmetic identities.
@@ -1083,6 +1225,9 @@ class SelectionMetrics:
     check(1 <= expected_n <= k and sequential <= hybrid <= batch, "Bounded expected work")
     check(abs(sequential_per_accepted.to(USD).magnitude - 0.10) < 1e-12, "Cost includes failed trials")
     check(abs(hybrid.to(USD).magnitude - 0.1096) < 1e-12, "Hybrid trial cost")
+    check(len(task_probabilities) == 2, "Prose: mix contains exactly two types")
+    check(generation == 0.03 * USD and verification == 0.01 * USD, "Prose: generation and checking costs")
+    check(cost_ratio == 3, "Prose: generation costs triple the checking cost")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is consumed below.
@@ -1104,6 +1249,7 @@ class SelectionMetrics:
     doubled_p_accepted_usd_str = fmt_usd(doubled_p_per_accepted, precision=2)
     batch_premium_pct_str = fmt_percent(round(cost.batch_premium, 2), precision=0, style="prose")
     hybrid_premium_pct_str = fmt_percent(round(hybrid_premium, 2), precision=0, style="prose")
+    cost_ratio_word_str = fmt_word(cost_ratio)
 ```
 
 Consistency across repeated runs of the same task also differs from succeeding across a sequence of $\IndependentAttemptCount$ independently drawn *new tasks*, which has all-success probability $(\mathbb{E}_i[\AttemptPassProbability_i])^{\IndependentAttemptCount}$. Because $\FunctionInputVariable^{\IndependentAttemptCount}$ is convex for $\IndependentAttemptCount\ge 1$, Jensen's inequality (the mean of a convex function is at least the function of the mean) places that value at or below $\mathbb{E}_i[\AttemptPassProbability_i^{\IndependentAttemptCount}]$. The inequality is strict whenever task difficulty varies across the workload ($\operatorname{Var}(\AttemptPassProbability_i) > 0$) and $\IndependentAttemptCount\ge2$. Repeating one task therefore overstates consistency across new tasks. Suppose two equally likely task types pass on `{python} SelectionMetrics.task_probs_str` of runs. Repeating one randomly selected task `{python} SelectionMetrics.repetitions_str` times passes every run `{python} SelectionMetrics.same_all_pct_str` of the time, while `{python} SelectionMetrics.repetitions_str` independently drawn tasks all pass only `{python} SelectionMetrics.new_all_pct_str` of the time. The single-run average is the same, but the experiment is not. Shared outages, state carried between runs, or feedback-conditioned revisions also break these independence formulas, and @tbl-vol3-statistical-metrics names the experiment behind each quantity.
@@ -1121,7 +1267,7 @@ Unresolved verdicts in a pool follow the default of the four-verdict rule, count
 
 ::: {#lhs-vol3-evaluation-evidence-by-archetype .callout-lighthouse title="Evidence standard by archetype"}
 
-| Workload          | Checker the task admits                                              | Metric the claim needs                                                                              | Binding evidence limit                                                   |
+| Workload          | Checker the task admits                                              | Metric the claim needs                                                                              | Limiting evidence constraint                                             |
 |:------------------|:---------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------|
 | Repair agent      | Sealed regression and defect tests on the exact submitted artifact   | Selected acceptance under budget; pass@$\IndependentAttemptCount$ only with the checker in the loop | Test coverage, and grader isolation from submitted code                  |
 | Research agent    | Rubric scored by a calibrated judge; citation checks against sources | Selected acceptance with the judge's error rates reported                                           | Judge false-acceptance rate on untrusted retrieved content               |
@@ -1161,7 +1307,7 @@ Pricing generation and checking separately exposes a third policy that candidate
 
 **Assumptions**: Use a fixed-task pass probability of `{python} SelectionMetrics.p_pct_str`, at most `{python} SelectionMetrics.k_str` isolated candidates, generation cost `{python} SelectionMetrics.generation_usd_str`, and exact checking cost `{python} SelectionMetrics.verification_usd_str` per candidate, with no other costs.
 
-**Math**: All three policies achieve acceptance probability `{python} SelectionMetrics.q_pct_str`. Full batch generation and checking cost `{python} SelectionMetrics.batch_usd_str` per initiated trial (`{python} SelectionMetrics.batch_accepted_usd_str` per accepted task, a `{python} SelectionMetrics.batch_premium_pct_str` premium over sequential stopping). Generating all candidates up front and stopping only the checks cuts expected trial cost slightly to `{python} SelectionMetrics.hybrid_usd_str`, or `{python} SelectionMetrics.hybrid_accepted_usd_str` per accepted task—still a `{python} SelectionMetrics.hybrid_premium_pct_str` premium because generation costs three times checking here. Full sequential generation and checking cost `{python} SelectionMetrics.sequential_usd_str` per trial and `{python} SelectionMetrics.sequential_accepted_usd_str` per accepted task.
+**Math**: All three policies achieve acceptance probability `{python} SelectionMetrics.q_pct_str`. Full batch generation and checking cost `{python} SelectionMetrics.batch_usd_str` per initiated trial (`{python} SelectionMetrics.batch_accepted_usd_str` per accepted task, a `{python} SelectionMetrics.batch_premium_pct_str` premium over sequential stopping). Generating all candidates up front and stopping only the checks cuts expected trial cost slightly to `{python} SelectionMetrics.hybrid_usd_str`, or `{python} SelectionMetrics.hybrid_accepted_usd_str` per accepted task—still a `{python} SelectionMetrics.hybrid_premium_pct_str` premium because generation costs `{python} SelectionMetrics.cost_ratio_word_str` times checking here. Full sequential generation and checking cost `{python} SelectionMetrics.sequential_usd_str` per trial and `{python} SelectionMetrics.sequential_accepted_usd_str` per accepted task.
 
 **Systems insight**: Separate pricing shows where early stopping actually saves dollars. When generation dominates checking, stopping only the checks recovers little of the batch premium; stopping generation early is what removes unused spend. Conversely, when checking dominates generation (as with heavy integration test suites), the hybrid policy approaches sequential cost while keeping generation parallel. Under sequential stopping, $\CostPerAcceptedTask=(\CandidateGenerationCost+\CandidateCheckingCost)/\AttemptPassProbability$ is independent of the cap, so raising $\AttemptPassProbability$ upstream—doubling it here cuts $\CostPerAcceptedTask$ in half, to `{python} SelectionMetrics.doubled_p_accepted_usd_str`—lowers cost per accepted task directly. An imperfect selector, a deadline, or a shared environment changes these bounds and must be measured as part of the complete policy.
 
@@ -1188,13 +1334,13 @@ Even an apparently thorough evaluation report can answer the wrong engineering q
 ::: {.fallacy-pitfall}
 **Fallacy**: *An agent that succeeds on `{python} PassPowK.p_hi_pct_str` of runs is a reliable agent.*
 
-For independent runs of the same task at a fixed pass probability, the chance of passing every run falls geometrically with the number of runs (@sec-vol3-evaluation-pass-k). An agent that passes this task on `{python} PassPowK.p_hi_pct_str` of single runs passes all `{python} PassPowK.k_str` runs only `{python} PassPowK.pow_hi_pct_str` of the time. Sustaining `{python} PassPowK.target_pct_str` end-to-end consistency across all `{python} PassPowK.k_str` invocations demands an individual single-run acceptance rate of `{python} PassPowK.p_needed_pct_str`. Evaluation harnesses should report pass$^{\IndependentAttemptCount}$ when the claim concerns repeated executions of the same task without human intervention, and reserve selected acceptance metrics for workflows where an automated checker can safely discard and retry intermediate failures.
+For independent runs of the same task at a fixed pass probability, the chance of passing every run falls geometrically with the number of runs (@sec-vol3-evaluation-pass-k). An agent that passes this task on `{python} PassPowK.p_hi_pct_str` of single runs passes all `{python} PassPowK.k_str` runs only `{python} PassPowK.pow_hi_pct_str` of the time. Sustaining `{python} PassPowK.target_pct_str` end-to-end consistency across all `{python} PassPowK.k_str` invocations demands an individual single-run acceptance rate of `{python} PassPowK.p_needed_pct_str`. Evaluation harnesses should report pass$^{\IndependentAttemptCount}$ when the claim concerns repeated executions of the same task without human intervention, and report selected acceptance when the claim concerns the result the system actually returns.
 :::
 
 ::: {.fallacy-pitfall}
 **Pitfall**: *Comparing two systems by whether their separate confidence intervals overlap.*
 
-Checking whether two marginal confidence intervals overlap is an overly conservative and statistically flawed criterion for comparing candidate releases. Separate Wilson score intervals quantify candidate and baseline success rates in isolation, but deployment decisions hinge on the distribution of their paired differences across identical task inputs (@sec-vol3-evaluation-paired). Positive within-task covariance reduces the variance of the difference. In the benchmark comparison, exploiting that covariance retains only about `{python} SampleSizeScale.paired_share_pct_str` of the variance present in two independent arms. Evaluating the systems as unpaired cohorts forces teams to run roughly `{python} SampleSizeScale.independent_mult_str` as many tasks per arm to achieve identical statistical power. Teams should preserve task-level pairing throughout the evaluation harness, specify the required noninferiority margin before running the benchmark, and decide releases based on the lower bound of the paired confidence interval.
+Checking whether two marginal confidence intervals overlap is an overly conservative and statistically flawed criterion for comparing candidate releases. Separate Wilson score intervals quantify candidate and baseline success rates in isolation, but deployment decisions hinge on the distribution of their paired differences across identical task inputs (@sec-vol3-evaluation-paired). Positive within-task covariance reduces the variance of the difference. In the benchmark comparison, exploiting that covariance retains only about `{python} SampleSizeScale.paired_share_pct_str` of the variance present in two independent arms. Evaluating the systems as unpaired cohorts forces teams to run roughly `{python} SampleSizeScale.independent_mult_str` as many tasks per arm to match the precision of the paired estimate. Teams should preserve task-level pairing throughout the evaluation harness, specify the required noninferiority margin before running the benchmark, and decide releases based on the lower bound of the paired confidence interval.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1217,23 +1363,25 @@ Accuracy alone ranks a policy that retries until something passes above one that
 
 ## Summary {#sec-vol3-evaluation-summary}
 
-An agent run concludes by emitting an artifact and an execution trace, but evaluation determines what that run actually proves. Holding every claim about a configuration accountable to its supporting evidence keeps each check within its true scope. A passing unit assertion verifies only that isolated check rather than end-to-end task completion, and a clean run in a test fixture validates behavior only within that harness. Agreement among automated raters likewise reflects consistency rather than ground truth, while an accuracy reported without its cost ranks designs partly by how much they were allowed to spend. Wherever observational evidence remains incomplete or ambiguous, the harness records the verdict as pending or unknown, and a comparison as inconclusive, rather than granting an unearned pass.
+A completed run cannot show that the configuration behind it works, because the run can shape its own evidence and is only one draw from a stochastic process. The agent's report that it finished is the weakest tier of closure evidence, and tests that run inside its workspace sit within reach of its edits. Even an honest pass says little about the next attempt, since the configuration that repairs a defect today can loop on the identical starting state tomorrow. A claim about a configuration therefore rests on graders the agent cannot reach and on samples of tasks rather than on any single trial.
 
-The comparison of `candidate_v2` against `baseline_v1` shows the consequence of that discipline. Although the candidate accepted more paired tasks than the baseline, its paired interval cannot rule out a loss larger than the declared tolerance, so the offline comparison holds it back. Such a hold is the evaluation harness working as intended, because a comparison sized to its noise can be audited and repeated with a powered sample, whereas an uncalibrated scorecard conceals the risk it was meant to measure.
+An isolated grader can still miss a violation that leaves the final artifact unchanged. A passing unit assertion verifies only that isolated check rather than end-to-end task completion, and a clean run in a test fixture validates behavior only within that harness. An accuracy reported without its cost likewise ranks designs partly by how much they were allowed to spend. A required check still underway remains pending, and missing evidence at the cutoff leaves it unknown. Even a complete set of verdicts can leave a comparison inconclusive.
 
-The quantitative decisions developed across this chapter rely on the mathematical relationships summarized in @tbl-vol3-13_evaluation-key-equations. Each formulation either sizes the empirical evidence required to support a claim about a configuration or prices the acceptance that evidence reports.
+The comparison of `candidate_v2` against `baseline_v1` shows the consequence of that discipline. Although the candidate accepted more paired tasks than the baseline, its paired interval cannot rule out a loss larger than the declared tolerance, so the offline comparison holds it back. The team must then size the next sample from the anticipated gain, the discordant fraction, the declared tolerance, and the target power before collecting further trials.
+
+@Tbl-vol3-13_evaluation-key-equations collects the relations that size and judge the evidence behind a claim about a configuration and price the acceptance that evidence reports.
 
 | Equation                                                                                                                                                                                                                                                                                                                                                                                                                                                           | What it bounds or decides                                                                                                                                                                                   | Where derived                  |
 |:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------|
 | $\operatorname{Var}(\EstimatedAcceptanceProbability)=\BetweenTaskStandardDeviation^2/\EvaluationSampleCount+\WithinTaskRunStandardDeviation^2/(\EvaluationSampleCount \PerTaskRunCount)$                                                                                                                                                                                                                                                                           | Variance components used with fixture and run costs to allocate new tasks versus repeats; past $\PerTaskRunCount=\WithinTaskRunStandardDeviation^2/\BetweenTaskStandardDeviation^2$ the task term dominates | @eq-variance-decomposition     |
 | $[\AcceptanceIntervalLowerLimit,\AcceptanceIntervalUpperLimit]=\WilsonIntervalCenter\pm\frac{\IntervalNormalQuantile}{\EvaluationSampleCount+\IntervalNormalQuantile^2}\sqrt{\frac{\AcceptedSampleCount(\EvaluationSampleCount-\AcceptedSampleCount)}{\EvaluationSampleCount}+\frac{\IntervalNormalQuantile^2}{4}}$, with $\AcceptanceIntervalUpperLimit=\IntervalNormalQuantile^2/(\EvaluationSampleCount+\IntervalNormalQuantile^2)$ at $\AcceptedSampleCount=0$ | The range of one acceptance or violation rate, including what a clean record of $\EvaluationSampleCount$ tasks still permits                                                                                | @eq-wilson-interval            |
 | $\InterAnnotatorAgreement=(\ObservedAnnotatorAgreement-\ChanceAnnotatorAgreement)/(1-\ChanceAnnotatorAgreement)$                                                                                                                                                                                                                                                                                                                                                   | Agreement between two raters beyond marginal chance frequencies, measuring rater consistency rather than ground-truth correctness                                                                           | @sec-vol3-evaluation-grading   |
-| $\EstimatedPairedAcceptanceDifference=(\CandidateOnlyAcceptedTaskCount-\BaselineOnlyAcceptedTaskCount)/\EvaluationSampleCount$, variance $(\DiscordantPairFraction-\PairedAcceptanceDifference^2)/\EvaluationSampleCount$, gate $\PairedDifferenceLowerLimit>-\NoninferiorityTolerance$                                                                                                                                                                            | The paired acceptance difference and whether it establishes noninferiority at a declared tolerance                                                                                                          | @sec-vol3-evaluation-paired    |
+| $\EstimatedPairedAcceptanceDifference=(\CandidateOnlyAcceptedTaskCount-\BaselineOnlyAcceptedTaskCount)/\EvaluationSampleCount$, variance $(\DiscordantPairFraction-\PairedAcceptanceDifference^2)/\EvaluationSampleCount$, criterion $\PairedDifferenceLowerLimit>-\NoninferiorityTolerance$                                                                                                                                                                       | The paired acceptance difference and whether it establishes noninferiority at a declared tolerance                                                                                                          | @sec-vol3-evaluation-paired    |
 | $\TasksPerComparisonArm\approx 2(\SignificanceCriticalQuantile+\StatisticalPowerQuantile)^2\,\PooledAcceptanceProbability(1-\PooledAcceptanceProbability)/\MinimumDetectableEffect^2$                                                                                                                                                                                                                                                                              | Tasks per independent arm needed to detect a difference $\MinimumDetectableEffect$ at a stated significance and power                                                                                       | @eq-vol3-eval-planning-power   |
 | $\operatorname{pass@}\IndependentAttemptCount=\mathbb{E}_i[1-(1-\AttemptPassProbability_i)^{\IndependentAttemptCount}]$ and $\operatorname{pass}^{\IndependentAttemptCount}=\mathbb{E}_i[\AttemptPassProbability_i^{\IndependentAttemptCount}]$                                                                                                                                                                                                                    | Candidate availability in a pool of $\IndependentAttemptCount$ runs vs. consistency over $\IndependentAttemptCount$ recurrences of one task                                                                 | @eq-pass-at-k; @eq-pass-pow-k  |
 | $\BatchCostPerAcceptedTask=\IndependentAttemptCount(\CandidateGenerationCost+\CandidateCheckingCost)/\CandidateAvailabilityProbability_{\IndependentAttemptCount}$ and $\SequentialCostPerAcceptedTask=(\CandidateGenerationCost+\CandidateCheckingCost)/\AttemptPassProbability$                                                                                                                                                                                  | Cost per accepted task under batch vs. sequential selection, where underlying generator yield sets the sequential cost rather than retry limits                                                             | @eq-cost-per-accepted-task-iid |
 
-: **Key equations of agent evaluation**: Each relation holds under the sampling, independence, and complete-verdict assumptions stated where it is derived; none replaces the acceptance contract or the four-verdict rule. {#tbl-vol3-13_evaluation-key-equations}
+: **Key Equations of Agent Evaluation**: Each relation holds under the sampling, independence, and complete-verdict assumptions stated where it is derived; none replaces the acceptance contract or the four-verdict rule. {#tbl-vol3-13_evaluation-key-equations}
 
 ::: {.callout-takeaways title="Match every evaluation claim to its evidence"}
 
@@ -1245,7 +1393,7 @@ The quantitative decisions developed across this chapter rely on the mathematica
 
 :::
 
-The statistical half of causal and statistical release evidence (principle \ref{pri-vol3-release-evidence}) requires an evaluation protocol to state its task criteria, the population its tasks were drawn from, and the uncertainty of every comparison before it collects data. Its causal half, which ties a claim to retained traces and controlled interventions, belongs with the exposure policy for a release in @sec-vol3-operations.
+The statistical half of causal and statistical release evidence (principle \ref{pri-vol3-release-evidence}) requires an evaluation protocol to state its task criteria, the population its tasks were drawn from, and how it will quantify uncertainty in each comparison before it collects data. The verification asymmetry (principle \ref{pri-vol3-verification-asymmetry}) reaches the grader as well, because a grader checks a stated property rather than the task itself, and a new candidate can fail in ways its calibration set never contained. A release record therefore rechecks each grader's error rates on the candidate under test rather than borrowing a historical figure. The causal half of release evidence, which ties a claim to retained traces and controlled interventions, lies beyond what any count of graded trials can supply.
 
 ## Historical Perspective and Further Reading {#sec-vol3-evaluation-history}
 
@@ -1305,6 +1453,7 @@ class EvaluationExerciseGivens:
     # The problems need an interior probability and the cost givens the exercises state.
     check(0 < p_support < 1, "Interior support acceptance probability")
     check((impact, approval, handoff) == (12000, 20, 4), "Exercises state a $12,000 wrong-change impact, $20 approval, and $4 handoff")
+    check((round(100 * p_support) / 100) ** 5 < 0.90, "Prose: printed support rate still requires improvement for five sessions")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Every export is used in the problems below.
@@ -1324,9 +1473,9 @@ class EvaluationExerciseGivens:
 
 **5. Choose the generator, not the cap (Intermediate).** The repair agent selects sequentially, stopping at the first candidate that passes an exact checker costing $\CandidateCheckingCost=\$0.04$ per candidate. Generator A passes with $\AttemptPassProbability=0.3$ at $\CandidateGenerationCost=\$0.05$ per candidate; generator B passes with $\AttemptPassProbability=0.5$ at $\CandidateGenerationCost=\$0.12$. (a) Compute $\SequentialCostPerAcceptedTask$ for each generator. (b) The task deadline allows at most 4 sequential candidates, and the contract requires availability $\CandidateAvailabilityProbability_{\IndependentAttemptCount}\ge 0.90$ within that cap. Determine which generator meets it, and the smallest cap generator A would need. (c) A teammate proposes generator A with all candidates generated and checked in parallel at the cap from (b) so that the deadline holds. Compute $\BatchCostPerAcceptedTask$ for that design and compare it with generator B under sequential selection. (d) The team replaces the checker with the full regression suite at $\CandidateCheckingCost=\$0.20$. Recompute both sequential costs, find the checking cost at which the two generators tie, and state the design rule the crossover illustrates.
 
-**6. Second lighthouse: the support agent's consistency (Intermediate).** The support agent answers a refund-policy question correctly on `{python} EvaluationExerciseGivens.p_support_pct_str` of single runs, and the same customer asks it in 5 independent sessions. A wrong answer that a customer has read cannot be retried, and a human handoff costs `{python} EvaluationExerciseGivens.handoff_usd_str` per session. (a) Compute pass$^{\IndependentAttemptCount}$ over the 5 sessions, the single-run rate that would hold 90 percent consistency, and the factor by which the single-run failure rate must fall. For contrast, compute pass@$3$ at the same single-run rate, the quantity a repair agent with a checker in the loop could use. (b) A policy-grounded model judge now screens each answer before delivery, with false-acceptance rate $\VerifierFalseAcceptanceRate=0.20$ on invalid answers and false-rejection rate $\VerifierFalseRejectionRate=0.05$ on valid answers, and every rejected answer goes to a human handoff. Per session, compute the probability that a wrong answer reaches the customer, the handoff probability, and the expected handoff cost; then compute the probability that all 5 sessions deliver no wrong answer. (c) Find the largest $\VerifierFalseAcceptanceRate$ that holds 90 percent over the 5 sessions, and the expected handoff cost per session at that rate. (d) Contrast the constraint that binds this agent's evaluation claim with the one that binds the repair agent's, and state which grader measurement the support agent's release record must therefore carry.
+**6. Second lighthouse: the support agent's consistency (Intermediate).** The support agent answers a refund-policy question correctly on `{python} EvaluationExerciseGivens.p_support_pct_str` of single runs, and the same customer asks it in 5 independent sessions. A wrong answer that a customer has read cannot be retried, and a human handoff costs `{python} EvaluationExerciseGivens.handoff_usd_str` per session. (a) Compute pass$^{\IndependentAttemptCount}$ over the 5 sessions, the single-run rate that would hold 90 percent consistency, and the factor by which the single-run failure rate must fall. For contrast, compute pass@$3$ at the same single-run rate, the quantity a repair agent with a checker in the loop could use. (b) A policy-grounded model judge now screens each answer before delivery, with false-acceptance rate $\VerifierFalseAcceptanceRate=0.20$ on invalid answers and false-rejection rate $\VerifierFalseRejectionRate=0.05$ on valid answers, and every rejected answer goes to a human handoff. Per session, compute the probability that a wrong answer reaches the customer, the handoff probability, and the expected handoff cost; then compute the probability that all 5 sessions deliver no wrong answer. (c) Find the largest $\VerifierFalseAcceptanceRate$ that holds 90 percent over the 5 sessions, and the expected handoff cost per session at that rate. (d) Contrast the constraint that limits this agent's evaluation claim with the one that limits the repair agent's, and state which grader measurement the support agent's release record must therefore carry.
 
 ::: {.callout-chapter-connection title="From offline evidence to live operation"}
 
-An offline comparison ends with a verdict about a configuration on a sampled task population, and for `candidate_v2` that verdict is inconclusive. It cannot say why a particular trial failed, and it says nothing about what the configuration does once it acts on live work with real authority. @Sec-vol3-operations follows the connection-pool repair past this point: traces bind each model call, tool execution, and check to its trial, while verdict-aware retention keeps rare failures within storage and privacy budgets. Controlled postmortems then test an explanation by intervening on the recorded trajectory, and staged releases bound what an undetected regression can do before a declared gate decides.
+An offline comparison ends with a verdict about a configuration on a sampled task population, and for `candidate_v2` that verdict is inconclusive. Even a decisive offline count cannot reveal why a particular trial failed, nor can it bound what the configuration will do once it acts on live work with real authority. @Sec-vol3-operations follows `candidate_v2` past the offline harness to collect causal diagnostic evidence and control live exposure.
 :::

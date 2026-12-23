@@ -1,0 +1,113 @@
+name: '💬 SocratiQ · 👁️ Preview (Dev)'
+
+# =============================================================================
+# SocratiQ — Dev Preview Deploy
+# =============================================================================
+#
+# Deploys the reader to all four volumes of the dev site. Live releases must
+# match this preview byte for byte.
+#
+# Flow:
+#   1. VALIDATE — socratiq-validate-dev.yml
+#   2. PACKAGE  — socratiq-build-component.yml
+#   3. CHECK    — stop if dev has newer reader files
+#   4. DEPLOY   — replace the reader files in each volume, then check them online
+#
+# Triggers:
+#   - push: dev branch, the shipped reader files or the scripts that deploy them
+#   - workflow_dispatch: manual, from dev
+#
+# Deploys to: harvard-edge.github.io/cs249r_book_dev/ (reader files only)
+# Secrets:    SSH_DEPLOY_KEY
+# Vars:       DEV_REPO_URL
+#
+# Related:
+#   - socratiq-publish-live.yml — production release
+#
+# =============================================================================
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - 'books/shared/assets/scripts/socratiq/**'
+      - 'socratiq/package.json'
+      - 'socratiq/scripts/**'
+      - '.github/workflows/socratiq-build-component.yml'
+      - '.github/workflows/socratiq-preview-dev.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    name: '🔨 Validate & Package'
+    if: github.ref == 'refs/heads/dev'
+    uses: ./.github/workflows/socratiq-build-component.yml
+
+  # GitHub keeps one waiting deployment. An outdated run must stop before it
+  # joins the queue, or it would push a newer preview out of that place.
+  current:
+    name: '🔎 Check For Newer Reader Files'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: socratiq/scripts
+      - name: Refuse reader files that dev has replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash socratiq/scripts/release_guard.sh dev books/shared/assets/scripts/socratiq
+
+  preview:
+    name: '👁️ Deploy Reader (Dev)'
+    needs: current
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: cs249r-book-dev-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: socratiq/scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: socratiq-browser-${{ github.sha }}
+          path: component
+      - name: Check mirror before using the deploy key
+        env:
+          MIRROR_URL: ${{ vars.DEV_REPO_URL }}
+        run: |
+          case "${MIRROR_URL%.git}" in
+            git@github.com:harvard-edge/cs249r_book_dev|ssh://git@github.com/harvard-edge/cs249r_book_dev|https://github.com/harvard-edge/cs249r_book_dev) ;;
+            *) echo "::error::Expected the harvard-edge/cs249r_book_dev mirror"; exit 1 ;;
+          esac
+      - uses: actions/checkout@v6
+        with:
+          repository: harvard-edge/cs249r_book_dev
+          ssh-key: ${{ secrets.SSH_DEPLOY_KEY }}
+          ref: main
+          path: destination
+      - name: Stage the four existing volume embeds
+        id: stage
+        run: python3 socratiq/scripts/deploy_component.py stage main
+      # Checked again, because this job may have waited for another deployment.
+      - name: Refuse reader files that dev has replaced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash socratiq/scripts/release_guard.sh dev books/shared/assets/scripts/socratiq
+      - name: Update the dev mirror
+        env:
+          VERSION: ${{ steps.stage.outputs.version }}
+        run: bash socratiq/scripts/deploy_push.sh main
+      - name: Verify the public dev assets
+        run: python3 socratiq/scripts/deploy_component.py verify main

@@ -13,9 +13,10 @@ from ..statistics.fairness import CreditServiceTwoGroups, RecommenderExploration
 
 # --- Responsible engineering: lifecycle cost, carbon accounting, and duties (added 2026-10-20) ---
 RankingServiceLifecycleCost = _st.ServiceLifecycleCostScenario(
-    name="Three years of the ranking service: twelve training cycles, unbatched inference, operations",
+    name="Three years of a slow-catalog ranking service: twelve training cycles, unbatched inference, operations",
     description="The exploration-exposure ranking service's traffic at 10 ms of dedicated GPU time per "
-    "request, reserved inference and on-demand training prices, and the fleet GPU-hour "
+    "request, retrained quarterly because its catalog changes slowly, unlike the fast-decaying service "
+    "of RankingRetrainingInterval; reserved inference and on-demand training prices, and the fleet GPU-hour "
     "carbon factor (GPU only: no host, PUE, or embodied term).",
     daily_users=RecommenderExplorationExposure.daily_users,
     items_per_user=RecommenderExplorationExposure.slots_per_user,

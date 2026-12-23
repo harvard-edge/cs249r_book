@@ -4,21 +4,32 @@ Build command implementation for MLSysBook CLI.
 Handles building chapters and full books in different formats (HTML, PDF, EPUB).
 """
 
+import json
 import os
 import platform
 import re
 import subprocess
+import sys
+import time
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 import yaml
 from rich.console import Console
+from rich.markup import escape as _rich_escape
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
-from ..core.config import get_output_file
-from ..core.discovery import AmbiguousChapterError, format_volume_display_name
-from ..core.errors import describe_exception
-from ..core.process import (
+from binder.cli.core.config import get_output_file
+from binder.cli.core.discovery import (
+    VOLUME_DIRS,
+    AmbiguousChapterError,
+    format_volume_display_name,
+)
+from binder.cli.core.errors import describe_exception
+from binder.cli.core.process import (
+    BuildInProgress,
+    build_lock,
     interrupts_as_keyboard_interrupt,
     local_render_env,
     start_process_group,
@@ -85,10 +96,11 @@ class BuildCommand:
             return True
 
         # Lazy import: don't pay the cost when building HTML or PDF.
-        from ._epub_checks import find_hygiene_issues
+        from binder.cli.commands._epub import check_sources
 
         repo_root = self.config_manager.root_dir
-        issues, files_checked = find_hygiene_issues(repo_root)
+        result = check_sources(repo_root)
+        issues, files_checked = result.issues, result.files_checked
 
         if not issues:
             console.print(
@@ -143,15 +155,12 @@ class BuildCommand:
             console.print("[yellow]⚠ Skipping post-build EPUB validation (--skip-validate)[/yellow]")
             return True
 
-        from ._epub_checks import (
-            _discover_built_epubs,
-            emit_github_annotations,
-            run_epubcheck_on,
-            run_smoke_checks_on,
-        )
+        from binder.cli.commands._epub import check_built
+        from binder.cli.core.epub import newest_epubs
+        from binder.topics.epub import epubcheck, reader_support
 
         repo_root = self.config_manager.root_dir
-        epubs = sorted(output_dir.glob("*.epub")) if output_dir is not None else _discover_built_epubs(repo_root)
+        epubs = sorted(output_dir.glob("*.epub")) if output_dir is not None else newest_epubs(repo_root / "books")
         if not epubs:
             console.print("[dim]ⓘ No EPUB artifacts found under _build/epub-vol*/; skipping post-build validation.[/dim]")
             return True
@@ -159,101 +168,30 @@ class BuildCommand:
         console.print("[cyan]🔍 Post-build EPUB validation[/cyan]")
         overall_ok = True
 
-        # --- Smoke (reader-compat, no Java) ----------------------------
-        smoke_issues = []
-        for epub in epubs:
-            smoke_issues.extend(run_smoke_checks_on(epub, repo_root=repo_root))
-
-        if smoke_issues:
-            console.print(
-                f"  [red]✗ smoke[/red]: {len(smoke_issues)} reader-compat issue(s)"
-            )
-            for issue in smoke_issues[:5]:
+        for check in (reader_support.CHECK, epubcheck.CHECK):
+            issues = check_built(check, epubs, repo_root).issues
+            if any(issue.code == "epubcheck-missing" for issue in issues):
+                # CI runs it, so a computer without Java can still build.
+                console.print(
+                    "  [yellow]⚠ epubcheck[/yellow]: not installed, so not run "
+                    "[dim](`./binder/binder doctor` says how to install it)[/dim]"
+                )
+                continue
+            if not issues:
+                console.print(f"  [green]✓ {check.name}[/green] [dim]({len(epubs)} EPUB(s))[/dim]")
+                continue
+            overall_ok = False
+            console.print(f"  [red]✗ {check.name}[/red]: {len(issues)} issue(s)")
+            for issue in issues[:5]:
                 console.print(
                     f"    [red]{issue.code}[/red] "
-                    f"[dim]{issue.file}:{issue.line}[/dim] — {issue.message}"
+                    f"[dim]{issue.file}:{issue.line}[/dim] — {_rich_escape(issue.message)}"
                 )
-            if len(smoke_issues) > 5:
-                console.print(f"    [dim]… {len(smoke_issues) - 5} more[/dim]")
-            overall_ok = False
-        else:
-            console.print(f"  [green]✓ smoke[/green] [dim]({len(epubs)} EPUB(s), reader-compat clean)[/dim]")
-
-        # --- Epubcheck (W3C, needs Java) -------------------------------
-        # Use the same baseline file CI uses so local behaviour matches.
-        baseline_path = repo_root / "binder" / "tools" / "audit" / "epubcheck-baseline.json"
-        baseline_counts: Dict[str, Dict[str, int]] = {}
-        if baseline_path.exists():
-            try:
-                import json as _json
-                baseline_counts = _json.loads(
-                    baseline_path.read_text(encoding="utf-8")
-                ).get("volumes", {}) or {}
-            except (OSError, ValueError):
-                baseline_counts = {}
-
-        total_fatal = 0
-        total_errors = 0
-        any_epubcheck_issue = False
-        ratchet_violations: List[str] = []
-
-        for epub in epubs:
-            vol_key = epub.parent.name.replace("epub-", "") or epub.stem
-            issues, counts = run_epubcheck_on(epub, repo_root=repo_root)
-            emit_github_annotations(issues)
-            total_fatal += counts.get("FATAL", 0)
-            total_errors += counts.get("ERROR", 0)
-            if issues:
-                any_epubcheck_issue = True
-
-            # Ratchet comparison per volume
-            recorded = baseline_counts.get(vol_key, {})
-            for severity in ("FATAL", "ERROR", "WARNING"):
-                current = counts.get(severity, 0)
-                allowed = int(recorded.get(severity, 0))
-                if current > allowed:
-                    ratchet_violations.append(
-                        f"{vol_key} {severity}: {current} > baseline {allowed} "
-                        f"(+{current - allowed})"
-                    )
-
-            # Missing-epubcheck sentinel — short-circuit gracefully.
-            if any(i.code == "epubcheck-missing" for i in issues):
+            if len(issues) > 5:
                 console.print(
-                    "  [yellow]⚠ epubcheck[/yellow]: not installed locally; "
-                    "skipping full validation "
-                    "[dim](install via `pip install epubcheck` or `./binder/binder doctor` for details)[/dim]"
+                    f"    [dim]… {len(issues) - 5} more; see all with "
+                    f"`./binder/binder check epub --scope {check.name}`[/dim]"
                 )
-                # Don't fail the build just because Java is missing locally —
-                # CI will catch anything this local pass would have.
-                return overall_ok
-
-        if ratchet_violations:
-            console.print(
-                f"  [red]✗ epubcheck[/red]: regression against baseline "
-                f"({total_fatal} FATAL, {total_errors} ERROR total)"
-            )
-            for v in ratchet_violations:
-                console.print(f"    [red]•[/red] {v}")
-            console.print(
-                "    [dim]If this is an accepted increase, rerun with "
-                "`./binder/binder check epub --scope epubcheck --baseline "
-                "binder/tools/audit/epubcheck-baseline.json --update-baseline` "
-                "and commit the updated JSON.[/dim]"
-            )
-            overall_ok = False
-        elif any_epubcheck_issue:
-            # Issues exist but all within baseline — inform, don't fail.
-            console.print(
-                f"  [yellow]⚠ epubcheck[/yellow]: "
-                f"{total_fatal} FATAL, {total_errors} ERROR "
-                "[dim](all within baseline — no regression)[/dim]"
-            )
-        else:
-            console.print(
-                f"  [green]✓ epubcheck[/green] [dim]({len(epubs)} EPUB(s); "
-                f"0 FATAL, 0 ERROR)[/dim]"
-            )
 
         if not overall_ok:
             console.print()
@@ -284,32 +222,33 @@ class BuildCommand:
 
         console.print(f"[cyan]🔍 Post-build PDF validation ({format_volume_display_name(volume)})[/cyan]")
 
-        from ._pdf_checks import default_log_path, format_checklist, scan_build_log, verify_volume_pdf
+        from binder.cli.core.pdf import default_log_path, default_pdf_path
+        from binder.topics.pdf import build_log, verify
 
-        quarto_dir = self.config_manager.book_dir
-        latex_log = default_log_path(quarto_dir, volume)
-        result = verify_volume_pdf(quarto_dir, volume, log_path=latex_log)
+        books = self.config_manager.book_dir
+        pdf_path = default_pdf_path(books, volume)
+        if not pdf_path.is_file():
+            console.print(f"[red]PDF not found: {pdf_path}[/red]")
+            return False
+        latex_log = default_log_path(books, volume)
+        report = verify.examine(pdf_path, latex_log)
         # Quarto stdout contains its own cross-reference warnings, but is not
         # the LuaLaTeX log: treating it as that log hides dropped glyphs and
         # overfull boxes. Check both independent evidence sources.
         if log_path and log_path != latex_log:
-            for issue in scan_build_log(log_path):
-                if issue not in result.issues:
-                    result.issues.append(issue)
-                for check in result.checks:
-                    if check.check_id == issue.code:
-                        check.passed = False
-                        check.skipped = False
-        console.print(format_checklist(result))
+            report.findings += [
+                found for found in build_log.faults(log_path) if found not in report.findings
+            ]
+        verify.examine_geometry(report)
+        verify.examine_table_spacing(report)
+        console.print(verify.checklist(report, format_volume_display_name(volume)), markup=False)
 
         # Rendered geometry detail. Physical trim crossings are release
         # blockers; text-box overflow and margin crowding remain triage rows.
-        # The summary is computed inside verify_volume_pdf, so this reports the
-        # same Binder-native check instead of the older pdfplumber heuristic.
-        geom = getattr(result, "margin_geometry", None)
-        if geom is not None and getattr(geom, "findings", None):
+        geom = report.margins
+        if geom is not None and geom.findings:
             console.print()
-            edge_overflows = list(getattr(geom, "page_edge_overflows", []))
+            edge_overflows = geom.page_edge_overflows
             if edge_overflows:
                 console.print(
                     f"  [bold red]✗ RELEASE BLOCKER: {len(edge_overflows)} rendered "
@@ -348,11 +287,11 @@ class BuildCommand:
                     f"{finding.side} — {finding.detail}[/dim]"
                 )
             console.print(
-                f"    [dim]→ `binder layout overlaps {result.pdf_path}` to localize; "
-                f"`binder layout margins {result.pdf_path}` is the strict gate.[/dim]"
+                f"    [dim]→ `binder layout overlaps {pdf_path}` to localize; "
+                f"`binder layout margins {pdf_path}` is the strict gate.[/dim]"
             )
 
-        if not result.ok:
+        if report.errors:
             console.print()
             console.print(
                 "[red]Build artifact written but PDF validation failed.[/red] "
@@ -362,7 +301,7 @@ class BuildCommand:
             return False
 
         console.print(
-            f"  [green]✓ pdf[/green] [dim]({result.pdf_path.name}: no unresolved refs or render errors in text)[/dim]"
+            f"  [green]✓ pdf[/green] [dim]({pdf_path.name}: no unresolved refs or render errors in text)[/dim]"
         )
         return True
 
@@ -475,9 +414,9 @@ class BuildCommand:
         Returns:
             True if the build produced its artifact and validation passed.
         """
-        from ..core.config import ACTIVE_CONFIG_MARKER
-        from ..core.volume_index import volume_index_source
-        from ..core.discovery import VOLUME_DIRS
+        from binder.cli.core.config import ACTIVE_CONFIG_MARKER
+        from binder.cli.core.discovery import VOLUME_DIRS
+        from binder.cli.core.volume_index import volume_index_source
 
         snapshots = {}
         try:
@@ -546,10 +485,10 @@ class BuildCommand:
             if format_type == "epub":
                 return self._postflight_epub_validation(skip=skip_validate, output_dir=output_dir)
             if format_type == "pdf" and not skip_validate:
-                from ._pdf_checks import verify_pdf, format_failure_report
-                issues = verify_pdf(artifact, log_path=getattr(self, "_last_build_log", None))
-                if issues:
-                    console.print(format_failure_report("Chapter PDF", artifact, issues), markup=False)
+                from binder.topics.pdf import verify
+                errors = verify.examine(artifact, getattr(self, "_last_build_log", None)).errors
+                if errors:
+                    console.print(verify.failure_report("Chapter PDF", artifact, errors), markup=False)
                     console.print("[yellow]References to omitted chapters may be unresolved in this isolated build. "
                                   "Use --skip-validate for layout iteration; validate the full volume before release.[/yellow]")
                     return False
@@ -888,30 +827,25 @@ class BuildCommand:
 
         Args:
             format_type: Format to reset ('html', 'pdf', 'epub')
-            volume: Optional specific volume ('vol1' or 'vol2'). If omitted, reset both volumes.
+            volume: Optional specific volume ('vol1'..'vol4'). If omitted, reset all book volumes.
 
         Returns:
-            True if at least one config was reset successfully.
+            True if every config was reset.
         """
         format_type = format_type.lower()
         if format_type not in {"html", "pdf", "epub"}:
             console.print(f"[red]❌ Unsupported format for reset: {format_type}[/red]")
             return False
 
-        def _candidate_configs() -> List[Path]:
-            """Return the config for ``volume``, or the Volume I and II configs when unset."""
-            if volume:
-                return [self.config_manager.get_config_file(format_type, volume)]
+        if volume:
+            targets = [self.config_manager.get_volume_config(volume, format_type)]
+        else:
+            targets = self.config_manager.iter_volume_configs(format_type)
 
-            # Reset all known volume configs for the selected format.
-            if format_type == "html":
-                return [self.config_manager.html_vol1_config, self.config_manager.html_vol2_config]
-            if format_type == "pdf":
-                return [self.config_manager.pdf_vol1_config, self.config_manager.pdf_vol2_config]
-            return [self.config_manager.epub_vol1_config, self.config_manager.epub_vol2_config]
-
-        targets = _candidate_configs()
         reset_count = 0
+        failed = False
+        reset_volumes: List[str] = []
+        stem_prefix = f"_quarto-{format_type}-"
 
         for cfg in targets:
             if not cfg.exists():
@@ -935,6 +869,8 @@ class BuildCommand:
                     backup_file.unlink()
 
                 reset_count += 1
+                if cfg.stem.startswith(stem_prefix):
+                    reset_volumes.append(cfg.stem[len(stem_prefix):])
                 try:
                     rel = cfg.relative_to(self.config_manager.book_dir)
                 except ValueError:
@@ -942,11 +878,270 @@ class BuildCommand:
                 console.print(f"[green]✓[/green] Reset config: {rel}")
             except Exception as e:
                 console.print(f"[red]❌ Failed to reset {cfg.name}: {e}[/red]")
+                failed = True
 
         if reset_count == 0:
             console.print("[red]❌ No configs were reset.[/red]")
             return False
+        if failed:
+            return False
 
-        scope = volume if volume else "vol1 and vol2"
+        scope = volume if volume else (", ".join(reset_volumes) or "all volumes")
         console.print(f"[green]✅ Reset {format_type.upper()} build config for {scope}[/green]")
         return True
+
+
+def handle_build_command(cli, args, *, active_console=None):
+    """Handle the unified ``binder build`` command.
+
+    Coordinates configuration activation, chapter resolution, rendering execution,
+    and post-render validation. If ``--json`` is present, redirects diagnostic and
+    progress output to stderr and emits a machine-readable JSON summary on stdout.
+
+    Args:
+        cli: ``MLSysBookCLI`` instance (or lightweight test double).
+        args: CLI arguments passed after 'build'.
+        active_console: Console instance for output (defaults to module ``console``).
+
+    Returns:
+        True if the build and all post-flight checks passed, False otherwise.
+    """
+    out_console = active_console if active_console is not None else console
+
+    if args and args[0].lower() == "reset":
+        out_console.print("[red]`binder build reset` was removed.[/red]")
+        out_console.print("[yellow]Use: ./binder/binder reset <html|pdf|epub|all> [--vol1|--vol2|--vol3|--vol4][/yellow]")
+        return False
+
+    if args and args[0].lower() in ("figures", "diagrams"):
+        sub = args[0].lower()
+        out_console.print(
+            f"[red]`binder build {sub}` is not available (figure contact-sheet generator was removed).[/red]"
+        )
+        out_console.print(
+            "[yellow]Use: ./binder/binder render plots [--vol1..--vol4] "
+            "or ./binder/binder layout chapter <name> --volN --aux <file>[/yellow]"
+        )
+        return False
+
+    if "-h" in args or "--help" in args:
+        out_console.print("Usage: ./binder/binder build [html|pdf|epub] [chapters] [--vol1|--vol2|--vol3|--vol4|--all] [--skip-hygiene] [--skip-validate] [--layout] [--no-cover] [--print-marks] [--json] [--parallel [N]] [--each-chapter] [--keep-workspaces]", markup=False)
+        out_console.print("[dim]Build renders source artifacts. For PDF layout polish, add --layout to a full-volume PDF build.[/dim]")
+        out_console.print("[dim]Examples:[/dim]")
+        out_console.print("[dim]  ./binder/binder build[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf intro,training --vol1[/dim]")
+        out_console.print('[dim]  ./binder/binder build pdf "causal boundary" --vol4 --skip-validate  # isolated layout proof[/dim]')
+        out_console.print("[dim]  ./binder/binder build html --all[/dim]")
+        out_console.print("[dim]  ./binder/binder build epub --vol1[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --layout       # render Vol I, then emit auto-layout plan[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol2 --layout       # render Vol II, then emit auto-layout plan[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1               # include the cover; omit printer marks[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --no-cover    # omit the designed cover[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --print-marks # add printer camera/trim marks[/dim]")
+        out_console.print("[dim]  ./binder/binder build epub --vol1 --skip-hygiene    # bypass pre-render hygiene check[/dim]")
+        out_console.print("[dim]  ./binder/binder build epub --vol1 --skip-validate   # bypass post-render validation[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1                  # runs pdftotext cross-ref scan after render[/dim]")
+        out_console.print("[dim]  ./binder/binder build html intro --vol1 --json    # machine-readable build summary[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf intro,training --vol1 --parallel    # each chapter in its own worktree[/dim]")
+        out_console.print("[dim]  ./binder/binder build pdf --vol1 --each-chapter --parallel 4  # every chapter on its own, 4 at a time[/dim]")
+        out_console.print("[dim]  ./binder/binder build html,pdf --all --parallel 4              # every volume and format at once[/dim]")
+        out_console.print("[dim]Parallel builds run in disposable git worktrees of your working tree; logs and output land in books/_build/parallel/<run-id>/.[/dim]")
+        out_console.print("[dim]Layout rule: --layout is accepted only for `build pdf --vol1..--vol4`; it runs the same planner as `binder layout --volN --no-build`.[/dim]")
+        return True
+
+    json_output = any(a.lower() == "--json" for a in args) if args else False
+    status_console = Console(stderr=True) if json_output else out_console
+
+    try:
+        workers, keep_workspaces, each_chapter, args = cli._extract_parallel_options(args)
+    except ValueError as error:
+        status_console.print(f"[red]❌ {error}[/red]")
+        return False
+    if workers is not None:
+        return cli._run_parallel_build(
+            args, workers, keep_workspaces, each_chapter, json_output, status_console)
+
+    def _emit_json(
+        success: bool,
+        fmt=None,
+        vol=None,
+        b_all=False,
+        chs=None,
+        elapsed=0.0,
+        err_msg=None,
+    ):
+        """Emit a pure JSON summary to stdout without soft-wrap distortion."""
+        result_payload = {
+            "success": bool(success),
+            "format": fmt,
+            "volume": vol,
+            "all": b_all,
+            "chapters": chs,
+            "elapsed_seconds": round(elapsed, 2),
+            "log_path": str(getattr(cli.build_command, "_last_build_log", "")) or None,
+        }
+        if err_msg:
+            result_payload["error"] = err_msg
+        json_text = json.dumps(result_payload, indent=2)
+        if out_console.file not in (sys.stdout, sys.__stdout__, sys.stderr, sys.__stderr__):
+            out_console.print(json_text, soft_wrap=True, highlight=False)
+        else:
+            sys.stdout.write(json_text + "\n")
+            sys.stdout.flush()
+
+    if not json_output:
+        cli.config_manager.show_active_config()
+
+    format_type = None
+    volume = None
+    build_all = False
+    chapters_arg = None
+    skip_hygiene = False
+    skip_validate = False
+    layout_after = False
+    no_cover = False
+    print_marks = False
+
+    try:
+        (
+            format_type,
+            volume,
+            build_all,
+            chapters_arg,
+            skip_hygiene,
+            skip_validate,
+            layout_after,
+            no_cover,
+            print_marks,
+        ) = cli._parse_build_args(args)
+    except ValueError as e:
+        status_console.print(f"[red]❌ Invalid build arguments: {_rich_escape(str(e))}[/red]")
+        status_console.print("[yellow]See: ./binder/binder build --help[/yellow]")
+        if json_output:
+            _emit_json(False, fmt=format_type, vol=volume, b_all=build_all, err_msg=str(e))
+        return False
+
+    chapter_list = [ch.strip() for ch in chapters_arg.split(",")] if chapters_arg else None
+
+    if build_all and chapters_arg:
+        status_console.print("[red]❌ Cannot combine explicit chapters with --all[/red]")
+        status_console.print("[yellow]Build chapters one volume at a time: "
+                             "./binder/binder build <fmt> <chapters> --volN[/yellow]")
+        if json_output:
+            _emit_json(
+                False,
+                fmt=format_type,
+                vol=volume,
+                b_all=True,
+                chs=chapter_list,
+                err_msg="Cannot combine explicit chapters with --all",
+            )
+        return False
+
+    # Resolve the implicit whole-book target before validation and JSON
+    # reporting. Chapter discovery still infers a volume from its query.
+    if not volume and not build_all and not chapters_arg:
+        volume = "vol1"
+
+    if layout_after and (
+        format_type != "pdf" or not volume or build_all or chapters_arg
+    ):
+        status_console.print(
+            "[red]❌ `--layout` is supported for full-volume PDF builds only.[/red]"
+        )
+        status_console.print(
+            "[yellow]Use: ./binder/binder build pdf --vol1..--vol4 --layout "
+            "(e.g. ./binder/binder build pdf --vol1 --layout)[/yellow]"
+        )
+        if json_output:
+            _emit_json(
+                False,
+                fmt=format_type,
+                vol=volume,
+                b_all=build_all,
+                err_msg="`--layout` is supported for full-volume PDF builds only",
+            )
+        return False
+
+    whole_volume_pdf = format_type == "pdf" and bool(volume or build_all) and not chapters_arg
+    if no_cover and not whole_volume_pdf:
+        status_console.print(
+            "[yellow]⚠️ `--no-cover` is honored only for whole-volume PDF builds "
+            "(--volN or --all).[/yellow]"
+        )
+
+    if print_marks and not whole_volume_pdf:
+        status_console.print(
+            "[yellow]⚠️ `--print-marks` is honored only for whole-volume PDF builds "
+            "(--volN or --all).[/yellow]"
+        )
+
+    t0 = time.time()
+    ok = False
+    stdout_redirect = redirect_stdout(sys.stderr) if json_output else nullcontext()
+
+    try:
+        # Key the lock on the books directory, whose generated files collide,
+        # so builds started from different working directories still contend.
+        with build_lock(cli.config_manager.book_dir), stdout_redirect:
+            if build_all:
+                # Every volume in turn; --parallel runs them side by side instead.
+                # build_volume announces each volume itself.
+                ok = True
+                for each_volume in VOLUME_DIRS:
+                    ok = cli.build_command.build_volume(
+                        each_volume,
+                        format_type,
+                        skip_hygiene=skip_hygiene,
+                        skip_validate=skip_validate,
+                        no_cover=no_cover,
+                        print_marks=print_marks,
+                    ) and ok
+                    if getattr(cli.build_command, "interrupted", False):
+                        # Ctrl-C stops the whole run, not just this volume.
+                        status_console.print("[yellow]Interrupted; remaining volumes were not built.[/yellow]")
+                        break
+            elif volume and not chapters_arg:
+                ok = cli.build_command.build_volume(
+                    volume,
+                    format_type,
+                    skip_hygiene=skip_hygiene,
+                    skip_validate=skip_validate,
+                    no_cover=no_cover,
+                    print_marks=print_marks,
+                )
+                if ok and layout_after:
+                    ok = cli.layout_command.run([f"--{volume}", "--no-build"])
+            elif volume and chapters_arg:
+                status_console.print(f"[green]🏗️ Building {format_type.upper()} chapters in {volume}: {chapters_arg}[/green]")
+                ok = cli.build_command.build_chapters_with_volume(chapter_list, format_type, volume, skip_hygiene=skip_hygiene, skip_validate=skip_validate)
+            else:
+                status_console.print(f"[green]🏗️ Building {format_type.upper()} chapter(s): {chapters_arg}[/green]")
+                ok = cli.build_command.build_chapters(chapter_list, format_type, skip_hygiene=skip_hygiene, skip_validate=skip_validate)
+    except Exception as e:
+        detail = str(e) if isinstance(e, BuildInProgress) else describe_exception(e)
+        status_console.print(f"[red]❌ Build error: {_rich_escape(detail)}[/red]")
+        if json_output:
+            _emit_json(
+                False,
+                fmt=format_type,
+                vol=volume,
+                b_all=build_all,
+                chs=chapter_list,
+                elapsed=time.time() - t0,
+                err_msg=str(e),
+            )
+        return False
+
+    if json_output:
+        _emit_json(
+            ok,
+            fmt=format_type,
+            vol=volume,
+            b_all=build_all,
+            chs=chapter_list,
+            elapsed=time.time() - t0,
+        )
+
+    return ok

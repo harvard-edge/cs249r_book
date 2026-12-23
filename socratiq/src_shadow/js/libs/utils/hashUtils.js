@@ -1,6 +1,9 @@
+// Checksums for the quiz progress PDF. generateQuizPDF.js writes them and
+// verifyReport.js checks them. The salt is public, so they only detect edits.
 import CryptoJS from 'crypto-js';
 import { APP_SECRET, LEGACY_APP_SECRET_PREFIX } from '../../../configs/env_configs.js';
 
+// Encodes in chunks because passing a large array to apply() can overflow the stack.
 export function uint8ArrayToBase64(uint8Array) {
     let binary = '';
     const chunk = 8192;

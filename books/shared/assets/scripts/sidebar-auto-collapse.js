@@ -237,7 +237,7 @@ document.addEventListener('DOMContentLoaded', function() {
   setTimeout(setNavbarActiveState, 500);
 
   // Fix quiz numbering: Remove chapter numbers from quiz callouts (HTML only)
-  // Transform "Self-Check: Question 1.3" to "Self-Check: Question 3"
+  // Transform "Self-Check 1.3" to "Self-Check 3"
   function fixQuizNumbering() {
     // Only visit callouts not already processed, so repeat passes are cheap
     const quizCallouts = document.querySelectorAll(
@@ -253,7 +253,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
       if (textElement) {
         const originalText = textElement.textContent;
-        // Match pattern like "Self-Check: Question 1.3" and extract just the number after the dot
+        // Match pattern like "Self-Check 1.3" and extract just the number after the dot
         const match = originalText.match(/^(.*?)\s+(\d+)\.(\d+)(.*)$/);
         if (match) {
           const [, prefix, chapterNum, questionNum, suffix] = match;

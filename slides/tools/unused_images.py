@@ -5,7 +5,7 @@ A file counts as used when its stem, or its stem with a trailing step number
 removed (name_step3 -> name_step, name3 -> name), appears in the deck's .tex
 or in images/make_figs.py. Decks reference step figures by prefix through
 \\mlsyssteps{name_step}{n}, so a full-name match alone would wrongly report
-them unused. Generator outputs, SOURCES.yml, and data folders are kept.
+them unused. Generator outputs, SOURCES.yml, alt.tex, and data folders are kept.
 
 Usage: unused_images.py slides/vol1/<NN_dir>
 Prints one path per line. It does not delete anything; after removing files,
@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-KEEP = {"make_figs.py", "SOURCES.yml"}
+KEEP = {"make_figs.py", "SOURCES.yml", "alt.tex"}
 
 
 def main():

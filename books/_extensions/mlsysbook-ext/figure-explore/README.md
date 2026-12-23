@@ -216,6 +216,19 @@ layout. Keep the static diagram unchanged. Do not replace the source drawing
 with a generic mechanism diagram. SVG artwork continues to arrive as its
 original parsed SVG with fragment IDs namespaced before the factory runs.
 
+The same matplotlib code draws slightly different pictures on macOS and on the Linux machine
+that publishes the site. The player therefore draws on a stored copy of the reviewed plot,
+`reviewed-plots/volN/FIGURE.png`, which is published beside its script. The Diagram tab shows
+the plot from the current build.
+
+After every web build, `books/shared/scripts/compare_explore_plots.py` names the plots that no
+longer match their review. Compare the player with the new plot, correct the player if a
+position moved, and store the plot from the `books/` folder:
+
+```sh
+python3 shared/scripts/compare_explore_plots.py _build/html-vol4 --accept vol4:FIGURE
+```
+
 If optional `data-mlsys-art-width` or `data-mlsys-art-height` attributes are supplied,
 they must match the PNG header and decoded dimensions. Hash, fetch, dimension,
 decode, or source-URL drift failures prevent the factory from running and leave
@@ -302,7 +315,7 @@ Recheck the shared controller and packaged chapter endpoints with:
 python3 binder/tools/scripts/check_original_player.py
 python3 binder/tools/scripts/check_original_player_speed.py
 python3 binder/tools/scripts/check_original_figures.py --build-root books/_build/parallel/RUN
-python3 binder/tools/scripts/check_original_convolution.py --url CHAPTER_URL --engine webkit
+python3 books/shared/scripts/check_original_convolution.py --url CHAPTER_URL --engine webkit
 ```
 
 The endpoint checker opens the targeted Explore view without autoplay, visits
@@ -500,7 +513,7 @@ Keep the artwork index and screenshots outside version control. The authored
 manifests, generated registry, and volume JavaScript bundles are versioned.
 
 Run the Quarto format and compiler tests together with
-`python3 -m pytest binder/tests/test_figure_explore.py binder/tests/test_figure_explore_compiler.py binder/tests/test_diagram_determinism.py -q`.
+`python3 -m pytest binder/tests/book/figures/test_figure_explore.py binder/tests/book/figures/test_figure_explore_compiler.py binder/tests/book/figures/test_diagram_determinism.py -q`.
 The browser QA utility is `binder/tools/scripts/check_figure_explore_browser.cjs`;
 its `--help` describes the build tree, Playwright module, and output options.
 Its report separates automated checks from human visual and pedagogical review.
@@ -570,7 +583,7 @@ runs after the deferred lesson factories have loaded.
 
 ## Verification
 
-Run `python3 -m pytest binder/tests/test_figure_explore.py -q` from the repo root.
+Run `python3 -m pytest binder/tests/book/figures/test_figure_explore.py -q` from the repo root.
 These tests render actual Quarto HTML, LaTeX, and EPUB, verify shipped assets,
 and check unknown/mismatched enrollment fails closed. Full chapter builds and
 browser checks cover the actual diagram, theme, keyboard tabs, no-JS/print

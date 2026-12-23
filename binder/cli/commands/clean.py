@@ -11,8 +11,8 @@ from rich.markup import escape as _rich_escape
 from rich.panel import Panel
 from rich.table import Table
 
-from cli.core.artifacts import clean_build_artifacts
-from cli.core.workspace import WORKSPACE_ROOT, remove_stale_runs
+from binder.cli.core.artifacts import clean_build_artifacts
+from binder.cli.core.workspace import WORKSPACE_ROOT, remove_stale_runs
 
 console = Console()
 
@@ -92,7 +92,7 @@ class CleanCommand:
         return True
 
     def _clean_temp_files(self) -> bool:
-        """Clean temporary files and caches."""
+        """Delete temporary files and caches; return False if any could not be deleted."""
         console.print("[blue]🗑️ Cleaning temporary files...[/blue]")
 
         temp_patterns = [
@@ -106,6 +106,7 @@ class CleanCommand:
         ]
 
         cleaned_count = 0
+        removed_all = True
 
         for pattern in temp_patterns:
             try:
@@ -118,11 +119,12 @@ class CleanCommand:
                             shutil.rmtree(temp_file)
                             cleaned_count += 1
             except OSError as e:
+                removed_all = False
                 console.print(f"  ⚠️ Could not remove some files matching {pattern} under "
                               f"{self.config_manager.book_dir}: {e}")
 
         console.print(f"  ✅ Cleaned {cleaned_count} temporary files/directories")
-        return True
+        return removed_all
 
     def _restore_configs(self) -> bool:
         """Restore configuration files to clean state."""

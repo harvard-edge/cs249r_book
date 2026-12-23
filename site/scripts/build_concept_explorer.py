@@ -23,6 +23,8 @@ INTERNAL_ONLY = {
     "requirements.txt",
     "requirements-lock.txt",
     "src",
+    "scripts",
+    "taxonomy",
     "mlsys_taxonomy.py",
     "__pycache__",
     "tests",

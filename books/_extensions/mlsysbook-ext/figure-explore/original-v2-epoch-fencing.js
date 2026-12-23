@@ -35,7 +35,7 @@
     };
     const objects = {
       old: group('old-token', ['rect[x="120"][y="148"]', 'text[x="175"][y="164"]']),
-      epoch: group('new-epoch', ['rect[x="350"][y="28"]', 'text[x="510"][y="44"]', 'text[x="300"][y="18"]', 'line[x1="300"][y1="21"]']),
+      epoch: group('new-epoch', ['rect[x="350"][y="28"]', 'text[x="510"][y="44"]', 'text[x="350"][y="18"]', 'line[x1="350"][y1="21"]']),
       fence: group('fence-update', ['line[x1="356"][y1="52"]', 'text[x="348"][y="126"]', 'text[x="348"][y="139"]']),
       store: group('store-fence', ['rect[x="360"][y="224"]', 'text[x="515"][y="242"]']),
       replacement: group('replacement', ['rect[x="380"][y="88"]', 'text[x="530"][y="104"]']),

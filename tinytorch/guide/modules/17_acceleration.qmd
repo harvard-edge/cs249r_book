@@ -4,13 +4,13 @@ module: 17_acceleration
 notebook: acceleration
 ---
 
-A Python matrix multiplication can spend much of its runtime interpreting loops. This module compares BLAS-backed multiplication with explicit tiling, compares two NumPy GELU implementations, and rewrites Module 09's convolution loops as one matrix multiply. These experiments expose execution overhead and memory reuse, while production kernel fusion provides a comparison beyond the NumPy implementation.
+A Python matrix multiplication can spend much of its runtime interpreting loops. NumPy hands matrix multiplication to BLAS, a library of optimized linear algebra routines. In this module you compare BLAS with a version that works on small blocks of the matrices, which is called tiling. You also compare two ways to compute the GELU activation, and you rewrite Module 09's convolution loops as one matrix multiplication. You time each version and estimate how much data it moves through memory.
 
 :::{.callout-note title="Module Info"}
 
-**OPTIMIZATION TIER** | Difficulty: ●●●○ | Time: 5-7 hours | Prerequisites: 01-14
+**OPTIMIZATION TIER** | Difficulty: ●●●○ | Time: 5-7 hours | Prerequisites: 01-16
 
-**Prerequisites: Modules 01-14** means you need:
+**Prerequisites: Modules 01-16** are required to open this module. You will draw most on:
 
 - Tensor operations (Module 01) for understanding data structures
 - Neural network layers (Module 03) for knowing what to accelerate
@@ -27,7 +27,7 @@ If you can multiply matrices and understand why matrix multiplication is expensi
 
 Matrix multiplication and element-wise activations stress different parts of a processor. Matrix multiplication can reuse each input many times; activations often do little arithmetic per array element.
 
-You will implement vectorized and tiled multiplication, then compare grouped and staged GELU expressions. NumPy still creates intermediate arrays in the grouped expression. Last, you will lower a convolution to a single matrix multiply with im2col, write its backward pass with col2im so it can train, and measure what that costs in memory. Measure each implementation on your hardware; this module does not guarantee a particular speedup.
+You will implement tiled matrix multiplication and compare it with the supplied vectorized version. You will also write the GELU activation as one grouped NumPy expression and compare it with a version that works in stages. NumPy still creates intermediate arrays in the grouped expression. Last, you will lower a convolution to a single matrix multiply with im2col, write its backward pass with col2im so it can train, and measure what that costs in memory. Measure each implementation on your hardware; this module does not guarantee a particular speedup.
 
 ## Commands
 
@@ -37,11 +37,10 @@ You will implement vectorized and tiled multiplication, then compare grouped and
 
 :::{.callout-tip title="By completing this module, you will:"}
 
-- **Implement** a cache-aware tiled matrix multiplication and measure it against the supplied version that calls optimized BLAS libraries for maximum throughput
+- **Implement** a tiled matrix multiplication and measure it against the supplied version, which calls an optimized BLAS library
 - **Distinguish** grouped NumPy expressions from native kernel fusion that can avoid intermediate arrays
 - **Lower** a convolution to one matrix multiply with im2col, write its backward pass with col2im, and measure its speed against Module 09's loops and its memory cost
-- **Understand** the roofline model and arithmetic intensity to predict performance bottlenecks
-- **Analyze** production acceleration strategies for different deployment scenarios (edge, cloud, GPU)
+- **Use** arithmetic intensity and the roofline model to reason about whether memory or computation limits an operation
 :::
 
 ## What you'll build
@@ -54,30 +53,30 @@ You will implement vectorized and tiled multiplication, then compare grouped and
 
 **The pattern you will enable:**
 ```python
-# Fast matrix operations using BLAS
+# Matrix multiplication through BLAS
 output = vectorized_matmul(x, weights)  # Compare against Python loops
 
 # Grouped activation expression
 activated = fused_gelu(output)  # NumPy still creates temporary arrays
 
 # Convolution as one matrix multiply
+conv = Conv2d(3, 8, kernel_size=3, padding=1)
 features = im2col_conv2d(images, conv.weight, conv.bias, padding=1)  # same output as conv(images)
 
 # ...and one you can train through
 out = Im2colConv2dFunction.apply(images, conv.weight, conv.bias, stride=1, padding=1)
-loss.backward()  # gradients match Conv2d's, via two matmuls and col2im
+out.sum().backward()  # gradients match Conv2d's, via two matmuls and col2im
 ```
 
 ### What you're not building yet
 
 To keep this module focused, you will **not** implement:
 
-- GPU kernels (that requires CUDA programming, covered in production frameworks)
+- GPU kernels (the optional [hardware extensions](../extensions.qmd) show several)
 - Custom CPU assembly (BLAS libraries already provide this)
 - Automatic kernel fusion (compilers like XLA do this automatically)
 - Multi-threading control (NumPy handles this via OpenBLAS/MKL)
 
-**You are building the understanding.** Hardware-specific implementations come later.
 
 ## What you write
 
@@ -112,12 +111,9 @@ To keep this module focused, you will **not** implement:
 
 ## What's next
 
-You have compared implementations of the same operations. Next, reuse results to avoid repeated computation.
+Your kernels are ready for [Milestone 07: Custom Kernels](../milestones/07_kernels.qmd), which checks them on inputs of many shapes and times them against compiled versions. You can run it now or return to it later.
 
-:::{.callout-note title="Up next: Module 18, Memoization"}
-
-Acceleration shrinks the cost of every call. **Memoization eliminates the call.** Module 18 builds KV caching for transformer generation, so each new token reuses the keys and values of the tokens before it. The two techniques compose: a fused kernel that gets called zero times is the cheapest kernel of all.
-:::
+Module 18 saves the keys and values computed for earlier tokens. Each new token still attends to that history, but the model no longer projects those earlier tokens again.
 
 **Next:** [Module 18: Memoization](18_memoization.qmd)
 
@@ -125,8 +121,7 @@ Acceleration shrinks the cost of every call. **Memoization eliminates the call.*
 
 | Module | What It Does | Your Acceleration In Action |
 |--------|--------------|---------------------------|
-| **18: Memoization** | Cache repeated computations | Vectorized operations complement KV reuse |
-| **19: Benchmarking** | Systematic performance measurement | `Benchmark(...).run_latency_benchmark()` times the models you accelerated |
-| **20: Capstone** | Complete optimized model | Acceleration throughout model pipeline |
+| **18: Memoization** | Reuses earlier results | Compare the time saved by reuse with the time saved by a faster kernel |
+| **19: Benchmarking** | Times whole models repeatedly | `Benchmark(...).run_latency_benchmark()` times a model that uses your kernels |
 
-: **How acceleration composes with memoization, benchmarking, and capstone.** {#tbl-17-acceleration-downstream-usage}
+: **How the rest of the tier builds on acceleration.** {#tbl-17-acceleration-downstream-usage}

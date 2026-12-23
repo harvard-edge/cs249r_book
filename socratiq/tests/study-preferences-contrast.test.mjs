@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {readFile, mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 
 test('production study learner preference text meets normal-text contrast in both themes', {timeout: 60000}, async () => {
   const bundle = await readFile(new URL('../../books/shared/assets/scripts/socratiq/study.js', import.meta.url));

@@ -43,7 +43,8 @@ WarehouseSharedDieLoadedRead = _st.SharedDramReadScenario(
     camera_bytes=64 * 1024,  # scenario assumption
     telemetry_bytes=32 * 1024,  # scenario assumption
     snapshot_bytes=4 * 1024,  # scenario assumption: encoder, IMU, evidence-epoch snapshot
-    transaction_bytes=4 * 1024,  # AXI4 4 KiB burst boundary
+    # One transaction per AXI4 boundary page (registry: Hardware.Tech.Interconnect.AXI4).
+    transaction_bytes=int(_Hardware.Tech.Interconnect.AXI4.burst_boundary.to("byte").magnitude),
     bank_switches=3,  # scenario assumption: same-bank row conflicts per backlog
 )
 

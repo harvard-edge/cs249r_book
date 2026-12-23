@@ -10,11 +10,11 @@ for(let r=1;r<=4;r++){
  add(`R${r} completes${r<4?'; R'+(r+1)+' is ready':''}`,r<4?`At the end of slot ${r+1}, GPU execution for R${r} and CPU preprocessing for R${r+1} finish together (${r} of 4 requests done), leaving R${r+1} ready for immediate GPU handoff with 0 GPU idle gap.`:'At the end of slot 5, the 1 GPU finishes final request R4 (all 4 requests R1–R4 complete) after the CPU pipeline stage has drained.',r+1,ready,null,done,'finish',r);
  if(r<4)add(`GPU consumes ready R${r+1}`,`Request R${r+1} enters the 1 GPU immediately after its own CPU preprocessing finished${r+1<4?`, while the CPU concurrently preprocesses R${r+2}`:', keeping the GPU continuously busy across all 4 requests'}.`,r+1,[],r+1,done,'consume',r+1);
 }
-const x=t=>.016+.193*t,rows={serial:.129,cpu:.575,gpu:.765};
-const spec={title:'How do different requests overlap on the same CPU and GPU?',scope:'Original serial A and pipelined B schedules. R1–R4 are request identities on one GPU. Equal source bar widths are illustrative slots, not measured request latencies. A contains two requests; B contains four, so this figure is not a matched-workload speedup experiment.',guard:'A request cannot enter its GPU stage before its own CPU preparation completes. Overlap uses different requests on different resources. Source network/postprocessing detail is outside this simplified drawing; no computed duty-cycle or throughput ratio is inferred from its unequal request counts.',crop:(s,index)=>index===0?[0,0,1,1]:[Math.max(0,Math.min(.56,x(s.time)-.22)),.56,.44,.44],paint:(s,a)=>{
- const serial=[['R1 Pre',0,1],['R1 GPU',1,2],['Idle',2,3],['R2 Pre',3,4],['R2 GPU',4,5]];
- serial.forEach(([label,start,end])=>{const fill=label.includes('Pre')?'#d1f2ff':label==='Idle'?'#eeeeee':'#c7f2c7';a.box([x(start),rows.serial,.193,.19],s.time>=end?fill:'#f7f7f7','#17242b');if(s.time>start&&s.time<end)a.box([x(start),rows.serial,.193*(s.time-start),.19],fill);a.text(x(start)+.0965,rows.serial+.095,label,.025);});
- a.box([0,.43,1,.145],'white');a.text(.50,.495,'B. Pipelined execution — one GPU',.028).setAttribute('font-weight','600');
+const x=t=>.0775+.18355*t,WCell=.18355,HCell=.159,rows={serialCpu:.102,serialGpu:.2609,cpu:.6742,gpu:.8332};
+const spec={title:'How do different requests overlap on the same CPU and GPU?',scope:'Original serial A and pipelined B schedules. R1–R4 are request identities on one GPU. Equal source bar widths are illustrative slots, not measured request latencies. A contains two requests; B contains four, so this figure is not a matched-workload speedup experiment.',guard:'A request cannot enter its GPU stage before its own CPU preparation completes. Overlap uses different requests on different resources. Source network/postprocessing detail is outside this simplified drawing; no computed duty-cycle or throughput ratio is inferred from its unequal request counts.',crop:(s,index)=>index===0?[0,0,1,1]:[Math.max(0,Math.min(.56,x(s.time)-.22)),.54,.44,.46],paint:(s,a)=>{
+ const serial=[['R1 Pre',0,1,rows.serialCpu],['Idle',1,2,rows.serialCpu],['R2 Pre',2,3,rows.serialCpu],['Idle',3,4,rows.serialCpu],['Idle',0,1,rows.serialGpu],['R1 GPU',1,2,rows.serialGpu],['Idle',2,3,rows.serialGpu],['R2 GPU',3,4,rows.serialGpu]];
+ serial.forEach(([label,start,end,y])=>{const fill=label.includes('Pre')?'#d1f2ff':label==='Idle'?'#eeeeee':'#c7f2c7';a.box([x(start),y,WCell,HCell],s.time>=end?fill:'#f7f7f7','#17242b');if(s.time>start&&s.time<end)a.box([x(start),y,WCell*(s.time-start),HCell],fill);a.text(x(start)+WCell/2,y+HCell/2,label,.022);});
+ a.box([0,.50,1,.165],'white');a.text(.50,.59,'B. Pipelined execution — one GPU',.025).setAttribute('font-weight','600');
  for(let r=1;r<=4;r++)for(const type of ['cpu','gpu']){
   const cpu=type==='cpu',start=cpu?r-1:r,end=start+1,y=rows[type];
   const done=cpu?s.time>=end:s.done.includes(r);
@@ -23,21 +23,21 @@ const spec={title:'How do different requests overlap on the same CPU and GPU?',s
   const active=cpu?(s.time<end&&(s.time>start||startsNow)):s.active===r;
   const ready=cpu&&s.ready.includes(r),isHot=active||ready,fill=cpu?'#d1f2ff':'#c7f2c7';
   const status=ready?'ready':done?(cpu?'prepared':'done'):active?(cpu?'preparing':'active'):'pending';
-  a.box([x(start),y,.193,.19],done?fill:active&&s.time===start?'#fff4df':'#f7f7f7',isHot?'#b45100':'#17242b');
-  if(active&&s.time>start)a.box([x(start),y,.193*Math.max(0,Math.min(1,s.time-start)),.19],fill);
-  if(isHot)a.box([x(start),y,.193,.19],'none','#b45100').setAttribute('stroke-width','1.8');
-  a.text(x(start)+.0965,y+.066,`R${r} ${cpu?'Pre':'GPU'}`,.025);
-  a.text(x(start)+.0965,y+.143,status,.020,isHot?'#b45100':cpu?'#005f8e':'#005e30').setAttribute('font-weight',isHot?'700':'400');
+  a.box([x(start),y,WCell,HCell],done?fill:active&&s.time===start?'#fff4df':'#f7f7f7',isHot?'#b45100':'#17242b');
+  if(active&&s.time>start)a.box([x(start),y,WCell*Math.max(0,Math.min(1,s.time-start)),HCell],fill);
+  if(isHot)a.box([x(start),y,WCell,HCell],'none','#b45100').setAttribute('stroke-width','1.8');
+  a.text(x(start)+WCell/2,y+.056,`R${r} ${cpu?'Pre':'GPU'}`,.022);
+  a.text(x(start)+WCell/2,y+.120,status,.018,isHot?'#b45100':cpu?'#005f8e':'#005e30').setAttribute('font-weight',isHot?'700':'400');
  }
- a.line([[x(s.time),.10],[x(s.time),.96]],'#b45100',.0015,'2 2');
- },frame:(from,to,t,a)=>spec.paint({...from,time:from.time+(to.time-from.time)*t},a),tracks:s=>s.kind==='consume'?[{from:[x(s.request-1)+.0965,rows.cpu+.10],to:[x(s.request)+.0965,rows.gpu+.10],value:'R'+s.request}]:s.kind==='ready'?[{from:[x(0),rows.cpu+.10],to:[x(1)-.03,rows.cpu+.10],value:'R1'}]:[]};
+ a.line([[x(s.time),.095],[x(s.time),.995]],'#b45100',.0015,'2 2');
+ },frame:(from,to,t,a)=>spec.paint({...from,time:from.time+(to.time-from.time)*t},a),tracks:s=>s.kind==='consume'?[{from:[x(s.request-1)+WCell/2,rows.cpu+HCell/2],to:[x(s.request)+WCell/2,rows.gpu+HCell/2],value:'R'+s.request}]:s.kind==='ready'?[{from:[x(0),rows.cpu+HCell/2],to:[x(1)-.03,rows.cpu+HCell/2],value:'R1'}]:[]};
 
 const name="original-v1-serving-pipeline-timing",NS='http://www.w3.org/2000/svg';
 const node=(tag,attrs={},text)=>{const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;};
 window.MLSysFigureLessons=window.MLSysFigureLessons||{};
 window.MLSysFigureLessons[name]=async(root,{outer,verifiedArtwork})=>{
 if(!verifiedArtwork||!window.MLSysOriginalPlayer)throw new Error('Verified source artwork and shared player required.');
-root.classList.add(name);const svg=verifiedArtwork.cloneNode(true);svg.removeAttribute('width');svg.removeAttribute('height');const originalBox=svg.getAttribute('viewBox');if(originalBox!=="0 0 249.043 89.248")throw new Error('Source geometry changed; review mapping.');const [vx,vy,W,H]=originalBox.split(/\s+/).map(Number);svg.setAttribute('role','img');svg.setAttribute('aria-label',spec.title+' Original diagram with stateful values.');const paint=node('g',{'data-mechanism-values':''}),motion=node('g',{'aria-hidden':'true'}),focusGuard=node('rect',{fill:'none',stroke:'none','data-mlsys-focus':''});svg.append(paint,motion,focusGuard);
+root.classList.add(name);const svg=verifiedArtwork.cloneNode(true);svg.removeAttribute('width');svg.removeAttribute('height');const originalBox=svg.getAttribute('viewBox');if(originalBox!=="0 0 261.394 106.531")throw new Error('Source geometry changed; review mapping.');const [vx,vy,W,H]=originalBox.split(/\s+/).map(Number);svg.setAttribute('role','img');svg.setAttribute('aria-label',spec.title+' Original diagram with stateful values.');const paint=node('g',{'data-mechanism-values':''}),motion=node('g',{'aria-hidden':'true'}),focusGuard=node('rect',{fill:'none',stroke:'none','data-mlsys-focus':''});svg.append(paint,motion,focusGuard);
 const syncFocus=()=>{const [bx,by,bw,bh]=svg.getAttribute('viewBox').split(/\s+/).map(Number);focusGuard.setAttribute('x',bx+bw*.08);focusGuard.setAttribute('y',by+bh*.12);focusGuard.setAttribute('width',bw*.84);focusGuard.setAttribute('height',bh*.76);};
 let stacked=null;if(spec.stack){const composed=node('g',{id:outer.id+'-'+name+'-composition'});for(const child of [...svg.children])if(child.tagName.toLowerCase()!=='defs'&&child!==focusGuard)composed.append(child);const defs=node('defs');defs.append(composed);svg.append(defs);const href='#'+composed.id,single=node('use',{href});svg.append(single);const panels=[0,1].map(i=>{const panel=node('svg',{x:0,y:i*(H+H*.08),width:W/2,height:H,viewBox:`${i*W/2} 0 ${W/2} ${H}`,overflow:'hidden'});panel.append(node('use',{href}));svg.append(panel);return panel;});stacked={single,panels};}
 const target=(tag,attrs,text)=>{const n=node(tag,attrs,text);paint.append(n);return n;};

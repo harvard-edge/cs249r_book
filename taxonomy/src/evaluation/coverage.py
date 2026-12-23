@@ -111,7 +111,7 @@ def write_report(root: Path) -> dict:
     out = root / "books/_build/concepts"
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# Taxonomy coverage against recorded checklists", "",
-             "Judgments are editorial and recorded in taxonomy/coverage/. Numbers are computed by `binder concepts coverage`.", ""]
+             "Judgments are editorial and recorded in taxonomy/coverage/. Numbers are computed by `./taxonomy/taxonomy coverage`.", ""]
     for c in report["checklists"]:
         s = c["summary"]
         lines += [f"## {c['title']}", "", f"Basis: {c['basis']}", "",

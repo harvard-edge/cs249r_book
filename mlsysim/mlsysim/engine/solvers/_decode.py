@@ -54,7 +54,7 @@ def decode_step(
     -----
     Equation: T = max(F / (eta * peak), (W + KV) / BW) + T_layer.
     F adds linear work and both attention products over the supplied context.
-    The layer tax defaults to zero for graph-captured execution.
+    The layer tax defaults to zero, a lower bound even for graph-captured execution.
 
     References
     ----------

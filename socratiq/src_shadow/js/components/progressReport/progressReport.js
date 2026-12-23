@@ -1,3 +1,5 @@
+// Builds the progress report message from quiz history, with charts as Mermaid code.
+
 import { getDBInstance } from '../../libs/utils/indexDb.js';
 
 async function initDB() {
@@ -56,6 +58,7 @@ async function saveReportHistory(report) {
         const dbManager = await initDB();
         await dbManager.add('reportHistory', {
             date: new Date().toISOString(),
+            schemaVersion: 2,
             report: report
         });
     } catch (error) {
@@ -129,67 +132,20 @@ async function getLastReport() {
     }
 }
 
-function formatProgressSummary(chapterData, allQuizHistory) {
-    let summary = '\n## Progress Summary\n\n';
-    
-    // Sort chapters numerically
-    const chapters = chapterData.sort((a, b) => 
-        parseInt(a.chapter) - parseInt(b.chapter)
-    );
-    
-    // Get all quiz titles from history
-    const completedSections = new Set(Object.keys(allQuizHistory));
-    
-    summary += '### Completed Chapters/Sections:\n';
-    let hasCompletedSections = false;
-    
-    chapters.forEach(chapter => {
-        const chapterSections = [];
-        
-        // Check for completed sections in this chapter
-        completedSections.forEach(quizTitle => {
-            if (quizTitle.startsWith(`${chapter.chapter}.`)) {
-                const sectionMatch = quizTitle.match(/^\d+\.(\d+)/);
-                if (sectionMatch) {
-                    const sectionNum = sectionMatch[1];
-                    const sectionTitle = quizTitle.split(' ').slice(1).join(' ');
-                    chapterSections.push(`  - Section ${sectionNum}: ${sectionTitle}`);
-                }
-            }
-        });
-        
-        // Only show chapters that have completed sections
-        if (chapterSections.length > 0) {
-            hasCompletedSections = true;
-            summary += `\nChapter ${chapter.chapter}: ${chapter.title}\n`;
-            chapterSections.sort().forEach(section => {
-                summary += `${section}\n`;
-            });
-        }
-    });
-    
-    if (!hasCompletedSections) {
-        summary += '\nNo sections completed yet.\n';
+// Chapter numbers repeat across volumes. Quiz attempts only establish practice
+// on their recorded pages and cannot establish a chapter completion count.
+export function formatProgressSummary(allQuizHistory) {
+    let summary = '## Study quiz history\n\n';
+    for (const [label, attempts] of Object.entries(allQuizHistory)) {
+        summary += `- ${label} — ${attempts.length} ${attempts.length === 1 ? 'attempt' : 'attempts'}\n`;
     }
-
-    summary += '\n### Remaining Chapters:\n';
-    chapters.forEach(chapter => {
-        if (!completedSections.has(`${chapter.chapter}.1`)) {
-            summary += `○ Chapter ${chapter.chapter}: ${chapter.title}\n`;
-        }
-    });
-
-    return summary;
+    return summary + '\nReading progress is tracked separately.\n';
 }
 
-// Add new function to process quiz data for charts
 async function processQuizDataForCharts(allQuizHistory) {
-    console.log("Starting processQuizDataForCharts with:", allQuizHistory);
     
-    // Process dates and scores
     const dateAttempts = new Map();
     
-    // Process the quiz history object to calculate averages
     Object.entries(allQuizHistory).forEach(([quizTitle, quizData]) => {
         if (Array.isArray(quizData)) {
             quizData.forEach(attempt => {
@@ -211,14 +167,12 @@ async function processQuizDataForCharts(allQuizHistory) {
         }
     });
 
-    // Format XY Chart data with averages
     const dates = Array.from(dateAttempts.keys());
     const averageScores = dates.map(date => {
         const stats = dateAttempts.get(date);
         return stats.total > 0 ? Math.round((stats.correct / stats.total) * 100) : 0;
     });
     
-    // Create mermaid chart block
     let mermaidXYChart = '```mermaid\n';
     mermaidXYChart += 'xychart-beta\n';
     mermaidXYChart += '    title "Quiz Performance Over Time"\n';
@@ -228,7 +182,6 @@ async function processQuizDataForCharts(allQuizHistory) {
     mermaidXYChart += '```\n';
     mermaidXYChart += '$$This chart shows your average quiz scores over time. Each bar represents the percentage of correct answers for that day.$$\n';
 
-    // Create Quadrant Chart with question types as quadrants
     let mermaidQuadrantChart = '```mermaid\n';
     mermaidQuadrantChart += 'quadrantChart\n';
     mermaidQuadrantChart += '    title Learning Competency Matrix\n';
@@ -239,7 +192,7 @@ async function processQuizDataForCharts(allQuizHistory) {
     mermaidQuadrantChart += '    quadrant-3 "Conceptual"\n';
     mermaidQuadrantChart += '    quadrant-4 "Implementation"\n';
 
-    // Fixed positions for each question type
+    // The corner of the chart used for each question type.
     const quadrantPositions = {
         theoretical: { x: 0.25, y: 0.75 },  // Top-left
         practical: { x: 0.75, y: 0.75 },    // Top-right
@@ -247,7 +200,6 @@ async function processQuizDataForCharts(allQuizHistory) {
         implementation: { x: 0.75, y: 0.25 } // Bottom-right
     };
 
-    // Process each answer and add dots without individual labels
     Object.entries(allQuizHistory).forEach(([quizTitle, quizData]) => {
         if (Array.isArray(quizData)) {
             quizData.forEach(attempt => {
@@ -256,7 +208,7 @@ async function processQuizDataForCharts(allQuizHistory) {
                         const category = categorizeQuestion(answer.question);
                         const basePosition = quadrantPositions[category];
                         
-                        // Add small random offset to prevent perfect overlap
+                        // Spread the dots so they do not cover each other.
                         const offsetX = (Math.random() - 0.5) * 0.2;
                         const offsetY = (Math.random() - 0.5) * 0.2;
                         
@@ -279,7 +231,6 @@ async function processQuizDataForCharts(allQuizHistory) {
     };
 }
 
-// Helper function to categorize questions
 function categorizeQuestion(question) {
     const keywords = {
         theoretical: ['what', 'why', 'describe', 'explain', 'define', 'concept'],
@@ -295,7 +246,7 @@ function categorizeQuestion(question) {
         }
     }
     
-    return 'theoretical'; // default category
+    return 'theoretical';
 }
 
 export async function generateProgressReport() {
@@ -303,26 +254,11 @@ export async function generateProgressReport() {
         const lastReportDate = await getLastReportDate();
         const allQuizHistory = await getAllQuizHistory();
 
-        console.log('Starting generateProgressReport with quiz history:', allQuizHistory);
-
         let report = '# Learning Progress Report\n';
         report += `Generated on: ${new Date().toLocaleString()}\n\n`;
 
-        // Check if there's no quiz history
         if (!allQuizHistory || Object.keys(allQuizHistory).length === 0) {
-            report += `## Getting Started with Quizzes\n\n`;
-            report += `It looks like you haven't taken any quizzes yet! Here's how to get started:\n\n`;
-            report += `1. **Find Section Quizzes**: At the end of each section in every chapter, you'll find interactive quizzes.\n\n`;
-            report += `2. **Test Your Knowledge**: Take these quizzes to reinforce your learning and identify areas that need more attention.\n\n`;
-            report += `3. **Track Your Progress**: Each quiz attempt is recorded, allowing you to:\n`;
-            report += `   - See your improvement over time\n`;
-            report += `   - Review questions you found challenging\n`;
-            report += `   - Build confidence in your understanding\n\n`;
-            report += `4. **Learning Strategy**: Consider taking quizzes:\n`;
-            report += `   - Right after studying a section while it's fresh in your mind\n`;
-            report += `   - Again after a few days to test your retention\n`;
-            report += `   - Before moving on to new chapters\n\n`;
-            report += `Ready to start? Head to any chapter section and look for the quiz button at the bottom!\n`;
+            report += 'No Study quiz attempts saved yet. Try a quiz after reading a section, then revisit it in a few days. Reading progress is tracked separately.\n';
 
             return {
                 success: true,
@@ -335,26 +271,21 @@ export async function generateProgressReport() {
         }
 
         const newAttempts = await getNewQuizAttempts(lastReportDate);
-        const chapterData = JSON.parse(localStorage.getItem('chapter_progress_data')) || [];
         const lastReport = await getLastReport();
 
-        // If no new attempts and we have a last report, return it
-        if (Object.keys(newAttempts).length === 0 && lastReport) {
-            console.log('No new attempts, using cached report');
+        if (Object.keys(newAttempts).length === 0 && lastReport?.schemaVersion === 2) {
             return {
                 success: true,
                 report: lastReport.report,
-                charts: lastReport.charts || await processQuizDataForCharts(allQuizHistory), // Try to generate charts even for cached report
+                charts: lastReport.charts || await processQuizDataForCharts(allQuizHistory),
                 newAttempts: 0,
                 lastReportDate,
                 isFromCache: true
             };
         }
 
-        // Add complete progress summary using all quiz history
-        report += formatProgressSummary(chapterData, allQuizHistory);
+        report += formatProgressSummary(allQuizHistory);
 
-        // Add only new quiz results if there are any
         if (Object.keys(newAttempts).length > 0) {
             report += '\n## Recent Quiz Results\n';
             report += formatQuizResults(newAttempts);
@@ -363,18 +294,7 @@ export async function generateProgressReport() {
             report += '\nNo new quiz attempts since last report.\n';
         }
 
-        // Process charts with proper wrapping and captions
-        console.log('Processing charts with quiz history:', allQuizHistory);
         const charts = await processQuizDataForCharts(allQuizHistory);
-        console.log('Generated charts:', charts);
-
-        // Add chart descriptions to the report text
-        // report += '\n## Performance Analysis\n\n';
-        // report += 'Your learning progress is visualized through two charts:\n\n';
-        // report += '1. **Quiz Performance Trends**: Shows your quiz scores over time, ' +
-        //          'helping you track your progress and identify patterns in your learning journey.\n\n';
-        // report += '2. **Learning Competency Matrix**: Maps your strengths across different ' +
-        //          'learning domains, helping you identify areas for focused improvement.\n\n';
 
         const result = {
             success: true,
@@ -385,7 +305,6 @@ export async function generateProgressReport() {
             isFromCache: false
         };
 
-        console.log('Final report result:', result);
         return result;
 
     } catch (error) {

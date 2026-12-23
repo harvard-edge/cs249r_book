@@ -12,14 +12,14 @@ taxonomy_concepts:
   - mlsys.performance-interference
   - mlsys.memory-bandwidth
 title: On-Device PII Guardrail Starvation on Hexagon NPU
-scenario: 'Your team deploys a local generative AI assistant alongside a lightweight PII-redaction guardrail model on a device powered by the Qualcomm Hexagon NPU (Snapdragon 8 Gen 3). During red-teaming assessments, you observe a critical symptom: when the main 3B parameter model generates text, the guardrail model periodically drops evaluation requests, allowing PII to leak to the UI. Both models are quantized to INT8 and the NPU is reporting only 30% compute utilization out of its 45 TOPS capacity.'
+scenario: 'Your team deploys a local generative AI assistant alongside a lightweight PII-redaction guardrail model on a device powered by the Qualcomm Hexagon NPU (Snapdragon 8 Gen 3). During red-teaming assessments, you observe a critical symptom: when the main 3B parameter model generates text, the guardrail model periodically drops evaluation requests, allowing PII to leak to the UI. Both models are quantized to INT8 and the NPU reports being busy only 30% of the time (occupancy, not arithmetic utilization of its estimated 45 TOPS peak).'
 question: Why can a 3B INT8 assistant on Snapdragon 8 Gen 3 starve a lightweight PII guardrail despite 30% NPU utilization?
 details:
-  realistic_solution: The root cause is memory bandwidth starvation on the shared 12-16 GB LPDDR5X bus. Autoregressive text generation is heavily memory-bound; the main model is saturating the bus reading weights for every token. Despite the Hexagon NPU having ample compute headroom (45 TOPS), the concurrent guardrail model cannot fetch its own weights fast enough from the shared memory pool, causing it to miss its real-time SLA and fail open.
+  realistic_solution: The leading hypothesis is memory bandwidth contention on the shared LPDDR5X bus. Autoregressive text generation is heavily memory-bound, and the main model rereads its weights for every token. At an illustrative 20 tokens/s that is about 60 GB/s, 78% of the 77 GB/s peak. If those reads fall only inside the 30% busy window, they would need about 200 GB/s while active, so whether DMA continues outside that window matters; bandwidth counters, queueing, and scheduling traces decide the cause. Despite the Hexagon NPU having ample compute headroom (an estimated 45 TOPS), contention on the shared memory pool could delay the concurrent guardrail's weight reads enough to miss its real-time SLA and fail open; check DMA timing, memory queues, and scheduling to confirm.
   common_mistake: |
-    **The Pitfall:** Assuming the NPU is hitting compute limits (45 TOPS) or thermal throttling.
-    **The Rationale:** Because NPU utilization is low (30%), candidates incorrectly suspect software inefficiencies or single-core bottlenecks.
-    **The Consequence:** They fail to identify LPDDR5X memory bandwidth saturation as the true hardware bottleneck.
+    **The Pitfall:** Assuming the NPU is hitting compute limits (the estimated 45 TOPS) or thermal throttling.
+    **The Rationale:** Because NPU occupancy is low (30%), candidates incorrectly suspect software inefficiencies or single-core bottlenecks.
+    **The Consequence:** They never test memory bandwidth contention, the most likely hardware bottleneck.
   napkin_math: |
     **Assumptions & Constraints:**
     - The 3B INT8 assistant stores roughly 3 GB of weights.
@@ -27,12 +27,12 @@ details:
     - The guardrail has a separate real-time SLA and must fetch its own weights/activations while the main model is decoding.
 
     **Calculations:**
-    - A rough upper-bound traffic estimate is model_size * token_rate = 3 GB * 20 tokens/sec = 60 GB/s if most weights are reread each token.
-    - Real implementations cache and tile some data, so the exact demand may be lower; the key point is that decoding can still be memory-service-bound even at low compute utilization.
+    - A weight-only lower-bound traffic estimate is model_size * token_rate = 3 GB * 20 tokens/sec = 60 GB/s, since 3 GB of weights cannot stay in on-chip memory and must be reread each token; KV-cache reads and unfused activations add to it.
+    - Caching and tiling avoid redundant rereads within a token but cannot hold 3 GB on-chip, so demand is at least this; the key point is that decoding can still be memory-service-bound even at low compute utilization.
     - The guardrail competes for the same memory subsystem, so its small compute load can miss deadlines when queued behind the main model's memory traffic.
 
     **Conclusion & Interpretation:**
-    - **Result: Bandwidth-Bound Guardrail Starvation.** The observed low NPU utilization is consistent with memory stalls; the fix is scheduling or reserving bandwidth for the guardrail, not adding more TOPS.
+    - **Result: likely Bandwidth-Bound Guardrail Starvation.** The observed low NPU occupancy is consistent with memory stalls, to be confirmed with bandwidth counters; the fix is scheduling or reserving bandwidth for the guardrail, not adding more TOPS.
 status: published
 provenance: imported
 requires_explanation: false

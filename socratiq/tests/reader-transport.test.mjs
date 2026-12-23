@@ -88,6 +88,8 @@ test('sends a fixed Groq target and returns accumulated SSE text', async () => {
     'It maps new inputs to outputs. ',
     'It maps new inputs to outputs. λ is the symbol used here. ',
   ]);
+  assert.equal(requestOptions.referrerPolicy, 'no-referrer');
+  assert.equal(requestOptions.credentials, 'omit');
   assert.equal(requestUrl.pathname, '/ai/stream');
   assert.equal(requestUrl.searchParams.get('provider'), 'groq');
   assert.equal(requestUrl.searchParams.get('url'), 'https://api.groq.com/openai/v1/chat/completions');
@@ -389,7 +391,7 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
   saveByokConfig({
     enabled: true,
     provider: 'google-gemini',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     apiKey: 'constructed-session-gemini-key',
     saveLocally: false,
   }, { sessionStore, localStore });
@@ -403,7 +405,7 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
     saveByokConfig({
       enabled: true,
       provider: 'anthropic',
-      model: 'claude-sonnet-4-20250514',
+      model: 'claude-sonnet-5-6',
       apiKey: 'constructed-github-io-key',
       saveLocally: true,
     }, { sessionStore, localStore });
@@ -421,7 +423,7 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
 
   let redirectedTo = '';
   const mockLocation = {
-    href: 'https://mlsysbook.ai/vol1/01_introduction/?chapter=1#sec1',
+    href: 'https://PRIVATE_USER:PRIVATE_PASSWORD@mlsysbook.ai/vol1/01_introduction/?chapter=1#PRIVATE_SECTION',
     search: '',
     assign(url) { redirectedTo = url; },
   };
@@ -429,9 +431,10 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
     replacedUrl: null,
     replaceState(_state, _title, url) { this.replacedUrl = url; },
   };
-  await startOpenRouterPKCE({ model: 'anthropic/claude-sonnet-4', sessionStore, locationObj: mockLocation });
+  await startOpenRouterPKCE({ model: 'anthropic/claude-sonnet-5.6', sessionStore, locationObj: mockLocation });
   assert.match(redirectedTo, /^https:\/\/openrouter\.ai\/auth\?/);
   assert.match(redirectedTo, /code_challenge_method=S256/);
+  assert.equal(new URL(redirectedTo).searchParams.get('callback_url'), 'https://mlsysbook.ai/vol1/01_introduction/');
 
   mockLocation.href = 'https://mlsysbook.ai/vol1/01_introduction/?chapter=1&code=pkce_auth_code_123#sec1';
   mockLocation.search = '?chapter=1&code=pkce_auth_code_123';
@@ -453,14 +456,14 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
   assert.equal(urlCleanedBeforeFetch, true, 'scrubs ?code= from URL before network exchange');
   assert.equal(pkceResult.enabled, true);
   assert.equal(readActiveByokConfig({ sessionStore, localStore }).provider, 'openrouter');
-  assert.equal(readActiveByokConfig({ sessionStore, localStore }).model, 'anthropic/claude-sonnet-4');
+  assert.equal(readActiveByokConfig({ sessionStore, localStore }).model, 'anthropic/claude-sonnet-5.6');
   assert.equal(localStore.getItem(BYOK_PERSISTED_KEY), null, 'PKCE key stored in sessionStorage only');
 
   // 5. Direct Anthropic Claude & Google Gemini routing via createExplanationRequest
   saveByokConfig({
     enabled: true,
     provider: 'anthropic',
-    model: 'claude-sonnet-4-20250514',
+    model: 'claude-sonnet-5-6',
     apiKey: 'constructed-claude-key',
     saveLocally: false,
   }, { sessionStore, localStore });
@@ -489,7 +492,7 @@ test('BYOK security controls: allowlist validation, secret redaction, session-on
   const geminiNativeUrl = CustomAPIAdapter._getEndpointForProvider({
     provider: 'google-gemini',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     apiKey: 'constructed-gemini-secret',
   }, true);
   assert.ok(!geminiNativeUrl.includes('constructed-gemini-secret'), 'never puts Gemini key in URL');

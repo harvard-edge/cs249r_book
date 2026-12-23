@@ -12,10 +12,15 @@ copied into that slide's notes pane, so presenter view shows the script.
 Each note starts at its timing tag, "[N min]". Handout and notes PDFs passed
 in a batch glob are skipped.
 
+Descriptions: each slide picture carries alternative text for screen readers,
+made of the words on the page and the descriptions of its pictures, which the
+theme writes into the PDF (images/alt.tex in each deck).
+
 Requirements:
     - pdftoppm (poppler-utils): apt install poppler-utils / brew install poppler
     - python-pptx:             pip install python-pptx
     - Pillow:                  pip install Pillow
+    - PyMuPDF (speaker notes, descriptions): pip install pymupdf
 
 Usage:
     python3 pdf2pptx.py input.pdf                    # -> input.pptx
@@ -60,6 +65,16 @@ def page_count(pdf_path: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+def copy_properties(pdf_path: str, prs) -> None:
+    """Copy title, author, and subject (which names the slides release) from
+    the PDF to the PowerPoint file properties."""
+    out = subprocess.run(["pdfinfo", pdf_path], capture_output=True, text=True).stdout
+    for key in ("Title", "Author", "Subject"):
+        m = re.search(rf"^{key}:[ \t]*(\S.*)$", out, re.M)
+        if m:
+            setattr(prs.core_properties, key.lower(), m.group(1).strip()[:255])
+
+
 def _rejoin_lines(lines: list[str]) -> str:
     """Join wrapped lines inside a paragraph, fixing soft end-of-line hyphens."""
     out = ""
@@ -76,10 +91,61 @@ def _rejoin_lines(lines: list[str]) -> str:
     return out
 
 
+SUPERSCRIPT = str.maketrans("0123456789+-\u2212=()n", "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079\u207a\u207b\u207b\u207c\u207d\u207e\u207f")
+SUBSCRIPT = str.maketrans("0123456789+-\u2212=()", "\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089\u208a\u208b\u208b\u208c\u208d\u208e")
+SCRIPT_SIZE = 7.5  # note text is 8.9 pt; exponents and subscripts are 7.1 pt or less
+
+
+def _script_text(text: str, raised: bool) -> str:
+    """Plain-text form of an exponent or subscript: 10\u00b9\u2075, N_fleet, 2^(k-1)."""
+    text = text.strip()
+    if raised and text in ("\u25e6", "\u2218"):
+        return "\u00b0"
+    if raised and text in ("\u2032", "*", "\u2217"):
+        return "*" if text == "\u2217" else text
+    table = SUPERSCRIPT if raised else SUBSCRIPT
+    if all(ord(c) in table for c in text):
+        return text.translate(table)
+    mark = "^" if raised else "_"
+    return mark + (text if text.isalnum() else f"({text})")
+
+
+def _line_text(spans: list[dict]) -> str:
+    """Text of one PDF line, with exponents and subscripts marked.
+
+    A PDF stores 10 with a raised 15 as two spans, which read as "1015". A small
+    span is an exponent if it sits above the baseline of the text before it."""
+    base = next((sp["origin"][1] for sp in spans if sp["size"] >= SCRIPT_SIZE), None)
+    if base is None:
+        return "".join(sp["text"] for sp in spans)
+    text, script, raised, end = "", "", False, 0.0
+    for sp in spans:
+        small = sp["size"] < SCRIPT_SIZE and bool(sp["text"].strip())
+        up = sp["origin"][1] < base
+        if script and (not small or up != raised):
+            text = text.rstrip() + _script_text(script, raised)
+            # The word space after a script is often only a gap in the PDF.
+            if not small and (script.endswith(" ") or (
+                    sp["text"][:1].isalpha() and sp["bbox"][0] - end > 1.3)):
+                text += " "
+            script = ""
+        if small:
+            raised = up
+            script += sp["text"]
+        else:
+            text += sp["text"]
+            if sp["size"] >= SCRIPT_SIZE:
+                base = sp["origin"][1]
+        end = sp["bbox"][2]
+    if script:
+        text = text.rstrip() + _script_text(script, raised)
+    return text
+
+
 def _extract_portrait_note(page) -> str:
     """Extract cleanly formatted multi-paragraph text from the bottom notes panel
     of a Portrait US Letter (top-slide / bottom-notes) page via PyMuPDF."""
-    import fitz
+    import pymupdf as fitz
 
     h = page.rect.height
     w = page.rect.width
@@ -89,7 +155,7 @@ def _extract_portrait_note(page) -> str:
     raw_lines = []
     for blk in page.get_text("dict", clip=clip).get("blocks", []):
         for ln in blk.get("lines", []):
-            txt = "".join(sp["text"] for sp in ln.get("spans", [])).strip()
+            txt = _line_text(ln.get("spans", [])).strip()
             if not txt:
                 continue
             if "Study & Presenter Notes" in txt or "Machine Learning Systems" in txt:
@@ -128,7 +194,7 @@ def _extract_portrait_note(page) -> str:
 def _deck_frame_numbers(pdf_path: str, total_frames: int) -> list[int]:
     """Map each 1-indexed page of the presenting PDF to its logical Beamer frame
     number (1..total_frames) using the footer's 'k / M' indicator."""
-    import fitz
+    import pymupdf as fitz
 
     mapping = []
     with fitz.open(pdf_path) as doc:
@@ -139,10 +205,17 @@ def _deck_frame_numbers(pdf_path: str, total_frames: int) -> list[int]:
                 prev = 1
                 continue
             h, w = page.rect.height, page.rect.width
-            foot = page.get_text("text", clip=fitz.Rect(w * 0.65, h * 0.88, w, h))
-            m = FRAME_NUM_RE.search(foot)
+            foot = page.get_text("text", clip=fitz.Rect(w * 0.65, h * 0.95, w, h))
+            # The slide number is the last "k / M" on the footer line; slide
+            # content above it can hold fractions such as "129 / 128".
+            found = list(FRAME_NUM_RE.finditer(foot))
+            m = found[-1] if found else None
             if m:
                 k = int(m.group(1))
+                if int(m.group(2)) != total_frames:
+                    # A short or stale notes PDF would give slides the wrong notes.
+                    sys.exit(f"ERROR: {pdf_path} has {m.group(2)} slides but its "
+                             f"notes PDF has {total_frames} pages. Rebuild both.")
                 if 1 <= k <= total_frames:
                     mapping.append(k)
                     prev = k
@@ -152,6 +225,30 @@ def _deck_frame_numbers(pdf_path: str, total_frames: int) -> list[int]:
             mapping.append(nxt)
             prev = nxt
     return mapping
+
+
+def check_same_deck(pdf_path: str, notes_pdf: str, frames: list[int]) -> None:
+    """Stop if the notes PDF was built from another deck or an older version.
+
+    Each notes page repeats its slide at the top, so the words on a slide's
+    last build step should nearly all appear there."""
+    import pymupdf as fitz
+
+    def words(page, clip=None) -> set:
+        return set(re.findall(r"[A-Za-z]{3,}", page.get_text("text", clip=clip)))
+
+    last_page = {k: i for i, k in enumerate(frames)}
+    bad = []
+    with fitz.open(pdf_path) as deck, fitz.open(notes_pdf) as notes:
+        for k, i in last_page.items():
+            page = notes[k - 1]
+            slide = words(deck[i])
+            top = words(page, fitz.Rect(0, 0, page.rect.width, page.rect.height * 0.44))
+            if slide and len(slide & top) < 0.5 * len(slide):
+                bad.append(k)
+    if bad:
+        sys.exit(f"ERROR: {notes_pdf} does not match {pdf_path} on slides "
+                 f"{bad[:10]}. Rebuild both.")
 
 
 def read_notes(pdf_path: str, pages: int) -> list:
@@ -173,17 +270,16 @@ def read_notes(pdf_path: str, pages: int) -> list:
 
     # Try PyMuPDF first (handles both Portrait printable notes and clean paragraphs)
     try:
-        import fitz
+        import pymupdf as fitz
 
         with fitz.open(notes_pdf) as ndoc:
             r0 = ndoc[0].rect
             is_portrait = r0.height > r0.width
             if is_portrait:
                 frame_notes = [_extract_portrait_note(p) for p in ndoc]
-                if n_notes == pages:
-                    return frame_notes
                 # Map each presenting overlay page to its logical frame
                 fnums = _deck_frame_numbers(pdf_path, n_notes)
+                check_same_deck(pdf_path, notes_pdf, fnums)
                 # Count overlays per frame so multi-step builds show "(Step j of s)"
                 counts = {}
                 for k in fnums:
@@ -200,7 +296,11 @@ def read_notes(pdf_path: str, pages: int) -> list:
                     out.append(txt)
                 return out
     except ImportError:
-        pass
+        # 2026-12-23: releases through slides-v0.1.2 shipped PowerPoint files
+        # without notes because this case was skipped silently.
+        if n_notes != pages:
+            sys.exit(f"ERROR: {notes_pdf} needs PyMuPDF to copy the speaker "
+                     "notes. Install: pip install pymupdf")
 
     # Legacy fallback: two-screen landscape notes PDF with matching page count
     if n_notes != pages:
@@ -225,6 +325,34 @@ def read_notes(pdf_path: str, pages: int) -> list:
     return notes
 
 
+PICTURE_ALT = re.compile(rb"/Span\s*<<\s*/Alt\s*<([0-9A-Fa-f]+)>\s*>>\s*BDC")
+
+
+def read_descriptions(pdf_path: str) -> list[str]:
+    """Alternative text for each page: its words, then its picture descriptions."""
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        return []
+    out = []
+    with fitz.open(pdf_path) as doc:
+        for page in doc:
+            # Leave out the navigation bar at the top and the footer.
+            w, h = page.rect.width, page.rect.height
+            text = page.get_text("text", clip=fitz.Rect(0, h * 0.06, w, h * 0.95), sort=True)
+            pictures = []
+            for code in PICTURE_ALT.findall(page.read_contents()):
+                alt = bytes.fromhex(code.decode()).decode("utf-16")
+                if alt not in pictures:
+                    pictures.append(alt)
+            words = " ".join(text.split())
+            if pictures:
+                words = f"{words} Pictures: {' '.join(pictures)}".strip()
+            # Control characters are not allowed in the file's XML.
+            out.append(re.sub(r"[\x00-\x1f\ufffe\uffff]", " ", words))
+    return out
+
+
 def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
     """Convert a single PDF to PPTX. Returns stats dict."""
     from pptx import Presentation
@@ -243,13 +371,17 @@ def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
         prs = Presentation()
         prs.slide_width = Inches(13.333)
         prs.slide_height = Inches(7.5)
+        copy_properties(pdf_path, prs)
 
         notes = read_notes(pdf_path, len(images))
+        described = read_descriptions(pdf_path)
         for k, img_path in enumerate(images):
             slide = prs.slides.add_slide(prs.slide_layouts[6])  # blank
-            slide.shapes.add_picture(
+            picture = slide.shapes.add_picture(
                 img_path, Emu(0), Emu(0), prs.slide_width, prs.slide_height
             )
+            if described and described[k]:
+                picture._element.nvPicPr.cNvPr.set("descr", described[k])
             if notes and notes[k]:
                 slide.notes_slide.notes_text_frame.text = notes[k]
 
@@ -300,6 +432,9 @@ def main():
         if result["ok"]:
             print(f"    -> {pptx} ({result['slides']} slides, "
                   f"{result['notes']} with notes, {result['size_mb']:.1f} MB)")
+            if not os.path.isfile(str(Path(pdf).with_name(Path(pdf).stem + "-notes.pdf"))):
+                print(f"    NOTE: no {Path(pdf).stem}-notes.pdf beside the deck, so the "
+                      "PowerPoint file has no speaker notes (build it with `make notes`)")
             total += 1
         else:
             print(f"    FAILED: {result['error']}")

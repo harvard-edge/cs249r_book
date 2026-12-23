@@ -15,6 +15,8 @@ from urllib.parse import quote as urlquote
 
 import yaml
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 from ..common import SITE_DIR, ConceptGraphError, digest
 # Public aliases for existing Binder and chapter-tool imports.
 from ..common import PAGE_URL as PAGE_URL, SITE_URL as SITE_URL
@@ -75,11 +77,30 @@ def companion_resources(root: Path, chapter: dict, name: str) -> list[dict]:
     return result
 
 
-def load_graph(root: Path, volumes: tuple[str, ...] = ()) -> dict:
+def _no_computed_values(quote: str, context: str) -> None:
+    """Refuse an evidence quote that copies an inline computed value.
+
+    Maps show quotes as static text, so `{python} X` would reach readers as
+    code instead of the number the chapter computes; quote prose around the
+    value instead (2026-12-18, single-source-of-truth audit, D47).
+    """
+    if "`{python}" in quote:
+        raise ConceptGraphError(
+            f"{context}: evidence quote contains an inline computed value; "
+            "quote the surrounding prose instead"
+        )
+
+
+def load_graph(
+    root: Path,
+    volumes: tuple[str, ...] = (),
+    *,
+    validate_taxonomy: bool = True,
+) -> dict:
     """Resolve all nodes before relationships, allowing cross-chapter reuse."""
     from .field_examples import FieldIndex
 
-    field = FieldIndex(root)
+    field = FieldIndex(root, validate_taxonomy=validate_taxonomy)
     chapters, nodes, edges, maps = {}, {}, {}, {}
     for number in range(1, 5):
         volume = f"vol{number}"
@@ -97,7 +118,7 @@ def load_graph(root: Path, volumes: tuple[str, ...] = ()) -> dict:
             )
         )
         for path in paths:
-            contract = yaml.safe_load(path.read_text(encoding="utf-8"))["concept_map"]
+            contract = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)["concept_map"]
             source = path.parent / contract["source"]
             # Do not let authored paths escape their owning chapter.
             if source.resolve().parent != path.parent.resolve():
@@ -197,6 +218,7 @@ def load_graph(root: Path, volumes: tuple[str, ...] = ()) -> dict:
                     raise ConceptGraphError(
                         f"{relation['id']}: evidence quote changed or is absent"
                     )
+                _no_computed_values(evidence["quote"], relation["id"])
                 edges[relation["id"]] = {
                     **relation,
                     "label": relation["predicate"],
@@ -372,6 +394,7 @@ def add_volume_maps(graph: dict, root: Path) -> None:
                         raise ConceptGraphError(
                             f"{chapter['id']}: volume relationship evidence claim changed"
                         )
+                    _no_computed_values(item["quote"], chapter["id"])
                 ident = (
                     volume
                     + ".connection."
@@ -613,7 +636,7 @@ def build(
     site = root / SITE_DIR
     navigation_path = site / "atlas.yml"
     navigation = (
-        yaml.safe_load(navigation_path.read_text(encoding="utf-8")) if navigation_path.exists() else {}
+        yaml.load(navigation_path.read_text(encoding="utf-8"), Loader=_YAML_LOADER) if navigation_path.exists() else {}
     )
     catalog = curriculum_catalog(graph, navigation)
     artifacts = {}
@@ -845,7 +868,7 @@ def refresh(root: Path, volumes: tuple[str, ...] = ()) -> dict:
             current[ident] = now
 
     contracts = {
-        (p.parent.parent.name, p.parent.name): yaml.safe_load(p.read_text(encoding="utf-8"))[
+        (p.parent.parent.name, p.parent.name): yaml.load(p.read_text(encoding="utf-8"), Loader=_YAML_LOADER)[
             "concept_map"
         ]
         for p in (root / "books").glob("vol*/*/*_concepts.yml")
@@ -855,7 +878,9 @@ def refresh(root: Path, volumes: tuple[str, ...] = ()) -> dict:
         if volumes and volume not in volumes:
             continue
         for path in sorted((root / "books" / volume).glob("*/*_concepts.yml")):
-            contract = yaml.safe_load(path.read_text(encoding="utf-8"))["concept_map"]
+            contract = contracts.get((volume, path.parent.name))
+            if contract is None:
+                contract = yaml.load(path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)["concept_map"]
             source = path.parent / contract["source"]
             text = source.read_text(encoding="utf-8")
             indexed = sections(text)

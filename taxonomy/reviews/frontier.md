@@ -37,7 +37,7 @@ Of the 55 recorded talks, the adjudicated checklist marks 9 covered, 41 partial,
 
 The most instructive disagreements concerned how much detail a definition must explain. The combination of workload traces and prefill and decode phases explains where serving time goes. Host workers preparing a batch leaves a separate question about scaling remote preprocessing independently of inference. We counted the first case as covered and the second as partial. The checklist records the reason for each judgment. These results describe one workshop and an editorial interpretation of its talks. They cannot estimate completeness across the field.
 
-Run `./binder/binder concepts coverage --check` to validate the recorded decisions and recompute counts. The older systems and MLSys checklists are design inputs. We reviewed affected rows there, including papers that named a subject while recording the topic as missing. A new guard rejects that contradiction. Every count depends on the recorded judgments. The command cannot tell whether a definition teaches a mechanism well.
+Run `./taxonomy/taxonomy coverage --check` to validate the recorded decisions and recompute counts. The older systems and MLSys checklists are design inputs. We reviewed affected rows there, including papers that named a subject while recording the topic as missing. A new guard rejects that contradiction. Every count depends on the recorded judgments. The command cannot tell whether a definition teaches a mechanism well.
 
 ## What remains open
 

@@ -592,7 +592,7 @@ def g_syntax_warnings():
 
 
 # ================================ TESTS =====================================
-@gate("grading: no graded cell scores only pre-solved scaffold code")
+@gate("grading: every graded module leaves the student something to implement")
 def g_graded_touches_student_work():
     # 2026-09-20: 553 of 1897 graded points were awarded on an EMPTY student
     # notebook. A region tagged role="scaffold" ships pre-solved, so a graded

@@ -1,11 +1,7 @@
 import {safeSourceUrl, safeSourcePosition} from './source-url.js';
 
-/**
- * Reference Tooltip Component
- * 
- * Provides a modular tooltip system for quiz question references
- * with "Go to Source" functionality and position-based navigation.
- */
+// Popover for a quiz question's reference number. It shows the source text and a
+// "Go to Source" button. persistentTooltip.js decides when to show it.
 
 export class ReferenceTooltip {
   constructor() {
@@ -17,19 +13,13 @@ export class ReferenceTooltip {
     this.cleanupListeners = null;
   }
 
-  /**
-   * Show tooltip with source reference information
-   * @param {HTMLElement} element - The element that triggered the tooltip
-   * @param {Object} sourceData - Source data containing reference text, URL, and position
-   */
   show(element, sourceData, {focus = false} = {}) {
-    // Ensure element is valid
     if (!element || !element.getBoundingClientRect) {
       console.error('Invalid element provided to tooltip.show');
       return;
     }
     
-    this.hide({restoreFocus: false}); // Remove only the previous tooltip instance
+    this.hide({restoreFocus: false});
     
     this.trigger = element;
     this.restoreTriggerFocus = focus;
@@ -42,7 +32,6 @@ export class ReferenceTooltip {
     this.addEventListeners();
     this.isVisible = true;
     
-    // Immediate visibility - no animation delays
     this.tooltip.classList.add('tooltip-visible');
     this.tooltip.style.opacity = '1';
     this.tooltip.style.transform = 'translateY(0)';
@@ -50,9 +39,6 @@ export class ReferenceTooltip {
     if (focus) this.tooltip.querySelector('.tooltip-close').focus({preventScroll: true});
   }
 
-  /**
-   * Hide the tooltip
-   */
   hide({restoreFocus = true} = {}) {
     const tooltip = this.tooltip;
     if (!tooltip) return;
@@ -78,11 +64,6 @@ export class ReferenceTooltip {
     if (shouldRestore && trigger?.isConnected) trigger.focus({preventScroll: true});
   }
 
-  /**
-   * Create the tooltip DOM element
-   * @param {Object} sourceData - Source data object
-   * @returns {HTMLElement} Tooltip element
-   */
   createTooltip(sourceData) {
     const tooltip = document.createElement('div');
     tooltip.id = 'reference-tooltip';
@@ -149,10 +130,6 @@ export class ReferenceTooltip {
     return tooltip;
   }
 
-  /**
-   * Position the tooltip relative to the trigger element
-   * @param {HTMLElement} element - The trigger element
-   */
   positionTooltip(element) {
     const rect = element.getBoundingClientRect();
     const viewportWidth = window.innerWidth;
@@ -173,9 +150,6 @@ export class ReferenceTooltip {
     this.tooltip.style.zIndex = '9999';
   }
 
-  /**
-   * Add event listeners to the tooltip
-   */
   addEventListeners() {
     const tooltip = this.tooltip;
     const trigger = this.trigger;
@@ -207,11 +181,8 @@ export class ReferenceTooltip {
     });
   }
 
-  /**
-   * Navigate to source URL with position
-   * @param {string} url - Source URL
-   * @param {number} position - Scroll position
-   */
+  // Validates the URL and dispatches navigateToSource, which persistentTooltip.js
+  // handles.
   goToSource(url, position) {
     url = safeSourceUrl(url);
     if (!url) return;
@@ -219,7 +190,6 @@ export class ReferenceTooltip {
     const sourceData = this.currentSourceData;
     this.hide();
     
-    // Dispatch custom event for navigation
     const event = new CustomEvent('navigateToSource', {
       detail: {
         url: url,
@@ -233,24 +203,16 @@ export class ReferenceTooltip {
     document.dispatchEvent(event);
   }
 
-  /**
-   * Truncate text to specified length
-   * @param {string} text - Text to truncate
-   * @param {number} maxLength - Maximum length
-   * @returns {string} Truncated text
-   */
   truncateText(text, maxLength = 200) {
     if (!text) return 'No source reference available';
     if (text.length <= maxLength) return text;
     return text.substring(0, maxLength).trim() + '...';
   }
 
-  /**
-   * Add CSS styles to the document
-   */
+  // Adds the popover styles to the document once.
   static addStyles() {
     if (document.getElementById('reference-tooltip-styles')) {
-      return; // Styles already added
+      return;
     }
     
     const style = document.createElement('style');
@@ -410,10 +372,9 @@ export class ReferenceTooltip {
   }
 }
 
-// Initialize styles when module is imported
 ReferenceTooltip.addStyles();
 
-// Also initialize styles on page load to ensure they're available on new pages
+// Try again when the DOM is ready, in case the document was still loading.
 if (typeof window !== 'undefined') {
   window.addEventListener('load', () => {
     ReferenceTooltip.addStyles();

@@ -27,7 +27,7 @@ from pathlib import Path
 
 # Project folders to scan
 PROJECTS = {
-    "book": "binder/",
+    "book": "books/",
     "kits": "kits/",
     "labs": "labs/",
     "tinytorch": "tinytorch/",

@@ -11,10 +11,14 @@ name: '📊 Slides · 🚀 Publish (Live)'
 #   1. BUILD_PDFS      — Compile all slide decks (pdflatex + inkscape + pdf2pptx)
 #   2. CREATE_RELEASE  — Package into ZIP archives + GitHub Release
 #   3. DEPLOY_PORTAL   — Build and deploy Quarto HTML portal
+#   4. CREATE_TAG      — Tag slides-vX.Y.Z, and draft a release that keeps its files
+#
+# The site links the files in the slides-latest release, which every publish
+# replaces. The slides-vX.Y.Z releases keep each version's files for good.
 #
 # Triggers:
-#   - push: main branch, slides/** or workflow file changes
-#   - workflow_dispatch: manual
+#   - workflow_dispatch: manual, for the slides alone
+#   - workflow_call: from publish-all-live.yml
 #
 # Deploys to: mlsysbook.ai/slides/ (portal) + GitHub Release (PDFs)
 # Secrets:    GITHUB_TOKEN
@@ -34,7 +38,7 @@ on:
         required: false
         default: 'Content updates and improvements'
       site_only:
-        description: 'Website-only deploy? (no version bump, no tag)'
+        description: 'Website-only deploy? (no version bump, no tag, released decks stay as they are)'
         required: false
         type: boolean
         default: false
@@ -120,8 +124,9 @@ jobs:
   # ===========================================================================
   build-pdfs:
     name: '📄 Build PDFs'
-    needs: [guard]
-    if: inputs.confirm == 'PUBLISH'
+    needs: [guard, prepare]
+    # A website-only deploy leaves the released decks alone, so it builds none.
+    if: inputs.confirm == 'PUBLISH' && inputs.site_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 90  # longest successful run 44.8 min over 15 runs (measured 2026-12-05)
 
@@ -148,7 +153,15 @@ jobs:
           python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
 
       - name: 📦 Install PPTX dependencies
-        run: pip install python-pptx Pillow
+        run: pip install python-pptx Pillow pymupdf  # pymupdf reads the speaker notes
+
+      # Every deck, notes PDF, and PPTX carries this version in its file
+      # properties. Nothing is printed on the slides.
+      - name: 🏷️ Stamp the release version
+        working-directory: slides
+        env:
+          NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
+        run: make stamp VERSION="$NEW_RELEASE_ID"
 
       - name: 📄 Build All Slides
         working-directory: slides
@@ -213,11 +226,11 @@ jobs:
               python3 scripts/pdf2pptx.py _build/$vol/*.pdf --output-dir _build/$vol --dpi 300
             fi
           done
-          # 2026-11-23: the release now ships the notes too. <deck>-notes.pdf
-          # (instructor notes, with the gray "In class" cues) stays beside the
-          # deck; <deck>-student-notes.pdf (the same notes without the "In
-          # class" cues) is the public "Slides + notes" download. Both are built
-          # after pdf2pptx so the converter never mistakes them for decks.
+          # <deck>-student-notes.pdf is the public "Slides + notes" download. It
+          # has the same notes as <deck>-notes.pdf, which feeds the PowerPoint
+          # notes pane, but an activity slide shows its question, not the
+          # answer. It is built after pdf2pptx so the converter never mistakes
+          # it for a deck.
           for vol in $LIVE_VOLUMES; do
             v=${vol#vol}
             for ch_dir in $vol/*_*/; do
@@ -249,6 +262,15 @@ jobs:
           fi
           echo "✅ Every deck folder with a .tex has its PPTX"
 
+      # 2026-12-23: releases through slides-v0.1.2 shipped PowerPoint files with
+      # empty notes panes, which the site says hold the speaker notes.
+      - name: 🔍 Verify every PPTX has its speaker notes
+        working-directory: slides
+        run: |
+          dirs=()
+          for vol in $LIVE_VOLUMES; do dirs+=("_build/$vol"); done
+          python3 scripts/check_pptx_notes.py "${dirs[@]}"
+
       - name: 🔍 Verify every deck has both notes PDFs
         working-directory: slides
         run: |
@@ -266,7 +288,28 @@ jobs:
             for m in "${missing[@]}"; do echo "   - $m"; done
             exit 1
           fi
-          echo "✅ Every deck has instructor and student notes"
+          echo "✅ Every deck has both notes PDFs"
+
+      - name: 🔍 Verify every PDF carries the release version
+        working-directory: slides
+        env:
+          NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
+        run: |
+          bad=0
+          for vol in $LIVE_VOLUMES; do
+            for f in _build/$vol/*.pdf; do
+              subject=$(pdfinfo "$f" | grep '^Subject:' || true)
+              case "$subject" in
+                *"v$NEW_RELEASE_ID ("*) ;;
+                *) echo "   - $f: ${subject:-no Subject}"; bad=$((bad + 1)) ;;
+              esac
+            done
+          done
+          if [ "$bad" -gt 0 ]; then
+            echo "❌ $bad PDF(s) do not carry v$NEW_RELEASE_ID"
+            exit 1
+          fi
+          echo "✅ Every PDF carries v$NEW_RELEASE_ID"
 
       - name: 📦 Upload slide artifacts
         uses: actions/upload-artifact@v7
@@ -279,8 +322,10 @@ jobs:
   # ===========================================================================
   create-release:
     name: '🏷️ Create Release'
-    needs: build-pdfs
-    if: inputs.confirm == 'PUBLISH'
+    needs: [prepare, build-pdfs]
+    # A website-only deploy keeps the version number, so it must not replace the
+    # released decks: one version always means the same files.
+    if: inputs.confirm == 'PUBLISH' && inputs.site_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 20  # longest successful run 1.9 min over 14 runs (measured 2026-12-05)
 
@@ -296,28 +341,26 @@ jobs:
           cd builds
 
           # Per-volume and combined archives for the live volumes only.
-          ALL_PDF=(); ALL_PPTX=(); ALL_NOTES=(); ALL_INST=()
+          ALL_PDF=(); ALL_PPTX=(); ALL_NOTES=()
           for vol in $LIVE_VOLUMES; do
             V="Vol${vol#vol}"
-            decks=(); notes=(); inst=()
+            decks=(); notes=()
             for f in $vol/*.pdf; do
               case "$f" in
                 *-student-notes.pdf) notes+=("$f") ;;
-                *-notes.pdf) inst+=("$f") ;;
+                *-notes.pdf) ;;  # same notes; not archived twice
                 *) decks+=("$f") ;;
               esac
             done
             zip -r "../MLSysBook-Slides-${V}-PDF.zip" "${decks[@]}"
             zip -r "../MLSysBook-Slides-${V}-PPTX.zip" $vol/*.pptx
             zip -r "../MLSysBook-Slides-${V}-Notes.zip" "${notes[@]}"
-            zip -r "../MLSysBook-Slides-${V}-InstructorNotes.zip" "${inst[@]}"
             ALL_PDF+=("${decks[@]}"); ALL_PPTX+=($vol/*.pptx)
-            ALL_NOTES+=("${notes[@]}"); ALL_INST+=("${inst[@]}")
+            ALL_NOTES+=("${notes[@]}")
           done
           zip -r ../MLSysBook-Slides-All-PDF.zip "${ALL_PDF[@]}"
           zip -r ../MLSysBook-Slides-All-PPTX.zip "${ALL_PPTX[@]}"
           zip -r ../MLSysBook-Slides-All-Notes.zip "${ALL_NOTES[@]}"
-          zip -r ../MLSysBook-Slides-All-InstructorNotes.zip "${ALL_INST[@]}"
 
           # Per-deck files: GitHub Releases is a flat namespace, so vol1/00_course_overview.pdf
           # and vol2/00_course_overview.pdf collide. Stage prefixed copies for upload.
@@ -355,9 +398,11 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: slides-latest
-          name: "Lecture Slides (Latest)"
+          name: "Lecture Slides v${{ needs.prepare.outputs.new_release_id }} (Latest)"
           body: |
             ## ML Systems Lecture Slides
+
+            **Version ${{ needs.prepare.outputs.new_release_id }}.** The version is also in the PDF and PowerPoint file properties.
 
             Lecture decks for the Machine Learning Systems textbook, with the slides site at https://mlsysbook.ai/slides/.
 
@@ -377,7 +422,6 @@ jobs:
             - **MLSysBook-Slides-All-Notes.zip**: Volumes I and II
             - **MLSysBook-Slides-Vol1-Notes.zip**: Volume I
             - **MLSysBook-Slides-Vol2-Notes.zip**: Volume II
-            - **MLSysBook-Slides-All-InstructorNotes.zip**, **-Vol1-**, **-Vol2-**: the same notes plus the "In class" cues for running each activity
 
             ### PowerPoint downloads
             Each PowerPoint slide is an image of the PDF page, so the text is not editable. The notes pane holds the speaker notes, which appear in presenter view.
@@ -390,7 +434,7 @@ jobs:
             - **MLSysBook-TinyML-Slides.zip**: slides only
             - **MLSysBook-TinyML-Readings.zip**: readings only
 
-            The slides PDF, slides-with-notes PDF, instructor notes PDF, and PowerPoint file for each lecture are also attached below.
+            The slides PDF, slides-with-notes PDF, and PowerPoint file for each lecture are also attached below.
 
             ### Source
             - LaTeX source for all four volumes: [slides/](${{ github.server_url }}/${{ github.repository }}/tree/main/slides)
@@ -407,9 +451,6 @@ jobs:
             MLSysBook-Slides-All-Notes.zip
             MLSysBook-Slides-Vol1-Notes.zip
             MLSysBook-Slides-Vol2-Notes.zip
-            MLSysBook-Slides-All-InstructorNotes.zip
-            MLSysBook-Slides-Vol1-InstructorNotes.zip
-            MLSysBook-Slides-Vol2-InstructorNotes.zip
             MLSysBook-TinyML-All.zip
             MLSysBook-TinyML-Slides.zip
             MLSysBook-TinyML-Readings.zip
@@ -419,66 +460,85 @@ jobs:
             release-flat/vol2_*.pptx
           make_latest: true
 
-      - name: ✅ Verify Release has required archives
+      # Every file just built must be the file the release now serves. A name
+      # check is not enough: the release is updated in place, so a failed upload
+      # leaves the previous version's file under the same name.
+      - name: ✅ Verify the release serves the files just built
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
+          FILES=(MLSysBook-Slides-*.zip MLSysBook-TinyML-*.zip release-flat/*.pdf release-flat/*.pptx)
+          echo "Checking ${#FILES[@]} files."
 
-          # The top-level archives for the live volumes are the authoritative set. If each of
-          # these is present, the release is correct regardless of how many
-          # individual per-deck files attached or whether the action exited
-          # non-zero on a transient metadata-update 404.
-          REQUIRED=(
-            MLSysBook-Slides-All-PDF.zip
-            MLSysBook-Slides-Vol1-PDF.zip
-            MLSysBook-Slides-Vol2-PDF.zip
-            MLSysBook-Slides-All-PPTX.zip
-            MLSysBook-Slides-Vol1-PPTX.zip
-            MLSysBook-Slides-Vol2-PPTX.zip
-            MLSysBook-Slides-All-Notes.zip
-            MLSysBook-Slides-Vol1-Notes.zip
-            MLSysBook-Slides-Vol2-Notes.zip
-            MLSysBook-Slides-All-InstructorNotes.zip
-            MLSysBook-Slides-Vol1-InstructorNotes.zip
-            MLSysBook-Slides-Vol2-InstructorNotes.zip
-            MLSysBook-TinyML-All.zip
-            MLSysBook-TinyML-Slides.zip
-            MLSysBook-TinyML-Readings.zip
-          )
+          stale_files() {
+            local id
+            id=$(gh api "repos/$REPO/releases/tags/slides-latest" --jq .id)
+            gh api --paginate "repos/$REPO/releases/$id/assets?per_page=100" \
+              --jq '.[] | "\(.name) \(.digest)"' > served.txt
+            STALE=()
+            local f
+            for f in "${FILES[@]}"; do
+              grep -Fxq "$(basename "$f") sha256:$(sha256sum "$f" | cut -d' ' -f1)" served.txt || STALE+=("$f")
+            done
+          }
 
-          ASSETS=$(gh release view slides-latest \
-            --repo ${{ github.repository }} \
-            --json assets --jq '.assets[].name')
-
-          TOTAL=$(echo "$ASSETS" | wc -l | tr -d ' ')
-          echo "Release slides-latest has $TOTAL assets."
-
-          MISSING=()
-          for f in "${REQUIRED[@]}"; do
-            echo "$ASSETS" | grep -Fxq "$f" || MISSING+=("$f")
-          done
-
-          if [ ${#MISSING[@]} -gt 0 ]; then
-            echo "❌ Required archives missing from slides-latest release:"
-            for m in "${MISSING[@]}"; do echo "   - $m"; done
+          stale_files
+          if [ ${#STALE[@]} -gt 0 ]; then
+            echo "🟡 ${#STALE[@]} file(s) missing or out of date; uploading them again:"
+            printf '   - %s\n' "${STALE[@]}"
+            gh release upload slides-latest --repo "$REPO" --clobber "${STALE[@]}"
+            stale_files
+          fi
+          if [ ${#STALE[@]} -gt 0 ]; then
+            echo "❌ The release does not serve these files as built:"
+            printf '   - %s\n' "${STALE[@]}"
             exit 1
           fi
+          echo "✅ The release serves all ${#FILES[@]} files exactly as built."
 
-          if [ "${{ steps.release.outcome }}" = "failure" ]; then
-            echo "🟡 softprops/action-gh-release exited non-zero, but all required"
-            echo "   archives verified present — treating as transient and passing."
+          # Decks renamed or retired since an earlier release stay attached
+          # under their old names. The site links none of them. Removing a public
+          # download is the maintainer's call, so list them and leave them.
+          printf '%s\n' "${FILES[@]##*/}" | sort > built.txt
+          old=$(cut -d' ' -f1 served.txt | sort | comm -13 built.txt -)
+          if [ -n "$old" ]; then
+            echo "::warning::slides-latest still has $(wc -l <<< "$old") file(s) from earlier releases. Remove with: gh release delete-asset slides-latest NAME"
+            echo "$old"
           fi
 
-          echo "✅ Release verified: all ${#REQUIRED[@]} required archives present."
+      # Stage 4 attaches these to the versioned release. The "All" archives hold
+      # the same files again, and the TinyML ones are not versioned here.
+      - name: 📦 Keep the archives for the versioned release
+        uses: actions/upload-artifact@v7
+        with:
+          name: slides-version-archives
+          path: |
+            MLSysBook-Slides-Vol*-PDF.zip
+            MLSysBook-Slides-Vol*-PPTX.zip
+            MLSysBook-Slides-Vol*-Notes.zip
+          compression-level: 0  # already compressed
+          retention-days: 7
+          if-no-files-found: error
 
   # ===========================================================================
   # Stage 3: Deploy Quarto portal
   # ===========================================================================
   deploy-portal:
     name: '🌐 Deploy Portal'
-    needs: [guard, prepare, build-pdfs]   # never deploy a portal whose deck links would 404
-    if: inputs.confirm == 'PUBLISH'
+    # The portal deploys only after the release serves the new decks, so it never
+    # announces a version, or links a deck, that is not there yet. A website-only
+    # deploy skips both deck jobs; `!cancelled()` lets this job run after a skip.
+    needs: [guard, prepare, build-pdfs, create-release]
+    if: |
+      !cancelled()
+      && inputs.confirm == 'PUBLISH'
+      && needs.guard.result == 'success'
+      && needs.prepare.result == 'success'
+      && (needs.create-release.result == 'success'
+          || (inputs.site_only == true && needs.create-release.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -543,6 +603,24 @@ jobs:
           echo "✅ Portal built: $(find slides/_build -name '*.html' | wc -l) pages"
           touch slides/_build/.nojekyll
 
+      - name: 🔗 Check that every linked download exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$REPO/releases/tags/slides-latest" --jq .id)
+          gh api --paginate "repos/$REPO/releases/$id/assets?per_page=100" --jq '.[].name' | sort -u > served.txt
+          grep -rhoE 'releases/download/slides-latest/[^"#?]+' slides/_build --include='*.html' \
+            | sed 's#.*/##' | sort -u > linked.txt
+          missing=$(comm -23 linked.txt served.txt)
+          if [ -n "$missing" ]; then
+            echo "❌ The site links downloads the release does not have. Publish without site_only to release them:"
+            echo "$missing"
+            exit 1
+          fi
+          echo "✅ All $(wc -l < linked.txt) linked downloads exist"
+
       - name: 📦 Emit release manifest
         env:
           NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
@@ -577,12 +655,18 @@ jobs:
     needs: [deploy-portal, prepare]
     if: needs.deploy-portal.result == 'success' && inputs.site_only != true
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20  # uploads about 1 GB of archives
     steps:
+      # Tagging needs only this commit, not the full history of this repository
+      # (see _release-prepare.yml).
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
+      - name: 📥 Download this version's archives
+        uses: actions/download-artifact@v8
+        with:
+          name: slides-version-archives
+          path: archives/
       - name: 🏷️ Create and push tag
         env:
           NEW_TAG: ${{ needs.prepare.outputs.new_tag }}
@@ -591,6 +675,12 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # When this job is run again after a failed upload, the tag is there.
+          tagged=$(git ls-remote origin "refs/tags/$NEW_TAG^{}" | cut -f1)
+          if [ "$tagged" = "$(git rev-parse HEAD)" ]; then
+            echo "$NEW_TAG already marks this commit."
+            exit 0
+          fi
           git tag -a "$NEW_TAG" -m "Slides $NEW_TAG: $DESCRIPTION"
           git push origin "$NEW_TAG"
       - name: 📦 Create GitHub Release (draft)
@@ -600,7 +690,12 @@ jobs:
           NEW_RELEASE_ID: ${{ needs.prepare.outputs.new_release_id }}
           DESCRIPTION: ${{ inputs.description }}
         run: |
-          gh release create "$NEW_TAG" \
-            --title "Slides v${NEW_RELEASE_ID}: ${DESCRIPTION}" \
-            --notes "${DESCRIPTION}" \
-            --draft
+          set -euo pipefail
+          if ! gh release view "$NEW_TAG" > /dev/null 2>&1; then
+            gh release create "$NEW_TAG" \
+              --title "Slides v${NEW_RELEASE_ID}: ${DESCRIPTION}" \
+              --notes "${DESCRIPTION}" \
+              --draft
+          fi
+          gh release upload "$NEW_TAG" --clobber archives/*.zip
+          echo "✅ $NEW_TAG keeps $(ls archives/*.zip | wc -l) archives. Publish the draft to make them public."

@@ -152,7 +152,7 @@ def test_training_and_recommendation_model_anchors_are_quantities():
 
     assert Models.Language.GPT2.training_dataset_size.to(GB).magnitude == pytest.approx(40)
     assert Models.Recommendation.DLRM.parameter_range_min.to(Bparam).magnitude == pytest.approx(100)
-    assert Models.Recommendation.DLRM.parameter_range_max.to(Tparam).magnitude == pytest.approx(10)
+    assert Models.Recommendation.DLRM.parameter_range_max.to(Tparam).magnitude == pytest.approx(12)
 
 
 def test_emissions_transatlantic_flight_co2_anchor():
@@ -330,6 +330,14 @@ def test_disambiguated_state_and_interconnect_constants():
     assert NVLINK3_BANDWIDTH_BIDIRECTIONAL.to(GB / second).magnitude == 600.0
     assert NVLINK5_BANDWIDTH_UNIDIRECTIONAL.to(GB / second).magnitude == 900.0
     assert NVLINK5_BANDWIDTH_BIDIRECTIONAL.to(GB / second).magnitude == 1800.0
+    # Kept for outside users; they must not drift from the devices.
+    for device, one_way, both_ways in (
+        (Hardware.Cloud.A100, NVLINK3_BANDWIDTH_UNIDIRECTIONAL, NVLINK3_BANDWIDTH_BIDIRECTIONAL),
+        (Hardware.Cloud.H100, NVLINK4_BANDWIDTH_UNIDIRECTIONAL, NVLINK4_BANDWIDTH_BIDIRECTIONAL),
+        (Hardware.Cloud.B200, NVLINK5_BANDWIDTH_UNIDIRECTIONAL, NVLINK5_BANDWIDTH_BIDIRECTIONAL),
+    ):
+        assert device.nvlink.bandwidth_per_direction == one_way
+        assert device.nvlink.bandwidth == both_ways
 
     # Accelerators precision FLOPs (dense vs sparse)
     a100 = Hardware.Cloud.A100

@@ -7,7 +7,7 @@
 :::
 
 
-Supervised machine learning is the practical execution of empirical risk minimization: repeatedly exposing a parameterized model to training data, evaluating loss, computing gradients, and steering weights toward optimal generalization. However, learning is not a loose script; it is a precisely choreographed state machine where data pipelines, forward models, autograd graphs, and optimizers interact in lockstep.
+Supervised machine learning is the practical execution of empirical risk minimization. The loop repeatedly exposes a parameterized model to training data, evaluates the loss, computes gradients, and changes the weights to lower that loss. Data pipelines, forward models, autograd graphs, and optimizers must run in a fixed order, because each depends on state that another has left behind.
 
 In PyTorch, the fundamental training step is a five-line contract:
 
@@ -26,7 +26,7 @@ for epoch in range(num_epochs):
 
 Underneath that rhythmic sequence, the framework orchestrates complex state transitions and memory lifecycles:
 
-1. **The accumulation invariant:** Because autograd accumulates derivatives into leaf buffers (`param.grad += ...`, the multivariate chain rule invariant established in @sec-autograd), `.grad` buffers never clear themselves. Omitting `optimizer.zero_grad()` causes subsequent batch gradients to pile on top of earlier ones, corrupting update trajectories into runaway sums.
+1. **The accumulation invariant:** Because autograd accumulates derivatives into leaf buffers (`param.grad += ...`), as @sec-autograd showed, `.grad` buffers never clear themselves. Omitting `optimizer.zero_grad()` causes subsequent batch gradients to pile on top of earlier ones, corrupting update trajectories into runaway sums.
 2. **Global gradient norm bounding:** Gradient clipping computes the collective $L_2$ norm across all registered parameter tensors ($\sqrt{\sum \|\mathbf{g}_i\|_2^2}$) and rescales gradients if they exceed a threshold, preventing sudden loss explosions.
 3. **Graph detachment and metric memory safety:** To track running training loss without exhausting GPU memory, the loop extracts scalar metrics with `loss.item()`, severing the computation graph reference so intermediate activations can be reclaimed.
 
@@ -46,7 +46,7 @@ This chapter synthesizes the foundational modules of @sec-tensors through @sec-o
 :::
 
 
-@sec-autograd built `backward()` so that it *adds* into `param.grad` rather than overwriting it. That choice was forced. When two branches of a network share a parameter, its gradient is the sum of both contributions, and adding is how the sum happens. The price is that nothing ever clears `.grad` on its own. Without a clear, the second batch's gradient lands on top of the first, the third on top of both, and the optimizer steps along the running total.
+@sec-autograd built `backward()` so that it *adds* into `param.grad` rather than overwriting it. Branches that share a parameter do not require this, because `pending` already sums their contributions within a single call. Adding into `.grad` is a separate choice. It lets several backward calls contribute to one update, which this chapter later uses to process a large batch in smaller pieces. The price is that nothing ever clears `.grad` on its own. Without a clear, the second batch's gradient lands on top of the first, the third on top of both, and the optimizer steps along the running total.
 
 No exception is raised. The loss simply stops behaving. The smallest example that shows it is a single weight $w$ with loss $\tfrac{1}{2}w^2$, whose gradient is $w$ itself, trained with plain gradient descent at learning rate $0.1$.
 
@@ -111,7 +111,7 @@ Why must `optimizer.zero_grad()` strictly precede `loss.backward()`, and why mus
 
 ### Five steps, and why the order is forced
 
-In production deep learning frameworks like PyTorch, the iterative training loop orchestrates a strict dataflow state machine that synchronizes tensors across memory allocations, autodiff graphs, and optimizer states. Because each phase depends directly on the uncorrupted buffers produced by its immediate predecessor, executing these operations out of sequence introduces catastrophic silent failures such as updating on stale gradients or differentiating through mutated weights. Each step of the loop reads state that the previous step wrote, and that dependency is what pins the order down.
+Each step of the loop reads state that the previous step wrote, and that dependency is what pins the order down. In production frameworks like PyTorch, as in TinyTorch, running the steps out of order can update on stale gradients or differentiate through weights that have already changed, and neither mistake need raise an error.
 
 | Step | Call | Reads | Writes |
 | :--- | :--- | :--- | :--- |
@@ -137,17 +137,17 @@ The model and optimizer retain the parameter objects; the optimizer also retains
 
 ## The Code
 
+The first two pieces stand alone. The Trainer then needs a model with `forward()` and `parameters()`, a loss with `forward()`, an optimizer, and an iterable of `(inputs, targets)` batches. The DataLoader from @sec-dataloader supplies that iterable; a Python list of batches works as well. Importing Module 08 enables the backward rules from @sec-autograd.
+
+### The schedule
+
+Large-scale training runs, from foundation transformers to vision backbones, commonly use learning rate schedulers such as cosine annealing (`torch.optim.lr_scheduler.CosineAnnealingLR`). Rather than holding the step size fixed, a scheduler allows broad exploratory steps early in training and then decays the rate smoothly so that later steps are small. With $\eta = 0.1$, a gradient of $2$ moves a weight by $0.2$ under plain SGD. With $\eta = 0.01$, the same gradient moves it by $0.02$. A schedule changes this multiplier as training progresses without changing the optimizer's update rule. It can allow larger early updates and smaller later ones; whether that helps depends on the objective and the chosen endpoints.
+
 ::: {.column-margin}
 ![](assets/images/diagrams/08_training-margin-source.svg){width="100%" fig-alt="Source code mapping card for Module 08 Training showing file path, exported package, and tested primitives."}
 
 *Source Code Mapping: Module 08 extracts the canonical training loop, cosine learning rate schedules, and gradient clipping directly from the working repository.*
 :::
-
-The first two pieces stand alone. The Trainer then needs a model with `forward()` and `parameters()`, a loss with `forward()`, an optimizer, and an iterable of `(inputs, targets)` batches. The DataLoader from @sec-dataloader supplies that iterable; a Python list of batches works as well. Importing Module 08 enables the backward rules from @sec-autograd.
-
-### The schedule
-
-In modern large-scale model training—from foundation transformers to vision backbones—dynamic learning rate schedulers like cosine annealing (`torch.optim.lr_scheduler.CosineAnnealingLR`) are essential for convergence. Rather than holding step sizes fixed, schedulers adjust the optimization rate dynamically to encourage broad exploratory steps early in training before smoothly decaying to facilitate precise settling into sharp minima. With $\eta = 0.1$, a gradient of $2$ moves a weight by $0.2$ under plain SGD. With $\eta = 0.01$, the same gradient moves it by $0.02$. A schedule changes this multiplier as training progresses without changing the optimizer's update rule. It can allow larger early updates and smaller later ones; whether that helps depends on the objective and the chosen endpoints.
 
 `CosineSchedule` connects a maximum rate to a minimum rate along half a cosine wave over $T$ epochs:
 
@@ -157,7 +157,7 @@ At $t = 0$ the cosine is $1$ and $\eta_0 = \eta_{\max}$. At $t = T$ the cosine i
 
 {{< include _listings/08_training/CosineSchedule.qmd >}}
 
-The guard at the top of `get_lr` returns the floor once `epoch >= total_epochs`. The formula's result is returned as a Python float, because an `np.float64` learning rate would promote float32 weights to float64 at the next update. Without it, continuing to evaluate the cosine would eventually raise the rate again. The Trainer asks for `get_lr(self.epoch)` before processing any batches, so every optimizer update in that epoch uses the same scheduled rate. With `total_epochs=4`, four calls to `train_epoch` use indices 0 through 3; index 4 reaches the floor only if training continues for another epoch.
+The guard at the top of `get_lr` returns the floor once `epoch >= total_epochs`. Without the guard, continuing to evaluate the cosine would eventually raise the rate again. The formula's result is returned as a Python float, because an `np.float64` learning rate would promote float32 weights to float64 at the next update. The Trainer asks for `get_lr(self.epoch)` before processing any batches, so every optimizer update in that epoch uses the same scheduled rate. With `total_epochs=4`, four calls to `train_epoch` use indices 0 through 3; index 4 reaches the floor only if training continues for another epoch.
 
 ### Clipping
 
@@ -203,11 +203,11 @@ Always accumulate sample-summed gradients and divide by $\sum N_{\text{samples}}
 
 The equivalence to a single concatenated batch also assumes that splitting does not change the forward computation for a sample. A deterministic linear model satisfies that assumption. A layer that computes statistics across its batch, or a change in random masks, can make the two forward executions differ even when accumulation weights are correct. Accumulation saves the live activation storage of the larger batch; it does not remove these differences in model behavior.
 
-![**Microbatch memory timeline and activation lifecycle**: Splitting a batch into microbatches caps peak active memory at a single microbatch's forward activations. During the backward pass, activations are discarded as gradients accumulate into persistent parameter `.grad` buffers. When the accumulation window concludes, the optimizer performs a normalized parameter update and clears gradients.](assets/images/diagrams/08_microbatch-memory-timeline.svg){#fig-microbatch-memory-timeline width="100%" fig-alt="Memory timeline across microbatches showing forward activation memory peaks, backward deallocations, gradient accumulation, and optimizer step."}
+![**Microbatch memory timeline and activation lifecycle**: Splitting a batch into microbatches caps peak active memory at a single microbatch's forward activations. During the backward pass, activations are discarded as gradients accumulate into persistent parameter `.grad` buffers. Those buffers have the size of the parameters, so they take the same space however many microbatches contribute. When the accumulation window concludes, the optimizer performs a normalized parameter update and clears gradients.](assets/images/diagrams/08_microbatch-memory-timeline.svg){#fig-microbatch-memory-timeline width="100%" fig-alt="Memory timeline across microbatches showing forward activation memory peaks, backward deallocations, gradient accumulation, and optimizer step."}
 
 {{< include _listings/08_training/Trainer.qmd >}}
 
-The class body supplies checkpoint helpers and `_forward`. The latter inspects `model.forward` and passes `training=self.training_mode` only when the method accepts that argument. A `Sequential` receives it; a bare `Linear` needs only the input. A model whose `forward` takes no flag still switches Dropout correctly, because `set_training_mode` has already set `training` on its layers. This dispatch keeps the training loop independent of the model container. The constructor and the two halves of the loop each live in their own source cell.
+The class body supplies checkpoint helpers and `_forward`. The latter inspects `model.forward` and passes `training=self.training_mode` only when the method accepts that argument. A `Sequential` receives it; a bare `Linear` needs only the input. A model whose `forward` takes no flag still switches Dropout correctly, because `set_training_mode` has already set `training` on its layers. This dispatch keeps the training loop independent of the model container. The constructor and the two halves of the loop each live in their own source cell. Module 08 then attaches these functions to the class, so `trainer_init` becomes `Trainer.__init__`, `_trainer_process_batch` becomes `Trainer._process_batch`, and the others follow the same pattern.
 
 {{< include _listings/08_training/trainer_init.qmd >}}
 
@@ -217,7 +217,7 @@ The class body supplies checkpoint helpers and `_forward`. The latter inspects `
 
 Follow the values across the two helpers. In `_process_batch`, it reads `inputs.shape[0]`, calls `_forward`, and requests the scalar batch mean from `loss_fn.forward`. Multiplying `np.ones_like(loss.data)` by `batch_size` supplies a seed with exactly the loss shape required by @sec-autograd. The method leaves sample-summed derivatives in `.grad` and returns the corresponding sample-summed loss as a Python float. It neither steps the optimizer nor clears the gradients.
 
-`_optimizer_update(sample_count)` consumes those sums. It first materializes `model.parameters()` as a list, because normalization and clipping must be able to visit the same parameters even if the model returns a generator. It divides each existing gradient by `sample_count`, computes the optional clipping norm on that mean, updates the weights, and clears the buffers. Normalizing before clipping is essential: a threshold applied to a sum would become more restrictive merely because the window contained more samples. The constructor also marks model parameters trainable, but the optimizer must still own the same parameter objects. A flag can enable recording; it cannot add a missing weight to the optimizer's list.
+`_optimizer_update(sample_count)` consumes those sums. It first materializes `model.parameters()` as a list, because normalization and clipping must be able to visit the same parameters even if the model returns a generator. It divides each existing gradient by `sample_count`, computes the optional clipping norm on that mean, updates the weights, and clears the buffers. Normalizing before clipping is essential: a threshold applied to a sum would become more restrictive merely because the window contained more samples. The constructor leaves each parameter's `requires_grad` flag as the layer set it, and the optimizer must own the same parameter objects. A flag can enable recording; it cannot add a missing weight to the optimizer's list.
 
 ::: {#chk-training-graph-retention-leak .callout-checkpoint title="Checkpoint: The graph-retention memory leak (loss vs. float(loss.data))"}
 Notice that `_trainer_process_batch` returns `float(loss.data) * batch_size` rather than the `loss` Tensor itself. In Python and PyTorch, retaining a reference to a loss Tensor in a long-lived list (such as `losses.append(loss)` or `history.append(loss)`) preserves the root of the autograd computation graph.

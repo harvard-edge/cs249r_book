@@ -1,4 +1,6 @@
-// import { toggleMarkdownDeActivate} from '../markdown/markdown_show.js'
+// Connects the chat input to the Study tools. Enter or the send button dispatches an
+// aiActionCompleted event, which index.js answers. Also provides the quiz form markup.
+import { isComposing } from '../../../../src_shared/composing.js';
 import { containsWordReference } from "../../libs/diagram/mermaid.js";
 import { generateUniqueId } from "../../libs/utils/utils.js";
 const quizHtml = `
@@ -20,19 +22,14 @@ import {
   clearCopyContainer,
 } from "../highlight_menu/send_text_highlight.js";
 
-import { SIZE_LIMIT_LLM_CALL } from "../../../configs/env_configs.js"; // Adjust this value as needed
+import { SIZE_LIMIT_LLM_CALL } from "../../../configs/env_configs.js";
 import { reduceTextSize } from "../../libs/utils/textUtils.js";
-let menu;  // DO NOT REMOVE
-
 
 let shadowEle;
-
-
 
 export function highlight(shadowRoot) {
   shadowEle = shadowRoot;
 
-  menu = shadowRoot.getElementById("text-selection-menu");
   const autoresizingTextarea = shadowRoot.getElementById("user-input");
   const enterBtn = shadowRoot.getElementById("enter-btn");
 
@@ -40,19 +37,17 @@ export function highlight(shadowRoot) {
     const text_combo = autoresizingTextarea.value;
     const contextMenuOpen = Array.from(shadowRoot.querySelectorAll(".at-mentions-dropup"))
       .some(menu => !menu.classList.contains("hidden") && window.getComputedStyle(menu).display !== "none");
-   
 
-    // Only proceed with Enter handling if dropup is hidden
+    // While the @ menu is open, Enter chooses a menu item instead of sending.
     if (
       e.key === "Enter" &&
       !e.shiftKey &&
       !e.ctrlKey &&
+      !isComposing(e) &&
       !contextMenuOpen
     ) {
-
       let diagramId = '';
       if (containsWordReference(text_combo)) {
-        console.log("CONTAINS DIAGRAM!!");
         diagramId = generateUniqueId();
         generateDiagramId("aiActionCompleted", text_combo, "mermaid_diagram", diagramId)
   
@@ -64,18 +59,12 @@ export function highlight(shadowRoot) {
     }
   });
 
-  // explainBtn.addEventListener("click", (e) => {
-  //   explain_agent(text);
-  // });
-
   enterBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     const text_combo =
-      // "Quote:" + '' + "\n" + "Question:" + autoresizingTextarea.value;
       autoresizingTextarea.value;
     let diagramId = '';
     if (containsWordReference(text_combo)) {
-      console.log("DIAGRAM FOUND");
       diagramId = generateUniqueId();
       generateDiagramId("aiActionCompleted", text_combo, "mermaid_diagram", diagramId)
     }
@@ -102,8 +91,8 @@ export function highlight(shadowRoot) {
 
     const event = new CustomEvent(type_of_custom_event, {
       detail: {
-        text: copyContext, // the original query object used for the request
-        type: type_of_action, // the type of AI action
+        text: copyContext,
+        type: type_of_action,
         diagramId: diagramId,
       },
     });
@@ -111,12 +100,12 @@ export function highlight(shadowRoot) {
   }
 }
 
+// Asks for a diagram alongside the answer. Both events carry the same diagram id.
 function generateDiagramId(type_of_custom_event, text, type_of_action, id) {
-
   const event = new CustomEvent(type_of_custom_event, {
     detail: {
-      text: text, // the original query object used for the request
-      type: type_of_action, // the type of AI action
+      text: text,
+      type: type_of_action,
       diagramId: id,
     },
   });

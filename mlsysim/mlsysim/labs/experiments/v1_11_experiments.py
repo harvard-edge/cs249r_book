@@ -9,6 +9,8 @@ dispatch, power, and purchase cost come from the hardware registry.
 
 from __future__ import annotations
 
+import warnings
+
 from dataclasses import dataclass, fields, is_dataclass
 from itertools import islice
 from math import ceil
@@ -35,9 +37,34 @@ def _nonnegative_quantity(value: Quantity, name: str) -> None:
         raise ValueError(f"{name} must be nonnegative")
 
 
-def _peak_rate(hardware: HardwareNode, precision: str) -> Quantity:
+def _peak_rate(hardware: HardwareNode, precision: str) -> tuple[Quantity, str]:
+    """Return the peak rate for ``precision`` and the format that rate is quoted in.
+
+    A rate registered for the requested format is used as is. Otherwise the
+    device's headline rate stands in, with a warning, and the returned format
+    names the headline's format so results show the substitution (WP1 audit and
+    Codex WP3 audit partial 8, 2026-12-17: the iPhone's INT8 TOPS answered an
+    FP16 request silently here).
+    """
     key, _ = resolve_precision(precision)
-    return hardware.compute.precision_flops.get(key, hardware.compute.peak_flops)
+    rate = hardware.peak_for_precision(key, strict=True)
+    if rate is not None:
+        return rate, key
+    # The resolver's FP16/BF16 proxy answers a 16-bit request with the other
+    # 16-bit rate; name that format, not the headline's (final audit
+    # 2026-12-18: speedAI240's BF16 rate was labeled with its FP8 headline).
+    sibling = {"fp16": "bf16", "bf16": "fp16"}.get(key)
+    if sibling is not None:
+        rate = hardware.peak_for_precision(sibling, strict=True)
+        if rate is not None:
+            warnings.warn(
+                f"Precision {key!r} not found in hardware {hardware.name!r}; using its {sibling} rate.",
+                UserWarning,
+                stacklevel=2,
+            )
+            return rate, sibling
+    rate = hardware.peak_for_precision(key, warn_on_fallback=True)
+    return rate, (hardware.compute.peak_precision or "unspecified")
 
 
 def _hardware_registry_ref(hardware: HardwareNode) -> str | None:
@@ -96,6 +123,9 @@ class RooflineResult:
     latency: Quantity
     bottleneck: Literal["compute", "memory"]
     attainable_rate: Quantity
+    # Format of the peak rate actually used; differs from ``precision`` when the
+    # device registers no rate for the requested format and its headline stands in.
+    peak_rate_format: str = ""
 
 
 def analyze_roofline(
@@ -124,7 +154,8 @@ def analyze_roofline(
     _nonnegative_quantity(operations, "operations")
     _nonnegative_quantity(base_bytes_moved, "base_bytes_moved")
 
-    peak = (_peak_rate(hardware, precision) * compute_scale).to("flop/s")
+    rate, rate_format = _peak_rate(hardware, precision)
+    peak = (rate * compute_scale).to("flop/s")
     bandwidth = (hardware.memory.bandwidth * bandwidth_scale).to("byte/s")
     moved = (base_bytes_moved / reuse).to("byte")
     compute_time = (operations / peak).to("ms")
@@ -149,6 +180,7 @@ def analyze_roofline(
         latency=latency,
         bottleneck=bottleneck,
         attainable_rate=(operations / latency.to("s")).to("flop/s"),
+        peak_rate_format=rate_format,
     )
 
 

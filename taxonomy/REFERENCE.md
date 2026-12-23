@@ -233,7 +233,7 @@ extracted files against `manifest.json`. The separate checksum beside
 `standalone-site.zip` covers the whole website.
 
 For a review packet with book evidence, build the book edition and run
-`python3 binder/tools/audit/archive_taxonomy.py OUTPUT_DIR` from the
+`python3 taxonomy/scripts/archive_taxonomy.py OUTPUT_DIR` from the
 repository root. Choose a new output directory. Its manifest identifies
 the ZIP, [evidence inventory](METHOD.md#what-the-evidence-counts-mean)
 in `inventory.json`, and review sheets under `expert/`. The
@@ -301,21 +301,21 @@ separately. See the [chapter authoring guide](https://github.com/harvard-edge/cs
 for a worked example.
 
 Run these commands from the full repository root in an activated Python
-environment with Graphviz on the path. The book CLI also needs Rich.
+environment with Graphviz on the path.
 After changing the vocabulary, build first so that the check compares the
 new StaffML labels with the current records.
 
 ```sh
-python3 -m pip install -r taxonomy/requirements.txt 'rich>=13'
-./binder/binder concepts build
-./binder/binder concepts check
-./binder/binder concepts build --check
-./binder/binder concepts audit
+python3 -m pip install -r taxonomy/requirements.txt
+./taxonomy/taxonomy build
+./taxonomy/taxonomy check
+./taxonomy/taxonomy build --check
+./taxonomy/taxonomy audit
 ```
 
 The book build also generates the StaffML lookup data. Run
-`./binder/binder concepts coverage --check` to check the coverage records
-or `./binder/binder concepts agreement --check` to recompute recorded
+`./taxonomy/taxonomy coverage --check` to check the coverage records
+or `./taxonomy/taxonomy agreement --check` to recompute recorded
 tagging agreement. The separate `audit` command compares the
 [proposed volume plans](https://github.com/harvard-edge/cs249r_book/blob/dev/books/config/taxonomy-scope.yml)
 with chapter goals, passages, examples, and learning objectives.
@@ -359,7 +359,7 @@ python3 -m mlsys_taxonomy review REVIEW.json ../taxonomy-applied --apply
 ```
 
 For the book edition, run
-`python3 binder/tools/audit/review_taxonomy.py REVIEW.json OUTPUT_DIR` from
+`python3 taxonomy/scripts/review_taxonomy.py REVIEW.json OUTPUT_DIR` from
 the repository root to check chapter references as well. Add `--apply` only
 after reviewing the candidate.
 

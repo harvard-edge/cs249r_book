@@ -1,7 +1,7 @@
-"""Compare one rendered volume with Binder's chapter manifest using Playwright.
+"""Compare one rendered volume with the taxonomy chapter manifest using Playwright.
 
 Pass the URL of the directory that directly contains the chapter directories.
-Run "binder concepts build --check" first to verify the manifest against the
+Run "./taxonomy/taxonomy build --check" first to verify the manifest against the
 book and field sources. This check exercises the Quarto filter and page layout.
 """
 

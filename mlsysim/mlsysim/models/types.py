@@ -804,6 +804,94 @@ class TransformerWorkload(Workload):
         )
         return (weights + gradients + optimizer_state + activations).to(ureg.GiB)
 
+    def training_memory_pools(
+        self, batch_size: int, seq_len: int, precision: str = "fp16", optimizer: str = "adam",
+        strategy: str = "selective", zero_stage: int = 0, dp_size: int = 1, is_lora: bool = False,
+        lora_rank: int = 16, use_flash_attention: bool = False,
+    ) -> tuple[Quantity, Quantity]:
+        """Split one rank's training memory into frozen and mutable bytes.
+
+        Parameters
+        ----------
+        batch_size : int
+            Positive sequences resident on this device for activation accounting.
+        seq_len : int
+            Positive tokens per sequence.
+        precision : str, default: 'fp16'
+            Registered weight and gradient format, as in training_memory.
+        optimizer : str, default: 'adam'
+            Optimizer convention: 'adam', 'adamw', 'sgd', or 'none'.
+        strategy : str, default: 'selective'
+            Activation recomputation mode: 'none', 'selective', or 'full'.
+        zero_stage : int, default: 0
+            ZeRO stage; stage 3 shards the frozen base weights over dp_size.
+        dp_size : int, default: 1
+            Positive number of data-parallel ranks sharing the sharded state.
+        is_lora : bool, default: False
+            Freeze the base weights and train adapters only. When false the
+            frozen pool is zero.
+        lora_rank : int, default: 16
+            Positive adapter rank when is_lora is true.
+        use_flash_attention : bool, default: False
+            Use tiled attention saved-state accounting for uncheckpointed activations.
+
+        Returns
+        -------
+        tuple of Quantity
+            ``(frozen, mutable)`` in bytes on one rank. ``frozen`` is the base
+            weight shard that a LoRA step reads but never writes; it is zero for
+            full training. ``mutable`` is everything the step writes: adapter
+            weights, gradients, optimizer state, and saved activations. Their
+            sum equals training_memory.
+
+        Notes
+        -----
+        Equation: frozen = P * b / (dp_size if zero_stage >= 3 else 1) under LoRA,
+        mutable = M - frozen, with M from training_memory. The split lets a
+        device that keeps read-only weights in a separate tier (for example
+        execute-in-place flash on an MCU) check each pool against its own
+        capacity.
+
+        Assumptions: the same accounting as training_memory; a LoRA step reads
+        the base weights and writes nothing else into their storage.
+
+        Excludes: everything training_memory excludes (communication buffers,
+        allocator reserve, runtime workspaces, fragmentation).
+
+        References
+        ----------
+        Implementation reference: TransformerWorkload.training_memory, whose
+        components this method partitions without changing their sum.
+        Hu et al. (2021), "LoRA: Low-Rank Adaptation of Large Language Models."
+        https://arxiv.org/abs/2106.09685 (frozen pretrained weights).
+
+        Examples
+        --------
+        >>> from mlsysim import Models
+        >>> model = Models.Language.Llama3_8B
+        >>> frozen, mutable = model.training_memory_pools(1, 128, is_lora=True)
+        >>> bool(frozen > mutable)
+        True
+        """
+        validate_count(batch_size, "batch_size")
+        validate_count(seq_len, "seq_len")
+        validate_count(dp_size, "dp_size")
+        validate_zero_stage(zero_stage)
+        _, precision_bytes = resolve_precision(precision)
+        weights, gradients, optimizer_state, activations = self._training_memory_components(
+            batch_size, seq_len, precision_bytes, optimizer, strategy, zero_stage, dp_size,
+            trainable_fraction=1.0, lora_rank=lora_rank if is_lora else None,
+            use_flash_attention=use_flash_attention,
+        )
+        total = (weights + gradients + optimizer_state + activations).to(ureg.byte)
+        if not is_lora:
+            return 0 * ureg.byte, total
+        frozen = self.sharded_parameter_count().m_as("count") * precision_bytes
+        if zero_stage >= 3:
+            frozen /= dp_size
+        frozen = frozen.to(ureg.byte)
+        return frozen, total - frozen
+
     def _training_memory_components(
         self, live_samples: int, seq_len: int, precision_bytes: Quantity, optimizer: str,
         strategy: str, zero_stage: int, dp_size: int, *, trainable_fraction: float,

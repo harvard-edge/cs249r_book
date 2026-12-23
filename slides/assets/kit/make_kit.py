@@ -26,6 +26,7 @@ Usage:
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -1110,13 +1111,15 @@ def budget_bar(accent, n, step, v, speed_label):
     # The clear distance: a red line across the bar, labeled above it.
     xc = X(n["clear"])
     spare = n["clear"] - total
+    # Until the last term is charged, the space is only what remains so far.
+    left = "spare" if "da" in keys else "remaining"
     if spare > 0:
         out.append(f'<pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" '
                    f'patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" '
                    f'stroke="{V4["red"]}" stroke-width="1.5" opacity="0.45"/></pattern>\n')
         out.append(f'<rect x="{X(total)}" y="{by}" width="{xc - X(total)}" height="{bh}" '
                    f'fill="url(#hatch)" stroke="{V4["red"]}" stroke-width="1"/>\n')
-        t = f"spare {fmt_mm(spare)}"
+        t = f"{left} {fmt_mm(spare)}"
         cxs = (X(total) + xc) / 2
         if 0.62 * fs * len(t) + 12 < xc - X(total):
             out.append(rect(cxs - 0.31 * fs * len(t) - 4, by + bh / 2 - 13,
@@ -1135,7 +1138,7 @@ def budget_bar(accent, n, step, v, speed_label):
     head = f"{speed_label}, {v:g} m/s"
     if "tko" not in spans:
         head += f": the stop needs {fmt_mm(total)} mm, " + (
-            f"{fmt_mm(spare)} spare" if spare >= 0 else f"{fmt_mm(-spare)} over")
+            f"{fmt_mm(spare)} {left}" if spare >= 0 else f"{fmt_mm(-spare)} over")
     else:
         head += f": an in-loop takeover adds {n['t_takeover']:.0f} ms of travel"
     out.append(text(xl, 16, head, size=fs, weight=700, fill=C["text"]))
@@ -1155,7 +1158,7 @@ def to_pdf(path):
     pdf = path.with_suffix(".pdf")
     if shutil.which("rsvg-convert"):
         subprocess.run(["rsvg-convert", "-f", "pdf", "-o", str(pdf), str(path)],
-                       check=True)
+                       check=True, env={**os.environ, "PANGOCAIRO_BACKEND": "fc"})
     else:
         subprocess.run(["inkscape", "--export-type=pdf", str(path)], check=True)
 

@@ -1,3 +1,4 @@
+import { isComposing } from '../src_shared/composing.js';
 import { completeReaderStyles } from './styles.js';
 import { renderSafeMarkdown } from './render.js';
 import { createParagraphPicker } from './picker.js';
@@ -11,10 +12,15 @@ import {
   DEFAULT_CLIP_ACTIONS,
   readClipActions,
   saveClipActions,
-} from './preferences.js';
+} from '../src_shared/preferences.js';
+import {showGuide} from './guides.js';
 import {createReaderTour} from './onboarding.js';
 import {
   BYOK_PROVIDERS,
+  BYOK_PERSISTED_KEY,
+  byokNeedsKey,
+  isOfficialHost,
+  keepsStoredKey,
   readActiveByokConfig,
   saveByokConfig,
   clearByokConfig,
@@ -165,9 +171,10 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
           <fieldset class="reader-byok-box">
             <legend>Connect your own AI (optional) <button type="button" class="reader-byok-back-inline">← Learning preferences</button></legend>
             <button type="button" class="reader-byok-sso">Sign in with OpenRouter (Gemini / Claude / GPT)</button>
-            <label>Provider<select class="reader-byok-provider"><option value="google-gemini">Google Gemini (gemini-2.5-flash)</option><option value="anthropic">Anthropic Claude (claude-sonnet-4-20250514)</option><option value="openrouter">OpenRouter (Gemini / Claude / GPT)</option><option value="openai">OpenAI (gpt-4.1-mini)</option><option value="groq">Groq (openai/gpt-oss-120b)</option><option value="ollama">Local Ollama (gemma3:270m)</option></select></label>
-            <label>Model<input type="text" class="reader-byok-model" value="gemini-2.5-flash" maxlength="160"></label>
-            <label>API key <a class="reader-byok-portal" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get free Gemini key ↗</a><input type="password" class="reader-byok-key" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste API key (session-only by default)"></label>
+            <label>Provider<select class="reader-byok-provider"><option value="google-gemini">Google Gemini (${BYOK_PROVIDERS['google-gemini'].defaultModel})</option><option value="anthropic">Anthropic Claude (${BYOK_PROVIDERS.anthropic.defaultModel})</option><option value="openrouter">OpenRouter (Gemini / Claude / GPT)</option><option value="openai">OpenAI (${BYOK_PROVIDERS.openai.defaultModel})</option><option value="groq">Groq (${BYOK_PROVIDERS.groq.defaultModel})</option><option value="ollama">Local Ollama (${BYOK_PROVIDERS.ollama.defaultModel})</option></select></label>
+            <label>Model<input type="text" class="reader-byok-model" value="${BYOK_PROVIDERS['google-gemini'].defaultModel}" maxlength="160"></label>
+            <p class="reader-byok-address" id="reader-byok-address" hidden></p>
+            <label>API key <a class="reader-byok-portal" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get free Gemini key ↗</a><input type="password" class="reader-byok-key" aria-describedby="reader-byok-address" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste API key (session-only by default)"></label>
             <label class="selection-clip-option"><input type="checkbox" class="reader-byok-remember"><span>Remember key in this browser</span></label>
             <div class="reader-preference-actions"><button type="button" class="reader-byok-connect">Connect model</button><button type="button" class="reader-byok-disconnect">Use free shared model</button></div>
             <p class="reader-byok-status" role="status" aria-live="polite"></p>
@@ -180,6 +187,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       <div class="reader-tools" hidden>
         <button class="reader-study" type="button">Study tools</button>
         <button class="reader-tour-replay" type="button">Replay tour</button>
+        <button class="reader-tour-replay reader-guides" type="button" aria-haspopup="dialog">Guides</button>
         <span class="reader-study-status" role="status" aria-live="polite"></span>
       </div>
         <section class="reader-source" aria-label="Selected source" hidden>
@@ -192,7 +200,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         </section>
         <div class="reader-instruction">
           <strong>Select a passage to begin.</strong>
-          Highlight text in the book, then choose “Explain this” or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>. With a keyboard, use “Choose a paragraph” and the arrow keys.
+          Choose a paragraph to preview, or highlight text and select “Explain this.”<span class="reader-keyboard-tip"> For a selection, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.</span>
           <button class="reader-choose" type="button">Choose a paragraph</button>
         </div>
         <div class="reader-thread" role="log" aria-label="Explanation conversation" aria-live="off"></div>
@@ -249,7 +257,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const panel = shell.querySelector('.reader-panel');
   const closeButton = shell.querySelector('.reader-close');
   const selectionClip = shell.querySelector('.selection-clip');
-  const selectionButton = shell.querySelector('.selection-action');
   const clipButtons = [...shell.querySelectorAll('[data-clip-action]')];
   const clipConfigButton = shell.querySelector('.selection-clip-config-btn');
   const clipMenu = shell.querySelector('.selection-clip-menu');
@@ -292,12 +299,12 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const preferenceStatus = shell.querySelector('.reader-preferences-status');
   const modelStatusNode = shell.querySelector('.reader-model-status');
   const footnoteLink = shell.querySelector('.reader-footnote-link');
-  const byokBox = shell.querySelector('.reader-byok-box');
   const byokSsoBtn = shell.querySelector('.reader-byok-sso');
   const byokProviderSelect = shell.querySelector('.reader-byok-provider');
   const byokModelInput = shell.querySelector('.reader-byok-model');
   const byokPortalLink = shell.querySelector('.reader-byok-portal');
   const byokKeyInput = shell.querySelector('.reader-byok-key');
+  const byokAddressNode = shell.querySelector('.reader-byok-address');
   const byokRememberInput = shell.querySelector('.reader-byok-remember');
   const byokConnectBtn = shell.querySelector('.reader-byok-connect');
   const byokDisconnectBtn = shell.querySelector('.reader-byok-disconnect');
@@ -333,16 +340,43 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
   }
 
+  // The key this form was filled with, as opposed to one the reader entered.
+  let loadedKey = '';
+  // The provider and address it was filled with. Every other provider uses its own address.
+  let loaded = {};
+  const addressFor = (config, provider) => (config.enabled && config.provider === provider ? config.endpoint : BYOK_PROVIDERS[provider].endpoint);
+
+  // Say where a key would go before the reader pastes one. Only the host is
+  // shown, because an address can also carry credentials.
+  function refreshByokAddress(provider) {
+    const endpoint = addressFor(loaded, provider);
+    byokAddressNode.hidden = isOfficialHost({ provider, endpoint });
+    let host = 'an address that cannot be read';
+    try { host = new URL(endpoint).host || host; } catch { /* Keep the general text. */ }
+    // A server on this computer needs no key, and the reader sends it none.
+    const sent = byokNeedsKey({ provider, endpoint }) ? 'questions and key' : 'questions';
+    byokAddressNode.textContent = byokAddressNode.hidden ? '' : `Your ${sent} go to ${host}, the address set in Study tools.`;
+  }
+
   function refreshByokUI() {
     const cfg = readActiveByokConfig();
     const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
+    loadedKey = cfg.apiKey;
+    loaded = cfg;
     if (byokProviderSelect) byokProviderSelect.value = cfg.provider;
     if (byokModelInput) byokModelInput.value = cfg.model || spec.defaultModel;
     if (byokKeyInput) byokKeyInput.value = cfg.apiKey || '';
     if (byokRememberInput) byokRememberInput.checked = Boolean(cfg.saveLocally);
     updateByokPortal(cfg.provider);
+    refreshByokAddress(cfg.provider);
+    refreshByokStatus();
+  }
+
+  function refreshByokStatus() {
+    const cfg = readActiveByokConfig();
+    const spec = BYOK_PROVIDERS[cfg.provider] || BYOK_PROVIDERS['google-gemini'];
     if (cfg.enabled) {
-      if (modelStatusNode) modelStatusNode.textContent = `Connected: ${spec.shortLabel} (${cfg.model})`;
+      if (modelStatusNode) modelStatusNode.textContent = byokNeedsKey(cfg) ? `${spec.shortLabel} needs its API key` : `Connected: ${spec.shortLabel} (${cfg.model})`;
       if (footnoteLink) footnoteLink.textContent = 'Manage model';
     } else {
       if (modelStatusNode) modelStatusNode.textContent = 'Free shared model';
@@ -364,8 +398,13 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   byokProviderSelect?.addEventListener('change', () => {
     const spec = BYOK_PROVIDERS[byokProviderSelect.value] || BYOK_PROVIDERS['google-gemini'];
+    // Credentials and permission to remember them are provider-specific.
+    byokKeyInput.value = '';
+    byokRememberInput.checked = false;
+    byokStatusNode.textContent = '';
     byokModelInput.value = spec.defaultModel;
     updateByokPortal(spec.id);
+    refreshByokAddress(spec.id);
   });
 
   byokSsoBtn?.addEventListener('click', () => {
@@ -378,28 +417,53 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     const provider = byokProviderSelect.value;
     const spec = BYOK_PROVIDERS[provider] || BYOK_PROVIDERS['google-gemini'];
     const apiKey = byokKeyInput.value.trim();
-    if (!apiKey && provider !== 'ollama') {
+    // Keep the address saved for this provider, which Study Tools can set.
+    const active = readActiveByokConfig();
+    const sameProvider = active.enabled && active.provider === provider;
+    const endpoint = addressFor(active, provider);
+    if (endpoint !== addressFor(loaded, provider)) {
+      refreshByokUI();
+      byokStatusNode.textContent = `Nothing was sent or saved, because another tab changed the address for ${spec.shortLabel}. Check the service in Study tools, then enter your key again.`;
+      return;
+    }
+    if (byokNeedsKey({ provider, endpoint, apiKey })) {
       byokStatusNode.textContent = 'Paste an API key or use Sign in with OpenRouter.';
       return;
     }
     const validation = validateByokKeyFormat(provider, apiKey);
-    if (!validation.valid) {
+    if (apiKey && !validation.valid) {
       byokStatusNode.textContent = validation.reason;
       return;
     }
-    const saved = saveByokConfig({
+    if (apiKey && apiKey === loadedKey && !(sameProvider && active.apiKey === apiKey)) {
+      loadedKey = byokKeyInput.value = '';
+      loaded = { ...loaded, apiKey: '', saveLocally: false };
+      refreshByokStatus();
+      byokStatusNode.textContent = 'This key is no longer saved here. Paste your key again. If it needs a custom address, set that in Study tools first.';
+      return;
+    }
+    const next = {
       enabled: true,
       provider,
       model: byokModelInput.value.trim() || spec.defaultModel,
-      endpoint: spec.endpoint,
+      endpoint,
       apiKey,
       saveLocally: byokRememberInput.checked,
       authMethod: 'manual',
-    });
+    };
+    const keepStored = keepsStoredKey(loaded, next);
+    const saved = saveByokConfig(keepStored ? { ...next, saveLocally: false } : next, { keepStored });
     refreshByokUI();
-    byokStatusNode.textContent = saved.saveLocally
-      ? `Connected to ${spec.shortLabel} (${saved.model}). Key remembered in this browser.`
-      : `Connected to ${spec.shortLabel} (${saved.model}) for this browser tab only.`;
+    const label = `Selected ${spec.shortLabel} (${saved.model})${isOfficialHost(saved) ? '' : ' at your saved custom address'}.`;
+    byokStatusNode.textContent = label;
+    if (saved.saveLocally && apiKey) {
+      let confirmed = false;
+      try {
+        const stored = JSON.parse(localStorage.getItem(BYOK_PERSISTED_KEY));
+        confirmed = stored?.provider === provider && stored.apiKey === apiKey && stored.saveLocally === true;
+      } catch { /* The current page can still use the configured model. */ }
+      byokStatusNode.textContent += confirmed ? ' Key remembered in this browser.' : ' Could not confirm key storage.';
+    }
   });
 
   byokDisconnectBtn?.addEventListener('click', () => {
@@ -410,6 +474,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   const handleByokChanged = () => refreshByokUI();
   window.addEventListener('socratiq:byok-changed', handleByokChanged);
+  // Another tab can connect or clear the model that the next question would use.
+  window.addEventListener('storage', refreshByokStatus);
 
   if (typeof window !== 'undefined' && window.location?.search?.includes('code=')) {
     void completeOpenRouterPKCE().then((res) => {
@@ -499,6 +565,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }});
   shell.querySelector('.reader-tour-replay').addEventListener('click', () => tour.start({replay: true}));
 
+  shell.querySelector('.reader-guides').addEventListener('click', event => {
+    tour.stop({restoreFocus: false});
+    showGuide('passages', event.currentTarget);
+  });
+
   let pendingSource = null;
   let activeSource = null;
   let history = [];
@@ -544,6 +615,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
 
   studyButton.addEventListener('click', async () => {
     if (studyBusy || studyActive || typeof onOpenStudy !== 'function') return;
+    let needsReload = false;
     studyBusy = true;
     studyButton.disabled = true;
     studyStatus.textContent = 'Loading study tools…';
@@ -556,13 +628,16 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     try {
       await onOpenStudy();
       if (!destroyed) suspendForStudy();
-    } catch {
+    } catch (error) {
       if (destroyed) return;
-      studyStatus.textContent = 'Study tools could not open. Check your connection and try again.';
-      studyButton.textContent = 'Retry study tools';
+      needsReload = error?.cause === 'study-version';
+      studyStatus.textContent = needsReload
+        ? 'This reader and Study tools are different versions. Reload the page to update both.'
+        : 'Study tools could not open. Check your connection and try again.';
+      studyButton.textContent = needsReload ? 'Study tools' : 'Retry study tools';
     } finally {
       studyBusy = false;
-      studyButton.disabled = false;
+      studyButton.disabled = needsReload;
     }
   });
 
@@ -597,6 +672,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     shell, host, captureParagraph,
     onPick(source) {
       setActiveSource(source);
+      preferencesControl.open = false;
       openPanel('picker');
       if (!visibleTurns) status.textContent = 'Passage ready. Choose Explain passage or ask a question.';
     },
@@ -720,7 +796,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   });
 
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !isComposing(event)) {
       event.preventDefault();
       composer.requestSubmit();
     }
@@ -751,6 +827,14 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         // Reading an explanation on touch should not open the software keyboard unless Ask… was explicitly chosen.
         const target = !input.disabled && (focusInput || !window.matchMedia('(pointer: coarse)').matches)
           ? input : readerBody;
+        // The preview lives in a nested scroller. Keep the action in reach
+        // without scrolling the book away from the selected paragraph.
+        if (origin === 'picker' && !explainButton.hidden) {
+          const body = readerBody.getBoundingClientRect();
+          const source = sourceCard.getBoundingClientRect();
+          const action = explainButton.getBoundingClientRect();
+          readerBody.scrollTop += Math.max(source.top - body.top, action.bottom - body.bottom + 8);
+        }
         target.focus({ preventScroll: true });
       }
       else if (!panel.hidden) closeButton.focus({ preventScroll: true });
@@ -768,11 +852,11 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     launcher.hidden = false;
     launcher.setAttribute('aria-expanded', 'false');
     hideSelectionAction();
-    if (restoreFocus) requestAnimationFrame(() => launcher.focus({ preventScroll: true }));
+    if (restoreFocus) requestAnimationFrame(() => environment.focusLauncher());
   }
 
   function handleEscape(event) {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || document.querySelector('dialog[data-sq-ui][open]')) return;
     if (!panel.hidden) {
       event.preventDefault();
       event.stopPropagation();
@@ -785,7 +869,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   }
 
   function handleSelectionShortcut(event) {
-    if (picker?.active || studyBusy || studyActive) return;
+    if (picker?.active || studyBusy || studyActive || document.querySelector('dialog[data-sq-ui][open]')) return;
     if (event.key.toLowerCase() !== 'e' || !event.shiftKey || event.altKey || (event.ctrlKey === event.metaKey)) return;
     let source;
     try {
@@ -1081,10 +1165,17 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     retryPlainMessage = '';
   }
 
-  // The shared model reports how long to wait. Count it down, then try once more.
+  // Identifies the service that the next question would use.
+  function activeService() {
+    const { enabled, provider, endpoint, model, apiKey } = readActiveByokConfig();
+    return enabled ? JSON.stringify([provider, endpoint, model, apiKey]) : 'shared';
+  }
+
+  // The service reports how long to wait. Count it down, then try once more, but
+  // only with that service: the reader decides whether to ask a different one.
   // The alert text is set once; the ticking number is hidden from screen readers
   // so the alert is not re-announced every second.
-  function startRetryCountdown(seconds, message) {
+  function startRetryCountdown(seconds, message, service) {
     cancelRetryCountdown();
     const failedKey = passageKey(activeSource);
     const reason = message.replace(/\s*Wait a moment, then try again\.$/, '');
@@ -1095,7 +1186,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     retryTimer = setInterval(() => {
       remaining -= 1;
       if (remaining > 0) { retryCountdown.textContent = `${remaining} s`; return; }
-      const stillWaiting = !activeController && lastFailedQuestion && !panel.hidden && passageKey(activeSource) === failedKey;
+      const stillWaiting = !activeController && lastFailedQuestion && !panel.hidden && passageKey(activeSource) === failedKey && activeService() === service;
       cancelRetryCountdown();
       if (!stillWaiting) return;
       autoRetryUsed = true;
@@ -1181,6 +1272,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     activeUserTurn = userTurn;
     let historyTrimmed = false;
     let succeeded = false;
+    const service = activeService();
     activeController = controller;
     activeAnswerNode = answerNode;
     activeMode = mode;
@@ -1206,9 +1298,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
           if (controller.signal.aborted || activeController !== controller) return;
-          // Check replies (question, feedback, restatement, answer, summary) appear whole,
-          // once their notes are parsed and checked: no key, praise, or give-away word is
-          // ever shown and then taken back.
+          // Questions, feedback and checked help appear whole, after the checks are done:
+          // no key, praise, or give-away word is ever shown and then taken back.
           if (notesMode || helpKey) return;
           answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true }).visible);
         },
@@ -1256,8 +1347,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
             verdict = 'revealed';
             unconfirmed = `That could not be confirmed as correct. Here is the answer:\n\n${answerKey}\n\nRestate the key step in your own words.`;
           } else if (!lastTry && check?.current && !check.current.recheckUsed) {
-            // The model may have paraphrased the reader instead of quoting them (or misread
-            // an answer as a request). The first time on a question, the try is not counted.
+            // The model may have paraphrased the reader instead of quoting them (or an
+            // honest answer looked like a request to the grader). The first time on a question, the try is not counted.
             check.current.recheckUsed = true;
             uncounted = true;
             unconfirmed = decision.reason === 'request'
@@ -1278,8 +1369,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const notes = reply.notes || verdict ? { ...(reply.notes || {}), verdict } : reply.notes;
       // Feedback that confirms a correct answer or gives the full answer may use the key's terms.
       const completeAnswer = (unconfirmed || (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible))).trim();
-      // A check step with nothing to show (only notes, or a key that could not be read)
-      // is offered again; it is not counted.
+      // A check step that leaves no text to show, such as a reply with only notes, is
+      // offered again; it is not counted.
       // The key's answer is rendered on its own, so no Markdown in the reply (an open code
       // fence, an image) can absorb or hide it.
       const answerBlock = appendedAnswer ? `**Answer:** ${appendedAnswer}` : '';
@@ -1347,7 +1438,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       status.textContent = '';
       const wait = Number(error?.retryAfterSeconds);
       if (Number.isFinite(wait) && wait > 0 && wait <= MAX_AUTO_RETRY_SECONDS && !autoRetryUsed) {
-        startRetryCountdown(Math.ceil(wait), getReadableError(error));
+        startRetryCountdown(Math.ceil(wait), getReadableError(error), service);
       }
     } finally {
       if (activeController === controller) {
@@ -1387,7 +1478,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (!hintRequest) pendingConfidence = null;
       syncConfidenceButtons();
       const verdict = ['asked for a hint', 'not confirmed'].includes(notes?.verdict) ? notes.verdict : normalizeVerdict(notes);
-      // The last try shows the answer, unless the reader saw none (a rejected "correct" with no key).
+      // An unsuccessful last try shows the answer, unless there was no key and the model
+      // gave none.
       const shown = verdict === 'revealed' || (current.attempts > HINT_LADDER_ATTEMPTS && !answerWithheld);
       current.verdicts = [...(current.verdicts || []), verdict === 'correct' ? 'correct' : shown ? 'revealed' : verdict].slice(-6);
       if (verdict === 'correct') {
@@ -1547,6 +1639,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       window.removeEventListener('socratiq:study-open', suspendForStudy);
       window.removeEventListener('socratiq:close', resumeFromStudy);
       window.removeEventListener('socratiq:byok-changed', handleByokChanged);
+      window.removeEventListener('storage', refreshByokStatus);
       document.getElementById('socratiq-host-layout')?.remove();
       picker?.destroy();
       stopRequest('Response stopped.');

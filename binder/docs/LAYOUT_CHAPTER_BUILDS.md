@@ -37,22 +37,22 @@ or refresh the numbering map from the candidate chapter build itself.
 
 ## Command
 
-From the repository root or `book/` directory:
+From the repository root:
 
 ```sh
-./binder/binder layout chapter ml_lifecycle \
+./binder/binder layout chapter 03_ml_lifecycle \
   --vol1 \
   --aux /absolute/path/to/Machine-Learning-Systems-Vol1.aux
 ```
 
-The chapter argument can be a unique QMD stem such as `ml_lifecycle` or a path
-relative to `books/`, such as
-`vol1/ml_lifecycle/ml_lifecycle.qmd`.
+The chapter argument can be a unique QMD stem such as `03_ml_lifecycle` (or
+`ml_lifecycle`) or a path relative to `books/`, such as
+`books/vol1/03_ml_lifecycle/03_ml_lifecycle.qmd`.
 
 Outputs are written under:
 
 ```text
-books/_build/tmp/layout-harness/<chapter>/
+books/tmp/layout-harness/<chapter>/
 ├── manifest.json
 ├── Mapped-<chapter>.tex
 ├── _quarto.yml
@@ -78,7 +78,7 @@ inspection and treat a failed restoration check as a hard stop.
 5. Inspect every page affected by an edit and the chapter's first and last
    pages. One-line local reflow is acceptable when the downstream visual
    architecture and chapter end remain stable.
-6. Keep notes on useful wording/length tactics. Prefer accuracy and genuine
+6. Keep notes on useful wording/length tactics. Prefer accuracy and substantive
    clarity fixes; avoid cosmetic compression.
 7. After the chapter passes mapped review, run the authoritative full-volume
    build and verify all chapters again.
@@ -101,4 +101,4 @@ Mapped builds preserve counters and reference widths, but a full book can still
 change global indices, frontmatter, and chapter boundaries. The full-volume PDF
 is therefore authoritative. Placeholder text such as `section XX.XX` should be
 used only when no trusted `.aux` exists; exact mapped labels are preferred
-because their word and digit widths better reproduce the real line breaks.
+because their word and digit widths better reproduce the actual line breaks.

@@ -145,8 +145,7 @@ def deck_info(deck: Path, tex: Path) -> dict:
 
 def lecture_links(vol: str, deck: str) -> dict:
     name = f"{vol}_{deck}"
-    # notes: the student notes PDF (each slide with its notes below, without
-    # the instructor-only "In class" cues), released since 2026-11-23.
+    # notes: the student notes PDF (each slide with its notes below), released since 2026-11-23.
     return {"pdf": f"{RELEASE}/{name}.pdf", "notes": f"{RELEASE}/{name}-student-notes.pdf",
             "pptx": f"{RELEASE}/{name}.pptx", "source": f"{SOURCE}/{vol}/{deck}"}
 
@@ -220,7 +219,7 @@ def chapter_html(ch: dict) -> list:
     if ch["book_url"]:
         meta_links.append(f'<a class="ch-read" href="{ch["book_url"]}">Read the chapter</a>')
     if ch.get("sheet_url"):
-        meta_links.append(f'<a class="ch-read" href="{ch["sheet_url"]}">Study sheet</a>')
+        meta_links.append(f'<a class="ch-read" href="{ch["sheet_url"]}">Study sheet{" (draft)" if "/studysheets-dev/" in ch["sheet_url"] else ""}</a>')
     read = f'<span class="ch-meta">{SEP.join(meta_links)}</span>' if meta_links else ""
 
     rows = [f'  <div class="ch" id="{ch["anchor"]}"><div class="ch-num">{ch["num"]}</div>'

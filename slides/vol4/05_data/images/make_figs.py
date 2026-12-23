@@ -118,26 +118,39 @@ def corridor():
         s.text(445, 112, 'drift into contact', 25, RED, anchor='start', weight='bold', op=o)
         s.save(f'corridor_step{k}.svg')
 
+def corridor_vote():
+    """The corridor picture for the vote slide: two labels, sized for a column."""
+    s = Svg(560, 330)
+    s.rect(10, 10, 540, 60, '#E2E8F0', 'none', 0, rx=0)
+    s.text(280, 50, 'fixture', 30, SLATE)
+    s.rect(60, 104, 40, 40, '#EFF6FF', BLUE, 3, rx=2)
+    s.text(118, 135, 'gripper, off the path', 30, BLUE, anchor='start')
+    s.rect(10, 180, 540, 90, '#DCFCE7', GREEN, 2, rx=0)
+    for x in (35, 165, 295, 425):
+        s.line(x, 225, x + 95, 225, GREEN, 3, arrow=True)
+    s.text(280, 310, 'the demonstrated corridor', 30, GREEN)
+    s.save('corridor_vote.svg')
+
 def bounds():
     S = np.logspace(1, np.log10(3000), 200)
     e = 0.001
     s0 = 500
     for k in (1, 2, 3):
-        fig, ax = plt.subplots(figsize=(5.8, 2.75))
+        fig, ax = plt.subplots(figsize=(6.3, 2.05))
         ax.plot(S, S, color=C['neutral'], lw=1.5, ls='--')
-        ax.text(1500, 900, 'episode\nmaximum', color=C['neutral'], fontsize=11, ha='center', va='top')
+        ax.text(88, 330, 'episode maximum', color=C['neutral'], fontsize=11, ha='left', va='bottom')
         ax.plot(S, S * e, color=C['memory'], lw=3)
-        ax.text(2200, 2200 * e * 0.45, 'open loop\n$S\\varepsilon$', color=C['memory'], fontsize=12, fontweight='bold', ha='center', va='top')
+        ax.text(1150, 0.32, 'open loop $S\\varepsilon$', color=C['memory'], fontsize=12, fontweight='bold', ha='left', va='top')
         a2 = alpha(k >= 2)
         ax.plot(S, np.minimum(S, S ** 2 * e), color=C['danger'], lw=3, alpha=a2)
-        ax.text(60, 0.9, 'cloning $S^2\\varepsilon$', color=C['danger'], fontsize=12.5, fontweight='bold', ha='left', va='top', alpha=a2)
+        ax.text(75, 1.6, 'cloning $S^2\\varepsilon$', color=C['danger'], fontsize=12.5, fontweight='bold', ha='left', va='top', alpha=a2)
         ax.plot([s0], [s0 ** 2 * e], 'o', ms=9, color=C['danger'], alpha=a2)
-        ax.text(s0 * 1.12, s0 ** 2 * e * 0.62, '250', color=C['danger'], fontsize=13, fontweight='bold', alpha=a2)
+        ax.text(s0 * 1.1, s0 ** 2 * e * 0.2, '250', color=C['danger'], fontsize=13, fontweight='bold', alpha=a2)
         ax.plot([s0], [s0 * e], 'o', ms=9, color=C['memory'])
-        ax.text(s0 * 1.12, s0 * e * 0.4, '0.5', color=C['memory'], fontsize=13, fontweight='bold')
+        ax.text(s0 * 1.08, s0 * e * 0.17, '0.5', color=C['memory'], fontsize=13, fontweight='bold')
         a3 = alpha(k >= 3)
         ax.plot(S, 1.0 * S * e, color=C['data'], lw=3, ls=(0, (6, 3)), alpha=a3)
-        ax.text(12, 0.0042, 'aggregation, $u=1$: $uS\\varepsilon$', color=C['data'], fontsize=12, fontweight='bold', alpha=a3)
+        ax.text(28, 0.0045, 'DAgger, $u=1$: $uS\\varepsilon$', color=C['data'], fontsize=12, fontweight='bold', alpha=a3)
         ax.axvline(s0, color=C['grid'], lw=1, zorder=0)
         ax.set_xscale('log')
         ax.set_yscale('log')
@@ -149,8 +162,8 @@ def bounds():
         ax.set_yticks([0.01, 1, 100])
         ax.set_yticklabels(['0.01', '1', '100'])
         ax.set_xlabel('Horizon $S$ (control steps)')
-        ax.set_ylabel('Worst-case excess cost')
-        ax.text(0.02, 0.97, '$\\varepsilon = 0.001$ per step', transform=ax.transAxes, ha='left', va='top', fontsize=11, color=C['text'])
+        ax.set_ylabel('Worst-case\nexcess cost')
+        ax.text(0.015, 1.0, 'error $\\varepsilon = 0.001$ per step', transform=ax.transAxes, ha='left', va='top', fontsize=11, color=C['text'])
         sp.save(fig, OUT / f'bound_step{k}.svg')
 
 def lerobot():
@@ -171,13 +184,13 @@ def lerobot():
     for key, lab in (('2024-12', '1,085'), ('2026-10', '80,132')):
         i = [m['month'] for m in months].index(key)
         a1.plot([i], [y[i]], 'o', color=C['data'], ms=7)
-        a1.text(i - 0.5, y[i] * 2.2, lab, color=C['data'], fontsize=12, fontweight='bold', ha='right' if key == '2026-10' else 'center')
+        a1.text(i - (0.5 if key == '2026-10' else 1.0), y[i] * (2.2 if key == '2026-10' else 1.5), lab, color=C['data'], fontsize=12, fontweight='bold', ha='right')
     los = sorted(pooled)
     vals = [pooled[lo] / 1000 for lo in los]
     cols = [C['danger'] if lo < 16 else C['memory'] for lo in los]
     a2.bar(range(len(los)), vals, color=cols, width=0.8)
     lab = ['0' if lo == 0 else f'{int(lo):,}' for lo in los]
-    show = {0, 4, 9, 13, 17}
+    show = {0, 4, 8, 12, 17}
     a2.set_xticks([i for i in range(len(los)) if i in show])
     a2.set_xticklabels([lab[i] for i in range(len(los)) if i in show])
     a2.set_xlabel('Episodes per dataset (bin start)')
@@ -235,8 +248,8 @@ def pairing():
         fig, ax = plt.subplots(figsize=(5.8, 2.75))
         a2 = alpha(k >= 2)
         ax.axvspan(15.0, 33.0, color=C['neutral_l'], alpha=0.7 * a2, lw=0)
-        ax.text(22, 0.045, 'rolling-shutter\nskew', color=C['neutral'], fontsize=10.5, ha='center', alpha=a2)
-        for v, name, col in ((0.5, '0.50 m/s\ntransit', C['neutral']), (0.1, '0.10 m/s\nfast', C['danger']), (0.03, '0.03 m/s\nguarded', C['data'])):
+        ax.text(14, 0.03, 'rolling-shutter\nskew', color=C['neutral'], fontsize=10.5, ha='right', alpha=a2)
+        for v, name, col in ((0.5, '0.50 m/s, transit', C['neutral']), (0.1, '0.10 m/s, fast', C['danger']), (0.03, '0.03 m/s, guarded', C['data'])):
             ax.plot(lag, v * lag, color=col, lw=3)
             ax.plot([35.0], [v * 35.0], 'o', color=col, ms=8)
             ax.text(107, v * 100, name, color=col, fontsize=12, fontweight='bold', ha='left', va='center', clip_on=False)
@@ -247,7 +260,7 @@ def pairing():
         for key, ceiling in (('ceil_fast', Q_(20.0, 'ms')), ('ceil_guard', Q_(66.66666667, 'ms'))):
             c = ceiling.to('ms').magnitude
             ax.plot([c], [2.0], 's', color=C['danger'], ms=8, alpha=a2)
-            ax.text(c, 4.6 if c < 30 else 0.75, f"≤ { {20.0: '20', 66.66666667: '66.7'}[ceiling.magnitude]} ms", color=C['danger'], fontsize=11.5, fontweight='bold', ha='center', alpha=a2)
+            ax.text(c, 3.6 if c < 30 else 0.75, f"≤ { {20.0: '20', 66.66666667: '66.7'}[ceiling.magnitude]} ms", color=C['danger'], fontsize=11.5, fontweight='bold', ha='center', alpha=a2)
         ax.set_xscale('log')
         ax.set_yscale('log')
         ax.set_xlim(1, 100)
@@ -266,13 +279,13 @@ def teleop():
     left = 0
     for lab, key, col in (('display', 't_disp', C['memory']), ('human', 't_hum', C['compute']), ('cmd', 't_cmd', C['network']), ('mechanics', 't_mech', C['neutral'])):
         v = {'display': 50.0, 'human': 200.0, 'cmd': 10.0, 'mechanics': 80.0}[lab]
-        ax.barh(0, v, left=left, color=col, height=0.6, edgecolor='white')
+        ax.barh(0, v, left=left, color=col, height=0.9, edgecolor='white')
         if v >= 40:
             ax.text(left + v / 2, 0, f"{lab}\n{ {'display': '50', 'human': '200', 'cmd': '10', 'mechanics': '80'}[lab]} ms", ha='center', va='center', color='white', fontsize=12, fontweight='bold')
         else:
             ax.text(left + v / 2, -0.55, f"{lab} { {'display': '50', 'human': '200', 'cmd': '10', 'mechanics': '80'}[lab]} ms", ha='center', va='top', color=col, fontsize=11)
         left += v
-    ax.text(tot, 0.48, '340 ms loop', ha='right', va='bottom', fontsize=13, fontweight='bold', color=C['text'])
+    ax.text(tot, 0.52, '340 ms loop', ha='right', va='bottom', fontsize=13, fontweight='bold', color=C['text'])
     ax.set_xlim(0, tot)
     ax.set_ylim(-1.05, 0.95)
     ax.axis('off')
@@ -294,7 +307,7 @@ def oxe():
     ax.text(i10, h[i10] + 0.03, '57%', ha='center', va='bottom', color=C['memory'], fontsize=12.5, fontweight='bold')
     ax.text(len(h) - 1, h[-1] + 0.03, '28%', ha='center', va='bottom', color=C['neutral'], fontsize=12.5, fontweight='bold')
     i20 = stated.index(20.0)
-    ax.annotate("20 Hz: the running\nmachine's chunk rate", (i20, h[i20] + 0.02), (i20 - 2.6, 0.75), color=C['data'], fontsize=11.5, fontweight='bold', ha='left', arrowprops=dict(arrowstyle='-', color=C['data'], lw=1.5))
+    ax.annotate("20 Hz: the running\nmachine's chunk rate", (i20, h[i20] + 0.02), (i20 - 2.2, 0.75), color=C['data'], fontsize=11.5, fontweight='bold', ha='left', arrowprops=dict(arrowstyle='-', color=C['data'], lw=1.5))
     ax.set_ylim(0, 1.65)
     sp.save(fig, OUT / 'oxe_rate.svg')
     names = {'Single Arm': 'Single arm', 'Mobile Manipulator': 'Mobile manipulator', 'Wheeled Robot': 'Wheeled robot', 'Human': 'Human', 'Bi-Manual': 'Bimanual', 'Quadrupedal Robot': 'Quadruped'}
@@ -339,12 +352,12 @@ def yield_fig():
         ax.text(0, 1.42, 'One scheduled hour (minutes)', fontsize=12, fontweight='bold', color=C['text'])
         a = alpha(k >= 2)
         x0 = hour - st['attempts']
-        for lab, v, col in (('failed', fail, C['danger']), ('QA', qa, C['neutral']), ('kept 14.73', kept, C['data'])):
+        for lab, v, col in (('failed', fail, C['danger']), ('rejected', qa, C['neutral']), ('kept 14.73', kept, C['data'])):
             ax.barh(0, v, left=x0, color=col, height=0.55, edgecolor='white', lw=1.5, alpha=a)
             if v > 8:
                 ax.text(x0 + v / 2, 0, lab, ha='center', va='center', fontsize=10.5, color='white', fontweight='bold', alpha=a)
             else:
-                up = lab == 'QA'
+                up = lab == 'rejected'
                 ax.text(x0 + v / 2, 0.33 if up else -0.33, lab, ha='center', va='bottom' if up else 'top', fontsize=10.5, color=col, fontweight='bold', alpha=a)
             x0 += v
         ax.text(hour - st['attempts'] - 0.8, 0, 'of the attempts:', ha='right', va='center', fontsize=12, color=C['text'], alpha=a)
@@ -369,21 +382,21 @@ def wear():
 
 def bytes_fig():
     rows = [('All streams, raw', 3121.6832, C['danger'], '3,122'), ('Navigation camera', 2219.4432, C['danger'], '2,219'), ('Compressed 8×', 390.2104, C['data'], '390'), ('Four action taps', 0.224, C['memory'], '0.22')]
-    fig, ax = plt.subplots(figsize=(5.8, 2.5))
+    fig, ax = plt.subplots(figsize=(5.8, 2.7))
     for i, (lab, v, col, txt) in enumerate(rows):
         y = 3 - i
         ax.barh(y, v, color=col, height=0.6)
-        ax.text(0.06, y, lab + '  ', ha='right', va='center', fontsize=12.5, fontweight='bold', color=C['text'])
-        ax.text(v * 1.15 if v < 100 else v * 0.85, y, txt, ha='left' if v < 100 else 'right', va='center', fontsize=12, fontweight='bold', color=col if v < 100 else 'white')
-    for x, lab, col in ((550.0, 'SATA SSD\n550', C['danger']), (7000.0, 'NVMe\n7,000', C['neutral'])):
+        ax.text(0.05, y, lab, ha='right', va='center', fontsize=12.5, fontweight='bold', color=C['text'])
+        ax.text(v * 1.15 if v < 100 else 0.08, y, txt, ha='left', va='center', fontsize=12, fontweight='bold', color=col if v < 100 else 'white')
+    for x, lab, col, side in ((550.0, 'SATA SSD\n550', C['danger'], 'right'), (7000.0, 'NVMe SSD\n7,000', C['neutral'], 'left')):
         ax.axvline(x, color=col, lw=1.6, ls='--')
-        ax.text(x * 1.12, 3.6, lab, color=col, fontsize=10.5, fontweight='bold', va='top')
+        ax.text(x * (1.15 if side == 'left' else 0.87), 4.3, lab, color=col, fontsize=10.5, fontweight='bold', ha=side, va='top')
     ax.set_xscale('log')
     ax.set_xlim(0.06, 60000.0)
     ax.minorticks_off()
     ax.set_xticks([0.1, 10, 1000])
     ax.set_xticklabels(['0.1', '10', '1,000'])
-    ax.set_ylim(-0.5, 3.75)
+    ax.set_ylim(-0.5, 4.35)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.set_xlabel('Sustained write rate (MB/s)')
@@ -392,7 +405,7 @@ def bytes_fig():
 def grids():
     a_lo, a_hi = (-15, 15)
     f_hi = 20
-    fig, axes = plt.subplots(1, 2, figsize=(5.8, 2.65))
+    fig, axes = plt.subplots(1, 2, figsize=(5.8, 2.85))
     for ax, name, arch, mask in ((axes[0], 'Cautious operator', 'cautious', 'c'), (axes[1], 'Exploratory policy', 'exploratory', 'e')):
         g = np.zeros((20, 30))
         first_a, n_a, first_f, n_f = {'c': (13, 4, 4, 2), 'e': (0, 30, 1, 17)}[mask]
@@ -401,11 +414,11 @@ def grids():
         tag = f"{ {'c': '8', 'e': '510'}[mask]} of 600 cells"
         rms = {'c': '0.001', 'e': '0.012'}[mask]
         ax.imshow(g, origin='lower', cmap=plt.matplotlib.colors.ListedColormap([C['neutral_l'], C['data']]), extent=(a_lo, a_hi, 0, f_hi), aspect='auto')
-        ax.set_title(name, fontsize=12.5, fontweight='bold', color=C['text'], pad=20)
+        ax.set_title(name, fontsize=12.5, fontweight='bold', color=C['text'], pad=33)
         ax.set_xlabel('Contact angle (deg)', fontsize=11)
         ax.set_xticks([a_lo, 0, a_hi])
         ax.set_yticks([0, f_hi / 2, f_hi])
-        ax.text(0, f_hi + 1, f'{tag}; held-out error {rms} rad', ha='center', va='bottom', fontsize=10.5, fontweight='bold', color=C['data'] if mask == 'e' else C['danger'])
+        ax.text(0, f_hi + 1, f'{tag}\nheld-out error {rms} rad', ha='center', va='bottom', fontsize=10.5, fontweight='bold', color=C['data'] if mask == 'e' else C['danger'])
     axes[0].set_ylabel('Normal force (N)', fontsize=11)
     fig.tight_layout(w_pad=2)
     sp.save(fig, OUT / 'grids.svg')
@@ -415,8 +428,8 @@ def scenario():
     for k in (1, 2, 3):
         s = Svg(900, 370)
         x0, y0, cw, ch = (300, 50, 175, 100)
-        s.text(x0 - 130, y0 + ch + 6, 'approach', 23, anchor='middle')
-        s.text(x0 - 130, y0 + ch + 34, 'speed', 23, anchor='middle')
+        s.text(x0 - 185, y0 + ch - 6, 'approach', 23, anchor='middle')
+        s.text(x0 - 185, y0 + ch + 22, 'speed', 23, anchor='middle')
         for j, sp_ in enumerate(('0.10 m/s', '0.03 m/s')):
             s.text(x0 - 14, y0 + j * ch + ch / 2 + 8, sp_, 23, anchor='end')
         for i, off in enumerate(('−3 mm', '0 mm', '+3 mm')):
@@ -434,48 +447,72 @@ def scenario():
                 pop = slow and nominal or (k == 3 and slow and (i == 2))
                 if pop:
                     s.rect(x + 4, y + 4, cw - 8, ch - 8, '#DCFCE7', GREEN, 3)
-                    s.text(x + cw / 2, y + ch / 2 + 8, 'demonstrated', 22, GREEN, weight='bold')
+                    s.text(x + cw / 2, y + ch / 2 + 8, 'demonstrated' if nominal else 'recovery data', 22, GREEN, weight='bold')
                 else:
                     s.rect(x + 4, y + 4, cw - 8, ch - 8, '#FEF2F2', RED, 2.5)
                     s.text(x + cw / 2, y + ch / 2 + 10, '0', 30, RED, weight='bold')
-        msg = {1: f'Uncritical table: {1} of {1} cell. The archive looks complete.', 2: 'The table the door needs: 1 of 6 cells; 5 known absences.', 3: 'After latch-recovery-02: 2 of 6 cells; 4 known absences.'}[k]
+        msg = {1: 'A table with only this cell: 1 of 1. The archive looks complete.', 2: 'The table the door needs: 1 of 6 cells; 5 known absences.', 3: 'With recovery data added at +3 mm: 2 of 6 cells.'}[k]
         s.text(450, 28, msg, 25, SLATE, weight='bold')
         s.save(f'scenario_step{k}.svg')
 
+def third_speed():
+    """The latch table with a third approach speed (Checkpoint 5.2)."""
+    for k in (1, 2):
+        s = Svg(600, 400)
+        x0, y0, cw, ch = (140, 10, 150, 95)
+        for j, lab in enumerate(('0.10 m/s', 'new speed', '0.03 m/s')):
+            s.text(x0 - 10, y0 + j * ch + ch / 2 + 9, lab, 26, BLUE if j == 1 else SLATE, anchor='end', weight='bold' if j == 1 else 'normal')
+        for i, off in enumerate(('−3 mm', '0 mm', '+3 mm')):
+            s.text(x0 + i * cw + cw / 2, y0 + 3 * ch + 32, off, 26)
+        s.text(x0 + 1.5 * cw, y0 + 3 * ch + 70, 'strike-plate offset', 26)
+        for i in range(3):
+            for j in range(3):
+                x, y = (x0 + i * cw, y0 + j * ch)
+                if j == 1 and k == 1:
+                    continue
+                if j == 2 and i == 1:
+                    s.rect(x + 4, y + 4, cw - 8, ch - 8, '#DCFCE7', GREEN, 3)
+                    s.text(x + cw / 2, y + ch / 2 + 9, 'filled', 26, GREEN, weight='bold')
+                else:
+                    s.rect(x + 4, y + 4, cw - 8, ch - 8, '#FEF2F2', RED, 2.5)
+                    s.text(x + cw / 2, y + ch / 2 + 11, '0', 32, RED, weight='bold')
+        if k == 1:
+            s.rect(x0 + 4, y0 + ch + 4, 3 * cw - 8, ch - 8, 'white', BLUE, 2.5, dash='8,6')
+            s.text(x0 + 1.5 * cw, y0 + 1.5 * ch + 12, '?', 34, BLUE, weight='bold')
+        s.save(f'third_speed_step{k}.svg')
+
 def takeover():
     t = np.linspace(0, 10, 500)
-    td, tt, tb, ts, tr = (2.0, 5.0, 5.6, 7.0, 9.4)
+    td, tt, tb, ts, tr = (2.0, 5.0, 5.95, 7.5, 9.6)
     err = np.where(t < td, 0.05, 0)
     err = np.where((t >= td) & (t < tt), 0.05 + 0.95 * np.clip((t - td) / (tt - td), 0, 1) ** 1.6, err)
     err = np.where((t >= tt) & (t < tb), 1.0 + 0.03 * (t - tt), err)
-    err = np.where((t >= tb) & (t < ts), 1.02 + 0.12 * np.sin((t - tb) * 9), err)
+    err = np.where((t >= tb) & (t < ts), 1.02 + 0.12 * np.sin((t - tb) * 4 * np.pi / (ts - tb)), err)
     err = np.where(t >= ts, 1.02 * np.clip(1 - (t - ts) / (tr - ts), 0, 1) ** 1.3, err)
-    for k in (1, 2, 3, 4):
-        fig, ax = plt.subplots(figsize=(5.8, 2.95))
+    for k in (1, 2, 3):
+        fig, ax = plt.subplots(figsize=(6.3, 2.45))
         ax.plot(t[t < tt], err[t < tt], color=C['danger'], lw=3)
         ax.plot(t[(t >= tt) & (t < tb)], err[(t >= tt) & (t < tb)], color=C['neutral'], lw=3, ls='--')
         ax.plot(t[(t >= tb) & (t < ts)], err[(t >= tb) & (t < ts)], color=C['neutral'], lw=2)
         ax.plot(t[t >= ts], err[t >= ts], color=C['data'], lw=3)
-        for x, lab in ((td, '$t_{\\mathrm{div}}$'), (tt, '$t_{\\mathrm{take}}$'), (ts, '$t_{\\mathrm{stab}}$'), (tr, '$t_{\\mathrm{rec}}$')):
+        for x, lab in ((td, 'drift starts\n$t_{\\mathrm{div}}$'), (tt, 'takeover\n$t_{\\mathrm{take}}$'), (ts, 'steady\n$t_{\\mathrm{stab}}$'), (tr, 'recovered\n$t_{\\mathrm{rec}}$')):
             ax.axvline(x, color=C['grid'], lw=1, zorder=0)
-            ax.text(x, 1.64, lab, ha='center', fontsize=12.5, color=C['text'])
+            ax.text(x, 1.62, lab, ha='center', va='bottom', fontsize=11.5, color=C['text'])
         look = 5.0
-        ax.annotate('', (tt - look + 0.08, 1.24), (tt - 0.05, 1.24), arrowprops=dict(arrowstyle='<->', color=C['memory'], lw=1.8))
-        ax.text(0.18, 1.31, '5 s lookback, frozen at takeover', ha='left', fontsize=9.8, color=C['memory'], fontweight='bold')
-        a2, a3, a4 = (alpha(k >= 2), alpha(k >= 3), alpha(k >= 4))
-        for x, lab, col in (((td + tt) / 2, 'drift', C['danger']), ((tt + tb) / 2 - 0.12, 'blend', C['neutral']), ((tb + ts) / 2, 're-orient', C['neutral']), ((ts + tr) / 2 + 0.15, 'stabilized', C['data'])):
-            ax.text(x, -0.28, lab, ha='center', fontsize=10.2, fontweight='bold', color=col, alpha=a2)
-        for x, lab, col in (((td + tt) / 2, 'states: relabel\ncommands: mask', C['danger']), ((tb + ts) / 2 - 0.25, 'excluded', C['neutral']), ((ts + tr) / 2, 'expert labels', C['data'])):
-            ax.text(x, -0.55, lab, ha='center', va='top', fontsize=10.5, color=col, alpha=a3)
-        if k >= 4:
-            ax.text(8.55, 1.26, 'Flywheel: retrain on recovery\nlinear uS\u03b5 bound', ha='center', va='center', fontsize=9.2, fontweight='bold', color=C['data'], bbox=dict(boxstyle='round,pad=0.3', fc='#DCFCE7', ec=C['data'], lw=1.2))
-        ax.set_xlim(0, 10)
-        ax.set_ylim(-1.05, 1.88)
+        ax.annotate('', (tt - look + 0.08, 1.16), (tt - 0.05, 1.16), arrowprops=dict(arrowstyle='<->', color=C['memory'], lw=1.8))
+        ax.text(tt - look / 2, 1.4, '5 s lookback, frozen at takeover', ha='center', va='center', fontsize=10.4, color=C['memory'], fontweight='bold', bbox=dict(facecolor='white', edgecolor='none', pad=1.0))
+        a2, a3 = (alpha(k >= 2), alpha(k >= 3))
+        for x, lab, col in (((td + tt) / 2, 'drift', C['danger']), ((tt + tb) / 2, 'blend', C['neutral']), ((tb + ts) / 2, 're-orient', C['neutral']), ((ts + tr) / 2, 'stabilized', C['data'])):
+            ax.text(x, -0.28, lab, ha='center', va='center', fontsize=11, fontweight='bold', color=col, alpha=a2)
+        for x, lab, col in (((td + tt) / 2, 'states: relabel\ncommands: mask', C['danger']), ((tt + ts) / 2, 'excluded', C['neutral']), ((ts + tr) / 2, 'expert labels', C['data'])):
+            ax.text(x, -0.55, lab, ha='center', va='top', fontsize=11.5, color=col, alpha=a3)
+        ax.set_xlim(0, 10.3)
+        ax.set_ylim(-1.15, 1.62)
         ax.set_yticks([])
         ax.set_xticks([])
         ax.spines['bottom'].set_position(('data', -0.12))
         ax.set_ylabel('Tracking error')
-        ax.text(10, -0.3, 'time', ha='right', va='top', fontsize=11, color=C['text'])
+        ax.text(10.35, -0.12, 'time', ha='left', va='center', fontsize=11, color=C['text'])
         sp.save(fig, OUT / f'takeover_step{k}.svg')
 
 def thrifty():
@@ -521,6 +558,7 @@ def normalize():
 if __name__ == '__main__':
     loops()
     corridor()
+    corridor_vote()
     bounds()
     lerobot()
     taps()
@@ -532,6 +570,7 @@ if __name__ == '__main__':
     bytes_fig()
     grids()
     scenario()
+    third_speed()
     takeover()
     thrifty()
     normalize()

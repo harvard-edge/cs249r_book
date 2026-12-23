@@ -1,6 +1,5 @@
 ---
 number-offset: [15]
-quiz: conclusion_quizzes.json
 concepts: conclusion_concepts.yml
 engine: jupyter
 ---
@@ -67,7 +66,7 @@ When a user asks a smartphone voice assistant a question, learned components con
 
 Every chapter since the introduction has given one stage of that voice-assistant request a mechanism and a cost. @Sec-responsible-engineering added the last constraint the book imposes, the obligations a system owes the people it affects. It showed that this constraint behaves like the latency and memory budgets before it, because it can be met only where every upstream stage preserved the freedom to meet it. An audit of outcomes for each subgroup, for example, is possible only if the data pipeline kept the subgroup labels the audit needs. Although each constraint was taught one layer at a time, the costliest failures arise where the layers meet.
 
-A composite scenario, extending the calibration pitfall analyzed in @sec-model-serving-fallacies-pitfalls-336b rather than reporting any one incident, shows such a failure. To deploy an image classification model across a fleet of mobile devices, the architecture team chooses depthwise separable convolutions to factorize spatial filtering from channel projection. The compression team quantizes the resulting weights and activations to INT8 so they fit within on-chip static RAM (SRAM). The serving team brings end-to-end p99 latency inside a 50 ms target. Each team succeeded by its local metric, yet within weeks, accuracy dropped by four percentage points on specific firmware and device cohorts.
+A composite scenario, extending the quantization-calibration pitfall analyzed in @sec-model-serving-fallacies-pitfalls-336b rather than reporting any one incident, shows such a failure. To deploy an image classification model across a fleet of mobile devices, the architecture team chooses depthwise separable convolutions to factorize spatial filtering from channel projection. The compression team quantizes the resulting weights and activations to INT8 so they fit within on-chip static RAM (SRAM). The serving team brings end-to-end p99 latency inside a 50 ms target. Each team succeeded by its local metric, yet within weeks, accuracy dropped by four percentage points on specific firmware and device cohorts.
 
 INT8 quantization fixes its clipping ranges during quantization-range calibration, permanently encoding the statistical distribution of the calibration images. On the affected cohorts, however, a firmware-specific preprocessing routine interpolated images differently and presented an altered input distribution to the quantized model. Because each team validated its component against standard inputs, no component failed in isolation and nothing crashed. Latency was evaluated end to end along the deployed request path, whereas accuracy was measured only as an aggregate scalar over an offline evaluation set. Users on the affected cohorts therefore received worse predictions that the system's monitoring was never built to see, even though tracking accuracy separately for each device and firmware cohort from the first day of deployment would have shown the drop.
 
@@ -101,6 +100,57 @@ The rest of the chapter makes that claim quantitative. The five lighthouse model
 \newpage
 ```
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THE SYSTEM IS THE MODEL
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "The System Is the Model".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Use the mobile fleet latency target.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckMobileFleet:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    target_ms = 50  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    # The choice uses the target directly.
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(target_ms > 0, "The latency target must be positive.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    target_ms_value_str = fmt_int(target_ms, commas=False)
+```
+
+::: {.quiz type="mcq" answer="C"}
+In the composite mobile-fleet scenario, why did the cohort accuracy drop escape every team's checks?
+
+a. The quantized model missed its `{python} SelfCheckMobileFleet.target_ms_value_str` ms p99 latency target on phones
+b. Depthwise separable convolutions lost accuracy on every device cohort
+c. Accuracy was tracked only as one aggregate on offline data
+d. The serving path crashed on the affected firmware versions
+
+::: {.answer}
+A firmware preprocessing path shifted inputs away from the INT8 calibration images, and accuracy was tracked only as one offline aggregate. Latency was measured end to end and met its target, so per-cohort tracking was the missing check.
+
+*Learning Objective*: Explain why component-level checks missed a cross-layer accuracy drop.
+:::
+:::
+
+::: {.quiz type="fill"}
+A recommendation model fills accelerator memory with embedding tables before arithmetic saturates, so faster arithmetic units leave it no faster. This illustrates the ____.
+
+::: {.answer}
+silicon contract. Each architecture saturates one resource first, here memory capacity, so the design must target that resource rather than peak arithmetic.
+
+*Learning Objective*: Apply the silicon contract to a capacity-limited recommender.
+:::
+:::
+
 ## Lighthouse Models: Constraint Propagation {#sec-conclusion-lighthouse-constraint-propagation}
 
 Predicting how an engineering change propagates across layers starts with identifying which physical resource limits the workload. Each of the book's five lighthouse models\index{Lighthouse model!bottleneck probe} has a home regime defined by the resource it saturates first under typical operating conditions: ResNet-50 is compute-bound, decode for GPT-2 and Llama is bandwidth-bound, DLRM\index{DLRM!capacity-bound workload} is capacity-bound, MobileNetV2 is compute-bound in its efficient regime, and keyword spotting (KWS) is power-bound. MobileNetV2's efficient regime is the whole network running on a phone's neural processing unit (NPU), where a few watts buy little arithmetic.
@@ -123,7 +173,37 @@ Each regime names the lever that pays. Adding peak arithmetic throughput to a ba
 
 The regime belongs to the workload on a machine, so the same model can change regime, and the regime has to be checked before an optimization is chosen. GPT-2\index{GPT-2!memory bandwidth} training is compute-bound even though its decode is bandwidth-bound, because a training step reuses each weight across every token in the batch. ResNet-50\index{ResNet-50!batching efficiency} became input-bound in @sec-model-training, starved by a data pipeline that could not keep the accelerator fed.
 
-Precision and the machine move the regime as well. INT8 arithmetic doubles the H100's peak rate without raising its memory bandwidth, so it doubles the ridge point. A ResNet-50 layer whose activations still move at 16 bits does not halve its bytes, so its intensity rises less than the ridge does, and the layer can fall below the doubled ridge and become bandwidth-bound (@sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0). MobileNetV2\index{MobileNetV2!efficiency under constraint} changes regime with the machine. The network that is compute-bound on the phone NPU falls below the far higher ridge of an H100, where its depthwise layers wait on memory bandwidth (@sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb). A recommendation model larger than DLRM, a larger decoder, a faster vision network, or a smaller keyword spotter\index{Keyword spotting!sub-megabyte models} differs from its lighthouse in scale, not in which term dominates, so the diagnosis carries forward to models that do not yet exist.
+```{python}
+#| echo: false
+#| output: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ H100 PRECISION AND RIDGE POINT
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Lighthouse regime changes.
+# │ Goal:    Compare dense INT8 and FP16 at fixed bandwidth.
+# │ Show:    How the peak rate and ridge point scale together.
+# │ How:     Compare operations per second at the same decimal scale.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Hardware
+from mlsysim.core.units import BYTES_FP16
+from mlsysim.fmt import check, fmt_int
+
+class PrecisionShift:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    rates = Hardware.Cloud.H100.compute.precision_flops
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    peak_ratio = rates["int8"].to("TOPS").magnitude / rates["fp16_dense"].to("TFLOP/s").magnitude
+    activation_bits = BYTES_FP16.to("bit").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(abs(peak_ratio - 2) < 0.01, "The peak rate and fixed-bandwidth ridge must both double.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    activation_bits_str = fmt_int(activation_bits, commas=False)
+```
+
+Precision and the machine move the regime as well. INT8 arithmetic doubles the H100's peak rate without raising its memory bandwidth, so it doubles the ridge point. A ResNet-50 layer whose activations still move at `{python} PrecisionShift.activation_bits_str` bits does not halve its bytes, so its intensity rises less than the ridge does, and the layer can fall below the doubled ridge and become bandwidth-bound (@sec-hardware-acceleration-calculating-memory-bandwidth-bounds-7fc0). MobileNetV2\index{MobileNetV2!efficiency under constraint} changes regime with the machine. The network that is compute-bound on the phone NPU falls below the far higher ridge of an H100, where its depthwise layers wait on memory bandwidth (@sec-hardware-acceleration-heterogeneous-soc-ai-acceleration-b1bb). A recommendation model larger than DLRM, a larger decoder, a faster vision network, or a smaller keyword spotter\index{Keyword spotting!sub-megabyte models} differs from its lighthouse in scale, not in which term dominates, so the diagnosis carries forward to models that do not yet exist.
 
 ```{python}
 #| echo: false
@@ -176,17 +256,17 @@ class MobileNetJourneyMath:
 
 A regime diagnosis guides one decision, but a deployed model is the product of many decisions, and each one constrains the next. @Tbl-lighthouse-journey-mobilenet follows MobileNetV2 through nine phases of the book, from the deployment tier's envelope through architecture, training, data selection, compression, acceleration, benchmarking, serving, and runtime operations, and every engineering decision along the way narrows the options available downstream.
 
-| **Journey Phase**                             | **System Lens**                | **MobileNetV2 Implementation**                                                                                                                                                                                                                                                                                                                                                                                                        |
-|:----------------------------------------------|:-------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Foundations (@sec-ml-systems)**             | Deployment Tier Constraints    | Mobile tier sets a watt-scale power, thermal, and battery envelope that every later phase must respect                                                                                                                                                                                                                                                                                                                                |
-| **Architecture (@sec-network-architectures)** | Algorithmic Efficiency         | Depthwise Separable Convolutions: `{python} MobileNetJourneyMath.depthwise_reduction_mult_str` fewer FLOPs for a representative `{python} MobileNetJourneyMath.layer_kernel_str`-by-`{python} MobileNetJourneyMath.layer_kernel_str`, `{python} MobileNetJourneyMath.layer_out_channels_str`-output-channel layer and `{python} MobileNetJourneyMath.resnet_ops_reduction_mult_str` fewer operations than ResNet-50 at ImageNet scale |
-| **Training (@sec-model-training)**            | Throughput vs. Latency         | Trained at high-throughput batch sizes for a model that will serve single requests at low latency                                                                                                                                                                                                                                                                                                                                     |
-| **Data Selection (@sec-data-selection)**      | Capacity-Matched Augmentation  | Milder augmentation matched to a compact network's limited capacity, validated against deployment invariances such as device and lighting variation, at no inference cost                                                                                                                                                                                                                                                             |
-| **Compression (@sec-model-compression)**      | Navigating the Pareto Frontier | INT8 Quantization: FP32 uses `{python} MobileNetJourneyMath.int8_fp32_reduction_mult_str` and FP16 uses `{python} MobileNetJourneyMath.int8_fp16_reduction_mult_str` the per-value storage of INT8, with accuracy revalidated per deployment                                                                                                                                                                                          |
-| **Acceleration (@sec-hardware-acceleration)** | Honoring the Silicon Contract  | Mapping kernels to mobile neural processing units (NPUs) (for example, Apple Neural Engine) to maximize hardware execution efficiency                                                                                                                                                                                                                                                                                                 |
-| **Benchmarking (@sec-benchmarking)**          | Component vs. End-to-End       | Confirming that compression and accelerator gains survive the full pipeline by separating accelerator latency from preprocessing and transfer, and rechecking INT8 accuracy on edge cases such as unusual lighting                                                                                                                                                                                                                    |
-| **Serving (@sec-model-serving)**              | Respecting the Latency Budget  | $\text{p99} < 50$ ms constraint; optimizing preprocessing (resize/normalize) to avoid CPU bottlenecks                                                                                                                                                                                                                                                                                                                                 |
-| **Operations (@sec-ml-operations)**           | Managing System Entropy        | Drift Monitoring: Detecting distribution shifts and tracking cohort-level accuracy across heterogeneous device populations and lighting conditions                                                                                                                                                                                                                                                                                    |
+| **Journey Phase**  | **System Lens**                | **MobileNetV2 Implementation**                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|:-------------------|:-------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Foundations**    | Deployment Tier Constraints    | Mobile tier sets a watt-scale power, thermal, and battery envelope that every later phase must respect (@sec-ml-systems)                                                                                                                                                                                                                                                                                                                                           |
+| **Architecture**   | Algorithmic Efficiency         | Depthwise Separable Convolutions: `{python} MobileNetJourneyMath.depthwise_reduction_mult_str` fewer FLOPs for a representative `{python} MobileNetJourneyMath.layer_kernel_str`-by-`{python} MobileNetJourneyMath.layer_kernel_str`, `{python} MobileNetJourneyMath.layer_out_channels_str`-output-channel layer and `{python} MobileNetJourneyMath.resnet_ops_reduction_mult_str` fewer operations than ResNet-50 at ImageNet scale (@sec-network-architectures) |
+| **Training**       | Throughput vs. Latency         | Trained at high-throughput batch sizes for a model that will serve single requests at low latency (@sec-model-training)                                                                                                                                                                                                                                                                                                                                            |
+| **Data Selection** | Capacity-Matched Augmentation  | Milder augmentation matched to a compact network's limited capacity, validated against deployment invariances such as device and lighting variation, at no inference cost (@sec-data-selection)                                                                                                                                                                                                                                                                    |
+| **Compression**    | Navigating the Pareto Frontier | INT8 Quantization: FP32 uses `{python} MobileNetJourneyMath.int8_fp32_reduction_mult_str` and FP16 uses `{python} MobileNetJourneyMath.int8_fp16_reduction_mult_str` the per-value storage of INT8, with accuracy revalidated per deployment (@sec-model-compression)                                                                                                                                                                                              |
+| **Acceleration**   | Honoring the Silicon Contract  | Mapping kernels to mobile neural processing units (NPUs) (for example, Apple Neural Engine) to maximize hardware execution efficiency (@sec-hardware-acceleration)                                                                                                                                                                                                                                                                                                 |
+| **Benchmarking**   | Component vs. End-to-End       | Confirming that compression and accelerator gains survive the full pipeline by separating accelerator latency from preprocessing and transfer, and rechecking INT8 accuracy on edge cases such as unusual lighting (@sec-benchmarking)                                                                                                                                                                                                                             |
+| **Serving**        | Respecting the Latency Budget  | $\text{p99} < 50$ ms constraint; optimizing preprocessing (resize/normalize) to avoid CPU bottlenecks (@sec-model-serving)                                                                                                                                                                                                                                                                                                                                         |
+| **Operations**     | Managing System Entropy        | Drift Monitoring: Detecting distribution shifts and tracking cohort-level accuracy across heterogeneous device populations and lighting conditions (@sec-ml-operations)                                                                                                                                                                                                                                                                                            |
 
 : **The Lighthouse Journey (MobileNetV2)**: Applying the book's nine phases to one model shows how decisions in one domain (for example, architecture) propagate constraints and opportunities into downstream domains (for example, hardware acceleration and monitoring). {#tbl-lighthouse-journey-mobilenet tbl-colwidths="[17,22,61]"}
 
@@ -209,11 +289,77 @@ Check that you can trace the system's dependencies, feedback loops, and request 
 
 Every lighthouse follows the same rule, where an optimization in one layer pays off only when the adjacent layers' physical and statistical constraints permit it. Case-by-case traces expose that coupling on five reference workloads, whereas engineering an unfamiliar workload requires extracting the general rules behind those traces.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: LIGHTHOUSE MODELS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Lighthouse Models: Constraint Propagation".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Reuse the peak ratio at fixed bandwidth.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckLighthouse:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    peak_ratio = PrecisionShift.peak_ratio
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    ridge_ratio = peak_ratio  # Bandwidth is unchanged.
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(abs(ridge_ratio - 2) < 0.01, "Self-check: Peak rate and ridge point must both double.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    activation_bits_str = fmt_int(PrecisionShift.activation_bits, commas=False)
+```
+
+::: {.quiz type="mcq" answer="B"}
+A team adds peak arithmetic throughput to a batch-one LLM decoder. What happens to token latency?
+
+a. It falls in proportion to the added peak arithmetic rate
+b. It stays nearly unchanged, because each token waits on weight reads
+c. It falls by half, because decode becomes compute-bound at batch one
+d. It rises, because faster arithmetic units add more memory traffic
+
+::: {.answer}
+Batch-one decode is bandwidth-bound: every token waits on HBM weight reads, so the data-movement term sets latency. A proportional gain would hold only for a compute-bound workload such as batched ResNet-50.
+
+*Learning Objective*: Predict the effect of added peak compute on bandwidth-bound decode.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A ResNet-50 layer on an H100 switches to INT8 arithmetic but keeps `{python} SelfCheckLighthouse.activation_bits_str`-bit activations. Why can it become bandwidth-bound?
+
+a. INT8 lowers the ridge point below the layer's intensity
+b. Halving weight bytes lowers the layer's arithmetic intensity
+c. INT8 weights push the layer past memory capacity
+d. Its intensity rises less than the ridge point does
+
+::: {.answer}
+INT8 doubles peak rate but not bandwidth, so the ridge point doubles. With `{python} SelfCheckLighthouse.activation_bits_str`-bit activations the bytes do not halve, so intensity rises less. Fewer bytes per weight raise intensity rather than lower it.
+
+*Learning Objective*: Predict how lower-precision arithmetic moves a layer's regime.
+:::
+:::
+
+::: {.quiz type="short"}
+After depthwise separable convolutions, profiling shows MobileNetV2's depthwise layers are bandwidth-bound on the phone. Why is INT8, not a further operation cut, the next lever?
+
+::: {.answer}
+A bandwidth-bound layer waits on bytes, so cutting operations buys little; INT8 cuts bytes per value. It pays only if the NPU runs INT8 operators natively and the gain survives preprocessing. Check that you matched the lever to bytes moved.
+
+*Learning Objective*: Explain why a regime change selects the next optimization lever.
+:::
+:::
+
 ## Thirteen Quantitative Principles {#sec-thirteen-quantitative-invariants-0dd2}
 
 Whether an engineer alters an embedding table layout in DLRM, doubles batch size in ResNet-50, or quantizes an attention layer from FP16 to INT8, the outcome follows from physical bounds, empirical trade-offs, and operational feedback rather than guesswork. Reasoning about those cross-layer effects before profiling is the job of the **thirteen quantitative principles**\index{Thirteen quantitative principles!framework} the book accumulated across its four parts (@tbl-thirteen-principles).
 
-The thirteen principles are not all the same kind of statement. Three are hard bounds (the Pareto frontier, the arithmetic intensity law, and Amdahl's Law) and two are decompositions (the iron law and the energy-movement principle). Two are fitted models (statistical drift and bias feedback) and two are policies whose parameters a product decision sets (the verification gap and the latency budget). Four are heuristics (data-as-code, data gravity, the silicon contract, and training-serving skew). The silicon contract is a heuristic because it predicts which resource an architecture saturates first, a prediction that the arithmetic intensity bound then tests. The Pareto frontier, by contrast, is a bound because no feasible design lies beyond it. Each principle box on the part pages names its kind, and each principle is reliable only within its stated assumptions.
+The thirteen principles are not all the same kind of statement. Three are hard bounds (the Pareto frontier, the arithmetic intensity law, and Amdahl's law) and two are decompositions (the iron law and the energy-movement principle). Two are fitted models (statistical drift and bias feedback) and two are policies whose parameters a product decision sets (the verification gap and the latency budget). Four are heuristics (data-as-code, data gravity, the silicon contract, and training-serving skew). The silicon contract is a heuristic because it predicts which resource an architecture saturates first, a prediction that the arithmetic intensity bound then tests. The Pareto frontier, by contrast, is a bound because no feasible design lies beyond it. Each principle box on the part pages names its kind, and each principle is reliable only within its stated assumptions.
 
 ```{python}
 #| echo: false
@@ -233,7 +379,7 @@ The thirteen principles are not all the same kind of statement. Three are hard b
 # │          constants for FP32 and FP16 from mlsysim.core.units.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import flop
-from mlsysim.fmt import fmt_int, fmt, fmt_multiple, fmt_multiple_range, check
+from mlsysim.fmt import fmt_int, fmt_math, fmt, fmt_multiple, fmt_multiple_range, check
 
 class EnergyMovementMath:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -241,10 +387,14 @@ class EnergyMovementMath:
     ENERGY_FLOP_FP32_PJ = Hardware.Tech.Op.FlopFp32.energy
     ENERGY_FLOP_FP16_PJ = Hardware.Tech.Op.FlopFp16.energy
     dram_access = ENERGY_DRAM_ACCESS_PJ
+    dram_energy_per_byte = Hardware.Tech.Memory.DRAM.energy_per_byte
     fp32_flop_energy = ENERGY_FLOP_FP32_PJ * flop
     fp16_flop_energy = ENERGY_FLOP_FP16_PJ * flop
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    access_width = dram_access / dram_energy_per_byte
+    dram_access_bytes = access_width.to("byte").magnitude
+    dram_access_bits = access_width.to("bit").magnitude
     dram_vs_fp32 = (dram_access / fp32_flop_energy).to("").magnitude
     dram_vs_fp16 = (dram_access / fp16_flop_energy).to("").magnitude
     dram_vs_fp32_display = round(dram_vs_fp32)
@@ -253,8 +403,11 @@ class EnergyMovementMath:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(100 <= dram_vs_fp32 <= 1000, "DRAM/FP32 energy ratio left expected range.")
     check(100 <= dram_vs_fp16 <= 1000, "DRAM/FP16 energy ratio left expected range.")
+    check(dram_vs_fp32_display < dram_vs_fp16_display, "Prose: FP32 sets the lower endpoint and cheaper FP16 the upper")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dram_access_bits_str = fmt_int(dram_access_bits, commas=False)
+    dram_access_math = fmt_math(rf"{fmt_int(dram_access_bytes)}\,\EnergyPerByteMoved")
     dram_vs_range_mult_str = fmt_multiple_range(
         dram_vs_fp32_display,
         dram_vs_fp16_display,
@@ -263,21 +416,21 @@ class EnergyMovementMath:
     )
 ```
 
-| **#**                           | **Principle**                    | **Part**          | **Core Equation/Statement**                                                                                                                                                                                                             | **What It Predicts**                                                                       |
-|:--------------------------------|:---------------------------------|:------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------|
-| \ref{pri-data-as-code}          | Data-as-Code Principle           | I: Foundations    | Learned behavior $\approx\text{Train}$(training data, training procedure)                                                                                                                                                               | Data changes behavior; other inputs also matter                                            |
-| \ref{pri-data-gravity}          | Data-Gravity Principle           | I: Foundations    | Move compute toward data when repeated transfer costs exceed placement costs                                                                                                                                                            | Depends on volume, reuse, network, and compute mobility                                    |
-| \ref{pri-iron-law}              | Iron Law of ML Systems           | II: Development   | $\Time=\DataVolume/\Bandwidth+\Operations/(\PeakRate \cdot \EfficiencyHw)+\Latency$; overlap ranges from max to sum                                                                                                                     | D·A·M factors multiply; stages add or overlap                                              |
-| \ref{pri-silicon-contract}      | Silicon Contract                 | II: Development   | Each architecture saturates one resource (compute, bandwidth, or capacity) first                                                                                                                                                        | Design must target the resource saturated first                                            |
-| \ref{pri-pareto-frontier}       | Pareto Frontier                  | III: Optimization | No feasible point is at least as good on every objective and strictly better on one                                                                                                                                                     | Along the frontier, improving one objective worsens another                                |
-| \ref{pri-arithmetic-intensity}  | Arithmetic Intensity Law         | III: Optimization | $\AttainableComputeRate \le \min(\PeakRate,\; \ArithmeticIntensity \times \Bandwidth)$                                                                                                                                                  | More compute cannot raise a bandwidth ceiling                                              |
-| \ref{pri-energy-movement}       | Energy-Movement Principle        | III: Optimization | $\TotalEnergy\approx \DataVolume\times \EnergyPerByteMoved+\Operations\times \EnergyPerOperation$; 32-bit dynamic RAM (DRAM) access ($4\,\EnergyPerByteMoved$) to FLOP cost ratio: `{python} EnergyMovementMath.dram_vs_range_mult_str` | Total energy depends on bytes moved, operations, and per-event costs                       |
-| \ref{pri-amdahl}                | Amdahl's Law                     | III: Optimization | $\text{Speedup} = \frac{1}{(1-\ParallelFraction) + \frac{\ParallelFraction}{\AcceleratedFractionSpeedup}}$                                                                                                                              | For fixed work, the serial fraction caps parallelism gains                                 |
-| \ref{pri-verification-gap}      | Verification Gap                 | IV: Deployment    | Deployment-population success probability must meet the specified target at the stated task-error tolerance                                                                                                                             | Specify distance, tolerance, population, and required success probability                  |
-| \ref{pri-statistical-drift}     | Statistical Drift Diagnostic     | IV: Deployment    | $\AccuracyAfterDeployment(\DeploymentAge)\approx\InitialAccuracy-\FittedSensitivity\cdot\StatisticalDivergence$                                                                                                                         | A local fit; drift need not lower quality                                                  |
-| \ref{pri-training-serving-skew} | Training-Serving Skew Diagnostic | IV: Deployment    | $\TrainingServingSkew=\mathbb{E}[\lvert \ServingPathPredictor(\ModelInput)-\TrainingPathPredictor(\ModelInput)\rvert]$                                                                                                                  | Output mismatch signals risk, not accuracy loss                                            |
-| \ref{pri-latency-budget}        | Latency Budget Principle         | IV: Deployment    | $\Pr[\EndToEndRequestLatency\le \CompletionDeadline]\ge \TargetCompletionQuantile$, where $\EndToEndRequestLatency$ sums the request-path delays                                                                                        | The product SLO selects $\TargetCompletionQuantile$ and the deadline $\CompletionDeadline$ |
-| \ref{pri-bias-feedback}         | Bias Feedback Model              | IV: Deployment    | $\GroupDisparity(\FeedbackIntervalCount)\approx\GroupDisparity(0)\BiasFeedbackFactor^{\FeedbackIntervalCount}$ with fitted $\BiasFeedbackFactor$                                                                                        | Feedback may amplify harm; measure and intervene                                           |
+| **#**                           | **Principle**                    | **Part**          | **Core Equation/Statement**                                                                                                                                                                                                                                                                                   | **What It Predicts**                                                                       |
+|:--------------------------------|:---------------------------------|:------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------|
+| \ref{pri-data-as-code}          | Data-as-Code Principle           | I: Foundations    | Learned behavior $\approx\text{Train}$(training data, training procedure)                                                                                                                                                                                                                                     | Data changes behavior; other inputs also matter                                            |
+| \ref{pri-data-gravity}          | Data-Gravity Principle           | I: Foundations    | Move compute toward data when repeated transfer costs exceed placement costs                                                                                                                                                                                                                                  | Depends on volume, reuse, network, and compute mobility                                    |
+| \ref{pri-iron-law}              | Iron Law of ML Systems           | II: Development   | $\Time=\DataVolume/\Bandwidth+\Operations/(\PeakRate \cdot \EfficiencyHw)+\Latency$; overlap ranges from max to sum                                                                                                                                                                                           | D·A·M factors multiply; stages add or overlap                                              |
+| \ref{pri-silicon-contract}      | Silicon Contract                 | II: Development   | Each architecture saturates one resource (compute, bandwidth, or capacity) first                                                                                                                                                                                                                              | Design must target the resource saturated first                                            |
+| \ref{pri-pareto-frontier}       | Pareto Frontier                  | III: Optimization | No feasible point is at least as good on every objective and strictly better on one                                                                                                                                                                                                                           | Along the frontier, improving one objective worsens another                                |
+| \ref{pri-arithmetic-intensity}  | Arithmetic Intensity Law         | III: Optimization | $\AttainableComputeRate \le \min(\PeakRate,\; \ArithmeticIntensity \times \Bandwidth)$                                                                                                                                                                                                                        | More compute cannot raise a bandwidth ceiling                                              |
+| \ref{pri-energy-movement}       | Energy-Movement Principle        | III: Optimization | $\TotalEnergy\approx \DataVolume\times \EnergyPerByteMoved+\Operations\times \EnergyPerOperation$; `{python} EnergyMovementMath.dram_access_bits_str`-bit dynamic RAM (DRAM) access (`{python} EnergyMovementMath.dram_access_math`) to FLOP cost ratio: `{python} EnergyMovementMath.dram_vs_range_mult_str` | Total energy depends on bytes moved, operations, and per-event costs                       |
+| \ref{pri-amdahl}                | Amdahl's Law                     | III: Optimization | $\text{Speedup} = \frac{1}{(1-\ParallelFraction) + \frac{\ParallelFraction}{\AcceleratedFractionSpeedup}}$                                                                                                                                                                                                    | For fixed work, the serial fraction caps parallelism gains                                 |
+| \ref{pri-verification-gap}      | Verification Gap                 | IV: Deployment    | Deployment-population success probability must meet the specified target at the stated task-error tolerance                                                                                                                                                                                                   | Specify distance, tolerance, population, and required success probability                  |
+| \ref{pri-statistical-drift}     | Statistical Drift Diagnostic     | IV: Deployment    | $\AccuracyAfterDeployment(\DeploymentAge)\approx\InitialAccuracy-\FittedSensitivity\cdot\StatisticalDivergence$                                                                                                                                                                                               | A local fit; drift need not lower quality                                                  |
+| \ref{pri-training-serving-skew} | Training-Serving Skew Diagnostic | IV: Deployment    | $\TrainingServingSkew=\mathbb{E}[\lvert \ServingPathPredictor(\ModelInput)-\TrainingPathPredictor(\ModelInput)\rvert]$                                                                                                                                                                                        | Output mismatch signals risk, not accuracy loss                                            |
+| \ref{pri-latency-budget}        | Latency Budget Principle         | IV: Deployment    | $\Pr[\EndToEndRequestLatency\le \CompletionDeadline]\ge \TargetCompletionQuantile$, where $\EndToEndRequestLatency$ sums the request-path delays                                                                                                                                                              | The product SLO selects $\TargetCompletionQuantile$ and the deadline $\CompletionDeadline$ |
+| \ref{pri-bias-feedback}         | Bias Feedback Model              | IV: Deployment    | $\GroupDisparity(\FeedbackIntervalCount)\approx\GroupDisparity(0)\BiasFeedbackFactor^{\FeedbackIntervalCount}$ with fitted $\BiasFeedbackFactor$                                                                                                                                                              | Feedback may amplify harm; measure and intervene                                           |
 
 : **Thirteen Quantitative Principles**: Each tool appears in the part where its governing constraint or diagnostic use first becomes visible. The collection combines bounds, decompositions, fitted models, policy requirements, and heuristics. Each row holds under its stated assumptions; together they provide a shared analytical vocabulary for system design, optimization, and deployment. {#tbl-thirteen-principles tbl-colwidths="[3,15,13,39,30]"}
 
@@ -285,13 +438,13 @@ class EnergyMovementMath:
 
 The thirteen principles are not independent axioms. The conservation-of-complexity heuristic\index{Conservation of complexity!meta-principle}[^fn-conservation-complexity-heuristic] introduced in Part I connects them into an integrated framework, because the complexity a decision displaces usually lands under another principle. The heuristic holds that simplifying one part of a system tends to move complexity to another part rather than remove it. In Part III, model compression demonstrated this displacement at the scale of a single model: pruning sacrifices capacity, quantization sacrifices precision, and distillation expends training compute. At the scale of the entire system the discipline is the same. After any local simplification, trace where the displaced complexity has migrated. The heuristic serves as a diagnostic rather than a physical conservation law. Accidental complexity, work the task never required such as an oversized model, can be removed outright by thoughtful design. Systemic complexity, which the task itself demands, often shifts elsewhere instead, as when quantizing a model moves it into validation.
 
-[^fn-conservation-complexity-heuristic]: **Conservation-of-complexity heuristic**\index{Conservation of complexity!heuristic limits}: Tesler's Law\index{Tesler's law!conservation of complexity}, a design aphorism, says that an application's irreducible complexity must be handled somewhere in the interaction among user, application, and platform [@tesler1984complexity]. Extending it to all ML-system complexity is an analogy, which is why the heuristic directs a search for displaced costs rather than guaranteeing that an equal compensating cost exists.
+[^fn-conservation-complexity-heuristic]: **Conservation-of-complexity heuristic**\index{Conservation of complexity!heuristic limits}: Tesler's law\index{Tesler's law!conservation of complexity}, a design aphorism, says that an application's irreducible complexity must be handled somewhere in the interaction among user, application, and platform [@tesler1984complexity]. Extending it to all ML-system complexity is an analogy, which is why the heuristic directs a search for displaced costs rather than guaranteeing that an equal compensating cost exists.
 
-The part pages introduced the principles in the order the book needed them. Read together, they sort more usefully by the three questions the introduction asked of every ML system (@sec-introduction-summary-385d): what shapes its predictions, what limits its execution, and what evidence supports its deployment. The three groupings that follow keep each principle's number, so every principle can still be found on its part page. Only two principles move away from the others of their part. Data gravity (2) joins the execution principles because it decides where computation runs, and bias feedback (13) joins data-as-code because it changes the data the next model learns from.
+The part pages introduced the principles in the order the book needed them. Read together, they sort more usefully by the three questions the introduction asked of every ML system (@sec-introduction-summary-385d): what shapes its predictions, what limits its execution, and what evidence supports its deployment. The three groupings that follow keep each principle's number, so every principle can still be found on its part page. Only two principles move away from the others of their part. Data gravity (principle \ref{pri-data-gravity}) joins the execution principles because it decides where computation runs, and bias feedback (principle \ref{pri-bias-feedback}) joins data-as-code because it changes the data the next model learns from.
 
 ### What shapes predictions (principles 1 and 13) {.unnumbered}
 
-A single change to a data-cleaning filter can alter what a model predicts without touching a line of model code, and an automated credit model can satisfy every throughput and convergence target while systematically compounding disparities against underserved groups across retraining cycles. The data-as-code principle\index{Data-as-code principle!logical program} (\ref{pri-data-as-code}) explains the first behavior: because the training dataset dictates learned behavior, a modification to data curation is a behavioral change requiring the same rigorous versioning, code review, and regression testing applied to source code.
+A single change to a data-cleaning filter can alter what a model predicts without touching a line of model code, and an automated credit model can satisfy every throughput and convergence target while systematically compounding disparities against underserved groups across retraining cycles. Data as code\index{Data-as-code principle!logical program} (principle \ref{pri-data-as-code}) explains the first behavior: because the training dataset dictates learned behavior, a modification to data curation is a behavioral change requiring the same rigorous versioning, code review, and regression testing applied to source code.
 
 The bias feedback model\index{Bias feedback model!disparity amplification} (principle \ref{pri-bias-feedback}) extends that dependency past launch, because a deployed model's predictions shape the data its successor trains on. It treats disparity as a quantity that compounds across retraining cycles at a fitted rate, turning fairness into a stability question about the deployment loop that must be intercepted by disaggregated monitoring rather than discovered in aggregate accuracy. Once the data that shapes predictions is fixed, the next question is what physical bounds govern the work of training and running the model on that data.
 
@@ -301,7 +454,7 @@ The bias feedback model\index{Bias feedback model!disparity amplification} (prin
 
 ### What limits execution (principles 2–8) {.unnumbered}
 
-Moving a petabyte-scale dataset between cloud regions costs days of transfer time and substantial egress fees, which readily justifies moving compute to the data rather than the reverse. The data-gravity principle\index{Data gravity principle!physical anchor} (\ref{pri-data-gravity}) formalizes this placement constraint: where data volume resides dictates where computation can affordably execute.
+Moving a petabyte-scale dataset between cloud regions costs days of transfer time and substantial egress fees, which readily justifies moving compute to the data rather than the reverse. Data gravity\index{Data gravity principle!physical anchor} (principle \ref{pri-data-gravity}) formalizes this placement constraint: where data volume resides dictates where computation can affordably execute.
 
 ::: {.column-margin .margin-pointer}
 ↩ The transfer time and egress cost that make a large dataset the gravitational center of an architecture are established in @sec-ml-systems-cloud-infrastructure-scale-f0b1.
@@ -317,13 +470,13 @@ Once placement fixes where the data sits, the iron law (principle \ref{pri-iron-
 
 The remaining four principles of the second question build on one another. The Pareto frontier\index{Pareto frontier!multi-objective optimization} (principle \ref{pri-pareto-frontier}) identifies the designs that no alternative beats on every objective at once, so improving one objective along the frontier requires a trade-off against another within the same feasible design set. The arithmetic intensity law\index{Arithmetic intensity!bottleneck diagnosis} (principle \ref{pri-arithmetic-intensity}) then diagnoses, for each candidate design on that frontier, whether compute or bandwidth caps the speed of its kernels on the target machine.
 
-Moving data through memory costs energy as well as time. The energy-movement principle\index{Energy-movement principle!data locality} (\ref{pri-energy-movement}) captures that cost by combining per-event costs with event counts. Under the reference energy constants, one 32-bit DRAM access costs about `{python} EnergyMovementMath.dram_vs_range_mult_str` as much as one arithmetic operation. The DRAM-versus-FP32 ratio from hardware acceleration (@sec-hardware-acceleration) sits at the lower end of that range, and the cheaper FP16 operation sets the upper end. Which cost dominates a whole workload still depends on how many of each event occur. Even after memory traffic and kernel execution are tuned, Amdahl's Law\index{Amdahl's law!preprocessing bottleneck} (principle \ref{pri-amdahl}) sets the ceiling on any parallelism gain, explaining why data loading and preprocessing can become bottlenecks in highly optimized systems.
+Moving data through memory costs energy as well as time. The energy-movement decomposition\index{Energy-movement principle!data locality} (principle \ref{pri-energy-movement}) captures that cost by combining per-event costs with event counts. Under the reference energy constants, one `{python} EnergyMovementMath.dram_access_bits_str`-bit DRAM access costs about `{python} EnergyMovementMath.dram_vs_range_mult_str` as much as one arithmetic operation. The DRAM-versus-FP32 ratio derived in @sec-hardware-acceleration sits at the lower end of that range, and the cheaper FP16 operation sets the upper end. Which cost dominates a whole workload still depends on how many of each event occur. Even after memory traffic and kernel execution are tuned, Amdahl's law\index{Amdahl's law!preprocessing bottleneck} (principle \ref{pri-amdahl}) sets the ceiling on any parallelism gain, explaining why data loading and preprocessing can become bottlenecks in highly optimized systems.
 
 ::: {.column-margin .margin-pointer}
 ↩ The compute-versus-bandwidth-boundary and hardware balance ($\RooflineRidgePoint$) are established in @sec-hardware-acceleration-hardware-balance.
 :::
 
-MobileNetV2 touches all four. Depthwise separable convolutions move the Pareto frontier, buying far fewer operations for a small loss in accuracy [@sandler2018]. INT8 quantization\index{INT8 quantization!bandwidth trade-off} exploits the arithmetic intensity law by raising arithmetic intensity through reduced memory traffic [@jacob2018]. The energy it saves follows the energy-movement principle because fewer bytes move, provided the NPU executes the INT8 operators natively, while Amdahl's Law bounds end-to-end speedup when host-side preprocessing remains unaccelerated. Microcontroller workloads such as KWS compress these trade-offs further, operating under sub-megabyte memories that leave little room for avoidable overhead.
+MobileNetV2 touches all four. Depthwise separable convolutions move the Pareto frontier, buying far fewer operations for a small loss in accuracy [@sandler2018]. INT8 quantization\index{INT8 quantization!bandwidth trade-off} exploits the arithmetic intensity law by raising arithmetic intensity through reduced memory traffic [@jacob2018]. The energy it saves follows the energy-movement principle because fewer bytes move, provided the NPU executes the INT8 operators natively, while Amdahl's law bounds end-to-end speedup when host-side preprocessing remains unaccelerated. Microcontroller workloads such as KWS compress these trade-offs further, operating under sub-megabyte memories that leave little room for avoidable overhead.
 
 ::: {.column-margin .margin-pointer}
 ↩ Compression moves a model along the accuracy-efficiency frontier, as established in @sec-model-compression-balancing-tradeoffs-6ae3.
@@ -349,7 +502,7 @@ Although the three questions group the thirteen principles by job, a single engi
 
 The opening fleet failure escaped at exactly this verification step. Compression testing accepted the quantized model on images from the evaluation pipeline, while the firmware path presented a different population. The training-serving skew diagnostic (principle \ref{pri-training-serving-skew}), comparing model outputs from the two preprocessing paths on the same captured inputs, is the measurement that would have exposed the mismatch before the affected cohort did. In that comparison the evaluation pipeline, which produced the calibration images, plays the role the diagnostic assigns to the training path, and the firmware path plays the serving path. The verification gap names why the failure escaped; the skew diagnostic names how to catch it.
 
-The trace touched seven of the thirteen principles, and a different decision would have touched a different set. Had the same model moved off the device to a cloud endpoint, data placement (principle \ref{pri-data-gravity}) would have entered, because every input image would then cross the network. Had preprocessing stayed on the host CPU while the NPU ran the faster INT8 kernels, Amdahl's Law (principle \ref{pri-amdahl}) would have bounded how much of that speedup the request path could see. The principles activate in turn as a decision moves from model representation to hardware execution to production validation, so a deployment proposal can be checked against the same principles before anyone writes code.
+The trace touched seven of the thirteen principles, and a different decision would have touched a different set. Had the same model moved off the device to a cloud endpoint, data placement (principle \ref{pri-data-gravity}) would have entered, because every input image would then cross the network. Had preprocessing stayed on the host CPU while the NPU ran the faster INT8 kernels, Amdahl's law (principle \ref{pri-amdahl}) would have bounded how much of that speedup the request path could see. The principles activate in turn as a decision moves from model representation to hardware execution to production validation, so a deployment proposal can be checked against the same principles before anyone writes code.
 
 ::: {#chk-conclusion-applying-invariants .callout-checkpoint title="Applying the principles"}
 
@@ -365,7 +518,7 @@ A colleague proposes quantizing your model from FP16 to INT8 to reduce serving c
 
 :::
 
-In the part order of @tbl-thirteen-principles, the principles form a cycle rather than a pipeline (@fig-invariants-cycle), a property that the three-question grouping hides. The deployment principles (9–13) turn runtime telemetry into evidence that sends work back to the data foundations, through remediations such as canary rollbacks, fallback heuristics, dataset augmentation, model retraining, or kernel retuning, so each production lesson becomes the starting condition of the next design pass. Bias feedback (13) belongs with them because its feedback factor can be fitted only from retraining cycles after the model is serving. The conservation-of-complexity heuristic sits at the center of that cycle because every pass around it asks where the complexity displaced by the previous decision has landed.
+In the part order of @tbl-thirteen-principles, the principles form a cycle rather than a pipeline (@fig-invariants-cycle), a property that the three-question grouping hides. The deployment principles (9–13) turn runtime telemetry into evidence that sends work back to the data foundations, through remediations such as canary rollbacks, fallback heuristics, dataset augmentation, model retraining, or kernel retuning, so each production lesson becomes the starting condition of the next design pass. Bias feedback (principle \ref{pri-bias-feedback}) belongs with them because its feedback factor can be fitted only from retraining cycles after the model is serving. The conservation-of-complexity heuristic sits at the center of that cycle because every pass around it asks where the complexity displaced by the previous decision has landed.
 
 ::: {#fig-invariants-cycle fig-env="figure" fig-pos="htb" fig-cap="**The Cycle of ML Systems (13 Principles)**: A four-phase systems engineering lifecycle organized around the conservation-of-complexity heuristic. The phases connect in a feedback cycle, and the thirteen principles sit along the transitions by the part that develops them, spanning bounds, decompositions, fitted models, policy requirements, and design heuristics whose assumptions must be checked. Icons mark the phases: bricks for the data foundations, a neural network for model development, a battery for the efficiency budget of optimization, and a rocket for launch into deployment." fig-alt="Clockwise circular diagram with four phases: Foundations (Data), Development (Model), Optimization (Efficiency), and Deployment (Operations). Arrows connect Foundations to Development, Development to Optimization, Optimization to Deployment, and Deployment back to Foundations. The transitions are labeled 1–2 Data as Code and data gravity; 3–4 iron law and Silicon Contract; 5–8 Pareto Frontier, Arithmetic Intensity, Energy-Movement, and Amdahl’s Law; and 9–13 verification gap, Statistical Drift, Skew Diagnostic, Latency Budget, and Bias Feedback. A dashed center circle is labeled Conservation of Complexity."}
 
@@ -674,6 +827,81 @@ arc[radius=\radius, start angle=160, end angle= 114];
 
 The diagnostic framework is collected for reference in @sec-appdx-dam-taxonomy, and the reference constants for back-of-the-envelope calculations appear in @sec-appdx-system-assumptions. Tracing a quantization proposal through those principles tests a single design change, whereas a live service must sustain an entire deployment across months of changing traffic and hardware load.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: THIRTEEN QUANTITATIVE PRINCIPLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Thirteen Quantitative Principles".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckThirteenQuantitativeInvariants:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    operations_per_access = 100  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    movement_ratio = EnergyMovementMath.dram_vs_fp32 / operations_per_access
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(movement_ratio > 1, "Movement must cost more than arithmetic in this example.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    access_cost_str = fmt_int(EnergyMovementMath.dram_vs_fp32_display, commas=False)
+    operations_str = fmt_int(operations_per_access, commas=False)
+    movement_ratio_str = fmt(movement_ratio, precision=1)
+    arithmetic_energy_math = fmt_math(rf"{operations_str} \times 1 = {operations_str}")
+    movement_energy_ratio_math = fmt_math(rf"{access_cost_str}/{operations_str} \approx {movement_ratio_str}")
+```
+
+::: {.quiz type="mcq" answer="D"}
+Why is the silicon contract classed as a heuristic rather than a hard bound?
+
+a. Its parameters are set by a product decision such as an SLO
+b. It holds only for mobile NPUs and not data-center accelerators
+c. It is fitted from labeled outcomes gathered after deployment
+d. It predicts the saturated resource; the intensity bound then tests it
+
+::: {.answer}
+The silicon contract predicts which resource an architecture saturates first, and the arithmetic intensity law checks that prediction. Product-set parameters mark the policy principles, the verification gap and latency budget, not the heuristics.
+
+*Learning Objective*: Distinguish a heuristic principle from bounds, policies, and fitted models.
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: Quantizing a model to INT8 removes complexity from the system instead of moving it elsewhere.
+
+::: {.answer}
+False. Quantization gives up numerical precision, so complexity moves into validating accuracy. Only accidental complexity, such as an oversized model, can be removed outright.
+
+*Learning Objective*: Distinguish removable accidental complexity from displaced systemic complexity.
+:::
+:::
+
+::: {.quiz type="fill"}
+One `{python} EnergyMovementMath.dram_access_bits_str`-bit DRAM access costs about `{python} SelfCheckThirteenQuantitativeInvariants.access_cost_str` times an FP32 operation. A kernel performs `{python} SelfCheckThirteenQuantitativeInvariants.operations_str` FP32 operations per DRAM access, so its movement energy is about ____ times its arithmetic energy.
+
+::: {.answer}
+`{python} SelfCheckThirteenQuantitativeInvariants.movement_ratio_str`\. Per access, movement costs `{python} SelfCheckThirteenQuantitativeInvariants.access_cost_str` units and arithmetic `{python} SelfCheckThirteenQuantitativeInvariants.arithmetic_energy_math` units, so `{python} SelfCheckThirteenQuantitativeInvariants.movement_energy_ratio_math`; event counts decide which cost dominates.
+
+*Learning Objective*: Calculate which energy term dominates from per-event costs and counts.
+:::
+:::
+
+::: {.quiz type="short"}
+What comparison would have exposed the composite fleet failure's preprocessing mismatch before the affected cohort did?
+
+::: {.answer}
+Run the same captured inputs through the evaluation preprocessing path and the firmware path, then compare model outputs, as the training-serving skew diagnostic does. Check that you named both paths and the same inputs.
+
+*Learning Objective*: Apply the skew diagnostic to catch a preprocessing mismatch.
+:::
+:::
+
 ## The Dual Mandate Revisited {#sec-principles-practice-1005}
 
 A recommendation model that ranks well on launch day can, six months later, be serving a population that its own rankings shaped, on hardware whose cost per query decides whether the service survives. The introduction named this pair of demands the dual mandate, and the thirteen principles make both halves measurable end to end on the book's lighthouses.
@@ -688,19 +916,90 @@ DLRM carries the first half, because a recommendation service can pass its offli
 
 ### Physical deliverability {.unnumbered}
 
-GPT-2 and its larger decoder-only descendants carry the second half of the dual mandate, showing how physical limits survive scale. Because batch-one autoregressive decode reads every weight once while performing only about two FLOPs per parameter, its arithmetic intensity sits far left of the accelerator ridge point (principle \ref{pri-arithmetic-intensity}, @sec-network-architectures-inference-memory-bandwidth-wall-98d1), leaving both token step time under the iron law (principle \ref{pri-iron-law}, @sec-hardware-acceleration-optimization-intensity-regime-cb3a) and per-token energy under the energy-movement principle (\ref{pri-energy-movement}, @sec-hardware-acceleration-evolution-hardware-specialization-fdb7) governed by off-chip memory traffic rather than peak arithmetic throughput (principle \ref{pri-silicon-contract}). Sharding weights across accelerators raises peak compute and memory bandwidth together without moving that ridge, so compute-only kernel tuning cannot lower the weight-streaming floor. Deliverable throughput instead responds to the levers that change bytes moved per token: supported weight quantization shrinks the payload per step, and batching amortizes one weight read across multiple concurrent requests.
+```{python}
+#| echo: false
+#| label: conclusion-decode-intensity
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ BATCH-ONE DECODE INTENSITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Physical deliverability paragraph and its margin pointer.
+# │ Goal:    Explain why streaming weights limits batch-one decode.
+# │ Show:    FLOPs per parameter and FLOPs per byte at FP16.
+# │ How:     Divide the decode operation count per weight by its byte width.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Literature
+from mlsysim.core.units import BYTES_FP16
+from mlsysim.fmt import check, fmt_int, fmt_word
+
+class DecodeIntensity:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    flops_per_parameter = Literature.Chinchilla.DecodeConstant
+    weight_bytes = BYTES_FP16.to("byte").magnitude
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    flops_per_byte = flops_per_parameter / weight_bytes
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(flops_per_byte == 1, "Prose: batch-one FP16 decode yields one FLOP per byte")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    flops_per_parameter_word_str = fmt_word(flops_per_parameter)
+    flops_per_byte_str = fmt_int(flops_per_byte)
+```
+
+GPT-2 and its larger decoder-only descendants carry the second half of the dual mandate, showing how physical limits survive scale. Because batch-one autoregressive decode reads every weight once while performing only about `{python} DecodeIntensity.flops_per_parameter_word_str` FLOPs per parameter, its arithmetic intensity sits far left of the accelerator ridge point (principle \ref{pri-arithmetic-intensity}). Both token step time under the iron law (principle \ref{pri-iron-law}) and per-token energy under the energy-movement decomposition (principle \ref{pri-energy-movement}) are therefore governed by off-chip memory traffic rather than peak arithmetic throughput (principle \ref{pri-silicon-contract}). Sharding weights across accelerators raises peak compute and memory bandwidth together without moving that ridge, so compute-only kernel tuning cannot lower the weight-streaming floor. Deliverable throughput instead responds to the levers that change bytes moved per token: supported weight quantization shrinks the payload per step, and batching amortizes one weight read across multiple concurrent requests.
 
 ::: {.column-margin .margin-pointer}
-↩ The intensity of batch-one decode, about 1 FLOP/byte in FP16 because each weight read feeds a single multiply-accumulate, is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
+↩ The intensity of batch-one decode, about `{python} DecodeIntensity.flops_per_byte_str` FLOP/byte in FP16 because each weight read feeds a single multiply-accumulate, is established in @sec-network-architectures-inference-memory-bandwidth-wall-98d1.
 :::
 
-At the service level, the latency budget (principle \ref{pri-latency-budget}) bounds how far batching can go. Larger batches raise throughput, yet every request admitted into a batch waits behind long prompts and ongoing generations, pushing tail quantiles such as p99 time to first token far above the mean [@dean2013]. Because production benchmarks and SLO windows (@sec-benchmarking) commit to that tail quantile rather than the average, serving policies must trade throughput against queueing headroom and stop batching before tail latency breaches its deadline (@sec-model-serving-tail-latency-5376).
+At the service level, the latency budget (principle \ref{pri-latency-budget}) bounds how far batching can go. Larger batches raise throughput, yet every request admitted into a batch waits behind long prompts and ongoing generations, pushing tail quantiles such as p99 time to first token far above the mean [@dean2013]. Because production benchmarks and SLO windows (@sec-benchmarking) commit to that tail quantile rather than the average, serving policies must trade throughput against queueing headroom and stop batching before tail latency breaches its deadline.
 
 ::: {.column-margin .margin-pointer}
 ↩ The queueing model that relates utilization to tail latency, and the service-time assumptions under which its p99 estimate holds, is established in @sec-model-serving-tail-latency-5376.
 :::
 
 The two traces use different principles, but they share one discipline: name the limiting term, measure it, and budget for it. Scale keeps working only if the system can afford it and its results can still be trusted, and the next test of that discipline is whether the same principles forecast where constraints will tighten in emerging deployments.
+
+::: {.quiz type="mcq" answer="B"}
+In a deployed recommender, why can the disparity between creators compound across retraining cycles?
+
+a. Embedding tables for popular creators outgrow one accelerator's memory
+b. Exposed items generate the engagement data that earns more exposure
+c. Offline training and online lookups compute one feature differently
+d. Seasonal changes in user behavior shift input feature distributions
+
+::: {.answer}
+Under the bias feedback model, today's ranking shapes the successor's training data, so disparity compounds by a fitted factor each cycle. A feature computed differently offline and online is training-serving skew, an internal divergence rather than a loop.
+
+*Learning Objective*: Explain how the bias feedback loop amplifies recommender disparity.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+A team wants more tokens per second from batch-one GPT-2 decode. Which lever directly attacks its limiting term?
+
+a. Tuning matrix kernels to raise the achieved arithmetic rate
+b. Sharding weights so the ridge point moves to lower intensity
+c. Quantizing weights so each decode step reads fewer bytes
+d. Switching to an accelerator with higher peak FLOP/s and equal bandwidth
+
+::: {.answer}
+Decode does about `{python} DecodeIntensity.flops_per_parameter_word_str` FLOPs per parameter per weight read, so it sits far left of the ridge and weight bytes set step time. Sharding raises compute and bandwidth together, which leaves the ridge where it was.
+
+*Learning Objective*: Choose a decode lever that reduces bytes moved per token.
+:::
+:::
+
+::: {.quiz type="short"}
+Larger batches raise GPT-2 decode throughput. Why does the latency budget cap how far batching can go?
+
+::: {.answer}
+Admitted requests wait behind long prompts and ongoing generations, pushing p99 time to first token far above the mean. The SLO commits to that tail, so batching stops before the deadline. Check that you linked batching to tail waiting.
+
+*Learning Objective*: Explain why a tail-latency SLO bounds batch size.
+:::
+:::
 
 ## Future Directions {#sec-future-directions-01df}
 
@@ -768,7 +1067,7 @@ At the opposite extreme, TinyML and embedded systems, the domain of the keyword 
 
 A related frontier is embodied AI\index{Physical AI!real-time control constraints} and robotics, where models execute inside closed-loop sensorimotor control cycles. In this regime, the deadline $\CompletionDeadline$ of the latency budget (principle \ref{pri-latency-budget}) becomes a hard real-time safety constraint, because a tail-latency spike can cause mechanical instability or collision. Continuous high-bandwidth sensor streaming also competes directly with model weight traffic across constrained on-device memory buses.
 
-Generative AI stresses all of these regimes at once. Autoregressive decode of the GPT-2/Llama family is bandwidth-bound at low batch, as the token estimate showed, and the serving responses to that bound each attack the limiting term in a different way. Batching raises weight reuse. Speculative decoding spends surplus compute on a small draft model that proposes several tokens, which the target model then checks together in one pass, so each pass over the target's weights can yield more than one token. Prefill, the phase that processes the whole prompt in parallel before decode begins, reuses each weight across every prompt token, so a sufficiently long prompt shifts it toward the compute ceiling instead, and the same model crosses regimes within a single request.
+Generative AI stresses all of these regimes at once. Autoregressive decode of the GPT-2/Llama family is bandwidth-bound at low batch, and the serving responses to that bound each attack the limiting term in a different way. Batching raises weight reuse. Speculative decoding spends surplus compute on a small draft model that proposes several tokens, which the target model then checks together in one pass, so each pass over the target's weights can yield more than one token. Prefill, the phase that processes the whole prompt in parallel before decode begins, reuses each weight across every prompt token, so a sufficiently long prompt shifts it toward the compute ceiling instead, and the same model crosses regimes within a single request.
 
 ::: {.column-margin .margin-pointer}
 ↩ Continuous batching, key-value cache management, and speculative decoding for language model serving are established in @sec-model-serving-llm-serving-b8bf.
@@ -796,7 +1095,7 @@ Robust systems are the prerequisite for deploying AI in domains where technical 
 ↩ The lab-to-field gap in the diabetic retinopathy screening case, where field images fall outside the training distribution, is established in @sec-ml-workflow-bridging-laboratory-realworld-data-e5b6.
 :::
 
-Scientific discovery workloads such as protein structure prediction can demand sustained training or inference throughput, so the iron law (principle \ref{pri-iron-law}) and the silicon contract (principle \ref{pri-silicon-contract}) decide how much of a search space a fixed compute budget can explore. Healthcare stresses the deployment principles instead. Calibrated uncertainty, external validation at each new site, clinical review, and continuous monitoring become safety requirements, because a diagnostic model trained on one hospital's population may degrade at another with different demographics, disease prevalence, or imaging equipment. A climate model that produces confident but uncalibrated projections carries the same verification problem into policy, where an overconfident forecast can steer decisions that are slow and costly to reverse. Personalized education stresses data governance and the data-as-code principle (\ref{pri-data-as-code}), since the student-interaction records that drive personalization are both sensitive and, in effect, the program the model learns from.
+Scientific discovery workloads such as protein structure prediction can demand sustained training or inference throughput, so the iron law (principle \ref{pri-iron-law}) and the silicon contract (principle \ref{pri-silicon-contract}) decide how much of a search space a fixed compute budget can explore. Healthcare stresses the deployment principles instead. Calibrated uncertainty, external validation at each new site, clinical review, and continuous monitoring become safety requirements, because a diagnostic model trained on one hospital's population may degrade at another with different demographics, disease prevalence, or imaging equipment. A climate model that produces confident but uncalibrated projections carries the same verification problem into policy, where an overconfident forecast can steer decisions that are slow and costly to reverse. Personalized education stresses data governance and data as code (principle \ref{pri-data-as-code}), since the student-interaction records that drive personalization are both sensitive and, in effect, the program the model learns from.
 
 In each of these domains the D·A·M taxonomy, the thirteen principles, and roofline analysis supply the systems questions, but the acceptable answers come from domain evidence such as clinical studies, educational outcome measurements, and physical validation, which no generic systems analysis provides. These applications also share a property that keeps their constraints tractable, because their task boundaries are fixed in advance. A diagnostic model classifies within a defined label set, and a structure predictor answers a defined kind of query. The next stress test removes that boundary.
 
@@ -806,7 +1105,7 @@ When a service routes one request across multiple specialized stages, such as re
 
 ::: {#psp-conclusion-new-golden-age .callout-perspective title="A new golden age"}
 
-@hennessy2019 declared a "New Golden Age for Computer Architecture," driven by the end of Dennard scaling, the slowdown of Moore's Law, and new opportunities from domain-specific architectures. Large-scale AI workloads are one domain where those pressures are visible. Building more capable AI services will not be a matter of writing a better loss function alone; it will be a systems engineering challenge involving energy efficiency, high-bandwidth interconnects, memory hierarchy design, and software stacks that keep heterogeneous hardware useful rather than idle. The thirteen principles provide a quantitative vocabulary for navigating that regime while preserving the distinction between physical bounds and deployment-specific assumptions.
+@hennessy2019 declared a "New Golden Age for Computer Architecture," driven by the end of Dennard scaling, the slowdown of Moore's law, and new opportunities from domain-specific architectures. Large-scale AI workloads are one domain where those pressures are visible. Building more capable AI services will not be a matter of writing a better loss function alone; it will be a systems engineering challenge involving energy efficiency, high-bandwidth interconnects, memory hierarchy design, and software stacks that keep heterogeneous hardware useful rather than idle. The thirteen principles provide a quantitative vocabulary for navigating that regime while preserving the distinction between physical bounds and deployment-specific assumptions.
 
 :::
 
@@ -817,6 +1116,46 @@ Composing specialized stages widens the logical boundary of a request across mul
 When workloads outgrow a single machine and span a pool of networked accelerators, the resource boundary moves outward while bottleneck reasoning remains invariant. Local memory capacity constraints are joined by inter-node network bandwidth limits, training throughput becomes a distributed coordination problem, and rare single-accelerator hardware faults compound across hundreds or thousands of synchronized devices into routine interruptions that require checkpoint-driven fault tolerance\index{Fault tolerance!training checkpoint strategy} built on the training state mechanics of @sec-model-training-training-state-checkpoints-5b3e. At fleet scale, the discipline does not abandon single-node principles; it widens their boundary so the engineer still identifies the limiting constraint, quantifies the governing cost terms in the iron law, and traces where displaced latency propagates.
 
 This discipline rewards engineers who use bounds to guide benchmarks and measurements to test the assumptions behind those bounds. The same habit governs the last question this book raises, which is what the engineer owes the people a system affects.
+
+::: {.quiz type="mcq" answer="A"}
+Why does a keyword-spotting microcontroller settle its operator list and tensor-arena memory plan at build time?
+
+a. It has no budget for a dynamic runtime or heap allocation
+b. Streaming audio to the cloud costs more energy than local inference
+c. A fixed plan raises its arithmetic intensity above the ridge point
+d. Heap allocation would raise the model's operation count per inference
+
+::: {.answer}
+Kilobyte SRAM and milliwatt budgets leave no room for a dynamic runtime, so operators, kernels, and the arena plan are fixed beforehand. Cloud streaming's energy cost explains why inference stays local, not when it is planned.
+
+*Learning Objective*: Explain why TinyML moves runtime decisions to build time.
+:::
+:::
+
+::: {.quiz type="short"}
+Batch-one decode is bandwidth-bound, yet one request can cross regimes. Why can a long prompt's prefill approach the compute ceiling?
+
+::: {.answer}
+Prefill processes the whole prompt in parallel and reuses each weight across every prompt token, so operations per byte moved rise with prompt length. Check that you tied the shift to weight reuse across tokens.
+
+*Learning Objective*: Analyze why prefill and decode sit in different regimes.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A retinopathy model certified on research-camera images fails on blurry older clinic images. In verification-gap terms, what went wrong?
+
+a. The algorithm learned an incorrect decision rule for the disease
+b. The launch evaluation certified the model on the wrong population
+c. Training-serving skew computed features differently in each clinic
+d. The model exceeded its latency budget on older clinic hardware
+
+::: {.answer}
+Finite tests certify behavior only on the population they sampled, and the clinic images fell outside the training envelope. The algorithm was not wrong; the deployment population moved.
+
+*Learning Objective*: Diagnose a field failure as a verification-gap population mismatch.
+:::
+:::
 
 ## The Engineering Responsibility {#sec-journey-forward-6453}
 
@@ -835,6 +1174,21 @@ Operating responsibly within those societal and physical bounds turns each exter
 :::
 
 The same responsibility demands continuous skepticism toward local wins. Optimizing a component in isolation is the most common way a system acquires failure modes that no team owns, and the benchmark win that does not survive production is its most familiar form.
+
+::: {.quiz type="mcq" answer="A"}
+Why is what an engineer owes affected people decided inside the technical design rather than a later review?
+
+a. Choices from precision to data curation distribute costs and consequences
+b. Fairness is set mainly by the training objective's loss function
+c. External reviewers lack access to production telemetry and logs
+d. Accuracy on subgroups is unmeasurable once a model is serving
+
+::: {.answer}
+Design choices fix who can afford the hardware, how much power is drawn, and which skews reach predictions. A later review can measure subgroups only if their labels were kept, and by then the design has already set those costs.
+
+*Learning Objective*: Explain why responsibility is a design-time engineering constraint.
+:::
+:::
 
 ## Fallacies and Pitfalls {#sec-fallacies-pitfalls-12ef}
 
@@ -867,7 +1221,7 @@ Component expertise is necessary but insufficient. An engineer who understands d
 
 **Pitfall**: *Scaling data collection without tracing its costs into the layers that absorb them.*
 
-A data team that grows its collection judges the result by model quality, yet the costs land in other layers. Storage and preprocessing grow with every sample, and each training epoch reads more bytes through the input pipeline. Repeatedly moving or scanning a larger dataset can exceed the cost of moving compute toward it, as the data-gravity principle (\ref{pri-data-gravity}) predicts. Within a fitted scaling regime, additional data can yield diminishing improvements (@sec-data-selection-icr-frontier) while those costs keep growing, and whether the next increment still follows that fit depends on its coverage, quality, and distribution and on how much more the model can learn. If a team judges collection only by its own metric, it gathers data whose costs other teams absorb, so the marginal information value per sample has to be weighed against those downstream costs.
+A data team that grows its collection judges the result by model quality, yet the costs land in other layers. Storage and preprocessing grow with every sample, and each training epoch reads more bytes through the input pipeline. Repeatedly moving or scanning a larger dataset can exceed the cost of moving compute toward it, as data gravity (principle \ref{pri-data-gravity}) predicts. Within a fitted scaling regime, additional data can yield diminishing improvements (@sec-data-selection-icr-frontier) while those costs keep growing, and whether the next increment still follows that fit depends on its coverage, quality, and distribution and on how much more the model can learn. If a team judges collection only by its own metric, it gathers data whose costs other teams absorb, so the marginal information value per sample has to be weighed against those downstream costs.
 
 :::
 
@@ -923,6 +1277,7 @@ class AmdahlPitfallMath:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(system_speedup < 1.2, "Amdahl example should remain bottlenecked by preprocessing.")
+    check(scenario.stages["preprocess"] == amdahl.untouched_time, "Prose: preprocessing accounts for the entire unoptimized share")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     local_speedup_mult_str = fmt_multiple(local_speedup, precision=0, commas=False)
@@ -934,7 +1289,7 @@ class AmdahlPitfallMath:
 
 **Fallacy**: *Optimizing the stage one team owns makes the system fast.*
 
-Teams tend to profile the stage they own, and the model kernel is the one most visible, instrumented, and owned by the ML team, while the surrounding data path is split across storage, preprocessing, networking, and application code. Amdahl's Law (principle \ref{pri-amdahl}) shows what that division costs. Optimizing accelerator inference latency by `{python} AmdahlPitfallMath.local_speedup_mult_str` yields only `{python} AmdahlPitfallMath.system_speedup_mult_str` system speedup if CPU-bound preprocessing accounts for `{python} AmdahlPitfallMath.serial_pct_str` of end-to-end latency. Serial fractions of that size can arise from host-side image augmentation, synchronous feature-store lookups, or tokenization that remains host bound in some implementations. End-to-end profiling across team boundaries keeps the target honest, because the stage to improve is the one that limits the system, not the one with the cleanest benchmark harness.
+Teams tend to profile the stage they own, and the model kernel is the one most visible, instrumented, and owned by the ML team, while the surrounding data path is split across storage, preprocessing, networking, and application code. Amdahl's law (principle \ref{pri-amdahl}) shows what that division costs. Optimizing accelerator inference latency by `{python} AmdahlPitfallMath.local_speedup_mult_str` yields only `{python} AmdahlPitfallMath.system_speedup_mult_str` system speedup if CPU-bound preprocessing accounts for `{python} AmdahlPitfallMath.serial_pct_str` of end-to-end latency. Serial fractions of that size can arise from host-side image augmentation, synchronous feature-store lookups, or tokenization that remains host bound in some implementations. End-to-end profiling across team boundaries keeps the target honest, because the stage to improve is the one that limits the system, not the one with the cleanest benchmark harness.
 
 :::
 
@@ -948,9 +1303,95 @@ These fallacies and pitfalls share one root: local optimization that ignores the
 ↪ A diagnostic matrix that maps common production symptoms to candidate D·A·M axes and the measurements that confirm them is collected for reference in @sec-appdx-dam-taxonomy-production-troubleshooting-02fb.
 :::
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FALLACIES AND PITFALLS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Fallacies and Pitfalls".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math
+
+class SelfCheckFallaciesPitfalls:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    inference_share = AmdahlPitfallMath.optimized_fraction
+    inference_speedup = AmdahlPitfallMath.local_speedup
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    inference_percent = inference_share * 100
+    preprocessing_share = 1 - inference_share
+    remaining_time = preprocessing_share + inference_share / inference_speedup
+    system_speedup = AmdahlPitfallMath.system_speedup
+    averaged_speedup = preprocessing_share + inference_share * inference_speedup
+    reversed_speedup = 1 / (inference_share + preprocessing_share / inference_speedup)
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(1 < system_speedup < reversed_speedup < inference_speedup, "Accelerating the smaller share must yield the smaller system speedup.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    inference_percent_str = fmt_int(inference_percent, commas=False)
+    inference_speedup_str = fmt_int(inference_speedup, commas=False)
+    inference_share_str = fmt(inference_share, precision=1)
+    preprocessing_share_str = fmt(preprocessing_share, precision=1)
+    remaining_time_str = fmt(remaining_time, precision=2)
+    system_speedup_str = fmt(system_speedup, precision=1)
+    averaged_speedup_str = fmt(averaged_speedup, precision=1)
+    reversed_speedup_str = fmt(reversed_speedup, precision=1)
+    system_speedup_math = fmt_math(
+        rf"1/({preprocessing_share_str} + {inference_share_str}/{inference_speedup_str}) = 1/{remaining_time_str} \approx {system_speedup_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="A"}
+Inference takes `{python} SelfCheckFallaciesPitfalls.inference_percent_str` percent of end-to-end latency; CPU preprocessing takes the rest. Making inference `{python} SelfCheckFallaciesPitfalls.inference_speedup_str` times faster gives what system speedup?
+
+a. About `{python} SelfCheckFallaciesPitfalls.system_speedup_str` times
+b. About `{python} SelfCheckFallaciesPitfalls.averaged_speedup_str` times
+c. About `{python} SelfCheckFallaciesPitfalls.reversed_speedup_str` times
+d. About `{python} SelfCheckFallaciesPitfalls.inference_speedup_str` times
+
+::: {.answer}
+Amdahl's law gives `{python} SelfCheckFallaciesPitfalls.system_speedup_math`. The `{python} SelfCheckFallaciesPitfalls.inference_speedup_str` times answer treats inference as the whole request, and `{python} SelfCheckFallaciesPitfalls.reversed_speedup_str` swaps the two fractions.
+
+*Learning Objective*: Calculate end-to-end speedup when only one stage is accelerated.
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A drift alarm fires right after an upstream firmware update changes the inputs on some phones. Which response follows the cause?
+
+a. Roll back to the model checkpoint from before the firmware update
+b. Retrain now on predictions logged since the firmware update
+c. Raise the alarm threshold for phones on the new firmware
+d. Repair the firmware's input path where the shift entered
+
+::: {.answer}
+The response follows the cause, and a shift introduced upstream is repaired at the boundary where it entered. An older checkpoint would see the same shifted inputs; rollback fits a flawed binary or pipeline release.
+
+*Learning Objective*: Analyze a drift alarm to choose a cause-specific response.
+:::
+:::
+
+::: {.quiz type="short"}
+Under a 100 ms tail-latency SLO, model A is 95 percent accurate at 500 ms; model B is 93 percent accurate with a measured 50 ms tail. Is B therefore a feasible deployment?
+
+::: {.answer}
+Not by itself. B meets the latency requirement A fails, but it is feasible only if accuracy, subgroup behavior, resource costs, and other acceptance criteria also pass. Check that you treated latency as necessary, not sufficient.
+
+*Learning Objective*: Evaluate deployment feasibility against multiple acceptance criteria.
+:::
+:::
+
 ## Summary {#sec-summary-2ef7}
 
-ML systems engineering differs from isolated component optimization by reasoning across boundaries. Because decisions couple across data, algorithm, and machine, the deployed system rather than the weights checkpoint is the model, and its costliest failures live at interfaces that no component test exercises. The thirteen principles, the conservation-of-complexity heuristic, and the lighthouse traces that carried them through the stack are the tools for reasoning about that system as a whole. Their stated assumptions distinguish exact bounds from fitted models, SLO policies, and design heuristics, allowing the tools to remain useful as frameworks, hardware generations, and model families change.
+Mastering the full stack lets an engineer reason across the boundaries that no single specialty sees in full. Because decisions couple across data, algorithm, and machine, the deployed system rather than the weights checkpoint is the model, and its costliest failures live at interfaces that no component test exercises. An engineer who reasons across those interfaces can analyze a system before it is built, predicting which resource will limit it and how a local change will propagate downstream.
+
+The lighthouse traces showed how that prediction applies to five reference workloads, and the thirteen principles extract the general rules behind those traces so the reasoning carries forward to unfamiliar workloads. Although the introduction's three questions group the principles by job, a single engineering decision activates principles across groups at once. Quantizing a model from FP16 to INT8 trades numerical precision for lower memory traffic and changes its silicon contract and energy profile. The resulting system must still meet its latency budget and preserve accuracy on the deployed preprocessing path. In the composite fleet scenario, a quantized model lost accuracy in production because its evaluation had tested a different preprocessing path. A deployment proposal can therefore be checked against the principles before anyone writes code.
+
+Responsibility follows the same coupling. The obligations a system owes the people it affects can be met only where every upstream stage preserved the freedom to meet them. An audit of outcomes for each subgroup, for example, is possible only if the data pipeline kept the subgroup labels the audit needs. What an engineer owes those people is therefore decided inside the technical design rather than in an after-the-fact review.
 
 ::: {.callout-takeaways title="Reasoning across boundaries"}
 
@@ -962,8 +1403,6 @@ ML systems engineering differs from isolated component optimization by reasoning
 * **Both halves of the dual mandate are measurable**: Trustworthy behavior is tracked through drift, skew, and fitted feedback factors; physical deliverability through the iron law, the roofline, and energy per event. Neither is certified once at launch; both are budgets the system must keep meeting.
 
 :::
-
-Hennessy and Patterson's *Computer Architecture: A Quantitative Approach* gave processor designers a shared analytical discipline by decomposing CPU time into instruction count, cycles per instruction (CPI), and clock period, so that any proposed improvement could be judged by which factor it changed [@hennessy2011computer; @patterson2017hardware]. The iron law plays the same role for machine learning systems, and the thirteen principles around it extend that discipline from execution time to energy, trade-offs, and deployed behavior. Together they give a shared analytical baseline for evaluating trade-offs across data, algorithms, and machines.
 
 ```{python}
 #| echo: false
@@ -1013,6 +1452,10 @@ class VoiceRequestTrace:
     check(kws_flash_share < 0.5, "KWS INT8 weights should fit comfortably in microcontroller flash.")
     check(decode_ratio > 10, "GPT-2 batch-one decode should be bandwidth bound on the H100.")
     check(ranker_overflow > 1, "DLRM embedding tables should exceed one H100's memory.")
+    check(decode.batch_size == 1, "Prose: each token incurs a full weight read")
+    check(decode.tp_size == 1, "Prose: one H100 holds the decoder")
+    check(decode.precision == 'fp16', "Prose: the decoder streams FP16 weights")
+    check(ranker.embedding_entries.magnitude * BYTES_FP32 == ranker.model_size, "Prose: the reported DLRM footprint is the FP32 embedding payload")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     kws_params_str = fmt_params(kws.parameters, scale_style="word", precision=0)
@@ -1029,11 +1472,11 @@ class VoiceRequestTrace:
     gpu_capacity_str = fmt_memory_capacity(gpu.memory.capacity, unit=GiB, precision=0)
 ```
 
-The voice-assistant request that opened the introduction can now be traced through every layer, as a composite assembled from the book's lighthouses rather than from any one product's design. First, a keyword-spotting model of about `{python} VoiceRequestTrace.kws_params_str` parameters listens for the wake word on a microcontroller. Its `{python} VoiceRequestTrace.kws_bytes_str` of INT8 weights sit in `{python} VoiceRequestTrace.mcu_flash_str` of flash, and its `{python} VoiceRequestTrace.kws_flops_str` per inference repeat around the clock under a milliwatt power budget. Once the wake word triggers, an on-device speech front end takes over, assumed here to be a convolutional network that borrows only MobileNetV2's size. It runs on the phone's NPU, performing `{python} VoiceRequestTrace.phone_flops_str` of work on `{python} VoiceRequestTrace.phone_bytes_str` of INT8 weights within a `{python} VoiceRequestTrace.phone_tdp_str` envelope. When the transcribed query reaches the cloud, ranking the retrieved results falls to DLRM, whose `{python} VoiceRequestTrace.ranker_bytes_str` of embedding tables exceed one H100's `{python} VoiceRequestTrace.gpu_capacity_str` before any arithmetic begins. Finally, a GPT-2 decoder generates the response on an H100, where every token reads `{python} VoiceRequestTrace.decode_bytes_str` of FP16 weights. That sets a memory floor of about `{python} VoiceRequestTrace.decode_t_mem_str` per token, which exceeds the compute floor by `{python} VoiceRequestTrace.decode_ratio_mult_str`, assuming graph capture hides dispatch overhead (@sec-ml-frameworks-hybrid-approaches-jit-compilation-8954).
+The voice-assistant request that opened the introduction can now be traced through every layer, as a composite assembled from the book's lighthouses rather than from any one product's design. First, a keyword-spotting model of about `{python} VoiceRequestTrace.kws_params_str` parameters listens for the wake word on a microcontroller. Its `{python} VoiceRequestTrace.kws_bytes_str` of INT8 weights sit in `{python} VoiceRequestTrace.mcu_flash_str` of flash, and its `{python} VoiceRequestTrace.kws_flops_str` per inference repeat around the clock under a milliwatt power budget. Once the wake word triggers, an on-device speech front end takes over, assumed here to be a convolutional network with MobileNetV2's parameter count and per-inference operation count. It runs on the phone's NPU, performing `{python} VoiceRequestTrace.phone_flops_str` of work on `{python} VoiceRequestTrace.phone_bytes_str` of INT8 weights within a `{python} VoiceRequestTrace.phone_tdp_str` envelope. When the transcribed query reaches the cloud, ranking the retrieved results falls to DLRM, whose `{python} VoiceRequestTrace.ranker_bytes_str` of embedding tables exceed one H100's `{python} VoiceRequestTrace.gpu_capacity_str` before any arithmetic begins. Finally, a GPT-2 decoder generates the response on an H100, where every token reads `{python} VoiceRequestTrace.decode_bytes_str` of FP16 weights. That sets a memory floor of about `{python} VoiceRequestTrace.decode_t_mem_str` per token, which exceeds the compute floor by `{python} VoiceRequestTrace.decode_ratio_mult_str`, assuming graph capture hides dispatch overhead (@sec-ml-frameworks-hybrid-approaches-jit-compilation-8954).
 
-Power, compute, capacity, and bandwidth each set the limit in turn along one request, so an engineer who knows only one layer sees one of those four limits and misses the other three. The introduction's three questions take a different answer at each stage. Wake-word recordings and ranking logs shape the predictions, a different resource limits each stage's execution, and cohort-level monitoring across devices and users supplies the evidence that the whole request still deserves deployment.
+Power, compute, capacity, and bandwidth each set the limit in turn along one request. The introduction's three questions take a different answer at each stage. Wake-word recordings and ranking logs shape the predictions, a different resource limits each stage's execution, and cohort-level monitoring across devices and users supplies the evidence that the whole request still deserves deployment.
 
-What endures is the method: start from empirical evidence and physical bounds, quantify trade-offs, and treat system design as constrained optimization. That method is the engineering corollary of the bitter lesson drawn from seven decades of AI research. Because general methods that scale with computation repeatedly outrun hand-crafted expertise, the durable advantage belongs to systems engineering that can absorb that computation, not to any single clever architecture [@sutton2019bitter]. Frameworks, chips, and architectures will change; measuring against physical limits will not.
+Hennessy and Patterson's *Computer Architecture: A Quantitative Approach* gave processor designers a shared analytical discipline by decomposing CPU time into instruction count, cycles per instruction (CPI), and clock period, so that any proposed improvement could be judged by which factor it changed [@hennessy2011computer; @patterson2017hardware]. The iron law plays the same role for machine learning systems, and together the thirteen principles extend that discipline from execution time to energy, trade-offs, and deployed behavior. What endures is a method that starts from empirical evidence and physical bounds, quantifies trade-offs, and treats system design as constrained optimization. That method is the engineering corollary of the bitter lesson drawn from seven decades of AI research. Because general methods that scale with computation repeatedly outrun hand-crafted expertise, the durable advantage belongs to systems engineering that can absorb that computation, not to any single clever architecture [@sutton2019bitter]. Frameworks, chips, and architectures will change; measuring against physical limits will not.
 
 *The world is rushing to build AI systems. Our task is to engineer them.*
 
@@ -1049,9 +1492,6 @@ What endures is the method: start from empirical evidence and physical bounds, q
 \vspace{10mm}
 \endgroup
 ```
-
-::: { .quiz-end }
-:::
 
 ```{=latex}
 \part{key:backmatter}

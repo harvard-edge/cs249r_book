@@ -1,7 +1,8 @@
-// let tooltipTemplate;
+// Hover tooltips for buttons in the widget. One shared tooltip element lives in
+// document.body, outside the shadow root, and is created on the first hover.
 let shadowEl;
 
-// Helper to inject tooltip styles into shadow root
+// Styles are added once, to the first shadow root that enables a tooltip.
 function ensureTooltipStyles(shadowRoot) {
     if (!shadowRoot.querySelector('#tooltip-styles-socratiQ')) {
         const style = document.createElement('style');
@@ -60,7 +61,7 @@ function createTooltipTemplate(shadowRoot) {
         display: none;
     `;
     
-    // Append to document.body instead of shadowRoot
+    // Appended to document.body so that no container in the widget can clip it.
     document.body.appendChild(tooltip);
     return tooltip;
 }
@@ -68,28 +69,23 @@ function createTooltipTemplate(shadowRoot) {
 function positionTooltip(tooltip, element) {
     const elementRect = element.getBoundingClientRect();
     const tooltipRect = tooltip.getBoundingClientRect();
-    const viewportHeight = window.innerHeight;
     const viewportWidth = window.innerWidth;
     
-    // Default position (above the element)
+    // Default position is above the element, centered.
     let top = elementRect.top - 10;
     let left = elementRect.left + (elementRect.width / 2);
     let transform = 'translate(-50%, -100%)';
     
-    // Check if tooltip would go above viewport
     if (top - tooltipRect.height < 0) {
-        // Position below element instead
         top = elementRect.bottom + 10;
         transform = 'translate(-50%, 0)';
     }
     
-    // Check if tooltip would go beyond right edge
     if (left + (tooltipRect.width / 2) > viewportWidth) {
         left = viewportWidth - 10;
         transform = `translate(-100%, ${top - tooltipRect.height < 0 ? '0' : '-100%'})`;
     }
     
-    // Check if tooltip would go beyond left edge
     if (left - (tooltipRect.width / 2) < 0) {
         left = 10;
         transform = `translate(0, ${top - tooltipRect.height < 0 ? '0' : '-100%'})`;
@@ -105,7 +101,6 @@ function handleMouseEnter(event) {
     const tooltipText = element.getAttribute('data-tooltip-text-socratiQ');
     if (!tooltipText) return;
 
-
     let tooltip = document.querySelector('.tooltip-container-socratiQ');
     if (!tooltip) {
         tooltip = createTooltipTemplate(shadowEl);
@@ -120,8 +115,8 @@ function handleMouseEnter(event) {
     });
 }
 
+// Also handles clicks, which hide the tooltip at once instead of fading it.
 function handleMouseLeave(event) {
-    // Look for tooltip in document.body
     const tooltip = document.querySelector('.tooltip-container-socratiQ');
     if (tooltip) {
         tooltip.style.opacity = '0';
@@ -135,10 +130,9 @@ function handleMouseLeave(event) {
     }
 }
 
+// Sets or replaces the tooltip text. Safe to call again on the same element.
 export function enableTooltip(element, text, shadowRoot) {
-
     if(!element) {
-        // console.warn("No element provided to enableTooltip");
         return;
     }
 
@@ -147,24 +141,19 @@ export function enableTooltip(element, text, shadowRoot) {
         ensureTooltipStyles(shadowRoot);
     }
 
-
-    
-    // Clean up existing listeners if any
     element.removeEventListener('mouseenter', handleMouseEnter);
     element.removeEventListener('mouseleave', handleMouseLeave);
     element.removeEventListener('click', handleMouseLeave);
     
-    // Set tooltip text and add listeners
     element.setAttribute('data-tooltip-text-socratiQ', text);
     element.addEventListener('mouseenter', handleMouseEnter);
     element.addEventListener('mouseleave', handleMouseLeave);
     element.addEventListener('click', handleMouseLeave);
-    
-    
+
     element.style.cursor = 'pointer';
 }
 
-// Function to initialize tooltips for all elements with data-tooltip-text
+// Enables tooltips for every element that already has the text attribute.
 export function initializeTooltips(shadowRoot) {
     if (!shadowEl) {
         shadowEl = shadowRoot;

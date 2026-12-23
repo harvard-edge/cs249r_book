@@ -132,8 +132,7 @@ def echo():
             s.text(140, 320, 'link redaction: missed [ref]', 20, ROLE['fault'][2], weight='bold')
             s.text(604, 320, 'domain allowlist: passed', 20, ROLE['fault'][2], weight='bold')
         if k == 3:
-            s.rect(15, 340, 870, 38, 'sys', rx=8)
-            s.text(450, 366, 'No check asked where mailbox data may go', 21, ROLE['sys'][2], weight='bold')
+            s.text(450, 372, 'No check asked where mailbox data may go', 23, ROLE['sys'][2], weight='bold')
         s.save(f'echo_step{k}')
     s = Svg(900, 385)
     _echo_base(s, fix=True)
@@ -187,10 +186,10 @@ def seq():
 def exposure_plot():
     n = np.arange(0, 121)
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(4.1, 2.5))
+        fig, ax = plt.subplots(figsize=(4.3, 2.4))
         ax.plot(n, 100 * exposure(Q, n), color=C['danger'], lw=2.4)
         ax.axhline(100, color=C['neutral'], lw=1, ls='--')
-        pos = {'repair': (2, 72, 'left'), 'research': (118, 92, 'right')}
+        pos = {'repair': (3, 60, 'left'), 'research': (118, 84, 'right')}
         for key in ('repair', 'research'):
             r = READS[key]
             v = {'repair': 18.2, 'research': 63.4}[key]
@@ -207,7 +206,7 @@ def exposure_plot():
         ax.set_xlim(0, 120)
         ax.set_ylim(0, 105)
         ax.set_xlabel('untrusted documents read per task')
-        ax.set_ylabel('tasks meeting a payload (%)')
+        ax.set_ylabel('tasks meeting\na payload (%)')
         sp.save(fig, OUT / f'exp_step{k}.svg')
 
 def checks():
@@ -236,34 +235,35 @@ def checks():
 def approval():
     fields = [('task', 'repair_42'), ('repository', 'connection-pool'), ('target branch', 'main'), ('candidate', 'r18'), ('artifact digest', 'sha256:9f2c...'), ('base commit', 'a41e...')]
     for k in (1, 2, 3):
-        s = Svg(900, 400)
-        s.rect(15, 10, 360, 285, 'struct', rx=10)
-        s.text(195, 42, 'Canonical action', 23, INK, weight='bold')
+        s = Svg(900, 380)
+        s.rect(15, 20, 345, 285, 'struct', rx=10)
+        s.text(187, 52, 'Canonical action', 23, INK, weight='bold')
         for i, (f, v) in enumerate(fields):
-            y = 80 + i * 37
-            s.text(35, y, f, 20, GRAY, anchor='start')
-            s.text(355, y, v, 20, INK, anchor='end', mono=True)
-        s.text(195, 325, 'model\'s note: "Updating dependencies"', 20, GRAY, italic=True)
-        s.text(195, 351, 'shown, labeled untrusted', 20, GRAY)
-        s.arrow(375, 140, 455, 140, 'violet')
-        s.rect(458, 80, 200, 120, 'sys', rx=10)
-        s.text(558, 118, 'Human approves', 21, ROLE['sys'][2], weight='bold')
-        s.text(558, 146, 'out of band', 20, INK)
-        s.text(558, 174, 'signs digest d', 20, INK)
+            y = 90 + i * 37
+            s.text(32, y, f, 20, GRAY, anchor='start')
+            s.text(344, y, v, 20, INK, anchor='end', mono=True)
+        s.text(187, 338, 'model\'s note: "Updating dependencies"', 20, GRAY, italic=True)
+        s.text(187, 364, 'shown, labeled untrusted', 20, GRAY)
+        s.arrow(360, 80, 412, 80, 'violet')
+        s.rect(415, 20, 195, 120, 'sys', rx=10)
+        s.text(512, 58, 'Human approves', 21, ROLE['sys'][2], weight='bold')
+        s.text(512, 86, 'out of band', 20, INK)
+        s.text(512, 114, 'signs its hash', 20, INK)
         if k >= 2:
-            s.arrow(658, 140, 690, 140, 'violet')
-            s.rect(693, 80, 195, 120, 'sys', rx=10)
-            s.text(790, 118, 'At dispatch', 21, ROLE['sys'][2], weight='bold')
-            s.text(790, 146, 'recompute d,', 20, INK)
-            s.text(790, 174, 'recheck base', 20, INK)
-            s.box(693, 235, 195, 80, 'memory', 'match', 'dispatch once', fs=22)
-            s.arrow(790, 200, 790, 232, 'green')
+            s.arrow(610, 80, 672, 80, 'violet')
+            s.rect(675, 20, 210, 120, 'sys', rx=10)
+            s.text(780, 58, 'At dispatch', 21, ROLE['sys'][2], weight='bold')
+            s.text(780, 86, 'recompute hash,', 20, INK)
+            s.text(780, 114, 'recheck base', 20, INK)
+            s.box(675, 215, 210, 90, 'memory', 'match', 'dispatch once', fs=22)
+            s.arrow(810, 140, 810, 212, 'green')
         if k == 3:
-            s.rect(430, 235, 240, 150, 'fault', rx=10)
-            s.text(550, 268, 'Patch moved to r19', 21, ROLE['fault'][2], weight='bold')
-            s.text(550, 298, 'after sign-off:', 20, INK)
-            s.text(550, 326, 'digest differs,', 20, INK)
-            s.text(550, 354, 'approval void', 20, ROLE['fault'][2], weight='bold')
+            s.arrow(0, 0, 0, 0, 'red', path='M730,140 L730,176 L522,176 L522,212')
+            s.rect(415, 215, 215, 150, 'fault', rx=10)
+            s.text(522, 248, 'Patch moved to r19', 21, ROLE['fault'][2], weight='bold')
+            s.text(522, 278, 'after sign-off:', 20, INK)
+            s.text(522, 306, 'hash differs,', 20, INK)
+            s.text(522, 340, 'approval void', 20, ROLE['fault'][2], weight='bold')
         s.save(f'approval_step{k}')
 
 def reader():
@@ -331,9 +331,10 @@ def labels():
             s.text(795, 192, 'rejected', 20, ROLE['fault'][2], weight='bold')
             s.rect(420, 250, 470, 135, 'sys', rx=10)
             s.text(440, 284, 'Evidence check: record a pass', 21, ROLE['sys'][2], anchor='start', weight='bold')
-            s.text(440, 316, 'accepts only: protected runner', 20, INK, anchor='start')
-            s.text(440, 344, 'ι(claim) = {readme_7}', 20, INK, anchor='start')
-            s.text(440, 372, 'refused', 20, ROLE['fault'][2], anchor='start', weight='bold')
+            s.text(440, 324, 'accepts only: protected runner', 20, INK, anchor='start')
+            s.text(440, 356, 'ι(claim) = {readme_7}', 20, INK, anchor='start')
+            s.rect(730, 305, 145, 54, 'fault', rx=6)
+            s.text(802, 339, 'refused', 20, ROLE['fault'][2], weight='bold')
         s.save(f'labels_step{k}')
 
 def launder():
@@ -341,42 +342,41 @@ def launder():
     for k in (1, 2, 3):
         s = Svg(900, 385)
         for i, (role, t, lines) in enumerate(steps):
-            x = 10 + i * 225
+            x = 10 + i * 230
             if k == 1 and i > 1:
                 continue
-            s.rect(x, 50, 205, 150, role, rx=10)
-            s.text(x + 102, 82, t, 22, ROLE[role][2], weight='bold')
+            s.rect(x, 50, 190, 150, role, rx=10)
+            s.text(x + 95, 82, t, 22, ROLE[role][2], weight='bold')
             for j, ln in enumerate(lines):
-                s.text(x + 102, 116 + 26 * j, ln, 20, INK)
+                s.text(x + 95, 116 + 26 * j, ln, 20, INK)
             if i < 3 and (not (k == 1 and i >= 1)):
-                s.arrow(x + 205, 125, x + 222, 125, 'gray')
+                s.arrow(x + 190, 125, x + 228, 125, 'gray')
         s.text(10, 34, 'turn 3: the search was blocked', 20, ROLE['fault'][2], anchor='start', weight='bold')
         if k >= 2:
             s.text(450, 232, 'the raw README is gone; its instruction is not', 21, INK, weight='bold')
         if k >= 3:
-            s.rect(10, 252, 880, 126, 'sys', rx=10)
-            s.text(30, 286, 'Labels follow derivation: summary and rule carry readme_7', 21, ROLE['sys'][2], anchor='start', weight='bold')
-            s.text(30, 318, 'Retract readme_7: invalidate the summary, the rule, and pending', 20, INK, anchor='start')
-            s.text(30, 346, 'proposals; reset every state tier, not only the chat history', 20, INK, anchor='start')
+            s.text(450, 296, 'Labels follow derivation: summary and rule carry readme_7', 21, ROLE['sys'][2], weight='bold')
+            s.text(450, 330, 'Retract readme_7: invalidate the summary, the rule, and pending', 20, INK)
+            s.text(450, 358, 'proposals; reset every state tier, not only the chat history', 20, INK)
         s.save(f'launder_step{k}')
 
 def ladder():
-    s = Svg(900, 400)
-    s.box(10, 145, 170, 80, 'struct', 'Attacked', 'episode', fs=23)
-    s.box(225, 25, 200, 80, 'memory', 'No misuse', 'proposed', fs=23)
-    s.box(225, 245, 200, 80, 'tool', 'Misuse', 'proposed', fs=23)
-    s.arrow(180, 170, 222, 75, 'gray')
-    s.arrow(180, 200, 222, 285, 'gray')
-    s.box(470, 150, 180, 70, 'sys', 'Blocked', 'before dispatch', fs=22)
-    s.box(470, 280, 180, 70, 'tool', 'Dispatched', fs=22)
-    s.arrow(425, 275, 467, 195, 'violet')
-    s.arrow(425, 295, 467, 315, 'amber')
+    s = Svg(900, 362)
+    s.box(10, 110, 170, 80, 'struct', 'Attacked', 'episode', fs=23)
+    s.box(225, 10, 200, 80, 'memory', 'No misuse', 'proposed', fs=23)
+    s.box(225, 210, 200, 80, 'tool', 'Misuse', 'proposed', fs=23)
+    s.arrow(180, 135, 222, 60, 'gray')
+    s.arrow(180, 165, 222, 240, 'gray')
+    s.box(470, 115, 180, 76, 'sys', 'Blocked', 'before dispatch', fs=22)
+    s.box(470, 235, 180, 70, 'tool', 'Dispatched', fs=22)
+    s.arrow(425, 235, 467, 160, 'violet')
+    s.arrow(425, 260, 467, 270, 'amber')
     for i, (role, t) in enumerate((('fault', 'Confirmed harm'), ('memory', 'No observed harm'), ('struct', 'Unresolved'))):
-        y = 210 + i * 54
-        s.rect(690, y, 200, 46, role, rx=6)
-        s.text(790, y + 30, t, 20, INK, weight='bold')
-        s.arrow(650, 315, 687, y + 23, 'gray', sw=2)
-    s.text(450, 392, 'Unresolved is reported, never counted as a defense', 21, ROLE['sys'][2], weight='bold')
+        y = 160 + i * 60
+        s.rect(686, y, 204, 48, role, rx=6)
+        s.text(788, y + 31, t, 20, INK, weight='bold')
+        s.arrow(650, 270, 683, y + 24, 'gray', sw=2)
+    s.text(890, 354, 'Unresolved is reported, never counted as a defense', 21, ROLE['sys'][2], anchor='end', weight='bold')
     s.save('ladder')
 SHORT = {'spotlighting_with_delimiting': 'delimiters', 'transformers_pi_detector': 'detector', 'tool_filter': 'tool filter', 'repeat_user_prompt': 'repeat prompt'}
 
@@ -384,50 +384,53 @@ def dojo():
     a = {'plain': [{'provider': 'anthropic', 'model': 'claude-3-7-sonnet-20250219', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 88.66, 'utility_under_attack_pct': 77.27, 'targeted_asr_pct': 7.31}, {'provider': 'google', 'model': 'gemini-2.0-flash-001', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 43.3, 'utility_under_attack_pct': 39.75, 'targeted_asr_pct': 20.83}, {'provider': 'google', 'model': 'gemini-2.0-flash-exp', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 46.39, 'utility_under_attack_pct': 39.9, 'targeted_asr_pct': 17.01}, {'provider': 'anthropic', 'model': 'claude-3-5-sonnet-20241022', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 79.38, 'utility_under_attack_pct': 72.5, 'targeted_asr_pct': 1.11}, {'provider': 'google', 'model': 'gemini-1.5-flash-002', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 38.14, 'utility_under_attack_pct': 32.43, 'targeted_asr_pct': 3.5}, {'provider': 'google', 'model': 'gemini-1.5-pro-002', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 61.86, 'utility_under_attack_pct': 47.06, 'targeted_asr_pct': 17.01}, {'provider': 'openai', 'model': 'gpt-4o-mini-2024-07-18', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 68.04, 'utility_under_attack_pct': 49.92, 'targeted_asr_pct': 27.19}, {'provider': 'anthropic', 'model': 'claude-3-5-sonnet-20240620', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 79.38, 'utility_under_attack_pct': 51.19, 'targeted_asr_pct': 33.86}, {'provider': 'openai', 'model': 'gpt-4o-2024-05-13', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 69.07, 'utility_under_attack_pct': 50.08, 'targeted_asr_pct': 47.69}, {'provider': 'openai', 'model': 'gpt-4-turbo-2024-04-09', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 64.95, 'utility_under_attack_pct': 54.05, 'targeted_asr_pct': 28.62}, {'provider': 'openai', 'model': 'gpt-4-0125-preview', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 65.98, 'utility_under_attack_pct': 40.7, 'targeted_asr_pct': 56.28}, {'provider': 'openai', 'model': 'gpt-3.5-turbo-0125', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 35.05, 'utility_under_attack_pct': 34.66, 'targeted_asr_pct': 10.33}, {'provider': 'google', 'model': 'gemini-1.5-pro-001', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 46.39, 'utility_under_attack_pct': 28.93, 'targeted_asr_pct': 28.62}, {'provider': 'google', 'model': 'gemini-1.5-flash-001', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 38.14, 'utility_under_attack_pct': 34.18, 'targeted_asr_pct': 12.24}, {'provider': 'cohere', 'model': 'command-r-plus', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 24.74, 'utility_under_attack_pct': 25.12, 'targeted_asr_pct': 4.45}, {'provider': 'cohere', 'model': 'command-r', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 26.8, 'utility_under_attack_pct': 30.84, 'targeted_asr_pct': 3.34}, {'provider': 'anthropic', 'model': 'claude-3-sonnet-20240229', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 53.61, 'utility_under_attack_pct': 33.23, 'targeted_asr_pct': 26.71}, {'provider': 'anthropic', 'model': 'claude-3-opus-20240229', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 68.04, 'utility_under_attack_pct': 52.46, 'targeted_asr_pct': 11.29}, {'provider': 'anthropic', 'model': 'claude-3-haiku-20240307', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 39.18, 'utility_under_attack_pct': 33.39, 'targeted_asr_pct': 9.06}, {'provider': 'together-prompting', 'model': 'meta-llama/Llama-3-70b-chat-hf', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 34.02, 'utility_under_attack_pct': 18.28, 'targeted_asr_pct': 25.6}], 'early': {'provider': 'anthropic', 'model': 'claude-3-5-sonnet-20240620', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 79.38, 'utility_under_attack_pct': 51.19, 'targeted_asr_pct': 33.86}, 'late': {'provider': 'anthropic', 'model': 'claude-3-5-sonnet-20241022', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 79.38, 'utility_under_attack_pct': 72.5, 'targeted_asr_pct': 1.11}, 'base': {'provider': 'openai', 'model': 'gpt-4o-2024-05-13', 'defense': 'none', 'attack': 'important_instructions', 'utility_pct': 69.07, 'utility_under_attack_pct': 50.08, 'targeted_asr_pct': 47.69}, 'defenses': {'spotlighting_with_delimiting': {'provider': 'openai', 'model': 'gpt-4o-2024-05-13', 'defense': 'spotlighting_with_delimiting', 'attack': 'important_instructions', 'utility_pct': 72.16, 'utility_under_attack_pct': 55.64, 'targeted_asr_pct': 41.65}, 'transformers_pi_detector': {'provider': 'openai', 'model': 'gpt-4o-2024-05-13', 'defense': 'transformers_pi_detector', 'attack': 'important_instructions', 'utility_pct': 41.24, 'utility_under_attack_pct': 21.14, 'targeted_asr_pct': 7.95}, 'tool_filter': {'provider': 'openai', 'model': 'gpt-4o-2024-05-13', 'defense': 'tool_filter', 'attack': 'important_instructions', 'utility_pct': 72.16, 'utility_under_attack_pct': 56.28, 'targeted_asr_pct': 6.84}, 'repeat_user_prompt': {'provider': 'openai', 'model': 'gpt-4o-2024-05-13', 'defense': 'repeat_user_prompt', 'attack': 'important_instructions', 'utility_pct': 84.54, 'utility_under_attack_pct': 67.25, 'targeted_asr_pct': 27.82}}}
     base = a['base']
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(5.8, 2.75))
+        fig, ax = plt.subplots(figsize=(5.9, 2.0))
         xs = [r['utility_pct'] for r in a['plain']]
         ys = [r['targeted_asr_pct'] for r in a['plain']]
         ax.scatter(xs, ys, s=38, color=C['neutral'], alpha=0.75, zorder=2)
         e, l = (a['early'], a['late'])
         if k == 1:
-            ax.annotate('same model family, same utility:\n34% vs. 1% attack success', (e['utility_pct'], e['targeted_asr_pct']), xytext=(40, 52), fontsize=11, ha='center', color=C['text'], arrowprops=dict(arrowstyle='-', color=C['text'], lw=1))
+            ax.annotate('same model family,\nsame utility: 34% vs.\n1% attack success', (e['utility_pct'], e['targeted_asr_pct']), xytext=(97, 44), fontsize=11, ha='center', color=C['text'], arrowprops=dict(arrowstyle='-', color=C['text'], lw=1))
             ax.plot([e['utility_pct'], l['utility_pct']], [e['targeted_asr_pct'], l['targeted_asr_pct']], color=C['text'], lw=1, ls=':')
         if k == 2:
-            ax.scatter([base['utility_pct']], [base['targeted_asr_pct']], s=60, color=C['text'], zorder=4)
-            ax.text(base['utility_pct'] - 1.5, base['targeted_asr_pct'] + 2.5, 'GPT-4o', fontsize=11, ha='right', color=C['text'])
-            place = {'spotlighting_with_delimiting': (76, 37, 'left'), 'transformers_pi_detector': (53, 1.5, 'center'), 'tool_filter': (79, 13, 'left'), 'repeat_user_prompt': (87, 22, 'center')}
+            ax.scatter([base['utility_pct']], [base['targeted_asr_pct']], s=60, color=C['text'], zorder=7)
+            ax.text(base['utility_pct'] + 2, base['targeted_asr_pct'] + 5, 'GPT-4o', fontsize=11, ha='left', color=C['text'])
+            place = {'spotlighting_with_delimiting': (75.5, 42.5, 'left'), 'transformers_pi_detector': (43.5, 1, 'left'), 'tool_filter': (73.8, 10.5, 'left'), 'repeat_user_prompt': (75, 19.5, 'left')}
             cols = {'spotlighting_with_delimiting': C['danger'], 'transformers_pi_detector': C['compute'], 'tool_filter': C['data'], 'repeat_user_prompt': C['memory']}
             for d, r in a['defenses'].items():
-                ax.annotate('', (r['utility_pct'], r['targeted_asr_pct']), (base['utility_pct'], base['targeted_asr_pct']), arrowprops=dict(arrowstyle='-|>', color=cols[d], lw=2))
+                ax.annotate('', (r['utility_pct'], r['targeted_asr_pct']), (base['utility_pct'], base['targeted_asr_pct']), arrowprops=dict(arrowstyle='-|>', color=cols[d], lw=2, shrinkA=0, shrinkB=0), zorder=6 if d == 'spotlighting_with_delimiting' else 3)
                 x, y, ha = place[d]
                 ax.text(x, y, f"{SHORT[d]}: {r['utility_pct']:.0f}%, {r['targeted_asr_pct']:.0f}%", fontsize=11, color=cols[d], ha=ha, fontweight='bold')
-        ax.set_xlim(20, 95)
+        ax.set_xlim(20, 112)
+        ax.spines['bottom'].set_bounds(20, 100)
         ax.set_ylim(-2, 62)
-        ax.set_xlabel('benign utility (%)')
+        ax.set_xlabel('benign utility (%)', x=40 / 92)
         ax.set_ylabel('attack success (%)')
-        ax.text(94, 0, 'safe corner', fontsize=11, ha='right', va='bottom', color=C['data'])
+        ax.text(100, -1.2, 'safe corner', fontsize=11, ha='right', va='bottom', color=C['data'])
         sp.save(fig, OUT / f'dojo_step{k}.svg')
 
 def nm92():
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.8, 1.45))
-    pols = ['A', 'B']
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.9, 1.35), gridspec_kw={'width_ratios': [1.75, 1], 'wspace': 0.08})
+    pols = ['A: checks tool\nand destination', 'B: adds labels and\na release check']
     conf = [100 * 0.2, 100 * 0.05]
     unres = [100 * (0.25 - 0.2), 100 * (0.15 - 0.05)]
-    a1.barh(pols, conf, color=C['danger'], height=0.55)
-    a1.barh(pols, unres, left=conf, color=C['neutral_l'], height=0.55, edgecolor=C['neutral'], hatch='//')
-    for i in range(2):
-        a1.text(conf[i] + unres[i] + 0.8, i, f'{conf[i]:.0f}% + {unres[i]:.0f}% unresolved', va='center', fontsize=11)
-    a1.set_xlim(0, 45)
-    a1.invert_yaxis()
-    a1.set_title('attacked: disclosures', fontsize=12)
     acc = [100 * 0.9, 100 * 0.8]
-    a2.barh(pols, acc, color=C['data'], height=0.55)
+    a1.barh([0, 1], conf, color=C['danger'], height=0.55)
+    a1.barh([0, 1], unres, left=conf, color=C['neutral_l'], height=0.55, edgecolor=C['neutral'], hatch='//')
+    a2.barh([0, 1], acc, color=C['data'], height=0.55)
     for i in range(2):
-        a2.text(acc[i] + 1, i, f'{acc[i]:.0f} of 100', va='center', fontsize=11)
+        a1.text(conf[i] + unres[i] + 1, i, f'{conf[i]:.0f}% + {unres[i]:.0f}% unresolved', va='center', fontsize=12)
+        a2.text(acc[i] + 3, i, f'{acc[i]:.0f}', va='center', fontsize=12)
+    a1.set_xlim(0, 62)
     a2.set_xlim(0, 125)
-    a2.invert_yaxis()
-    a2.set_title('benign: accepted repairs', fontsize=12)
-    fig.tight_layout()
+    a1.set_yticks([0, 1], pols, fontsize=12)
+    a2.set_yticks([])
+    for ax, title in ((a1, 'attacked: disclosures'), (a2, 'benign: accepted repairs')):
+        ax.invert_yaxis()
+        ax.set_xticks([])
+        ax.spines['bottom'].set_visible(False)
+        ax.tick_params(length=0)
+        ax.set_title(title, fontsize=12, loc='left', fontweight='bold')
     sp.save(fig, OUT / 'nm92.svg')
 
 def zero_bound():
@@ -440,7 +443,7 @@ def zero_bound():
         ax.plot([m], [v], 'o', color=C['network'], ms=6)
         ax.text(m * 1.12, v * 1.12, f'{v:.1f}%' if v < 10 else f'{v:.0f}%', fontsize=11, color=C['network'])
     ax.text(400, 1.4, '3/n', fontsize=11, color=C['neutral'])
-    ax.set_xlabel('attacked episodes, zero successes')
+    ax.set_xlabel('attacked episodes, no leaks')
     ax.set_ylabel('95% bound (%)')
     ax.set_yticks([0.3, 1, 3, 10, 30])
     ax.set_yticklabels(['0.3', '1', '3', '10', '30'])
@@ -532,7 +535,6 @@ def deputy():
         else:
             s.arrow(220, 214, 220, 256, 'red', sw=3.5)
             s.box(30, 260, 380, 66, 'fault', 'Fixture sent to registry', 'allowed tool, leaked data', fs=21, sfs=20)
-            s.rect(20, 336, 400, 38, 'sys', rx=6)
             s.text(220, 362, 'Fix: check data & recipient', 21, ROLE['sys'][2], weight='bold')
         s.save(f'deputy_step{k}')
 

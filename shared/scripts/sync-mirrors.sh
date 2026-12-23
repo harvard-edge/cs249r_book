@@ -42,9 +42,7 @@ SYNC_MAP=(
 #   tinytorch/guide/assets/scripts/subscribe-modal.js  (TinyTorch-branded)
 #   tinytorch/site/_static/subscribe-modal.js                (legacy Sphinx site)
 #
-# SocratiQ Interactive Widget (Canonicals only, no mirrors needed):
-#   binder/tools/scripts/socratiQ/bundle.js
-#   binder/tools/scripts/socratiQ/assets/style.css
+# SocratiQ Interactive Widget (canonical outputs in books/shared/assets/scripts/socratiq/{reader,study}.js)
 
 stale=0
 synced=0

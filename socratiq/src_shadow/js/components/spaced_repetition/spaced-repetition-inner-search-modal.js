@@ -1,12 +1,14 @@
 import uFuzzy from '@leeoniya/ufuzzy';
 import { escapeSidebarText } from './utils/sidebar-text.js';
 
+// Card search for the flashcard window: a search dialog over all decks, and the
+// dashboard field that filters the cards on screen.
 export class SpacedRepetitionInnerSearchModal {
   constructor(modalHandler) {
     this.modalHandler = modalHandler;
     this.uf = new uFuzzy();
     
-    // Wait for modal handler to finish loading data before setting up search
+    // Search needs the stored decks, so set it up after they load.
     this.modalHandler.storageHandler.loadFromLocalStorage().then(() => {
       this.setupSearchModal();
       this.setupDashboardSearch();
@@ -14,15 +16,9 @@ export class SpacedRepetitionInnerSearchModal {
   }
 
   setupSearchModal() {
-    // Get current theme for search modal
     const hostElement = this.modalHandler.shadowRoot.host;
     const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
     const isDark = currentTheme === 'dark';
-    
-    console.log('[SEARCH MODAL DEBUG] Creating search modal with theme:', {
-      currentTheme: currentTheme,
-      isDark: isDark
-    });
 
     const modalHTML = `
       <div id="searchModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-[99999]">
@@ -70,13 +66,11 @@ export class SpacedRepetitionInnerSearchModal {
     const searchModal = this.modalHandler.shadowRoot.querySelector('#searchModal');
     const resultsContainer = this.modalHandler.shadowRoot.querySelector('#searchResults');
     
-    // Add close button handler
     const closeButton = this.modalHandler.shadowRoot.querySelector('#closeSearchModal');
     closeButton?.addEventListener('click', () => {
         this.closeModal();
     });
 
-    // Add this section to handle the sidebar search input
     const sidebarSearch = this.modalHandler.shadowRoot.querySelector('#sidebarSearch');
     sidebarSearch?.addEventListener('click', (e) => {
         e.preventDefault();
@@ -126,7 +120,6 @@ export class SpacedRepetitionInnerSearchModal {
         `;
       }).join('');
 
-      // Add click handlers for results
       resultsContainer.querySelectorAll('button[data-card-index]').forEach(btn => {
         btn.addEventListener('click', () => {
           const cardIndex = parseInt(btn.dataset.cardIndex);
@@ -136,14 +129,12 @@ export class SpacedRepetitionInnerSearchModal {
       });
     });
 
-    // Update escape key handler to use closeModal method
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && !searchModal.classList.contains('hidden')) {
             this.closeModal();
         }
     });
 
-    // Update click outside handler to use closeModal method
     searchModal?.addEventListener('click', (e) => {
         if (e.target === searchModal) {
             this.closeModal();
@@ -159,51 +150,10 @@ export class SpacedRepetitionInnerSearchModal {
     searchInput.focus();
   }
 
-  // Add closeModal method
   closeModal() {
     const searchModal = this.modalHandler.shadowRoot.querySelector('#searchModal');
     searchModal.classList.add('hidden');
   }
-
-  // setupDashboardSearch() {
-  //   console.log('Setting up dashboard search...');
-  //   const dashboardSearch = this.modalHandler.shadowRoot.querySelector('#dashboardSearch');
-  //   if (!dashboardSearch) {
-  //     console.warn('Dashboard search input not found!');
-  //     return;
-  //   }
-  //   console.log('Found dashboard search input:', dashboardSearch);
-
-  //   let searchTimeout;
-
-  //   dashboardSearch.addEventListener('input', (e) => {
-  //     console.log('Search input event fired:', e.target.value);
-  //     // Clear previous timeout
-  //     if (searchTimeout) {
-  //       console.log('Clearing previous search timeout');
-  //       clearTimeout(searchTimeout);
-  //     }
-
-  //     // Set new timeout for performance
-  //     searchTimeout = setTimeout(() => {
-  //       const needle = e.target.value;
-  //       console.log('Processing search for:', needle);
-        
-  //       if (this.modalHandler.chapterSets && this.modalHandler.currentChapter) {
-  //         console.log('Current chapter:', this.modalHandler.currentChapter);
-  //         console.log('Chapter sets available:', this.modalHandler.chapterSets);
-  //         this.filterDashboardCards(needle);
-  //       } else {
-  //         console.warn('Missing required data:', {
-  //           chapterSets: !!this.modalHandler.chapterSets,
-  //           currentChapter: !!this.modalHandler.currentChapter
-  //         });
-  //       }
-  //     }, 150);
-  //   });
-
-  //   console.log('Dashboard search setup complete');
-  // }
 
   setupDashboardSearch() {
     const dashboardSearch = this.modalHandler.shadowRoot.querySelector('#dashboardSearch');
@@ -215,7 +165,7 @@ export class SpacedRepetitionInnerSearchModal {
     let searchTimeout;
 
     dashboardSearch.addEventListener('input', (e) => {
-      const searchTerm = e.target.value; // Capture the value immediately
+      const searchTerm = e.target.value;
       
       if (searchTimeout) {
         clearTimeout(searchTimeout);
@@ -239,7 +189,6 @@ export class SpacedRepetitionInnerSearchModal {
   async filterDashboardCards(needle) {
     
     try {
-      // Make sure we have the current chapter and its cards
       if (!this.modalHandler.currentChapter) {
         console.warn('No current chapter selected');
         return;
@@ -253,19 +202,16 @@ export class SpacedRepetitionInnerSearchModal {
         return;
       }
 
-      // Get all card elements
       const cardElements = this.modalHandler.shadowRoot.querySelectorAll('[data-card-index]');
 
-      // If no search term, show all cards
       if (!needle || !needle.trim()) {
         cardElements.forEach(card => {
           card.classList.remove('hidden');
-          card.style.display = ''; // Reset display property
+          card.style.display = '';
         });
         return;
       }
 
-      // Get all card content (both question and answer)
       const cardContents = await Promise.all(cards.map(async (card, index) => {
         try {
           const questionText = await this.getCardText(card.question);
@@ -283,26 +229,23 @@ export class SpacedRepetitionInnerSearchModal {
         }
       }));
 
-      // Search using uFuzzy
       const haystack = cardContents.map(c => c.text);
       const [idxs, info, order] = this.uf.search(haystack, needle);
 
-      // Create a Set of matching indices for O(1) lookup
+      // Search results are indices into the list of card texts.
       const matchingIndices = new Set(order.map(i => cardContents[info.idx[i]].index));
 
-      // Show/hide cards based on search results
       cardElements.forEach((cardElement) => {
         const cardIndex = parseInt(cardElement.dataset.cardIndex);
         if (matchingIndices.has(cardIndex)) {
           cardElement.classList.remove('hidden');
-          cardElement.style.display = ''; // Reset display property
+          cardElement.style.display = '';
         } else {
           cardElement.classList.add('hidden');
           cardElement.style.display = 'none';
         }
       });
 
-      // Show "no results" message if needed
       const flashcardList = this.modalHandler.shadowRoot.querySelector("#flashcardList");
       const noResultsMessage = flashcardList.querySelector('.no-results-message');
       
@@ -319,7 +262,6 @@ export class SpacedRepetitionInnerSearchModal {
 
     } catch (error) {
       console.error('Error in filterDashboardCards:', error);
-      // Show all cards on error
       const cardElements = this.modalHandler.shadowRoot.querySelectorAll('[data-card-index]');
       cardElements.forEach(card => {
         card.classList.remove('hidden');
@@ -330,24 +272,22 @@ export class SpacedRepetitionInnerSearchModal {
 
   async getCardText(content) {
     
-    // Return empty string if content is undefined or null
     if (!content) {
       console.warn('Empty content received');
       return '';
     }
 
     try {
-      // If content is an ink-mde editor instance
+      // An ink-mde editor instance.
       if (content && typeof content.getValue === 'function') {
         return content.getValue().trim();
       }
       
-      // If content is already plain text
       if (typeof content === 'string') {
         return content.trim();
       }
 
-      // If content is an object (might be ink-mde content)
+      // Another object that may hold ink-mde content.
       if (content && typeof content === 'object') {
         return content.toString().replace(/[#*`]/g, '').trim();
       }
@@ -359,71 +299,4 @@ export class SpacedRepetitionInnerSearchModal {
     return '';
   }
 
-  showFilteredCards(matchedCards, needle, searchInfo) {
-    const flashcardList = this.modalHandler.shadowRoot.querySelector("#flashcardList");
-    if (!flashcardList) return;
-
-    // Get current theme for flashcard rendering
-    const hostElement = this.modalHandler.shadowRoot.host;
-    const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
-    const isDark = currentTheme === 'dark';
-    
-    console.log('[SEARCH MODAL DEBUG] Rendering search results with theme:', {
-      currentTheme: currentTheme,
-      isDark: isDark,
-      matchedCardsCount: matchedCards.length
-    });
-
-    // Use the existing card rendering logic but only for matched cards
-    flashcardList.innerHTML = `
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        ${matchedCards.map((card, index) => {
-          // Get the existing button classes from the modal handler
-          const buttonClasses = this.modalHandler.getButtonClasses.bind(this.modalHandler);
-          
-          return `
-            <div class="rounded-lg transition-all duration-200 relative"
-                 style="box-shadow: 4.2px 8.3px 8.3px hsla(0, 0%, 50%, 0.37);
-                        background-color: ${isDark ? '#0d1117' : '#ffffff'} !important;
-                        color: ${isDark ? '#e6edf3' : '#1f2328'} !important;"
-                 data-card-index="${index}">
-              <div class="p-4 space-y-2">
-                <div id="question-${index}" class="min-h-[60px]">${escapeSidebarText(card.question)}</div>
-                <hr class="editor-separator" />
-                <div id="answer-${index}" class="min-h-[60px]">${escapeSidebarText(card.answer)}</div>
-                
-                <!-- Review buttons -->
-                <div class="grid grid-cols-2 xs:flex gap-2 mt-4">
-                  ${[0, 2, 3, 5].map(quality => `
-                    <button class="${buttonClasses(quality, card)}"
-                            onclick="event.stopPropagation(); this.closest('[data-card-index]').dispatchEvent(new CustomEvent('reviewCard', {detail: {index: ${index}, quality: ${quality}}}))">
-                      <!-- Button content same as original -->
-                    </button>
-                  `).join('')}
-                </div>
-
-                ${card.tags?.length ? `
-                  <div class="flex flex-wrap gap-1 mt-3">
-                    ${card.tags.map(tag => `
-                      <span class="inline-flex items-center px-2 py-1 rounded-full text-xs bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
-                        #${escapeSidebarText(tag)}
-                      </span>
-                    `).join('')}
-                  </div>
-                ` : ''}
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-
-    // Reattach event listeners
-    const cardElements = flashcardList.querySelectorAll("[data-card-index]");
-    cardElements.forEach((cardElement) => {
-      cardElement.addEventListener("reviewCard", (e) => {
-        this.modalHandler.reviewCard(e.detail.index, e.detail.quality);
-      });
-    });
-  }
 }

@@ -91,10 +91,13 @@ SKIP = {
     "agents.ReferencePlatforms",
 }
 
+# Pages without a page list use "toc-depth: 1", which leaves the list empty.
+# "toc: false" would also drop the right column, and Quarto then centers the
+# page 125 px to the right of its neighbors.
 INDEX_HEADER = """---
 title: "API Reference"
 description: "MLSys·im entry points, solvers, calculation scenarios, registries, and physics formulas, generated from package docstrings."
-toc: false
+toc-depth: 1
 aliases:
 {aliases}
 ---
@@ -334,7 +337,7 @@ def scenario_domain_pages() -> dict[str, str]:
         groups.setdefault(domain, []).append((node, source))
     pages = {}
     overview = [
-        '---', 'title: "Scenarios by Domain"', 'toc: false', '---', '',
+        '---', 'title: "Scenarios by Domain"', 'toc-depth: 1', '---', '',
         'Choose the subject of the calculation. Each domain page links the typed',
         'scenario contracts and identifies their implementation files.', '',
         'For a first calculation, start with [Choosing a Python API](../choosing-an-api.qmd).',
@@ -358,8 +361,8 @@ def scenario_domain_pages() -> dict[str, str]:
         overview.append(f'- [{title}]({filename}): {summary}')
         page_title = "Shared Scenario Contracts" if domain == "base" else f"{title} Scenarios"
         nested = len({source for _, source in members}) > 1
-        lines = ['---', f'title: "{page_title}"', f'toc: {str(nested).lower()}',
-                 'toc-depth: 3', '---', '',
+        lines = ['---', f'title: "{page_title}"', f'toc-depth: {3 if nested else 1}',
+                 '---', '',
                  summary, '', '[All domains](scenario-domains.qmd) · '
                  '[Classes A–Z](scenario-index.qmd)', '', '## Source locations', '']
         engine = DOCS.parent / "mlsysim" / "engine"

@@ -3,7 +3,7 @@
 A field concept has one stable ID, preferred label, definition and home in
 [`taxonomy/taxonomy.yml`](../taxonomy/taxonomy.yml). A chapter selects what to
 teach in `*_concepts.yml`. Its question, teaching order, worked example and
-supporting passage belong to the book. The [book adapter](../taxonomy/src/book/) joins these records at build time. Binder invokes the adapter. The [field explorer](../taxonomy/README.md#build-the-taxonomy-on-its-own) builds independently.
+supporting passage belong to the book. The [book adapter](../taxonomy/src/book/) joins these records at build time via [`./taxonomy/taxonomy`](../taxonomy/taxonomy). The [field explorer](../taxonomy/README.md#build-the-taxonomy-on-its-own) builds independently.
 
 ## Authoring a chapter view
 
@@ -53,7 +53,7 @@ check at the directory containing the chapter folders. For a server rooted at
 `books/_build/html-vol1`, run
 
 ```sh
-./binder/binder concepts build --check --vol1
+./taxonomy/taxonomy build --check --vol1
 python3 site/scripts/check_chapter_concepts.py vol1 http://localhost:8000/vol1/
 ```
 
@@ -135,10 +135,10 @@ immediately; appearing in the volume map requires an authored proposition.
 From the repository root:
 
 ```bash
-./binder/binder concepts check --vol1
-./binder/binder concepts refresh --vol1
-./binder/binder concepts build --vol1
-./binder/binder concepts build --check --vol1
+./taxonomy/taxonomy check --vol1
+./taxonomy/taxonomy refresh --vol1
+./taxonomy/taxonomy build --vol1
+./taxonomy/taxonomy build --check --vol1
 ```
 
 - `check` validates authored records without generating assets.
@@ -154,7 +154,7 @@ From the repository root:
 - `build --check` reports missing or stale generated artifacts without writing them.
 
 Install Graphviz (`dot`) and run
-`python3 -m pip install -r taxonomy/requirements.txt 'rich>=13'` in a virtual
+`python3 -m pip install -r taxonomy/requirements.txt` in a virtual
 environment. Exact SVG layout depends on the Graphviz version and fonts.
 Omit the volume flag from both build commands to check the full series.
 
@@ -246,9 +246,9 @@ to a service or stored.
 ## Adding or revising material
 
 1. Update the manuscript and its ownership contract as appropriate.
-2. Run `concepts refresh` to find definition candidates and affected evidence.
+2. Run `./taxonomy/taxonomy refresh` to find definition candidates and affected evidence.
 3. Edit the optional learner records where the new material earns a place in a map.
-4. Run `concepts check` and `concepts build`.
+4. Run `./taxonomy/taxonomy check` and `./taxonomy/taxonomy build`.
 5. Render the chapter, inspect its map and reading links, and review the generated
    series overview. Inspect SVGs after layout changes.
 

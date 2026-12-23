@@ -36,7 +36,7 @@ for trace, rate in zip(rows, (scope['lr_good'], scope['lr_large'])):
     assert len(trace) == scope['n_steps'] + 1
 D = {'minimum': scope['w_min'], 'curvature': scope['curvature'],
      'rates': [scope['lr_good'], scope['lr_large']], 'rows': rows,
-     'steps': scope['n_steps'], 'width': 3660, 'height': 2388,
+     'steps': scope['n_steps'], 'width': 3660, 'height': 2148,
      'axes': [[335, 188, 1908, 1821], [2027, 188, 3600, 1821]],
      'xlim': [-1.8, 5.8], 'ylim': [0, 12]}
 factory = HERE.with_name('original-v1-gradient-descent.js')

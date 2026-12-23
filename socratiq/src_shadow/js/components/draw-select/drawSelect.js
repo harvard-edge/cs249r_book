@@ -1,16 +1,14 @@
-/**
- * Draw-to-Select: freehand lasso tool that captures DOM text inside the drawn region
- * and sends it to the AI chat panel.
- */
+// Draw to select: the reader draws a loop on the page, and the text inside it goes to a
+// callback. index.js uses it to add the text to the chat.
 
 let active = false;
 let canvas = null;
 let ctx = null;
 let path = [];
-let onCaptured = null; // callback(capturedText)
+let onCaptured = null;
 
-// ─── Public API ───────────────────────────────────────────────────────────────
-
+// Covers the window with a canvas until the reader finishes a loop or presses Escape.
+// The callback is called only if some text was inside.
 export function startDrawSelect(capturedCallback) {
   if (active) return;
   onCaptured = capturedCallback;
@@ -24,8 +22,6 @@ export function stopDrawSelect() {
 export function isDrawSelectActive() {
   return active;
 }
-
-// ─── Canvas lifecycle ─────────────────────────────────────────────────────────
 
 function _mount() {
   active = true;
@@ -74,8 +70,6 @@ function _unmount() {
   active = false;
 }
 
-// ─── Drawing handlers ─────────────────────────────────────────────────────────
-
 let drawing = false;
 
 function _getPos(e) {
@@ -121,8 +115,7 @@ function _onKeyEscape(e) {
   if (e.key === 'Escape') _unmount();
 }
 
-// ─── Rendering ────────────────────────────────────────────────────────────────
-
+// A canvas cannot use CSS variables, so read the value of the one named in cssVarExpr.
 function _resolveCanvasColor(cssVarExpr, fallback) {
   if (typeof document !== 'undefined' && typeof getComputedStyle === 'function') {
     const host = document.querySelector('#widget-chat-container, socratiq-widget') || document.documentElement;
@@ -153,7 +146,6 @@ function _renderPath() {
   ctx.setLineDash([]);
   ctx.stroke();
 
-  // Fill with semi-transparent accent
   ctx.fillStyle = _resolveCanvasColor('var(--socratiq-accent-soft, rgba(142, 21, 55, 0.15))', 'rgba(142, 21, 55, 0.08)');
   ctx.fill();
 }
@@ -187,8 +179,8 @@ function _drawHint() {
   ctx.fillText(text, px, py);
 }
 
-// ─── Text extraction ──────────────────────────────────────────────────────────
-
+// Ray casting: a point is inside if a line from it crosses the outline an odd number
+// of times.
 function _pointInPolygon(px, py, polygon) {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -201,8 +193,9 @@ function _pointInPolygon(px, py, polygon) {
   return inside;
 }
 
+// Approximate. A loop inside a large rectangle that misses these five points is not found.
 function _rectIntersectsPolygon(rect, polygon) {
-  // Check the four corners and the centre of the rect
+  // The corners and the center.
   const points = [
     { x: rect.left,  y: rect.top },
     { x: rect.right, y: rect.top },
@@ -222,9 +215,8 @@ function _extractTextInPath(polygon) {
         const p = node.parentElement;
         if (!p) return NodeFilter.FILTER_REJECT;
         const tag = p.tagName?.toLowerCase();
-        // Skip scripts, styles, hidden elements and widget internals
+        // Skip elements without readable text, hidden elements and the widget itself.
         if (['script', 'style', 'noscript', 'svg'].includes(tag)) return NodeFilter.FILTER_REJECT;
-        // Skip anything inside the socratiq widget shadow host
         if (p.closest?.('socratiq-widget, #socratiq-reader, #widget-chat-container, #socratiq-more-dropdown, #socratiq-meditation-nudge')) return NodeFilter.FILTER_REJECT;
         const cs = getComputedStyle(p);
         if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return NodeFilter.FILTER_REJECT;
@@ -240,7 +232,6 @@ function _extractTextInPath(polygon) {
     const text = node.textContent;
     if (!text.trim()) continue;
 
-    // Use a Range to get the bounding rect of this text node
     const range = document.createRange();
     range.selectNode(node);
     const rects = range.getClientRects();
@@ -249,7 +240,7 @@ function _extractTextInPath(polygon) {
       if (rect.width === 0 || rect.height === 0) continue;
       if (_rectIntersectsPolygon(rect, polygon)) {
         captured.push(text.trim());
-        break; // don't double-add same node
+        break; // One matching line is enough to add the whole text node.
       }
     }
   }
@@ -260,11 +251,10 @@ function _extractTextInPath(polygon) {
 
 function _cleanCapturedText(text) {
   return text
-    // Strip {{ref:target:display:url}} citation markers — internal AI syntax
+    // Reference markers of the form {{ref:target:display:url}} are internal.
     .replace(/\{\{ref:[^}]*\}\}/g, '')
-    // Strip bare URLs that leaked in
     .replace(/https?:\/\/\S+/g, '')
-    // Collapse multiple spaces/newlines left by removals
+    // Close the gaps left by the removals.
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

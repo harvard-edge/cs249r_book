@@ -26,7 +26,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from binder.cli.checks.currency_style import audit_rendered_file
+from binder.topics.check import Page
+from binder.topics.math.rendered_currency import find as find_rendered_currency
 from spurious_zero import find_spurious_zeros
 
 try:
@@ -63,7 +64,7 @@ def audit_html(file_path: Path) -> list[dict[str, str]]:
     """Return rendered-HTML issues as ``{"value", "context"}`` dicts.
 
     Combines the currency/math violations from
-    ``currency_style.audit_rendered_file`` (``value`` holds the violation code;
+    ``check numbers --scope rendered-currency`` (``value`` holds the violation code;
     raw-LaTeX hits inside algorithm blocks are skipped) with spurious ``*.0``
     numbers found in the ``<main>`` (or ``<body>``) text after removing script,
     style, pre, code, cell-code, appendix, and figure elements.
@@ -73,7 +74,9 @@ def audit_html(file_path: Path) -> list[dict[str, str]]:
             "value": issue.code,
             "context": issue.context,
         }
-        for issue in audit_rendered_file(file_path)
+        for issue in find_rendered_currency(
+            Page(str(file_path), file_path.read_text(encoding="utf-8", errors="replace"))
+        )
         if not _skip_rendered_violation(issue)
     ]
 

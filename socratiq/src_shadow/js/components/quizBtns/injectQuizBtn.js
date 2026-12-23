@@ -1,14 +1,15 @@
+// Indexes the page sections for Add Context, @ mentions and quizzes, and adds the
+// Section Quiz buttons to a book page.
+
 import { menu_slide_on} from '../menu/open_close_menu.js';
-import { SIZE_LIMIT_LLM_CALL} from '../../../configs/env_configs.js' // Adjust this value as needed
+import { SIZE_LIMIT_LLM_CALL} from '../../../configs/env_configs.js'
 import {reduceTextSize} from '../../libs/utils/textUtils.js'
 import {QuizStorage} from '../../libs/memory/quizStorage.js'
 import { ChapterDataCollector } from '../../libs/memory/chapterDataCollector.js';
 import { extractReadableBookText } from '../../utils/textExtractor.js';
 
-
-// Index context independently of the optional controls inserted into the book.
-// Embedded Study uses this data for Add Context and @ mentions without adding
-// another set of quiz buttons to the reader page.
+// Fills window.sectionData without changing the page. The embedded Study tools use
+// this alone, because the reader has its own quiz controls.
 export function indexPageSections() {
   const contentRoot = document.querySelector('main, article') || document.body;
   const quartoSections = contentRoot.querySelectorAll('section.level2');
@@ -28,19 +29,20 @@ export function indexPageSections() {
   return entries;
 }
 
+// Adds a quiz button to each section and a list of quizzes after the last one. Also
+// saves the section texts and titles to IndexedDB when the browser is idle.
 export function injectSvgButtons(shadowRoot) {
-  const collector = new ChapterDataCollector(); // Initialize the collector
+  const collector = new ChapterDataCollector();
   const currentUrl = window.location.href;
   
-  // Add this check at the beginning - return if there's NO chapter number
+  // Only numbered chapters get quizzes.
   const h1WithChapterNumber = document.querySelector('h1 .chapter-number');
   if (!h1WithChapterNumber) {
     return;
   }
 
-  // Skip quiz injection for specific URLs
   if (
-    currentUrl.match(/^[^/]+\/?$/) || // Matches root URL with or without trailing slash
+    currentUrl.match(/^[^/]+\/?$/) ||
     currentUrl.includes('about.html') ||
     currentUrl.includes('acknowledgements.html') ||
     currentUrl.includes('socratiq.html') ||
@@ -61,16 +63,14 @@ export function injectSvgButtons(shadowRoot) {
     section.appendChild(iconWrapper);
   });
 
-  // Handle the quiz component for the entire chapter
   const lastLevel2Section = level2Sections[level2Sections.length - 1];
   if (lastLevel2Section) {
     const quizComponent = createQuizComponent(quizTitles, shadowRoot);
     lastLevel2Section.insertAdjacentElement('afterend', quizComponent);
   }
 
-  // Store the quiz titles in IndexedDB in the background
   if (quizTitles.length > 0) {
-    // Use requestIdleCallback if available, otherwise use setTimeout
+    // Some browsers have no requestIdleCallback.
     const scheduleBackgroundTask = window.requestIdleCallback || 
       ((callback) => setTimeout(callback, 0));
 
@@ -106,7 +106,6 @@ function createIconWrapper(title, sectionText, sectionId, shadowRoot) {
     </div>
   `;
 
-  // Update hover effect styles
   const style = document.createElement('style');
   style.textContent = `
     .callout-exercise.callout {
@@ -141,13 +140,11 @@ function createIconWrapper(title, sectionText, sectionId, shadowRoot) {
   return wrapperDiv;
 }
 
-
 function createQuizComponent(quizTitles, shadowRoot) {
   const component = document.createElement('div');
   component.setAttribute('data-socratiq-ignore', 'true');
   component.className = 'callout callout-style-simple callout-exercise no-icon callout-titled custom-quiz-callout';
   
-  // Add custom CSS for the callout
   const style = document.createElement('style');
   style.textContent = `
     .custom-quiz-callout.callout-exercise.callout {
@@ -216,10 +213,8 @@ function createQuizComponent(quizTitles, shadowRoot) {
     });
   });
 
-
   return component;
 }
- 
 
   function handleQuizClick(title, sectionText, sectionId, shadowRoot) {
     if (shadowRoot) {
@@ -227,22 +222,18 @@ function createQuizComponent(quizTitles, shadowRoot) {
     } else {
       console.error('Shadow root not found');
     }
-    
 
-    const reducedText = reduceTextSize(sectionText, SIZE_LIMIT_LLM_CALL); // leep text under limit
-    
-    
+    const reducedText = reduceTextSize(sectionText, SIZE_LIMIT_LLM_CALL);
+
     triggerAIAction(title, reducedText, sectionId)
   }
 
-
-  
+// index.js listens for this event and requests the quiz.
 function triggerAIAction(title, sectionText, sectionId) {
 
-  // Dispatch a custom event to trigger the AI action
   const aiActionEvent = new CustomEvent('aiActionCompleted', {
     detail: {
-      type: 'quiz', // or 'explain', depending on what you want to trigger
+      type: 'quiz',
       text: sectionText,
       title: title,
       sectionId: sectionId
@@ -251,7 +242,7 @@ function triggerAIAction(title, sectionText, sectionId) {
   window.dispatchEvent(aiActionEvent);
 }
 
-// Helper function to check if it's a root URL
+// True for the home page. An invalid URL counts as false.
 function isRootUrl(url) {
   try {
     const urlObj = new URL(url);

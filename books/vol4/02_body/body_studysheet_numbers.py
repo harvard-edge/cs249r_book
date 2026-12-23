@@ -27,8 +27,7 @@ def numbers() -> dict:
     # ---- Front: freshness deadline on the pick-station conveyor (chapter: GraspLatencyProfile)
     grasp = Scenarios.WristCameraGraspAgeProfile
     g = grasp.result
-    n.update(tol=f(aisle.grasp_tolerance.to("mm").magnitude, 0), err=f(aisle.grasp_initial_error.to("mm").magnitude, 0),
-             emax=f(g.allowed_error.to("mm").magnitude, 0), vconv=f(aisle.v_conveyor.to("m/s").magnitude, 2),
+    n.update(emax=f(g.allowed_error.to("mm").magnitude, 0),
              fresh=f(g.deadline.to("ms").magnitude, 0), backbone=f(g.focus_stage.to("ms").magnitude, 1),
              agemed=f(g.stage_sum_p50.to("ms").magnitude, 0), agepnn=f(grasp.system_p99.to("ms").magnitude, 1),
              agetail=f(grasp.system_p999.to("ms").magnitude, 1), traveltail=f(g.travel_tail.to("mm").magnitude, 1))
@@ -40,7 +39,7 @@ def numbers() -> dict:
     a_drive = lim.a_torque.to("m/s^2").magnitude
     a_insp = lim.a_traction_inspected.to("m/s^2").magnitude
     n.update(areq=f(a_req, 1), adry=f(a_dry, 2), adrive=f(a_drive, 2), ainsp=f(a_insp, 2),
-             mudry=f(aisle.mu_dry, 2), muinsp=f(aisle.mu_inspected_floor, 2))
+             muinsp=f(aisle.mu_inspected_floor, 2))
 
     # ---- Worked example: the chapter's full-delay stop (Scenarios.WarehouseBaseStopFullDelay)
     full = Scenarios.WarehouseBaseStopFullDelay
@@ -59,7 +58,7 @@ def numbers() -> dict:
     n.update(wv=f(v, 1), wtau=f(tau * 1e3, 1), wloc=f(loc * 1e3, 0), wmar=f(mar * 1e3, 0),
              wover=f((loc + mar) * 1e3, 0), wclear=f(dclear, 2), wclearmm=f(dclear * 1e3, 0),
              wblind=f(blind * 1e3, 1), wbrake=f(brake * 1e3, 1), wtotal=f(total * 1e3, 1),
-             wspare=f((dclear - total) * 1e3, 1), wvmax=f(vmax, 2), wavail=f(dclear - loc - mar, 2))
+             wat=f(a_req * tau, 3), wspare=f((dclear - total) * 1e3, 1), wvmax=f(vmax, 2), wavail=f(dclear - loc - mar, 2))
     # picture: to-scale bar, 1 m = 200 pt
     n.update(pblind=f(blind * 200, 2), pbrake=f(brake * 200, 2), pover=f((loc + mar) * 200, 2),
              pclear=f(dclear * 200, 2))
@@ -92,9 +91,8 @@ def numbers() -> dict:
     t0 = 120.0  # ASSUMED observer estimate after a long hold, degC
     case = 70.0  # ASSUMED case thermistor reading, degC
     h = tauth * math.log((tinf - t0) / (tinf - tlim))
-    hcold = tauth * math.log((tinf - tamb) / (tinf - tlim))
     n.update(tamb=f(tamb, 0), tlim=f(tlim, 0), rth=f(rth, 1), tauth=f(tauth, 0), ppk=f(ppk, 0),
-             tinf=f(tinf, 0), qtzero=f(t0, 0), qcase=f(case, 0), qhot=f(h, 1), qcold=f(hcold, 1),
+             tinf=f(tinf, 0), qtzero=f(t0, 0), qcase=f(case, 0), qhot=f(h, 1),
              qnum=f(tinf - t0, 0), qden=f(tinf - tlim, 0))
 
     # ---- Q3: ASSUMED aged, cold pack doubles the source resistance; chapter's coincident step and stop
@@ -111,11 +109,10 @@ def numbers() -> dict:
     c0 = bus.link_capacitance.to("F").magnitude
     c3 = 2 * c0
     vfin = math.sqrt(vfull ** 2 + 2 * eregen / c3)
-    n.update(rbus=f(r0 * 1e3, 0), qrbus=f(r3 * 1e3, 0), di=f(di, 0), vlow=f(vlow, 0), vuvlo=f(vuvlo, 0),
+    n.update(qrbus=f(r3 * 1e3, 0), di=f(di, 0), vlow=f(vlow, 0), vuvlo=f(vuvlo, 0),
              qsag=f(sag, 1), qvbus=f(vlow - sag, 1), qmargin=f(vlow - sag - vuvlo, 1),
-             vfull=f(vfull, 0), eregen=f(eregen, 1), cbus=f(c0 * 1e6, 0), qcbus=f(c3 * 1e6, 0),
-             qvfin=f(vfin, 1), vswitch=f(rm.drive_bus_switch_rating.to("V").magnitude, 0),
-             vfinchap=f(u.capacitor_only_endpoint.to("V").magnitude, 1))
+             vfull=f(vfull, 0), eregen=f(eregen, 1), qcbus=f(c3 * 1e6, 0), qcbusf=f(c3, 3),
+             qvfin=f(vfin, 1), vswitch=f(rm.drive_bus_switch_rating.to("V").magnitude, 0))
 
     # ---- Q4: current limit lowered to the rated current. As the chapter (BrakingLimits), use the datasheet
     # rated torque per hub (20.0 N m), so the ceiling matches the chapter's 0.78 m/s^2. Printed chain:
@@ -132,15 +129,6 @@ def numbers() -> dict:
     assert f(a4, 2) == f(lim.a_torque_rated.to("m/s^2").magnitude, 2)
     n.update(tqrated=f(tq_rated, 1), irated=f(irated, 1), ipeak=f(ipeak, 0), rwheel=f(rw, 3), meff=f(meff, 0),
              qforce=f(force4, 0), qadrive=f(a4, 2))
-
-    # ---- Q2(b): inertia matching for the chapter's illustrative geared rotor (Scenarios.GearedRotorFlywheel)
-    rot = Scenarios.GearedRotorFlywheel
-    jr = rot.rotor_inertia.to("kg*m^2").magnitude
-    jl = rot.load_inertia.to("kg*m^2").magnitude
-    nstar = math.sqrt(jl / jr)
-    assert abs(nstar - rot.result.matched_ratio) < 1e-9
-    n.update(jrotor=f(jr * 1e6, 1), jload=f(jl * 1e3, 1), jratio=f"{jl / jr:.0f}", nstar=f(nstar, 0),
-             ngear=f(rot.gear_ratio, 0))
 
     # ---- Mistakes
     gears = Scenarios.PandaClassJointGearRatios

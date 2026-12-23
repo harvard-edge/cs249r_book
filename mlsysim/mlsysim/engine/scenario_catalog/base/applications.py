@@ -20,6 +20,9 @@ SmartDoorbell = Scenario(
     system=_Hardware.Tiny.ESP32_S3,
     sla_latency=Q_("200 ms"),
     power_budget=Q_("100 mW"),
+    # evaluate() defaults to FP16, which the ESP32-S3 has no rate for; it runs
+    # at the registered FP32 rate (2026-12-20, made explicit).
+    rate_substitution="fp32",
 )
 
 

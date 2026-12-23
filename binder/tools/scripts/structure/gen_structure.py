@@ -90,7 +90,7 @@ def render() -> str:
         "",
         "The load-bearing invariant is `<chapter>/<chapter>.qmd`: a chapter directory",
         "and its main file share a name. `binder/cli/commands/build.py` relies on it,",
-        "and `binder/tests/test_content_structure.py` enforces it.",
+        "and `binder/tests/book/test_content_structure.py` enforces it.",
         "",
     ]
     for vol, title in VOLUMES.items():

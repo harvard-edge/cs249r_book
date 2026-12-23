@@ -91,6 +91,7 @@ class Scenario(BaseScenario):
     target_scope: str = Field(default="profile", pattern="^(profile|training_step|ttft)$")
     target_accuracy: Optional[float] = None
     power_budget: Optional[Quantity] = None
+    rate_substitution: Optional[str] = None  # format whose registered rate stands in for `precision`; see HardwareNode.substituted_rate
 
     @property
     def is_distributed(self) -> bool:
@@ -205,7 +206,8 @@ class Scenario(BaseScenario):
         # --- LEVEL 2: PERFORMANCE ---
         if self.is_distributed:
             solver = DistributedModel()
-            perf = solver.solve(self.workload, self.system, batch_size=batch_size, precision=precision)
+            with hardware.substituted_rate(precision, self.rate_substitution):
+                perf = solver.solve(self.workload, self.system, batch_size=batch_size, precision=precision)
             mem_feasible = perf.node_profile.feasible
             l1 = _distributed_memory_level(perf.node_profile, hardware.memory.capacity)
             actual_latency = perf.step_latency_total
@@ -221,7 +223,8 @@ class Scenario(BaseScenario):
         else:
             from ..solvers import SingleNodeModel
 
-            perf = SingleNodeModel().solve(self.workload, self.system, batch_size=batch_size, precision=precision)
+            with hardware.substituted_rate(precision, self.rate_substitution):
+                perf = SingleNodeModel().solve(self.workload, self.system, batch_size=batch_size, precision=precision)
             mem_feasible = perf.feasible
             unit = "MB" if weights < Q_("1 GB") else "GB"
             usage = f"{perf.memory_footprint.to(unit):.1f~P} / {hardware.memory.capacity.to(unit):.1f~P}"

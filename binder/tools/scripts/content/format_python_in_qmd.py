@@ -170,11 +170,48 @@ EXEC_LINE_LENGTH = 150
 _QMD_OPT_SENTINEL = "#!__QMD_OPT__"
 
 
-def run_black(code: str, line_length: int, skip_string_normalization: bool = False) -> str:
-    """Run Black on a code string via a temp file; return formatted code.
+_BLACK_MODULE = None
+_BLACK_IMPORT_ATTEMPTED = False
+_BLACK_MODES: dict[tuple[int, bool], object] = {}
 
+
+def _get_black():
+    """Import Black lazily once per process; return None if unavailable."""
+    global _BLACK_MODULE, _BLACK_IMPORT_ATTEMPTED
+    if not _BLACK_IMPORT_ATTEMPTED:
+        _BLACK_IMPORT_ATTEMPTED = True
+        try:
+            import black as _black  # noqa: PLC0415
+
+            _BLACK_MODULE = _black
+        except ImportError:
+            _BLACK_MODULE = None
+    return _BLACK_MODULE
+
+
+def run_black(code: str, line_length: int, skip_string_normalization: bool = False) -> str:
+    """Format a Python code string with Black (in-process when importable).
+
+    Falls back to the ``black`` CLI subprocess only if ``import black`` fails.
     Raises subprocess.CalledProcessError / FileNotFoundError on failure.
     """
+    black_mod = _get_black()
+    if black_mod is not None:
+        mode_key = (line_length, skip_string_normalization)
+        mode = _BLACK_MODES.get(mode_key)
+        if mode is None:
+            mode = black_mod.Mode(
+                line_length=line_length,
+                string_normalization=not skip_string_normalization,
+            )
+            _BLACK_MODES[mode_key] = mode
+        try:
+            return black_mod.format_str(code, mode=mode).rstrip()
+        except black_mod.NothingChanged:
+            return code.rstrip()
+        except (black_mod.InvalidInput, IndentationError, SyntaxError, ValueError) as exc:
+            raise subprocess.CalledProcessError(123, ["black"]) from exc
+
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".py", delete=False
     ) as f:

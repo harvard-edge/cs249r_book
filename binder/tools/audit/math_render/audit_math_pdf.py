@@ -17,10 +17,9 @@ or any other `binder build` invocation -- they all mutate the shared
 `books/_quarto.yml`.
 
 Usage (run from repo root):
-    python3 binder/tools/audit/math_render/audit_math_pdf.py vol1/introduction vol2/inference
-    python3 binder/tools/audit/math_render/audit_math_pdf.py --fixed     # only chapters we touched
-    python3 binder/tools/audit/math_render/audit_math_pdf.py --all       # every chapter
-    python3 binder/tools/audit/math_render/audit_math_pdf.py --max-pages 0  # render every page
+    python3 binder/tools/audit/math_render/audit_math_pdf.py vol1/01_introduction vol2/10_inference
+    python3 binder/tools/audit/math_render/audit_math_pdf.py --all       # every chapter (vol1..vol4)
+    python3 binder/tools/audit/math_render/audit_math_pdf.py --max-pages 0 --all  # render every page
 """
 
 from __future__ import annotations
@@ -36,12 +35,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[4]
 BINDER = REPO / "binder" / "binder"
+VOLUMES = ("vol1", "vol2", "vol3", "vol4")
 BUILD_DIRS = {
-    "vol1": REPO  / "books" / "_build" / "pdf-vol1",
-    # binder writes vol2 PDFs into the per-volume directory if it's
-    # configured (config/_quarto-pdf-vol2.yml). If not present at runtime,
-    # the fallback in find_pdf() searches both candidate dirs.
-    "vol2": REPO  / "books" / "_build" / "pdf-vol2",
+    vol: REPO / "books" / "_build" / f"pdf-{vol}"
+    for vol in VOLUMES
 }
 OUT_DIR = REPO / "audit-pdf-output"
 
@@ -52,22 +49,6 @@ LEAK_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("under-brace", re.compile(r"(?<![A-Za-z0-9_])_\{[^}\n]{1,40}\}")),
     ("bare-pow10", re.compile(r"\b10\^\{[+-]?\d{1,4}\}")),
     ("dollar-math-text", re.compile(r"\$\\[a-zA-Z]+|\\[a-zA-Z]+\$")),
-]
-
-# Chapters that received our LaTeX rendering fixes (touched in commits
-# 08bf690d0, 3ba9e8b06, adcb0b5e1).
-FIXED_CHAPTERS = [
-    ("introduction", "vol1"),
-    ("benchmarking", "vol1"),
-    ("appendix_dam", "vol1"),
-    ("appendix_algorithm", "vol1"),
-    ("model_compression", "vol1"),
-    ("conclusion", "vol2"),
-    ("inference", "vol2"),
-    ("introduction", "vol2"),
-    ("appendix_dam", "vol2"),
-    ("appendix_c3", "vol2"),
-    ("robust_ai", "vol2"),
 ]
 
 
@@ -102,13 +83,15 @@ class PdfReport:
 
 
 def list_all_chapters() -> list[tuple[str, str, Path]]:
-    """Return ``(stem, volume, qmd_path)`` for every ``books/<vol>/*/*.qmd`` in vol1 and vol2.
+    """Return ``(stem, volume, qmd_path)`` for every ``books/<vol>/*/*.qmd`` across all volumes.
 
-    Files whose names start with ``_`` are skipped, except the two notation partials.
+    Files whose names start with ``_`` are skipped.
     """
     chapters = []
-    for vol in ("vol1", "vol2"):
-        contents = REPO  / "books" / vol
+    for vol in VOLUMES:
+        contents = REPO / "books" / vol
+        if not contents.is_dir():
+            continue
         for qmd in sorted(contents.glob("*/*.qmd")):
             if qmd.name.startswith("_"):
                 continue
@@ -119,22 +102,12 @@ def list_all_chapters() -> list[tuple[str, str, Path]]:
 def build_pdf(name: str, volume: str) -> tuple[bool, float, str]:
     """Build one chapter PDF through the binder CLI and return ``(ok, seconds, output)``.
 
-    Side effect: replaces ``books/index.qmd`` (unlinking it first if it is a
-    symlink) with a copy of ``books/index-<volume>.qmd``; copy errors are
-    ignored. Runs ``python3 binder/binder build pdf <name> --<volume>`` with a
-    900-second timeout. ``ok`` requires a zero exit code and a completion phrase
-    in the combined output; a timeout returns False instead of raising.
+    Runs ``python3 binder/binder build pdf <name> --<volume>`` with a
+    900-second timeout; Binder itself handles per-volume ``books/index.qmd``
+    activation and restoration across vol1..vol4. ``ok`` requires a zero exit
+    code and a completion phrase in the combined output; a timeout returns
+    False instead of raising.
     """
-    # Per-volume index: PDF builds need `index.qmd` to hold the content of
-    # `index-vol1.qmd` or `index-vol2.qmd`. CI copies it per job; we do the
-    # same here.
-    index_path = REPO / "books" / "index.qmd"
-    try:
-        if index_path.is_symlink():
-            index_path.unlink()
-        shutil.copyfile(REPO / "books" / f"index-{volume}.qmd", index_path)
-    except OSError:
-        pass
     vol_flag = f"--{volume}"
     t0 = time.time()
     try:
@@ -150,7 +123,7 @@ def build_pdf(name: str, volume: str) -> tuple[bool, float, str]:
     secs = time.time() - t0
     out = (proc.stdout or "") + "\n" + (proc.stderr or "")
     ok = proc.returncode == 0 and (
-        "build completed" in out.lower()
+        "build complete" in out.lower()
         or "output created" in out.lower()
         or "render complete" in out.lower()
     )
@@ -160,14 +133,17 @@ def build_pdf(name: str, volume: str) -> tuple[bool, float, str]:
 def find_pdf(name: str, volume: str, qmd_path: Path) -> Path | None:
     """Locate the built PDF for a chapter, or return None.
 
-    Searches the volume's build directory, then both per-volume PDF directories.
-    In the first existing directory that contains any PDF it returns the
-    chapter-named or book-named PDF, else the most recently modified ``*.pdf``
-    there, which may be stale. ``qmd_path`` is unused.
+    Searches the selective chapter build directory first, then the volume's PDF
+    build directory, then the other per-volume PDF directories. In the first
+    existing directory that contains any PDF it returns the chapter-named or
+    book-named PDF, else the most recently modified ``*.pdf`` there.
+    ``qmd_path`` is unused.
     """
-    candidate_dirs = [BUILD_DIRS[volume],
-                      REPO  / "books" / "_build" / "pdf-vol1",
-                      REPO  / "books" / "_build" / "pdf-vol2"]
+    candidate_dirs = [
+        BUILD_DIRS[volume] / "chapters" / name,
+        BUILD_DIRS[volume],
+        *(BUILD_DIRS[v] for v in VOLUMES if v != volume),
+    ]
     for base in candidate_dirs:
         if not base.exists():
             continue
@@ -293,14 +269,13 @@ def audit_chapter(name: str, volume: str, qmd_path: Path,
 def main():
     """Audit the selected chapters and write the JSON and Markdown reports.
 
-    Targets come from ``--fixed``, else ``--all``, else positional
-    ``vol/<chapter>`` tokens (unknown tokens are silently dropped); giving none
-    is a usage error. Exits 0 only when no chapter leaked or failed to build.
+    Targets come from ``--all`` or positional ``vol/<chapter>`` tokens (unknown
+    tokens are silently dropped); giving neither is a usage error. Exits 0 only
+    when no chapter leaked or failed to build.
     """
     ap = argparse.ArgumentParser()
-    ap.add_argument("chapters", nargs="*", help="vol/<chap> tokens")
-    ap.add_argument("--fixed", action="store_true", help="audit only chapters we patched")
-    ap.add_argument("--all", action="store_true", help="audit every chapter")
+    ap.add_argument("chapters", nargs="*", help="<vol>/<chap> tokens (vol1..vol4)")
+    ap.add_argument("--all", action="store_true", help="audit every chapter across vol1..vol4")
     ap.add_argument("--max-pages", type=int, default=10,
                     help="limit pages rendered to PNG; 0 = all")
     ap.add_argument("--skip-build", action="store_true")
@@ -311,14 +286,12 @@ def main():
     all_chap = list_all_chapters()
     by_key = {f"{v}/{n}": (n, v, q) for (n, v, q) in all_chap}
 
-    if args.fixed:
-        targets = [by_key[f"{v}/{n}"] for (n, v) in FIXED_CHAPTERS if f"{v}/{n}" in by_key]
-    elif args.all:
+    if args.all:
         targets = all_chap
     elif args.chapters:
         targets = [by_key[c] for c in args.chapters if c in by_key]
     else:
-        ap.error("must pass chapters, --fixed, or --all")
+        ap.error("must pass chapters or --all")
 
     OUT_DIR.mkdir(exist_ok=True)
     print(f"PDF auditing {len(targets)} chapters; max-pages={args.max_pages}", flush=True)

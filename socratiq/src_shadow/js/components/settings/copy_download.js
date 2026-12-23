@@ -1,10 +1,12 @@
+// Buttons under each AI message: copy, download, share, find in the book, and make
+// flashcards. Search results are kept in the button's data attributes.
+
 import { showPopover} from '../../libs/utils/utils.js'
 import { findSimilarParagraphsNonBlocking } from '../../libs/agents/fuzzy_match.js';
 import { enableTooltip } from '../../components/tooltip/tooltip.js';
-// import { SpacedRepetitionStorageHandler } from '../../components/spaced_repetition/handlers/storage-handler.js';
-// import { SpacedRepetitionModal } from '../../components/spaced_repetition/modal.js';
 import { SpacedRepetitionModal } from '../../components/spaced_repetition/spaced-repetition-modal-handler.js';
 
+// Prevents a second listener when a message is connected again.
 const initializedButtons = new WeakSet();
 function initializeButton(button) {
     if (!button || initializedButtons.has(button)) return false;
@@ -12,7 +14,6 @@ function initializeButton(button) {
     return true;
 }
 
-// Add the back button creation function (same as in create_quiz_button_grp.js)
 function createBackButton(shadowEle) {
     const button = document.createElement('button');
     button.className = 'w-6 h-6 flex items-center justify-center hover:text-blue-700 transition-colors duration-200';
@@ -42,7 +43,7 @@ export function copy_download(shadowEle, clone) {
         enableTooltip(srButton, "Send to Flashcards", shadowEle);
     }
     
-    // Get markdown content if available, fallback to text content if not
+    // Older messages have no stored Markdown, so use their visible text.
     const getMarkdownContent = () => {
         const markdown = clone.getAttribute('data-markdown');
         if (markdown !== null) {
@@ -107,13 +108,11 @@ export function copy_download(shadowEle, clone) {
             try {
                 const markdownContent = getMarkdownContent();
                 
-                // Create a structured object for sharing
                 const shareContent = {
                     markdown: markdownContent,
                     type: 'ai-message'
                 };
                 
-                // Encode the content properly
                 const encodedContent = encodeURIComponent(JSON.stringify(shareContent));
                 
                 const params = new URLSearchParams(window.location.search);
@@ -147,14 +146,13 @@ export function copy_download(shadowEle, clone) {
         highlightButton.addEventListener('click', (e) => {
             e.preventDefault();
             
-            // Handle existing matches synchronously
             if (highlightButton.dataset.matches && highlightButton.dataset.matches !== '[]') {
                 const currentIndex = parseInt(highlightButton.dataset.currentIndex || '0');
                 highlightNextMatch(highlightButton, currentIndex);
                 return;
             }
 
-            // IMMEDIATE spinner display for new searches only
+            // Show the spinner before the search starts.
             const originalHTML = highlightButton.innerHTML;
             requestAnimationFrame(() => {
                 highlightButton.innerHTML = `<svg class="animate-spin icons" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -163,23 +161,20 @@ export function copy_download(shadowEle, clone) {
                 </svg>`;
             });
 
-            // Get necessary elements before async operation
             const buttonContainer = highlightButton.closest('.flex.space-x-2');
             const aiMessage = highlightButton.closest('.p-3.relative.max-w-xs.bg-white, .p-3.max-w-xs.bg-white');
 
-            // Start async operations in a separate function
             setTimeout(() => {
                 handleSearch(highlightButton, buttonContainer, aiMessage, originalHTML, shadowEle);
             }, 0);
         });
     }
 
-    // Add SR button handler
     if (initializeButton(srButton)) {
         srButton.addEventListener('click', async (e) => {
             e.preventDefault();
             
-            // Prevent multiple clicks
+            // One set of flashcards per click.
             if (srButton.disabled) return;
             srButton.disabled = true;
             
@@ -192,18 +187,15 @@ export function copy_download(shadowEle, clone) {
             });
 
             try {
-                // Get the content only once and store it
                 const content = clone.getAttribute('data-markdown') || 
                               clone.querySelector('.text-sm.text-zinc-800')?.textContent || 
                               clone.textContent;
 
-                // Get the modal instance that has the connected storage handler
                 const modal = SpacedRepetitionModal.instance;
                 if (!modal) {
                     throw new Error('Spaced repetition modal not initialized');
                 }
 
-                // Use the storage handler from the modal instance - only process once
                 const result = await modal.storageHandler.addFlashcardsFromText(content);
 
                 if (result.success) {
@@ -217,7 +209,6 @@ export function copy_download(shadowEle, clone) {
                 console.error('Failed to create flashcards:', error);
                 showPopover(shadowEle, "Error creating flashcards", "error", 3000);
             } finally {
-                // Re-enable button and restore original HTML
                 setTimeout(() => {
                     srButton.disabled = false;
                     srButton.innerHTML = originalHTML;
@@ -227,7 +218,7 @@ export function copy_download(shadowEle, clone) {
     }
 }
 
-// Separate async function for search handling
+// Finds passages like the message in the page and shows the first match.
 async function handleSearch(highlightButton, buttonContainer, aiMessage, originalHTML, shadowEle) {
     if (!buttonContainer || !aiMessage) {
         console.error('Required elements not found');
@@ -235,10 +226,8 @@ async function handleSearch(highlightButton, buttonContainer, aiMessage, origina
         return;
     }
 
-    // Store initial scroll position
     buttonContainer.dataset.initialScrollY = window.scrollY;
     
-    // Add back button if needed
     if (!buttonContainer.querySelector('#back-btn-group')) {
         const backButton = createBackButton(shadowEle);
         backButton.addEventListener('click', (e) => {
@@ -252,7 +241,6 @@ async function handleSearch(highlightButton, buttonContainer, aiMessage, origina
         buttonContainer.appendChild(backButton);
     }
 
-    // Clear existing highlights
     document.querySelectorAll('.fuzzy-highlight').forEach(el => {
         el.classList.remove('fuzzy-highlight');
         el.style.animation = '';
@@ -301,29 +289,19 @@ async function handleSearch(highlightButton, buttonContainer, aiMessage, origina
     }
 }
 
-// Add this helper function to generate a unique selector for elements
-export function generateSelector(element) {
-    // Generate a unique selector based on tag, classes, or other attributes
-    return element.tagName.toLowerCase() + 
-           (element.id ? `#${element.id}` : '') +
-           (Array.from(element.classList).map(c => `.${c}`).join(''));
-}
-
-// Modify highlightNextMatch to find the element using the stored selector
+// Scrolls to the match at currentIndex and highlights it. The next click goes on to
+// the following match, and starts over after the last one.
 export function highlightNextMatch(button, currentIndex) {
     const matches = JSON.parse(button.dataset.matches || '[]');
     if (!matches.length) return;
     
-    // Remove previous highlights and animations
     document.querySelectorAll('.fuzzy-highlight').forEach(el => {
         el.classList.remove('fuzzy-highlight', 'animate');
     });
     
-    // Get next match index
     const nextIndex = currentIndex % matches.length;
     const match = matches[nextIndex];
     
-    // Find element using the stored selector
     const element = document.querySelector(match.selector);
     
     if (element) {
@@ -333,19 +311,17 @@ export function highlightNextMatch(button, currentIndex) {
             block: 'center'
         });
         
-        // Add animation class after a brief delay
+        // Start the animation after scrolling has begun.
         setTimeout(() => {
             element.classList.add('animate');
         }, 100);
         
-        // Update button content with counter and cycle icon
         button.innerHTML = `
             <span class="text-xs mr-2">Searches: ${nextIndex + 1}/${matches.length}&nbsp;</span>
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="icons">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
             </svg>`;
         
-        // Show similarity score in popover
         const similarity = Math.round(match.similarity * 100);
         const root = button.getRootNode();
         const container = root instanceof ShadowRoot ? root : document.body;
@@ -357,29 +333,12 @@ export function highlightNextMatch(button, currentIndex) {
         );
     }
     
-    // Update for next click
     button.dataset.currentIndex = (nextIndex + 1).toString();
 }
 
-// Update the initial match display
-export function updateInitialMatchDisplay(button, matches) {
-    const counter = button.querySelector('span');
-    if (counter) {
-        if (matches.length > 0) {
-            counter.textContent = `${1}/${matches.length}`;
-            counter.style.display = 'inline-block';
-        } else {
-            counter.style.display = 'none';
-        }
-    }
-}
-
 export function initializeAllMessageButtons(shadowEle) {
-    // Find all AI messages
     const aiMessages = shadowEle.querySelectorAll('.ai-message-chat');
 
-    
-    // Initialize buttons for each message
     aiMessages.forEach(clone => {
         copy_download(shadowEle, clone);
     });

@@ -12,7 +12,7 @@ cost per sequence grew cubically: O(S^3) total attention operations.
 The introduction of Key-Value (KV) Caching transformed generative AI serving:
 - Prefill Phase: Compute and cache keys and values for all prompt tokens once.
 - Decode Phase: Compute only the single query vector for the new token, retrieve
-  cached keys and values from DRAM/SRAM, and append the new token in O(1) time.
+  cached keys and values from DRAM/SRAM, and append the new token's key and value.
 This slashes decoding cost to O(S^2) and delivers interactive token streaming!
 
 🎯 MILESTONE 06 PART 2: MEASURE YOUR KV CACHE SPEEDUP
@@ -36,7 +36,7 @@ speedup delivered by YOUR Module 18 implementation!
     Step 2: [Tok 1, Tok 2] ───────▶ Recompute ALL Q, K, V  (Redundant!)
     Step 3: [Tok 1, Tok 2, Tok 3] ─▶ Recompute ALL Q, K, V  (Wasteful!)
 
-    WITH YOUR KV CACHE (O(1) per step):
+    WITH YOUR KV CACHE (O(t) attention at step t):
     Step 1: [Tok 1] ──────────────▶ Store K1, V1 in YOUR Cache
     Step 2: [Tok 2] ──────────────▶ Compute only Q2, K2, V2; reuse K1, V1!
     Step 3: [Tok 3] ──────────────▶ Compute only Q3, K3, V3; reuse K1, K2, V1, V2!
@@ -67,7 +67,7 @@ try:
     from tinytorch.perf.memoization import enable_kv_cache, disable_kv_cache  # noqa: E402
 except ImportError as error:
     Console().print(f"Missing implementation: {error}")
-    Console().print("Export modules 01-08, 11-13, and 18, including their prerequisites.")
+    Console().print("Export modules 01-04, 06, 11-14, and 18, including their prerequisites.")
     sys.exit(1)
 
 from milestones.try_it import try_it  # noqa: E402

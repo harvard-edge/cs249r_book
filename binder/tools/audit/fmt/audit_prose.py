@@ -27,20 +27,21 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cell_exec import exec_cell_code, make_exec_namespace, qmd_blocks, setup_headless_matplotlib
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 from spurious_zero import SPURIOUS_ZERO, is_spurious_zero_false_positive
 
-CELL_START = re.compile(r"^```\{python\}")
-CELL_END = re.compile(r"^```\s*$")
-setup_headless_matplotlib()
+from binder.cli.core.cell_exec import (
+    filled_in_lines,
+    plain_prose,
+    setup_headless_matplotlib,
+)
 
-INLINE_PY = re.compile(r"(?<!`)`\{python\}[ \t]+([^`\n]+?)\s*`(?!`)")
+setup_headless_matplotlib()
 
 
 @dataclass
@@ -56,49 +57,6 @@ class ProsePreview:
     refs: list[str]
     preview: str
     flags: list[str]
-
-
-def evaluate_qmd(lines: list[str]) -> tuple[dict, dict[tuple[int, int], str]]:
-    """Execute cells and capture inline displays where they occur in the source."""
-    ns = make_exec_namespace()
-    displays = {}
-    n = 1
-    try:
-        for kind, n, source in qmd_blocks(lines):
-            if kind == "python":
-                exec_cell_code(source, ns)
-            else:
-                for m in INLINE_PY.finditer(source):
-                    displays[n, m.start()] = _resolve_ref(m[1], ns)
-    except Exception as exc:
-        raise RuntimeError(f"Python cell failed during prose preview at line {n}: {exc}") from exc
-    return ns, displays
-
-
-def _exec_python_cells(lines: list[str]) -> dict:
-    """Return the namespace after executing the chapter."""
-    return evaluate_qmd(lines)[0]
-
-
-def _resolve_ref(ref: str, ns: dict) -> str:
-    """Evaluate a Quarto inline Python expression in the chapter namespace."""
-    try:
-        return str(eval(ref, ns))  # noqa: S307 - same trusted notebook as the cells
-    except Exception:
-        return f"<MISSING:{ref}>"
-
-
-def _strip_light_markdown(text: str) -> str:
-    """Remove lightweight markdown so previews read like prose."""
-    text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
-    text = re.sub(r"\*([^*]+)\*", r"\1", text)
-    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"\[@[^\]]+\]", "[cite]", text)
-    text = re.sub(r"`[^`]+`", "", text)
-    text = re.sub(r"\$\$.*?\$\$", "[math]", text, flags=re.DOTALL)
-    text = re.sub(r"\$[^$]+\$", "[math]", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
 
 
 def _flag_preview(preview: str) -> list[str]:
@@ -133,27 +91,15 @@ def audit_prose_previews(
     equals that name are kept. Unresolvable refs appear as ``<MISSING:ref>``.
     """
     lines = qmd_path.read_text(encoding="utf-8").splitlines()
-    _, displays = evaluate_qmd(lines)
     out: list[ProsePreview] = []
-
-    for kind, i, line in qmd_blocks(lines):
-        if kind != "prose":
+    for number, refs, text in filled_in_lines(lines):
+        if class_filter and all(ref.split(".")[0] != class_filter for ref in refs):
             continue
-        refs = INLINE_PY.findall(line)
-        if not refs:
-            continue
-        if class_filter and not any(
-            ref.split(".")[0] == class_filter for ref in refs
-        ):
-            continue
-
-        rendered = INLINE_PY.sub(lambda m: displays[i, m.start()], line)
-        preview = _strip_light_markdown(rendered)
+        preview = plain_prose(text)
         flags = _flag_preview(preview)
-        if "<MISSING:" in rendered and "missing_ref" not in flags:
+        if "<MISSING:" in text and "missing_ref" not in flags:
             flags.append("missing_ref")
-        out.append(ProsePreview(line=i, refs=refs, preview=preview, flags=flags))
-
+        out.append(ProsePreview(line=number, refs=refs, preview=preview, flags=flags))
     return out
 
 

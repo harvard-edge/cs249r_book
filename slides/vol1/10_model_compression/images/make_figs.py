@@ -31,7 +31,7 @@ Scenarios.* quantities. Where each figure's inputs live:
   - Iterative pruning: slides/vol1/10_model_compression/images/data/han2015_alexnet_pruning.csv (Han et al. 2015).
   - Deep Compression cliffs: slides/vol1/10_model_compression/images/data/han2016_compression_methods.csv.
   - Measured CPU bars: cpu_measure.json (measure_cpu.py, run for this deck).
-  - hook_step1.svg is copied from ../10b_model_compression/images.
+  - hook_next.svg: Krishnamoorthi 2018, Table 3 (ResNet-50 bars only).
 
 Run from this folder with the MLSysBook venv (it imports mlsysim):
     python3 make_figs.py
@@ -65,6 +65,7 @@ def bars(path, rows, shown, log=False, xlim=None, xlabel=None, size=sp.SIZE, vli
         if 'over' in r:
             ax.barh(y, r['over'], color=C[r['over_color']], height=0.34, alpha=1.0 if over_vis else 0.0, zorder=3)
         tx = x_end * 1.25 if log else x_end + (xlim[1] if xlim else 1) * 0.012
+        tx = r.get('text_x', tx)
         text = r['text']
         if over_vis and 'over_text' in r:
             text = r['over_text']
@@ -72,6 +73,8 @@ def bars(path, rows, shown, log=False, xlim=None, xlabel=None, size=sp.SIZE, vli
         ax.text(tx, y, text, va='center', fontsize=text_size, bbox=bb, zorder=4, color=C[r.get('over_color', r['color']) if over_vis else r['color']], fontweight='bold', alpha=1.0 if vis else 0.0)
         if 'over_text' in r:
             ax.text(tx, y, r['over_text'], va='center', fontsize=text_size, alpha=0.0)
+        if 'inside' in r:
+            ax.text(x_end - (xlim[1] if xlim else 1) * 0.015, y, r['inside'], va='center', ha='right', fontsize=text_size, color='white', fontweight='bold', alpha=1.0 if vis else 0.0)
     for x, label, ck in vlines:
         ax.axvline(x, color=C[ck], lw=1.5, ls='--', zorder=1)
         ax.text(x, n - 0.45, ' ' + label, color=C[ck], fontsize=axis_size or 10, fontweight='bold', va='bottom', ha='left')
@@ -113,11 +116,11 @@ def arrow(x1, y1, x2, y2, color, sw=3):
     bx, by = (x2 - hl * np.cos(ang), y2 - hl * np.sin(ang))
     px, py = (-np.sin(ang) * hw, np.cos(ang) * hw)
     return f'<line x1="{x1}" y1="{y1}" x2="{bx:.1f}" y2="{by:.1f}" stroke="{color}" stroke-width="{sw}"/>\n<polygon points="{x2},{y2} {bx + px:.1f},{by + py:.1f} {bx - px:.1f},{by - py:.1f}" fill="{color}"/>\n'
-ladder_rows = [dict(label='175B, FP16', value=350000000000.0, color='memory', text='350 GB'), dict(label='7B, FP16', value=14000000000.0, color='danger', text='14 GB', over=3500000000.0, over_color='data', over_text='INT4: 3.5 GB'), dict(label='Phone RAM', value=8589934592, color='neutral', text='8 GB'), dict(label='MCU SRAM', value=524288, color='neutral', text='512 KB', over=200000.0, over_color='data', over_text='spotter: 200 KB')]
+ladder_rows = [dict(label='175B, FP16', value=350000000000.0, color='memory', text='350 GB'), dict(label='7B, FP16', value=14000000000.0, color='danger', text='14 GB', over=3500000000.0, over_color='data', over_text='INT4: 3.5 GB'), dict(label='Phone RAM', value=8589934592, color='neutral', text='8 GB'), dict(label='Microcontroller', value=524288, color='neutral', text='512 KB', over=200000.0, over_color='data', over_text='spotter: 200 KB')]
 ladder_kw = dict(log=True, xlim=(50000.0, 300000000000000.0), size=(4.2, 2.9), xlabel='Bytes (log scale)', xticks=[(1000000.0, '1 MB'), (1000000000.0, '1 GB'), (1000000000000.0, '1 TB')])
 bars(out / 'ladder_step1.svg', ladder_rows, [1, 0, 1, 1], **ladder_kw)
 bars(out / 'ladder_step2.svg', ladder_rows, [1, 1, 1, 1], **ladder_kw)
-stream_rows = [dict(label='MobileNetV2, FP32', value=0.273818125, color='memory', text='0.27 ms: 1% of a frame'), dict(label='ResNet-50, FP32', value=1.996643125, color='memory', text='2 ms'), dict(label='GPT-2 XL, FP16', value=58.59375, color='danger', text='59 ms per token'), dict(label='GPT-2 XL, INT4', value=14.6484375, color='data', text='15 ms per token')]
+stream_rows = [dict(label='MobileNetV2, FP32', value=0.273818125, color='memory', text='0.27 ms'), dict(label='ResNet-50, FP32', value=1.996643125, color='memory', text='2 ms'), dict(label='GPT-2 XL, FP16', value=58.59375, color='danger', text='59 ms'), dict(label='GPT-2 XL, INT4', value=14.6484375, color='data', text='15 ms')]
 for k in range(1, 5):
     bars(out / f'stream_step{k}.svg', stream_rows, [i < k for i in range(4)], xlim=(0, 80), vlines=[(33.33333333, '33 ms camera frame', 'compute')], xlabel='Time to read every weight once at 51.2 GB/s (ms)')
 tiers = [('What the model computes', 'pruning, distillation', 'FLOPs/sample, weight bytes', C['compute'], C['compute_l']), ('How values are stored', 'quantization', 'bytes moved, energy/op', C['memory'], C['memory_l']), ('How it executes', 'fusion, sparse kernels', 'bytes, overhead, efficiency', C['network'], C['network_l'])]
@@ -189,9 +192,7 @@ for j, v in enumerate(['01', '11']):
     body += text(200 + j * 66 + 30, 263, v, 24, C['text'], 'normal', 'middle')
 body += text(10, 322, '2 values', 22, C['compute'], 'bold')
 body += text(200, 322, '2-bit positions', 22, C['neutral'], 'bold')
-body += text(10, 385, 'Design peak: 2× math throughput', 24, C['text'], 'bold')
-body += text(10, 418, '(vendor specification)', 22, C['neutral'])
-svg(out / 'sparse24.svg', 420, 440, body)
+svg(out / 'sparse24.svg', 390, 336, body)
 gemm_rows = [{'label': 'K = 1,280', 'value': 1.2, 'color': 'compute', 'text': '≈1.2×'}, {'label': 'K = 2,560', 'value': 1.5, 'color': 'compute', 'text': '≈1.5×'}, {'label': 'K = 12,800', 'value': 1.9, 'color': 'compute', 'text': '≈1.9×'}]
 fig, ax = plt.subplots(figsize=(4.6, 2.4))
 for i, r in enumerate(gemm_rows):
@@ -199,17 +200,17 @@ for i, r in enumerate(gemm_rows):
     ax.barh(y, r['value'], color=C['compute'], height=0.62, zorder=2)
     ax.text(r['value'] - 0.04, y, r['text'], ha='right', va='center', fontsize=13, color='white', fontweight='bold', zorder=3)
     ax.text(-0.02, y, r['label'], transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, fontweight='bold', color=C['text'])
-ax.axvline(1.0, color=C['neutral'], lw=1.5, ls='--', zorder=1)
-ax.axvline(2.0, color=C['danger'], lw=1.5, ls='--')
-ax.text(1.0, 2.55, 'dense ', color=C['neutral'], fontsize=10, fontweight='bold', ha='right')
-ax.text(2.0, 2.55, ' 2× design peak', color=C['danger'], fontsize=10, fontweight='bold')
+ax.axvline(1.0, ymax=0.87, color=C['neutral'], lw=1.5, ls='--', zorder=1)
+ax.axvline(2.0, ymax=0.87, color=C['danger'], lw=1.5, ls='--')
+ax.text(1.0, 2.55, 'dense', color=C['neutral'], fontsize=11, fontweight='bold', ha='center')
+ax.text(2.0, 2.55, '2× design peak', color=C['danger'], fontsize=11, fontweight='bold', ha='center')
 ax.set_xlim(0, 2.6)
 ax.set_ylim(-0.6, 2.9)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
 ax.grid(axis='x', color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
-ax.set_xlabel('Measured 2:4 speedup over dense\n(A100, INT8 GEMM, M = N = 10,240)')
+ax.set_xlabel('Measured speedup over dense, INT8 on an A100\n(K: inner dimension of the matrix product)')
 sp.save(fig, out / 'gemm24.svg')
 body = ''
 rows = [(f'{256} → {250} channels', SimpleNamespace(channels=256, full_tiles=31, last_tile_lanes=2, name='A 256-channel layer pruned to 250 on a matrix unit with tiles of 8', padded_channels=256, pruned_channels=250, remainder=2, tile=8, tiles=32, utilization=0.9765625, work_removed=0.0234375), C['danger'], f'last tile: {2} of {8} lanes busy'), (f'{256} → {248} channels', SimpleNamespace(channels=256, full_tiles=31, last_tile_lanes=8, name='A 256-channel layer pruned to 248 on a matrix unit with tiles of 8', padded_channels=248, pruned_channels=248, remainder=0, tile=8, tiles=31, utilization=1.0, work_removed=0.03125), C['data'], 'every tile full')]
@@ -242,8 +243,8 @@ ax.set_xticks([])
 ax.spines['left'].set_visible(False)
 ax.spines['bottom'].set_visible(False)
 sp.save(fig, out / 'width075.svg')
-distil_rows = [dict(label='Parameters', value=60.0, color='data', text='60% (40% fewer)'), dict(label='Inference speed', value=160.0, color='compute', text='160% (1.6× faster)'), dict(label='Language score', value=97.0, color='memory', text='97%')]
-bars(out / 'distilbert.svg', distil_rows, [1, 1, 1], xlim=(0, 260), size=(4.4, 2.0), xticks=[(0, '0'), (100, '100 = BERT'), (200, '200')], label_size=15, text_size=15, axis_size=14, xlabel='DistilBERT relative to BERT (%)')
+distil_rows = [dict(label='Parameters', value=60.0, color='neutral', inside='60%', text='40% fewer', text_x=105), dict(label='Inference speed', value=160.0, color='compute', inside='160%', text='1.6× faster'), dict(label='Language score', value=97.0, color='neutral', inside='97%', text='')]
+bars(out / 'distilbert.svg', distil_rows, [1, 1, 1], xlim=(0, 260), size=(4.4, 2.3), boxed=True, vlines=[(100, 'BERT', 'neutral')], xticks=[(0, '0'), (100, '100'), (200, '200')], label_size=15, text_size=15, axis_size=14, xlabel='DistilBERT relative to BERT (%)')
 soft1 = [85, 10, 5]
 soft4 = [48, 28, 24]
 for k in (1, 2, 3):
@@ -287,39 +288,43 @@ stages = ['FP32\nCPU', 'Pruned\nCPU', 'Pruned INT8\naccelerator']
 memv = [14.0, 10.4, 2.6]
 timev = [125.0, 87.0, 20.0]
 for k in (1, 2):
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.8, 2.3))
-    for ax, vals, ck, unit, ttl in ((a1, memv, 'memory', 'MB', 'Weight memory (MB)'), (a2, timev, 'compute', 'ms', 'Frame time (ms)')):
-        for i, v in enumerate(vals):
+    # Drawn at the size it is shown; every bar carries its value, so no y axis.
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(5.8, 1.95))
+    for ax, vals, ck, unit, ttl in ((a1, memv, 'memory', 'MB', 'Weight memory'), (a2, timev, 'compute', 'ms', 'Frame time')):
+        for i, v in enumerate(vals[:2]):
             a = 1.0 if i < k else 0.0
             ax.bar(i, v, color=C[ck], width=0.7, alpha=a)
-            inside = ck == 'compute' and v < 40
-            ax.text(i, v / 2 if inside else v + max(vals) * 0.03, f'{v:g} {unit}', ha='center', va='center' if inside else 'bottom', fontsize=10 if inside else 11, fontweight='bold', color='white' if inside else C[ck], alpha=a)
+            ax.text(i, v + max(vals) * 0.03, f'{v:g} {unit}', ha='center', va='bottom', fontsize=13, fontweight='bold', color=C[ck], alpha=a)
         ax.set_xticks(range(3))
-        ax.set_xticklabels(stages, fontsize=9)
+        ax.set_xticklabels(stages, fontsize=9.5)
+        ax.tick_params(axis='x', length=0)
+        ax.set_xlim(-0.5, 2.6)
         ax.set_ylim(0, max(vals) * 1.2)
-        ax.set_title(ttl, fontsize=12, fontweight='bold')
-        ax.tick_params(axis='y', labelsize=10)
+        ax.set_yticks([])
+        ax.spines['left'].set_visible(False)
+        ax.set_title(ttl, fontsize=13, fontweight='bold', color=C['text'], pad=9)
+        ax.text(2, max(vals) * 0.55, 'next\nlecture', ha='center', va='center', fontsize=12, color=C['neutral'], style='italic')
     a2.axhline(33.0, color=C['danger'], lw=1.5, ls='--')
-    a2.text(2.45, 33.0, ' 33 ms\n budget', color=C['danger'], fontsize=11, fontweight='bold', ha='left', va='center', clip_on=False)
-    fig.text(0.01, -0.02, 'Illustrative scenario (Example 10.1)', fontsize=9, color=C['neutral'])
-    fig.tight_layout(w_pad=1.5)
+    a2.text(2.65, 33.0, '33 ms\nbudget', color=C['danger'], fontsize=12, fontweight='bold', ha='left', va='center', clip_on=False)
+    fig.tight_layout(w_pad=2.0)
     sp.save(fig, out / f'waterfall_step{k}.svg')
 sp.hbars(out / 'paper_real.svg', [('Paper: 2× × 4×', 8.0, 'neutral', '8×'), ('Realized', 1.5, 'danger', '1.5×  (18.8% of paper)')], '×', log=False, size=(5.8, 1.9), xlabel='Speedup (illustrative)')
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 1.0))
+    # The fixed stages stay in place; step 2 empties the model's slot.
+    fig, ax = plt.subplots(figsize=(5.8, 1.25))
     model_pct, rest_pct = (20.0, 80.0)
-    m = model_pct if k == 1 else 0
-    cap = '80%: 1 / 0.8 = 1.25×'
-    ax.barh(0, m, color=C['compute'], height=0.6)
-    ax.barh(0, rest_pct, left=m, color=C['neutral'], height=0.6)
+    ax.barh(0, rest_pct, color=C['neutral'], height=0.7)
+    ax.text(rest_pct / 2, 0, 'Decode, resize, display: 80%', ha='center', va='center', fontsize=14, color='white', fontweight='bold')
     if k == 1:
-        ax.text(m / 2, 0, 'Model\n20%', ha='center', va='center', fontsize=11, color='white', fontweight='bold')
-    ax.text(m + rest_pct / 2, 0, 'Decode, resize, display: 80%', ha='center', va='center', fontsize=12, color='white', fontweight='bold')
-    ax.text(102, 0, '100%' if k == 1 else cap, va='center', fontsize=12, fontweight='bold', color=C['text'] if k == 1 else C['danger'])
-    ax.text(102, 0, cap, va='center', fontsize=12, alpha=0.0)
-    ax.set_xlim(0, 100)
-    ax.set_ylim(-0.5, 0.5)
+        ax.barh(0, model_pct, left=rest_pct, color=C['compute'], height=0.7)
+        ax.text(rest_pct + model_pct / 2, 0, 'Model\n20%', ha='center', va='center', fontsize=13, color='white', fontweight='bold')
+    else:
+        ax.barh(0, model_pct - 0.6, left=rest_pct + 0.6, facecolor='white', edgecolor=C['compute'], lw=1.5, ls='--', height=0.7)
+        ax.text(rest_pct + model_pct / 2, 0, 'Model\n0%', ha='center', va='center', fontsize=13, color=C['compute'], fontweight='bold')
+    ax.set_xlim(0, 100.5)
+    ax.set_ylim(-0.45, 0.4)
     ax.set_yticks([])
+    ax.set_xticks([0, 20, 40, 60, 80, 100])
     ax.set_xlabel('Share of the original frame latency (%)')
     ax.spines['left'].set_visible(False)
     sp.save(fig, out / f'amdahl_step{k}.svg')
@@ -356,7 +361,7 @@ for k in (1, 2):
             body += box(20 + j * CELL, 20 + i * CELL, CELL, CELL, C['compute_l'] if live else 'white', C['compute'] if live else '#BBBBBB', 2, 0)
             body += text(20 + j * CELL + CELL / 2, 20 + i * CELL + CELL / 2 + 6, f'{v:g}', 26, C['text'] if live else '#AAAAAA', 'bold' if live else 'normal', 'middle')
             if k == 2 and v != 0:
-                body += text(20 + j * CELL + CELL - 5, 20 + i * CELL + 22, f'c{j}', 19, C['memory'], 'bold', 'end')
+                body += text(20 + j * CELL + CELL - 5, 20 + i * CELL + 22, f'c{j + 1}', 19, C['memory'], 'bold', 'end')
     body += text(340, 175, '×', 40, C['text'], 'bold', 'middle')
     for i in range(4):
         body += box(370, 20 + i * CELL, CELL, CELL, C['memory_l'], C['memory'], 2, 0)
@@ -365,24 +370,24 @@ for k in (1, 2):
     body += text(20, 360, msg, 26, C['compute'] if k == 1 else C['memory'], 'bold')
     svg(out / f'spmv_step{k}.svg', 600, 380, body)
 for k in (1, 2):
-    fig, ax = plt.subplots(figsize=(5.8, 2.6))
+    fig, ax = plt.subplots(figsize=(5.8, 2.0))
     a2 = 1.0 if k >= 2 else 0.0
-    ax.axvspan(80, 90, color=C['danger_l'], alpha=a2)
-    ax.text(85, 1.85, 'unstructured kernel\ncan lose to dense\nuntil 80 to 90%', ha='center', va='center', fontsize=12, fontweight='bold', color=C['danger'], alpha=a2)
-    for x, lab, ck, y, req in ((50.0, 'CSR bytes: 50%', 'memory', 1.05, 1), (66.7, 'COO bytes: 66.7%', 'memory', 0.45, 1), (50.0, '2:4 pattern: exactly 50%,\nhardware path', 'data', -1.05, 2)):
+    ax.axvspan(80, 90, ymin=0.06, ymax=0.56, color=C['danger_l'], alpha=a2)
+    ax.text(85, 2.05, 'unstructured kernel\ncan lose to dense\nuntil 80 to 90%', ha='center', va='center', fontsize=12, fontweight='bold', color=C['danger'], alpha=a2)
+    for x, lab, ck, y, req in ((50.0, 'CSR storage: 50% ', 'memory', 0.45, 1), (66.7, 'COO storage: 66.7% ', 'memory', 1.05, 1)):
         a = 1.0 if k >= req else 0.0
         ax.plot([x], [0], 'o', ms=10, color=C[ck], zorder=5, alpha=a)
         ax.plot([x, x], [0, y - 0.2 if y > 0 else y + 0.35], color=C[ck], lw=1.2, alpha=a)
-        ax.text(x, y, lab, ha='center', va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=a)
+        ax.text(x, y, lab, ha='right', va='center', fontsize=13, fontweight='bold', color=C[ck], alpha=a)
     ax.axhline(0, color=C['text'], lw=1.5)
     ax.set_xlim(0, 100)
-    ax.set_ylim(-1.6, 2.6)
+    ax.set_ylim(-0.2, 2.6)
     ax.set_yticks([])
     for side in ('left', 'bottom'):
         ax.spines[side].set_visible(False)
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.set_xticklabels(['0%', '25%', '50%', '75%', '100%'])
-    ax.tick_params(axis='x', length=0, pad=-6)
+    ax.tick_params(axis='x', length=0, pad=3)
     ax.set_xlabel('Share of weights that are zero')
     sp.save(fig, out / f'breakeven_step{k}.svg')
 
@@ -481,14 +486,9 @@ for step in (1, 2, 3):
         else:
             body += text(758, 256, '54 vs. 81 MACs (3 skipped)', 19, C['data'], 'bold', 'middle')
 
-    # Step 3: Green takeaway banner
-    if step >= 3:
-        body += box(22, 284, 854, 54, C['data_l'], C['data'], 2.2, 8)
-        body += text(449, 318, 'Dense 3×3 inner tiles amortize index cost and keep SIMD / tensor lanes busy.', 21, C['data'], 'bold', 'middle')
-
-    svg(out / f'blocksparse_step{step}.svg', 900, 354, body)
-mlp_rows = [dict(label='MLP block', value=8.0, color='compute', text='8d²: about two thirds'), dict(label='Q, K, V, O projections', value=4.0, color='memory', text='4d²: just under a third'), dict(label='LayerNorm', value=0.05, color='neutral', text='almost none')]
-bars(out / 'mlpshare.svg', mlp_rows, [1, 1, 1], xlim=(0, 14), size=(5.0, 1.9), xticks=[(0, '0'), (4.0, '4d²'), (8.0, '8d²')], xlabel='Multiply-accumulates per token, per layer')
+    svg(out / f'blocksparse_step{step}.svg', 900, 272, body)
+mlp_rows = [dict(label='MLP block', value=8.0, color='compute', text='8d²: about 2/3'), dict(label='Attention\nprojections', value=4.0, color='memory', text='4d²: about 1/3'), dict(label='LayerNorm', value=0.05, color='neutral', text='almost none')]
+bars(out / 'mlpshare.svg', mlp_rows, [1, 1, 1], xlim=(0, 14), size=(3.5, 2.7), label_size=14, text_size=14, axis_size=13, xticks=[(0, '0'), (4.0, '4d²'), (8.0, '8d²')], xlabel='Multiply-accumulates per token, per layer\n(d: the hidden width)')
 import datetime as dt
 from mlsysim.core.units import SEC_PER_DAY, SEC_PER_YEAR_LEAP
 from mlsysim import load_series
@@ -503,18 +503,19 @@ for _r in _all:  # running smallest model at or above the bar, as in the book ce
 def _yr(d):
     d = dt.date.fromisoformat(d)
     return d.year + (d.timetuple().tm_yday - 1) / (SEC_PER_YEAR_LEAP / SEC_PER_DAY)
-fig, ax = plt.subplots(figsize=(4.0, 2.6))
+fig, ax = plt.subplots(figsize=(4.1, 2.35))
 for hi, ck, sz in ((False, 'neutral_l', 16), (True, 'memory', 22)):
     pts = [r for r in _rows if (r['mmlu'] >= _bar) == hi]
-    ax.scatter([_yr(r['date']) for r in pts], [r['parameters'] for r in pts], s=sz, color=C[ck], zorder=2 + hi)
+    ax.scatter([_yr(r['date']) for r in pts], [r['parameters'] for r in pts], s=sz, color=C[ck], alpha=0.6 if hi else 1.0, linewidths=0, zorder=2 + hi)
 fx = [_yr(r['date']) for r in _front] + [2025.6]
 fy = [r['parameters'] for r in _front] + [_front[-1]['parameters']]
 ax.step(fx, fy, where='post', color=C['danger'], lw=2.2, zorder=4)
-labels = {'Gopher 280B': (8, 4, 'left'), 'Chinchilla 70B': (8, 6, 'left'), 'LLAMA 2 34B': (8, 8, 'left'), 'Mistral 7B': (8, 6, 'left'), 'Qwen3-1.7B-Base': (-4, -16, 'right')}
+# Only the ends and the first big step are named, where the label covers no point.
+labels = {'Gopher 280B': (24, 5, 'left'), 'Chinchilla 70B': (0, -15, 'center'), 'Qwen3-1.7B-Base': (4, -17, 'right')}
 for _r in _front:
     if _r['model'] in labels:
         dx, dy, ha = labels[_r['model']]
-        ax.annotate(_r['model'].replace('LLAMA', 'Llama').replace('Qwen3-1.7B-Base', 'Qwen3 1.7B'), (_yr(_r['date']), _r['parameters']), xytext=(dx, dy), textcoords='offset points', fontsize=11, fontweight='bold', color=C['danger'], ha=ha, zorder=5, bbox=dict(facecolor='white', alpha=0.85, edgecolor='none', pad=0.4))
+        ax.annotate(_r['model'].replace('LLAMA', 'Llama').replace('Qwen3-1.7B-Base', 'Qwen3 1.7B'), (_yr(_r['date']), _r['parameters']), xytext=(dx, dy), textcoords='offset points', fontsize=11, fontweight='bold', color=C['danger'], ha=ha, zorder=5, bbox=dict(facecolor='white', alpha=0.0, edgecolor='none', pad=0.4))
 ax.text(2021.55, 140000000.0, 'Blue: MMLU ≥ 60%.  Gray: below.', fontsize=11, color=C['memory'])
 ax.set_yscale('log')
 ax.set_ylim(100000000.0, 1000000000000.0)
@@ -535,7 +536,7 @@ for k in (1, 2):
         if n == 'V2 1.0':
             ck = 'danger'
         ax.plot([t], [a], 'o', ms=9, color=C[ck], zorder=3)
-    lab = {'V2 1.0': ('MobileNetV2 1.0: the blur model', 5, -16, 'left', 'danger'), 'V3-Large 0.75': ('V3-Large 0.75', -8, 6, 'right', 'memory'), 'V3-Large 1.0': ('V3-Large 1.0', -8, 6, 'right', 'memory'), 'V3-Small 1.0': ('V3-Small 1.0', 8, -12, 'left', 'memory'), 'MnasNet-A1': ('MnasNet-A1', 0, 8, 'center', 'neutral')}
+    lab = {'V2 1.0': ('MobileNetV2 1.0: the blur model', 5, -16, 'left', 'danger'), 'V3-Large 0.75': ('V3-Large 0.75', -8, 6, 'right', 'memory'), 'V3-Large 1.0': ('V3-Large 1.0', 0, 8, 'center', 'memory'), 'V3-Small 1.0': ('V3-Small 1.0', 9, -7, 'left', 'memory'), 'MnasNet-A1': ('MnasNet-A1', 16, -4, 'left', 'neutral')}
     for n, a, t in pts:
         if n in lab:
             s_, dx, dy, ha, ck = lab[n]
@@ -545,7 +546,7 @@ for k in (1, 2):
     ax.plot([p[0] for p in fr], [p[1] for p in fr], '-', color=C['memory'], lw=2.0, alpha=al, zorder=2)
     ax.text(13, 71.0, 'frontier', fontsize=12, fontweight='bold', color=C['memory'], alpha=al, rotation=0)
     ax.annotate('', (39.0 + 1.5, 73.3 - 0.2), (64.0 - 1.5, 72.0 + 0.2), arrowprops=dict(arrowstyle='-|>', color=C['data'], lw=2.0, alpha=al))
-    ax.text(44, 69.0, '1.64× faster,\n+1.3 points', fontsize=11, fontweight='bold', color=C['data'], alpha=al, ha='left', va='center')
+    ax.text(44, 68.6, '1.64× faster,\n+1.3 points', fontsize=11, fontweight='bold', color=C['data'], alpha=al, ha='left', va='center')
     ax.set_xlim(0, 80)
     ax.set_ylim(59, 77)
     ax.set_xlabel('Latency on a Pixel 1, float, one core (ms)')
@@ -621,4 +622,21 @@ for k in (1, 2, 3):
     ax.grid(color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
     sp.save(fig, out / f'cliff_methods_step{k}.svg')
+# Next-lecture teaser: ResNet-50 bars from Krishnamoorthi 2018, Table 3; the
+# MobileNetV2 slot stays a question that Lecture 10b answers.
+fig, ax = plt.subplots(figsize=(2.9, 2.5))
+for x, v, ck, lab in ((0, 75.2, 'neutral', 'float'), (1, 75.0, 'compute', 'INT8')):
+    ax.bar(x, v, width=0.9, color=C[ck])
+    ax.text(x, v + 2, f'{v:.1f}', ha='center', va='bottom', fontsize=13, fontweight='bold', color=C[ck])
+    ax.text(x, 5, lab, ha='center', va='bottom', fontsize=13, fontweight='bold', color='white')
+ax.text(3.0, 38, '?', ha='center', va='center', fontsize=44, fontweight='bold', color=C['compute'])
+ax.set_xticks([0.5, 3.0])
+ax.set_xticklabels(['ResNet-50', 'MobileNetV2'], fontsize=13, fontweight='bold')
+ax.tick_params(axis='x', length=0)
+ax.set_xlim(-0.6, 3.9)
+ax.set_ylim(0, 90)
+ax.set_yticks([])
+ax.spines['left'].set_visible(False)
+ax.set_title('ImageNet top-1 (%)', fontsize=13, color=C['text'], loc='left')
+sp.save(fig, out / 'hook_next.svg')
 print('figures written')

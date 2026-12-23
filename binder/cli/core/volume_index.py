@@ -9,22 +9,33 @@ import re
 from pathlib import Path
 
 
+def _config_lists_preface(book_dir: Path, volume: str, format_type: str) -> bool:
+    """Return whether the volume's config gives the preface its own chapter entry."""
+    config = book_dir / "config" / f"_quarto-{format_type}-{volume}.yml"
+    if not config.is_file():
+        return False
+    entry = rf"^\s*-\s*{re.escape(volume)}/frontmatter/about\.qmd\s*$"
+    return re.search(entry, config.read_text(encoding="utf-8"), re.MULTILINE) is not None
+
+
 def volume_index_source(book_dir: Path, volume: str, format_type: str) -> Path:
     """Resolve the canonical entry point file for a volume and build format.
 
-    Selects the homepage for HTML and the preface or landing file for PDF/EPUB.
-    Checks for legacy root-level ``index-{volume}.qmd`` first; if absent,
-    resolves dynamically from within the volume directory:
-    - HTML: ``{volume}/index.qmd`` (falling back to ``{volume}/frontmatter/about.qmd``).
-    - PDF/EPUB: ``{volume}/frontmatter/about.qmd`` (falling back to ``{volume}/index.qmd``).
+    Every volume keeps its homepage at ``{volume}/index.qmd``. The website
+    always starts from it. A PDF or EPUB must also start with ``index.qmd``:
+
+    - If the volume's config lists ``{volume}/frontmatter/about.qmd`` as a
+      chapter, the preface already has its place, so the homepage fills the
+      first slot. Its content is HTML only and prints nothing.
+    - Otherwise the preface itself fills the first slot.
 
     Args:
         book_dir: Path to the books root directory.
-        volume: Volume identifier (e.g., "vol1", "vol4", "tinytorch").
+        volume: Volume identifier (e.g., "vol1", "vol4").
         format_type: Build format ("html", "pdf", or "epub").
 
     Returns:
-        Path to the resolved canonical source file.
+        Path to the resolved canonical source file, which may not exist.
 
     Raises:
         ValueError: If format_type is not one of {"html", "pdf", "epub"}.
@@ -32,29 +43,11 @@ def volume_index_source(book_dir: Path, volume: str, format_type: str) -> Path:
     if format_type not in {"html", "pdf", "epub"}:
         raise ValueError(f"Unsupported format: {format_type}")
     book_dir = Path(book_dir)
-
-    # If root-level index-{volume}.qmd exists (canonical for legacy vol1-vol3)
-    root_index = book_dir / f"index-{volume}.qmd"
-    if root_index.is_file():
-        return root_index
-
-    # Otherwise resolve from volume directory (e.g. vol4, volN, tinytorch)
-    if format_type == "html":
-        html_idx = book_dir / volume / "index.qmd"
-        if html_idx.is_file():
-            return html_idx
-        about_idx = book_dir / volume / "frontmatter" / "about.qmd"
-        if about_idx.is_file():
-            return about_idx
-        return html_idx
-    else:
-        about_idx = book_dir / volume / "frontmatter" / "about.qmd"
-        if about_idx.is_file():
-            return about_idx
-        idx = book_dir / volume / "index.qmd"
-        if idx.is_file():
-            return idx
-        return about_idx
+    homepage = book_dir / volume / "index.qmd"
+    preface = book_dir / volume / "frontmatter" / "about.qmd"
+    if format_type == "html" or _config_lists_preface(book_dir, volume, format_type):
+        return homepage
+    return preface
 
 
 def volume_index_bytes(book_dir: Path, source: Path) -> bytes:
@@ -93,7 +86,7 @@ def write_volume_index(book_dir: Path, volume: str, format_type: str) -> Path:
 
     Args:
         book_dir: Path to the books root directory.
-        volume: Volume identifier (e.g., "vol1", "vol4", "tinytorch").
+        volume: Volume identifier (e.g., "vol1", "vol4").
         format_type: Build format ("html", "pdf", or "epub").
 
     Returns:

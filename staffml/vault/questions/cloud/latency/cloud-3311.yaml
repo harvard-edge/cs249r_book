@@ -15,21 +15,21 @@ title: Optimizing Large Language Model Inference Latency on AMD MI300X
 scenario: You are deploying an LLM for real-time inference on AMD MI300X accelerators. Initial deployment shows 500ms average latency against a 100ms target.
 question: How would you profile MI300X LLM inference to reduce 500 ms average latency toward 100 ms across compute, memory, and I/O bottlenecks?
 details:
-  realistic_solution: Use a multi-pronged strategy. (1) Host-level tools (perf, htop) for CPU/network. (2) ROCm profiling (rocprof) for detailed kernel times, HBM3 bandwidth, and host-device transfers. Look for low HBM utilization despite high compute (memory bound) or vice-versa. (3) Framework profiler (PyTorch) to pinpoint layer-specific contributions. (4) Trace tools/flame graphs for hot spots.
+  realistic_solution: Use a multi-pronged strategy. (1) Host-level tools (perf, htop) for CPU/network. (2) ROCm profiling (rocprof) for detailed kernel times, HBM3 bandwidth, and host-device transfers. High HBM bandwidth utilization with low compute utilization suggests a bandwidth limit. The reverse suggests a compute limit. (3) Framework profiler (PyTorch) to pinpoint layer-specific contributions. (4) Trace tools/flame graphs for hot spots.
   common_mistake: |
     **The Pitfall:** Jumping to micro-optimizations in the model architecture without profiling.
     **The Rationale:** Candidates skip rigorous system-level profiling and assume the bottleneck is compute rather than memory or I/O.
     **The Consequence:** Wasting effort optimizing non-bottleneck components and failing to reduce end-to-end latency.
   napkin_math: |
     1. **Assumptions & Constraints:**
-       - Hardware: MI300X (192 GB HBM3, 1,307 TFLOPS FP16 sparse, ~650 TFLOPS dense, 5.3 TB/s).
+       - Hardware: MI300X (192 GB HBM3, 1,307 TFLOP/s dense FP16, 2,615 TFLOP/s sparse FP16, 5.3 TB/s).
        - Model: 70B FP16 (140 GB).
        - Target: 100ms. Observed: 500ms.
     2. **Calculations:**
        - Memory Bandwidth Check: Lower bound memory time = 140 GB / 5.3 TB/s ≈ 26.4ms.
-       - Compute Throughput Check: Assume 100 TFLOPS per inference. Minimum compute time = 100 TFLOPS / 650 TFLOPS ≈ 153.8ms.
-       - Actual compute utilization: If running at 500ms, utilization is extremely low.
-    3. **Conclusion & Interpretation:** **The theoretical bounds (26ms memory, 154ms compute) prove the 500ms latency is driven by massive system underutilization (e.g., host-device transfers or framework overhead), not raw hardware limits.**
+       - Compute Throughput Check: Assume 100 TFLOP of work per inference. Minimum dense compute time = 100 TFLOP / 1,307 TFLOP/s ≈ 76.5ms (76.51ms).
+       - Actual compute utilization: At 500ms observed latency, effective throughput is 100 TFLOP / 0.5s = 200 TFLOP/s, or 15.3% of the 1,307 TFLOP/s dense FP16 peak.
+    3. **Conclusion & Interpretation:** Without overlap, even peak rates require about 26.4 + 76.5 = 102.9 ms. Reaching 100 ms requires sufficient overlap and sustained throughput after overhead. Profile the critical path to explain the observed 500 ms.
 status: published
 provenance: imported
 requires_explanation: true

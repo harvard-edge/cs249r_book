@@ -1,0 +1,55 @@
+r"""``\ref{}`` only points to a callout in the same chapter.
+
+Bad: ``napkin math \ref{nbk-a}`` in a chapter that does not define ``nbk-a``. Each
+chapter is its own HTML page, so the reader sees the raw command. Good: cite the
+section with ``@sec-``.
+
+Known gaps: with ``--path <file>`` the other chapters are not read, so nothing is
+found; and Volume I still has references to definitions in other chapters.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Iterator, Sequence
+
+from binder.topics.check import Check, Finding, Page
+
+_ID = r"((?:nbk|ws|chk|lhs|psp|exmp|dfn|thrm)-[\w-]+)"
+_DEFINITION = re.compile(r"\{#" + _ID)
+_REFERENCE = re.compile(r"\\ref\{" + _ID + r"\}")
+_VOLUME = re.compile(r"(?:^|/)(vol[1-4])/")
+
+
+def find_across(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
+    """Report each reference to a callout that another page defines."""
+    defined_in = {m[1]: page.path for page in pages for m in _DEFINITION.finditer(page.text)}
+    for page in pages:
+        volume = _VOLUME.search(page.path)
+        if not volume:
+            continue
+        for number, line in enumerate(page.lines, 1):
+            for match in _REFERENCE.finditer(line):
+                label = match[1]
+                if volume[1] == "vol1" and label.startswith(("dfn-", "thrm-")):
+                    continue
+                home = defined_in.get(label, page.path)
+                if home != page.path:
+                    yield page, Finding(
+                        number,
+                        "cross_chapter_callout_ref",
+                        f"\\ref{{{label}}} is defined in {home}; "
+                        "cite its section with @sec- instead.",
+                        context=line.strip()[:100],
+                    )
+
+
+CHECK = Check(
+    group="markup",
+    name="cross-chapter-callout-ref",
+    report_name="cross-chapter-callout-ref",
+    description="Flag cross-chapter \\ref to callout ids",
+    find_across=find_across,
+    note="\\ref{} to a notebook/war-story/checkpoint defined in another file renders raw in "
+    "HTML; point to its section instead",
+)

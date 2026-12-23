@@ -67,7 +67,7 @@ class ScenarioSpec:
     @property
     def int8_rate(self):
         """The registry's int8 rate for this device, or None when it lists none."""
-        return self.hardware.compute.precision_flops.get("int8")
+        return self.hardware.peak_for_precision("int8", strict=True)
 
 
 TRACKS = ("tinyml", "mobile", "edge", "cloud")

@@ -193,7 +193,7 @@ class BatteryBudgetScenario(BaseScenario):
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.AlwaysOnObjectDetectorPhone
     >>> str(case.runtime)
-    '7.5 h'
+    '6.35 h'
     """
 
     # Retain the public class identity used by Pydantic schemas and pickle.

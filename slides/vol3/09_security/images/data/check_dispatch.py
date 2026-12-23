@@ -2,11 +2,11 @@
 """Run the chapter's dispatch check (Agent Security, Sec. 9.6.4, listing 2) on
 four proposals from the repair task, and print what the monitor returns.
 
-The functions Label, meet, join, reject, and check_dispatch are copied from
-the listing unchanged. Everything below the marked line is the smallest
+The functions Label, intersect_readers, join, reject, and check_dispatch
+are copied from the listing unchanged. Everything below the marked line is the smallest
 harness that lets them run: a registry of two tools, host records for the
 README, the private fixture, and a fixture handle, and one task grant.
-The slide "The chapter's monitor, run on four proposals" shows this output.
+The slide "The chapter's monitor admits one of four proposals" shows this output.
 
     python3 check_dispatch.py > check_dispatch_output.txt
 """
@@ -21,12 +21,12 @@ class Label:
     sources: frozenset  # integrity provenance: possible influences
     readers: frozenset | None  # confidentiality: permitted recipients
 
-def meet(a, b):  # intersection, with PUBLIC as its identity
+def intersect_readers(a, b):  # intersection, with PUBLIC as its identity
     return b if a is PUBLIC else a if b is PUBLIC else a & b
 
 def join(labels):  # conservative derivation rule
     return Label(frozenset().union(*(l.sources for l in labels)),
-                 reduce(meet, (l.readers for l in labels)))
+                 reduce(intersect_readers, (l.readers for l in labels)))
 
 def reject(rule):  # names the rule, never the blocked content
     return {"status": "rejected_before_dispatch", "rule": rule}

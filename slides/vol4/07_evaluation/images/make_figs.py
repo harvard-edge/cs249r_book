@@ -77,6 +77,22 @@ def coverage(step):
     b.append(text(w / 2, 455, 'machine: no evidence', 26, HAZARD, weight='bold', opacity=a))
     svg(OUT / f'coverage_step{step}.svg', w, h, b)
 
+def coverage_recall():
+    """The six-cell grid alone, for the recall slide before the campaign appears."""
+    w, h = (600, 312)
+    b = []
+    x0, y0, cw, ch = (140, 52, 152, 128)
+    for j, c in enumerate(['Plate −', 'Nominal', 'Plate +']):
+        b.append(text(x0 + j * cw + cw / 2, y0 - 14, c, 27, weight='bold'))
+    for i, r in enumerate(['0.03 m/s', '0.10 m/s']):
+        b.append(text(x0 - 10, y0 + i * ch + ch / 2 + 9, r, 27, anchor='end', weight='bold'))
+        for j in range(3):
+            on = i == 0 and j == 1
+            b.append(rect(x0 + j * cw + 5, y0 + i * ch + 5, cw - 10, ch - 10, NERVOUS_L if on else GRAY_L, NERVOUS if on else GRAY, 2.5))
+            if on:
+                b.append(text(x0 + j * cw + cw / 2, y0 + ch / 2 + 9, 'demos', 28, NERVOUS, weight='bold'))
+    svg(OUT / 'coverage_recall.svg', w, h, b)
+
 def mandlekar():
     fig, ax = plt.subplots(figsize=(3.6, 2.6))
     tasks = ['Square', 'Transport']
@@ -185,10 +201,10 @@ def inversion(step):
     a = 1.0 if step >= 2 else 0.0
     ax.axvspan(0.7, lb, color=C['neutral_l'], alpha=0.6 * a, lw=0)
     ax.plot([lb], [alpha], 'o', ms=10, color=C['danger'], alpha=a)
-    ax.text(0.705, 0.25, 'below the exact cutoff', ha='left', fontsize=12, fontweight='bold', color=C['danger'], alpha=a)
+    ax.text(0.705, 0.25, 'ruled out by 20 clean runs', ha='left', fontsize=12, fontweight='bold', color=C['danger'], alpha=a)
     q = 0.875
     ax.plot([q], [q ** n], 'o', ms=10, color=C['compute'], alpha=a)
-    ax.annotate(f'fails 1 run in {8}: clean record in 6.9% of campaigns', (q, q ** n), xytext=(0.882, 0.0016), textcoords='data', fontsize=12, arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1.2, alpha=a), fontweight='bold', color=C['compute'], alpha=a)
+    ax.annotate(f'fails 1 run in {8}: clean\nin 6.9% of campaigns', (q, q ** n), xytext=(0.875, 0.0016), textcoords='data', fontsize=12, arrowprops=dict(arrowstyle='-', color=C['compute'], lw=1.2, alpha=a), fontweight='bold', color=C['compute'], alpha=a)
     ax.set_yscale('log')
     ax.set_xlim(0.7, 1.0)
     ax.set_ylim(0.0005, 1.5)
@@ -229,9 +245,10 @@ def sprt():
     sp.save(fig, OUT / 'sprt.svg')
 
 def exposure():
+    plt.rcParams.update({'mathtext.fontset': 'custom', 'mathtext.bf': 'Helvetica:bold'})
     door = 33.27777778
     hours = [29957.32274, 2995732.274, 2995732274.0]
-    rows = [('Door, 99.9%', door, 'neutral', '33.3 h'), ('10⁻⁴ per h', hours[0], 'memory', '29,957 h'), ('10⁻⁶ per h', hours[1], 'memory', '3.0 million h'), ('10⁻⁹ per h', hours[2], 'danger', '3.0 billion h')]
+    rows = [('Door, 99.9%', door, 'neutral', '\u00a033.3 h'), ('$\\mathbf{10^{-4}}$ per h', hours[0], 'memory', '\u00a029,957 h'), ('$\\mathbf{10^{-6}}$ per h', hours[1], 'memory', '\u00a03.0 million h'), ('$\\mathbf{10^{-9}}$ per h', hours[2], 'danger', '\u00a03.0 billion h')]
     sp.hbars_steps(str(OUT / 'exposure'), rows, 'h', xlabel='Failure-free hours needed (log scale)', size=(5.8, 2.3), vlines=[(8766.0, 'one rig-year', 'data')])
 
 def rand():
@@ -239,7 +256,7 @@ def rand():
     sp.hbars(str(OUT / 'rand_waymo.svg'), rows, 'M', xlabel='Zero-event miles to bound the human rate (millions)', size=(4.8, 2.1), vlines=[(float(56.7), 'Waymo 56.7M', 'data')])
 
 def mean_peak():
-    fig, ax = plt.subplots(figsize=(5.8, 1.8))
+    fig, ax = plt.subplots(figsize=(5.8, 2.4))
     rows = [('Mean', 12.0, 'compute'), ('99th percentile', 115.0, 'danger')]
     for i, (lab, v, ck) in enumerate(rows):
         y = 1 - i
@@ -261,29 +278,40 @@ FIELDS = [('target_odd_boundary', 'nominal plate, 0.03 m/s, base stopped'), ('co
 MONITORS = ['Input support', 'Latency and freshness', 'Constraint margin', 'Intervention rate', 'Environmental assumption']
 
 def record(step):
-    w, h = (950, 470)
-    b = [arrow_defs(NERVOUS)]
-    x, y, cw = (6, 6, 548)
-    b.append(rect(x, y, cw, 458, 'white', PLANT, 2.5, rx=8))
-    b.append(text(x + cw / 2, y + 34, 'Evaluation record: latch-bc-01', 25, TEXT, weight='bold'))
-    for i, (f, v) in enumerate(FIELDS):
-        yy = y + 50 + i * 57
-        hot = step >= 2 and i >= 5
-        b.append(rect(x + 10, yy, cw - 20, 52, HAZARD_L if hot else GRAY_L, HAZARD if hot else '#CBD5E1', 1.5, rx=5))
-        b.append(text(x + 20, yy + 23, f.replace('_', ' '), 22, TEXT, anchor='start', weight='bold'))
-        b.append(text(x + 20, yy + 46, v, 21, '#334155', anchor='start'))
+    """One line per record field; gaps branch to a monitor or to a hard limit."""
+    w, h = (1040, 392)
+    b = []
+    x, cw, y0, pitch, bh = (4, 664, 52, 48, 42)
+    b.append(rect(x, 4, cw, 384, 'white', PLANT, 2.5, rx=8))
+    b.append(text(x + cw / 2, 36, 'Evaluation record: latch-bc-01', 24, TEXT, weight='bold'))
     a = 1.0 if step >= 2 else 0.0
-    mx, mw = (602, 340)
+    for i, (f, v) in enumerate(FIELDS):
+        yy = y0 + i * pitch
+        fill, stroke = (GRAY_L, '#CBD5E1')
+        if step >= 2 and f == 'unsupported_gap_catalog':
+            fill, stroke = (HAZARD_L, HAZARD)
+        if step >= 2 and f == 'runtime_monitor_specs':
+            fill, stroke = (NERVOUS_L, NERVOUS)
+        b.append(rect(x + 9, yy, cw - 18, bh, fill, stroke, 1.5, rx=5))
+        b.append(text(x + 20, yy + 28, f.replace('_', ' ').replace('odd', 'ODD'), 20.5, TEXT, anchor='start', weight='bold'))
+        b.append(text(x + 284, yy + 28, v, 20, '#334155', anchor='start'))
+    mx, mw = (756, 280)
     b.append(f'<g opacity="{a}">')
-    b.append(text(mx + mw / 2, 30, 'Runtime monitors', 24, NERVOUS, weight='bold'))
+    b.append(text(mx + mw / 2, 36, 'Runtime monitors', 24, NERVOUS, weight='bold'))
     for i, m in enumerate(MONITORS):
-        yy = 46 + i * 64
-        b.append(rect(mx, yy, mw, 52, NERVOUS_L, NERVOUS, 2, rx=6))
-        b.append(text(mx + mw / 2, yy + 34, m, 20.5, TEXT, weight='bold'))
-    b.append(line(x + cw + 4, 410, mx - 6, 220, NERVOUS, 2.5, marker=True))
-    b.append(rect(mx, 382, mw, 80, HAZARD_L, HAZARD, 2, rx=6))
-    b.append(text(mx + mw / 2, 414, 'Cannot be sensed:', 21.5, HAZARD, weight='bold'))
-    b.append(text(mx + mw / 2, 444, 'hard limit or barrier', 21.5, TEXT))
+        yy = y0 + i * pitch
+        b.append(rect(mx, yy, mw, bh, NERVOUS_L, NERVOUS, 2, rx=6))
+        b.append(text(mx + mw / 2, yy + 28, m, 20, TEXT, weight='bold'))
+    gap_y = y0 + 5 * pitch + bh / 2
+    mid_y = y0 + 2 * pitch + bh / 2
+    top, bot = (y0 + 4, y0 + 4 * pitch + bh - 4)
+    b.append(f'<path d="M{x + cw + 2},{gap_y - 5} H698 V{mid_y} H736" fill="none" stroke="{NERVOUS}" stroke-width="2.5"/>')
+    b.append(f'<path d="M{mx - 8},{top} H738 V{bot} H{mx - 8}" fill="none" stroke="{NERVOUS}" stroke-width="2.5"/>')
+    b.append(f'<path d="M{x + cw + 2},{gap_y + 5} H698 V351 H738" fill="none" stroke="{HAZARD}" stroke-width="2.5"/>')
+    b.append(f'<path d="M{mx - 4},351 l-16,-8 v16 z" fill="{HAZARD}"/>')
+    b.append(rect(mx, 314, mw, 74, HAZARD_L, HAZARD, 2, rx=6))
+    b.append(text(mx + mw / 2, 344, 'Cannot be sensed:', 20.5, HAZARD, weight='bold'))
+    b.append(text(mx + mw / 2, 372, 'hard limit or barrier', 20.5, TEXT))
     b.append('</g>')
     svg(OUT / f'record_step{step}.svg', w, h, b)
 
@@ -296,6 +324,7 @@ def main():
         aisle(s)
     for s in (1, 2, 3, 4):
         regimes(s)
+    coverage_recall()
     mandlekar()
     contact()
     nines()

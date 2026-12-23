@@ -26,7 +26,7 @@ Every value is sourced. "Chapter" means the rendered ML Operations chapter.
   - Knight Capital: SEC Release No. 34-70694 (2013), paragraphs 15 to 19.
     "About 10:15" is the 9:30 open plus the order's "approximately 45
     minutes".
-  - Node-day memory map: chapter figure 8 and table 11 (100 GB of tables on
+  - Node-day memory map: chapter figure 9 and table 11 (100 GB of tables on
     two H100s, four H100s for six hours of retraining, one free copy slot).
   - Rollback state: chapter Sec. 14.4.3 and Checkpoint 14.2 (embedding
     dimension change, cached state restored with the weights).
@@ -42,7 +42,7 @@ more on the slide.
 
 Run from this folder: python3 make_figs.py
 """
-_VALS = {'zq2_bought': '3,805', 'zq2_sold': '2,086', 'zq2_inv': '3,142', 'zq3_bought': '9,680', 'zq3_sold': '3,032', 'zq3_inv': '9,790', 'zq3_contract': '8,172', 'z_bought_per_sold': 'three', 'z_writedown_m': '304', 'z_q4_low_m': '240', 'z_q4_high_m': '265', 'z_staff_pct': '25', 'wt_min_drop': '4', 'wt_max_drop': '18.5', 'dlrm_gb': '100', 'h100_gb': '80', 'per_copy': '2', 'per_copy_words': 'two', 'acc0_pct': '94', 'acc4_pct': '88', 'drift_week': '4', 'drift_week_words': 'four', 'noticed_week': '8', 'noticed_week_words': 'eight', 'outages_total': '96', 'outages_not_ml': '61', 'outages_all_ml': '24', 'auto_build_h': '80', 'auto_manual_h': '4', 'auto_be': '20', 'auto_upkeep_h': '1', 'auto_net_h': '3', 'auto_be_up': '27', 'auto_be_up_1': '26.7', 'churn_build_h': '120', 'churn_manual_h': '6', 'churn_upkeep_h': '2', 'churn_be': '20', 'churn_be_up': '30', 'skew_pct': '1', 'skew_qpd_m': '1', 'skew_cost_err': '0.10', 'skew_cost_yr': '365,000', 'sre_change_pct': '70', 'knight_servers': '8', 'knight_servers_words': 'eight', 'knight_updated': '7', 'knight_updated_words': 'seven', 'knight_loss_m': '460', 'knight_min': '45', 'knight_orders': '212', 'knight_exec_m': '4', 'knight_stocks': '154', 'knight_shares_m': '397', 'knight_emails': '97', 'knight_fine_m': '12', 'knight_alert_h': '8', 'knight_alert_min': '01', 'knight_open_h': '9', 'knight_open_min': '30', 'knight_end_h': '10', 'knight_end_min': '15', 'canary_pct': '5', 'canary_rest_pct': '95', 'ramp_0': '5', 'ramp_1': '25', 'ramp_2': '50', 'ramp_3': '100', 'argo_w0': '20', 'argo_w1': '40', 'argo_w2': '60', 'argo_w3': '80', 'argo_pause_min': '10', 'argo_threshold': '0.95', 'argo_interval_min': '5', 'argo_limit': '3', 'argo_limit_words': 'three', 'argo_abort': '4', 'ab_base_pct': '5', 'ab_base_pct_1': '5.0', 'ab_rel_pct': '2', 'ab_target_pct': '5.1', 'ab_conf_pct': '95', 'ab_power_pct': '80', 'ab_avail': '25,000', 'ab_needed': '745,644', 'ab_mde_pp': '0.55', 'ab_mde_rate': '5.55', 'ab_mde_rel': '11', 'ab_mde_pp_book': '0.5', 'node_gpus_words': 'eight', 'node_gpus': '8', 'two_copies': '4', 'two_copies_words': 'four', 'retrain_gpus': '4', 'retrain_gpus_words': 'four', 'retrain_h': '6', 'retrain_h_words': 'six', 'retrain_gpu_h': '24', 'free_copies_words': 'one', 'resnet_mb': '51.1', 'kws_kb': '200', 'kws_banks_kb': '400', 'flash_mb': '4'}
+_VALS = {'zq2_bought': '3,805', 'zq2_sold': '2,086', 'zq2_inv': '3,142', 'zq3_bought': '9,680', 'zq3_sold': '3,032', 'zq3_inv': '9,790', 'zq3_contract': '8,172', 'z_bought_per_sold': 'three', 'z_writedown_m': '304', 'z_q4_low_m': '240', 'z_q4_high_m': '265', 'z_staff_pct': '25', 'wt_min_drop': '4', 'wt_max_drop': '18.5', 'dlrm_gb': '100', 'h100_gb': '80', 'per_copy': '2', 'per_copy_words': 'two', 'acc0_pct': '94', 'acc4_pct': '88', 'drift_week': '4', 'drift_week_words': 'four', 'noticed_week': '8', 'noticed_week_words': 'eight', 'outages_total': '96', 'outages_not_ml': '61', 'outages_all_ml': '24', 'auto_build_h': '80', 'auto_manual_h': '4', 'auto_be': '20', 'auto_upkeep_h': '1', 'auto_net_h': '3', 'auto_be_up': '27', 'auto_be_up_1': '26.7', 'churn_build_h': '120', 'churn_manual_h': '5', 'churn_upkeep_h': '1', 'churn_be': '24', 'churn_be_up': '30', 'skew_pct': '1', 'skew_qpd_m': '1', 'skew_cost_err': '0.10', 'skew_cost_yr': '365,000', 'sre_change_pct': '70', 'knight_servers': '8', 'knight_servers_words': 'eight', 'knight_updated': '7', 'knight_updated_words': 'seven', 'knight_loss_m': '460', 'knight_min': '45', 'knight_orders': '212', 'knight_exec_m': '4', 'knight_stocks': '154', 'knight_shares_m': '397', 'knight_emails': '97', 'knight_fine_m': '12', 'knight_alert_h': '8', 'knight_alert_min': '01', 'knight_open_h': '9', 'knight_open_min': '30', 'knight_end_h': '10', 'knight_end_min': '15', 'canary_pct': '5', 'canary_rest_pct': '95', 'ramp_0': '5', 'ramp_1': '25', 'ramp_2': '50', 'ramp_3': '100', 'argo_w0': '20', 'argo_w1': '40', 'argo_w2': '60', 'argo_w3': '80', 'argo_pause_min': '10', 'argo_threshold': '0.95', 'argo_interval_min': '5', 'argo_limit': '3', 'argo_limit_words': 'three', 'argo_abort': '4', 'ab_base_pct': '5', 'ab_base_pct_1': '5.0', 'ab_rel_pct': '2', 'ab_target_pct': '5.1', 'ab_conf_pct': '95', 'ab_power_pct': '80', 'ab_avail': '25,000', 'ab_needed': '745,644', 'ab_mde_pp': '0.55', 'ab_mde_rate': '5.55', 'ab_mde_rel': '11', 'ab_mde_pp_book': '0.5', 'node_gpus_words': 'eight', 'node_gpus': '8', 'two_copies': '4', 'two_copies_words': 'four', 'retrain_gpus': '4', 'retrain_gpus_words': 'four', 'retrain_h': '6', 'retrain_h_words': 'six', 'retrain_gpu_h': '24', 'free_copies_words': 'one', 'resnet_mb': '51.1', 'kws_kb': '200', 'kws_banks_kb': '400', 'flash_mb': '4'}
 import math
 import sys
 from pathlib import Path
@@ -141,12 +141,12 @@ for k in (1, 2):
     for i, (name, a_, b_) in enumerate(wild):
         y = n - 1 - i
         hi = k == 1 or i in (0, n - 1)
-        alpha = 1.0 if hi else 0.3
+        alpha = 1.0 if hi else 0.65
         ax.plot([b_, a_], [y, y], color=C['neutral_l'], lw=6, zorder=1, alpha=alpha, solid_capstyle='round')
         ax.plot([a_], [y], 'o', ms=10, color=C['memory'], zorder=3, alpha=alpha)
         ax.plot([b_], [y], 'o', ms=10, color=C['danger'], zorder=3, alpha=alpha)
-        ax.text(a_ + 1.6, y, f'−{drops[i]}', va='center', fontsize=12, fontweight='bold', color=C['danger'], alpha=alpha)
-        ax.text(41, y, name, va='center', ha='right', fontsize=12, color=C['text'], alpha=max(alpha, 0.6))
+        ax.text(a_ + 1.6, y, f'−{drops[i]}', va='center', fontsize=12, fontweight='bold', color=C['danger'] if hi else C['neutral'])
+        ax.text(41, y, name, va='center', ha='right', fontsize=12, color=C['text'], alpha=max(alpha, 0.8))
     ax.text(wild[0][1], n - 0.3, 'training\nperiod', color=C['memory'], fontsize=11, ha='center', va='bottom', fontweight='bold')
     ax.text(wild[0][2], n - 0.3, 'later\nperiod', color=C['danger'], fontsize=11, ha='center', va='bottom', fontweight='bold')
     ax.set_yticks([])
@@ -172,22 +172,20 @@ for k in (1, 2, 3, 4):
         later = k == 4 and i < 3
         if later:
             lit = False
+        cost_col = C['neutral'] if later else C['compute']
         p.append(rect(cx - 95, cy - 30, 190, 60, C['compute_l'] if lit else '#F4F4F4', C['compute'] if lit else '#999999', 3, 10))
         p.append(text(cx, cy + 10, nm, 29, '#999999' if later else C['text'], 'bold'))
-        if later:
-            if where == 'right':
-                p.append(text(cx + 108, cy + 9, 'Part 2', 26, C['neutral'], 'bold', 'start'))
-            else:
-                p.append(text(cx, cy + 66, 'Part 2', 26, C['neutral'], 'bold'))
-            continue
-        if not lit:
+        if not lit and not later:
             continue
         if where == 'right':
-            p.append(text(cx + 108, cy + 9, c1, 24, C['compute'], 'bold', 'start'))
+            p.append(text(cx + 108, cy + 9, c1, 24, cost_col, 'normal' if later else 'bold', 'start'))
         else:
             p.append(rect(cx - 125, cy + 38, 250, 64, 'white', 'white', 0, 4))
-            p.append(text(cx, cy + 62, c1, 24, C['compute'], 'bold'))
-            p.append(text(cx, cy + 92, c2, 24, C['compute'], 'bold'))
+            p.append(text(cx, cy + 62, c1, 24, cost_col, 'normal' if later else 'bold'))
+            p.append(text(cx, cy + 92, c2, 24, cost_col, 'normal' if later else 'bold'))
+    if k == 4:
+        p.append(text(450, 292, 'Part 1: orange', 24, C['compute'], 'bold'))
+        p.append(text(450, 322, 'Part 2: gray', 24, C['neutral']))
     save_svg(p, f'oploop_step{k}.svg')
 vals = [61, 0, 9, 2, 24]
 cols = [C['memory'], C['neutral'], C['neutral'], C['neutral'], C['compute']]
@@ -248,7 +246,7 @@ for k in (1, 2):
     ax.plot(weeks, BUILD + UPKEEP * weeks, color=C['memory'], lw=2.5, ls='--', alpha=a)
     ax.plot([BE_UP], [BUILD + UPKEEP * BE_UP], 'o', ms=9, color=C['memory'], alpha=a, zorder=5)
     ax.text(40.8, 118, '+1 h a week', color=C['memory'], fontsize=11, va='center', alpha=a)
-    ax.text(1, 135, 'with upkeep: 80 / 3\n= 26.7 weeks (derived)', fontsize=11, color=C['memory'], alpha=a, fontweight='bold')
+    ax.text(1, 135, 'with upkeep: 80 / 3\n= 26.7 weeks', fontsize=11, color=C['memory'], alpha=a, fontweight='bold')
     ax.set_xlim(0, 40)
     ax.set_ylim(0, 170)
     ax.tick_params(labelsize=11)
@@ -288,7 +286,7 @@ for k in (1, 2, 3):
             p.append(text(70, yy, r, 23))
             p.append(text(215, yy, a_, 23, C['data']))
             p.append(text(345, yy, b_, 23, C['memory']))
-        p.append(text(450, y0 + 15, 'Same histogram: a K-S test passes.', 23, C['neutral'], anchor='start'))
+        p.append(text(450, y0 + 15, 'Same histogram: a distribution test passes.', 23, C['neutral'], anchor='start'))
         p.append(text(450, y0 + 47, 'Keyed comparison flags A and B.', 23, C['danger'], 'bold', 'start'))
     save_svg(p, f'parity_step{k}.svg')
 p = svg_open(900, 175)
@@ -309,21 +307,21 @@ p.append(text((30 + x7 + 80) / 2, 170, f'new code on {UPDATED} of {SERVERS}', 25
 save_svg(p, 'knight_servers.svg')
 
 def ktime(k):
-    p = svg_open(900, 250)
-    p.append(line(20, 130, 880, 130, '#999999', 4, None))
-    marks = [(130, '8:01', 'first automated e-mail:', '“Power Peg disabled”'), (440, '9:30', 'market opens;', '97 e-mails by now'), (770, 'about 10:15', 'about 45 minutes', 'after the open')]
+    # Drawn for a 10.5 cm column beside the photo of the exchange floor.
+    p = svg_open(900, 330)
+    p.append(line(20, 90, 880, 90, '#999999', 4, None))
+    marks = [(145, '8:01', 'first automated e-mail:', '“Power Peg disabled”'), (465, '9:30', 'market opens;', '97 e-mails by now'), (760, 'about 10:15', 'about 45 minutes', 'after the open')]
     for i, (x, t, a_, b_) in enumerate(marks):
         if i == 2 and k < 2:
             continue
         col = C['danger'] if i == 2 else C['text']
-        p.append(f'<circle cx="{x}" cy="130" r="11" fill="{col}"/>')
-        p.append(text(x, 104, t, 27, col, 'bold'))
-        p.append(text(x, 172, a_, 23, C['neutral']))
-        p.append(text(x, 200, b_, 23, C['neutral']))
+        p.append(f'<circle cx="{x}" cy="90" r="12" fill="{col}"/>')
+        p.append(text(x, 58, t, 32, col, 'bold'))
+        p.append(text(x, 138, a_, 27, C['neutral']))
+        p.append(text(x, 171, b_, 27, C['neutral']))
     if k >= 2:
-        p.append(rect(520, 8, 370, 54, C['danger_l'], C['danger'], 2, 8))
-        p.append(text(705, 44, '212 orders: 4 million executions', 23, C['danger'], 'bold'))
-        p.append(text(450, 240, '154 stocks, 397 million shares, $460 million lost', 25, C['danger'], 'bold'))
+        p.append(text(450, 246, '212 orders became over 4 million executions:', 29, C['text']))
+        p.append(text(450, 290, '154 stocks, over 397 million shares', 29, C['text']))
     save_svg(p, f'knight_timeline_step{k}.svg')
 ktime(1)
 ktime(2)
@@ -401,29 +399,27 @@ for k in (1, 2, 3):
     save_svg(p, f'release_step{k}.svg')
 print('release written')
 for k in (1, 2, 3):
-    p = svg_open(560, 420)
-    wv = 'v2' if k == 1 else 'v1 (reverted)'
-    ok = k == 1 or k == 3
-    p.append(rect(4, 8, 250, 86, C['memory_l'], C['memory'], 2.5, 8))
-    p.append(text(129, 44, 'Model weights', 26, C['text'], 'bold'))
-    p.append(text(129, 78, 'v1' if k == 3 else wv, 25, C['memory'], 'bold'))
+    p = svg_open(900, 400)
+    wv = {1: 'v2', 2: 'v1 (reverted)', 3: 'v1'}[k]
+    ok = k != 2
+    p.append(rect(80, 8, 320, 100, C['memory_l'], C['memory'], 2.5, 8))
+    p.append(text(240, 50, 'Model weights', 29, C['text'], 'bold'))
+    p.append(text(240, 88, wv, 28, C['memory'], 'bold'))
     cfill, cst = (C['data_l'], C['data']) if ok else (C['danger_l'], C['danger'])
-    p.append(rect(306, 8, 250, 86, cfill, cst, 2.5, 8))
-    p.append(text(431, 44, 'Embedding cache', 26, C['text'], 'bold'))
-    p.append(text(431, 78, 'v1 vectors' if k == 3 else 'v2 vectors', 25, cst, 'bold'))
+    p.append(rect(500, 8, 320, 100, cfill, cst, 2.5, 8))
+    p.append(text(660, 50, 'Embedding cache', 29, C['text'], 'bold'))
+    p.append(text(660, 88, 'v1 vectors' if k == 3 else 'v2 vectors', 28, cst, 'bold'))
+    p.append(line(403, 58, 494, 58, cst, 3.5, 'd' if ok else 'r'))
     if k == 1:
-        p.append(text(280, 150, 'v2 serving: weights and cache agree', 25, C['data'], 'bold'))
-    if k >= 2:
-        p.append(line(256, 51, 302, 51, C['danger'] if k == 2 else C['data'], 3, 'r' if k == 2 else 'd'))
+        p.append(text(450, 160, 'v2 serving: weights and cache agree', 27, C['data'], 'bold'))
     if k == 2:
-        p.append(text(280, 150, "v1 reads vectors from v2's space", 25, C['danger'], 'bold'))
-        p.append(text(280, 182, '(v2 changed the embedding size)', 23, C['neutral']))
+        p.append(text(450, 160, "v1 reads vectors from v2's space", 27, C['danger'], 'bold'))
+        p.append(text(450, 196, '(v2 changed the embedding size)', 25, C['neutral']))
     if k == 3:
-        p.append(text(280, 146, 'restored together: v1 agrees again', 24, C['data'], 'bold'))
-        p.append(rect(4, 178, 552, 236, '#F7F7F7', C['data'], 2.5, 10))
-        p.append(text(280, 214, 'A tested rollback restores the bundle:', 24, C['data'], 'bold'))
+        p.append(text(450, 160, 'restored together: v1 agrees again', 27, C['data'], 'bold'))
+        p.append(text(80, 240, 'A tested rollback restores the bundle:', 27, C['text'], 'bold', 'start'))
         for j, s_ in enumerate(('weights (v1), from the registry', 'feature transform + cache namespace', 'drain in-flight v2 before releasing it', 'quarantine degraded-window logs')):
-            p.append(text(28, 256 + j * 40, '• ' + s_, 22, C['text'], anchor='start'))
+            p.append(text(80, 280 + j * 37, '• ' + s_, 26, C['text'], anchor='start'))
     save_svg(p, f'rollback_step{k}.svg')
 inputs = [('Code', 'Git commit'), ('Data', 'DVC hash'), ('Config', 'config file'), ('Environment', 'container image')]
 for k in (1, 2):
@@ -448,7 +444,7 @@ for k in (1, 2):
         p.append(text(674, 428, 'kernels, hardware', 24, C['danger']))
         p.append(line(543, 328, 543, 266, C['danger'], 3, 'r', '6 4'))
     save_svg(p, f'repro_step{k}.svg')
-p = svg_open(900, 178)
+p = svg_open(900, 152)
 states = [('candidate', 10), ('staging', 235), ('production', 460), ('retired', 685)]
 for nm, x in states:
     prod = nm == 'production'
@@ -456,9 +452,9 @@ for nm, x in states:
     p.append(text(x + 100, 74, nm, 27, C['text'], 'bold'))
 for x in (212, 437, 662):
     p.append(line(x, 65, x + 20, 65, '#555555', 3))
-p.append(text(335, 24, 'promote', 22, C['neutral'], anchor='middle'))
-p.append(path('M 560 102 C 560 150, 335 150, 335 106', C['danger'], 3, 'r'))
-p.append(text(447, 166, 'roll back to the exact evaluated artifact', 24, C['danger'], 'bold'))
+p.append(text(448, 24, 'promote', 22, C['neutral'], anchor='middle'))
+p.append(path('M 785 102 C 785 150, 560 150, 560 106', C['danger'], 3, 'r'))
+p.append(text(548, 138, 'roll back: the earlier version returns', 24, C['danger'], 'bold', 'end'))
 save_svg(p, 'registry.svg')
 for k in (1, 2):
     p = svg_open(900, 380)
@@ -479,22 +475,21 @@ for k in (1, 2):
             p.append(rect(x, y - 34, 400, 48, 'white', C['danger'], 2.5, 8))
             p.append(text(x + 200, y - 2, c_, 24, C['text'], 'bold'))
     save_svg(p, f'artifact_step{k}.svg')
-fig, ax = plt.subplots(figsize=(3.0, 1.1))
+fig, ax = plt.subplots(figsize=(6.2, 1.7))
 rows = (('Needed', 745643.5748, 'danger', '745,644'), ('Have', 25000.0, 'data', '25,000'))
 for i, (lab, v, ck, s_) in enumerate(rows):
     y = 1 - i
-    ax.barh(y, v, color=C[ck], height=0.6)
-    ax.text(v * 1.3, y, s_, va='center', fontsize=14, color=C[ck], fontweight='bold')
-    ax.text(700, y, lab + ' ', ha='right', va='center', fontsize=14, color=C['text'], fontweight='bold')
-ax.set_xscale('log')
-ax.minorticks_off()
-ax.set_xlim(1000, 10000000.0)
-ax.set_xticks([1000.0, 10000.0, 100000.0, 1000000.0])
-ax.set_xticklabels(['1K', '10K', '100K', '1M'], fontsize=13.5)
+    ax.barh(y, v, color=C[ck], height=0.62)
+    ax.text(v + 10000, y, s_, va='center', fontsize=13, color=C[ck], fontweight='bold')
+    ax.text(-10000, y, lab, ha='right', va='center', fontsize=13, color=C['text'], fontweight='bold')
+ax.text(15000, 1, 'to see a lift of 0.1 points (5.0 to 5.1%)', va='center', fontsize=12, color='white')
+ax.text(165000, 0, 'sees a lift of about 0.55 points or more (5.0 to 5.55%)', va='center', fontsize=12, color=C['text'], bbox=dict(facecolor='white', edgecolor='none', pad=1))
+ax.set_xlim(0, 1000000)
+ax.set_xticks([0, 200000, 400000, 600000, 800000])
+ax.set_xticklabels(['0', '200K', '400K', '600K', '800K'], fontsize=11)
 ax.set_yticks([])
-ax.set_ylim(-0.6, 1.6)
-ax.spines['left'].set_visible(False)
-ax.set_xlabel('Users per variant (log)', fontsize=14)
+ax.set_ylim(-0.6, 1.5)
+ax.set_xlabel('Users per variant', fontsize=11)
 ax.grid(axis='x', color=C['grid'], linewidth=0.6)
 ax.set_axisbelow(True)
 sp.save(fig, out / 'ab_users.svg')

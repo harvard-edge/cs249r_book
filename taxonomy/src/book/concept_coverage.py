@@ -41,7 +41,15 @@ def _normal(value):
     return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold()))
 
 
-def decision_hashes(chapter, label, role, field_nodes, decision):
+def decision_hashes(
+    chapter,
+    label,
+    role,
+    field_nodes,
+    decision,
+    *,
+    untargeted_field_hash: str | None = None,
+):
     """Bind a disposition to its declaration, cited sections, and field targets."""
     declaration = dict(label=label, role=role, claim=chapter["contract"].get("claims", {}).get(label, ""))
     evidence = sorted({(e["section"], digest(chapter["sections"].get(e["section"], ""))) for e in decision.get("evidence", [])})
@@ -49,8 +57,10 @@ def decision_hashes(chapter, label, role, field_nodes, decision):
     targets = decision.get("field_concepts", [])
     if targets:
         content = [{k: field_nodes[t].get(k) for k in ("id", "label", "definition", "aliases", "family", "scope")} for t in sorted(targets) if t in field_nodes]
-    else:
-        content = sorted((c["id"], _normal(c["label"]), sorted(map(_normal, c.get("aliases", []))), c.get("definition"), c.get("scope"), c.get("family")) for c in field_nodes.values())
+        return source_hash, _hash(content)
+    if untargeted_field_hash is not None:
+        return source_hash, untargeted_field_hash
+    content = sorted((c["id"], _normal(c["label"]), sorted(map(_normal, c.get("aliases", []))), c.get("definition"), c.get("scope"), c.get("family")) for c in field_nodes.values())
     return source_hash, _hash(content)
 
 
@@ -128,6 +138,19 @@ def coverage_report(
     for concept in field["concepts"]:
         for label in [concept["label"], *concept.get("aliases", [])]:
             aliases.setdefault(_lookup_key(label), set()).add(concept["id"])
+    untargeted_field_hash = _hash(
+        sorted(
+            (
+                c["id"],
+                _normal(c["label"]),
+                sorted(map(_normal, c.get("aliases", []))),
+                c.get("definition"),
+                c.get("scope"),
+                c.get("family"),
+            )
+            for c in field_nodes.values()
+        )
+    )
     inventory, seen = [], set()
     for chapter in graph["chapters"].values():
         contract = chapter["contract"]
@@ -137,7 +160,14 @@ def coverage_report(
                 if ident in seen:
                     raise ConceptGraphError(f"coverage: duplicate declaration {ident}: {label}")
                 seen.add(ident)
-                source_hash, field_hash = decision_hashes(chapter, label, role, field_nodes, {})
+                source_hash, field_hash = decision_hashes(
+                    chapter,
+                    label,
+                    role,
+                    field_nodes,
+                    {},
+                    untargeted_field_hash=untargeted_field_hash,
+                )
                 book_ids = {n["id"] for n in graph["nodes"].values() if n["chapter"] == chapter["id"] and n.get("teaches", n.get("concept")) == label}
                 passage_suggestions = sorted({link["concept"] for link in field["book_links"] if link["book_concept"] in book_ids})
                 item = dict(inventory_id=ident, chapter=chapter["id"], volume=chapter["volume"], label=label, role=role,
@@ -146,7 +176,14 @@ def coverage_report(
                 decision = decisions.get(ident)
                 if decision:
                     stale = []
-                    source_hash, field_hash = decision_hashes(chapter, label, role, field_nodes, decision)
+                    source_hash, field_hash = decision_hashes(
+                        chapter,
+                        label,
+                        role,
+                        field_nodes,
+                        decision,
+                        untargeted_field_hash=untargeted_field_hash,
+                    )
                     item.update(source_hash=source_hash, field_hash=field_hash)
                     if any(decision[k] != item[k] for k in ("chapter", "label", "role")):
                         stale.append("declaration-mismatch")

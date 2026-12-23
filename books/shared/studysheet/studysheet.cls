@@ -2,7 +2,6 @@
 % Built with lualatex, like the book, with the book's notation macros and fonts.
 % A sheet is plain LaTeX content; its numbers come from \val{key}, set by the chapter's
 % numbers file (\setnum{key}{value}), which a small Python script computes from mlsysim.
-% Guidance: AIConfigs/projects/MLSysBook/.claude/rules/studysheet.md
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesClass{studysheet}[2026/11/19 MLSysBook chapter study sheet]
 \LoadClass[10pt]{article}
@@ -53,6 +52,24 @@
 \newcommand{\sheetsources}[1]{\def\cs@sources{#1}}
 \def\cs@sources{}
 
+% ---- draft mark: build.py passes \SheetDraft for a volume that is not released (LIVE_VOLUMES)
+\ifdefined\SheetDraft
+  \RequirePackage{draftwatermark}
+  \SetWatermarkText{DRAFT}\SetWatermarkScale{0.75}\SetWatermarkAngle{45}\SetWatermarkColor[gray]{0.94}
+  \newcommand{\cs@draft}{ \textperiodcentered{} DRAFT}
+\else\newcommand{\cs@draft}{}\fi
+
+% ---- release version: build.py --release X.Y.Z passes \SheetRelease and \SheetReleaseDate. The
+%      footer of both pages and the PDF properties carry it, so a printed or shared copy says which
+%      release it came from. Any other build says it is a development copy.
+\ifdefined\SheetRelease
+  \newcommand{\cs@version}{Study Sheets v\SheetRelease{} \textperiodcentered{} \SheetReleaseDate}
+  \hypersetup{pdfsubject={Machine Learning Systems study sheets, v\SheetRelease\space(\SheetReleaseDate)}}
+\else
+  \newcommand{\cs@version}{Study Sheets \textperiodcentered{} development copy}
+  \hypersetup{pdfsubject={Machine Learning Systems study sheets, development copy}}
+\fi
+
 % ---- type
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0pt}
@@ -68,14 +85,14 @@
 \renewcommand{\footrulewidth}{0.4pt}
 \renewcommand{\footrule}{{\color{rulegray}\hrule width\headwidth height\footrulewidth}}
 \fancyfoot[L]{\parbox[b]{0.68\textwidth}{\raggedright\sheetsans\fontsize{6.8}{8}\selectfont\color{muted}\cs@sources}}
-\fancyfoot[R]{\sheetsans\fontsize{6.8}{8}\selectfont\color{muted}Free online at
-  \href{https://mlsysbook.ai}{\textcolor{accent}{mlsysbook.ai}} \textperiodcentered{}
-  \href{https://github.com/harvard-edge/cs249r_book}{star it on GitHub}}
+\fancyfoot[R]{\parbox[b]{0.31\textwidth}{\raggedleft\sheetsans\fontsize{6.8}{8}\selectfont\color{muted}\cs@version\\
+  Free online at \href{https://mlsysbook.ai}{\textcolor{accent}{mlsysbook.ai}} \textperiodcentered{}
+  \href{https://github.com/harvard-edge/cs249r_book}{star it on GitHub}}}
 
 % ---- headers: \frontside, \backside
 \newcommand{\cs@header}{%
   \noindent\begin{minipage}[b]{0.62\linewidth}\raggedright
-    {\sheetsans\fontsize{7.6}{9}\selectfont\color{accent}\bfseries CHAPTER \cs@ch{} \textperiodcentered{} STUDY SHEET}\\[2pt]
+    {\sheetsans\fontsize{7.6}{9}\selectfont\color{accent}\bfseries CHAPTER \cs@ch{} \textperiodcentered{} STUDY SHEET\cs@draft}\\[2pt]
     {\sheetsans\fontsize{20}{22}\selectfont\bfseries \cs@title}
   \end{minipage}\hfill
   \begin{minipage}[b]{0.36\linewidth}\raggedleft
@@ -105,7 +122,7 @@
 % ---- key ideas
 \newlist{ideas}{enumerate}{1}
 \setlist[ideas]{label=\textcolor{accent}{\sheetsans\bfseries\arabic*.}, leftmargin=13pt, labelsep=4pt, itemsep=3.5pt, topsep=0pt, parsep=0pt}
-% Each key idea is typeset once in a measuring box; the build fails an idea longer than 3 lines.
+% Each key idea is typeset once in a measuring box; the build fails an idea longer than MAX_IDEA_LINES.
 \newsavebox{\cs@ideabox}
 \newcommand{\idea}[2]{\item\sbox{\cs@ideabox}{\parbox[t]{\linewidth}{\strut{\sheetsans\bfseries #1} #2\strut}}%
   \typeout{STUDYSHEET-IDEA lines=\the\numexpr(\ht\cs@ideabox+\dp\cs@ideabox)/\baselineskip\relax}%

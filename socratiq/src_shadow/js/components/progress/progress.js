@@ -1,3 +1,5 @@
+// Checklist of steps shown in an AI message while the answer is prepared.
+// Every function here does nothing when the learner turns progress off in settings.
 const progressContent = `
   <div
     id="checklist"
@@ -5,32 +7,12 @@ const progressContent = `
   ></div>
 `;
 
-let originalprogressContent;
 let turnOffProgress = false;
 
+// Despite its name, progressOff is the show_progress setting: true shows progress.
 export function toggleProgress(progressOff){
   turnOffProgress = !progressOff
 }
-
-// export function injectProgress(clone) {
-
-
-//   if(turnOffProgress) return
-
-//   const template = document.createElement("template");
-//   template.innerHTML = progressContent;
-//   const progress = clone.querySelector("#progress");
-
-//   if (progress) {
-//     // Clone the node deeply
-//     originalprogressContent = progress.cloneNode(true);
-//     progress.innerHTML = ""; // Clear existing content if necessary
-//     progress.appendChild(template.content.cloneNode(true));
-//   } else {
-//     console.error("progress component not found");
-//   }
-//   return progress;
-// }
 
 export function injectProgress(clone) {
   if(turnOffProgress) return null
@@ -42,39 +24,31 @@ export function injectProgress(clone) {
   const template = document.createElement("template");
   template.innerHTML = progressContent;
   
-  // First try to find existing progress element
   let progress = clone.querySelector("#progress");
   
-  // If not found, create and inject it
   if (!progress) {
     progress = document.createElement("div");
     progress.id = "progress";
-    progress.className = "w-full"; // Add any necessary classes
+    progress.className = "w-full";
     
-    // Find a suitable location to inject the progress element
     const messageContent = clone.querySelector(".message-content");
     if (messageContent) {
       messageContent.insertBefore(progress, messageContent.firstChild);
     } else {
-      // If no message-content, append to clone
       clone.appendChild(progress);
     }
   }
 
-  // Store original content if it exists
-  originalprogressContent = progress.cloneNode(true);
-  
-  // Clear and append new content
   progress.innerHTML = "";
   progress.appendChild(template.content.cloneNode(true));
   
   return progress;
 }
 
+// Removes the element after 500 ms so the last check mark can be seen.
 export async function removeElementById(clone, elementId) {
   if (turnOffProgress) return;
   
-  // Guard against null/undefined clone
   if (!clone) {
     console.warn(`No clone provided when removing ${elementId}`);
     return;
@@ -90,52 +64,26 @@ export async function removeElementById(clone, elementId) {
       }
     }, 500);
   } else {
-    // Element not found in clone - this is often expected behavior
-    // Only log for non-progress elements to reduce noise
+    // The progress element is often already gone, so do not warn about it.
     if (elementId !== 'progress') {
       console.warn(`Element with ID '${elementId}' not found in clone - skipping removal`);
     }
   }
 }
 
-/**
- * Reveals all hidden SVG elements within the provided clone.
- *
- * @param {Element} clone - The clone element to search for hidden SVGs.
- * @return {void} No return value.
- */
+// Shows every check mark that is still hidden.
 export function revealSVGs(clone) {
-
   if(turnOffProgress) return
 
-
-  // Query all SVG elements within the clone
   const svgElements = clone.querySelectorAll("svg.hidden");
 
-  // Iterate through each SVG element and remove the 'hidden' class
   svgElements.forEach((svg) => {
     svg.classList.remove("hidden");
   });
 }
 
-export function injectMenu(shadowEle) {
-  
-  if(turnOffProgress) return
-
-  const progress = shadowEle?.querySelector("#progress");
-
-  if (progress && originalprogressContent) {
-    // Clear and append the cloned original content
-    progress.innerHTML = "";
-    progress.appendChild(originalprogressContent.cloneNode(true));
-  } else {
-    console.error("Button menu not found or original content not stored");
-  }
-}
-
 function addItem(shadowEle, text, index) {
   if(turnOffProgress) return
-
 
   const checklist = shadowEle.querySelector("#checklist");
   if (checklist) {
@@ -158,6 +106,7 @@ function addItem(shadowEle, text, index) {
   }
 }
 
+// Polls for an element. If the time runs out, the callback is never called.
 export function waitForElementToDisplay(
   selector,
   clone,
@@ -181,59 +130,26 @@ export function waitForElementToDisplay(
   }, checkFrequencyInMs);
 }
 
-// Use this function to monitor when the SVG becomes available
+// Shows the check mark of one step, waiting up to 5 seconds for it to be added.
 export function showProgressItem(clone, index) {
-
   if(turnOffProgress) return
-
 
   const svgId = `progress${index}`;
   waitForElementToDisplay(
     `#${svgId}`,
     clone,
     function (element) {
-      element.classList.remove("hidden"); // or element.style.display = 'block';
+      element.classList.remove("hidden");
     },
     100,
     5000
-  ); // check every 100ms, timeout after 5000ms
+  );
 }
 
 export function addProgress(list, shadowEle) {
-
   if(turnOffProgress) return
-
 
   list.forEach((item, index) => {
-    // addItem(shadowEle, item, index)
-    setTimeout(() => addItem(shadowEle, item, index), 100 * index); // Staggered addition
+    setTimeout(() => addItem(shadowEle, item, index), 100 * index);
   });
 }
-
-// function removeItem(item) {
-
-//   item.classList.add("animate-fadeOutDown");
-//   item.addEventListener("animationend", () => {
-//     item.remove(); // Remove the item after the animation ends
-//   });
-// }
-
-export function removeTopItem(shadowEle) {
-  if(turnOffProgress) return
-
-
-  const checklist = shadowEle?.querySelector("#checklist");
-  if (checklist && checklist.firstChild) {
-    const item = checklist.firstChild;
-    item.classList.add("animate-fadeOutDown");
-    item.addEventListener("animationend", function handler() {
-      item.remove(); // Remove the item after the animation ends
-      item.removeEventListener("animationend", handler);
-    });
-  }
-}
-
-//   EXAMPLE
-// Assuming this call is triggered by some event, like a button click
-// document.getElementById('remove-button').addEventListener('click', () => removeTopItem(document.querySelector('#your-shadow-root')));
-//

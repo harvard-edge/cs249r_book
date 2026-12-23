@@ -1,7 +1,7 @@
 """Numbers for The Agent Harness study sheet (Volume III, Chapter 10).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(InstructionHold, BoundaryWait, EscrowByWorkload, DrrShares, Admission), and written as
+(InstructionHold, BoundaryWait, EscrowByWorkload, Admission), and written as
 \\setnum{key}{value} to agent_harness_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
 A printed result is computed from the rounded values the sheet prints beside it, and checked
@@ -39,6 +39,7 @@ def near(a, b, tol):
 
 
 MIB_PER_GIB = 1024
+MINUTES_PER_HOUR = 60
 BYTES_PER_MIB = 2 ** 20
 PER_MILLION = 1e6
 
@@ -51,7 +52,7 @@ def numbers() -> dict:
     turns, follow = rule.short_horizon, rule.step_success
     hold = rule.result.success[turns]
     near(hold, follow ** turns, 1e-12)
-    n.update(follow=pct(follow), ruleturns=f"{turns}", hold=pct(hold), brk=pct(1 - hold))
+    n.update(follow=pct(follow), ruleturns=f"{turns}", hold=pct(hold))
 
     # ---- Turn-boundary card (chapter: BoundaryWait, Scenarios.CanceledStreamDecodeSavings)
     call = SC.CanceledStreamDecodeSavings
@@ -74,26 +75,6 @@ def numbers() -> dict:
     ret_gb = esc.result.retained_memory.to("GB").magnitude
     n.update(lam=fx(lam, 0), waith=fx(wait_h, 0), held=fx(held, 0), lease=fx(lease_mib, 0),
              retgib=fx(ret_gib, 0), retgb=fx(ret_gb, 1))
-
-    # ---- DRR card (chapter: DrrShares, Scenarios.InteractiveMaintenanceDrr)
-    drr = SC.InteractiveMaintenanceDrr
-    dres = drr.result
-    q = drr.quantum
-    ci, cm = drr.classes["interactive"], drr.classes["maintenance"]
-    chg_i, chg_m = ci["input"] + ci["output"], cm["input"] + cm["output"]
-    near(chg_i, dres.charge_per_call["interactive"], 1e-9)
-    near(chg_m, dres.charge_per_call["maintenance"], 1e-9)
-    calls_i = ci["weight"] * q / chg_i
-    rounds_m = chg_m / (cm["weight"] * q)
-    near(calls_i, dres.calls_per_round["interactive"], 1e-9)
-    near(rounds_m, dres.rounds_per_call["maintenance"], 1e-9)
-    share_i = ci["weight"] / (ci["weight"] + cm["weight"])
-    near(share_i, dres.charge_share["interactive"], 1e-9)
-    ratio = calls_i * rounds_m
-    near(ratio, dres.call_ratio, 1e-9)
-    n.update(wint=f"{ci['weight']}", wmnt=f"{cm['weight']}", quantum=grp(q), chgint=grp(chg_i),
-             chgmnt=grp(chg_m), callsint=fx(calls_i, 1), roundsmnt=fx(rounds_m, 2),
-             shareint=pct(share_i), callratio=fx(ratio, 0))
 
     # ---- Worked example: the next call (chapter: Admission, Scenarios.RepairNextCallAdmission)
     adm = SC.RepairNextCallAdmission
@@ -136,7 +117,7 @@ def numbers() -> dict:
     assert liab <= head2
     nmax2 = (head2 - c_out) / pin * PER_MILLION
     n.update(tcharge=fx(t_charge, 2), settledtwo=fx(settled2, 2), headtwo=fx(head2, 2),
-             nmaxtwo=f"{math.floor(nmax2):,}", spare=fx(head2 - liab, 5))
+             nmaxtwo=f"{math.floor(nmax2):,}")
 
     # ---- Mistake: choosing a ceiling. ASSUMED: under a tight ceiling attempts average $1.00 (halted runs
     #      spend the ceiling and count as unaccepted) and 50 percent are accepted; under a looser ceiling
@@ -144,8 +125,8 @@ def numbers() -> dict:
     ca_cost, ca_acc, cb_cost, cb_acc = 1.00, 0.50, 1.50, 0.80
     ca_eff, cb_eff = ca_cost / ca_acc, cb_cost / cb_acc
     assert cb_eff < ca_eff and r(cb_eff, 2) < r(ca_eff, 2)
-    n.update(ceilacost=fx(ca_cost, 2), ceilaacc=pct(ca_acc), ceilaaccfrac=fx(ca_acc, 2), ceilaeff=fx(ca_eff, 2),
-             ceilbcost=fx(cb_cost, 2), ceilbacc=pct(cb_acc), ceilbaccfrac=fx(cb_acc, 2), ceilbeff=fx(cb_eff, 2))
+    n.update(ceilacost=fx(ca_cost, 2), ceilaaccfrac=fx(ca_acc, 2), ceilaeff=fx(ca_eff, 2),
+             ceilbcost=fx(cb_cost, 2), ceilbaccfrac=fx(cb_acc, 2), ceilbeff=fx(cb_eff, 2))
 
     # ---- Check yourself
     # Q1 ASSUMED: 25 ms per output token, 6,000-token allowance, pause target 20 s.
@@ -157,13 +138,11 @@ def numbers() -> dict:
 
     # Q2 ASSUMED: 9 review requests per hour, 40-minute mean decision; the chapter's 512 MiB lease.
     q2_lam, q2_w_min = 9, 40
-    q2_held = q2_lam * q2_w_min / 60
-    near(r(q2_lam / 60, 2) * q2_w_min, q2_held, 1e-9)                 # printed per-minute rate reproduces it
+    q2_held = q2_lam * q2_w_min / MINUTES_PER_HOUR
     q2_gib = q2_held * lease_mib / MIB_PER_GIB
     q2_gb = q2_held * lease_mib * BYTES_PER_MIB / 1e9
-    q2_held_fast = q2_held / 2
-    n.update(qlam=f"{q2_lam}", qlammin=fx(q2_lam / 60, 2), qwmin=f"{q2_w_min}", qheld=fx(q2_held, 0), qgib=fx(q2_gib, 0), qgb=fx(q2_gb, 1), qheldfast=fx(q2_held_fast, 0),
-             qgibfast=fx(q2_held_fast * lease_mib / MIB_PER_GIB, 1))
+    n.update(qlam=f"{q2_lam}", qwmin=f"{q2_w_min}", hourmin=f"{MINUTES_PER_HOUR}",
+             qheld=fx(q2_held, 0), qgib=fx(q2_gib, 0), qgb=fx(q2_gb, 1))
 
     # Q3 ASSUMED: weights 2 and 1, quantum 10,000; support call 3,000 + 500, batch call 30,000 + 4,000;
     #    a 20,000-token cap on carried credit.
@@ -171,13 +150,11 @@ def numbers() -> dict:
     q3_cs, q3_cb = 3000 + 500, 30000 + 4000
     q3_cap = 20000
     q3_calls_s = q3_ws * q3_q / q3_cs
-    q3_rounds_b = q3_cb / (q3_wb * q3_q)
     q3_share_s = q3_ws / (q3_ws + q3_wb)
-    q3_ratio = r(q3_calls_s, 1) * r(q3_rounds_b, 1)                   # from the printed values
     assert q3_cb > q3_cap > q3_cs
-    n.update(qq=grp(q3_q), qws=f"{q3_ws}", qwb=f"{q3_wb}", qsin=grp(3000), qsout=grp(500),
-             qbin=grp(30000), qbout=grp(4000), qcs=grp(q3_cs), qcb=grp(q3_cb), qcap=grp(q3_cap),
-             qcreds=grp(q3_ws * q3_q), qcalls=fx(q3_calls_s, 1), qcallsbatch=fx(q3_wb * q3_q / q3_cb, 2), qshare=pct(q3_share_s), qsharebatch=pct(1 - q3_share_s), qratio=fx(q3_ratio, 0))
+    n.update(qq=grp(q3_q), qws=f"{q3_ws}", qwb=f"{q3_wb}",
+             qcs=grp(q3_cs), qcb=grp(q3_cb), qcap=grp(q3_cap),
+             qcreds=grp(q3_ws * q3_q), qcalls=fx(q3_calls_s, 1), qcallsbatch=fx(q3_wb * q3_q / q3_cb, 2), qshare=pct(q3_share_s), qsharebatch=pct(1 - q3_share_s))
     return n
 
 

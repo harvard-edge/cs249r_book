@@ -33,7 +33,7 @@ FONT = 'Helvetica, Arial, sans-serif'
 def save(fig, name):
     fig.savefig(HERE / f'{name}.svg', format='svg', bbox_inches='tight', pad_inches=0.08, facecolor='white')
     plt.close(fig)
-DEFS = f'<defs>\n<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{SLATE}"/></marker>\n<marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{GREEN}"/></marker>\n<marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{BLUE}"/></marker>\n<marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{RED}"/></marker>\n</defs>'
+DEFS = f'<defs>\n<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{SLATE}"/></marker>\n<marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{GREEN}"/></marker>\n<marker id="ahb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{BLUE}"/></marker>\n<marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{RED}"/></marker>\n<marker id="aha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{AMBER}"/></marker>\n</defs>'
 
 def svg(name, w, h, body):
     (HERE / f'{name}.svg').write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="{FONT}">\n{DEFS}\n<rect width="{w}" height="{h}" fill="white"/>\n' + '\n'.join(body) + '\n</svg>\n')
@@ -70,7 +70,7 @@ def therac(name):
             b += lines(xs[2] + 95, y + 40, ['Turntable', 'microswitch'], 24, '#991B1B', weight='bold')
         else:
             b.append(box(xs[2], y, 190, 92, 'white', '#94A3B8', dash='8,6'))
-            b += lines(xs[2] + 95, y + 40, ['removed'], 24, '#64748B')
+            b += lines(xs[2] + 95, y + 54, ['removed'], 24, '#64748B')
         b.append(box(xs[3], y, 190, 92, SLATE_F, SLATE, rx=0))
         b += lines(xs[3] + 95, y + 40, ['Beam', 'fires'], 24)
         for i in range(3):
@@ -103,9 +103,7 @@ def gatekeeper(step):
     svg(f'gate_step{step}', 900, 375, b)
 for s in (1, 2):
     gatekeeper(s)
-fig, ax = plt.subplots(figsize=(4.4, 2.2))
 t = np.linspace(0, 1.03125, 400)
-ax.plot([0, 0.75], [1.5, 0], color=C['neutral'], lw=3, ls='--')
 v = []
 tj = 2.0 / 7.111111111
 for ti in t:
@@ -116,11 +114,23 @@ for ti in t:
     else:
         tr = 1.03125 - ti
         v.append(0.5 * 7.111111111 * tr ** 2)
-ax.plot(t, v, color=GREEN, lw=3.5)
-ax.set_xticks([])
-ax.set_yticks([])
-save(fig, 'recall_stop')
-fig, ax = plt.subplots(figsize=(5.9, 2.7))
+for step in (1, 2):
+    fig, ax = plt.subplots(figsize=(3.9, 2.5))
+    ax.plot([0, 0.75], [1.5, 0], color=C['neutral'], lw=3, ls='--')
+    ax.plot(t, v, color=GREEN, lw=3.5)
+    ax.text(0.03, 0.18, 'constant\ndeceleration', color=C['neutral'], fontsize=12.5, va='bottom')
+    ax.text(0.56, 1.0, 'S-curve', color='#047857', fontsize=13, fontweight='bold')
+    ax.set_xlim(0, 1.2)
+    ax.set_ylim(0, 1.65)
+    ax.set_yticks([0, 1.5])
+    ax.set_yticklabels(['0', '1.5'])
+    ax.set_xticks([0, 0.75, 1.03125] if step == 2 else [0])
+    ax.set_xticklabels(['0', '750', '1,031'] if step == 2 else ['0'])
+    ax.set_xlabel('Time (ms)', fontsize=12.5)
+    ax.set_ylabel('Speed (m/s)', fontsize=12.5)
+    ax.tick_params(labelsize=12)
+    save(fig, f'recall_step{step}')
+fig, ax = plt.subplots(figsize=(5.9, 2.9))
 vs = np.linspace(0.02, 1.7, 300)
 fixed = 0.19 * 1000.0
 ax.plot(vs, [193.7326602, 194.9603481, 196.2436793, 197.5773509, 198.9573403, 200.3804597, 201.8441017, 203.3460816, 204.8845346, 206.457844, 208.0645911, 209.7035173, 211.3734966, 213.0735134, 214.8026457, 216.5600517, 218.3449584, 220.1566533, 221.9944761, 223.8578136, 225.7460935, 227.6587804, 229.5953721, 231.5553961, 233.5384069, 235.5439834, 237.5717269, 239.6212592, 241.6922207, 243.784269, 245.8970777, 248.0303351, 250.1837432, 252.3570164, 254.5498813, 256.7620751, 258.9933456, 261.2434501, 263.5121548, 265.7992346, 268.1044724, 270.4276585, 272.7685902, 275.1270718, 277.5029137, 279.8959324, 282.3059502, 284.7327945, 287.1762983, 289.6362991, 292.1126392, 294.6051653, 297.1137285, 299.6381837, 302.1783897, 304.7342093, 307.3055084, 309.8921565, 312.4940265, 315.1109941, 317.7429382, 320.3897405, 323.0512854, 325.7274602, 328.4181544, 331.1232602, 333.8426721, 336.5762869, 339.3240036, 342.0857233, 344.8613492, 347.6507864, 350.453942, 353.2707249, 356.1010458, 358.9448172, 361.8019531, 364.6723693, 367.5559831, 370.4527134, 373.3624804, 376.285206, 379.2208132, 382.1692266, 385.130372, 388.1041764, 391.0905683, 394.089477, 397.1008334, 400.1245691, 403.1606173, 406.2089119, 409.269388, 412.3419816, 415.4266299, 418.523271, 421.6318437, 424.7526849, 427.8887113, 431.0405228, 434.2081194, 437.3915011, 440.5906678, 443.8056195, 447.0363563, 450.2828782, 453.5451851, 456.8232771, 460.1171542, 463.4268163, 466.7522634, 470.0934957, 473.450513, 476.8233153, 480.2119027, 483.6162751, 487.0364327, 490.4723752, 493.9241029, 497.3916156, 500.8749133, 504.3739961, 507.888864, 511.4195169, 514.9659549, 518.5281779, 522.106186, 525.6999792, 529.3095574, 532.9349207, 536.576069, 540.2330024, 543.9057208, 547.5942243, 551.2985129, 555.0185865, 558.7544452, 562.506089, 566.2735178, 570.0567316, 573.8557305, 577.6705145, 581.5010835, 585.3474376, 589.2095768, 593.087501, 596.9812102, 600.8907046, 604.8159839, 608.7570484, 612.7138979, 616.6865324, 620.6749521, 624.6791567, 628.6991465, 632.7349212, 636.7864811, 640.853826, 644.936956, 649.035871, 653.1505711, 657.2810562, 661.4273264, 665.5893817, 669.767222, 673.9608474, 678.1702578, 682.3954533, 686.6364338, 690.8931994, 695.1657501, 699.4540858, 703.7582066, 708.0781124, 712.4138033, 716.7652793, 721.1325403, 725.5155864, 729.9144175, 734.3290337, 738.759435, 743.2056213, 747.6675926, 752.1453491, 756.6388905, 761.1482171, 765.6733287, 770.2142253, 774.770907, 779.3433738, 783.9316256, 788.5356625, 793.1554845, 797.7910915, 802.4424836, 807.1096607, 811.7926229, 816.4913701, 821.2059024, 825.9362198, 830.6823222, 835.4442096, 840.2218822, 845.0153398, 849.8245824, 854.6496101, 859.4904229, 864.3470207, 869.2194036, 874.1075715, 879.0115245, 883.9312626, 888.8667857, 893.8180939, 898.7851871, 903.7680654, 908.7667287, 913.7811772, 918.8114106, 923.8574291, 928.9192327, 933.9968214, 939.0901951, 944.1993538, 949.3242976, 954.4650265, 959.6215404, 964.7938394, 969.9819235, 975.1857926, 980.4054467, 985.640886, 990.8921103, 996.1591196, 1001.441914, 1006.740493, 1012.054858, 1017.385008, 1022.730942, 1028.092662, 1033.470167, 1038.863456, 1044.272531, 1049.697391, 1055.138036, 1060.594466, 1066.066681, 1071.554681, 1077.058467, 1082.578037, 1088.113392, 1093.664533, 1099.231458, 1104.814169, 1110.412664, 1116.026945, 1121.657011, 1127.302861, 1132.964497, 1138.641918, 1144.335124, 1150.044115, 1155.768891, 1161.509452, 1167.265798, 1173.037929, 1178.825846, 1184.629547, 1190.449033, 1196.284305, 1202.135361, 1208.002203, 1213.884829, 1219.783241, 1225.697438, 1231.62742, 1237.573186, 1243.534738, 1249.512075, 1255.505197, 1261.514104, 1267.538797, 1273.579274, 1279.635536, 1285.707583, 1291.795416, 1297.899033, 1304.018436, 1310.153623, 1316.304596, 1322.471353, 1328.653896, 1334.852224, 1341.066337, 1347.296235, 1353.541918, 1359.803386, 1366.080639, 1372.373677, 1378.6825], color=SLATE, lw=3)
@@ -128,10 +138,10 @@ ax.plot(vs, [193.7326602, 194.9603481, 196.2436793, 197.5773509, 198.9573403, 20
 vw = vs[vs < 0.6]
 ax.plot(vw, [577.1982877, 600.7905694, 622.0931411, 641.7129349, 660.030663, 677.3036211, 693.7152654, 709.401804, 724.4676194, 738.9947709, 753.0491357, 766.6845378, 779.9456142, 792.8698623, 805.4891354, 817.8307593, 829.91838, 841.7726184, 853.4115822, 864.8512722, 876.105908, 887.1881915, 898.1095231, 908.8801787, 919.5094588, 930.0058114, 940.3769369, 950.6298764, 960.7710875, 970.806509, 980.7416169, 990.5814724, 1000.330765, 1009.993847, 1019.574769, 1029.077307, 1038.504984, 1047.861099, 1057.148742, 1066.370811, 1075.530031, 1084.628968, 1093.670036, 1102.655518, 1111.587567, 1120.468221, 1129.299411, 1138.082964, 1146.820619, 1155.514022, 1164.164744, 1172.774275, 1181.344037, 1189.875386, 1198.369613, 1206.827954, 1215.251589, 1223.641645, 1231.999203, 1240.325296, 1248.620916, 1256.887012, 1265.124497, 1273.334245, 1281.517098, 1289.673864, 1297.80532, 1305.912215, 1313.995269, 1322.055175, 1330.092601, 1338.108194, 1346.102574, 1354.076342, 1362.030076, 1369.964337, 1377.879666, 1385.776585, 1393.655599, 1401.517199, 1409.361857, 1417.190031, 1425.002166, 1432.798692, 1440.580025, 1448.346569, 1456.098717, 1463.836849, 1471.561334, 1479.272529, 1486.970783, 1494.656434, 1502.329809, 1509.991228, 1517.641002, 1525.27943, 1532.906808, 1540.526063, 1548.157073, 1555.803867, 1563.466447, 1571.144812, 1578.838962, 1586.548897], color=RED, lw=3, ls=':')
 ax.axhline(1.1 * 1000.0, color=C['neutral'], lw=1.5, ls='--')
-ax.text(0.62, 1130, 'clear distance 1,100 mm', ha='left', fontsize=10.5, color=C['neutral'])
-for vv, key, col, lab, y in [(1.436694177, 'ceiling', SLATE, 'dry floor', 440), (1.230866736, 'ceiling_inspected', AMBER, 'floor at friction 0.12', 300), (0.2599412823, 'v_walk', RED, 'person walking toward the base', 160)]:
+ax.text(0.36, 1075, 'clear distance 1,100 mm', ha='left', va='top', fontsize=11, color=C['neutral'])
+for vv, key, col, lab, lx, y, ha in [(1.436694177, 'ceiling', SLATE, 'dry floor', 1.22, 690, 'left'), (1.230866736, 'ceiling_inspected', AMBER, 'floor at friction 0.12', 1.215, 1165, 'right'), (0.2599412823, 'v_walk', RED, 'person walking\ntoward the base', 0.61, 1400, 'left')]:
     ax.plot([vv], [1.1 * 1000.0], 'o', ms=9, color=col, mec='white', mew=1.5, zorder=5)
-    ax.text(0.9, y, f"{lab}: { {1.436694177: '1.44', 1.230866736: '1.23', 0.2599412823: '0.26'}[vv]} m/s", color=col, fontsize=11, fontweight='bold')
+    ax.text(lx, y, f"{lab}: { {1.436694177: '1.44', 1.230866736: '1.23', 0.2599412823: '0.26'}[vv]} m/s", color=col, fontsize=10.5 if col == AMBER else 11.5, fontweight='bold', ha=ha)
 ax.set_xlim(0, 1.7)
 ax.set_ylim(0, 1600)
 ax.set_xlabel('Speed when the hazard is seen (m/s)', fontsize=11)
@@ -150,10 +160,10 @@ def portrait(step):
         ax.plot(D, inset, color=GREEN, lw=3)
         ax.text(1.6, 0.35, 'stopping\nenvelope', color='#047857', fontsize=13, fontweight='bold', ha='center')
         ax.plot([1.1], [1.436694177], 'o', color=GREEN, ms=9, mec='white', mew=1.5, zorder=5)
-        ax.annotate('ceiling 1.44 m/s', (1.1, 1.436694177), xytext=(1.22, 0.98), ha='left', fontsize=12, color='#047857', fontweight='bold', arrowprops=dict(arrowstyle='-', color='#047857'))
+        ax.text(1.2, 1.36, 'ceiling 1.44 m/s', fontsize=12, color='#047857', fontweight='bold')
     if step >= 3:
         ax.plot([1.1], [1.3], 's', color=NAVY, ms=8, zorder=6)
-        ax.text(1.22, 1.2, 'aisle 1.3 m/s', color=NAVY, fontsize=12, fontweight='bold')
+        ax.text(1.2, 1.13, 'aisle 1.3 m/s', color=NAVY, fontsize=12, fontweight='bold')
         ax.plot([0.6], [1.3], 'X', color=RED, ms=11, zorder=6)
         ax.annotate('outside:\nSTOP', (0.6, 1.3), xytext=(0.03, 1.66), color=RED, fontsize=12, fontweight='bold', ha='left', arrowprops=dict(arrowstyle='->', color=RED, lw=1.5))
     ax.set_xlim(0, 2.0)
@@ -185,7 +195,7 @@ def reldeg(step):
         b.append(box(x, 40, 170, 90, GREEN_F if i == 0 else SLATE_F, GREEN if i == 0 else SLATE))
         b += lines(x + 85, 78 if len(lab) == 2 else 92, lab, 23, weight='bold')
     b.append(arrow(190, 85, 248, 85))
-    b.append(text(219, 72, '÷ m', 19))
+    b.append(text(219, 72, '÷ I', 19))
     b.append(arrow(420, 85, 478, 85))
     b.append(text(449, 72, '∫ dt', 19))
     b.append(arrow(650, 85, 708, 85))
@@ -209,11 +219,11 @@ ax.axhspan(87.0, 100, color=RED_F)
 ax.axhline(87.0, color=RED, ls='--', lw=2)
 ax.text(138, 87.0 + 1.6, 'joint peak 87 N·m', color=RED, ha='right', fontsize=11.5, fontweight='bold')
 ax.plot(cl * 1000.0, dem, color=GREEN, lw=3)
-for c, ck, tk, col, dx, dy in [(0.11, 'clear_far', 'brake_far', GREEN, -10, 12), (79.44827586 / 1000.0, 'stop_down', 'brake_zero', NAVY, 20, -60), (0.07, 'clear_near', 'brake_near', RED, -6, 12)]:
+for c, ck, tk, col, dx, dy in [(0.11, 'clear_far', 'brake_far', GREEN, -10, 12), (79.44827586 / 1000.0, 'stop_down', 'brake_zero', NAVY, -4, -46), (0.07, 'clear_near', 'brake_near', RED, -6, 12)]:
     tq = {0.11: 80.078125, 0.07944827586: 87.0, 0.07: 89.140625}[c]
     ax.plot([c * 1000.0], [tq], 'o', color=col, ms=9, mec='white', mew=1.5, zorder=5)
-    ax.annotate(f"{ {0.11: '110', 0.07944827586: '79.45', 0.07: '70'}[c]} mm: { {0.11: '80.1', 0.07944827586: '87.0', 0.07: '89.1'}[c]} N·m", (c * 1000.0, tq), xytext=(dx, dy), textcoords='offset points', fontsize=11.5, color=col, fontweight='bold')
-ax.text(64, 70, 'gravity alone\nasks 65.25 N·m', fontsize=10.5, color=C['neutral'])
+    ax.annotate(f"{ {0.11: '110', 0.07944827586: '79.45', 0.07: '70'}[c]} mm: { {0.11: '80.1', 0.07944827586: '87.0', 0.07: '89.1'}[c]} N·m", (c * 1000.0, tq), xytext=(dx, dy), textcoords='offset points', fontsize=11.5, color=col, fontweight='bold', arrowprops=dict(arrowstyle='-', color=col, lw=1.2, shrinkB=5, relpos=(0.03, 1)) if ck == 'stop_down' else None)
+ax.text(139, 65.9, 'gravity alone asks 65.25 N·m', fontsize=11, color=C['neutral'], ha='right')
 ax.axhline(65.25, color=C['neutral'], lw=1.2, ls=':')
 ax.set_xlim(60, 140)
 ax.set_ylim(60, 95)
@@ -252,7 +262,7 @@ for s in (1, 2, 3):
     projection(s)
 
 def latch(step):
-    fig, ax = plt.subplots(figsize=(5.9, 2.7))
+    fig, ax = plt.subplots(figsize=(4.6, 3.05))
     v = 0.03
     lo = {'f_at_brake_onset': Q_(39.0, 'N'), 'x_remaining': Q_(0.1525, 'mm'), 'a_arm_needed': Q_(2.950819672, 'm / s ** 2'), 't_arm_stop': Q_(10.16666667, 'ms'), 'df_dt': Q_(12000.0, 'N / s')}
     rate = lo['df_dt'].to('N/s').magnitude
@@ -278,14 +288,14 @@ def latch(step):
     if step >= 2:
         tn = np.linspace(t_b, t_b + 0.006, 20)
         ax.plot(tn * 1000.0, rate * tn, color=RED, lw=2.2, ls='--')
-        ax.text((t_b + 0.0062) * 1000.0, 104, 'no brake', color=RED, fontsize=11, fontweight='bold')
+        ax.text((t_b + 0.0068) * 1000.0, 104, 'no brake', color=RED, fontsize=11, fontweight='bold')
     if step >= 3:
         r2 = 40000.0
         fo2 = 95.0
         tt2 = np.linspace(0, 15.0 / r2 + 0.002, 30)
         ax.plot(tt2 * 1000.0, r2 * tt2, color=BLUE, lw=3)
         ax.plot([tt2[-1] * 1000.0], [fo2], 'o', color=BLUE, ms=9, mec='white', mew=1.5, zorder=5)
-        ax.annotate('0.10 m/s: 95 N at brake,\nstop needs 400 m/s²', (tt2[-1] * 1000.0, fo2), xytext=(0.3, 132), color=BLUE, fontsize=11.5, fontweight='bold', va='center', arrowprops=dict(arrowstyle='-', color=BLUE))
+        ax.annotate('0.10 m/s: 95 N at brake,\nstop needs 400 m/s²', (tt2[-1] * 1000.0, fo2), xytext=(0.5, 133), color=BLUE, fontsize=11.5, fontweight='bold', va='center', arrowprops=dict(arrowstyle='-', color=BLUE))
     ax.set_xlim(0, 30)
     ax.set_ylim(0, 150)
     ax.set_xlabel('Time since first contact (ms)', fontsize=11)
@@ -302,12 +312,11 @@ b.append(text(295, 290, 'reserve', 25, RED, weight='bold'))
 b.append(text(295, 190, 'tank', 26, '#047857', weight='bold'))
 b.append(arrow(110, 115, 196, 160, GREEN, marker='ahg'))
 b += lines(10, 50, ['credit:', 'damping'], 25, '#047857', anchor='start', weight='bold')
-b.append(arrow(394, 160, 480, 115, AMBER))
+b.append(arrow(394, 160, 480, 115, AMBER, marker='aha'))
 b += lines(440, 50, ['debit:', 'active work'], 25, AMBER, anchor='start', weight='bold')
 b += lines(420, 205, ['at the reserve,', 'no active work'], 24, RED, anchor='start', weight='bold')
-b.append(box(140, 340, 400, 62, SLATE_F, SLATE))
-b.append(text(340, 380, 'force: its own sensor', 25))
-svg('tank', 640, 410, b)
+b.append(text(295, 350, 'force: its own sensor', 24, SLATE))
+svg('tank', 640, 365, b)
 fig, ax = plt.subplots(figsize=(3.6, 1.3))
 for i, (lab, w, key, col) in enumerate([('Clamped', 94.86832981, 'f_clamp', RED), ('Free', 20.70196678, 'f_free', GREEN)]):
     ax.barh(i, w, color=col, height=0.62)
@@ -322,7 +331,7 @@ ax.spines['left'].set_visible(False)
 ax.set_xlabel('Peak force at 0.10 m/s (N)', fontsize=12)
 ax.tick_params(labelsize=11)
 save(fig, 'hand_force')
-fig, ax = plt.subplots(figsize=(5.4, 2.7))
+fig, ax = plt.subplots(figsize=(5.4, 3.0))
 names = list({'UR10e': (0.28, 316.0, 230.0), 'Franka (FE)': (0.4, 289.0, 228.0), 'KUKA LBR iiwa 14': (0.36, 368.0, 279.0), 'Techman TM5': (0.28, 427.0, 292.0)})
 short = {'UR10e': 'UR10e', 'Franka (FE)': 'Franka', 'KUKA LBR iiwa 14': 'KUKA iiwa', 'Techman TM5': 'TM5'}
 xs = np.arange(len(names))
@@ -338,6 +347,8 @@ for x, c, n in zip(xs, cvals, nvals):
         ax.text(x + 0.2, n + 6, f'{n:.0f}', ha='center', fontsize=11, color='#1D4ED8', fontweight='bold')
 ax.axhline(280.0, color=RED, ls='--', lw=2)
 ax.text(3.42, 280.0 + 12, 'set for\n280 N', color=RED, ha='left', va='bottom', fontsize=11, fontweight='bold')
+ax.text(3.03, 372, 'central test\nposition', color=NAVY, ha='left', va='bottom', fontsize=11, fontweight='bold')
+ax.text(3.43, 150, 'outer\nposition', color='#1D4ED8', ha='left', va='center', fontsize=11, fontweight='bold')
 ax.set_xticks(xs)
 ax.set_xticklabels(['UR10e\n0.28 m/s', 'Franka\n0.40 m/s', 'KUKA iiwa\n0.36 m/s', 'TM5\n0.28 m/s'], fontsize=10.5)
 ax.set_xlim(-0.5, 4.4)
@@ -345,22 +356,22 @@ ax.set_ylim(0, 480)
 ax.set_ylabel('Measured force (N)', fontsize=11)
 ax.tick_params(axis='y', labelsize=10)
 save(fig, 'kirschner')
-fig, ax = plt.subplots(figsize=(5.9, 1.8))
+fig, ax = plt.subplots(figsize=(5.9, 2.3))
 parts = [('person walks', 478.5875862, RED), ('robot reacts', 128.256, AMBER), ('robot stops', 79.44827586, SLATE)]
 x = 0
 for lab, w, col in parts:
     ax.barh(0, w, left=x, color=col, height=0.6, edgecolor='white')
     if w > 200:
-        ax.text(x + w / 2, 0, f'{lab}\n{w:.0f} mm', ha='center', va='center', fontsize=10.5, color='white', fontweight='bold')
+        ax.text(x + w / 2, 0, f'{lab}\n{w:.0f} mm', ha='center', va='center', fontsize=12.5, color='white', fontweight='bold')
     else:
-        ax.text(x + w / 2, 0.42 if lab.endswith('reacts') else -0.42, f'{lab} {w:.0f} mm', ha='center', va='bottom' if lab.endswith('reacts') else 'top', fontsize=10.5, color=col, fontweight='bold')
+        ax.text(x + w / 2, 0.42 if lab.endswith('reacts') else -0.42, f'{lab} {w:.0f} mm', ha='center', va='bottom' if lab.endswith('reacts') else 'top', fontsize=12, color=col, fontweight='bold')
     x += w
-ax.text(x + 10, 0, f'{x:.0f} mm', va='center', fontsize=12, fontweight='bold', color=TXT)
+ax.text(x + 10, 0, f'{x:.0f} mm', va='center', fontsize=13.5, fontweight='bold', color=TXT)
 ax.set_xlim(0, 800)
 ax.set_ylim(-0.9, 0.9)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
-ax.set_xlabel('Separation the arm must keep, before sensor and position margins (mm)', fontsize=10.5)
+ax.set_xlabel('Separation the arm must keep, before sensor and position margins (mm)', fontsize=11)
 ax.tick_params(labelsize=10)
 save(fig, 'ssm')
 b = []
@@ -409,15 +420,15 @@ def ladder(step):
         y = 44 + i * 90
         b.append(box(10, y, 290, 74, 'white', '#94A3B8'))
         b += lines(155, y + 31, cond, 22, gap=26)
-        mk = 'ahr' if col == RED else 'ahg' if col == GREEN else 'ah'
+        mk = 'ahr' if col == RED else 'ahg' if col == GREEN else 'aha'
         b.append(arrow(302, y + 37, 346, y + 37, col, marker=mk))
         b.append(box(348, y, 170, 74, fill, col))
         b.append(text(433, y + 46, name, 25, col if col != GREEN else '#047857', weight='bold'))
         b.append(text(535, y + 46, resp, 23, anchor='start'))
     if step >= 4:
         b.append(f'<line x1="5" y1="{44 + 3 * 90 - 8}" x2="795" y2="{44 + 3 * 90 - 8}" stroke="{RED}" stroke-width="2" stroke-dasharray="6,4"/>')
-        b.append(text(795, 44 + 3 * 90 + 96, 'below the line: hardware, not firmware', 21, RED, anchor='end'))
-    svg(f'ladder_step{step}', 800, 420, b)
+        b.append(text(795, 44 + 3 * 90 + 102, 'below the line: hardware, not firmware', 21, RED, anchor='end'))
+    svg(f'ladder_step{step}', 800, 426, b)
 for s in (1, 2, 3, 4):
     ladder(s)
 fig, ax = plt.subplots(figsize=(5.9, 2.3))

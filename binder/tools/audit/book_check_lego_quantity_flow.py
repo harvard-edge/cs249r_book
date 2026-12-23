@@ -10,7 +10,7 @@ the current unit linter allows but the hardening plan wants to burn down:
 * LOAD-stage numeric ``* unit`` literals that may belong in an MLSysIM registry.
 
 The output is a work queue for coordinator/agent passes. Promote a rule to
-``lint_lego_units.py`` only after the corpus is clean or honestly baselined.
+``binder/topics/code/lego_units.py`` only after the corpus is clean or honestly baselined.
 """
 
 from __future__ import annotations

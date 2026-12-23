@@ -22,6 +22,15 @@ MARGINS = {}
 
 def _fixed_save(fig, path):
     if MARGINS:
+        for ax in fig.axes:
+            for t in ax.texts:
+                # Value labels sit on white, so no gridline runs through the text.
+                if t.get_ha() == 'left':
+                    t.set_bbox(dict(facecolor='none' if t.get_alpha() == 0 else 'white', edgecolor='none', pad=1))
+                    t.set_zorder(0.8)
+            if ax.get_xscale() == 'linear':
+                ax.set_xticks([0, 10000, 20000])
+                ax.xaxis.set_major_formatter(lambda v, _: comma(v))
         fig.subplots_adjust(**MARGINS)
         fig.savefig(path, format='svg', facecolor='white')
         sp.plt.close(fig)
@@ -32,45 +41,12 @@ sys.path.insert(0, str(out))
 
 def comma(v):
     return f'{v:,.0f}'
-MARGINS.update(left=0.26, right=0.66, bottom=0.3, top=0.97)
-sp.hbars_steps(out / 'params', [('Dense layer', 205520896, 'danger', 'about 205.5 million'), ('3×3 convolution', 36864.0, 'compute', '36,864: 5,575× fewer')], 'weights', xlabel='Weights for 64 features from a 224×224×64 input (log scale)', size=sp.SHORT)
-MARGINS.update(left=0.37, right=0.7, bottom=0.3, top=0.97)
-sp.hbars_steps(out / 'intensity_cnn', [('Dense layer, batch one', 0.5, 'memory', '0.5'), ('ResNet-50', 80.2, 'compute', '80.2: 160× more')], 'FLOP/byte', xlabel='Arithmetic intensity (FLOP per weight byte, FP32, log scale)', size=sp.SHORT)
-MARGINS.update(left=0.33, right=0.7, bottom=0.3, top=0.97)
-sp.hbars_steps(out / 'mnist_detectors', [('32 dense features', 25088.0, 'danger', '25,088'), ('32 shared 3×3 filters', 288.0, 'compute', '288: 87× fewer')], 'weights', xlabel='Weights for 32 feature detectors on a 28×28 image (log scale)', size=sp.SHORT)
+MARGINS.update(left=0.37, right=0.93, bottom=0.3, top=0.97)
+sp.hbars_steps(out / 'intensity_cnn', [('Dense layer, batch one', 0.5, 'memory', '0.5'), ('ResNet-50', 80.2, 'compute', '80.2: 160× more')], 'FLOP/byte', xlabel='FLOP per byte of FP32 weights (log scale)', size=sp.SHORT)
+# Linear axis on purpose: a log axis hides the 87-times gap this slide is about.
+MARGINS.update(left=0.33, right=0.97, bottom=0.3, top=0.97)
+sp.hbars_steps(out / 'mnist_detectors', [('32 dense features', 25088.0, 'danger', '25,088'), ('32 shared 3×3 filters', 288.0, 'compute', '288: 87× fewer')], 'weights', log=False, xlabel='Weights for 32 feature detectors on a 28×28 image', size=sp.SHORT)
 MARGINS.clear()
-
-def depthwise_steps():
-    """3-step build matching vol1:fig-depthwise-pointwise-channels:
-    standard 3x3 (36,864) -> depthwise 3x3 (576, shared per ch.) -> + pointwise 1x1 (4,096; total 4,672 = 7.9x fewer)."""
-    rows = [
-        ('Standard 3×3', 36864.0, 'danger', '36,864'),
-        ('Depthwise 3×3\n(per channel)', 576.0, 'memory', '576  (shared spatial)'),
-        ('Pointwise 1×1\n(mix channels)', 4096.0, 'compute', '4,096  (total 4,672: 7.9× fewer)'),
-    ]
-    for step in (1, 2, 3):
-        fig, ax = sp.plt.subplots(figsize=(5.8, 2.35))
-        n = len(rows)
-        for i, (lab, v, ck, txt) in enumerate(rows):
-            y = n - 1 - i
-            shown = i < step
-            ax.barh(y, v, color=C[ck], height=0.58, alpha=1.0 if shown else 0.0)
-            ax.text(-900, y, lab, ha='right', va='center', fontsize=11.5, fontweight='bold', color=C['text'] if shown else 'white')
-            ax.text(v + 700, y, txt, ha='left', va='center', fontsize=11.5, fontweight='bold', color=C[ck], alpha=1.0 if shown else 0.0)
-        ax.set_xlim(0, 48000)
-        ax.set_ylim(-0.6, n - 0.35)
-        ax.set_yticks([])
-        ax.spines['left'].set_visible(False)
-        ax.set_xticks([0, 10000, 20000, 30000, 40000])
-        ax.set_xticklabels(['0', '10K', '20K', '30K', '40K'])
-        ax.set_xlabel('Multiply-adds per output (3×3 filter, 64 channels)')
-        ax.grid(axis='x', color=C['grid'], lw=0.6)
-        ax.set_axisbelow(True)
-        fig.subplots_adjust(left=0.29, right=0.97, bottom=0.25, top=0.96)
-        fig.savefig(out / f'depthwise_step{step}.svg', format='svg', facecolor='white')
-        sp.plt.close(fig)
-
-depthwise_steps()
 
 def conv_slide():
     """3-step isometric SVG matching vol1:fig-cnn (7x7 input -> 5x5 output map)."""
@@ -136,9 +112,9 @@ def conv_slide():
         # Labels
         s.append(f'<text x="240" y="19" {FONT} font-size="25" font-weight="bold" fill="#7030A0" text-anchor="middle">Output map (5×5)</text>')
         cap = {
-            1: 'Step 1: 3×3 window, 1 cell',
-            2: 'Step 2: same 9 weights slide',
-            3: 'Step 3: 25 steps fill map',
+            1: 'One window, one output',
+            2: 'Same 9 weights, next window',
+            3: '25 positions fill the map',
         }[step]
         s.append(f'<text x="240" y="458" {FONT} font-size="25" font-weight="bold" fill="#1A1A2E" text-anchor="middle">{cap}</text>')
         body = '\n'.join(s)
@@ -171,7 +147,7 @@ def kws_plot():
     ax.set_xticks([0, 250, 500, 750, 1000])
     ax.set_xticklabels([comma(t) for t in (0, 250, 500, 750, 1000)])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('KWS DS-CNN weights (KB)')
+    ax.set_xlabel('Keyword-spotter weights (KB)')
     ax.grid(axis='x', color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
     _tight_save(fig, out / 'kws_bytes.svg')

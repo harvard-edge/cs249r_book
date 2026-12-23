@@ -31,9 +31,14 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise SystemExit("audit_lego_html.py requires beautifulsoup4") from exc
 
-from audit_prose import INLINE_PY as INLINE, evaluate_qmd
-from cell_exec import qmd_blocks, setup_headless_matplotlib
-from visible_text import to_visible
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+from binder.cli.core.cell_exec import (  # noqa: E402
+    INLINE_PY as INLINE,
+    evaluate_qmd,
+    qmd_blocks,
+    setup_headless_matplotlib,
+)
+from binder.cli.core.visible_text import to_visible  # noqa: E402
 
 setup_headless_matplotlib()
 

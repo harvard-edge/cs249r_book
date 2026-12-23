@@ -1,7 +1,6 @@
-/**
- * Initializes menu slide functionality and toggle button event listeners
- * @param {Element} shadowEle - The shadow root element
- */
+// Opens and closes the Study tools panel, and handles its Ctrl/Cmd + / shortcut.
+
+// Connects the panel's toggle button. Safe to call more than once.
 export function initializeMenuSlide(shadowEle) {
   if (!shadowEle) {
     console.error('Shadow element is required');
@@ -14,17 +13,16 @@ export function initializeMenuSlide(shadowEle) {
     return;
   }
 
-  // Remove any existing listeners to prevent duplicates
+  // Replacing the button drops any earlier listener.
   const newToggleButton = toggleButton.cloneNode(true);
   toggleButton.parentNode.replaceChild(newToggleButton, toggleButton);
 
-  // Add click event listener to toggle button
   newToggleButton.addEventListener('click', () => menu_slide(shadowEle));
 }
 
 /**
- * Handles sliding the menu in and out
- * @param {Element} shadowEle - The shadow root element
+ * Toggle the panel. With the pushContent setting on, it also changes the page's
+ * right margin so the panel does not cover the text on wide screens.
  */
 export function menu_slide(shadowEle) {
   if (!shadowEle) {
@@ -45,22 +43,18 @@ export function menu_slide(shadowEle) {
     return;
   }
 
-  // Check current state and toggle accordingly
   const isMenuOpen = menu.classList.contains('translate-x-0');
   
-  // Load push content setting
   const settings = JSON.parse(localStorage.getItem('userSettings') || '{}');
   const isPushEnabled = settings.pushContent || false;
 
   if (isMenuOpen) {
-    // Slide in (hide)
     slideMenuClosed(menu, menuToggleCheckbox, toggleButton);
     if (isPushEnabled) {
       document.body.style.marginRight = '0';
       document.body.style.transition = 'margin-right 0.3s ease-in-out';
     }
   } else {
-    // Slide out (show)
     slideMenuOpen(menu, menuToggleCheckbox, toggleButton);
     if (isPushEnabled) {
       if (window.innerWidth >= 1180) {
@@ -74,9 +68,8 @@ export function menu_slide(shadowEle) {
 }
 
 /**
- * Opens or closes the menu based on the isStayOpen parameter
- * @param {Element} shadowEle - The shadow root element
- * @param {boolean} isStayOpen - Whether to force the menu to stay open
+ * Open the panel if isStayOpen is true, and toggle it otherwise.
+ * Unlike menu_slide, it does not push the page content aside.
  */
 export function menu_slide_on(shadowEle, isStayOpen = false) {
   if (!shadowEle) {
@@ -94,10 +87,8 @@ export function menu_slide_on(shadowEle, isStayOpen = false) {
   }
 
   if (isStayOpen) {
-    // Always open the menu if isStayOpen is true
     slideMenuOpen(menu, menuToggleCheckbox, toggleButton);
   } else {
-    // Toggle based on current state
     const isMenuOpen = menu.classList.contains('translate-x-0');
     if (isMenuOpen) {
       slideMenuClosed(menu, menuToggleCheckbox, toggleButton);
@@ -107,14 +98,8 @@ export function menu_slide_on(shadowEle, isStayOpen = false) {
   }
 }
 
-/**
- * Helper function to slide the menu open
- * @param {Element} menu - The menu element
- * @param {Element} checkbox - The menu toggle checkbox
- * @param {Element} button - The toggle button
- */
+// Dispatches socratiq:study-open on window and menuOpened on the menu.
 function slideMenuOpen(menu, checkbox, button) {
-  // Add transition class if not present
   if (!menu.classList.contains('transition-transform')) {
     menu.classList.add('transition-transform');
   }
@@ -127,18 +112,11 @@ function slideMenuOpen(menu, checkbox, button) {
   }
   window.dispatchEvent(new CustomEvent('socratiq:study-open'));
   
-  // Dispatch custom event for other components that might need to know
   menu.dispatchEvent(new CustomEvent('menuOpened'));
 }
 
-/**
- * Helper function to slide the menu closed
- * @param {Element} menu - The menu element
- * @param {Element} checkbox - The menu toggle checkbox
- * @param {Element} button - The toggle button
- */
+// Dispatches menuClosed on the menu. The caller resets the page margin.
 function slideMenuClosed(menu, checkbox, button) {
-  // Add transition class if not present
   if (!menu.classList.contains('transition-transform')) {
     menu.classList.add('transition-transform');
   }
@@ -147,7 +125,6 @@ function slideMenuClosed(menu, checkbox, button) {
   menu.classList.remove('translate-x-0');
   menu.classList.add('translate-x-full');
   
-  // Dispatch custom event for other components that might need to know
   menu.dispatchEvent(new CustomEvent('menuClosed'));
 }
 
@@ -167,12 +144,10 @@ export function shortcutKeys(shadowEle){
   }, true);
 
   document.addEventListener('keydown', (e) => {
-    // Check for Ctrl/Cmd + /
     if (isActiveWidget() && isModifierSlash(e)) {
-      e.preventDefault(); // Prevent default browser behavior
+      e.preventDefault();
       menu_slide(shadowEle);
       
-      // Focus the input after menu opens
       const menu = shadowEle.getElementById('text-selection-menu');
       const userInput = menu.querySelector('#user-input');
       if (userInput) {

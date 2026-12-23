@@ -3,7 +3,7 @@
 audit_prose_semantics.py — read the book the way a reader does and flag prose
 that is wrong once the LEGO values are substituted in.
 
-`fmt_prose_contract.py` proves the *formatter* and prose agree about who owns a
+`check math --scope prose-contract` proves the *formatter* and prose agree about who owns a
 glyph (static, AST-level). This tool is complementary and operates on the
 **rendered composite**: it executes each chapter, substitutes every
 ``{python} ref`` with its real value, normalizes LaTeX to visible Unicode

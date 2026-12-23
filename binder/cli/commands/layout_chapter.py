@@ -20,6 +20,8 @@ from typing import Any, Iterator
 
 import yaml
 
+from binder.cli.core.volume_index import volume_index_bytes, volume_index_source
+
 
 XREF_RE = re.compile(
     r"@(?P<kind>Sec|sec|Fig|fig|Tbl|tbl|Eq|eq|Lst|lst|Alg|alg)-"
@@ -52,9 +54,26 @@ CUSTOM_REF_RE = re.compile(
 )
 
 
+def _drop_shared_hooks(config: dict[str, Any], quarto_dir: Path, harness_dir: Path) -> None:
+    """Replace shared settings files that run hooks with copies in *harness_dir* that do not.
+
+    Quarto adds the hooks of a ``metadata-files`` entry to those in the main file, so an empty
+    list there does not turn them off, and they expect a whole volume.
+    """
+    names = config.get("metadata-files", [])
+    for index, name in enumerate(names):
+        shared = yaml.safe_load((quarto_dir / name).read_text(encoding="utf-8")) or {}
+        project = shared.get("project") or {}
+        if "pre-render" in project or "post-render" in project:
+            shared["project"] = {k: v for k, v in project.items() if not k.endswith("-render")}
+            copy = harness_dir / Path(name).name
+            copy.write_text(yaml.safe_dump(shared, sort_keys=False), encoding="utf-8")
+            names[index] = copy.relative_to(quarto_dir).as_posix()
+
+
 def _local_render_env(config_manager: Any) -> dict[str, str]:
     """Return an environment that imports Python sources from this worktree."""
-    from ..core.process import local_render_env
+    from binder.cli.core.process import local_render_env
 
     return local_render_env(config_manager.root_dir)
 
@@ -633,6 +652,7 @@ def render_mapped_chapter(
 
     config["project"]["output-dir"] = output_dir.relative_to(quarto_dir).as_posix()
     config["project"]["post-render"] = []
+    _drop_shared_hooks(config, quarto_dir, harness_dir)
     config["project"]["render"] = ["index.qmd", mapped_rel]
     output_stem = f"Mapped-{source_path.stem}"
     config["book"]["output-file"] = output_stem
@@ -669,7 +689,8 @@ def render_mapped_chapter(
         raise RuntimeError("Expected _quarto.yml and index.qmd; run a volume build first")
     original_config = active_config.read_bytes()
     original_index = active_index.read_bytes()
-    target_index = f"index-{volume}.qmd"
+    # The homepage is HTML only, so it fills the first slot without adding pages.
+    homepage = volume_index_source(quarto_dir, volume, "html")
     xref_path = quarto_dir / "._pdfbook_xref.json"
     xref_existed = xref_path.is_file()
     xref_snapshot = xref_path.read_bytes() if xref_existed else None
@@ -680,7 +701,7 @@ def render_mapped_chapter(
         try:
             config_manager.activate_config_file(harness_config)
             active_index.unlink()
-            shutil.copyfile(quarto_dir / target_index, active_index)
+            active_index.write_bytes(volume_index_bytes(quarto_dir, homepage))
             subprocess.run(
                 ["quarto", "render", "--to=titlepage-pdf"],
                 cwd=quarto_dir,

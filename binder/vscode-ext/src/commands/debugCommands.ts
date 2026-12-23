@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { VolumeId } from '../types';
+import { VOLUME_IDS, VOLUME_LABELS, VolumeId } from '../types';
 import { getRepoRoot } from '../utils/workspace';
 import { discoverChapters } from '../utils/chapters';
 import { runInVisibleTerminal } from '../utils/terminal';
@@ -21,7 +21,7 @@ type ParallelFormat = 'pdf' | 'html' | 'epub';
 /**
  * Test All Chapters — prompts for volume and format, then builds every chapter
  * in parallel using the configured worker count.
- * Requires workspace opened at repo root (folder containing book/) and git in PATH.
+ * Requires workspace opened at repo root (the folder that contains binder/ and books/) and git in PATH.
  */
 async function runTestAllChapters(
   root: string,
@@ -30,15 +30,15 @@ async function runTestAllChapters(
   const repoRoot = getRepoRoot();
   if (!repoRoot) {
     vscode.window.showErrorMessage(
-      'MLSysBook: Parallel build requires the workspace to be the repository root (the folder that contains book/). Open that folder and try again.',
+      'MLSysBook: Parallel build requires the workspace to be the repository root (the folder that contains binder/ and books/). Open that folder and try again.',
     );
     return;
   }
   const defaultVolume = context.workspaceState.get<VolumeId>(STATE_LAST_PARALLEL_VOLUME);
-  const volumePicks = [
-    { label: defaultVolume === 'vol1' ? 'Volume I (last used)' : 'Volume I', id: 'vol1' as VolumeId },
-    { label: defaultVolume === 'vol2' ? 'Volume II (last used)' : 'Volume II', id: 'vol2' as VolumeId },
-  ];
+  const volumePicks = VOLUME_IDS.map(id => ({
+    label: defaultVolume === id ? `${VOLUME_LABELS[id]} (last used)` : VOLUME_LABELS[id],
+    id,
+  }));
   const volumeSelection = await vscode.window.showQuickPick(volumePicks, { placeHolder: 'Select volume' });
   if (!volumeSelection) { return; }
   const volumeId = volumeSelection.id;
@@ -69,7 +69,7 @@ async function runTestAllChapters(
 
   const allChapters = volume.chapters.map(ch => ch.name);
 
-  const parallelCmd = `./binder/binder ${format} reset --${volumeId} && [parallel: ${workers} workers × ./binder/binder build ${format} <chapter> --${volumeId} -v]`;
+  const parallelCmd = `./binder/binder reset ${format} --${volumeId} && [parallel: ${workers} workers × ./binder/binder build ${format} <chapter> --${volumeId} -v]`;
   showBuildManifest({
     repoRoot,
     vol: volumeId,
@@ -102,10 +102,10 @@ async function runDebugAllChapters(
   context: vscode.ExtensionContext,
 ): Promise<void> {
   const defaultVolume = context.workspaceState.get<VolumeId>(STATE_LAST_PARALLEL_VOLUME);
-  const picks = [
-    { label: defaultVolume === 'vol1' ? 'Volume I (last used)' : 'Volume I', id: 'vol1' as VolumeId },
-    { label: defaultVolume === 'vol2' ? 'Volume II (last used)' : 'Volume II', id: 'vol2' as VolumeId },
-  ];
+  const picks = VOLUME_IDS.map(id => ({
+    label: defaultVolume === id ? `${VOLUME_LABELS[id]} (last used)` : VOLUME_LABELS[id],
+    id,
+  }));
   const selection = await vscode.window.showQuickPick(picks, {
     placeHolder: 'Select volume to debug (sequential build)',
   });

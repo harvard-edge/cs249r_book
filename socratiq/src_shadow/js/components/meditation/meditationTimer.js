@@ -1,40 +1,28 @@
-/**
- * Meditation Timer — circular volume-clock with breathing pulse + interval reminders
- */
+// Meditation timer: a dial for the session length, a breathing animation, sounds
+// and an optional repeating reminder. index.js loads it on demand.
 
 const MODAL_ID     = 'socratiq-meditation-modal';
 const NUDGE_ID     = 'socratiq-meditation-nudge';
 const MAX_MINUTES  = 60;
-const MAX_INTERVAL = 120; // max interval reminder: 2 hours
+const MAX_INTERVAL = 120; // Longest reminder interval, in minutes
 
-// Module-level interval state so it persists across modal open/close
+// Module state, so the reminder keeps running when the window is closed.
 let _reminderIntervalId  = null;
 let _reminderMinutes     = 0;
-let _shadowRootRef       = null; // kept for nudge → timer re-open
 
 export function openMeditationTimer(shadowRoot) {
-  if (shadowRoot.querySelector('#' + MODAL_ID)) return; // already open
-  _shadowRootRef = shadowRoot;
+  if (shadowRoot.querySelector('#' + MODAL_ID)) return;
 
   const modal = document.createElement('div');
   modal.id = MODAL_ID;
   modal.innerHTML = _buildHTML();
 
-  // Inject scoped styles
   const style = document.createElement('style');
   style.textContent = _buildCSS();
   modal.appendChild(style);
 
   shadowRoot.appendChild(modal);
   _wire(shadowRoot, modal);
-}
-
-export function stopReminderInterval() {
-  if (_reminderIntervalId) {
-    clearInterval(_reminderIntervalId);
-    _reminderIntervalId = null;
-    _reminderMinutes = 0;
-  }
 }
 
 export function closeMeditationTimer(shadowRoot) {
@@ -46,8 +34,6 @@ export function closeMeditationTimer(shadowRoot) {
     modal.remove();
   }
 }
-
-// ─── HTML ─────────────────────────────────────────────────────────────────────
 
 function _buildHTML() {
   return `
@@ -169,8 +155,6 @@ function _buildHTML() {
   `;
 }
 
-// ─── CSS (breathing pulse) ────────────────────────────────────────────────────
-
 function _buildCSS() {
   return `
   @keyframes med-breathe {
@@ -213,8 +197,6 @@ function _buildCSS() {
   `;
 }
 
-// ─── Wiring ───────────────────────────────────────────────────────────────────
-
 function _wire(shadowRoot, modal) {
   const svg       = modal.querySelector('#med-svg');
   const arc       = modal.querySelector('#med-arc');
@@ -226,16 +208,15 @@ function _wire(shadowRoot, modal) {
   const card      = modal.querySelector('#med-card');
 
   const CX = 110, CY = 110, R = 90;
-  const CIRCUMFERENCE = 2 * Math.PI * R; // 565.48
+  const CIRCUMFERENCE = 2 * Math.PI * R;
 
   let totalSeconds = 0;
   let remainingSeconds = 0;
   let running = false;
   let intervalId = null;
   let dragging = false;
-  let selectedSound = 'bell'; // default
+  let selectedSound = 'bell';
 
-  // ── Sound picker ──
   const soundOpts = modal.querySelectorAll('.med-sound-opt');
   soundOpts.forEach(btn => {
     btn.addEventListener('click', () => {
@@ -248,10 +229,8 @@ function _wire(shadowRoot, modal) {
     _playSound(selectedSound);
   });
 
-  // ── Dial interaction ──
-
   function _angleToMinutes(angle) {
-    // angle: 0 = top, clockwise. Map 0-360 → 0-MAX_MINUTES
+    // The angle starts at the top and runs clockwise: 0-360 maps to 0-MAX_MINUTES.
     return Math.round((angle / 360) * MAX_MINUTES);
   }
 
@@ -280,16 +259,15 @@ function _wire(shadowRoot, modal) {
     const offset = CIRCUMFERENCE * (1 - fraction);
     arc.setAttribute('stroke-dashoffset', offset);
 
-    // Move thumb dot along circle
-    const angle = fraction * 360 - 90; // -90 = start at top
+    const angle = fraction * 360 - 90; // -90 puts zero at the top
     const rad = angle * Math.PI / 180;
     const tx = CX + R * Math.cos(rad);
     const ty = CY + R * Math.sin(rad);
     thumb.setAttribute('cx', tx);
     thumb.setAttribute('cy', ty);
 
-    // Colour shifts: indigo → teal as time depletes
-    const hue = Math.round(245 - fraction * 60); // 245(indigo) → 185(teal)
+    // The hue moves from teal (185) when full to indigo (245) when empty.
+    const hue = Math.round(245 - fraction * 60);
     arc.setAttribute('stroke', `hsl(${hue},80%,60%)`);
     thumb.setAttribute('fill', `hsl(${hue},80%,60%)`);
   }
@@ -305,8 +283,6 @@ function _wire(shadowRoot, modal) {
     _setMinutes(_angleToMinutes(_getAngle(e)));
   });
   svg.addEventListener('pointerup', () => { dragging = false; });
-
-  // ── Playback ──
 
   function _start() {
     if (totalSeconds === 0) return;
@@ -353,7 +329,6 @@ function _wire(shadowRoot, modal) {
     _playSound(selectedSound);
   }
 
-  // ── Pulse toggle ──
   const pulseToggle = modal.querySelector('#med-pulse-toggle');
   const pulseIcon   = modal.querySelector('#med-pulse-icon');
   const pulseLabel  = modal.querySelector('#med-pulse-label');
@@ -383,7 +358,7 @@ function _wire(shadowRoot, modal) {
     _applyPulseState();
   });
 
-  // Wire play through a single handler that respects pulseEnabled
+  // One play handler, which respects pulseEnabled.
   playBtn.addEventListener('click', () => {
     _start();
     if (!pulseEnabled) {
@@ -393,13 +368,11 @@ function _wire(shadowRoot, modal) {
   });
   resetBtn.addEventListener('click', _reset);
 
-  // ── Interval reminder wiring ──
-
   const intervalToggle = modal.querySelector('#med-interval-toggle');
   const intervalInput  = modal.querySelector('#med-interval-input');
   const intervalStatus = modal.querySelector('#med-interval-status');
 
-  // Sync UI to current module state when modal reopens
+  // Show the state of a reminder that is already running.
   if (_reminderIntervalId) {
     intervalToggle.textContent = 'Disable';
     intervalToggle.classList.add('active');
@@ -409,7 +382,6 @@ function _wire(shadowRoot, modal) {
 
   intervalToggle.addEventListener('click', () => {
     if (_reminderIntervalId) {
-      // Disable
       clearInterval(_reminderIntervalId);
       _reminderIntervalId = null;
       _reminderMinutes = 0;
@@ -417,7 +389,6 @@ function _wire(shadowRoot, modal) {
       intervalToggle.classList.remove('active');
       intervalStatus.textContent = '';
     } else {
-      // Enable
       const mins = Math.max(1, Math.min(MAX_INTERVAL, parseInt(intervalInput.value) || 30));
       intervalInput.value = mins;
       _reminderMinutes = mins;
@@ -430,8 +401,6 @@ function _wire(shadowRoot, modal) {
       }, mins * 60 * 1000);
     }
   });
-
-  // ── Close ──
 
   const _escHandler = (e) => {
     if (e.key === 'Escape') _close();
@@ -457,10 +426,8 @@ function _wire(shadowRoot, modal) {
   document.addEventListener('keydown', _escHandler);
 }
 
-// ─── Nudge modal ─────────────────────────────────────────────────────────────
-
 function _showNudge(shadowRoot, sound = 'bell') {
-  // Don't stack nudges
+  // Show only one reminder at a time.
   if (document.getElementById(NUDGE_ID)) return;
   _playSound(sound);
 
@@ -501,7 +468,7 @@ function _showNudge(shadowRoot, sound = 'bell') {
     </div>
   `;
 
-  // Inject animation style into document head once
+  // The reminder is outside the shadow root, so its animation goes in the page head.
   if (!document.getElementById('socratiq-nudge-style')) {
     const s = document.createElement('style');
     s.id = 'socratiq-nudge-style';
@@ -527,15 +494,13 @@ function _showNudge(shadowRoot, sound = 'bell') {
     openMeditationTimer(shadowRoot);
   });
 
-  // Auto-dismiss after 30s if ignored
+  // Close after 30 seconds if ignored.
   setTimeout(() => _dismissNudge(), 30000);
 }
 
 function _dismissNudge() {
   document.getElementById(NUDGE_ID)?.remove();
 }
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function _formatTime(totalSec) {
   const m = Math.floor(totalSec / 60);
@@ -554,7 +519,7 @@ function _playSound(type = 'bell') {
     };
 
     if (type === 'bell') {
-      // Soft layered bell — fundamental + 3 harmonics, gentle attack, long tail
+      // Soft layered bell: fundamental plus three harmonics, slow decay.
       const t = ctx.currentTime;
       const freqs = [[440, 0.28], [880, 0.14], [1320, 0.07], [1760, 0.035]];
       freqs.forEach(([freq, vol], idx) => {
@@ -564,7 +529,7 @@ function _playSound(type = 'bell') {
         o.type = 'sine';
         o.frequency.setValueAtTime(freq, t);
         g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(vol, t + 0.06);   // soft attack
+        g.gain.linearRampToValueAtTime(vol, t + 0.06);
         g.gain.exponentialRampToValueAtTime(0.001, t + 4.5);
         if (idx === freqs.length - 1) o.onended = closeCtx;
         o.start(t); o.stop(t + 4.5);

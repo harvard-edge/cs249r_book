@@ -1,3 +1,5 @@
+import {canPickParagraph, readableText} from './context.js';
+
 // Explicit selection mode: preview a paragraph before sending it to the service.
 // Pointer users tap a paragraph; keyboard users move with the arrow keys and
 // press Enter. Nothing is sent until the reader asks a question.
@@ -36,7 +38,7 @@ export function createParagraphPicker({shell, host, captureParagraph, onPick, on
     delete document.documentElement.dataset.socratiqPicking;
   }
   function visible(element) {
-    return element.getClientRects().length > 0 && !element.closest('nav, aside, form, #socratiq-reader, [hidden], [aria-hidden="true"]');
+    return element.getClientRects().length > 0 && canPickParagraph(element);
   }
   function moveCandidate(step) {
     if (!candidates.length) {
@@ -65,7 +67,7 @@ export function createParagraphPicker({shell, host, captureParagraph, onPick, on
     }
     element.focus({preventScroll: true});
     element.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
-    const words = element.textContent.replace(/\s+/g, ' ').trim().split(' ').slice(0, 10).join(' ');
+    const words = readableText(element).split(' ').slice(0, 10).join(' ');
     message.textContent = `Paragraph ${candidateIndex + 1} of ${candidates.length}: “${words}…” Press Enter to preview it, arrow keys to move, or Escape to cancel.`;
   }
   function pick(target, event) {
@@ -93,7 +95,7 @@ export function createParagraphPicker({shell, host, captureParagraph, onPick, on
   cancel.addEventListener('click', cancelPicking);
   const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
   function handleKey(event) {
-    if (banner.hidden) return;
+    if (banner.hidden || document.querySelector('dialog[data-sq-ui][open]')) return;
     const origin = event.composedPath()[0];
     if (event.key === 'Escape') {
       event.preventDefault();

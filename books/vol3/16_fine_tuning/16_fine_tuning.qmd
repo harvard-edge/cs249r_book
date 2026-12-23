@@ -52,7 +52,7 @@ While prompt engineering and runtime guardrails guide an off-the-shelf model, fi
 
 ::: {.callout-learning-objectives}
 
-- Assign agent behavior to weights, context, or runtime, and decide when a failure warrants a weight change
+- Partition agent behavior across weights, context, and runtime, and separate training objective, behavior source, and parameter artifact
 - Construct model inputs that preserve intended conditioning and price per-invocation serialization in training tokens
 - Map admitted response spans to causal token targets, observation masks, and termination policy
 - Compare loss weighting and construct batches without unintended cross-example dependencies
@@ -75,13 +75,13 @@ Consider a recovery demonstration admitted by the curation pipeline for the repa
 
 The raw event log of an admitted record is not yet in a form a training loop can safely ingest, because it interleaves model generations, runtime observations, and tool responses in the order they occurred. If a data loader treats every assistant message as a supervised target, it computes loss on the malformed edit proposal alongside the correction and reinforces the initial mistake. If the training pipeline computes loss across all sequence tokens indiscriminately, the model spends parameter capacity predicting deterministic environment replies, such as compiler diagnostics or directory listings, that it will never emit during inference. Finally, if the batching pipeline packs multiple trajectories into a shared context window without attention masking, self-attention heads attend across sample boundaries and leak private workspace contents into unrelated training examples. Standard cross-entropy loss fails silently under each of these mistakes. The training loss falls steadily as the optimizer fits the data, hiding the corrupted behavior from offline metrics. While curation contracts decide which actions show desirable behavior and evaluation contracts measure the deployed agent, neither specifies how to turn a multi-turn execution trace into isolated, causal gradient updates.
 
-The path from an admitted record to an evaluated policy update begins with a question curation leaves open, namely which parts of the repair behavior belong in weights at all (@sec-vol3-fine-tuning-scope). The answer fixes what the data pipeline must protect. Serialization reconstructs each model input exactly as the agent received it (@sec-vol3-fine-tuning-serialization), loss masking places the gradient on the selected responses and nowhere else (@sec-vol3-fine-tuning-loss-masking), and batching shares buffers without letting examples read one another or skew one another's weight (@sec-vol3-fine-tuning-batching). Masking and batching guard directly against those three silent failures, and serialization guards the premise both rely on, that each prefix is the one the model actually saw.
+The path from an admitted record to an evaluated policy update begins with a question curation leaves open. Even for a confirmed capability gap, engineers must decide which parts of the repair behavior belong in static weights as procedure and which must stay in dynamic context or under runtime enforcement (@sec-vol3-fine-tuning-scope). The answer fixes what the data pipeline must protect. Serialization reconstructs each model input exactly as the agent received it (@sec-vol3-fine-tuning-serialization), loss masking places the gradient on the selected responses and nowhere else (@sec-vol3-fine-tuning-loss-masking), and batching shares buffers without letting examples read one another or skew one another's weight (@sec-vol3-fine-tuning-batching). Masking and batching guard directly against those three silent failures, and serialization guards the premise both rely on, that each prefix is the one the model actually saw.
 
 A faithful loader still trains on recorded prefixes, and the deployed policy acts on prefixes its own choices produce. Exposure bias prices that gap over the horizon and decides when labeling the learner's own states pays (@sec-vol3-fine-tuning-exposure-bias), and schema robustness asks the same question of the tool interfaces the policy is shown (@sec-vol3-fine-tuning-schemas). The remaining sections vary the update itself along three independent choices. The first is the objective, where preference optimization contrasts valid alternatives that imitation cannot rank (@sec-vol3-fine-tuning-dpo). The second is the behavior source, where distillation moves a costlier configuration's behavior into a cheaper one (@sec-vol3-fine-tuning-distillation). The last is the parameter artifact, where adapters change what a run must store (@sec-vol3-fine-tuning-peft). Closed-loop evaluation decides whether any of them earned a release (@sec-vol3-fine-tuning-benchmarking), and a training manifest for the repair policy assembles the whole chain (@sec-vol3-fine-tuning-synthesis).
 
 ## Scope of Supervised Fine-Tuning {#sec-vol3-fine-tuning-scope}
 
-Before turning an admitted record such as `trace_r19_01_redacted_v1` into a weight update, engineers must decide whether the failure it repaired belongs in the model's parameters at all. Fine-tuning a model to work around a missing prompt instruction or a broken tool schema bakes a temporary workaround into billions of weights, only for the behavior to break again the next time the interface changes. Modifying model weights is an expensive, high-blast-radius change reserved for behavioral failures that survive cheaper fixes. The intervention ladder orders changes by cost and reversibility, so engineers test prompt, schema, and runtime fixes before spending compute on parameter updates, while diagnostic evidence can justify a direct weight update when the policy itself is at fault. While this ordering is the default because of cost and blast radius, fine-tuning also pays when moving stable procedural guidance into the weights costs less than resending a long instructional prefix on every turn (@sec-vol3-fine-tuning-distillation).
+Curation admits `trace_r19_01_redacted_v1` only after counterfactual probes isolate a residual capability gap, yet turning that record into a weight update still requires separating stable recovery procedure from mutable interface details that must stay in context. Both safeguards prevent the same mistake. Fine-tuning a model to work around a missing prompt instruction, a broken tool schema, or a changing interface detail bakes a temporary workaround into billions of weights, only for the behavior to break again the next time the interface changes. Because modifying model weights is an expensive, high-blast-radius change, the intervention ladder orders changes by cost and reversibility. Engineers test prompt, schema, and runtime fixes before spending compute on parameter updates, though diagnostic evidence can justify a direct weight update when the policy itself is at fault. While this ordering is the default because of cost and blast radius, fine-tuning also pays when moving stable procedural guidance into the weights costs less than resending a long instructional prefix on every turn (@sec-vol3-fine-tuning-distillation).
 
 ::: {.column-margin .margin-pointer}
 ↩ The intervention ladder, which orders context, schema, runtime, and parameter interventions by cost and reversibility, is established in @sec-vol3-flywheel-intervention-order.
@@ -125,7 +125,7 @@ Because these three choices are independent, they combine freely; a deployment c
 
 ## Serializing Trajectories {#sec-vol3-fine-tuning-serialization}
 
-In the admitted repair demonstration `trace_r19_01_redacted_v1`, the corrected edit (`e4`) makes sense only as a response to the malformed proposal (`e2`), the runtime refusal, and the schema inspection (`e3`) that preceded it. A training loader that strips out the refusal changes the problem the subsequent correction answered, and a loader that places the later passing test check (`e5`) before the edit leaks future evidence that the model did not have when proposing the patch. While curation selects which model completions to reinforce, serialization must reconstruct the exact prompt and observation history that prompted them, including any runtime redactions (such as synthetic placeholders substituted for private file paths), so the training example matches the context the model actually saw.
+In the admitted repair demonstration `trace_r19_01_redacted_v1`, the corrected edit (`e4`) makes sense only as a response to the malformed proposal (`e2`), the runtime refusal, and the schema inspection (`e3`) that preceded it. A training loader that strips out the refusal changes the problem the subsequent correction answered, and a loader that places the later passing test check (`e5`) before the edit leaks future evidence that the model did not have when proposing the patch. While curation selects which model completions to reinforce, serialization must reconstruct the exact prompt and observation history that prompted them, including any truncation or redaction the runtime applied, so the training example matches the context the model actually saw. One admitted departure is a reviewed curation redaction, such as a synthetic placeholder substituted for a private file path.
 
 ### Reconstructing each model input {#sec-vol3-fine-tuning-input-reconstruction}
 
@@ -277,7 +277,7 @@ Because real tools run during deployment and return actual outputs, spending mod
 1. **Loss dilution**\index{Loss dilution!definition}: Under token-averaged cross-entropy, unmasking expands the denominator from $\ActiveTargetTokenCount$ to all $\SequenceLength-1$ causal prediction terms (every stored position after the initial boundary). Each decision token's gradient weight shrinks by the ratio of selected targets to predicted positions (computed in napkin math \ref{nbk-15-gradient-budget-and-compute-allocation}), while the rest of the loss budget goes to file paths, stack traces, compiler dumps, and JSON payloads. Repetitive boilerplate pulls the average loss down, while novel stack traces or file contents dominate the gradient; in either case, the average stops measuring the policy.
 2. **Role confusion**\index{Role confusion!definition}: When trained to predict the tokens that follow a tool call, the policy learns that tool outputs continue the same autoregressive stream. At serving time, it can keep generating past its own tool call and write a fabricated tool result instead of emitting the stop token that hands control back to the runtime. Because the runtime rejects unauthenticated observations (@sec-vol3-fine-tuning-serialization), those fabricated tokens are discarded, wasting output budget and stalling the turn.
 
-The full repair record selects three responses (`e3`, `e4`, and `e6`). @Fig-vol3-loss-masking arranges a simplified seven-segment view of that trace (omitting `e3` and its returned schema) into three horizontal author lanes, Supplied, Policy ($\Policy(\TrajectoryAction_t \mid \TrajectoryState_t)$), and Environment ($\EnvironmentTransitionDistribution(\TrajectoryState_{t+1} \mid \TrajectoryState_t, \TrajectoryAction_t)$), above the binary mask strip and green backward attention path. Notice that the dashed refused proposal sits in the Policy lane yet still carries $\PositionLossMask_{t}=0$ alongside the supplied and environment segments, confirming that target selection depends on admission status rather than authorship alone.
+The full repair record selects three responses (`e3`, `e4`, and `e6`). @Fig-vol3-loss-masking arranges a simplified seven-segment view of that trace (omitting `e3` and its returned schema) into three horizontal author lanes, Supplied, Policy ($\Policy(\TrajectoryAction_t \mid \TrajectoryState_t)$), and Environment ($\EnvironmentTransitionDistribution(\TrajectoryState_{t+1} \mid \TrajectoryState_t, \TrajectoryAction_t)$), above the binary mask strip and green backward attention path. The dashed refused proposal sits in the Policy lane yet still carries $\PositionLossMask_{t}=0$ alongside the supplied and environment segments, because target selection depends on admission status rather than authorship alone.
 
 ::: {#fig-vol3-loss-masking fig-env="figure" fig-pos="htb" fig-cap="**Observation Loss Masking**: The mask over a simplified view of the serialized repair example that omits the schema request (selected) and its returned schema (context). Of the segments shown, only the corrected tool call and the final response carry $\PositionLossMask_{t}=1$ and receive a direct loss term. The prompt, task, refused proposal, rejection message, and tool result carry $\PositionLossMask_{t}=0$, yet every one of them is still read through attention, so gradients from later selected targets update the parameters that encode it. Selecting only policy responses fits the policy's conditional distribution; unmasking the observations would also ask the same weights to fit the environment's." fig-alt="Seven serialized segments placed left to right in order, each in one of three lanes by author. The supplied lane holds prompt and contracts and task statement. The policy lane, labeled pi theta of a t given s t, holds a dashed refused proposal, the corrected tool call, and the final response. The environment lane, labeled p of s t plus 1 given s t and a t, holds the rejection message and the tool result. A loss mask row beneath reads zero for every segment except the corrected tool call and the final response, which are filled and read one. A green attention line runs from those two mask cells back to the first segment, touching every earlier segment, labeled gradients from selected targets reach every earlier segment."}
 ![](images/svg/fig-vol3-loss-masking.svg)
@@ -287,7 +287,7 @@ Observation masking prevents both loss dilution and role confusion at the object
 
 ### Causal label alignment {#sec-vol3-fine-tuning-label-alignment}
 
-An off-by-one shift between input tokens and target masks silently corrupts every tool boundary in a corpus, masking the first token of each selected response while training the policy to predict the first token of the following tool observation. Many training frameworks shift labels by one position inside their own loss function, so shifting them once in the loader and a second time in the loss misaligns every target mask across the dataset. In a causal autoregressive model,[^fn-causal-mask-shift] the hidden state at input position $\TokenIndex-1$ produces the logits that predict token $\SequenceToken_t$, so the loader must pair the logits at $\TokenIndex-1$ with target label $\SequenceToken_t$ and target mask $\PositionLossMask_{t}$ rather than with the mask of input token $\SequenceToken_{t-1}$ (@tbl-vol3-mask-causal-shift). Checking the aligned labels and masks on a short synthetic example before launching a run catches this bug immediately.
+Two off-by-one errors silently corrupt every tool boundary in a corpus. The first applies the mask of the input token rather than the mask of the token being predicted, which drops the first token of each selected response from the loss and trains the policy to predict the first token of the following tool observation. The second shifts the labels twice, once in the loader and again inside the loss function, where many training frameworks already shift them by one position. Each selected token is then predicted from one position too early, so the policy learns to skip a token. In a causal autoregressive model,[^fn-causal-mask-shift] the hidden state at input position $\TokenIndex-1$ produces the logits that predict token $\SequenceToken_t$, so the loader must pair the logits at $\TokenIndex-1$ with target label $\SequenceToken_t$ and target mask $\PositionLossMask_{t}$ rather than with the mask of input token $\SequenceToken_{t-1}$ (@tbl-vol3-mask-causal-shift). Checking the aligned labels and masks on a short synthetic example before launching a run catches either error immediately.
 
 [^fn-causal-mask-shift]: **Causal Self-Attention**: Causal masking in Transformer decoders restricts each token from attending to subsequent positions [@vaswani2017]. The same triangular structure enforces the label shift: the network predicts $\SequenceToken_t$ using only the representation formed at $\TokenIndex-1$.
 
@@ -306,14 +306,6 @@ $$\frac{\partial\MaskedFinetuningLoss}{\partial \VocabularyTokenLogit_{t-1,\Voca
 When $\PositionLossMask_{t}=0$, the prediction at position $\TokenIndex-1$ contributes zero direct gradient, yet token $\SequenceToken_t$ still shapes later representations through causal self-attention, so gradients from later active targets update the weights that read it. The model conditions on tool outputs without spending capacity trying to generate them, which carries verified trajectory post-training (principle \ref{pri-vol3-trajectory-post-training}) down to individual token positions.
 
 ### Selected targets and compute {#sec-vol3-fine-tuning-selected-targets}
-
-::: {.column-margin}
-![](images/svg/vol3_sft_margin_targets.svg){width="100%" fig-alt="One horizontal stacked bar. A long green segment labeled observations 77.1% fills most of it, a gray segment labeled ctx follows, and a thin dark segment at the right end is labeled targets 4.9%."}
-
-*Observations fill 77.1 percent of the input; the loss sits on 4.9 percent.*
-:::
-
-Because every masked observation token still passes through self-attention, zeroing its loss term removes almost none of the forward-pass compute. The number of selected positions $\ActiveTargetTokenCount$ sets the denominator of the loss and the gradient weight on each target token, whereas the full stored sequence length $\SequenceLength$ sets the attention and projection FLOPs. Comparing $\ActiveTargetTokenCount$ against the $\SequenceLength-1$ causal prediction terms gives the dilution factor an unmasked loss would suffer, while $\ActiveTargetTokenCount/\SequenceLength$ gives the fraction of stored positions that carry a target. Napkin math \ref{nbk-15-gradient-budget-and-compute-allocation} computes both quantities under two target policies on the same serialized trajectory.
 
 ```{python}
 #| echo: false
@@ -382,6 +374,10 @@ class SelectedTargetAccounting:
     check(dilution_without > dilution_with > 1, "masking concentrates weight")
     check(dilution_double_obs > dilution_without, "longer observations dilute more")
     check(checkpoint_observation > observation, "checkpoint grows the observations")
+    check(observation_share == 0.771484375, "vol3_sft_margin_targets.svg draws observations at 77.1%")
+    check(without_share == 0.048828125, "vol3_sft_margin_targets.svg draws targets at 4.9%")
+    check(Scenarios.RecoveryRecordTargetMaskDoubledObservations.observation == 2 * observation, "Prose: Observation count doubles")
+    check(Scenarios.RecoveryRecordTargetMaskDoubledObservations.response == response, "Prose: Response length stays fixed")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     prompt_str = fmt_int(prompt)
@@ -393,10 +389,13 @@ class SelectedTargetAccounting:
     stored_str = fmt_int(stored)
     predicted_str = fmt_int(predicted)
     observation_share_pct_str = fmt_percent(observation_share, precision=1, style="prose")
+    observation_pct_number_str = fmt_percent(observation_share, precision=1, style="number")
     with_str = fmt_int(with_rationale)
     without_str = fmt_int(without_rationale)
     with_share_pct_str = fmt_percent(with_share, precision=1, style="symbol")
+    without_prose_pct_str = fmt_percent(without_share, precision=1, style="prose")
     without_share_pct_str = fmt_percent(without_share, precision=1, style="symbol")
+    without_pct_number_str = fmt_percent(without_share, precision=1, style="number")
     selected_response_str = fmt_int(selected_response)
     dilution_without_mult_str = fmt_multiple(dilution_without, precision=1)
     dilution_with_mult_str = fmt_multiple(dilution_with, precision=1)
@@ -404,6 +403,14 @@ class SelectedTargetAccounting:
     unselected_vs_selected_pct_str = fmt_percent(unselected_vs_selected, precision=0, style="prose")
     checkpoint_observation_str = fmt_int(checkpoint_observation)
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_sft_margin_targets.svg){width="100%" fig-alt="One horizontal stacked bar. A long green segment labeled observations `{python} SelectedTargetAccounting.observation_pct_number_str`% fills most of it, a gray segment labeled ctx follows, and a thin dark segment at the right end is labeled targets `{python} SelectedTargetAccounting.without_pct_number_str`%."}
+
+*Observations fill about `{python} SelectedTargetAccounting.observation_share_pct_str` of the input; the loss sits on about `{python} SelectedTargetAccounting.without_prose_pct_str`.*
+:::
+
+Because every masked observation token still passes through self-attention, zeroing its loss term removes almost none of the forward-pass compute. The number of selected positions $\ActiveTargetTokenCount$ sets the denominator of the loss and the gradient weight on each target token, whereas the full stored sequence length $\SequenceLength$ sets the attention and projection FLOPs. Comparing $\ActiveTargetTokenCount$ against the $\SequenceLength-1$ causal prediction terms gives the dilution factor an unmasked loss would suffer, while $\ActiveTargetTokenCount/\SequenceLength$ gives the fraction of stored positions that carry a target. Napkin math \ref{nbk-15-gradient-budget-and-compute-allocation} computes both quantities under two target policies on the same serialized trajectory.
 
 ::: {#nbk-15-gradient-budget-and-compute-allocation .callout-notebook title="Stored tokens and selected targets"}
 
@@ -436,26 +443,25 @@ class SelectedTargetAccounting:
 
 :::
 
-Beyond that hypothetical token inventory, recorded repair trajectories show that its observation-heavy proportions are realistic. @Fig-vol3-trajectory-composition splits the transcripts of five published agent configurations on the same repository-repair tasks [@jimenez2024swebench] by the role that produced each message.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-trajectory-composition
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ MEASURED TRAJECTORY COMPOSITION
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-vol3-trajectory-composition and the paragraph after it.
+# │ Context: @fig-vol3-trajectory-composition and the paragraphs around it.
 # │ Goal: Ground the hypothetical mask inventory in recorded trajectories.
 # │ Show: Range of observation and model-output shares across configurations.
 # │ How:  Local vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv;
 # │       characters pooled per configuration, each message counted once.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import load_series
-from mlsysim.fmt import check, fmt_int, fmt_percent
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_percent, fmt_word
 
 class TrajectoryComposition:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    runs = load_series("vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv").entries
+    _runs_series = load_series("vol3/10_agent_harness/data/swe_bench_verified_trajectories.csv")
+    runs = _runs_series.entries
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
     _totals = {}
@@ -476,9 +482,13 @@ class TrajectoryComposition:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(obs_shares[0] > 0.5, "Prose says observations are the majority in every configuration")
     check(model_shares[-1] < 1 / 3, "Prose says model output is under a third everywhere")
+    check("evaluation/verified/" in _runs_series.provenance["locator"], "Prose: all configurations ran the same SWE-bench Verified benchmark")
+    check(all(v[0] + v[1] + v[2] == v[3] for v in _totals.values()), "Prose: Role counts exhaust each configuration total")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     n_configs_str = fmt_int(len(configs))
+    n_configs_word_str = fmt_word(len(configs))
+    n_configs_initial_str = MarkdownStr(n_configs_word_str.capitalize())
     n_runs_str = fmt_int(len(runs))
     obs_lo_str = fmt_int(round(100 * obs_shares[0]))
     obs_hi_pct_str = fmt_percent(round(obs_shares[-1], 2), precision=0, style="prose")
@@ -486,7 +496,9 @@ class TrajectoryComposition:
     model_hi_pct_str = fmt_percent(round(model_shares[-1], 2), precision=0, style="prose")
 ```
 
-::: {#fig-vol3-trajectory-composition fig-env="figure" fig-pos="htb" fig-cap="**Observations Dominate Recorded Trajectories**: Share of transcript characters by the role that produced them, pooled over every run of each configuration and counting each message once. Prompt covers the system message, demonstrations, and task statement; observations are tool and environment output; model output is everything the model generated, the only region from which training targets can be selected. Characters stand in for tokens because the configurations use different tokenizers. Trajectories from @jimenez2024swebench submissions." fig-alt="Five horizontal stacked bars, one per agent configuration, each spanning 0 to 100 percent of transcript characters. Each bar has a gray prompt segment, a long green observation segment between about 56 and 72 percent, and a dark model-output segment between about 12 and 31 percent, with the percentage printed inside each wide segment."}
+Beyond that hypothetical token inventory, recorded repair trajectories show that its observation-heavy proportions are realistic. @Fig-vol3-trajectory-composition splits the transcripts of `{python} TrajectoryComposition.n_configs_word_str` published agent configurations on the same repository-repair benchmark [@jimenez2024swebench] by the role that produced each message.
+
+::: {#fig-vol3-trajectory-composition fig-env="figure" fig-pos="htb" fig-cap="**Observations Dominate Recorded Trajectories**: Share of transcript characters by the role that produced them, pooled over every run of each configuration and counting each message once. Prompt covers the system message, demonstrations, and task statement; observations are tool and environment output; model output is everything the model generated, the only region from which training targets can be selected. Characters stand in for tokens because the configurations use different tokenizers. Trajectories from @jimenez2024swebench submissions." fig-alt="`{python} TrajectoryComposition.n_configs_initial_str` horizontal stacked bars, one per agent configuration, each spanning 0 to 100 percent of transcript characters. Each bar has a gray prompt segment, a long green observation segment between about `{python} TrajectoryComposition.obs_lo_str` and `{python} TrajectoryComposition.obs_hi_pct_str`, and a dark model-output segment between about `{python} TrajectoryComposition.model_lo_str` and `{python} TrajectoryComposition.model_hi_pct_str`, with the percentage printed inside each wide segment."}
 
 ```{python}
 #| echo: false
@@ -549,7 +561,7 @@ Across the `{python} TrajectoryComposition.n_configs_str` configurations and `{p
 
 Even within the model-generated share of a trajectory, masking out a chain-of-thought scratchpad during training while expecting the deployed policy to act without any scratchpad at serving time trains the model on conditioning context it will not have in production. When a dataset includes intermediate reasoning traces or tool-use plans alongside tool calls, the loader must therefore choose among three masking regimes (@tbl-vol3-reasoning-mask-regimes) that match how the model will be served. Supervising the rationale trains the model to generate its own reasoning before invoking tools. Retaining the rationale under a loss mask treats the reasoning as supplied conditioning context, training the model to act on plans provided by an external orchestrator or user. Stripping the rationale entirely changes the conditional distribution so the policy acts from context alone.
 
-Formally, given context prefix $\TurnContext_{t}$, rationale tokens $\RationaleTokens$, and action tokens $\ResponseActionTokens=(\ResponseActionTokens_1,\ldots,\ResponseActionTokens_n)$, response-only supervision fits the conditional distribution $\Policy(\ResponseActionTokens_j\mid \TurnContext_{t}, \RationaleTokens, \ActionTokenPrefix)$. If the production serving environment does not supply $\RationaleTokens$, the deployed model instead evaluates $\Policy(\ResponseActionTokens_j\mid \TurnContext_{t}, \ActionTokenPrefix)$. Because those are distinct conditional distributions, omitting rationale at serving time is a distillation step that must be evaluated directly against the unconditioned target.
+Formally, given context prefix $\TurnContext_{t}$, rationale tokens $\RationaleTokens$, and action tokens $\ResponseActionTokens=(\ResponseActionTokens_1,\ldots,\ResponseActionTokens_n)$, response-only supervision fits the conditional distribution $\Policy(\ResponseActionTokens_j\mid \TurnContext_{t}, \RationaleTokens, \ActionTokenPrefix)$. If the production serving environment does not supply $\RationaleTokens$, the deployed model instead evaluates $\Policy(\ResponseActionTokens_j\mid \TurnContext_{t}, \ActionTokenPrefix)$. Because those are distinct conditional distributions, omitting rationale at serving time creates a mismatch between training and serving that must be evaluated directly against the unconditioned target.
 
 | Treatment                                        | Input and direct targets                                                                                                                           | Serving question to evaluate                                                                          |
 |:-------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------|
@@ -648,14 +660,6 @@ Under an ordinary causal mask, every query in a later example can score keys in 
 
 Loss computation needs the same boundary isolation. Shifting next-token labels across a concatenated buffer without resetting at example boundaries trains the final token of one example to predict the initial prompt token of the next. Each packed example's initial prompt context must stay unselected ($\PositionLossMask_{t} = 0$), and every shifted prediction-target pair must stay inside its own example. The block-diagonal attention mask isolates visible context, while the per-example target mask isolates the loss gradient.
 
-::: {.column-margin}
-![](images/svg/vol3_sft_margin_occupancy.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled packed 76.6%, is about four times longer than the lower bar, labeled padded 19.1%."}
-
-*One long trajectory holds padded occupancy to 19.1 percent; packing reaches 76.6 percent.*
-:::
-
-With both masks enforcing example boundaries, packing reclaims the buffer positions that uniform padding wastes whenever one long repair trajectory shares a batch with short lookups. Napkin math \ref{nbk-vol3-packing-occupancy} prices that occupancy gain alongside the independent choice between token and example averaging.
-
 ```{python}
 #| echo: false
 #| label: calc-vol3-packing-occupancy
@@ -675,7 +679,7 @@ With both masks enforcing example boundaries, packing reclaims the buffer positi
 # │          buffers.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt_int, fmt_multiple, fmt_percent, check
+from mlsysim.fmt import check, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_word
 
 class PackingOccupancy:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
@@ -691,12 +695,15 @@ class PackingOccupancy:
     # The longest example occupies one buffer; all others fit another.
     p = batch.result
     w = weighting.result
+    row_count = len(lengths)
+    buffer_count = len(p.buffer_loads)
     stored = p.stored
     padded = p.padded_positions
     second_buffer = p.buffer_loads[1]
     packed = p.packed_positions
     padded_occupancy = p.padded_occupancy
     packed_occupancy = p.packed_occupancy
+    occupancy_ratio = packed_occupancy / padded_occupancy
     position_ratio = p.position_ratio
     mean_length = p.mean_length
     coefficient_ratio = w.focus_over_other
@@ -715,6 +722,12 @@ class PackingOccupancy:
         "Worked calculation: 256 and 8,192 targets give a 32x coefficient ratio",
     )
     check(abs(padded_occupancy - mean_length / max(lengths)) < 1e-12, "Padded occupancy is mean/max")
+    check(tuple(lengths) == (32768, 8192, 4096, 2048, 1024, 1024, 512, 512), "Prose: Stored lengths match in order")
+    check(row_count == 8 and max(lengths) == 32768, "Prose: Padding uses eight rows at the maximum length")
+    check(buffer_count == 2 and capacity == 32768, "Prose: Packing uses two buffers of 32,768 positions")
+    check(padded_occupancy == 0.19140625, "vol3_sft_margin_occupancy.svg draws padded at 19.1%")
+    check(packed_occupancy == 0.765625, "vol3_sft_margin_occupancy.svg draws packed at 76.6%")
+    check(round(occupancy_ratio) == 4, "vol3_sft_margin_occupancy.svg draws a roughly fourfold occupancy ratio")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Consumed in the worked calculation.
@@ -724,23 +737,51 @@ class PackingOccupancy:
     packed_str = fmt_int(packed)
     padded_pct_str = fmt_percent(padded_occupancy, precision=1, style="prose")
     packed_pct_str = fmt_percent(packed_occupancy, precision=1, style="prose")
+    packed_pct_number_str = fmt_percent(packed_occupancy, precision=1, style="number")
+    padded_pct_number_str = fmt_percent(padded_occupancy, precision=1, style="number")
+    occupancy_ratio_word_str = fmt_word(round(occupancy_ratio))
     ratio_mult_str = fmt_multiple(position_ratio, precision=0)
     coefficient_ratio_mult_str = fmt_multiple(coefficient_ratio, precision=0)
     mean_str = fmt_int(mean_length)
     max_str = fmt_int(max(lengths))
+    rows_word_str = fmt_word(row_count)
+    rows_initial_str = fmt_word(row_count, capitalize=True)
+    buffers_word_str = fmt_word(buffer_count)
+    _lengths = r",\ ".join(fmt_int(n).replace(",", "{,}") for n in lengths)
+    _capacity = fmt_int(capacity).replace(",", "{,}")
+    _maximum = max_str.replace(",", "{,}")
+    lengths_math = fmt_math(rf"[{_lengths}]")
+    capacity_math = fmt_math(_capacity)
+    _short = fmt_int(active_short).replace(",", "{,}")
+    _long = fmt_int(active_long).replace(",", "{,}")
+    short_math = fmt_math(_short)
+    long_math = fmt_math(_long)
+    short_share_math = fmt_math(f"{_short}/({_short}+{_long})")
+    long_share_math = fmt_math(f"{_long}/({_short}+{_long})")
+    target_ratio_math = fmt_math(f"{_long}/{_short}")
+    padded_math = fmt_math(rf"{fmt_int(row_count)}\times{_maximum}")
+    packed_math = fmt_math(rf"{fmt_int(buffer_count)}\times{_capacity}")
     short_pct_str = fmt_percent(short_weight, precision=2, style="prose")
     long_pct_str = fmt_percent(long_weight, precision=2, style="prose")
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_sft_margin_occupancy.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled packed `{python} PackingOccupancy.packed_pct_number_str`%, is about `{python} PackingOccupancy.occupancy_ratio_word_str` times longer than the lower bar, labeled padded `{python} PackingOccupancy.padded_pct_number_str`%."}
+
+*One long trajectory holds padded occupancy to about `{python} PackingOccupancy.padded_pct_str`; packing reaches about `{python} PackingOccupancy.packed_pct_str`.*
+:::
+
+With both masks enforcing example boundaries, packing reclaims the buffer positions that uniform padding wastes whenever one long repair trajectory shares a batch with short lookups. Napkin math \ref{nbk-vol3-packing-occupancy} prices that occupancy gain alongside the independent choice between token and example averaging.
 
 ::: {#nbk-vol3-packing-occupancy .callout-notebook title="Stored occupancy and target weighting"}
 
 **Problem**: A batch holds one long trajectory among short ones. How much allocated sequence space does packing save over uniform padding, and how differently do the two loss normalizations weight a long and a short example?
 
-**Variables**: Eight hypothetical examples have stored lengths $[32{,}768,\ 8{,}192,\ 4{,}096,\ 2{,}048,\ 1{,}024,\ 1{,}024,\ 512,\ 512]$. Each packed buffer holds $32{,}768$ positions. Separately, two examples have $256$ and $8{,}192$ selected targets.
+**Variables**: `{python} PackingOccupancy.rows_initial_str` hypothetical examples have stored lengths `{python} PackingOccupancy.lengths_math`. Each packed buffer holds `{python} PackingOccupancy.capacity_math` positions. Separately, two examples have `{python} PackingOccupancy.short_math` and `{python} PackingOccupancy.long_math` selected targets.
 
-**Math**: Padding eight rows to the maximum allocates $8\times32{,}768$ positions, or `{python} PackingOccupancy.padded_str`, for `{python} PackingOccupancy.stored_str` stored tokens. Packing places the longest example alone in one buffer and the remaining `{python} PackingOccupancy.second_buffer_str` tokens in a second buffer. The two buffers allocate $2\times32{,}768$ positions, or `{python} PackingOccupancy.packed_str`. Dividing stored tokens by allocated positions gives an occupancy of `{python} PackingOccupancy.padded_pct_str` with padding (the mean length of `{python} PackingOccupancy.mean_str` divided by the maximum of `{python} PackingOccupancy.max_str`) and `{python} PackingOccupancy.packed_pct_str` with packing. Packing allocates `{python} PackingOccupancy.ratio_mult_str` fewer positions.
+**Math**: Padding `{python} PackingOccupancy.rows_word_str` rows to the maximum allocates `{python} PackingOccupancy.padded_math` positions, or `{python} PackingOccupancy.padded_str`, for `{python} PackingOccupancy.stored_str` stored tokens. Packing places the longest example alone in one buffer and the remaining `{python} PackingOccupancy.second_buffer_str` tokens in a second buffer. The `{python} PackingOccupancy.buffers_word_str` buffers allocate `{python} PackingOccupancy.packed_math` positions, or `{python} PackingOccupancy.packed_str`. Dividing stored tokens by allocated positions gives an occupancy of `{python} PackingOccupancy.padded_pct_str` with padding (the mean length of `{python} PackingOccupancy.mean_str` divided by the maximum of `{python} PackingOccupancy.max_str`) and `{python} PackingOccupancy.packed_pct_str` with packing. Packing allocates `{python} PackingOccupancy.ratio_mult_str` fewer positions.
 
-For the separate target-count illustration, token averaging gives coefficients $256/(256+8{,}192)$ and $8{,}192/(256+8{,}192)$, or `{python} PackingOccupancy.short_pct_str` and `{python} PackingOccupancy.long_pct_str` on the example means. Their ratio, $8{,}192/256$, is `{python} PackingOccupancy.coefficient_ratio_mult_str`. Example averaging instead assigns each mean $1/2$.
+For the separate target-count illustration, token averaging gives coefficients `{python} PackingOccupancy.short_share_math` and `{python} PackingOccupancy.long_share_math`, or `{python} PackingOccupancy.short_pct_str` and `{python} PackingOccupancy.long_pct_str` on the example means. Their ratio, `{python} PackingOccupancy.target_ratio_math`, is `{python} PackingOccupancy.coefficient_ratio_mult_str`. Example averaging instead assigns each mean $1/2$.
 
 **Systems insight**: Padded occupancy is the ratio of mean to maximum length, so the single longest trajectory sets the waste: one `{python} PackingOccupancy.max_str`-token example holds this batch to `{python} PackingOccupancy.padded_pct_str`, and packing raises it to `{python} PackingOccupancy.packed_pct_str`. Occupancy counts context and targets together, so the throughput it buys is measured on the actual attention kernel. Normalization is a separate knob with an equally large effect. Token averaging gives the long example `{python} PackingOccupancy.coefficient_ratio_mult_str` the short one's weight, and example averaging gives them equal weight. Choose token averaging when every selected token should count equally, and example averaging when a few long trajectories should not dominate the update.
 
@@ -768,7 +809,7 @@ Suppose a repair policy trained on this corpus is placed in a fresh bounded tria
 
 ***Exposure bias***\index{Exposure bias!definition} is the mismatch between training a sequential policy on reference prefixes and running it on prefixes produced by its own earlier outputs [@bengio2015scheduledsampling; @ranzato2016sequence].
 
-1. **Significance**: It converts a per-step error rate into a horizon-dependent cost. Unchecked horizon compounding (@sec-vol3-intro-horizon-arithmetic) already makes the failure probability roughly $\TurnHorizon\PerStepErrorRate$ for a small per-step rate $\PerStepErrorRate$. When disagreement is measured solely on reference states at rate $\ReferenceStateDisagreementRate$, the best available bound on excess task cost is $\TurnHorizon^2\ReferenceStateDisagreementRate$ (theorem \ref{thrm-15-imitation-regret}), one further factor of $\TurnHorizon$.
+1. **Significance**: It converts a per-step error rate into a horizon-dependent cost. Unchecked horizon compounding (@sec-vol3-intro-horizon-arithmetic) already makes the failure probability roughly $\TurnHorizon\PerStepErrorRate$ for a small per-step rate $\PerStepErrorRate$. When disagreement is measured solely on reference states at rate $\ReferenceStateDisagreementRate$, the unsaturated bound on excess task cost is $\TurnHorizon^2\ReferenceStateDisagreementRate$ (theorem \ref{thrm-15-imitation-regret}), one further factor of $\TurnHorizon$.
 2. **Distinction**: It reflects a structural property of the training distribution rather than an isolated mistake. A policy can err on states the corpus covers and recover on states it never showed.
 3. **Common pitfall**: Interpreting low offline validation loss on recorded prefixes as evidence that deployed execution will succeed. Offline loss samples only the reference trajectory, revealing nothing about the states the deployed policy visits once it deviates.
 
@@ -831,8 +872,9 @@ class DistributionBounds:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # These are bounds under distinct assumptions, not measured costs.
-    check(expert_bound == 18, "Expert-distribution cost bound")
-    check(abs(local_bound - 0.6) < 1e-12, "Learner-distribution bound with u=1")
+    check(horizon == 30, "vol3_sft_margin_regret.svg draws a horizon of 30 steps")
+    check(expert_bound == 18, "vol3_sft_margin_regret.svg draws the reference bound at 18")
+    check(abs(local_bound - 0.6) < 1e-12, "vol3_sft_margin_regret.svg draws the learner bound at 0.6")
     check(horizon_disadvantage_bound == expert_bound, "No linear gain when u=H")
     check(0 <= local_bound <= expert_bound <= horizon, "Bounded cost range")
     check(abs(bound_gap - horizon / local_disadvantage) < 1e-9, "Gap is H/u")
@@ -879,7 +921,7 @@ Both bounds have a direct physical reading. For the reference-state bound, coupl
 These training-time regret bounds parallel the runtime horizon arithmetic in which unchecked step errors compound as $(1-\PerStepErrorRate)^{\TurnHorizon}$ (@eq-vol3-horizon-compounding), and for small $\PerStepErrorRate$ this is close to $1-\TurnHorizon\PerStepErrorRate$, so the chance of some failure grows roughly as $\TurnHorizon\PerStepErrorRate$. Theorem \ref{thrm-15-imitation-regret} adds the training-side consequence, since imitation whose disagreement is measured on the reference distribution is bounded only by $\TurnHorizon^2\ReferenceStateDisagreementRate$, a second factor of $\TurnHorizon$. The two rates are analogous rather than identical. The introduction's $\PerStepErrorRate$ is a probability of error, while the disagreement rate counts every departure from the reference, harmless ones included, and so upper-bounds that error probability.
 
 ::: {.column-margin}
-![](images/svg/vol3_sft_margin_regret.svg){width="100%" fig-alt="Two upper bounds on excess cost as the horizon grows to 30 steps. The red reference-state bound curves up to 18. The blue learner-state bound rises linearly to 0.6. The gap between the bounds is shaded."}
+![](images/svg/vol3_sft_margin_regret.svg){width="100%" fig-alt="Two upper bounds on excess cost as the horizon grows to `{python} DistributionBounds.horizon_str` steps. The red reference-state bound curves up to `{python} DistributionBounds.expert_str`. The blue learner-state bound rises linearly to `{python} DistributionBounds.local_str`. The gap between the bounds is shaded."}
 
 *At `{python} DistributionBounds.error_pct_str` disagreement, the excess-cost bounds are `{python} DistributionBounds.expert_str` units for reference states and `{python} DistributionBounds.local_str` for learner states ($\DeviationDisadvantage=$ `{python} DistributionBounds.u_str`).*
 :::
@@ -894,7 +936,7 @@ Achieving that tighter bound depends on the deviation disadvantage $\DeviationDi
 
 **Math**: The reference-state bound multiplies $\TurnHorizon^2=$ `{python} DistributionBounds.horizon_sq_str` by $\ReferenceStateDisagreementRate=$ `{python} DistributionBounds.error_dec_str`, giving `{python} DistributionBounds.expert_str` normalized cost units, below the cap of `{python} DistributionBounds.horizon_str`. The learner-state bound multiplies $\DeviationDisadvantage \TurnHorizon=$ `{python} DistributionBounds.horizon_str` by the same rate, giving `{python} DistributionBounds.local_str`. If the disadvantage instead reaches $\DeviationDisadvantage=\TurnHorizon$, the learner bound returns to `{python} DistributionBounds.horizon_bound_str`. Matching the learner-state bound on reference states requires $\ReferenceStateDisagreementRate$ equal to that bound divided by $\TurnHorizon^2$, about `{python} DistributionBounds.matching_pct_str`.
 
-**Result**: At this horizon the two bounds differ by `{python} DistributionBounds.gap_mult_str` for the same measured error rate.
+**Result**: At this horizon the two bounds differ by `{python} DistributionBounds.gap_mult_str` for the same assumed error rate.
 
 **Systems insight**: Before either bound reaches its cap, the ratio of the bounds at the same positive error rate is $\TurnHorizon/\DeviationDisadvantage$. It grows linearly with the horizon for a fixed positive deviation disadvantage. In this regime, offline imitation must be $\TurnHorizon/\DeviationDisadvantage$ times more accurate on reference states to carry the guarantee that labeling learner-visited states provides. The reference-state bound also saturates at its cap once $\TurnHorizon\ge 1/\ReferenceStateDisagreementRate$, here `{python} DistributionBounds.saturation_str` steps, beyond which it constrains nothing. Long-horizon agents with cheap, recoverable deviations are therefore where on-policy labeling pays most. When one deviation can spoil the task ($\DeviationDisadvantage$ near $\TurnHorizon$), the learner-state bound is no better than the quadratic one, and the runtime checks that invariant closure (principle \ref{pri-invariant-closure}) requires carry the reliability.
 
@@ -902,7 +944,7 @@ Achieving that tighter bound depends on the deviation disadvantage $\DeviationDi
 
 ### Dataset aggregation {#sec-vol3-fine-tuning-dagger}
 
-A fixed offline corpus never shows the policy how to recover from states that only the learner's own actions reach, such as the version conflict. **Dataset Aggregation (DAgger)**\index{DAgger!definition} closes this coverage gap by rolling out trajectories under successive learned policies. It queries an authorized reference labeler at the states they actually visit, adds those labeled transitions to the training corpus, and retrains the policy[^fn-dagger-mixing-schedule] [@ross2011reduction]. The resulting dataset is **on-policy data**\index{On-policy data!definition}, drawn from the state distribution of the policy being trained. Executing a learner action in the environment and generating its reference label are separate operations, and early collection rounds mix them. In round $\LabelingRoundIndex$, the collection worker executes the reference action with probability $\ReferenceMixingProbability_k$ and the learner's action otherwise, decaying $\ReferenceMixingProbability_k$ toward zero across rounds. This schedule shifts the collected states toward the learner's own distribution, where theorem \ref{thrm-15-imitation-regret} measures $\LearnerStateDisagreementRate$. Because aggregation broadens coverage without making the training and learner distributions identical, and because the linear bound holds only where $\DeviationDisadvantage$ stays small, each retrained round is checked on fresh rollouts rather than assumed to satisfy the bound.
+A fixed offline corpus never shows the policy how to recover from states that only the learner's own actions reach, such as the version conflict. **Dataset Aggregation (DAgger)**\index{DAgger!definition} closes this coverage gap by rolling out trajectories under successive learned policies. It queries an authorized reference labeler at the states they actually visit, adds those labeled transitions to the training corpus, and retrains the policy[^fn-dagger-mixing-schedule] [@ross2011reduction]. The resulting dataset is **on-policy data**\index{On-policy data!definition}, drawn from the states that successive collection policies actually visit, each a version of the policy being trained or a mixture of it with the reference. Executing a learner action in the environment and generating its reference label are separate operations, and early collection rounds mix them. In round $\LabelingRoundIndex$, the collection worker executes the reference action with probability $\ReferenceMixingProbability_k$ and the learner's action otherwise, decaying $\ReferenceMixingProbability_k$ toward zero across rounds. This schedule shifts the collected states toward the learner's own distribution, where theorem \ref{thrm-15-imitation-regret} measures $\LearnerStateDisagreementRate$. Because aggregation broadens coverage without making the training and learner distributions identical, and because the linear bound holds only where $\DeviationDisadvantage$ stays small, each retrained round is checked on fresh rollouts rather than assumed to satisfy the bound.
 
 [^fn-dagger-mixing-schedule]: **DAgger's Mixing Schedule**: @ross2011reduction require only that the average reference-execution probability tend to zero over rounds, and report that the simplest schedule, executing the reference only in the first round, often performs best. The systems cost sits elsewhere: every visited state needs a reference label on demand, so the labeler is an online service in the collection loop rather than a one-time annotation pass.
 
@@ -910,7 +952,7 @@ When the learner reaches an off-distribution state like the version conflict, th
 
 Waiting for live rollouts to reach every rare failure mode is slow when the harness team already knows which infrastructure faults will occur. **Fault injection**\index{Fault injection!training data} supplies those off-path states deliberately rather than waiting for the learner to reach them. The fault conditions a collection fixture must reproduce faithfully, and the causal distinction each one preserves, are established in @sec-vol3-trajectory-curation-fault-injection. The training-specific question is where the mask falls. In a fault-injected record, the synthesized error is presented as an observation with loss mask $\PositionLossMask_{t} = 0$, and the diagnosis and corrective tool invocation that follow are targets with $\PositionLossMask_{t} = 1$, so the gradient lands on decision logic that nominal demonstrations never exercise. The selected targets inherit the fixture's causal distinctions, so a record that answers a lost acknowledgment with a blind retry teaches the duplicate effect that settlement before retry (principle \ref{pri-vol3-exactly-once-settlement}) exists to prevent. Fault injection covers the failures the harness designers anticipated, whereas on-policy collection uncovers the ones the model's own behavior produces (@fig-vol3-exposure-bias-dagger).
 
-::: {#fig-vol3-exposure-bias-dagger fig-env="figure" fig-pos="htb" fig-cap="**Exposure Bias and On-Policy Labeling**: Training only on recorded reference states (a) leaves any state the learner reaches after a deviation without a recorded correction, and the applicable bound, @eq-vol3-quadratic-derivation, grows with $\TurnHorizon^2\ReferenceStateDisagreementRate$. Each labeling round (b) runs the current policy, mixed with the reference at probability $\ReferenceMixingProbability_k$, labels the states it visits, keeps a label only if the sandbox continuation passes the verifier, aggregates, and retrains. A fault-injected record masks the injected error and selects the diagnosis and corrective call. The bound in @eq-vol3-linear-regret-bound applies only when error is measured on learner states and each deviation's disadvantage is bounded by $\DeviationDisadvantage$; aggregation broadens coverage but does not by itself make the training and learner distributions equal." fig-alt="Two stacked panels. Panel a shows a chain of states s 1, s 2, s 3 through s H inside a dashed band labeled states in the corpus. A red arrow labeled learner deviates leaves the band at s 2 and reaches three dashed red states that drift further from the band, labeled no recorded correction. Beside it, a box labeled reference-state bound gives J of pi minus J of pi star at most the minimum of H and H squared epsilon E. Panel b shows a loop of six boxes: run pi k with reference probability lambda k, visited states, labeler proposes, sandbox verifier, aggregate with D k plus 1 equal to D k union new, and retrain pi k plus 1, with a next round arrow back to the start and a dashed discard arrow below the verifier. A fault-injected record of injected error with mask zero, diagnosis with mask one, and corrective call with mask one feeds the visited states. A box labeled learner-state bound, with the condition disadvantage at most u, gives the minimum of H and u H epsilon pi."}
+::: {#fig-vol3-exposure-bias-dagger fig-env="figure" fig-pos="htb" fig-cap="**Exposure Bias and On-Policy Labeling**: Training only on recorded reference states (a) leaves any state the learner reaches after a deviation without a recorded correction, and the applicable bound, @eq-vol3-quadratic-derivation, grows with $\TurnHorizon^2\ReferenceStateDisagreementRate$. Each labeling round (b) runs the current policy, mixed with the reference at probability $\ReferenceMixingProbability_k$, labels the states it visits, keeps a label only if the sandbox continuation passes the verifier, aggregates, and retrains. A fault-injected record masks the injected error and selects the diagnosis and corrective call. The bound in @eq-vol3-linear-regret-bound applies only when error is measured on learner states and each deviation's disadvantage is bounded by $\DeviationDisadvantage$; aggregation broadens coverage but does not by itself make the training and learner distributions equal." fig-alt="Two stacked panels. Panel a shows a chain of states s 1, s 2, s 3 through s H inside a dashed band labeled states in the corpus. A red arrow labeled learner deviates leaves the band at s 2 and reaches three dashed red states that drift further from the band, labeled no recorded correction. Beside it, a box labeled reference-state bound gives J of pi minus J of pi star at most the minimum of H and H squared epsilon E. Panel b shows a loop of six boxes: run pi k with reference probability lambda k, visited states, labeler proposes, sandbox verifier, aggregate with D k plus 1 equal to D k union new, and retrain pi k plus 1, with a next round arrow back to the start and a dashed discard arrow below the verifier. A fault-injected record of injected error with mask zero, diagnosis with mask one, and corrective call with mask one feeds the sandbox verifier. A box labeled learner-state bound, with the condition disadvantage at most u, gives the minimum of H and u H epsilon pi."}
 ![](images/svg/dagger_fault_injection.svg)
 :::
 
@@ -957,7 +999,7 @@ Emitting stale parameter keys is a clear failure mode of interface memorization,
 
 ### Schema augmentation {#sec-vol3-fine-tuning-schema-augmentation}
 
-To keep the policy from memorizing `file_path`, **schema augmentation**\index{Schema augmentation!definition} constructs training trajectories with declared interface mutations so the model must read the argument names from the prompt context rather than from its weights. That transformation requires more than a string find-and-replace on tool-call arguments. Renaming `file_path` to `target_uri` in the call while leaving `file_path` in the prompt schema or in an earlier error message trains the policy on a contradictory transcript. Every part of the decision context (schema definitions, selected calls, mock observations, and error messages) must change together, and the resulting derived trajectories are tracked under the lineage rules of @sec-vol3-trajectory-curation-derived-records. Including retrieved API documentation directly in training prompts lets fine-tuned models adapt when documentation changes after deployment [@patil2023gorilla]. @Tbl-vol3-schema-perturbation-operators pairs each schema transformation with the consistency check that keeps the resulting trajectory coherent.
+To keep the policy from memorizing `file_path`, **schema augmentation**\index{Schema augmentation!definition} constructs training trajectories with declared interface mutations so the model must read the argument names from the prompt context rather than from its weights. That transformation requires more than a string find-and-replace on tool-call arguments. Renaming `file_path` to `target_uri` in the call while leaving `file_path` in the prompt schema or in an earlier error message trains the policy on a contradictory transcript. Every part of the decision context (schema definitions, selected calls, mock observations, and error messages) must change together, and the resulting derived trajectories are tracked as new versions bound to their parent trace. Including retrieved API documentation directly in training prompts lets fine-tuned models adapt when documentation changes after deployment [@patil2023gorilla]. @Tbl-vol3-schema-perturbation-operators pairs each schema transformation with the consistency check that keeps the resulting trajectory coherent.
 
 ::: {.column-margin .margin-pointer}
 ↩ The rule that a transformed trajectory becomes a new derived version bound to its parent trace is established in @sec-vol3-trajectory-curation-derived-records.
@@ -1012,7 +1054,7 @@ Turning those reference-relative scores into a training loss avoids the two-stag
 $$\DpoLoss=-\mathbb{E}_{(\ComparisonContext,\PreferredTrajectory,\DispreferredTrajectory)\sim\PreferencePairDataset}
 \log\SigmoidFunction\!\left(\PreferenceScale[\ReferenceRelativeScore(\PreferredTrajectory;\ComparisonContext)-\ReferenceRelativeScore(\DispreferredTrajectory;\ComparisonContext)]\right).$$ {#eq-vol3-dpo-trajectory}
 
-The classic DPO derivation applies to single-turn responses generated for an identical prompt under the Bradley–Terry preference model[^fn-bradley-terry-dpo] [@bradley1952rank] and penalizes drift from $\ReferencePolicy$ with a Kullback–Leibler divergence, the expected log-ratio of two distributions' probabilities, which is zero only when they match. The penalty is taken in the "reverse" direction, with the expectation over the trained policy's own outputs rather than the reference's. In outline, the best policy under that penalty is the reference reweighted by the exponentiated reward and divided by a per-context normalizing term (the partition function) that makes its probabilities sum to one. Solving that relation for the reward expresses it as $\PreferenceScale$ times the policy-to-reference log ratio plus $\PreferenceScale$ times the logarithm of the normalizer. Because both members of a pair share the same context, they share the same normalizer, and it drops out when one score is subtracted from the other, which is all the Bradley–Terry model ever uses. The implicit reward is therefore identified only up to an additive constant per prompt context. Applying this framework to multi-step agent trajectories by scoring selected token spans $\PreferenceScoredPositionSet(\Trajectory)$ is an engineering surrogate built on that foundation, and closed-loop evaluation must validate it.
+The classic DPO derivation applies to single-turn responses generated for an identical prompt under the Bradley–Terry preference model[^fn-bradley-terry-dpo] [@bradley1952rank] and penalizes drift from $\ReferencePolicy$ with a Kullback–Leibler divergence, the expected log-ratio of two distributions' probabilities, which is zero only when they match. The penalty is taken in the "reverse" direction, with the expectation over the trained policy's own outputs rather than the reference's. In outline, the best policy under that penalty is the reference reweighted by the exponential of the reward divided by $\PreferenceScale$, the weight on the penalty, and divided by a per-context normalizing term (the partition function) that makes its probabilities sum to one. Solving that relation for the reward expresses it as $\PreferenceScale$ times the policy-to-reference log ratio plus $\PreferenceScale$ times the logarithm of the normalizer. Because both members of a pair share the same context, they share the same normalizer, and it drops out when one score is subtracted from the other, which is all the Bradley–Terry model ever uses. The implicit reward is therefore identified only up to an additive constant per prompt context. Applying this framework to multi-step agent trajectories by scoring selected token spans $\PreferenceScoredPositionSet(\Trajectory)$ is an engineering surrogate built on that foundation, and closed-loop evaluation must validate it.
 
 ::: {.column-margin .margin-pointer}
 ↩ The Kullback–Leibler divergence, used there to compare a baseline's and a candidate's tool-call distributions, is established in @sec-vol3-evaluation-releases-shadow.
@@ -1020,7 +1062,7 @@ The classic DPO derivation applies to single-turn responses generated for an ide
 
 [^fn-bradley-terry-dpo]: **Bradley–Terry Model**: The paired-comparison model of @bradley1952rank gives the probability that item $\FirstComparedItem$ is preferred to item $\SecondComparedItem$ as a logistic function of the difference of their latent scores. Only score differences are identified, which is why DPO's implied reward carries an input-dependent constant that cancels within a pair, and why a DPO score has no meaning outside the comparison that produced it.
 
-The full probability of generating a multi-turn trajectory is the product of the policy's probabilities on its action tokens and the environment's transition probabilities on the interleaved observations. When the preference objective forms the ratio of a single recorded trajectory's probability under $\Policy$ to its probability under $\ReferencePolicy$, both the numerator and the denominator evaluate the same historical observations, so the stationary environment transition terms divide out and leave only the sum of action log-probability ratios in $\ReferenceRelativeScore(\Trajectory;\ComparisonContext)$. Between two alternative trajectories $\PreferredTrajectory$ and $\DispreferredTrajectory$, however, the observed states diverge after the first different tool call. Those divergent observations alter the conditioning context $\InteractionHistory_t$ for all downstream actions, ensuring that environmental feedback continues to shape the cumulative score difference even though the policy assigns no explicit probability to environment outputs.
+The full probability of generating a multi-turn trajectory is the product of the policy's probabilities on its action tokens and the environment's transition probabilities on the interleaved observations. When the preference objective forms the ratio of a single recorded trajectory's probability under $\Policy$ to its probability under $\ReferencePolicy$, both the numerator and the denominator evaluate the same historical observations, so the stationary environment transition terms divide out and leave only the sum of action log-probability ratios, which equals $\ReferenceRelativeScore(\Trajectory;\ComparisonContext)$ when the score selects every action token. Between two alternative trajectories $\PreferredTrajectory$ and $\DispreferredTrajectory$, however, the observed states diverge after the first different tool call. Those divergent observations alter the conditioning context $\InteractionHistory_t$ for all downstream actions, ensuring that environmental feedback continues to shape the cumulative score difference even though the policy assigns no explicit probability to environment outputs.
 
 For a single comparison pair $(\ComparisonContext,\PreferredTrajectory,\DispreferredTrajectory)$, define the **preference margin**\index{Preference margin!definition} $\PreferenceMargin=\PreferenceScale(\PreferredReferenceRelativeScore-\DispreferredReferenceRelativeScore)$ (a new use of $\PreferenceMargin$, unrelated to the rationale tokens of @sec-vol3-fine-tuning-optional-rationale), where $\PreferredReferenceRelativeScore=\ReferenceRelativeScore(\PreferredTrajectory;\ComparisonContext)$ and $\DispreferredReferenceRelativeScore=\ReferenceRelativeScore(\DispreferredTrajectory;\ComparisonContext)$ represent the reference-relative log-likelihood sums for the preferred and dispreferred trajectories. Differentiating that pair's loss $-\log\SigmoidFunction(\PreferenceMargin)$ from @eq-vol3-dpo-trajectory with respect to the policy parameters $\ModelParameters$ while holding the reference policy fixed yields
 
@@ -1101,6 +1143,11 @@ class PreferenceMargin:
     check(gradient_coefficient_doubled > gradient_coefficient, "Beta prefactor outweighs saturation in this fixed pair")
     check(0.0708 < gradient_coefficient < 0.0710, "Full coefficient at beta 0.2")
     check(0.0925 < gradient_coefficient_doubled < 0.0927, "Full coefficient at beta 0.4")
+    check(
+        (doubled.policy_preferred, doubled.reference_preferred, doubled.policy_dispreferred, doubled.reference_dispreferred)
+        == (policy_w, reference_w, policy_l, reference_l),
+        "Prose: Both scales use identical log sums",
+    )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # All exports are consumed in the notebook.
@@ -1160,7 +1207,7 @@ To move that debugging checklist out of the repair agent's system prompt, the pi
 
 Stripping static procedural guidance differs from stripping dynamic environment feedback, such as an authorization refusal or a schema error that justified a corrective call. Removing causal observations leaves the corrected action unmotivated by its prefix and trains the student to guess state changes without evidence. When a recorded trace such as `trace_r19_01_redacted_v1` is shortened for context distillation, the pipeline records a new derived artifact with its own target review while keeping the historical runtime verdict attached to the original long-prompt trace.
 
-That distinction between static guidance and dynamic feedback follows the division of responsibilities in @tbl-vol3-fine-tuning-scope, which decides both what may be distilled and when to retrain. Stable procedures can move into weights, whereas current task facts, tool schemas, and authorization rules must stay in the prompt so an interface update does not break the model. By the same token, any rule that changes faster than the team can curate data, run fine-tuning, and clear the release gate, such as a business policy updated weekly, behaves as a contract in practice and stays in context.
+That distinction between static guidance and dynamic feedback follows the division of responsibilities in @tbl-vol3-fine-tuning-scope, which decides both what may be distilled and when to retrain. Stable procedures can move into weights, whereas current task facts, tool schemas, and authorization rules must stay in the prompt so an interface update does not break the model. By the same token, any rule that changes faster than the team can curate data, run fine-tuning, and clear the release check, such as a business policy updated weekly, behaves as a contract in practice and stays in context.
 
 ```{python}
 #| echo: false
@@ -1230,7 +1277,7 @@ The distilled student is evaluated with the abbreviated production prompt it wil
 
 When the teacher is a stronger model family or a multi-sample search harness rather than a longer prompt on the same model, **teacher distillation** transfers its verified trajectories into a smaller student. In classical knowledge distillation, a student trains on the teacher's full probability distribution over classes[^fn-soft-target-distillation] [@bucilua2006model; @hinton2015distilling]. Because trajectory collectors that call a frontier model or search harness over an API receive discrete sampled tool calls and messages rather than full-vocabulary logits, agent teacher distillation works by filtered imitation on verified trajectories rather than soft-target matching.
 
-[^fn-soft-target-distillation]: **Soft Targets**: @bucilua2006model compressed large ensembles by labeling data with the ensemble's predictions and training a small network on those labels; @hinton2015distilling named the method distillation and trained on the teacher's temperature-softened probabilities over every class. Soft targets require the teacher's logits; a collector that sees only sampled messages has one token per position instead of a distribution.
+[^fn-soft-target-distillation]: **Soft Targets**: @bucilua2006model compressed large ensembles by labeling data with the ensemble's predictions and training a small network on those labels; @hinton2015distilling named the method distillation and trained on the teacher's temperature-softened probabilities over every class. Soft targets require the teacher's token probabilities or logits; a collector that sees only sampled messages has one token per position instead of a distribution.
 
 Whether the teacher is a larger model, a test-time search loop (such as tree search or best-of-$\CandidatePoolSize$ sampling), or the student's own base model run with a long prompt, its candidate rollouts must pass the consumer's admission checks before training. Fluent reasoning or high self-reported confidence is never a substitute for verification. Training smaller models on verified trajectories from stronger teachers reliably improves tool-use accuracy and multi-step stability over zero-shot prompting [@chen2023fireact; @zeng2023agenttuning]. The same filtered-imitation loop can even use the model's own verified rollouts, as in STaR [@zelikman2022star], subject to the self-selection narrowing risks of @sec-vol3-trajectory-curation-self-improvement. Because curation keeps only verified successes, the student trains on a cleaner distribution than the teacher's raw rollouts and is not capped at the unguided teacher's pass rate. However, it will also absorb any inefficient tool habits or biases in the teacher that slip past the admission filter. @Tbl-vol3-distillation-modes contrasts the three distillation regimes available to an agentic training pipeline.
 
@@ -1266,14 +1313,6 @@ Freezing $\WeightMatrix_0$ eliminates the memory required for base gradients and
 
 ### Parameter-state inventory {#sec-vol3-fine-tuning-state-inventory}
 
-::: {.column-margin}
-![](images/svg/vol3_sft_margin_adapter.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled full fine-tuning 128 GB, is about eight times longer than the lower bar, labeled LoRA run 16.1 GB, almost all of it frozen base weights."}
-
-*Training 0.10 percent of the parameters still keeps 12.6 percent of the state.*
-:::
-
-Because $\WeightMatrix_0$ participates in every forward and backward pass, freezing the base model does not shrink GPU memory in proportion to the trainable parameter count: training 0.1 percent of the parameters still keeps 100 percent of the frozen base weights in device memory. Engineers size training hardware by counting the bytes of each resident array (frozen base weights, adapter weights, gradients, master weights, and optimizer moments), as napkin math \ref{nbk-15-adapter-state-inventory} does for a full fine-tuning run versus a LoRA run under mixed precision. Dynamic activations and temporary kernel workspaces are budgeted separately, because their size scales with sequence length, batch layout, and attention implementation rather than parameter count.
-
 ```{python}
 #| echo: false
 #| label: lego-15-adapter-state-inventory
@@ -1296,7 +1335,7 @@ Because $\WeightMatrix_0$ participates in every forward and backward pass, freez
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import byte, GB, MB
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple, fmt_percent, fmt_qty
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_multiple, fmt_percent, fmt_qty, fmt_word
 
 class AdapterStateInventory:
     """One explicit precision convention, excluding activations and workspace."""
@@ -1304,7 +1343,7 @@ class AdapterStateInventory:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     # Exact illustrative inputs, not a named model or measured run.
     run = Scenarios.Rank16AdaptersOnHypothetical8B
-    base_parameters = int(run.workload.parameters.to("count").magnitude)
+    base_parameters = run.workload.parameters.to("count").magnitude
     layers = run.workload.layers
     matrices_per_layer = run.adapted_matrices
     input_width = run.adapter_in_dim
@@ -1338,6 +1377,10 @@ class AdapterStateInventory:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     # Bytes, not an invented device-capacity or throughput claim.
+    check(frozen_state_per_parameter.to(byte).magnitude == 2, "Prose: Each frozen weight uses two bytes")
+    check(parameter_fraction == 0.001048576, "Prose: Adapter parameter share rounds to 0.10 percent")
+    check(base_parameters == 8_000_000_000, "Prose: Base model has eight billion parameters")
+    check(lora_fraction_of_full == 0.126048576, "Prose: Adapter state share rounds to 12.6 percent")
     check(adapter_parameters == 8_388_608, "adapter_parameters")
     check(state_per_parameter.to(byte).magnitude == 16, "state_per_parameter")
     check(adapter_weights.to(byte).magnitude == 16_777_216, "adapter_weights")
@@ -1345,12 +1388,14 @@ class AdapterStateInventory:
     check(adapter_master.to(byte).magnitude == 33_554_432, "adapter_master")
     check(adapter_moments.to(byte).magnitude == 67_108_864, "adapter_moments")
     check(adapter_state.to(byte).magnitude == 134_217_728, "adapter_state")
-    check(abs(lora_state.to(GB).magnitude - 16.134217728) < 1e-9, "lora_state")
-    check(full_state.to(GB).magnitude == 128, "full_state")
+    check(abs(lora_state.to(GB).magnitude - 16.134217728) < 1e-9, "vol3_sft_margin_adapter.svg draws LoRA at 16.1 GB")
+    check(full_state.to(GB).magnitude == 128, "vol3_sft_margin_adapter.svg draws full fine-tuning at 128 GB")
+    check(round(state_reduction) == 8, "vol3_sft_margin_adapter.svg draws about eight times as much full state")
     check(abs(saved_state.to(GB).magnitude - 111.865782272) < 1e-9, "saved_state")
     check(adapter_weights + adapter_gradients + adapter_master + adapter_moments == adapter_state, "sum")
     check(base_share > 0.99, "frozen base dominates the adapter-run state")
     check(parameter_fraction < 0.01 < lora_fraction_of_full, "memory falls far less than parameter count")
+    check(rank_doubling_increment == adapter_state, "Prose: Twice the rank adds one original adapter allocation")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     # Consumed inputs and results use the shared formatters.
@@ -1373,15 +1418,26 @@ class AdapterStateInventory:
     moments_str = fmt_memory(adapter_moments, unit=MB, precision=2)
     adapter_str = fmt_memory(adapter_state, unit=MB, precision=2)
     lora_str = fmt_memory(lora_state, unit=GB, precision=2)
+    lora_rounded_str = fmt_memory(lora_state, unit=GB, precision=1)
+    reduction_word_str = fmt_word(round(state_reduction))
     full_str = fmt_memory(full_state, unit=GB, precision=0)
     saved_str = fmt_memory(saved_state, unit=GB, precision=2)
     parameter_fraction_pct_str = fmt_percent(parameter_fraction, precision=2, style="prose")
+    parameter_fraction_prose_pct_str = fmt_percent(parameter_fraction, precision=1, style="prose")
     lora_fraction_pct_str = fmt_percent(lora_fraction_of_full, precision=1, style="prose")
     reduction_mult_str = fmt_multiple(state_reduction, precision=1)
     base_share_pct_str = fmt_percent(base_share, precision=1, style="prose")
     rank_increment_str = fmt_memory(rank_doubling_increment, unit=MB, precision=2)
     frozen_bytes_str = fmt_qty(frozen_state_per_parameter, byte, precision=0)
 ```
+
+::: {.column-margin}
+![](images/svg/vol3_sft_margin_adapter.svg){width="100%" fig-alt="Two horizontal bars. The upper bar, labeled full fine-tuning `{python} AdapterStateInventory.full_str`, is about `{python} AdapterStateInventory.reduction_word_str` times longer than the lower bar, labeled LoRA run `{python} AdapterStateInventory.lora_rounded_str`, almost all of it frozen base weights."}
+
+*Training about `{python} AdapterStateInventory.parameter_fraction_pct_str` of the parameters still keeps about `{python} AdapterStateInventory.lora_fraction_pct_str` of the state.*
+:::
+
+Because $\WeightMatrix_0$ participates in every forward and backward pass, freezing the base model does not shrink GPU memory in proportion to the trainable parameter count: training about `{python} AdapterStateInventory.parameter_fraction_prose_pct_str` of the parameters still keeps 100 percent of the frozen base weights in device memory. Engineers size training hardware by counting the bytes of each resident array (frozen base weights, adapter weights, gradients, master weights, and optimizer moments), as napkin math \ref{nbk-15-adapter-state-inventory} does for a full fine-tuning run versus a LoRA run under mixed precision. Dynamic activations and temporary kernel workspaces are budgeted separately, because their size scales with sequence length, batch layout, and attention implementation rather than parameter count.
 
 ::: {#nbk-15-adapter-state-inventory .callout-notebook title="What adapter training removes from the inventory"}
 
@@ -1480,13 +1536,13 @@ Even a repair update that improves acceptance at lower $\CostPerAcceptedTask$ ca
 
 To attribute changes on those five measurements to the weight update rather than to a coincidental prompt or schema edit, the release protocol varies one factor at a time under the fixture contract of @sec-vol3-evaluation-gyms-fixtures. Each comparison pins task fixtures, acceptance criteria, resource budgets, and random seeds across repeated trials, binding every score to an artifact manifest that records the checkpoint or adapter hash, base model hash, tokenizer version, serialization template, decoding parameters, and harness commit.
 
-Checkpoints and tuning mixtures are selected on validation splits alone under the contamination and task-group split controls of @sec-vol3-evaluation-gyms-leakage and @sec-vol3-trajectory-curation-heldout-protection; any claim that the fine-tuned policy generalizes beyond familiar repositories or APIs requires held-out schema and environment families. Controlled ablations compare the checkpoint against the incumbent policy and against lower-rung prompt, schema, and runtime alternatives on the same tasks via the paired-difference interval of @sec-vol3-evaluation-rigor, applying the family-wise error control of @sec-vol3-evaluation-synthesis-math when reading several ablations together so a multi-arm sweep is not mistaken for a single-pair test.
+Checkpoints and tuning mixtures are selected on validation splits alone under the contamination and task-group split controls of @sec-vol3-evaluation-gyms-leakage and @sec-vol3-trajectory-curation-heldout-protection; any claim that the fine-tuned policy generalizes beyond familiar repositories or APIs requires held-out schema and environment families. Controlled ablations compare the checkpoint against the incumbent policy and against lower-rung prompt, schema, and runtime alternatives on the same tasks via a paired-difference interval, applying the family-wise error control of @sec-vol3-evaluation-synthesis-math when reading several ablations together so a multi-arm sweep is not mistaken for a single-pair test.
 
 ::: {.column-margin .margin-pointer}
 ↩ Paired comparison of two configurations on the same tasks, with intervals on the difference and the rule for splitting trials between new tasks and repeats, is established in @sec-vol3-evaluation-rigor.
 :::
 
-While a lower common validation loss confirms that training optimized the intended objective, only closed-loop task acceptance, recovery resilience, and load-tested serving configurations provide defensible release evidence. A fine-tuned candidate enters the same declared release gate as any other change (@sec-vol3-evaluation-synthesis-math), approved for an exact artifact hash and operating envelope under causal and statistical release evidence (principle \ref{pri-vol3-release-evidence}). Even after a fine-tuned model passes release qualification, external safety boundaries remain non-negotiable: runtime schema validators, permission sandboxes, token budgets, and supervisory recovery monitors must remain active in production. Assembling the scope, serialization, masking, batching, coverage, and release decisions into one auditable training manifest turns an admitted recovery record into a deployable policy candidate.
+While a lower common validation loss confirms that training optimized the intended objective, only closed-loop task acceptance, recovery resilience, and load-tested serving configurations provide defensible release evidence. A fine-tuned candidate undergoes the same declared release check as any other change (@sec-vol3-evaluation-synthesis-math), approved for an exact artifact hash and operating envelope under causal and statistical release evidence (principle \ref{pri-vol3-release-evidence}). Even after a fine-tuned model passes release qualification, external safety boundaries remain non-negotiable: runtime schema validators, permission sandboxes, token budgets, and supervisory recovery monitors must remain active in production. Assembling the scope, serialization, masking, batching, coverage, and release decisions into one auditable training manifest turns an admitted recovery record into a deployable policy candidate.
 
 ## Case Study: Training the Repair Policy {#sec-vol3-fine-tuning-synthesis}
 
@@ -1512,7 +1568,7 @@ Within that manifest, `target_mask_v1` selects the policy-response spans of `e3`
 
 How `serialization_v1` packages those turns depends on whether the runtime compacted history between `e2` and `e6`. If it did not, each selected response's prefix is a prefix of one transcript and a single example is faithful. The manifest records which case held, from the delivered-input manifests, rather than assuming it, because a record that crossed the watermark would need one example per invocation at up to $(\TurnHorizon+1)/2$ the stored tokens (@sec-vol3-fine-tuning-per-invocation). If the run packs these examples with others, block-diagonal attention and per-example label shifts keep each example's context its own (@sec-vol3-fine-tuning-batching).
 
-The release gate for `trained_policy_v1` follows from the lesson it was meant to learn. Lower held-out loss on the repair corpus shows only that the objective was optimized. Promotion needs budgeted task acceptance on held-out repair tasks under the same runtime and fixtures as the incumbent, compared as paired trials, with $\CostPerAcceptedTask$ reported for both so that a slower but more reliable candidate is credited correctly. Because the lesson is "consult the delivered schema," the most direct test is schema-following accuracy and parametric recall error on a renamed-argument set: a candidate whose PRE rises there may be relying on the recorded interface rather than the delivered schema. The gate also needs trials that reach the version-conflict state the corpus does not cover, and a retention suite for the agent's other required tasks. A candidate missing any of these measurements is held, however its loss compares (@sec-vol3-fine-tuning-benchmarking).
+The release check for `trained_policy_v1` follows from the lesson it was meant to learn. Lower held-out loss on the repair corpus shows only that the objective was optimized. Promotion needs budgeted task acceptance on held-out repair tasks under the same runtime and fixtures as the incumbent, compared as paired trials, with $\CostPerAcceptedTask$ reported for both so that a slower but more reliable candidate is credited correctly. Because the lesson is "consult the delivered schema," the most direct test is schema-following accuracy and parametric recall error on a renamed-argument set: a candidate whose PRE rises there may be relying on the recorded interface rather than the delivered schema. The check also needs trials that reach the version-conflict state the corpus does not cover, and a retention suite for the agent's other required tasks. A candidate missing any of these measurements is held, however its loss compares (@sec-vol3-fine-tuning-benchmarking).
 
 Even when the evaluations justify a staged release, the proposal boundary stays where it was. Fine-tuning makes the policy's proposals more reliable without making the model an execution authority. The runtime keeps enforcing schema validation, least-privilege tool permissions, process isolation, and hard timeout budgets, and the agent's final report remains a claim the harness checks against workspace artifacts. The manifest is what turns one admitted recovery into a reproducible, auditable policy update; the runtime is what keeps that update's mistakes bounded.
 
@@ -1556,7 +1612,7 @@ The implicit reward margin computed in direct preference optimization reflects p
 
 **Fallacy**: *Training a small fraction of the parameters shrinks training memory in proportion.*
 
-Parameter-efficient fine-tuning cuts the number of updated weights to a small fraction, but accelerator memory does not scale down linearly with the parameter fraction. In napkin math \ref{nbk-15-adapter-state-inventory}, low-rank adapters account for `{python} AdapterStateInventory.parameter_fraction_pct_str` of total model parameters, yet the training job still requires `{python} AdapterStateInventory.lora_fraction_pct_str` of the parameter-associated memory consumed by a full fine-tuning run. This `{python} AdapterStateInventory.reduction_mult_str` reduction is governed by bytes per parameter across base and adapter states rather than the parameter count alone. The frozen base weights must remain resident in memory throughout forward and backward passes, accounting for `{python} AdapterStateInventory.base_share_pct_str` of what remains, while dynamic activation buffers and workspace memory scale with sequence length for both approaches. Dimension adapter training hardware by accounting for frozen base representations and empirically measured activation peaks (@sec-vol3-fine-tuning-peft).
+Parameter-efficient fine-tuning cuts the number of updated weights to a small fraction, but accelerator memory does not scale down linearly with the parameter fraction. In napkin math \ref{nbk-15-adapter-state-inventory}, low-rank adapters contain `{python} AdapterStateInventory.parameter_fraction_pct_str` as many parameters as the base model, yet the training job still requires `{python} AdapterStateInventory.lora_fraction_pct_str` of the parameter-associated memory consumed by a full fine-tuning run. This `{python} AdapterStateInventory.reduction_mult_str` reduction is governed by bytes per parameter across base and adapter states rather than the parameter count alone. The frozen base weights must remain resident in memory throughout forward and backward passes, accounting for `{python} AdapterStateInventory.base_share_pct_str` of what remains, while dynamic activation buffers and workspace memory scale with sequence length for both approaches. Dimension adapter training hardware by accounting for frozen base representations and empirically measured activation peaks (@sec-vol3-fine-tuning-peft).
 
 :::
 
@@ -1570,9 +1626,11 @@ Selecting an agent checkpoint based purely on validation loss conflates prefix p
 
 ## Summary {#sec-vol3-fine-tuning-summary}
 
-Trajectory fine-tuning changes the policy itself, and every decision in this chapter serves one requirement, that the update teach the lesson curation admitted and nothing else. A trajectory mixes the policy's responses with the environment's replies, so a loss computed over the wrong positions, under the wrong prefixes, or with the wrong batch weighting can fall while the behavior it teaches drifts. Even a faithful update is fitted on recorded prefixes. Its value is settled only by closed-loop evidence on the states the policy reaches on its own, under the same runtime that bounds every proposal it makes.
+Training on every assistant response reinforces the refused proposal alongside its correction, because both appear under the same role in the recovery record. That misstep is essential as conditioning context, because it explains why the correction was required, but it is the one action the policy must never learn to emit. Target selection therefore depends on admission status rather than authorship alone, so that only the responses selected by curation receive direct imitation loss.
 
-The quantitative decisions of the chapter rest on the relations collected in @tbl-vol3-15_fine_tuning-key-equations. Each row pairs a formal relation with the training, packaging, or release choice it governs and points back to the section where it is derived.
+A loss computed over the wrong positions, under the wrong prefixes, or with the wrong batch weighting can fall steadily while the behavior it teaches drifts. Even a faithful update is fitted on recorded prefixes. Its value is settled only by closed-loop evidence on the states the policy reaches on its own, under the same runtime that bounds every proposal it makes. That evidence belongs to one configuration, because the objective, the behavior source, and the parameter artifact are independent choices, and changing any one of them produces a configuration that needs its own evidentiary trail.
+
+@Tbl-vol3-15_fine_tuning-key-equations collects the relations behind the training, packaging, and release choices, each with a pointer to where it is derived.
 
 | Equation                                                                                                                                                                                                        | What it bounds or decides                                                                                                                                                    | Where derived                              |
 |:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------|
@@ -1596,13 +1654,13 @@ The quantitative decisions of the chapter rest on the relations collected in @tb
 * **A loader can change the lesson without changing the loss**: Later evidence in a prefix, a shifted label, or a causal mask across packed examples each redefines the prediction problem. Normalization is a choice too, since token averaging gives a long trajectory `{python} PackingOccupancy.coefficient_ratio_mult_str` the weight of a short one in the worked batch.
 * **Where error is measured sets the horizon penalty**: The same `{python} DistributionBounds.error_pct_str` disagreement over `{python} DistributionBounds.horizon_str` steps bounds excess cost at `{python} DistributionBounds.expert_str` units on reference states and `{python} DistributionBounds.local_str` on learner states when the deviation disadvantage is bounded by one. Long-horizon agents therefore need labels on the states they actually visit.
 * **A preference score measures one comparison**: A pair's logistic score moves with $\PreferenceScale$ and can rise by suppressing the dispreferred record, so it measures fit to that comparison, never the probability that a repair is accepted.
-* **Distillation transfers only verified, stable procedure**: Context distillation strips static procedural guidance while preserving dynamic observations and mutable contracts, and teacher distillation imitates only trajectories that clear the full admission gate. Both must repay their redistillation cost and verify that closed-loop acceptance holds alongside net latency and cost savings under prefix caching, rather than assuming shorter prompts win automatically.
+* **Distillation transfers only verified, stable procedure**: Context distillation strips static procedural guidance while preserving dynamic observations and mutable contracts, and teacher distillation imitates only trajectories that clear the full admission check. Both must repay their redistillation cost and verify that closed-loop acceptance holds alongside net latency and cost savings under prefix caching, rather than assuming shorter prompts win automatically.
 * **Adapters cut state by bytes, not parameter fraction**: Training `{python} AdapterStateInventory.parameter_fraction_pct_str` of the parameters still keeps `{python} AdapterStateInventory.lora_fraction_pct_str` of the parameter state, because the frozen base stays resident. The lever is the frozen base's representation, not the adapter rank.
 * **Release on closed-loop acceptance, not loss**: A candidate is promoted on task acceptance, $\CostPerAcceptedTask$, schema behavior, and retained capability under its full serving configuration. Rollback selects an earlier policy for future work and leaves effects already dispatched to settlement and compensation.
 
 :::
 
-Verified trajectory post-training (principle \ref{pri-vol3-trajectory-post-training}) now has a concrete implementation obligation at the token level: preserve useful conditioning while aligning the objective with the selected predictions, rather than equating every recorded policy token with a target. At the record level, it connects the admitted lesson to a versioned update whose usefulness remains an evaluation question. Invariant closure (principle \ref{pri-invariant-closure}) stays outside that update, which is why the proposal boundary holds from the first training example to the release decision.
+Verified trajectory post-training (principle \ref{pri-vol3-trajectory-post-training}) reaches down to individual token positions, where the mask keeps useful conditioning in the prefix and places the objective on the selected predictions alone. At the record level, the training manifest turns one admitted recovery into a reproducible, auditable policy update whose usefulness remains an evaluation question. Invariant closure (principle \ref{pri-invariant-closure}) stays outside that update, which is why the proposal boundary holds from the first training example to the release decision.
 
 ## Historical Perspective and Further Reading {#sec-vol3-fine-tuning-history}
 
@@ -1658,16 +1716,16 @@ Every value in these exercises is a hypothetical problem input chosen for round 
 6. **Reading preference margins (Intermediate).** Two checkpoints trained with @eq-vol3-dpo-trajectory at $\PreferenceScale=0.1$ are compared on one admitted repair pair. On the selected spans, the reference log-probability sums are $-22$ for the preferred record and $-24$ for the dispreferred one. Checkpoint A assigns $-20$ and $-25$; checkpoint B assigns $-23$ and $-30$. The sums exclude a shared 1,000-token prefix with identical conditioning, whose inclusion would add $+0.5$ to each record's score under either checkpoint.
 
     a. Compute each checkpoint's scores $\PreferredReferenceRelativeScore$ and $\DispreferredReferenceRelativeScore$, margin $\PreferenceMargin$, pair loss, saturation factor $\SigmoidFunction(-\PreferenceMargin)$, and full gradient coefficient $\PreferenceScale\SigmoidFunction(-\PreferenceMargin)$.
-    b. Show that including the shared prefix leaves every quantity in part (a) unchanged.
+    b. Show that including the shared prefix shifts both scores of a checkpoint equally and leaves its margin, pair loss, saturation factor, and full gradient coefficient unchanged.
     c. A team proposes promoting checkpoint B because its pair loss is lower. Critique the proposal from the scores, and name the measurement that decides between the checkpoints.
 
-7. **Sizing an adapter run on a fixed memory budget (Intermediate).** A hypothetical base model has 20 billion parameters. The run attaches rank-32 adapters to four matrices in each of 48 layers, and each adapted matrix has 6,144 input and 6,144 output coordinates. Use the chapter's convention of 16 bytes of state per trainable parameter and 2 bytes per frozen parameter, with decimal GB. The accelerator offers 48 GB, of which 16 GB is reserved for activations and workspace.
+7. **Sizing an adapter run on a fixed memory budget (Intermediate).** A hypothetical base model has 20 billion parameters. The run attaches rank-32 adapters to four matrices in each of 48 layers, and each adapted matrix has 6,144 input and 6,144 output coordinates. Use the chapter's convention of `{python} AdapterStateInventory.per_parameter_str` of state per trainable parameter and `{python} AdapterStateInventory.frozen_bytes_str` per frozen parameter, with decimal GB. The accelerator offers 48 GB, of which 16 GB is reserved for activations and workspace.
 
     a. Compute the adapter parameter count, its fraction of the base, and the parameter state of full fine-tuning and of the adapter run. Decide whether either fits the remaining budget.
     b. Store the frozen base at 4 bits per parameter plus 0.5 bits per parameter of quantization metadata. Recompute the adapter run's parameter state, decide whether it fits, and compute what doubling the rank would add.
-    c. Five agent roles each need their own adaptation. With every weight stored at 2 bytes per parameter, compare five full-weight copies with one shared base plus five adapters, and state what the shared base does not provide between roles.
+    c. Five agent roles each need their own adaptation. With every weight stored at `{python} AdapterStateInventory.frozen_bytes_str` per parameter, compare five full-weight copies with one shared base plus five adapters, and state what the shared base does not provide between roles.
 
-8. **Context distillation for the support agent (Advanced).** The support agent runs short sessions under concurrency, so its binding constraint is per-turn input and response latency rather than the long observations that dominate the repair corpus. Each turn's input carries a 3,000-token procedural checklist, a 1,500-token refund policy that changes weekly, and about 1,500 tokens of conversation and customer record. Sessions average four turns, and the deployment serves 2 million sessions per month. Input tokens cost \$2 per million, and a cached prefix is billed at one tenth of that rate. Each redistillation, a training run plus the release evaluation, costs \$15,000, and the checklist is revised once a month.
+8. **Context distillation for the support agent (Advanced).** The support agent runs short sessions under concurrency, so its limiting constraint is per-turn input and response latency rather than the long observations that dominate the repair corpus. Each turn's input carries a 3,000-token procedural checklist, a 1,500-token refund policy that changes weekly, and about 1,500 tokens of conversation and customer record. Sessions average four turns, and the deployment serves 2 million sessions per month. Input tokens cost \$2 per million, and a cached prefix is billed at one tenth of that rate. Each redistillation, a training run plus the release evaluation, costs \$15,000, and the checklist is revised once a month.
 
     a. Using @tbl-vol3-fine-tuning-scope, decide which of the three input segments may be distilled into the weights and which must stay in context.
     b. Compute the monthly input tokens and spend that distilling the checklist removes, first with no prefix caching and then with the stable prefix always billed at the cached rate. Compute the net monthly saving after redistillation in each case, and the number of checklist revisions per month at which the uncached saving reaches zero.
@@ -1677,7 +1735,7 @@ Every value in these exercises is a hypothetical problem input chosen for round 
 
     a. Compute $\CostPerAcceptedTask$ for each policy in the per-attempt form of @eq-vol3-cost-per-accepted-task, and the largest mean attempt cost at which the candidate would match the baseline.
     b. Using a normal approximation for independent trials, compute the standard error of the difference in acceptance rates and the difference measured in standard errors.
-    c. Interpret the pattern in SFA and PRE, and redesign the release gate. Name what the decision should be now, which measurements must be added or repeated, and which training change to test first.
+    c. Interpret the pattern in SFA and PRE, and redesign the release check. Name what the decision should be now, which measurements must be added or repeated, and which training change to test first.
     d. Suppose the two arms in fact ran on the same 500 tasks. State what record the paired comparison of @sec-vol3-evaluation-paired and @sec-vol3-evaluation-rigor needs beyond the two acceptance rates, and explain how the count of discordant tasks could make the difference in part (b) more or less convincing than the independent-trials calculation suggests.
 
 ::: {.callout-chapter-connection title="From admitted responses to reward-scored interaction"}

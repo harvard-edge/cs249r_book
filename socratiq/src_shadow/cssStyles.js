@@ -1,3 +1,6 @@
+// All styles for the Study tools shadow root, as one string that index.js injects.
+// Tailwind utilities, KaTeX and Boarding.js styles come first so the rules here win.
+
 import utilities from './resources/study-utilities.css?inline';
 import katex from 'katex/dist/katex.min.css?inline';
 import {boardingStyles} from './js/libs/utils/boarding-styles.js';
@@ -1140,7 +1143,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
 }
 
 
-
 @keyframes slideIn_2 {
     from {
         transform: translateX(100%);
@@ -1448,7 +1450,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
 /* Existing Chart.js labels use a dark ink color; keep their drawing surface light. */
 :host([data-socratiq-theme="dark"]) .stats-body canvas { background-color: white; }
 /* These sibling overlays must cover the workspace's z-9999 wrapper. */
-.stats-modal, .verification-modal, #socratiq-knowledge-graph-modal, #helpModal {
+.stats-modal, .verification-modal, #socratiq-knowledge-graph-modal, #helpModalOverlay, #myModal {
   z-index: 100001 !important;
 }
 #chapterList button[data-chapter] { gap: 8px; }
@@ -1553,25 +1555,3 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
 }
 
 `
-
-// function adjustMessageContainerWidth() {
-//   const textSelectionMenu = document.querySelector('#text-selection-menu');
-//   const toggleButton = document.querySelector('#toggleButton');
-//   const messageContainer = document.querySelector('#message-container');
-  
-//   if (textSelectionMenu && toggleButton && messageContainer) {
-//       const menuWidth = textSelectionMenu.offsetWidth;
-//       const buttonWidth = toggleButton.offsetWidth;
-//       messageContainer.style.width = `${menuWidth - buttonWidth}px`;
-//   }
-// }
-
-// // Call this function:
-// // 1. After the menu is created
-// // 2. On window resize
-// // 3. When toggle button visibility changes
-
-// window.addEventListener('resize', adjustMessageContainerWidth);
-
-// // Add to your initialization code
-// adjustMessageContainerWidth();

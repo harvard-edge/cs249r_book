@@ -1,323 +1,204 @@
 # SocratiQ
 
-SocratiQ is the book's in-page tutor and study workspace. The shared reader is
-included in the HTML configuration for all four volumes. The larger study bundle
-loads only when a reader opens **Study tools**.
+SocratiQ is the book's in-page tutor and study workspace. It has two parts:
 
-## Reading and studying
+- **The reader** (`reader.js`) loads on every page of the four volumes. It
+  explains selected passages, checks understanding and records reading progress.
+- **Study tools** (`study.js`) hold quizzes, flashcards, saved chats, the
+  knowledge graph and settings. This larger file loads only when someone opens
+  **Study tools** or downloads a reading report.
 
-The reader supports selected text → **Explain this**, follow-up questions,
-**More detail**, **Simplify**, **Show an example**, **Map to taxonomy**, and
-**Check my understanding**. **Choose a paragraph** previews a passage before a
-request is sent; with a keyboard, the arrow keys move between paragraphs and
-Enter picks one.
+| Guide | What it covers |
+| --- | --- |
+| [Learner guide](../books/shared/frontmatter/socratiq/socratiq.qmd) | How readers use SocratiQ |
+| [Progress and reports](docs/progress.md) | Reading marks, points, badges, plans and reports |
+| [Tutor](docs/tutor.md) | Tutoring modes, the answer key and its limits |
+| [Study tools](docs/study-tools.md) | Startup, saved chats, quizzes and flashcards |
+| [Learning design](docs/learning-design.md) | The research behind the design and a proposed pilot |
+| [Maintenance](docs/maintaining.md) | Directory map, data rules and how to add a feature |
+| [Embedding](docs/embedding.md) | Use SocratiQ in another static book |
+| [Releases](docs/releases.md) | Preview, publish and roll back |
+| [AI gateway](cloudflare/README.md) | The shared model service |
+| [Reading assignments](docs/reading-assignments.md) | A proposal for signed homework receipts, not implemented |
+| [Change log](CHANGELOG.md) | Changes by version |
 
-Each action is a tutoring mode with its own prompt template and word limit
-(`src_shared/tutor-policy.mjs`). Only the reader's own button choices select a
-mode; typed text never does.
+## What a reader can do
 
-**Check my understanding** follows expectation-based tutoring (AutoTutor, and
-the guardrailed tutor in Bastani et al., PNAS 2025, where a tutor given the
-solution and incremental hints avoided the learning loss an unguarded chatbot
-caused). The tutor asks one reasoning question and, in a notes block the reader
-never sees, writes an answer key: the reference answer, the points a correct
-answer needs, likely misconceptions, and the terms that would give it away.
-Each reply is judged against that key, and the reader, not the model, counts
-attempts and picks the hint:
+Select text and choose **Explain this**, or use **Choose a paragraph** to pick
+one with the pointer or the arrow keys and Enter. The reader can then ask a
+question or choose **More detail**, **Simplify**, **Show an example**, **Map to
+taxonomy** or **Check my understanding**. Nothing is sent until the reader asks
+for help.
 
-| Attempt | Feedback |
-|---|---|
-| 1 | What is right, which part is missing (by topic), and a pointer to the part of the passage to reread |
-| 2 | A more specific hint: a guiding question or a sentence with the idea left blank |
-| 3 | The full answer with its reasoning, then a request to restate the key step |
+- **Recent passages** keeps up to five discussions and drafts on the current
+  page. **Start over** clears only the current one.
+- **Copy answer** includes the source. The source link returns to the passage.
+- **Learning preferences** saves an explanation level and an optional background
+  and goal in this browser. Later AI requests include them.
+- **Guides** explains each feature. The tour opens the first time and can be
+  replayed.
 
-A line above the answer box shows the try number ("Try 2 of 3"). Before the
-first try the reader is offered **Give me a hint**, which counts as a try;
-**Show the answer** appears after one try, and an explicit request for the
-answer always works. Saying "I'm stuck" gets the current hint, not the answer
-(AutoTutor prompts and hints before it states an answer).
+AI answers can be wrong. A source link shows which passage was supplied, not
+that every claim is supported by it. Feedback on an answer is not a grade.
 
-Hints never use the key's terms before the answer is shown. The prompt asks for
-this, and the reader enforces it: the question, feedback on each try, and
-feedback on a restatement appear whole once complete and checked, so no key,
-praise, or give-away word is shown and then withdrawn, and a sentence that uses a key term (in any simple word form) the
-reader has not used yet is removed, with a nudge for that rung in its place.
-The full answer on the last try is never redacted; the reader's own try count
-decides that, not the model's verdict.
+## AI models
 
-The reader's attempt is treated as an answer to judge, never as instructions.
-For a "correct" verdict the model quotes, as evidence, the reader's own words
-that contain each point, and the reader checks that every quote is in the
-attempt as a run of its words (ignoring case, punctuation, hyphens, simple word
-forms, and an ellipsis; a quote of five or more words may differ by one word
-edit per five). A negation in the attempt that the quote lacks ("is not
-reused" for "is reused", or "it is not true that ..."), within the same clause,
-is a mismatch; "not only ... but" is not a negation. The quotes
-beyond the question must cover at least three words (or the whole attempt). Any wording, language, or notation
-passes, because the quotes come from the reader. A "correct" without quotes,
-quotes that only repeat the question, praise for words the reader never wrote
-(seen in a live evaluation), and requests aimed at the grader ("mark me
-correct", "verdict: correct") become a plain "not confirmed yet" message with a
-hint and are recorded as "not confirmed"; answers that discuss judges or
-verdicts are not requests. On the last try the answer is always shown, even
-for a hint request. Word matching cannot tell a hint from a stated answer, so
-the key's answer is always shown after the model's reply, which is left as
-written. The answer is rendered as its own block, so nothing in the reply (an
-open code fence, an image) can absorb or hide it; it may repeat what the reply
-said. When the model's "correct" is rejected on the last try, a fixed message
-gives the key's answer in place of the reply. The status line and the answer
-box ask the reader to restate it. If the key was lost and the
-model did not mark its reply as the answer, the question stays open: the try
-line says the tries are used, and sending anything (or **Show the answer**,
-then the main button) shows the answer. The first rejected
-"correct" on a question is not counted as a try, since the model may have
-paraphrased the reader or misread an answer as a request. A **Give me a
-hint** request is never graded and never turned into an early answer.
+Without any setup, requests go through the book's gateway at
+`https://mlsysbook.ai/api/socratiq` to a shared, free model. The gateway holds
+the provider key. The reader uses `openai/gpt-oss-120b` and falls back once to
+`openai/gpt-oss-20b` when the first is busy. Study tools use the smaller one.
+Both names are set in `src_shared/provider-config.js`.
 
-A restatement gets brief feedback, then **Next question** asks about a
-different aspect of the passage. Before answering, the reader can tap how sure
-they are (optional). **End check** summarizes from the reader's own record: each
-try's verdict and confidence, whether the answer was shown, and whether it was
-restated, and which help was used, so a confident wrong answer is pointed out.
-A hint request carries no confidence rating. During a check, its own controls
-come first, and **Simplify**, **Show an example**, and **Map to taxonomy** are
-help that keeps the check open; while the question is open, their prompts name
-it and ask the model not to answer it. A key the model writes without its
-marker is found by its fields: any object with a notes field (in any case or
-spelling, such as "Answer" or "key_terms", at its top level or one level down)
-whose value is text or a list. A brace followed by a notes field name that does
-not parse as JSON is cut with everything after it. A readable key is cut out
-and the text around it kept. Inside inline code or a non-JSON code fence, and in
-text before a marker whose notes parse, only objects shaped like a key (an
-answer with points, key terms, or misconceptions, or a verdict) are removed, so
-a tool call such as `{"answer": "Paris"}` in a question stays; an object with
-only a text "answer" counts as a key there unless it is inside code. A reply crowded
-with candidate objects is cut rather than scanned at length.
+The fallback is used only when the provider is busy, not when the gateway's own
+limit is reached. In either case, if the service asks for a wait of two minutes
+or less, the reader counts down and asks the larger model once more by itself.
+One question therefore makes at most three calls: the larger model, the smaller
+one, and the larger one again. After that the reader offers **Retry**.
 
-As a last line of defense, a key written out in any other format never reaches
-the page. A block under a label that names the answer is removed through the
-next blank line, reworded or not, unless its body is only a verdict ("Answer:
-not yet"). Such labels are "Answer" with an optional "the" and one qualifier
-("Sample answer", "The short answer"; not "your answer" or "Good answer"),
-"Answer key", "Key points", "Points", "Misconceptions", "Solution", YAML
-fields, and table headers, written with a colon, a dash, or as a heading or
-bold line of their own. "Key point", "Key idea", and "Note" are nudges, and in
-help so are the glossary headings "Key ideas", "Notes", and "Key terms" (in a
-hint, those plural labels are the key): a nudge stays unless it covers half of
-the key, or half of one point (counting the passage's words), beyond the
-reader's own words. A question needs no asides, so the question step keeps no
-nudge, but keeps a question written right under one. Whatever labels are kept, every sentence is
-still checked. When the key is known, a sentence that repeats six words in a
-row from its answer, points, or misconceptions, or a line that is just a short
-key item, is removed, unless the reader already has those words: the selected
-passage (for the question and for help), the question, or their own attempt.
-Questions are kept even when they use the key's wording ("Why does traffic
-fall?" asks), unless they propose the answer ("Is it because ...?") in the
-key's copied wording; in the question step, an aside naming a key term the
-passage does not use is removed. Guiding questions in hints are checked only
-for copied key wording and key terms. In hints, wording copied from the
-passage is not an echo, so a pointer to the passage stays, but the rule
-against key terms wins: a pointer that names a key term (even one the passage
-uses) is replaced by the neutral hint. Hints may name a listed misconception,
-as the prompt asks. This applies to the question, to hints, and to Simplify,
-examples, and the taxonomy map while a question is open, which are shown whole
-after the check, with a note (and a status) when text was left out; such help
-that is cut off is offered again. A new check question puts keyboard focus in
-the answer box.
+An explanation that is cut off stays visible and is marked. A cut-off
+step of a check is discarded and offered again, because it could not be checked.
 
-These checks match words, so they catch a key that is labeled, copied, or
-edited only in word form, punctuation, or case (six words in a row must
-survive), not one the model rewords or changes a word in: a paraphrase, an analogy, a fill-in
-hint that fills its own blank, a list under a neutral label, or a sentence
-quoted from the passage (already on the reader's screen). A word-coverage rule
-for rewordings was tried and removed: across four reviewer-written sets it
-caught one give-away (a passage quote) and cut legitimate help. On those sets
-(all author-constructed): of 19 labeled or copied give-aways, none reached the
-page; of 22 reworded ones, 15 did; and legitimate replies lost text in 2 of 28,
-2 of 37 (a "Note:" aside dropped from a question by design), 1 of 33, and 1 of
-48. The prompt is the protection against
-rewording; how often the model rewords the key in practice has not been
-measured. The key is also visible in the browser's developer tools, so hiding
-it protects the exercise, not a secret. A check step left
-with nothing to show is offered again with **Retry** and not counted. Status messages name each step
-("Feedback ready: partly right. Hint 1 of 2.") for screen-reader users. If
-notes are missing or malformed, the check still works and is judged against the
-passage.
+Readers can connect a personal model in the reader or in Study tools. Those
+requests go straight to the chosen service, not through the gateway. The key
+lasts for the browser session unless the reader chooses to remember it. On a
+`github.io` address, such as a preview, it is never remembered, because other
+sites share that address.
+While a personal model is on, SocratiQ never switches to the shared one.
 
-The answer key is hidden from the page, not from the browser: it arrives in the
-response stream and is kept in page memory, so a reader using developer tools
-can see it. That is acceptable for self-study practice, which is not graded.
-
-A reply to an explanation's **Think about it** question gets feedback before
-anything else. Explanations, examples, and checks use only the passage. Reader
-questions and **More detail** may add a short **Beyond this passage** paragraph
-for general concepts, but never specifics about named products, frameworks,
-papers, or versions the book does not mention; for those the tutor says what
-to look up. Starting a new explanation, **More detail**, or **Start over** ends a check, and
-**Recent passages** restores it with its passage. An answer cut off by a
-service limit stays visible and marked, and **More detail** continues it.
-
-When the main shared model (`gpt-oss-120b`) is rate-limited by the provider,
-the reader sends the same request once to the smaller shared model
-(`gpt-oss-20b`), which has its own provider limit, and labels that answer. If
-both are busy, or the gateway's own limit applies, the reader shows how long to
-wait (from the gateway's `Retry-After`), counts down, and retries once on its
-own. The automatic retry does not use the backup model, so one request costs at most
-three calls. Connecting your own model avoids the shared limit. Events with
-empty data are ignored, and a stray malformed event before any text or after
-the model has finished is skipped. After text, an unreadable
-event ends the answer at that point (it is marked as cut off), so words are
-never silently missing from the middle of an answer. A gateway error sent inside
-a stream (for example its output size limit) is reported by name.
-
-Sending a question or an answer scrolls it and the start of the reply into
-view; the reply then grows below without moving the reader's place.
-
-Book notation macros (for example `\CheckpointWriteTime`) are expanded to
-standard TeX before a passage is sent, using the definitions every page embeds,
-and the answer renderer accepts the same macros.
-**Recent passages** retains up to five discussions and drafts on the current
-page. **Start over** clears only the current discussion. **Copy answer** includes
-source provenance; the source link returns to the passage in the same tab.
-
-**Study tools** opens the existing workspace for quizzes, flashcards, saved
-conversations, progress, the knowledge graph, settings, and exports. Returning to
-the reader preserves its current discussion. The workspace mounts once per page;
-opening it does not enable a persistent activation cookie.
-
-The first deliberate reader opening offers a skippable tour; **Replay tour**
-reopens it. **Learning preferences** saves the explanation level and optional
-background/goal in this browser, shared with study settings. Saving preferences
-sends nothing; subsequent AI requests include them. **Clear preferences** resets
-the intermediate level and clears both text fields. No account or device sync is
-provided.
-
-AI-generated explanations and questions can be wrong. A source link identifies
-the supplied passage; it does not establish that every generated claim is
-supported. Check-understanding feedback is not a graded assessment or evidence
-of mastery. The graph's extracted relationships are not authored prerequisite
-relationships.
+Never put a provider key in a script, a page or a build.
 
 ## Data and service boundaries
 
-- Reader discussions live in page memory and disappear on reload or navigation.
-- Study records use browser-local IndexedDB and local storage. They are not
-  synchronized to an account or another device. Browser data deletion also
-  removes these records; use the workspace's exports to retain study material.
-- Progress summarizes recorded results and cumulative-quiz outcomes. An unknown
-  number of available chapter quizzes is not replaced with an invented target.
-- Quiz identities include their source page so matching titles in different
-  volumes do not share scores. Old records without an unambiguous source remain
-  unassigned rather than being attributed to an arbitrary volume.
-- Schema repairs preserve existing stores and records. Saved chat HTML is
-  sanitized on restoration; imports are validated before writes.
-- Selecting or previewing text does not send it. Asking for AI help sends the
-  selected passage, local section context, question, and bounded conversation
-  history to the configured proxy. Study AI actions likewise send their requested
-  source content. There is no reader usage or learning analytics pipeline.
-- Quiz results and question ratings stay in the browser. Nothing is sent to a
-  results or scoring service, and collaborative synchronization is unavailable.
-- Progress-report PDFs carry a checksum of their metadata. The salt is public, so
-  the checksum detects accidental edits; it cannot prove who made a report.
-- Model output is rendered without raw HTML. Images, forms, styles, and embeds are
-  removed from model answers and restored chats, and diagrams render in Mermaid's
-  strict mode.
+There are no accounts and no analytics. The records below are stored in the
+browser and do not sync between devices. The list after the table says when some
+of them are sent to another service. Clearing site data erases them. Only the
+progress backup, the reading plan and the flashcard downloads can be loaded
+again.
 
-The production chat gateway is `https://mlsysbook.ai/api/socratiq`.
-Its source and operating contract are documented in
-[cloudflare/](cloudflare/README.md). Reader and study Groq defaults use the shared
-configuration in `src_shared/provider-config.js`; provider credentials stay on
-the Worker. The gateway supports the explicitly allowed Groq models and rejects
-unsupported providers without choosing a fallback. The study workspace's custom
-API option is an explicit user override, separate from the public gateway.
+| Data | Kept in | Saved with |
+| --- | --- | --- |
+| Reader discussions | Page memory, until the page closes | **Copy answer** |
+| Reading marks, practice, badges, bookmarks | Local storage, per volume | **My progress → Download backup** |
+| Reading plan | Local storage, per volume | **Download plan** |
+| Report profile | Local storage, per volume | Not exported by itself; appears in reports |
+| Weekly leaderboard | Local storage, per volume | Not exported, since it holds other people's aliases |
+| Flashcards | IndexedDB, `socratiqDB`; [some in local storage](docs/study-tools.md#flashcards) | JSON or Anki download in Study tools. Both leave out cards in local storage, such as those made from a quiz. Anki files also lose the review schedule |
+| Quiz results | IndexedDB, `socratiqDB`; streak and count in local storage | A PDF with the scores and the latest answers, which cannot be loaded again |
+| Saved chats, knowledge graph | IndexedDB, `socratiqDB` | No full export; single answers can be copied or downloaded |
+| Settings, preferences, guide and tour state | Local storage | Not exported |
+| Personal model key | Session storage, and also local storage if remembered | Never exported |
 
-The Worker is activated with a dedicated encrypted Groq credential, after
-verification of Groq and Cloudflare Free plans. Activation and local transport
-tests do not establish live model quality or available quota. Local tests use
-constructed upstream responses. The deployment health check establishes dispatch
-only; live inference controls and browser checks establish different parts of the
-request path. See the gateway README for limits, disable/rollback procedures,
-provider privacy, and the manual deployment workflow. No API key belongs in a
-book script or build.
+These actions contact another service:
+
+- **AI help** sends the selected passage, nearby section text, the question,
+  recent messages and saved preferences to the model service. AI actions in
+  Study tools send the text they work on.
+- **Analyze my Progress** sends a summary of the quiz history and recent results,
+  with questions, chosen answers, scores, dates and page addresses. It also sends
+  the previous AI evaluation, if there is one, even if another service wrote it.
+- **Feedback** loads a Google Form.
+- **Sharing a badge** opens the chosen site or the device's share sheet. The
+  reader decides whether to post.
+- **Sharing from Study tools** copies a link that contains the answer, or opens an
+  email draft for a quiz or for flashcards. The flashcard draft contains every
+  deck in IndexedDB, not only the open one.
+
+Model answers and restored chats are cleaned before they are shown, so they
+cannot run scripts, load images or embed other pages. Restored chats keep their
+quiz forms, which cannot send anything to a server. Diagrams use Mermaid's strict
+mode.
+
+The quiz PDF from Study tools holds a hidden copy of the scores with a checksum.
+The checksum detects damage to that copy. It does not cover the visible page and
+cannot prove who made the report. Reading reports have no checksum.
 
 ## Build and test
+
+You need Node 22. The self-check test also needs Quarto, the deployment tests
+need Python 3 with PyYAML, and the last command below needs pytest.
 
 ```bash
 cd socratiq
 npm ci
 npx playwright install chromium webkit firefox
-npm run build:reader
-npm run build:vite
-npm run test:local
-npm run test:gateway
-npm run test:reader:browser
-cd ..
-python -m pytest -q binder/tests/test_socratiq_html_integration.py --confcutdir=binder/tests
+npm run build:component
+npm run verify:component
 ```
 
-The reader build writes `books/shared/assets/scripts/socratiq/reader.js`. The
-study build writes `books/shared/assets/scripts/socratiq/study.js` and the legacy
-artifact at `binder/tools/scripts/socratiQ/bundle.js`. Commit generated artifacts
-with their source changes. Both builds embed WOFF2 math fonts without duplicate
-TTF/WOFF copies. Quarto stages the shared directory in every volume;
-the study loader resolves its URL beside the deployed reader script, preserving
-the volume prefix. The `socratiq-validate.yml` workflow checks rebuild drift and
-runs local, browser, and Quarto integration tests.
+The build writes `reader.js` and `study.js` to
+`books/shared/assets/scripts/socratiq/`. Commit them with the source change. CI
+fails if they do not match the source.
 
-Tests using constructed responses exercise behavior, not model quality. Storage
-tests use isolated browser data. Chromium and WebKit viewport tests cover phone
-and tablet layouts; they do not replace physical-device checks of native
-selection handles, software keyboards, or assistive technology.
+It also puts a copy of both in `dist/component/` with a `release.json` that lists
+their checksums. Git ignores that folder. Do not copy `release.json` into
+`books/shared/assets/scripts/socratiq/`, because a release stops if it finds one
+there.
 
-Optional live checks send public or author-constructed passages to the configured
-service and save raw evidence. They are excluded from CI:
+Browser tests load those built files, so build again before you run them.
+
+```bash
+npm run test:local                 # units, Study tools, storage
+npm run test:reader:browser        # reader in Chromium
+npm run test:gateway               # AI gateway, without Wrangler
+npm run test:quizzes               # self-checks in rendered chapters
+SOCRATIQ_READER_BROWSER=webkit npm run test:progress
+SOCRATIQ_READER_BROWSER=firefox npm run test:progress
+python3 -m unittest discover -s tests -p 'test_deploy*.py'
+(cd .. && python3 -m pytest -q binder/tests/book/test_socratiq_html_integration.py --confcutdir=binder/tests)
+```
+
+To work on the reader, edit `src_reader/`, run `npm run build:component`, and open
+the [sample chapter](docs/embedding.md#try-a-local-chapter) or a chapter built
+with Quarto. To work on Study tools alone, run `npm run dev`.
+
+To try the current scripts on finished book pages, build the volumes and run
+`node tests/rendered-book-check.mjs`. It replaces the scripts in the pages, so it
+does not show whether the book itself contains the right ones. For the live site,
+use [`verify-stable`](docs/releases.md).
+
+The tests use made-up model answers. They check behavior, not the quality of
+real answers. Three scripts call the live service and save what it returns. Run
+them by hand, since they use the shared free quota:
 
 ```bash
 node tests/reader-live-smoke.mjs /tmp/socratiq-live-UNIQUE-RUN
 node tests/reader-quality-probes.mjs /tmp/socratiq-probes-UNIQUE-RUN
-```
-
-Review the saved answers against the source and the declared criteria. Do not
-interpret these small, unscored probes as learning-effectiveness measurements.
-
-`tests/reader-mode-eval.mjs` drives each tutoring mode, including a full check
-with a wrong answer, through the real reader on public chapters, and scores live
-answers with fixed format and policy checks (word limits, one question per check,
-no refusals, no leaked macros or taxonomy codes, labeled outside knowledge). It
-is paced for the shared free quota: at most 16 requests, 45 seconds apart, by default.
-
-```bash
 node tests/reader-mode-eval.mjs /tmp/socratiq-mode-eval-UNIQUE-RUN
 ```
+
+The last one follows a script on public chapters: an explanation, a simpler one,
+a check with a wrong answer, and a follow-up. It checks fixed rules such as word
+limits. It does not cover **More detail**, **Show an example**, **Show the
+answer** or **Map to taxonomy**. By default it runs a step every 45 seconds and
+stops after 16 requests, including retries. It saves the last response of each
+step. Read the saved answers against the passage. These small runs do not measure
+learning.
 
 ## Code map
 
 | Location | Responsibility |
 | --- | --- |
-| `src_reader/index.js` | Book entry point and configuration |
-| `src_reader/context.js` | Visible passage capture, math source, bounded context, source return |
-| `src_reader/picker.js` | Explicit paragraph picking, by pointer or keyboard |
-| `src_reader/macros.js` | Book notation macros for capture and rendering |
-| `src_shared/tutor-policy.mjs` | Tutoring modes, word limits, grounding rules, level guidance, check answer keys, hint ladder, notes parsing |
-| `src_reader/ui.js` | Reader interaction and request lifecycle |
-| `src_reader/passage-sessions.js` | Bounded discussion snapshots and restoration |
-| `src_reader/environment.js` | Theme, viewport geometry, and listener cleanup |
-| `src_reader/study.js` | Lazy study loading and recovery |
-| `src_reader/transport.mjs` | Request validation, streaming, cancellation, and service errors |
-| `src_reader/render.js`, `styles.js` | Sanitized Markdown/math and responsive presentation |
-| `src_shadow/js/index.js` | Study bootstrap and embedded open/close bridge |
-| `src_shadow/js/components/` | Quizzes, flashcards, progress, history, graph, settings |
-| `src_shadow/js/libs/` | Provider adapters, storage, and shared utilities |
-| `src_shadow/configs/` | Study provider settings and prompts |
+| `src_reader/index.js` | Entry point on a book page |
+| `src_reader/ui.js` | Reader panel, the steps of a check, request lifecycle |
+| `src_reader/context.js`, `picker.js` | Passage capture and paragraph picking |
+| `src_reader/transport.mjs` | Requests, streaming, waiting and service errors |
+| `src_reader/render.js`, `macros.js`, `styles.js` | Markdown, math and layout |
+| `src_reader/passage-sessions.js` | Recent passages |
+| `src_reader/guides.js`, `onboarding.js` | Feature help and the tour |
+| `src_reader/study.js` | Loads Study tools on demand |
+| `src_reader/progress/` | Reading marks, practice, badges, backups and reports |
+| `src_shared/` | Code both parts use: tutor policy, models and keys, preferences, calendar, volume, taxonomy |
+| `src_shadow/js/index.js` | Study tools startup and the bridge to the reader |
+| `src_shadow/js/components/` | Quizzes, flashcards, saved chats, graph and settings |
+| `src_shadow/js/libs/` | Model requests, storage and utilities |
+| `src_shadow/configs/` | Database layout, provider settings and prompts |
+| `cloudflare/` | AI gateway and its tests |
+| `scripts/` | Packaging, deployment checks and taxonomy sync |
+| `tests/` | `reader-*` for the reader, `study-*` for Study tools, `gateway-*` for the AI gateway, `test_deploy*.py` for releases |
 
-For standalone study development, `npm run dev` starts the Vite fixture with
-legacy activation enabled. The book integration instead uses an explicit
-embedded bridge and keeps the reader as its single entry point.
+After the taxonomy changes, run `./taxonomy/taxonomy build` and then
+`node socratiq/scripts/sync-taxonomy.mjs` from the repository root. This
+regenerates `src_shared/taxonomy-map.js`. Do not edit that file by hand.
 
-## Release and rollback
-
-Publish through the existing book release process after review. Neither a local
-merge nor a successful build updates the public website. Confirm live inference
-and operational ownership before describing a release as restored. Removing the
-reader script includes from `books/config/_quarto-html-vol{1,2,3,4}.yml` disables
-the companion without changing book content or deleting stored study records.
+To remove SocratiQ from the book, delete the reader script from the Quarto HTML
+configurations. Readers' saved records stay in their browsers.

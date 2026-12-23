@@ -1,3 +1,6 @@
+// Toast notifications for flashcard loads and saves. Used by the localStorage
+// handler; the IndexedDB handler replaces it with a silent stub.
+// Messages are inserted as HTML, so callers must not pass untrusted text.
 export class UINotificationHandler {
     constructor(modal) {
         this.modal = modal;
@@ -28,52 +31,11 @@ export class UINotificationHandler {
         }
     }
 
-    showSavingNotification(message = 'Saving...') {
-        const notification = document.createElement('div');
-        const id = 'notification-' + Date.now();
-        notification.id = id;
-        notification.style.cssText = `
-            background: white;
-            border-radius: 6px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-            padding: 12px 16px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            min-width: 200px;
-            animation: slideIn 0.3s ease-out;
-        `;
-        notification.innerHTML = `
-            <style>
-                @keyframes slideIn {
-                    from { transform: translateX(100%); opacity: 0; }
-                    to { transform: translateX(0); opacity: 1; }
-                }
-                @keyframes spin {
-                    to { transform: rotate(360deg); }
-                }
-                .sr-spinner {
-                    width: 16px;
-                    height: 16px;
-                    border: 2px solid #e2e8f0;
-                    border-top-color: #8e1537;
-                    border-radius: 50%;
-                    animation: spin 0.8s linear infinite;
-                }
-            </style>
-            <div class="sr-spinner"></div>
-            <span style="color: #4b5563;">${message}</span>
-        `;
-        
-        const container = (this.shadowRoot || document).querySelector('#sr-notification-container');
-        container.appendChild(notification);
-        return id;
-    }
-
+    // Turns a loading toast into a result message that disappears after 3 seconds.
+    // Does nothing when id is empty or the toast is gone.
     updateNotification(id, message, type = 'success') {
         if (!id) return;
         
-        // Clear existing timeout
         if (this.activeNotifications.has(id)) {
             clearTimeout(this.activeNotifications.get(id));
             this.activeNotifications.delete(id);
@@ -97,7 +59,6 @@ export class UINotificationHandler {
                 </div>
             `;
             
-            // Remove after delay (for success/error messages)
             const timeout = setTimeout(() => {
                 this.removeLoadingState(id);
             }, 3000);
@@ -106,6 +67,7 @@ export class UINotificationHandler {
         }
     }
 
+    // Shows a spinner and returns its id for updateNotification or removeLoadingState.
     showLoadingState(message = 'Loading...') {
         const container = (this.shadowRoot || document).querySelector('#sr-notification-container');
         if (!container) {
@@ -157,7 +119,7 @@ export class UINotificationHandler {
         
         container.appendChild(notification);
 
-        // Set maximum timeout of 5 seconds - silently remove the loading state
+        // Remove the toast after 10 seconds even if the caller never finishes it.
         const timeout = setTimeout(() => {
             this.removeLoadingState(id);
         }, 10000);
@@ -167,7 +129,6 @@ export class UINotificationHandler {
     }
 
     removeLoadingState(id) {
-        // Clear any existing timeout
         if (this.activeNotifications.has(id)) {
             clearTimeout(this.activeNotifications.get(id));
             this.activeNotifications.delete(id);

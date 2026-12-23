@@ -5,7 +5,7 @@
 The 1969 XOR crisis had killed neural network research. Then in 1986, **Rumelhart, Hinton, and Williams** published "Learning representations by back-propagating errors," showing that:
 1. Multi-layer networks CAN solve complex problems
 2. Backpropagation makes them trainable
-3. They work on REAL-WORLD data (not just toy problems)
+3. They learn useful internal representations
 
 This paper **ended the AI Winter** and launched modern deep learning. Now it's your turn to recreate that breakthrough using YOUR Tiny🔥Torch!
 
@@ -13,7 +13,7 @@ This paper **ended the AI Winter** and launched modern deep learning. Now it's y
 
 Multi-layer perceptrons (MLPs) on non-linear and image classification tasks:
 1. **XOR Solved** - Use hidden layers plus backpropagation to solve the 1969 crisis
-2. **TinyDigits** - Learn hierarchical features on 8×8 handwritten digits
+2. **TinyDigits** - Learn features on 8×8 handwritten digits
 
 ## Required Modules
 
@@ -56,7 +56,7 @@ This milestone uses **progressive scaling** with 2 scripts:
 - **Dataset:** TinyDigits (1000 train + 200 test, 8×8 images)
 - **Architecture:** Input(64) → Linear(64→32) → ReLU → Linear(32→10)
 - **Expected:** 81-83% test accuracy (the gate is 75%); before training, YOUR `CrossEntropyLoss` must match NumPy on one batch
-- **Key Learning:** "MLPs can learn hierarchical features from images!"
+- **Key Learning:** "MLPs can learn features from images!"
 
 **Why TinyDigits First?**
 - Fast training = quick feedback loop
@@ -79,19 +79,17 @@ This milestone uses **progressive scaling** with 2 scripts:
 </tr>
 </thead>
 <tbody>
-<tr><td><b>01 (XOR Solved)</b></td><td>4 examples</td><td>N/A</td><td>small</td><td>→ 0.0</td><td>100%</td><td>&lt;1 min</td></tr>
-<tr><td><b>02 (TinyDigits)</b></td><td>1K train</td><td>8×8</td><td>~2.4K</td><td>&lt; 0.5</td><td>81-83%</td><td>3-5 min</td></tr>
+<tr><td><b>01 (XOR Solved)</b></td><td>100 noisy samples</td><td>N/A</td><td>small</td><td>→ 0.0</td><td>100%</td><td>&lt;1 min</td></tr>
+<tr><td><b>02 (TinyDigits)</b></td><td>1K train</td><td>8×8</td><td>~2.4K</td><td>~1.3</td><td>81-83%</td><td>seconds</td></tr>
 </tbody>
 </table>
 
-## Key Learning: Hierarchical Feature Learning
+## Key Learning: Learned Features
 
 MLPs don't just memorize - they learn useful internal representations:
 
 **Hidden Layer Discovers:**
-- Edge detectors (low-level features)
-- Curve patterns (mid-level features)
-- Digit-specific combinations (high-level features)
+- 32 weighted combinations of the 64 pixels, tuned to tell the digits apart
 
 This is **representation learning** - the foundation of deep learning's power.
 

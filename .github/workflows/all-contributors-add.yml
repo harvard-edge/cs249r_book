@@ -497,11 +497,14 @@ jobs:
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          USERNAME: ${{ steps.parse.outputs.username }}
+          TYPES_JSON: ${{ steps.parse.outputs.types }}
+          PROJECTS_JSON: ${{ steps.parse.outputs.projects }}
         run: |
           python3 .github/workflows/contributors/add_contributor.py \
-            --username '${{ steps.parse.outputs.username }}' \
-            --types '${{ steps.parse.outputs.types }}' \
-            --projects '${{ steps.parse.outputs.projects }}'
+            --username "$USERNAME" \
+            --types "$TYPES_JSON" \
+            --projects "$PROJECTS_JSON"
 
       - name: Configure Git
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
@@ -513,15 +516,16 @@ jobs:
         if: steps.extract.outputs.should_run == 'true' && steps.parse.outputs.success == 'true'
         env:
           PROJECT_DIRS: ${{ env.PROJECT_DIRS }}
+          PROJECTS_JSON: ${{ steps.apply.outputs.updated_projects }}
+          USERNAME: ${{ steps.parse.outputs.username }}
+          TYPES_JSON: ${{ steps.parse.outputs.types }}
         run: |
-          PROJECTS_JSON='${{ steps.apply.outputs.updated_projects }}'
-          USERNAME="${{ steps.parse.outputs.username }}"
-          TYPES=$(echo '${{ steps.parse.outputs.types }}' | python3 -c "import sys,json; print(', '.join(json.load(sys.stdin)))")
-          PROJECTS_LIST=$(echo "$PROJECTS_JSON" | python3 -c "import sys,json; print(', '.join(json.load(sys.stdin)))")
+          TYPES=$(printf '%s' "$TYPES_JSON" | python3 -c "import sys,json; print(', '.join(json.load(sys.stdin)))")
+          PROJECTS_LIST=$(printf '%s' "$PROJECTS_JSON" | python3 -c "import sys,json; print(', '.join(json.load(sys.stdin)))")
 
           # Stage contributor files for each project, resolving project key →
           # on-disk directory via PROJECT_DIRS overrides (e.g. tinytorch → tinytorch).
-          DIRS=$(echo "$PROJECTS_JSON" | PROJECT_DIRS="$PROJECT_DIRS" python3 -c '
+          DIRS=$(printf '%s' "$PROJECTS_JSON" | PROJECT_DIRS="$PROJECT_DIRS" python3 -c '
           import json, os, sys
           projects = json.load(sys.stdin)
           overrides = {}
@@ -542,8 +546,8 @@ jobs:
             echo "No changes to commit"
           else
             git commit -m "docs: add @${USERNAME} as contributor for ${TYPES} (${PROJECTS_LIST})"
-            git pull --rebase origin ${{ env.TARGET_BRANCH }}
-            git push origin ${{ env.TARGET_BRANCH }}
+            git pull --rebase origin "$TARGET_BRANCH"
+            git push origin "$TARGET_BRANCH"
             echo "Changes committed and pushed!"
           fi
 
@@ -555,6 +559,11 @@ jobs:
         uses: actions/github-script@v9
         env:
           PROJECT_DIRS: ${{ env.PROJECT_DIRS }}
+          USERNAME: ${{ steps.parse.outputs.username }}
+          UPDATED_PROJECTS: ${{ steps.apply.outputs.updated_projects }}
+          PROJECT_SOURCE: ${{ steps.parse.outputs.project_source }}
+          TYPES_JSON: ${{ steps.parse.outputs.types }}
+          TRIGGER_LINE: ${{ steps.extract.outputs.trigger_line }}
         with:
           script: |
             await github.rest.reactions.createForIssueComment({
@@ -564,11 +573,11 @@ jobs:
               content: '+1'
             });
 
-            const username = '${{ steps.parse.outputs.username }}';
-            const projects = JSON.parse('${{ steps.apply.outputs.updated_projects }}');
-            const projectSource = '${{ steps.parse.outputs.project_source }}';
-            const types = JSON.parse('${{ steps.parse.outputs.types }}');
-            const triggerLine = `${{ steps.extract.outputs.trigger_line }}`;
+            const username = process.env.USERNAME || '';
+            const projects = JSON.parse(process.env.UPDATED_PROJECTS || '[]');
+            const projectSource = process.env.PROJECT_SOURCE || '';
+            const types = JSON.parse(process.env.TYPES_JSON || '[]');
+            const triggerLine = process.env.TRIGGER_LINE || '';
 
             // project key → on-disk directory (used in the file paths shown in the
             // success comment so they actually exist on disk, e.g. tinytorch → tinytorch).
@@ -620,14 +629,19 @@ jobs:
         uses: actions/github-script@v9
         env:
           PROJECTS: ${{ env.PROJECTS }}
+          PARSE_ERROR: ${{ steps.parse.outputs.error }}
+          TRIGGER_LINE: ${{ steps.extract.outputs.trigger_line }}
+          PROJECT_SOURCE: ${{ steps.parse.outputs.project_source }}
+          USERNAME: ${{ steps.parse.outputs.username }}
+          TYPES_JSON: ${{ steps.parse.outputs.types }}
         with:
           script: |
-            const error = '${{ steps.parse.outputs.error }}';
-            const triggerLine = `${{ steps.extract.outputs.trigger_line }}`;
+            const error = process.env.PARSE_ERROR || '';
+            const triggerLine = process.env.TRIGGER_LINE || '';
             const projects = process.env.PROJECTS.split(',');
-            const projectSource = '${{ steps.parse.outputs.project_source }}' || '';
-            const username = '${{ steps.parse.outputs.username }}' || '';
-            const typesRaw = '${{ steps.parse.outputs.types }}' || '[]';
+            const projectSource = process.env.PROJECT_SOURCE || '';
+            const username = process.env.USERNAME || '';
+            const typesRaw = process.env.TYPES_JSON || '[]';
             const types = (() => { try { return JSON.parse(typesRaw); } catch { return []; } })();
 
             let body;

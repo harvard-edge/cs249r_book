@@ -14,10 +14,10 @@ window.MLSysFigureLessons["original-v4-11-nonholonomic-base"]=async(root,context
  const follow=(x,y=H/2)=>{const scale=svg.getBoundingClientRect().width/W;canvas.scrollLeft=Math.max(0,(x-box.x)*scale-canvas.clientWidth/2);};
  const state=(values,text,detail)=>{root.dataset.values=JSON.stringify(values);live.textContent=text;explanation.textContent=detail;};
  if(svg.dataset.mlsysArtworkKind!=='png')throw Error('Reviewed nonholonomic PNG required');overlay.setAttribute('data-motion-object','current-base');
-const body=node('g'),cx=W*.6845,y0=H*.7083,yg=H*.2364,bw=W*.159,bh=H*.168;
+const body=node('g'),cx=W*.6893,y0=H*.7083,yg=H*.2364,bw=W*.151,bh=H*.168;
 body.append(node('rect',{x:-bw/2,y:-bh/2,width:bw,height:bh,fill:'#EEF3F1',stroke:'#1A4D3E','stroke-width':W*.003}));for(const s of[-1,1])body.append(node('rect',{x:-bw*.15,y:s*bh/2-bh*.07,width:bw*.3,height:bh*.14,fill:'#1A4D3E'}));body.append(node('path',{d:`M ${bw*.3} ${-bh*.13} L ${bw*.46} 0 L ${bw*.3} ${bh*.13} Z`,fill:'#1A4D3E'}));overlay.append(body);
 const active=node('text',{x:cx,y:y0+bh*.8,'text-anchor':'middle','font-size':W*.022,'font-weight':'700',fill:'#1A4D3E'},'current');overlay.append(active);
-const focusGuard=node('path',{fill:'none',stroke:'none','data-mlsys-focus':''}),cross=node('path',{d:`M ${W*.496} ${H*.43} l ${W*.025} ${H*.04} m 0 ${-H*.04} l ${-W*.025} ${H*.04}`,stroke:'#A51C30','stroke-width':W*.006});overlay.append(focusGuard,cross);
+const focusGuard=node('path',{fill:'none',stroke:'none','data-mlsys-focus':''}),cross=node('path',{d:`M ${W*.5086} ${H*.452} l ${W*.025} ${H*.04} m 0 ${-H*.04} l ${-W*.025} ${H*.04}`,stroke:'#A51C30','stroke-width':W*.006});overlay.append(focusGuard,cross);
  const key=document.createElement('p');key.className='v4life-key';key.textContent="Mobile shows the maneuver panel. Expand includes the original admissible-velocity panel.";
  let lastState=null;
  function camera(){const compact=matchMedia('(max-width:700px)').matches&&!root.closest('dialog')&&lastState&&!lastState.blocked&&(lastState.theta>0||lastState.offset>0);svg.setAttribute('viewBox',compact?`${W*.56} 0 ${W*.44} ${H}`:`0 0 ${W} ${H}`);syncRatio();}

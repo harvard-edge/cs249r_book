@@ -35,10 +35,10 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from ..core.discovery import AmbiguousChapterError, format_volume_display_name
-from ..core.parallel import BuildJob, BuildSession, JobResult, new_run_id, run_jobs
-from ..core.process import interrupts_as_keyboard_interrupt
-from ..core.workspace import take_snapshot
+from binder.cli.core.discovery import AmbiguousChapterError, format_volume_display_name
+from binder.cli.core.parallel import BuildJob, BuildSession, JobResult, new_run_id, run_jobs
+from binder.cli.core.process import interrupts_as_keyboard_interrupt
+from binder.cli.core.workspace import take_snapshot
 
 console = Console()
 

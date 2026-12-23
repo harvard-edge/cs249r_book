@@ -21,6 +21,55 @@ then allows multi-section reference span; render and cell-exec gates still apply
 This is not the unrelated mega-class anti-pattern (different output values in
 disconnected narratives hundreds of lines apart).
 
+## Where a printed number comes from
+
+| Where the number appears | How it gets there |
+|---|---|
+| Prose, captions, alt text, tables, equations | Inline `` `{python} Class.value_str` `` from a LEGO cell |
+| Quiz questions, choices and answers | The same inline reference inside a `.quiz` block, from a LEGO cell placed just before the section's questions |
+| Study sheets | `\val{key}`, computed by the sheet's `*_studysheet_numbers.py` |
+| SVG labels, plot data files, TikZ | Typed, and tied to the computation by a `check(...)` in a LEGO cell (most SVGs) or a pin in the folder's `*_pins.yml` |
+| Headings, callout titles, numbers written as words | Typed, with a `check(...)` in the LEGO cell that fails when the value changes |
+
+MLSysIM holds the core facts, such as machine constants and model and hardware
+specifications. Anything derived from them is computed in the cell that prints it.
+
+## Self-check questions
+
+A section's questions are its last blocks. The website gathers them into one
+self-check box; PDF and EPUB drop them. `books/shared/filters/quizzes.lua` does
+both, and stops the build when a question is malformed or misplaced.
+
+```markdown
+::: {.quiz type="mcq" answer="B"}
+Question text with `{python} Class.value_str`.
+
+a. First choice
+b. Second choice
+
+::: {.answer}
+Why B is right. The page adds "The correct answer is B." itself.
+
+*Learning Objective*: What the question practices.
+:::
+:::
+```
+
+- `type` is `mcq`, `tf`, `fill`, `short` or `order`. Only `mcq` has choices (two
+  to four, no blank lines between them) and an `answer` letter.
+- An answer that opens with a number escapes the period, `16\. Scores grow...`,
+  so Markdown does not read it as a list.
+- When a question uses a computed value, every number that depends on it comes
+  from the cell: in the question, the choices, and the answer. A number written
+  as a word gets a `check(...)`. Otherwise a changed input leaves the typed part
+  behind. `binder check code --scope quiz-choices` rejects a typed number in the choices.
+- Compute a wrong choice from the mistake it stands for (a forgotten factor, an
+  inverted ratio, a misplaced decimal point). When there is no such mistake,
+  type it in LOAD with `# distractor: no calculation behind it`.
+- SocratiQ recognizes a question by its text and choices. Rewording one makes it
+  look unanswered to readers who had answered it, so leave questions alone
+  unless the change is meant for them.
+
 ## Cell contract
 
 Each LEGO cell should include:
@@ -60,7 +109,7 @@ The A100 ridge is `{python} A100RidgeExample.ridge_str` FLOP/byte.
   `mlsysim.physics.calc_*` for architecture formulas. Reserve `mlsysim.core.units`
   for physics/units only (`HOURS_PER_DAY`, `BYTES_FP16`, latency stack).
 - Put `#| echo: false` as the **first line** after ` ```{python}` (required by
-  `book-check-code`).
+  `./binder/binder check code --scope python-echo` / `book-check-all`).
 - Use **`fmt_int(round(x))`** for computed integers; **`precision=0`** only when
   the value is already integer-like at the source.
 
@@ -126,24 +175,23 @@ automate the checklist; until then, apply this contract in review.
 - `./binder/binder check math --scope canonical` — static fmt and suffix lint
 - `./binder/binder check code --scope lego-prose-literals` — walkthrough prose must not hardcode computed operands
 - `./binder/binder check refs --scope inline-python` — chapter exec validation
-- `binder/tools/audit/book_check_registry_sources.py` — legacy alias / constant import gate
+- `binder/topics/mlsysim/sources.py` — legacy alias / constant import gate
 - `mlsysim/tests/registry/test_constants_allowlist.py` — CI lock on `constants.py` surface
 
 ## Audit runbook (last-minute cleanup)
 
-Use this pass before chapter sign-off or pre-push `/precheck`.
+Use this pass before chapter sign-off or pre-push validation.
 
 ### Phase 0 — Inventory
 
 ```bash
 export PYTHONPATH=mlsysim
-python3 binder/tools/audit/lego_focal_verify.py books/vol1 books/vol2
+python3 binder/tools/audit/lego_focal_verify.py books/vol1 books/vol2 books/vol3 books/vol4
 python3 binder/tools/audit/fmt/audit_fmt_usage.py --root books
-python3 binder/tools/audit/fmt/fmt_prose_contract.py --root books
+./binder/binder check math --scope prose-contract
 ```
 
-Rank chapters by focal-verify failures + `{python}` ref density. Ledger:
-`binder/tools/audit/artifacts/lego_audit_ranked_chapters.md`.
+Rank chapters by focal-verify failures and `{python}` reference density from the tool output above.
 
 ### Phase 1 — Gates (per chapter or corpus)
 
@@ -151,16 +199,15 @@ Rank chapters by focal-verify failures + `{python}` ref density. Ledger:
 CH=books/vol1/01_introduction/01_introduction.qmd
 ./binder/binder check code --scope lego-dead-code --path "$CH"
 ./binder/binder check code --scope lego-prose-units --path "$CH"
-python3 binder/tools/audit/book_check_lego_prose_units.py "$CH"
-python3 binder/tools/audit/fmt/fmt_prose_contract.py "$CH"
-python3 binder/tools/audit/audit_math_canonical.py "$CH"
+./binder/binder check math --scope prose-contract --path "$CH"
 ./binder/binder check math --scope canonical --path "$CH"
-python3 binder/tools/scripts/maintenance/validate_inline_refs.py --path "$CH"
+./binder/binder check refs --scope inline --path "$CH"
 ```
 
-**Prose-unit contract (two lanes):** `lego-prose-units` / `book_check_lego_prose_units.py`
+**Prose-unit contract (two lanes):** `lego-prose-units` (`binder/topics/code/lego_prose_units.py`)
 flags domain glyphs (`FLOP/byte`, `TFLOP/s`, `g/kWh`, `GB`, …) immediately after a
-**closed** `` `{python} *_str` `` output. `fmt_prose_contract.py` flags `%`, `$`, scale,
+**closed** `` `{python} *_str` `` output. `prose-contract` (`check math --scope prose-contract`,
+`binder/topics/math/prose_contract.py`) flags `%`, `$`, scale,
 and `×` duplication. Open `fmt()` outputs intentionally keep units in prose.
 
 ### Phase 2 — Naming contract
@@ -195,18 +242,19 @@ precision 1.
 **Corpus exec sweep** (all chapter QMDs, shared namespace):
 
 ```bash
-python3 binder/tools/audit/chapter_html_verify.py --vol1 training   # build + full lane
+python3 binder/tools/audit/chapter_html_verify.py --vol1 08_training   # build + full lane
 python3 binder/tools/audit/chapter_html_verify.py --report
 PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/audit_lego_html.py
 ```
 
-Do not commit truncated `books/config/_quarto-html-vol*.yml` after binder
-builds — restore from git if the render list shrinks.
+Canonical configs under `books/config/_quarto-*.yml` are never mutated by Binder
+(which writes only the gitignored `books/_quarto.yml` copy); if a manual edit
+truncates a render list, restore the config from git before committing.
 
 ### Phase 4 — HTML spot checks
 
 ```bash
-python3 binder/tools/audit/fmt/audit_html.py books/_build/html-audit/vol1/introduction.html
+python3 binder/tools/audit/fmt/audit_html.py books/_build/html-audit/vol1/01_introduction.html
 ```
 
 Spot-check certificates for substituted QMD→HTML prose; no literal `{python}`.

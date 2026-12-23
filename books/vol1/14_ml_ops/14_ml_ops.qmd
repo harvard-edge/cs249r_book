@@ -1,6 +1,5 @@
 ---
 number-offset: [13]
-quiz: ml_ops_quizzes.json
 concepts: ml_ops_concepts.yml
 engine: jupyter
 notation-local: [\AccuracyDecayRate, \AccuracyPayoffPerQuery, \ArtifactVersion, \ConfidenceCriticalQuantile, \DailyQueryVolume, \ExecutionNondeterminism, \IngestionPricePerSample, \MinimumDetectableEffect, \MonitoringAlertCost, \MonitoringComputeCost, \MonitoringCostComponent, \MonitoringIngestionCost, \MonitoringStorageCost, \OutcomeStandardDeviation, \PowerCriticalQuantile, \RequiredUsersPerVariant, \RetrainingComputeCost, \RetrainingDeploymentCost, \RetrainingInterval, \RetrainingRiskCost, \RetrainingRunCost, \RetrainingValidationCost, \StorageCapacityPrice, \TelemetryRetentionDuration, \TelemetrySampleSize, \TelemetrySamplingFrequency, \TelemetrySeriesCount, \TrainingPipelineFunction]
@@ -96,10 +95,26 @@ class TemporalShiftDrop:
     drops = [r["id_mean"] - r["ood_mean"] for r in rows]
     min_drop, max_drop = min(drops), max(drops)
     dataset_count = len(rows)
+    by_dataset = {r["dataset"]: r for r in rows}
+    seed_note = viz.load_series("vol1/14_ml_ops/data/temporal_shift_wildtime.csv").provenance["epistemic"]
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(3 <= min_drop and max_drop <= 20, f"Prose quotes drops of ~4 to ~18.5 points, got {min_drop:.1f} to {max_drop:.1f}.")
     check(dataset_count == 6, "Prose says six datasets (Wild-Time Table 1).")
+    check(round(by_dataset["Yearbook (portraits)"]["id_mean"], 1) == 98.0, "Prose: Yearbook (portraits) id_mean rounds to 98.0")
+    check(round(by_dataset["Yearbook (portraits)"]["ood_mean"], 1) == 79.5, "Prose: Yearbook (portraits) ood_mean rounds to 79.5")
+    check(round(by_dataset["FMoW-Time (satellite)"]["id_mean"], 1) == 58.1, "Prose: FMoW-Time (satellite) id_mean rounds to 58.1")
+    check(round(by_dataset["FMoW-Time (satellite)"]["ood_mean"], 1) == 54.1, "Prose: FMoW-Time (satellite) ood_mean rounds to 54.1")
+    check(round(by_dataset["MIMIC readmission"]["id_mean"], 1) == 73.0, "Prose: MIMIC readmission id_mean rounds to 73.0")
+    check(round(by_dataset["MIMIC readmission"]["ood_mean"], 1) == 61.3, "Prose: MIMIC readmission ood_mean rounds to 61.3")
+    check(round(by_dataset["MIMIC mortality"]["id_mean"], 1) == 90.9, "Prose: MIMIC mortality id_mean rounds to 90.9")
+    check(round(by_dataset["MIMIC mortality"]["ood_mean"], 1) == 72.9, "Prose: MIMIC mortality ood_mean rounds to 72.9")
+    check(round(by_dataset["HuffPost (news)"]["id_mean"], 1) == 79.4, "Prose: HuffPost (news) id_mean rounds to 79.4")
+    check(round(by_dataset["HuffPost (news)"]["ood_mean"], 1) == 70.4, "Prose: HuffPost (news) ood_mean rounds to 70.4")
+    check(round(by_dataset["arXiv (papers)"]["id_mean"], 1) == 53.8, "Prose: arXiv (papers) id_mean rounds to 53.8")
+    check(round(by_dataset["arXiv (papers)"]["ood_mean"], 1) == 45.9, "Prose: arXiv (papers) ood_mean rounds to 45.9")
+    check(all(r["metric"] == ("AUC" if r["dataset"] == "MIMIC mortality" else "Accuracy") for r in rows), "Prose: only MIMIC mortality uses AUC")
+    check("three training seeds" in seed_note, "Prose: three training seeds")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     min_drop_str = fmt(min_drop, precision=0 if abs(min_drop - round(min_drop)) < 1e-9 else 1, commas=False)
@@ -175,7 +190,7 @@ If benchmarking provides the *sensors* for the system, MLOps is the complete *co
 
 ::: {#dfn-ml-ops-mlops .callout-definition title="MLOps"}
 
-***Machine learning operations (MLOps)***\index{MLOps!definition} is the engineering practice of productionizing ML systems through CI/CD, workflow orchestration, reproducibility, versioning, collaboration, continuous training and evaluation, monitoring, and feedback loops [@kreuzberger2023].
+***Machine learning operations (MLOps)***\index{MLOps!definition} is the engineering practice of productionizing ML systems through continuous integration and continuous delivery (CI/CD), workflow orchestration, reproducibility, versioning, collaboration, continuous training and evaluation, monitoring, and feedback loops [@kreuzberger2023].
 
 1.  **Significance**: Leaving the loop open shows up as stale predictions, silent accuracy degradation, and prolonged recovery times. Drift thresholds, retraining triggers, and mean time to recovery (MTTR) targets are deployment-specific, calibrated from prediction value, label delay, validation risk, and retraining compute expense. A retraining run is justified only when the expected accuracy gain outweighs its execution cost and rollout risk.
 2.  **Distinction**: DevOps monitors functional correctness, throughput, and availability. MLOps adds statistical controls for *predictive correctness*, which can decay while uptime, latency, and HTTP status codes stay healthy.
@@ -247,13 +262,12 @@ These three interfaces determine how operational infrastructure partitions respo
 # │ Goal:    Show each running case in its home regime: DLRM capacity-bound on
 # │          the reference accelerator, keyword spotting power-bound on a
 # │          microcontroller.
-# │ Show:    DLRM's 100 GB of tables need two 80 GiB H100s before throughput
-# │          is considered; the INT8 KWS model is 200 KB of a 4 MiB flash.
+# │ Show:    DLRM table placement and the flash footprint of the KWS model.
 # │ How:     Registry model sizes divided by registry device capacities.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import GB, GiB, KB, MiB
-from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity
+from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_word
 
 class OpsRunningCases:
     """DLRM capacity footprint on the H100 and KWS footprint on a microcontroller."""
@@ -271,17 +285,18 @@ class OpsRunningCases:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(dlrm_bytes > hbm, "DLRM's tables must exceed one H100's memory for the capacity-bound framing.")
-    check(dlrm_accels == 2, f"Prose says the tables span two accelerators, got {dlrm_accels}.")
+    check(dlrm_accels > 1, "The tables must span multiple accelerators.")
     check(kws_bytes < flash, "The INT8 KWS model must fit the microcontroller's flash.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dlrm_accels_word_str = fmt_word(dlrm_accels)
     dlrm_gb_str = fmt_memory(dlrm_bytes, unit=GB, precision=0, commas=False)
     hbm_gb_str = fmt_memory_capacity(hbm, unit=GiB, precision=0, commas=False)
     kws_kb_str = fmt_memory(kws_bytes, unit=KB, precision=0, commas=False)
     flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
 ```
 
-To show how those three interfaces and their controls behave under different hardware constraints, two of the book's lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each end of the deployment spectrum. The cloud half follows a ranking service built on DLRM, the recommendation model that @sec-model-serving set against ResNet-50's compute-bound service. DLRM's home regime is capacity-bound. Its `{python} OpsRunningCases.dlrm_gb_str` of embedding tables exceed the `{python} OpsRunningCases.hbm_gb_str` of one H100, so even its smallest deployment spans two accelerators before throughput enters the calculation. Every operational control that needs a second copy of the model pays for it in memory. A ranking model is also the workload whose world moves fastest. User interests and the item catalog change daily, click labels arrive within hours, and the model's own rankings shape the clicks it later trains on.
+To show how those three interfaces and their controls behave under different hardware constraints, two of the book's lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each end of the deployment spectrum. The cloud half follows a ranking service built on DLRM, the recommendation model that @sec-model-serving set against ResNet-50's compute-bound service. DLRM's home regime is capacity-bound. Its `{python} OpsRunningCases.dlrm_gb_str` of embedding tables exceed the `{python} OpsRunningCases.hbm_gb_str` of one H100, so even its smallest deployment spans `{python} OpsRunningCases.dlrm_accels_word_str` accelerators before throughput enters the calculation. Every operational control that needs a second copy of the model pays for it in memory. A ranking model is also the workload whose world moves fastest. User interests and the item catalog change daily, click labels arrive within hours, and the model's own rankings shape the clicks it later trains on.
 
 The edge half follows the keyword spotter, whose home regime is power-bound. Its `{python} OpsRunningCases.kws_kb_str` INT8 model listens continuously on a microcontroller with `{python} OpsRunningCases.flash_mb_str` of flash, where every radio transmission and flash write draws on a small energy budget. @Sec-data-engineering-data-debt-hidden-liability-3335 left that spotter six months after launch with a detection rate four percentage points below its target, and the edge sections of this chapter pick up the drop. The device cannot be reached by hand, its audio leaves it only after it wakes or through a separate consented collection, and a failed update must not disable it.
 
@@ -307,7 +322,7 @@ The edge half follows the keyword spotter, whose home regime is power-bound. Its
 # │          (Scenarios.RankingServiceAccuracyDrift).
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_percent, check
+from mlsysim.fmt import fmt, fmt_percent, check, fmt_word
 
 class RankingDriftScenario:
     """Ranking service: observed accuracy slide and the implied daily decay rate."""
@@ -323,8 +338,13 @@ class RankingDriftScenario:
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(0.001 < gamma < 0.005, f"A six-point slide over four weeks is a slow drift, got gamma={gamma:.4f}/day.")
     check(round((acc_initial - acc_week4) * 100) == 6, f"Prose says accuracy slides six points, got {(acc_initial - acc_week4) * 100:.1f}.")
+    # Tolerance, not ==: 28 days is 3.999999999999999 weeks under pint 0.24 (CI lock, 2026-12-20).
+    check(abs(drift.elapsed.to("week").magnitude - 4) < 1e-9, "Prose: four-week slide")
+    check(drift.noticed.to("week").magnitude == 8, "Prose: noticed in week eight")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    elapsed_word_str = fmt_word(drift.elapsed.to("week").magnitude)
+    noticed_word_str = fmt_word(drift.noticed.to("week").magnitude)
     acc_initial_pct_str = fmt_percent(acc_initial, precision=0, commas=False, style='prose')
     acc_initial_num_str = fmt(acc_initial * 100, precision=0, commas=False)
     acc_week4_pct_str = fmt_percent(acc_week4, precision=0, commas=False, style='prose')
@@ -332,7 +352,7 @@ class RankingDriftScenario:
     slide_points_str = fmt((acc_initial - acc_week4) * 100, precision=0, commas=False)
 ```
 
-Silent failure on that ranking service unfolds gradually in an illustrative scenario. Initial measurements show `{python} RankingDriftScenario.acc_initial_pct_str` click-prediction accuracy, p99 latency inside the service's budget, and strong performance across test segments. By week four, accuracy has dropped to `{python} RankingDriftScenario.acc_week4_pct_str`, but the infrastructure metrics show nothing wrong. By week eight, a product manager notices that recommended items convert poorly; investigation reveals the model has not adapted to a competitor's new promotion that shifted what users click. The model needed investigation six weeks ago, but no system was watching for this degradation. MLOps provides the framework to detect such changes, assess whether retraining addresses them, and validate replacement models while limiting the impact on users.
+Silent failure on that ranking service unfolds gradually in an illustrative scenario. Initial measurements show `{python} RankingDriftScenario.acc_initial_pct_str` click-prediction accuracy, p99 latency inside the service's budget, and strong performance across test segments. By week `{python} RankingDriftScenario.elapsed_word_str`, accuracy has dropped to `{python} RankingDriftScenario.acc_week4_pct_str`, but the infrastructure metrics show nothing wrong. By week `{python} RankingDriftScenario.noticed_word_str`, a product manager notices that recommended items convert poorly; investigation reveals the model has not adapted to a competitor's new promotion that shifted what users click. The model needed investigation weeks earlier, but no system was watching for this degradation. MLOps provides the framework to detect such changes, assess whether retraining addresses them, and validate replacement models while limiting the impact on users.
 
 The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops-chapter-spine). Five operational principles first fix the invariants that govern versioning, layer boundaries, feature parity, observability, and retraining cost. Technical debt then explains why ML systems accumulate the hidden coupling that makes silent failure likely. Development infrastructure builds the pipeline that can rebuild and trace any model exactly, and releasing models moves a candidate onto live traffic with a tested path back. Production monitoring watches the deployed model for the evidence the loop runs on, and retraining decisions turn that evidence into a choice to retrain, roll back, or wait. Incident response and governance handle the failures that monitoring surfaces, operational maturity decides which control a team should add next, and two case studies carry the loop to the edge and into the clinic.
 
@@ -351,6 +371,36 @@ The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops
 : **Chapter Map**: Each section builds one step of the operations loop and names the machine resource that step consumes on the DLRM ranking service. {#tbl-ml-ops-chapter-spine tbl-colwidths="[24,16,30,30]"}
 
 Operating this feedback path requires adding statistical controls to the release and reliability practices of DevOps. Technical debt accumulates wherever one of the three interface boundaries erodes. Feature stores, versioning, and CI/CD pipelines restore the reproducibility needed to isolate a fault at those boundaries, while monitoring, drift detection, and staged rollout protect predictive quality once inputs begin to shift. Five foundational principles decide which of these controls a given model needs and when each should act.
+
+::: {.quiz type="mcq" answer="C"}
+The ranking service keeps p99 latency in budget and returns no errors, yet its recommendations get steadily worse. Which signal could have revealed the decline?
+
+a. Accelerator utilization on the serving nodes
+b. Server uptime measured across the serving fleet
+c. Predictions compared with fresh click outcomes
+d. Requests served per second at peak load
+
+::: {.answer}
+Only comparing predictions with observed outcomes measures whether answers are still right; uptime, throughput, and utilization measure availability and load. Utilization is tempting because it watches the ML hardware, but busy accelerators can serve wrong answers.
+
+*Learning Objective*: Identify the signal that reveals silent quality loss.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Online serving computes session length in seconds, while the training pipeline computed it in minutes. Which interface of the ML node has failed?
+
+a. The model-infrastructure interface
+b. The data-model interface
+c. The production-monitoring interface
+d. None; the user population has drifted
+
+::: {.answer}
+The data-model interface exists to keep training and serving computing features the same way. Calling it drift is the tempting error: nothing here shows that the population moved, and two code paths compute different values.
+
+*Learning Objective*: Classify a feature-unit mismatch by the interface it violates.
+:::
+:::
 
 ## Five Operational Principles {#sec-ml-operations-mlops-3ea3}
 
@@ -381,7 +431,7 @@ Without clear operating rules, a team cannot tell whether an accuracy drop came 
 $$\text{Model Output} = \TrainingPipelineFunction(\text{Code}_{\ArtifactVersion}, \text{Data}_{\ArtifactVersion}, \text{Config}_{\ArtifactVersion}, \text{Environment}_{\ArtifactVersion}; \ExecutionNondeterminism)$$ {#eq-model-reproducibility}
 where $\ArtifactVersion$ identifies an immutable version hash and $\ExecutionNondeterminism$ captures execution nondeterminism. Exact reproduction requires freezing all four versioned inputs alongside random seeds, dataloader sample ordering, deterministic GPU reduction kernels, and identical accelerator hardware architectures.
 
-Fixing random seeds (such as `torch.manual_seed(42)`) still fails to guarantee bitwise reproducibility across training runs on accelerator hardware. The root cause is finite-precision arithmetic. In exact arithmetic, addition is associative, so $(\FirstFloatingPointAddend+ \SecondFloatingPointAddend) + \ThirdFloatingPointAddend= \FirstFloatingPointAddend+ (\SecondFloatingPointAddend+ \ThirdFloatingPointAddend)$. Floating-point addition breaks associativity because each intermediate sum is rounded to fit a finite number of bits. Because concurrent atomic updates on an accelerator reach memory in an order that varies from run to run, the rounded sums differ in their least significant bits, and these differences compound over thousands of optimization steps. Two runs with identical seeds and code can therefore diverge into measurably different weights unless deterministic reduction algorithms are enabled. These algorithms fix the summation tree at the cost of parallel throughput (@sec-benchmarking-reproducibility-standardization-7ecf develops this trade-off between reproducibility and performance).
+Fixing random seeds (such as `torch.manual_seed(42)`) still fails to guarantee bitwise reproducibility across training runs on accelerator hardware. The root cause is finite-precision arithmetic. In exact arithmetic, addition is associative, so $(\FirstFloatingPointAddend+ \SecondFloatingPointAddend) + \ThirdFloatingPointAddend= \FirstFloatingPointAddend+ (\SecondFloatingPointAddend+ \ThirdFloatingPointAddend)$. Floating-point addition breaks associativity because each intermediate sum is rounded to fit a finite number of bits. Because concurrent atomic updates on an accelerator reach memory in an order that varies from run to run, the rounded sums differ in their least significant bits, and these differences compound over thousands of optimization steps. Two runs with identical seeds and code can therefore diverge into measurably different weights unless deterministic reduction algorithms are enabled. These algorithms fix the summation tree at the cost of parallel throughput (the benchmarking analysis of @sec-benchmarking-reproducibility-standardization-7ecf established this trade-off between reproducibility and performance).
 
 ::: {.column-margin .margin-pointer}
 ↩ The floating-point formats, their dynamic ranges, and where accumulated rounding error matters in training are established in @sec-model-training-mixedprecision-training-9218.
@@ -417,8 +467,8 @@ where $\text{Rate}_{\text{skew}}$ is the fraction of queries with erroneous pred
 # │          (annual cost of training-serving skew, motivating feature stores
 # │          and validation) and @sec-ml-operations-fallacies-pitfalls-e4e0.
 # │ Goal:    Demonstrate the economic impact of training-serving skew.
-# │ Show:    That 1% skew error can waste $365,000 annually.
-# │ How:     Calculate annual lost revenue from a 1M daily query stream.
+# │ Show:    Annual cost of skew-induced errors.
+# │ How:     Calculate annual lost revenue from daily query volume.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import *
 from mlsysim.core.units import *
@@ -441,20 +491,21 @@ class SkewEconomics:
     annual_cost = skew.cost_over(days_per_year * day).to("USD").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(annual_cost == 365_000, f"Annual cost should be 365,000, got {annual_cost:.0f}")
+    check(annual_cost > 0, "Skew-induced errors must incur a loss.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    days_per_year_str = fmt_int(days_per_year)
     queries_daily_str = fmt_rate(queries_daily, "queries/day", precision=0, commas=True)
     error_rate_pct_str = fmt_percent(round(skew_error_rate * 100) / 100, precision=0, commas=False, style='prose')
     error_cost_usd_str = fmt_usd(cost_per_error, precision=2, commas=False)
     skew_cost_usd_str = fmt_usd(annual_cost, precision=0, commas=True)
 ```
 
-For a system serving `{python} SkewEconomics.queries_daily_str` with `{python} SkewEconomics.error_rate_pct_str` skew-induced errors costing `{python} SkewEconomics.error_cost_usd_str` each, @eq-skew-cost gives a daily loss, and over the 365 days of a year that loss reaches `{python} SkewEconomics.skew_cost_usd_str`. The loss recurs every year until consistency mechanisms remove its cause. Shared feature stores, unified C++ or Rust feature-extraction libraries invoked identically during offline training and online serving, and automated schema validation tests support consistency at the system boundary; matched-input tests must still verify feature values and semantics.
+For a system serving `{python} SkewEconomics.queries_daily_str` with `{python} SkewEconomics.error_rate_pct_str` skew-induced errors costing `{python} SkewEconomics.error_cost_usd_str` each, @eq-skew-cost gives a daily loss, and over the `{python} SkewEconomics.days_per_year_str` days of a year that loss reaches `{python} SkewEconomics.skew_cost_usd_str`. The loss recurs every year until consistency mechanisms remove its cause. Shared feature stores, unified C++ or Rust feature-extraction libraries invoked identically during offline training and online serving, and automated schema validation tests support consistency at the system boundary; matched-input tests must still verify feature values and semantics.
 
 ### Observable degradation {#sec-ml-operations-principle-4-observable-degradation-87a9}
 
-Even when training and serving compute features identically, accuracy still erodes as the live population moves away from the training set. Observable degradation\index{Observable degradation!continuous measurement} requires ML systems to make silent failures\index{Silent failure!gradual degradation} visible through continuous measurement. Model accuracy degrades along a continuous statistical spectrum rather than failing as a discrete binary crash. An observed failure's time signature (an acute drop, gradual drift, or localized cohort decay) governs both the detection mechanism and the operational response. The ranking service's four-week slide from `{python} RankingDriftScenario.acc_initial_num_str` to `{python} RankingDriftScenario.acc_week4_pct_str` was a gradual signature, the kind that trend analysis on accuracy catches and that no uptime or latency alert can see. Making degradation observable therefore means pairing each failure signature with the telemetry that can see it and the countermeasure it calls for, as @tbl-degradation-types outlines.
+Even when training and serving compute features identically, accuracy still erodes as the live population moves away from the training set. Observable degradation\index{Observable degradation!continuous measurement} requires ML systems to make silent failures\index{Silent failure!gradual degradation} visible through continuous measurement. Model accuracy degrades along a continuous statistical spectrum rather than failing as a discrete binary crash. An observed failure's time signature (an acute drop, gradual drift, or localized cohort decay) governs both the detection mechanism and the operational response. The ranking service's `{python} RankingDriftScenario.elapsed_word_str`-week slide from `{python} RankingDriftScenario.acc_initial_num_str` to `{python} RankingDriftScenario.acc_week4_pct_str` was a gradual signature, the kind that trend analysis on accuracy catches and that no uptime or latency alert can see. Making degradation observable therefore means pairing each failure signature with the telemetry that can see it and the countermeasure it calls for, as @tbl-degradation-types outlines.
 
 ```{=latex}
 \begingroup
@@ -488,7 +539,7 @@ How these principles manifest in practice depends on the workload. The ranking s
 | **Compute-bound (ResNet-50)** | Visual distribution shift (lighting, camera, new object classes) | Accuracy on freshly labeled production sample (ground truth available) | Accuracy drops > 2% from baseline ($\sim$monthly for stable domains)                |
 | **Bandwidth-bound (GPT-2)**   | Vocabulary drift, topic shift,  emerging entities                | Perplexity on live traffic (no ground truth needed)                    | Perplexity increases > 10%; new vocabulary detected ($\sim$weekly for news domains) |
 | **Capacity-bound (DLRM)**     | User behavior shift, item catalog churn, cold-start items        | CTR/CVR delta vs. historical cohorts                                   | Engagement drops > 5%; catalog refresh ($\sim$daily for e-commerce)                 |
-| **Power-bound (KWS DS-CNN)**  | Acoustic environment change  (noise floor shift)                 | Duty cycle (wakeups/hour) + false positive rate                        | False wake rate > 1%; battery drain  exceeds spec ($\sim$quarterly OTA update)      |
+| **Power-bound (KWS DS-CNN)**  | Acoustic environment change  (noise floor shift)                 | Wake rate (wakeups/hour) + false  positive rate                        | False wake rate > 1%; battery drain  exceeds spec ($\sim$quarterly OTA update)      |
 
 : **Monitoring Strategy by Workload Archetype**: Illustrative starting points for monitoring strategy, with typical update cadences in parentheses. Threshold crossings open diagnosis rather than authorizing retraining automatically; retraining requires outcome evidence and positive net value under @eq-retrain-decision. Real thresholds must be calibrated to the deployment's label delay, traffic volume, business risk, and alert-fatigue budget. {#tbl-monitoring-archetype-strategy tbl-colwidths="[16,28,23,33]"}
 
@@ -505,6 +556,60 @@ These principles respond to three recurring operational failures: concept drift[
 [^fn-dvc-data-versioning]: **DVC (Data Version Control)**\index{DVC!data versioning}: DVC brings Git-like versioning to datasets and model artifacts [@dvc], closing the artifact gap that @eq-model-reproducibility formalizes. Without data versioning, the $\text{Data}_{\ArtifactVersion}$ term is unrecoverable, and no combination of code commits can reconstruct the model that was deployed.
 
 The five operational principles anchor reproducibility, separation of concerns, consistency, observable degradation, and cost-aware automation across the three boundaries of an ML node. When a team ships models by bypassing those boundary contracts, each iteration through the operations loop accumulates hidden dependencies that slow releases and erode accuracy.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: FIVE OPERATIONAL PRINCIPLES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Five Operational Principles".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import MarkdownStr, fmt, fmt_int, fmt_word
+
+class SelfCheckMlops:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    skew = SkewEconomics
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    errors = skew.queries_daily * skew.skew_error_rate
+    daily_cost = errors * skew.cost_per_error
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    daily_queries_str = fmt_int(skew.queries_daily)
+    error_rate_cap_str = MarkdownStr(f"{fmt_word(skew.skew_error_rate * 100).capitalize()} percent")
+    error_cost_str = fmt(skew.cost_per_error, precision=2, commas=False)
+    daily_errors_str = fmt_int(errors)
+    daily_cost_str = fmt_int(daily_cost)
+    annual_cost_str = fmt_int(skew.annual_cost)
+```
+
+::: {.quiz type="mcq" answer="D"}
+Two training runs share code, configuration, data order, environment, and seeds on one accelerator model, yet end with slightly different weights. Which change makes reruns match bitwise?
+
+a. Pin the framework and driver versions
+b. Train in FP32 instead of mixed precision
+c. Content-hash every dataset and config version
+d. Enable deterministic reduction kernels
+
+::: {.answer}
+Atomic updates reach memory in a varying order, and rounded floating-point addition is not associative, so sums differ; deterministic kernels fix the summation order. FP32 is tempting, but its sums are still rounded and still reorder.
+
+*Learning Objective*: Select the control that makes seeded training runs bitwise reproducible.
+:::
+:::
+
+::: {.quiz type="fill"}
+A service handles `{python} SelfCheckMlops.daily_queries_str` queries per day, and `{python} SkewEconomics.error_rate_pct_str` receive skew-induced errors costing \$`{python} SelfCheckMlops.error_cost_str` each. Its daily skew cost is ____.
+
+::: {.answer}
+\$`{python} SelfCheckMlops.daily_cost_str` per day. `{python} SelfCheckMlops.error_rate_cap_str` of `{python} SelfCheckMlops.daily_queries_str` queries is `{python} SelfCheckMlops.daily_errors_str` errors at \$`{python} SelfCheckMlops.error_cost_str` each; over `{python} SkewEconomics.days_per_year_str` days that recurs as \$`{python} SelfCheckMlops.annual_cost_str`.
+
+*Learning Objective*: Calculate daily skew cost from rate, volume, and error cost.
+:::
+:::
 
 ## Technical Debt {#sec-ml-operations-technical-debt-system-complexity-2762}
 
@@ -524,12 +629,6 @@ A team that ships a model by copying feature scripts, skipping schema checks, an
 
 Teams often resist automation investment because manual processes seem faster in early development, but that advantage disappears once recurring manual interventions exceed the up-front automation cost (napkin math \ref{nbk-ml-ops-compound-cost-manual-operations}).
 
-::: {.column-margin}
-![](images/svg/vol1_ml_ops_margin_001.svg){width="100%" fig-alt="Two strokes against weeks elapsed: a rising manual-work line crossing a flat one-time pipeline-investment line near week 20, with the area past the crossover shaded."}
-
-*Cumulative manual work overtakes the one-time automation investment near week 20.*
-:::
-
 ```{python}
 #| echo: false
 #| label: compound-cost-calc
@@ -539,10 +638,7 @@ Teams often resist automation investment because manual processes seem faster in
 # │ Context: @sec-ml-operations-technical-debt-system-complexity-2762, callout
 # │          "The Compound Cost of Manual Operations" (why automation ROI
 # │          compounds over time).
-# │ Goal:    Demonstrate the break-even math for pipeline automation. Manual
-# │          work (4 hrs/week) compounds while pipeline investment (80 hrs
-# │          one-time) pays off in 20 weeks. After 1 year, manual teams drown in
-# │          maintenance while automated teams have zero ongoing cost.
+# │ Goal:    Find when cumulative manual work exceeds the pipeline build time.
 # │ Show:    The weekly manual hours, the one-time pipeline hours, the
 # │          break-even point in weeks, the one-year horizon, and the zero
 # │          recurring hours of the automated pipeline.
@@ -569,14 +665,23 @@ class AutomationROI:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(breakeven_weeks <= 26, f"Automation takes too long ({breakeven_weeks} weeks) to justify. Narrative implies fast ROI.")
+    check(round(breakeven_weeks) == 20, "vol1_ml_ops_margin_001.svg draws the crossover at 20 weeks.")
+    check(pipeline.upkeep_rate is None or pipeline.upkeep_rate.magnitude == 0, "Prose: zero pipeline upkeep")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    breakeven_week_str = fmt_int(breakeven_weeks)
     mc_manual_hours_str = fmt_time(hrs_manual_week, "hour", precision=0, commas=False, style="word")
     mc_pipeline_hours_str = fmt_int(hrs_automation_once, commas=False)
     mc_breakeven_weeks_str = fmt_time(breakeven_weeks, "week", precision=0, commas=False, style="word")
     mc_time_horizon_years_str = fmt_time(time_horizon_years, "year", precision=0, commas=False, style="word")
     mc_pipeline_final_str = fmt(0, precision=0, commas=False)
 ```
+
+::: {.column-margin}
+![](images/svg/vol1_ml_ops_margin_001.svg){width="100%" fig-alt="Two strokes against weeks elapsed: a rising manual-work line crossing a flat one-time pipeline-investment line near week `{python} AutomationROI.breakeven_week_str`, with the area past the crossover shaded."}
+
+*Cumulative manual work overtakes the one-time automation investment near week `{python} AutomationROI.breakeven_week_str`.*
+:::
 
 ::: {#nbk-ml-ops-compound-cost-manual-operations .callout-notebook title="The cumulative cost of manual operations"}
 
@@ -596,7 +701,7 @@ class AutomationROI:
 
 **Context**: Over a system's lifetime, the cost of *maintaining* it can exceed the cost of *building* it. In ML, technical debt is often *data-driven* rather than *code-driven*, because correct code can still fail when the data it processes shifts. Without telemetry, the team cannot tell whether maintenance work is reducing debt or merely hiding it.
 
-**Systems insight**: A team that retrains by hand eventually has no time left to ship new models, provided automation upkeep stays below the manual load it removes. Without monitoring that makes silent failures visible, the team also accumulates debt in a system that grows harder to manage.
+**Systems insight**: Retraining by hand eventually costs a team more engineering time than automating it, provided automation upkeep stays below the manual load it removes. Without monitoring that makes silent failures visible, the team also accumulates debt in a system that grows harder to manage.
 
 :::
 
@@ -859,16 +964,16 @@ In every case the remedy is structural. Mitigating technical debt requires end-t
 
 Silent interface decay, untracked consumers, and unversioned pipeline dependencies can each make a model unsafe to serve while its offline validation metrics look acceptable. @Tbl-technical-debt-summary collects the debt patterns of this section with their root causes, failure symptoms, and mitigation strategies, the catalog of failure modes that a production-readiness rubric must detect.
 
-| **Debt Pattern**         | **Primary Cause**                                      | **Key Symptoms**                                              | **Mitigation Strategies**                                            |
-|:-------------------------|:-------------------------------------------------------|:--------------------------------------------------------------|:---------------------------------------------------------------------|
-| **Boundary Erosion**     | Tightly coupled components, unclear interfaces         | Changes cascade unpredictably, CACE principle violations      | Enforce modular interfaces, design for encapsulation                 |
-| **Correction Cascades**  | Sequential model dependencies, inherited assumptions   | Upstream fixes break downstream systems, escalating revisions | Careful reuse vs. redesign trade-offs, clear versioning              |
-| **Undeclared Consumers** | Informal output sharing, untracked dependencies        | Silent breakage from model updates, hidden feedback loops     | Strict access controls, formal interface contracts, usage monitoring |
-| **Data Dependency Debt** | Unstable or underutilized data inputs                  | Model failures from data changes, brittle feature pipelines   | Data versioning, lineage tracking, leave-one-out analysis            |
-| **Feedback Loops**       | Model outputs influence future training data           | Self-reinforcing behavior, hidden performance degradation     | Cohort-based monitoring, canary deployments, architectural isolation |
-| **Pipeline Debt**        | Ad hoc workflows, lack of standard interfaces          | Fragile execution, duplication, maintenance burden            | Modular design, workflow orchestration tools, shared libraries       |
-| **Configuration Debt**   | Fragmented settings, poor versioning                   | Irreproducible results, silent failures, tuning opacity       | Version control, validation, structured formats, automation          |
-| **Prototype Debt**       | Rapid prototyping shortcuts, tight code-logic coupling | Inflexibility as systems scale, difficult team collaboration  | Flexible foundations, intentional debt tracking, planned refactoring |
+| **Debt Pattern**               | **Primary Cause**                                               | **Key Symptoms**                                                  | **Mitigation Strategies**                                                        |
+|:-------------------------------|:----------------------------------------------------------------|:------------------------------------------------------------------|:---------------------------------------------------------------------------------|
+| **Boundary Erosion**           | Tightly coupled components, unclear interfaces                  | Changes cascade unpredictably, CACE principle violations          | Enforce modular interfaces, design for encapsulation                             |
+| **Correction Cascades**        | Sequential model dependencies, inherited assumptions            | Upstream fixes break downstream systems, escalating revisions     | Careful reuse vs. redesign trade-offs, clear versioning                          |
+| **Undeclared Consumers**       | Informal output sharing, untracked dependencies                 | Silent breakage from model updates, hidden feedback loops         | Strict access controls, formal interface contracts, usage monitoring             |
+| **Data Dependency Debt**       | Unstable or underutilized data inputs                           | Model failures from data changes, brittle feature pipelines       | Data versioning, lineage tracking, schema contracts, deprecation audits          |
+| **Feedback Loops**             | Model outputs influence future training data                    | Self-reinforcing behavior, hidden performance degradation         | Cohort-based monitoring, canary deployments, architectural isolation             |
+| **Pipeline Debt**              | Ad hoc workflows, lack of standard interfaces                   | Fragile execution, duplication, maintenance burden                | Modular design, workflow orchestration tools, shared libraries                   |
+| **Configuration Debt**         | Fragmented settings, poor versioning                            | Irreproducible results, silent failures, tuning opacity           | Version control, validation, structured formats, automation                      |
+| **Code and Architecture Debt** | Glue code, dead experimental codepaths, missing ML abstractions | Brittle library coupling, zombie features, expanded test matrices | Stable internal interfaces, deprecation schedules, feature stores and registries |
 
 : **Technical Debt Patterns**: Machine learning systems accumulate distinct forms of technical debt from data dependencies, model interactions, and evolving operational contexts. Primary debt patterns, their causes, symptoms, and recommended mitigation strategies guide practitioners in recognizing and addressing these challenges systematically. {#tbl-technical-debt-summary tbl-colwidths="[21,22,28,29]"}
 
@@ -891,9 +996,34 @@ The MLOps loop feeds production evidence back into design across those three int
 
 The mitigation column of @tbl-technical-debt-summary reads as a requirements list for the rest of the chapter. Shared feature definitions, versioned artifacts, and automated pipelines are development infrastructure. Cohort monitoring belongs to production monitoring. The rubric that scores a system against the whole catalog, the ML Test Score, is taken up with operational maturity (@sec-ml-operations-assessing-technical-debt-ml-test-score-0099), once the controls it audits have been built. Development infrastructure comes first, because a fault cannot be traced to a boundary that was never versioned.
 
+::: {.quiz type="mcq" answer="C"}
+A credit model's scores are rescaled, and a marketing system that never registered as a consumer keeps its old cutoff. Which debt pattern is this?
+
+a. A correction cascade
+b. Glue code
+c. An undeclared consumer
+d. Configuration debt
+
+::: {.answer}
+The marketing system reads the score without registration or a contract, so no one told its owners the number now means a different risk. A correction cascade needs a model trained to patch another model's errors; nothing here does.
+
+*Learning Objective*: Identify an undeclared consumer from a production scenario.
+:::
+:::
+
+::: {.quiz type="short"}
+An upstream team changes how missing ages are filled, and every unit test passes. Explain how a downstream model can still lose accuracy.
+
+::: {.answer}
+The model learned against the age feature's distribution, not just its type, so the new fill shifts the inputs it scores. Unit tests that check only syntax and types miss the shift. Check that you located the failure in the distribution.
+
+*Learning Objective*: Explain why boundary erosion passes code-level tests.
+:::
+:::
+
 ## Development Infrastructure {#sec-ml-operations-development-infrastructure-automation-de41}
 
-When a production model fails an accuracy check, an engineer who cannot recover the exact training dataset, feature transformation code, and container image that produced it can only guess which input changed. Development infrastructure turns the debt patterns diagnosed in @sec-ml-operations-technical-debt-system-complexity-2762 into concrete enforcement points. A feature schema that drifts upstream cannot be repaired by a dashboard alone; it needs a shared contract, a versioned artifact, and a deployment path that rejects incompatible changes before they reach production. @Tbl-mlops-infrastructure-debt maps each component directly to a foundational principle (@sec-ml-operations-mlops-3ea3) and a specific failure mode. CI/CD pipelines also carry versioned artifacts, but the table assigns them cost-aware automation because the pipeline is where the retraining criteria of @eq-retrain-decision, alongside promotion gates, are actually checked, automating only the changes that meet them.
+When a production model fails an accuracy check, an engineer who cannot recover the exact training dataset, feature transformation code, and container image that produced it can only guess which input changed. Development infrastructure turns the debt patterns diagnosed in @sec-ml-operations-technical-debt-system-complexity-2762 into concrete enforcement points. A feature schema that drifts upstream cannot be repaired by a dashboard alone; it needs a shared contract, a versioned artifact, and a deployment path that rejects incompatible changes before they reach production. @Tbl-mlops-infrastructure-debt maps each component directly to a foundational principle (@sec-ml-operations-mlops-3ea3) and a specific failure mode. CI/CD pipelines also carry versioned artifacts, but the table assigns them cost-aware automation because the pipeline checks the retraining criteria of @eq-retrain-decision alongside promotion requirements, automating only the changes that meet them.
 
 ```{=latex}
 \begingroup
@@ -1001,7 +1131,7 @@ On the ranking service, the three properties operate in concert. Click and sessi
 
 #### Feature stores {#sec-ml-operations-feature-stores-c01c}
 
-Keeping ranking features consistent across offline training and online serving fails whenever the two paths maintain separate feature code, the root cause of the data-dependency debt in @sec-ml-operations-technical-debt-system-complexity-2762. As established in @sec-data-engineering-feature-stores-bridging-training-serving-55c8, a feature store\index{Feature store!training-serving consistency} prevents training-serving skew\index{Training-serving skew!accuracy impact} and temporal leakage by backing both historical training scans and low-latency online lookups with a single feature definition. From an MLOps standpoint, the feature store's operational role is binding every feature definition version directly into the model registry so that upstream feature updates or deprecations automatically trace to affected models and trigger retraining or validation gates.
+Keeping ranking features consistent across offline training and online serving fails whenever the two paths maintain separate feature code, the root cause of the data-dependency debt in @sec-ml-operations-technical-debt-system-complexity-2762. A feature store\index{Feature store!training-serving consistency} reduces training-serving skew\index{Training-serving skew!accuracy impact} by backing both historical training scans and low-latency online lookups with a single feature definition, and it prevents temporal leakage when it also enforces point-in-time correctness. From an MLOps standpoint, the feature store's operational role is binding every feature definition version directly into the model registry so that upstream feature updates or deprecations automatically trace to affected models and trigger retraining or validation checks.
 
 ::: {.column-margin .margin-pointer}
 ↩ Feature stores, dual-tier offline/online storage, and point-in-time joins are established in @sec-data-engineering-feature-stores-bridging-training-serving-55c8.
@@ -1060,7 +1190,7 @@ assert (
 
 :::
 
-Pinning the definition hash and verifying value parity through automated integration tests ensures that both offline and online pipelines execute identical transformation logic while preserving lineage when definitions evolve [@hermann2017michelangelo; @feast2019]. That enforcement translates the consistency imperative (@sec-ml-operations-principle-3-consistency-imperative-a292) from an aspiration into a repeatable release gate.
+Pinning the definition hash and verifying value parity through automated integration tests ensures that both offline and online pipelines execute identical transformation logic while preserving lineage when definitions evolve [@hermann2017michelangelo; @feast2019]. That enforcement translates the consistency imperative (@sec-ml-operations-principle-3-consistency-imperative-a292) from an aspiration into a repeatable release check.
 
 ##### Skew detection in CI/CD {#sec-ml-operations-skew-detection-cicd-e361}
 
@@ -1396,6 +1526,31 @@ While automated validation checks protect against regressions on primary aggrega
 
 A versioned model checkpoint is still unsafe to deploy if the serving cluster runs a different feature definition or lacks a tested path back to the previous weights. Development infrastructure locks these pieces together across two of the three system interfaces. Feature stores and data versioning reduce inconsistency at the data-model interface by centralizing and tracking feature access across training and serving. CI/CD pipelines, model registries, and validation checks stabilize the model-infrastructure interface by automating the transition from trained weights to containerized services with rollback capability. Together, these controls prepare an artifact for release. The third interface, production monitoring, closes the operations loop by tracking whether predictive quality holds as inputs and operating conditions change, though the release must come first.
 
+::: {.quiz type="mcq" answer="D"}
+Training returns session lengths of 12 and 45 minutes for two sessions; serving returns 45 and 12 for them. Which check detects this mismatch?
+
+a. A two-sample KS test on each feature's values
+b. A population stability index check over binned feature values
+c. Schema validation of types and null rates
+d. Comparing values aligned by request identifier
+
+::: {.answer}
+Both distribution checks see only marginal distributions, and both paths produced the same two values; a schema check sees unchanged types. Aligning by request ID exposes both mismatches.
+
+*Learning Objective*: Select the check that detects swapped per-request feature values.
+:::
+:::
+
+::: {.quiz type="short"}
+During an incident, why should the rollback target come from the model registry rather than a shared folder of weight files?
+
+::: {.answer}
+The registry holds immutable, hash-tagged versions with lifecycle states and linked evaluation metrics, so the team restores exactly the artifact that was evaluated, not a hotfixed copy. Check that you tied rollback to the evaluated artifact.
+
+*Learning Objective*: Explain why rollback depends on immutable registry versions.
+:::
+:::
+
 ## Releasing Models {#sec-ml-operations-production-operations-b76d}
 
 A model that passes every offline check has still not made a single production decision. Between the validated checkpoint and the first user-facing prediction lie packaging, conversion to a serving runtime, staged exposure to live traffic, and a path back if the new version misbehaves. At each step, the artifact users see can drift from the artifact that was evaluated. Deployment transforms a static checkpoint into a versioned, reproducible execution artifact. Serving then allocates accelerator memory, stages input batches, and schedules compute kernels to satisfy a latency service-level objective (SLO) under dynamic request loads. The release and recover steps of the operations loop own the seams between the two: proving that what ships is what was validated, limiting how much traffic a bad version can reach, and keeping rollback fast enough to use. On the ranking service each of those seams also costs memory, because any control that keeps two versions alive must hold two copies of the embedding tables.
@@ -1448,7 +1603,70 @@ A **staged rollout**\index{Staged rollout!definition} carries that staging valid
 
 [^fn-bluegreen-deploy-ml]: **Blue-green deployment**\index{Blue-green deployment!duplicate capacity}: Maintains two comparable production environments, "blue" (serving current traffic) and "green" (running the candidate), then switches traffic in a routing change once the green environment passes validation. Because rollback is a traffic flip rather than a staged drain, recovery can be faster than a gradual canary for stateless services. The trade-off is extra infrastructure during the switch, so blue-green wins over canary when brief duplicate capacity is acceptable and per-segment statistical validation is expensive.
 
-In a canary release, the router exposes the candidate to an initial slice of live traffic [@martin_fowler_canary] while telemetry pipelines monitor inference latency, system stability, and prediction distributions. On the ranking service, a candidate receives 5 percent of live queries while the team compares click-through rate, p99 latency, and prediction drift against the baseline model. Only after the candidate demonstrates statistical stability without latency regressions is it promoted to serve full production traffic.
+```{python}
+#| echo: false
+#| label: release-control-footprint-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ MEMORY AND COMPUTE HELD BY EACH RELEASE CONTROL
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @tbl-ml-ops-release-control-footprint and the paragraph before it,
+# │          closing @sec-ml-operations-production-operations-b76d.
+# │
+# │ Goal:    Show that release safety for a capacity-bound model is paid in
+# │          memory: every server-side control holds a second copy of the
+# │          DLRM tables whatever share of traffic it serves.
+# │ Show:    Accelerator demand doubles with a second copy. Two FP16
+# │          ResNet-50 copies are a fraction of one H100; the KWS dual-bank
+# │          update holds a second 200 KB bank in 4 MiB of flash.
+# │ How:     Registry model sizes over registry device capacities.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import GB, KB, MB, MiB
+from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_memory_capacity, fmt_word, fmt_usd
+
+class ReleaseControlFootprint:
+    """Extra resident memory each release control holds on the DLRM service and the KWS device."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    ranking = Scenarios.DlrmReleaseFootprintH100
+    resnet = Scenarios.ResNet50Fp16ReleaseFootprintH100
+    spotter = Scenarios.KeywordSpotterDualBankEsp32S3
+    canary_share = ranking.canary_share  # the 5 percent canary in the release-strategy prose
+    knight_loss_floor_musd = 460  # @sec2013knight, reported loss exceeded this many million USD
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    canary_denominator = round(1 / canary_share)
+    copy_bytes = ranking.copy_bytes
+    accels_per_copy = ranking.accelerators_per_copy
+    accels_two_copies = ranking.accelerators_for(2)
+    resnet_bytes = resnet.copy_bytes
+    resnet_two_copy_fraction = 2 * resnet.copy_fraction
+    kws_bank = spotter.bank_bytes
+    flash = spotter.flash
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(resnet_two_copy_fraction < 0.01, "Two FP16 ResNet-50 copies should be a negligible fraction of one H100.")
+    check(2 * kws_bank < flash, "Both KWS flash banks must fit the device's flash.")
+    check(accels_two_copies == 2 * accels_per_copy, "Prose says a canary doubles the accelerators that hold tables.")
+    check(abs(canary_share * canary_denominator - 1) < 1e-9, "Canary traffic must be a unit fraction.")
+    check(knight_loss_floor_musd == 460, "Prose: Knight loss floor of 460 million USD")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    accels_per_copy_word_str = fmt_word(accels_per_copy)
+    knight_loss_usd_str = fmt_usd(knight_loss_floor_musd * MILLION, scale="million")
+    copy_gb_str = fmt_memory(copy_bytes, unit=GB, precision=0, commas=False)
+    accels_per_copy_str = fmt_int(accels_per_copy, commas=False)
+    accels_two_copies_str = fmt_int(accels_two_copies, commas=False)
+    canary_pct_str = fmt_percent(canary_share, precision=0, commas=False, style='prose')
+    canary_fraction_str = MarkdownStr(f"a {fmt_word(canary_denominator, ordinal=True)}")
+    canary_pct_sym_str = fmt_percent(canary_share, precision=0, commas=False, style='symbol')
+    resnet_mb_str = fmt_memory(resnet_bytes, unit=MB, precision=1, commas=False)
+    kws_bank_kb_str = fmt_memory(kws_bank, unit=KB, precision=0, commas=False)
+    two_banks_kb_str = fmt_memory(2 * kws_bank, unit=KB, precision=0, commas=False)
+    flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
+```
+
+In a canary release, the router exposes the candidate to an initial slice of live traffic [@martin_fowler_canary] while telemetry pipelines monitor inference latency, system stability, and prediction distributions. On the ranking service, a candidate receives `{python} ReleaseControlFootprint.canary_pct_str` of live queries while the team compares click-through rate, p99 latency, and prediction drift against the baseline model. Only after the candidate demonstrates statistical stability without latency regressions is it promoted to serve full production traffic.
 
 ::: {#ws-ml-ops-knight-capital-error-2012 .callout-war-story title="The Knight Capital error (2012)"}
 
@@ -1456,11 +1674,11 @@ In a canary release, the router exposes the candidate to an initial slice of liv
 
 **Mechanism**: The deployment repurposed a binary feature flag that, on the un-updated eighth server, activated Power Peg, an obsolete order-handling routine that had been left in the code. On the stale server, Power Peg no longer counted how many shares of each incoming parent order had already been filled, so it kept sending smaller child orders to trading venues without stopping.
 
-**Impact**: In about 45 minutes, 212 parent orders produced millions of child orders and more than 4 million executions in 154 stocks, covering more than 397 million shares, and Knight lost more than \$460 million. Less than a year later, Knight's parent company combined with GETCO Holding Company to form KCG Holdings.
+**Impact**: In about 45 minutes, 212 parent orders produced millions of child orders and more than 4 million executions in 154 stocks, covering more than 397 million shares, and Knight lost more than `{python} ReleaseControlFootprint.knight_loss_usd_str`. Less than a year later, Knight's parent company combined with GETCO Holding Company to form KCG Holdings.
 
 **Response**: The incident motivates verifying that every production node runs the intended version before it receives traffic, explicit feature-flag lifecycle controls, and circuit breakers that limit the damage a faulty release can cause.
 
-**Systems lesson**: One server running the wrong version was enough to cause a \$460 million loss. ML deployments share this vulnerability: a model registry version mismatch, un-synchronized feature schemas, or partial canary routing can flood production with corrupted inference requests before telemetry alerts fire.
+**Systems lesson**: One server running the wrong version was enough to cause a loss of more than `{python} ReleaseControlFootprint.knight_loss_usd_str`. ML deployments share this vulnerability: a model registry version mismatch, un-synchronized feature schemas, or partial canary routing can flood production with corrupted inference requests before telemetry alerts fire.
 
 :::
 
@@ -1621,7 +1839,62 @@ The decision matrix is reliable only when the evaluation methodology is preregis
 
 The keyword spotter needs the same two operational guarantees, controlled rollout and fast rollback, on devices with limited power, memory, and connectivity. Consider it after its detection drop. When its model degrades, an engineer cannot SSH into the device, roll back to a previous version, and restart. The device sits in someone's home on intermittent Wi-Fi, and its `{python} OpsRunningCases.kws_kb_str` model shares `{python} OpsRunningCases.flash_mb_str` of flash with the firmware that runs it. Every operational assumption from cloud MLOps (instant rollback, centralized logging, real-time monitoring) must be reimagined.
 
-Edge AI\index{Edge AI!deployment patterns} runs machine learning inference at or near the data source rather than in centralized cloud infrastructure [@reddi2020], and its operations inherit the memory and power envelopes that separate the deployment tiers (@sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b). A model reaches an edge device already quantized, pruned, or distilled to fit those envelopes [@warden2020tinyml; @david2021tensorflow], and on microcontrollers (TinyML\index{TinyML!operational constraints}) it runs on specialized engines such as TensorFlow Lite Micro and CMSIS-NN [@lai2018cmsis]. Power budgets across edge devices span about four orders of magnitude, from milliwatts for sensors through watts for gateways to tens of watts in automotive systems. A deployment splits work across three tiers of its own, from the device up to the cloud: sensor-level microcontrollers at 1–100&nbsp;mW filter and detect, gateways at 1–10&nbsp;W run heavier inference, and the cloud distributes models and retrains. Latency-critical decisions stay local while expensive work moves upward.
+```{python}
+#| echo: false
+#| label: edge-tier-budgets-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ POWER BUDGETS OF THE THREE EDGE DEPLOYMENT TIERS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: the Edge AI deployment paragraph in
+# │          @sec-ml-operations-edge-ai-deployment-patterns-dc1d and its margin
+# │          ladder (images/svg/vol1_ml_ops_margin_003.svg).
+# │
+# │ Goal:    State each tier's power budget once, so the prose bands, the
+# │          ladder labels, and the alt text read the same values.
+# │ Show:    Power bands and the orders of magnitude between ladder rungs.
+# │ How:     The sensor rung is the TinyML envelope's milliwatt power level
+# │          (Platforms.Tiny); the bands and the other rungs are labeled
+# │          order-of-magnitude assumptions.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+
+from mlsysim import Platforms
+from mlsysim.core.units import milliwatt, watt
+from mlsysim.fmt import MarkdownStr, check, fmt_power, fmt_qty_range, fmt_word
+
+class EdgeTierBudgets:
+    """Order-of-magnitude power budgets for the sensor, gateway, and automotive tiers."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    sensor_rung = Platforms.Tiny.power_threshold  # TinyML envelope's milliwatt power level
+    sensor_band_span = 100  # assumption: sensor-level microcontroller draw spans two orders above that level
+    gateway_rung = 1 * watt  # assumption: gateway-class budget, order of magnitude
+    gateway_band_span = 10  # assumption: gateways span one order of magnitude
+    automotive_rung = 10 * watt  # assumption: automotive compute starts at tens of watts
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    sensor_band_hi = sensor_rung * sensor_band_span
+    gateway_band_hi = gateway_rung * gateway_band_span
+    span_orders = math.log10((automotive_rung / sensor_rung).to("").magnitude)  # sensor rung to automotive rung
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(sensor_band_hi < gateway_rung, "The sensor band must stay below the gateway band.")
+    check(gateway_band_hi <= automotive_rung, "The gateway band must not pass the automotive rung.")
+    check(sensor_rung == 1 * milliwatt, "vol1_ml_ops_margin_003.svg draws the sensor rung at 1 mW.")
+    check(3.5 < span_orders < 4.5, f"Prose and caption say the tiers span about four orders of magnitude, got {span_orders:.2f}.")
+    check(automotive_rung == 10 * watt, "vol1_ml_ops_margin_003.svg draws the automotive rung at tens of watts")
+    check(gateway_rung == 1 * watt, "vol1_ml_ops_margin_003.svg draws the gateway at 1 W")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    sensor_mw_str = fmt_power(sensor_rung, unit=milliwatt, precision=0)
+    gateway_w_str = fmt_power(gateway_rung, unit=watt, precision=0)
+    automotive_word_str = MarkdownStr(f"{fmt_word(automotive_rung.to('W').magnitude)}s")
+    span_orders_word_str = fmt_word(round(span_orders))
+    sensor_band_str = fmt_qty_range(sensor_rung, sensor_band_hi, milliwatt, precision=0, commas=False)
+    gateway_band_str = fmt_qty_range(gateway_rung, gateway_band_hi, watt, precision=0, commas=False)
+```
+
+Edge AI\index{Edge AI!deployment patterns} runs machine learning inference at or near the data source rather than in centralized cloud infrastructure [@reddi2020], and its operations inherit the memory and power envelopes that separate the deployment tiers (@sec-ml-systems-tinyml-ubiquitous-sensing-scale-a67b). A model reaches an edge device already quantized, pruned, or distilled to fit those envelopes [@warden2020tinyml; @david2021tensorflow], and on microcontrollers (TinyML\index{TinyML!operational constraints}) it runs on specialized engines such as TensorFlow Lite Micro and CMSIS-NN [@lai2018cmsis]. Power budgets across edge devices span about `{python} EdgeTierBudgets.span_orders_word_str` orders of magnitude, from milliwatts for sensors through watts for gateways to `{python} EdgeTierBudgets.automotive_word_str` of watts in automotive systems. A deployment splits work across three tiers of its own, from the device up to the cloud: sensor-level microcontrollers at `{python} EdgeTierBudgets.sensor_band_str` filter and detect, gateways at `{python} EdgeTierBudgets.gateway_band_str` run heavier inference, and the cloud distributes models and retrains. Latency-critical decisions stay local while expensive work moves upward.
 
 Every operational control must fit inside the tier that runs it. An update shares flash with the running model, telemetry competes with the radio's energy budget, and a failed release must recover without a technician. Safety-critical real-time targets also add worst-case execution time\index{Worst-Case Execution Time!edge AI} (WCET) analysis, which bounds the longest a single inference can take, to the release criteria, because thermal throttling and memory contention can push inference past a deadline that average latency never reveals.
 
@@ -1630,9 +1903,9 @@ Every operational control must fit inside the tier that runs it. An update share
 :::
 
 ::: {.column-margin}
-![](images/svg/vol1_ml_ops_margin_003.svg){width="100%" fig-alt="Vertical log-scale ladder of three orange bars, smallest at bottom: sensor at 1 mW, gateway at 1 W, automotive at tens of watts."}
+![](images/svg/vol1_ml_ops_margin_003.svg){width="100%" fig-alt="Vertical log-scale ladder of three orange bars, smallest at bottom: sensor at `{python} EdgeTierBudgets.sensor_mw_str`, gateway at `{python} EdgeTierBudgets.gateway_w_str`, automotive at `{python} EdgeTierBudgets.automotive_word_str` of watts."}
 
-*Power budgets across the three edge tiers span about four orders of magnitude.*
+*Power budgets across the three edge tiers span about `{python} EdgeTierBudgets.span_orders_word_str` orders of magnitude.*
 :::
 
 OTA model updates\index{Over-the-air update!model distribution} are how operations reaches physically inaccessible devices. OTA pipelines need secure model distribution, artifact verification, and rollback mechanisms; delta or differential updates can reduce transfer volume when devices need not receive a complete model artifact. The keyword spotter's fail-safe OTA design uses dual-bank flash memory, a pattern common on microcontroller and embedded targets. The device keeps running from Bank A while it writes the candidate model and runtime to Bank B. After switching to Bank B, a hardware watchdog timer and a post-update self-test supervise the first inferences. If the new model triggers memory faults, hangs, or violates latency budgets, the bootloader automatically reverts execution to Bank A, preventing physically inaccessible devices from being bricked. Update scheduling must account for device connectivity patterns, power availability, and operational criticality.
@@ -1643,66 +1916,7 @@ Graceful degradation is a core operational pattern for edge AI. When thermal lim
 
 ### Memory and compute of release controls {#sec-ml-operations-release-control-footprint-c3e8}
 
-```{python}
-#| echo: false
-#| label: release-control-footprint-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ MEMORY AND COMPUTE HELD BY EACH RELEASE CONTROL
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @tbl-ml-ops-release-control-footprint and the paragraph before it,
-# │          closing @sec-ml-operations-production-operations-b76d.
-# │
-# │ Goal:    Show that release safety for a capacity-bound model is paid in
-# │          memory: every server-side control holds a second copy of the
-# │          DLRM tables whatever share of traffic it serves.
-# │ Show:    One copy needs two H100s, two copies need four; two FP16
-# │          ResNet-50 copies are a fraction of one H100; the KWS dual-bank
-# │          update holds a second 200 KB bank in 4 MiB of flash.
-# │ How:     Registry model sizes over registry device capacities.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.core.units import GB, KB, MB, MiB
-from mlsysim.fmt import check, fmt_int, fmt_memory, fmt_percent, fmt_memory_capacity
-
-class ReleaseControlFootprint:
-    """Extra resident memory each release control holds on the DLRM service and the KWS device."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    ranking = Scenarios.DlrmReleaseFootprintH100
-    resnet = Scenarios.ResNet50Fp16ReleaseFootprintH100
-    spotter = Scenarios.KeywordSpotterDualBankEsp32S3
-    canary_share = ranking.canary_share  # the 5 percent canary in the release-strategy prose
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    copy_bytes = ranking.copy_bytes
-    accels_per_copy = ranking.accelerators_per_copy
-    accels_two_copies = ranking.accelerators_for(2)
-    resnet_bytes = resnet.copy_bytes
-    resnet_two_copy_fraction = 2 * resnet.copy_fraction
-    kws_bank = spotter.bank_bytes
-    flash = spotter.flash
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(accels_per_copy == 2, f"Prose says one copy of the tables needs two H100s, got {accels_per_copy}.")
-    check(accels_two_copies == 4, f"Prose says two copies need four H100s, got {accels_two_copies}.")
-    check(resnet_two_copy_fraction < 0.01, "Two FP16 ResNet-50 copies should be a negligible fraction of one H100.")
-    check(2 * kws_bank < flash, "Both KWS flash banks must fit the device's flash.")
-    check(accels_two_copies == 2 * accels_per_copy, "Prose says a canary doubles the accelerators that hold tables.")
-    check(abs(1 / canary_share - 20) < 1e-9, f"Prose says the canary carries a twentieth of the requests, got 1/{1 / canary_share:.2f}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    copy_gb_str = fmt_memory(copy_bytes, unit=GB, precision=0, commas=False)
-    accels_per_copy_str = fmt_int(accels_per_copy, commas=False)
-    accels_two_copies_str = fmt_int(accels_two_copies, commas=False)
-    canary_pct_str = fmt_percent(canary_share, precision=0, commas=False, style='prose')
-    canary_pct_sym_str = fmt_percent(canary_share, precision=0, commas=False, style='symbol')
-    resnet_mb_str = fmt_memory(resnet_bytes, unit=MB, precision=1, commas=False)
-    kws_bank_kb_str = fmt_memory(kws_bank, unit=KB, precision=0, commas=False)
-    two_banks_kb_str = fmt_memory(2 * kws_bank, unit=KB, precision=0, commas=False)
-    flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
-```
-
-Every control in this section keeps a second version of the model alive, and for a capacity-bound model that second version, not the extra arithmetic, is the dominant cost (@tbl-ml-ops-release-control-footprint). A shadow deployment scores every request twice. A canary, an A/B test, and a blue-green switch divert traffic rather than adding work, yet each must hold the candidate's full embedding tables in accelerator memory whatever share of traffic it serves, because any request in that share can look up any row of those tables. A hot standby for immediate rollback holds the previous version for the same reason. In this example the ranking service reserves separate accelerators for each version. Its `{python} ReleaseControlFootprint.canary_pct_str` canary therefore doubles the accelerators that hold tables, from `{python} ReleaseControlFootprint.accels_per_copy_str` to `{python} ReleaseControlFootprint.accels_two_copies_str`, while it carries a twentieth of the requests. A compute-bound ResNet-50 service pays the opposite way. Its `{python} ReleaseControlFootprint.resnet_mb_str` of FP16 weights fit beside the serving copy on one accelerator, so its canary costs almost no memory and only its share of compute. The keyword spotter's dual-bank update costs flash instead of accelerator memory, a second `{python} ReleaseControlFootprint.kws_bank_kb_str` bank that brings the model's share of the device's `{python} ReleaseControlFootprint.flash_mb_str` to `{python} ReleaseControlFootprint.two_banks_kb_str`.
+Every control in this section keeps a second version of the model alive, and for a capacity-bound model that second version, not the extra arithmetic, is the dominant cost (@tbl-ml-ops-release-control-footprint). A shadow deployment scores every request twice. A canary, an A/B test, and a blue-green switch divert traffic rather than adding work, yet each must hold the candidate's full embedding tables in accelerator memory whatever share of traffic it serves, because any request in that share can look up any row of those tables. A hot standby for immediate rollback holds the previous version for the same reason. In this example the ranking service reserves separate accelerators for each version. Its `{python} ReleaseControlFootprint.canary_pct_str` canary therefore doubles the accelerators that hold tables, from `{python} ReleaseControlFootprint.accels_per_copy_str` to `{python} ReleaseControlFootprint.accels_two_copies_str`, while it carries `{python} ReleaseControlFootprint.canary_fraction_str` of the requests. A compute-bound ResNet-50 service pays the opposite way. Its `{python} ReleaseControlFootprint.resnet_mb_str` of FP16 weights fit beside the serving copy on one accelerator, so its canary costs almost no memory and only its share of compute. The keyword spotter's dual-bank update costs flash instead of accelerator memory, a second `{python} ReleaseControlFootprint.kws_bank_kb_str` bank that brings the model's share of the device's `{python} ReleaseControlFootprint.flash_mb_str` to `{python} ReleaseControlFootprint.two_banks_kb_str`.
 
 | **Release control**                                                           | **Extra resident memory**                                                                                                                                                                                       | **Extra inference work**                         | **What it buys**                                    |
 |:------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------|:----------------------------------------------------|
@@ -1725,7 +1939,80 @@ Choosing among those controls is therefore a joint memory and evidence decision.
 
 :::
 
-Infrastructure as code, compiled-artifact validation, and staged rollout with reserved rollback capacity ensure that the exact model validated offline reaches production safely and can be reverted quickly if the release fails. Once a candidate passes its rollout window, however, those release gates have finished their job and no longer watch how the promoted model behaves over the weeks that follow.
+Infrastructure as code, compiled-artifact validation, and staged rollout with reserved rollback capacity ensure that the exact model validated offline reaches production safely and can be reverted quickly if the release fails. Once a candidate passes its rollout window, however, those release checks have finished their job and no longer watch how the promoted model behaves over the weeks that follow.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: RELEASING MODELS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Releasing Models".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+import math
+from mlsysim.fmt import MarkdownStr, check, fmt_int, fmt_word, fmt_math
+
+class SelfCheckProductionOperations:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    release = ReleaseControlFootprint
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    partial_copy = release.accels_per_copy + math.ceil(release.accels_per_copy * release.canary_share)
+    doubled_twice = 2 * release.accels_two_copies  # distractor: the second copy counted twice
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(release.accels_per_copy < partial_copy < release.accels_two_copies, "Scaling by traffic undercounts the canary.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    partial_copy_str = fmt_int(partial_copy, commas=False)
+    partial_copy_cap_str = MarkdownStr(fmt_word(partial_copy).capitalize())
+    doubled_twice_str = fmt_int(doubled_twice, commas=False)
+    dual_copy_accelerators_math = fmt_math(
+        rf"{ReleaseControlFootprint.accels_per_copy_str} + {ReleaseControlFootprint.accels_per_copy_str} = {ReleaseControlFootprint.accels_two_copies_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="D"}
+An A/B test shows no significant change in conversion, and every guardrail passes. Without an equivalence test, what decision is supported?
+
+a. Ship the candidate; no difference was detected
+b. Investigate the trade-offs and iterate the model
+c. Ship it after a burn-in removes novelty effects
+d. Retain the incumbent; the evidence is inconclusive
+
+::: {.answer}
+Failing to detect a difference does not show none exists; only a prespecified equivalence or noninferiority test could support switching. Shipping because no difference was detected treats nonsignificance as proof of equivalence.
+
+*Learning Objective*: Interpret a nonsignificant A/B result with passing guardrails.
+:::
+:::
+
+::: {.quiz type="short"}
+Version 2 of the ranking model changed the embedding dimension. Why does restoring version 1's weights alone not complete the rollback?
+
+::: {.answer}
+Cached user and item embeddings were computed in version 2's vector space, so version 1 would score against incompatible vectors. The rollback must also invalidate the cache or switch to version 1's namespace. Check that you included cached state.
+
+*Learning Objective*: Analyze why stateful rollback must restore cached state.
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Each copy of the ranking service's `{python} ReleaseControlFootprint.copy_gb_str` tables spans `{python} ReleaseControlFootprint.accels_per_copy_str` H100s. A canary on separate accelerators takes `{python} ReleaseControlFootprint.canary_pct_str` of traffic. How many H100s hold tables during it?
+
+a. `{python} ReleaseControlFootprint.accels_per_copy_str` H100s
+b. `{python} SelfCheckProductionOperations.partial_copy_str` H100s
+c. `{python} ReleaseControlFootprint.accels_two_copies_str` H100s
+d. `{python} SelfCheckProductionOperations.doubled_twice_str` H100s
+
+::: {.answer}
+Any canary request can look up any row, so the candidate keeps its full tables resident whatever its traffic share: `{python} SelfCheckProductionOperations.dual_copy_accelerators_math` H100s. `{python} SelfCheckProductionOperations.partial_copy_cap_str` H100s scales memory with traffic share, which only compute does.
+
+*Learning Objective*: Calculate the accelerator memory a canary holds for DLRM.
+:::
+:::
 
 ## Production Monitoring {#sec-ml-operations-production-monitoring-5e1b}
 
@@ -1885,14 +2172,16 @@ The **drift detection delay**\index{Drift detection delay!statistical monitoring
 # │ How: Calculate the time needed to collect an illustrative evidence budget.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt, check, fmt_percent, fmt_pp
+from mlsysim import Ops, Scenarios
+from mlsysim.fmt import fmt, check, fmt_percent, fmt_pp, fmt_word
 
 class DriftDetectionDelay:
     """Illustrative labeled-example evidence budget for a five-point drop."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
     confirm = Scenarios.LabeledOutcomeDriftConfirmation
+    psi_warn = Ops.Monitoring.PsiWarnThreshold
+    psi_critical = Ops.Monitoring.PsiCriticalThreshold
     baseline_acc = confirm.baseline_accuracy  # original accuracy
     drop = confirm.drop  # 5-percentage-point drop to detect
     confidence = confirm.confidence  # 95% statistical confidence
@@ -1908,15 +2197,24 @@ class DriftDetectionDelay:
     days_needed_low = confirm.collection_time("low").to("day").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(round(minutes_needed_high) == 17, f"1 QPS detection latency should be about 17 minutes, got {minutes_needed_high:.1f}.")
-    check(round(days_needed_low) == 10, f"100 labeled outcomes/day detection latency should be about 10 days, got {days_needed_low:.1f}.")
+    check(round(minutes_needed_high) == 17, f"ml_ops_drift_threshold_knee.svg draws high traffic at 17 minutes, got {minutes_needed_high:.1f}.")
+    check(round(days_needed_low) == 10, f"ml_ops_drift_threshold_knee.svg draws low traffic at 10 days, got {days_needed_low:.1f}.")
+    check(samples_needed - 1 >= confirm.outcomes_needed(drop), "Prose: budget above minimum whole outcome count")
+    check(psi_warn == 0.1, "Prose: investigate from a PSI of 0.1")
+    check(psi_critical == 0.25, "Prose: page the owning team above a PSI of 0.25")
+    check(requests_per_day_low == 100, "ml_ops_drift_threshold_knee.svg draws 100 labels per day.")
+    check(qps_high == 1, "ml_ops_drift_threshold_knee.svg draws one labeled outcome per second")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    qps_high_word_str = fmt_word(qps_high)
+    psi_warn_str = fmt(psi_warn, precision=1, commas=False)
+    psi_critical_str = fmt(psi_critical, precision=2, commas=False)
     baseline_acc_pct_str = fmt_percent(baseline_acc, precision=0, commas=False, style='prose')
     drop_pp_attr_str = fmt_pp(drop * 100, precision=0, commas=False, style="prose")
     qps_high_str = fmt(qps_high, precision=0, commas=False)
     samples_needed_str = fmt(samples_needed, precision=0, commas=True)
     seconds_needed_high_str = fmt_time(seconds_needed_high, "second", precision=0, commas=True, style="word")
+    rounded_minutes_str = fmt_int(round(minutes_needed_high), commas=False)
     minutes_needed_high_str = fmt_time(minutes_needed_high, "minute", precision=1, commas=False, style="word")
     requests_per_day_low_str = fmt(requests_per_day_low, precision=0, commas=False)
     days_needed_low_str = fmt_time(days_needed_low, "day", precision=0, commas=False, style="word")
@@ -1926,7 +2224,7 @@ class DriftDetectionDelay:
 ```{=latex}
 \vspace*{-13mm}
 ```
-![](images/svg/ml_ops_drift_threshold_knee.svg){width="95%" fig-alt="Two-rung time ladder contrasting high-traffic drift detection at about 17 minutes with low-traffic drift detection at about 10 days."}
+![](images/svg/ml_ops_drift_threshold_knee.svg){width="95%" fig-alt="Two-rung time ladder contrasting high-traffic drift detection at about `{python} DriftDetectionDelay.rounded_minutes_str` minutes with low-traffic drift detection at about `{python} DriftDetectionDelay.days_needed_low_str`."}
 
 *Drift detection speed is bounded by the sample rate.*
 :::
@@ -1962,7 +2260,7 @@ Detection delay has a direct cost. When a silent failure persists until the next
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt_int, fmt_rate, fmt_usd, fmt, check, MarkdownStr, fmt_percent, fmt_time
+from mlsysim.fmt import fmt_int, fmt_rate, fmt_usd, fmt, check, MarkdownStr, fmt_percent, fmt_time, fmt_math
 
 class SilentFailureCost:
     """
@@ -1988,8 +2286,14 @@ class SilentFailureCost:
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(annual_savings >= 500_000, f"Annual savings (${annual_savings:,.0f}) too low to justify MLOps investment.")
+    check(28 <= days_manual <= 31, "Prose: monthly review")
+    check(days_auto == 1, "Prose: daily checks")
+    check(annual_revenue % MILLION == 0, "Prose: annual revenue used in loss calculation is displayed in whole millions")
+    check(annual_revenue / MILLION == 50, "Prose: ranking engine worth 50 million dollars annually")
+    check(round(quality_drop, 2) == quality_drop, "Prose: loss multiplier matches the displayed two decimal places")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    annual_revenue_math = fmt_math(fmt_usd(annual_revenue / MILLION) + r"\text{M}")
     annual_revenue_usd_str = fmt_usd((annual_revenue // MILLION) * MILLION, commas=False, scale="M")
     quality_drop_pct_str = fmt_percent(round(quality_drop * 100) / 100, precision=0, commas=False, style='prose')
     quality_drop_str = fmt(quality_drop, precision=2, commas=False)
@@ -2060,9 +2364,9 @@ Statistical distance measures quantify this divergence by comparing serving dist
 
 Applying those distance measures one feature at a time has a structural blind spot, because feature-by-feature comparisons can miss changes in how inputs occur together. Consider two binary sensor flags. In the training population, equal groups have both flags off or both on; in the serving population, equal groups have one flag on and the other off. Each flag is still equally often on and off, so its individual histogram is unchanged, but the relationship between flags has reversed. Even perfect training-serving feature parity would not detect this population change. Monitoring selected feature combinations, relevant cohorts, or a joint-distribution statistic complements marginal screens; labeled outcomes are still needed to determine whether the change harms predictions.
 
-Whether a monitor tracks marginal features or joint cohorts, setting its alert threshold runs into sample-size sensitivity. In high-throughput production monitoring, statistical significance alone is an inadequate alert policy: with millions of serving requests, two-sample KS and chi-square critical values shrink roughly as the inverse square root of sample size, flagging tiny genuine differences far below the 0.1 cutoff of @lst-ops-validate-skew that have negligible operational impact. Paging on every statistically significant shift creates alert fatigue, whereas small-sample edge telemetry can lack power to detect a meaningful change. Monitoring must therefore weigh effect size, sampling uncertainty, and the cost of missed change together.
+Whether a monitor tracks marginal features or joint cohorts, setting its alert threshold runs into sample-size sensitivity. In high-throughput production monitoring, statistical significance alone is an inadequate alert policy: with millions of serving requests, the smallest differences that two-sample KS and chi-square tests detect shrink roughly as the inverse square root of sample size, flagging tiny genuine differences far below the 0.1 cutoff of @lst-ops-validate-skew that have negligible operational impact. Paging on every statistically significant shift creates alert fatigue, whereas small-sample edge telemetry can lack power to detect a meaningful change. Monitoring must therefore weigh effect size, sampling uncertainty, and the cost of missed change together.
 
-The PSI formulation, bin boundaries, and worked drift math are established in @sec-data-engineering-detecting-responding-data-drift-509a and @sec-appdx-data-foundations-measuring-drift-divergence-a6dd [@yurdakul2020]. Operations adds the escalation policy: mapping calibrated score bands onto concrete actions (continued observation, upstream pipeline investigation, or paging the owning team) while remembering that PSI is a drift signal rather than an automatic retraining trigger (principle \ref{pri-statistical-drift}). Because modest shifts of three to five percentage points across several age or cohort bins can still sum to an aggregate PSI well below a conventional 0.1 warning threshold, every threshold must be calibrated per feature against sample size and business cost rather than copied verbatim from generic scorecard rules.
+The PSI formulation and bin boundaries are established in @sec-data-engineering-detecting-responding-data-drift-509a [@yurdakul2020]. Operations adds the escalation policy, which maps score bands onto actions. On the conventional bands, a PSI below `{python} DriftDetectionDelay.psi_warn_str` is logged and observed, a PSI from `{python} DriftDetectionDelay.psi_warn_str` to `{python} DriftDetectionDelay.psi_critical_str` opens an investigation of the upstream pipeline, and a PSI above `{python} DriftDetectionDelay.psi_critical_str` pages the owning team. No band starts a retraining run by itself, because PSI is a drift signal rather than evidence of lost accuracy (principle \ref{pri-statistical-drift}). Because modest shifts of three to five percentage points across several age or cohort bins can still sum to an aggregate PSI well below the warning threshold, every threshold must be calibrated per feature against sample size and business cost rather than copied verbatim from generic scorecard rules.
 
 ::: {.column-margin .margin-pointer}
 ↪ KL divergence, its asymmetry, and a worked drift example that computes both KL divergence and PSI are collected for reference in @sec-appdx-data-foundations-measuring-drift-divergence-a6dd.
@@ -2136,6 +2440,7 @@ class ObservabilitySampling:
         f"Expected ~16.7 MB/s, got {low_bytes_per_second.to(MB/second).magnitude:.2f} MB/s.",
     )
     check(round(sampling_ratio) == 60, f"Expected 60x sampling ratio, got {sampling_ratio:.1f}x.")
+    check(round(100 * success_sample_fraction) < round(100 * error_sample_fraction), "Prose: retain a smaller percentage of successes than errors")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     request_rate_m_req_per_s_str = fmt_rate(round(requests_per_second.to(1 / second).magnitude), "req/s", scale="M", precision=0, commas=False)
@@ -2166,7 +2471,7 @@ The full-fidelity and sampled data volumes both follow from the same two-step ar
 
 : **Trace Sampling vs. Observability Cost**: Retaining one in `{python} ObservabilitySampling.sampling_ratio_str` request traces yields a `{python} ObservabilitySampling.sampling_ratio_mult_str` data-volume difference at `{python} ObservabilitySampling.request_rate_m_req_per_s_str`, assuming `{python} ObservabilitySampling.telemetry_kb_str` per request. Batch intervals do not cause the reduction. {#tbl-observability-sampling-cost tbl-colwidths="[14,24,28,34]"}
 
-**Systems insight**: Sample by outcome rather than uniformly. The worked case keeps one trace in `{python} ObservabilitySampling.sampling_ratio_str` regardless of outcome; a production policy keeps `{python} ObservabilitySampling.error_sample_pct_str` of errors and only `{python} ObservabilitySampling.success_sample_pct_str` of successful requests, because errors are rare and carry most of the diagnostic signal. Monitor aggregate counters every `{python} ObservabilitySampling.high_seconds_str` and compact approximate summaries (sketches) of high-cardinality labels, those with many distinct values such as user IDs, every `{python} ObservabilitySampling.low_seconds_str`. The cost components below turn these choices into a monthly budget for one node.
+**Systems insight**: Sample by outcome rather than uniformly. The worked case keeps one trace in `{python} ObservabilitySampling.sampling_ratio_str` regardless of outcome; a production policy keeps `{python} ObservabilitySampling.error_sample_pct_str` of errors and only `{python} ObservabilitySampling.success_sample_pct_str` of successful requests, because errors are rare and carry most of the diagnostic signal. Monitor aggregate counters every `{python} ObservabilitySampling.high_seconds_str` and compact approximate summaries (sketches) of high-cardinality labels, those with many distinct values such as user IDs, every `{python} ObservabilitySampling.low_seconds_str`. The cost components below give a monthly budget for periodic metrics and dashboard queries on one node.
 
 :::
 
@@ -2382,9 +2687,73 @@ ML monitoring has several layers. The prompts in this checklist test whether eac
 
 Layered monitoring converts silent degradation into signals. Infrastructure telemetry shows whether the serving path is compute-, memory-, or I/O-bound, input checks catch malformed or stale data before inference, drift statistics show that inputs have moved, and delayed outcome metrics confirm whether the movement cost accuracy. A signal is not yet a response, however. Confirmation can lag a drift signal by days or weeks, so each signal must reach a named owner with a deadline to investigate, or it waits on a dashboard while the loss accrues. The first decision a quality signal forces is whether to retrain, a choice that weighs the value the drift is costing against the cost of a run. Alerts that point to a fault rather than to drift go to incident response, which follows that decision.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: PRODUCTION MONITORING
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Production Monitoring".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt_int
+
+class SelfCheckProductionMonitoring:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    current = 15 * second  # scenario assumption: quiz premise
+    proposed = ObservabilitySampling.low_frequency_seconds
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    current_seconds = current.to(second).magnitude
+    proposed_seconds = proposed.to(second).magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0 < current_seconds < proposed_seconds, "Sampling must become less frequent.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    current_seconds_value_str = fmt_int(current_seconds)
+    proposed_seconds_value_str = fmt_int(proposed_seconds)
+```
+
+::: {.quiz type="mcq" answer="C"}
+A metrics system labels every series with user_id, and its ingestion and storage costs are climbing. Which change reduces the number of time series?
+
+a. Hashing each user_id to a shorter distinct identifier
+b. Sampling the metrics every `{python} SelfCheckProductionMonitoring.proposed_seconds_value_str` s instead of `{python} SelfCheckProductionMonitoring.current_seconds_value_str` s
+c. Aggregating user_id into a bounded set of buckets
+d. Compressing each stored data point to fewer bytes
+
+::: {.answer}
+Each distinct label value creates its own series, so only bounding the values shrinks the count. Hashing is the tempting fix, but mapping each identifier to another distinct identifier leaves the series count unchanged.
+
+*Learning Objective*: Select a control that reduces telemetry cardinality.
+:::
+:::
+
+::: {.quiz type="fill"}
+A monitoring policy budgets `{python} DriftDetectionDelay.samples_needed_str` labeled examples to confirm an accuracy drop. A low-traffic service receives `{python} DriftDetectionDelay.requests_per_day_low_str` labeled outcomes per day, so collecting that evidence takes ____.
+
+::: {.answer}
+`{python} DriftDetectionDelay.days_needed_low_str`\. `{python} DriftDetectionDelay.samples_needed_str` examples at `{python} DriftDetectionDelay.requests_per_day_low_str` per day take `{python} DriftDetectionDelay.days_needed_low_str`; no tool confirms a drop faster than labeled outcomes arrive.
+
+*Learning Objective*: Calculate drift-confirmation delay from labeled-outcome arrival rate.
+:::
+:::
+
+::: {.quiz type="short"}
+A new version's conversion rate looks lower than its predecessor's, but many recent requests have open outcome windows. Why is this not a regression signal yet?
+
+::: {.answer}
+A request with no purchase while its window is open is unknown, not negative, so comparing pending outcomes with matured ones biases the new version downward. Compare equally matured cohorts. Check that you treated open windows as unknown.
+
+*Learning Objective*: Diagnose a false regression caused by immature outcome windows.
+:::
+:::
+
 ## Retraining Decisions {#sec-ml-operations-retraining-decisions-7d3a}
 
-A team that retrains the ranking model on every minor PSI spike burns thousands of dollars in accelerator time and risks training on corrupted upstream logs, while a team that waits blindly for a quarterly calendar tick lets accuracy slide `{python} RankingDriftScenario.slide_points_str` points within four weeks, long before the next tick arrives. Retraining is the most expensive response the operations loop can choose, and the easiest to automate badly. Monitoring supplies two kinds of evidence, a divergence that a label-free monitor measures continuously and outcome metrics that arrive later, and the decide step of the operations loop turns them into one of three actions: retrain, roll back, or wait. The decision has three parts, taken in turn below: the candidate strategies and a test of whether a run is worth its cost now, a cadence that sets how often runs should happen, and a policy comparison between a fixed schedule and an evidence trigger. On the ranking service every run is also paid in accelerator-hours on hardware that serves live traffic.
+A team that retrains the ranking model on every minor PSI spike spends accelerator time on runs it does not need and risks training on corrupted upstream logs, while a team that waits blindly for a quarterly calendar tick lets accuracy slide `{python} RankingDriftScenario.slide_points_str` points within `{python} RankingDriftScenario.elapsed_word_str` weeks, long before the next tick arrives. Retraining is the most expensive response the operations loop can choose, and the easiest to automate badly. Monitoring supplies two kinds of evidence, a divergence that a label-free monitor measures continuously and outcome metrics that arrive later, and the decide step of the operations loop turns them into one of three actions: retrain, roll back, or wait. The decision has three parts, taken in turn below: the candidate strategies and a test of whether a run is worth its cost now, a cadence that sets how often runs should happen, and a policy comparison between a fixed schedule and an evidence trigger. On the ranking service every run is also paid in accelerator-hours on hardware that serves live traffic.
 
 The degradation equation\index{Statistical drift risk!degradation equation} of @eq-degradation turns divergence into a forecast of accuracy when outcome evidence supports one:
 $$\AccuracyAfterDeployment(\DeploymentAge) \approx \InitialAccuracy - \FittedSensitivity \cdot \StatisticalDivergence$$
@@ -2459,12 +2828,12 @@ To turn the trigger rule of @lst-ops-triggered-retraining into a concrete schedu
 # │          service - derives optimal retraining frequency from economics.
 # │
 # │ Goal: Derive the optimal retraining frequency for an ML model.
-# │ Show: That for the ranking service, the optimal interval is ~3 days.
+# │ Show: The optimal interval for the ranking service.
 # │ How: Apply the square-root law using retraining costs and accuracy decay rates.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_time, fmt_usd, check, MarkdownStr
+from mlsysim.fmt import fmt, fmt_int, fmt_math, fmt_multiple, fmt_percent, fmt_time, fmt_usd, check, MarkdownStr, fmt_word
 
 class RetrainingInterval:
     """Optimal retraining interval via square-root law for the ranking service."""
@@ -2484,15 +2853,14 @@ class RetrainingInterval:
     T_star = interval.optimal_interval.to("day").magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(2.5 <= T_star <= 3.5, f"Prose says the ranking service lands at about three days, got {T_star:.2f} days.")
-    # images/svg/vol1_ml_ops_margin_002.svg ("T* ≈ 3 d", aria-label) and its
-    # fig-alt hand-type the rounded T*; the check above guards them.
+    check(round(T_star) == 3, "vol1_ml_ops_margin_002.svg draws the optimum at about 3 days.")
     T_star_4q = Scenarios.RankingRetrainingIntervalFourfoldTraffic.optimal_interval.to("day").magnitude
     check(1.0 <= T_star_4q <= 2.0, f"Fourfold traffic should land near daily, got {T_star_4q:.2f} days.")
     value_per_point = V / 100  # dollars per query for one percentage point of accuracy
     sens_factor = (Scenarios.RankingRetrainingIntervalFourfoldTraffic.query_rate / interval.query_rate).to("").magnitude
     sens_effect = sens_factor**0.5  # square-root law: interval moves by the root of the input change
     scheduled_days = interval.scheduled_interval.to("day").magnitude
+    check(scheduled_days > RankingDriftScenario.drift.elapsed.to("day").magnitude, "The scheduled reset must follow the drift threshold crossing.")
     check(sens_factor == 4, f"Prose says four times the traffic (a fourfold change), got {sens_factor}.")
     check(abs(T_star / T_star_4q - sens_effect) < 0.01, f"Fourfold traffic should shorten T* twofold, got {T_star / T_star_4q:.3f}.")
     check(sens_effect == 2, f"Prose says a fourfold change moves the interval twofold, got {sens_effect}.")
@@ -2505,11 +2873,15 @@ class RetrainingInterval:
     gamma_str = fmt(gamma, precision=4, commas=False)
     gamma_pct_str = fmt_percent(gamma, precision=2, commas=False, style='symbol')
     gamma_pct_prose_str = fmt_percent(gamma, precision=2, commas=False, style='prose')
+    T_star_word_str = fmt_word(round(T_star))
+    scheduled_days_str = fmt_int(scheduled_days, commas=False)
     T_star_days_str = fmt_int(round(T_star))
     T_star_4q_days_str = fmt(T_star_4q, precision=1, commas=False)
     V_math = fmt_math(f"\\AccuracyPayoffPerQuery= \\${V:.2f}")
     value_per_point_usd_str = fmt_usd(value_per_point, precision=3, commas=False)
     sens_factor_mult_str = fmt_multiple(sens_factor, precision=0, commas=False)
+    sens_factor_word_str = fmt_word(sens_factor)
+    sens_effect_word_str = fmt_word(sens_effect)
     sens_effect_mult_str = fmt_multiple(sens_effect, precision=0, commas=False)
     scheduled_interval_attr_str = fmt_time(scheduled_days, "day", precision=0, commas=False, style="word", attributive=True)
     # Display math (uses $$...$$) — wrap in MarkdownStr to preserve _math semantics.
@@ -2539,11 +2911,11 @@ A longer-horizon fit would decay toward a floor, such as chance-level accuracy, 
 
 The cost of staleness accumulates based on the daily query volume $\DailyQueryVolume$ and the value impact $\AccuracyPayoffPerQuery$ of a unit change in accuracy fraction. Integrating the instantaneous accuracy loss $(\InitialAccuracy - \AccuracyAfterDeployment(\DeploymentAge))$ over the retraining interval $\RetrainingInterval$ (in days) yields @eq-staleness-cost:
 $$
-\begin{array}{>{\displaystyle}c}
+\begin{gathered}
 \text{Staleness Cost}(\RetrainingInterval) = \int_0^{\RetrainingInterval} \DailyQueryVolume\cdot \AccuracyPayoffPerQuery\cdot (\InitialAccuracy - \AccuracyAfterDeployment(\DeploymentAge)) \, d\DeploymentAge=
 \\
 \DailyQueryVolume\cdot \AccuracyPayoffPerQuery\cdot \InitialAccuracy \cdot \left(\RetrainingInterval- \frac{1-e^{-\AccuracyDecayRate \RetrainingInterval}}{\AccuracyDecayRate}\right)
-\end{array}$$ {#eq-staleness-cost}
+\end{gathered}$$ {#eq-staleness-cost}
 
 The integral accumulates cost over time $\DeploymentAge$ from 0 to $\RetrainingInterval$, and the closed form follows from substituting @eq-accuracy-decay for $\AccuracyAfterDeployment(\DeploymentAge)$.
 
@@ -2563,7 +2935,7 @@ $$ \RetrainingInterval^* \approx \sqrt{\frac{2 \cdot \RetrainingRunCost}{\DailyQ
 An exact optimum requires minimizing @eq-optimal-interval without the expansion. The interval grows with the cost of a run and shrinks with traffic, value, and decay rate, each under a square root.
 
 ::: {.column-margin}
-![](images/svg/vol1_ml_ops_margin_002.svg){width="100%" fig-alt="A rising straight line and a falling curve cross at a single marked point labeled T star, about three days."}
+![](images/svg/vol1_ml_ops_margin_002.svg){width="100%" fig-alt="A rising straight line and a falling curve cross at a single marked point labeled T star, about `{python} RetrainingInterval.T_star_word_str` days."}
 
 *The best interval sits where amortized retraining meets accrued staleness.*
 :::
@@ -2592,7 +2964,7 @@ An exact optimum requires minimizing @eq-optimal-interval without the expansion.
 
 :::
 
-With the parameters collected in @tbl-retraining-parameters, the approximation places the economic optimum near `{python} RetrainingInterval.T_star_days_str` days. The ranking service's drift, a `{python} RetrainingInterval.gamma_pct_prose_str` daily decay fitted to its observed four-week slide, is slow enough that a daily run would not yet pay for itself at this run cost. Four times the traffic would bring the optimum to about `{python} RetrainingInterval.T_star_4q_days_str` days, close to the daily cadence that @tbl-retraining-schedules lists for ad click prediction. A slower-moving domain or a costlier run would push the same formula toward the table's weekly or monthly rows.
+With the parameters collected in @tbl-retraining-parameters, the approximation places the economic optimum near `{python} RetrainingInterval.T_star_days_str` days. The ranking service's drift, a `{python} RetrainingInterval.gamma_pct_prose_str` daily decay fitted to its observed `{python} RankingDriftScenario.elapsed_word_str`-week slide, is slow enough that a daily run would not yet pay for itself at this run cost. Four times the traffic would bring the optimum to about `{python} RetrainingInterval.T_star_4q_days_str` days, close to the daily cadence that @tbl-retraining-schedules lists for ad click prediction. A slower-moving domain or a costlier run would push the same formula toward the table's weekly or monthly rows.
 
 ```{=latex}
 \begingroup
@@ -2611,7 +2983,7 @@ With the parameters collected in @tbl-retraining-parameters, the approximation p
 
 #### Sensitivity analysis {.unnumbered}
 
-Under the square-root approximation, $\RetrainingInterval^*$ scales with the square root of these parameters. @Tbl-retraining-sensitivity shows that a fourfold change in retraining cost, query volume, or decay rate moves the approximated interval twofold. The square root damps error in these inputs, so a rough estimate of run cost or decay rate still yields an interval of the right scale.
+Under the square-root approximation, $\RetrainingInterval^*$ scales with the square root of these parameters. @Tbl-retraining-sensitivity shows that a `{python} RetrainingInterval.sens_factor_word_str`fold change in retraining cost, query volume, or decay rate moves the approximated interval `{python} RetrainingInterval.sens_effect_word_str`fold. The square root damps error in these inputs, so a rough estimate of run cost or decay rate still yields an interval of the right scale.
 
 | **Change**                                                             |                               **Effect on $\RetrainingInterval^*$** |
 |:-----------------------------------------------------------------------|--------------------------------------------------------------------:|
@@ -2619,7 +2991,7 @@ Under the square-root approximation, $\RetrainingInterval^*$ scales with the squ
 | **`{python} RetrainingInterval.sens_factor_mult_str` query volume**    | `{python} RetrainingInterval.sens_effect_mult_str` shorter interval |
 | **`{python} RetrainingInterval.sens_factor_mult_str` decay rate**      | `{python} RetrainingInterval.sens_effect_mult_str` shorter interval |
 
-: **Retraining Interval Sensitivity**: Under the square-root approximation a fourfold change in an input moves the interval only twofold, and the directions differ. More expensive retraining lengthens the interval, while higher query volume or a faster decay rate shortens it. {#tbl-retraining-sensitivity}
+: **Retraining Interval Sensitivity**: Under the square-root approximation a `{python} RetrainingInterval.sens_factor_word_str`fold change in an input moves the interval only `{python} RetrainingInterval.sens_effect_word_str`fold, and the directions differ. More expensive retraining lengthens the interval, while higher query volume or a faster decay rate shortens it. {#tbl-retraining-sensitivity}
 
 ```{=latex}
 \endgroup
@@ -2644,13 +3016,13 @@ Under the square-root approximation, $\RetrainingInterval^*$ scales with the squ
 # │          accelerators minus the serving copy and the run.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim.core.units import hour, USD
-from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_time, fmt_usd
+from mlsysim.fmt import check, fmt_int, fmt_percent, fmt_time, fmt_usd, fmt_word
 
 class RetrainContention:
     """Accelerator share of one ranking-model retraining run and its contention with serving."""
 
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    node_accels = ReleaseControlFootprint.ranking.node_accelerators  # one eight-accelerator H100 node
+    node_accels = ReleaseControlFootprint.ranking.node_accelerators  # one H100 node
     retrain_accels = ReleaseControlFootprint.ranking.retrain_accelerators  # accelerators a run occupies
     retrain_time = ReleaseControlFootprint.ranking.retrain_time  # duration of a retraining run
     price = RetrainingInterval.interval.accelerator_price  # cloud training rate per accelerator-hour
@@ -2662,16 +3034,22 @@ class RetrainContention:
     compute_cost = RetrainingInterval.interval.compute_cost.to(USD)
     compute_share = RetrainingInterval.interval.compute_share
     free_accels = node_accels - serving_accels - retrain_accels
+    free_copies = free_accels // serving_accels
+    after_canary = node_accels - 3 * serving_accels
+    run_hours = retrain_time.to(hour).magnitude
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
     check(accel_hours.to(hour).magnitude == 24, "Prose says twenty-four accelerator-hours.")
     check(compute_share < 0.05, f"Prose says compute is a small share of the run cost, got {compute_share:.3f}.")
     check(free_accels == ReleaseControlFootprint.accels_per_copy, "Prose says the run leaves room for exactly one more copy of the tables.")
-    check(node_accels == 8, f"Prose says an eight-accelerator node, got {node_accels}.")
-    check(serving_accels == 2, f"Prose says the serving copy holds two accelerators, got {serving_accels}.")
-    check(retrain_accels == 4, f"Prose says the run holds four more accelerators, got {retrain_accels}.")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    node_cap_str = MarkdownStr(fmt_word(node_accels).capitalize())
+    after_canary_word_str = fmt_word(after_canary)
+    run_hours_word_str = fmt_word(run_hours)
+    node_accels_word_str = fmt_word(node_accels)
+    retrain_accels_word_str = fmt_word(retrain_accels)
+    free_copies_word_str = fmt_word(free_copies)
     compute_cost_usd_str = fmt_usd(compute_cost, precision=0)
     compute_share_pct_str = fmt_percent(compute_share, precision=1, commas=False, style='prose')
     run_cost_usd_str = fmt_usd(run_cost, precision=0, commas=True)
@@ -2681,11 +3059,11 @@ class RetrainContention:
     accel_hours_str = fmt_int(round(accel_hours.to(hour).magnitude), commas=False)
 ```
 
-The run cost $\RetrainingRunCost$ bundles the four terms of @eq-retrain-cost, and on the ranking service the accelerator term is the smallest of them. In an illustrative scenario, a run that retrains on the logs gathered since the previous run occupies `{python} RetrainContention.retrain_accels_str` H100s for `{python} RetrainContention.retrain_time_word_str`. Those `{python} RetrainContention.accel_hours_str` accelerator-hours cost `{python} RetrainContention.compute_cost_usd_str` at an assumed cloud rental price per training accelerator-hour, about `{python} RetrainContention.compute_share_pct_str` of the `{python} RetrainContention.run_cost_usd_str` run. Validation, deployment, and rollout risk make up the rest, which is why automating the validation path (@sec-ml-operations-model-validation-a891) shortens the economic interval more than faster training would.
+The run cost $\RetrainingRunCost$ bundles the four terms of @eq-retrain-cost, and on the ranking service the accelerator term accounts for a small share of the total. In an illustrative scenario, a run that retrains on the logs gathered since the previous run occupies `{python} RetrainContention.retrain_accels_str` H100s for `{python} RetrainContention.retrain_time_word_str`. Those `{python} RetrainContention.accel_hours_str` accelerator-hours cost `{python} RetrainContention.compute_cost_usd_str` at an assumed cloud rental price per training accelerator-hour, about `{python} RetrainContention.compute_share_pct_str` of the `{python} RetrainContention.run_cost_usd_str` run. Validation, deployment, and rollout risk make up the rest. If automating the validation path (@sec-ml-operations-model-validation-a891) saves more per run than faster training, it also shortens the economic interval more.
 
-The accelerator-hours matter instead as contention. The serving copy of the tables already holds two accelerators. On an eight-accelerator node, a run that holds its own copy and training state on four more leaves room for exactly one further copy of the tables while it executes (@fig-ml-ops-dlrm-node-day). That copy can be a canary, a shadow, or the hot standby of @tbl-ml-ops-release-control-footprint, but not more than one of them. A team that releases and retrains on the same node must therefore schedule the two so that a retraining run never evicts the copy that makes rollback immediate.
+The accelerator-hours matter instead as contention. The serving copy of the tables already holds `{python} ReleaseControlFootprint.accels_per_copy_word_str` accelerators. On an `{python} RetrainContention.node_accels_word_str`-accelerator node, a run that holds its own copy and training state on `{python} RetrainContention.retrain_accels_word_str` more leaves room for exactly `{python} RetrainContention.free_copies_word_str` further copy of the tables while it executes (@fig-ml-ops-dlrm-node-day). That copy can be a canary, a shadow, or the hot standby of @tbl-ml-ops-release-control-footprint, but not more than one of them. A team that releases and retrains on the same node must therefore schedule the two so that a retraining run never evicts the copy that makes rollback immediate.
 
-::: {#fig-ml-ops-dlrm-node-day data-explore="original-v1-ml-ops-dlrm-node-day" data-explore-key="vol1:fig-ml-ops-dlrm-node-day" fig-env="figure" fig-pos="htb" fig-cap="**One Ranking Node's Day**: Accelerator occupancy on an eight-accelerator H100 node over the day of a retraining run, under one schedule that keeps rollback immediate. The serving copy of the `{python} OpsRunningCases.dlrm_gb_str` tables holds `{python} ReleaseControlFootprint.accels_per_copy_str` accelerators and the hot standby holds `{python} ReleaseControlFootprint.accels_per_copy_str` more. The retraining run holds `{python} RetrainContention.retrain_accels_str` accelerators for `{python} RetrainContention.retrain_time_str`, so while it runs the standby is the only further copy of the tables that fits. After the run, the candidate it produces can go out as a canary on `{python} ReleaseControlFootprint.accels_per_copy_str` of the freed accelerators. The schedule is illustrative and built from the chapter's worked numbers." fig-alt="Eight horizontal accelerator lanes across a 24-hour axis. The top two lanes hold the serving copy of the tables all day and the next two hold a hot standby all day. The bottom four lanes hold a retraining run for the first six hours. After the run, two of those lanes hold a canary copy and the last two are drawn as a dashed outline marked free."}
+::: {#fig-ml-ops-dlrm-node-day data-explore="original-v1-ml-ops-dlrm-node-day" data-explore-key="vol1:fig-ml-ops-dlrm-node-day" fig-env="figure" fig-pos="htb" fig-cap="**One Ranking Node's Day**: Accelerator occupancy on an `{python} RetrainContention.node_accels_word_str`-accelerator H100 node over the day of a retraining run, under one schedule that keeps rollback immediate. The serving copy of the `{python} OpsRunningCases.dlrm_gb_str` tables holds `{python} ReleaseControlFootprint.accels_per_copy_str` accelerators and the hot standby holds `{python} ReleaseControlFootprint.accels_per_copy_str` more. The retraining run holds `{python} RetrainContention.retrain_accels_str` accelerators for `{python} RetrainContention.retrain_time_str`, so while it runs the standby is the only further copy of the tables that fits. After the run, the candidate it produces can go out as a canary on `{python} ReleaseControlFootprint.accels_per_copy_str` of the freed accelerators. The schedule is illustrative and built from the chapter's worked numbers." fig-alt="`{python} RetrainContention.node_cap_str` horizontal accelerator lanes across a `{python} MonitoringBudget.hours_per_day_str`-hour axis. The top `{python} ReleaseControlFootprint.accels_per_copy_word_str` lanes hold the serving copy of the tables all day and the next `{python} ReleaseControlFootprint.accels_per_copy_word_str` hold a hot standby all day. The bottom `{python} RetrainContention.retrain_accels_word_str` lanes hold a retraining run for the first `{python} RetrainContention.run_hours_word_str` hours. After the run, `{python} ReleaseControlFootprint.accels_per_copy_word_str` of those lanes hold a canary copy and the last `{python} RetrainContention.after_canary_word_str` are drawn as a dashed outline marked free."}
 
 ```{python}
 #| echo: false
@@ -2697,7 +3075,7 @@ The accelerator-hours matter instead as contention. The serving copy of the tabl
 # │
 # │ Goal: Show that a retraining run and the release controls compete
 # │       for the same accelerators on a capacity-bound model.
-# │ Show: Eight accelerator lanes over 24 hours: serving copy, hot standby,
+# │ Show: Accelerator lanes over a day: serving copy, hot standby,
 # │       retraining run, then a canary and free accelerators after the run.
 # │ How:  Lane counts and run length from OpsRunningCases,
 # │       ReleaseControlFootprint, and RetrainContention; the schedule order
@@ -2716,8 +3094,8 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.6))
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
 R, C = ReleaseControlFootprint, RetrainContention
-day_h = (24 * hour).to(hour).magnitude
-run_h = C.retrain_time.to(hour).magnitude
+day_h = MonitoringBudget.hours_per_day
+run_h = C.run_hours
 copy_n = R.accels_per_copy
 check(copy_n + copy_n + C.retrain_accels == C.node_accels, "Figure shows serving, standby, and the run filling the node while the run executes.")
 # (first lane, lane count, start hour, end hour, label, fill, line, dashed)
@@ -2744,7 +3122,7 @@ blocks = [
         False,
     ),
     (2 * copy_n, copy_n, run_h, day_h, "Canary of the new candidate", COLORS['VioletL'], COLORS['VioletLine'], False),
-    (3 * copy_n, C.node_accels - 3 * copy_n, run_h, day_h, "Free after the run", 'white', COLORS['secondary'], True),
+    (3 * copy_n, C.after_canary, run_h, day_h, "Free after the run", 'white', COLORS['secondary'], True),
 ]
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
@@ -2788,22 +3166,22 @@ This closed-form framework provides a first-order approximation for operational 
 
 ### Scheduled versus triggered retraining {#sec-ml-operations-scheduled-triggered-retraining-b51e}
 
-The interval derived in @eq-optimal-retrain fixes a calendar schedule from average drift, whereas the decision rule of @sec-ml-operations-retraining-decision-framework-e33d lets observed evidence decide when to run. Over a 365-day deployment on the ranking service, the two policies trace different sawtooths against a drift threshold of `{python} RankingDriftScenario.acc_week4_str` accuracy (@fig-rotting-asset-curve)\index{Rotting asset curve!accuracy decay}. Under a scheduled policy (orange sawtooth), the model retrains at rigid `{python} RetrainingInterval.scheduled_interval_attr_str` intervals, a spacing chosen long enough to make each tooth of the sawtooth visible, repeatedly dipping below the quality floor before each reset. In contrast, a triggered policy (green sawtooth) initiates retraining the moment monitored accuracy touches the threshold, illustrating an idealized instantaneous reset; in practice the trigger is often a divergence or proxy signal calibrated against accuracy. Neither interval is the economic optimum of @eq-optimal-retrain, so the figure compares how the two policies respond to the same decay rather than recommending either interval. Both curves are drawn from the temporal decay model of @eq-accuracy-decay. In deployment, sample collection, label arrival, training, validation, and rollout delays can carry accuracy below the trigger before recovery; the policy does not guarantee a performance floor.
+The interval derived in @eq-optimal-retrain fixes a calendar schedule from average drift, whereas the decision rule of @sec-ml-operations-retraining-decision-framework-e33d lets observed evidence decide when to run. Over a `{python} SkewEconomics.days_per_year_str`-day deployment on the ranking service, the two policies trace different sawtooths against a drift threshold of `{python} RankingDriftScenario.acc_week4_str` accuracy (@fig-rotting-asset-curve)\index{Rotting asset curve!accuracy decay}. Under a scheduled policy (orange sawtooth), the model retrains at rigid `{python} RetrainingInterval.scheduled_interval_attr_str` intervals, a spacing chosen long enough to make each tooth of the sawtooth visible, repeatedly dipping below the quality floor before each reset. In contrast, a triggered policy (green sawtooth) initiates retraining the moment monitored accuracy falls below the threshold, illustrating an idealized instantaneous reset; in practice the trigger is often a divergence or proxy signal calibrated against accuracy. Neither interval is the economic optimum of @eq-optimal-retrain, so the figure compares how the two policies respond to the same decay rather than recommending either interval. Both curves are drawn from the temporal decay model of @eq-accuracy-decay. In deployment, sample collection, label arrival, training, validation, and rollout delays can carry accuracy below the trigger before recovery; the policy does not guarantee a performance floor.
 
-::: {#fig-rotting-asset-curve fig-env="figure" fig-pos="htb" fig-cap="**The Rotting Asset Curve**: An illustrative exponential accuracy decay under two maintenance policies, both drawn as sawtooths. The scheduled policy resets every 90 days regardless of accuracy and dips below the drift threshold before each reset, while the triggered policy resets on crossing that threshold and holds a higher floor in this zero-delay model. Real response delays and update quality must be measured; neither cadence is universal." fig-alt="Line chart of model accuracy vs. days since deployment. An orange scheduled-retraining sawtooth resets every 90 days, a green trigger-based sawtooth resets when it crosses a red dashed drift-threshold line, and both begin at 0.94 accuracy, the ranking service at launch."}
+::: {#fig-rotting-asset-curve fig-env="figure" fig-pos="htb" fig-cap="**The Rotting Asset Curve**: An illustrative exponential accuracy decay under two maintenance policies, both drawn as sawtooths. The scheduled policy resets every `{python} RetrainingInterval.scheduled_days_str` days regardless of accuracy and dips below the drift threshold before each reset, while the triggered policy resets on crossing that threshold and holds a higher floor in this zero-delay model. Real response delays and update quality must be measured; neither cadence is universal." fig-alt="Line chart of model accuracy vs. days since deployment. An orange scheduled-retraining sawtooth resets every `{python} RetrainingInterval.scheduled_days_str` days, a green trigger-based sawtooth resets when it crosses a red dashed drift-threshold line, and both begin at `{python} RetrainingInterval.A0_str` accuracy, the ranking service at launch."}
 
 ```{python}
 #| echo: false
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ THE ROTTING ASSET CURVE (FIGURE)
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Figure showing accuracy decay over 365 days with two maintenance
+# │ Context: Figure showing accuracy decay over a year with two maintenance
 # │          strategies: scheduled (orange sawtooth) vs. triggered (green).
 # │
 # │ Goal: Visualize the Statistical Drift Invariant.
 # │ Show: That trigger-based retraining outperforms fixed schedules by responding to observed decay.
 # │ How: Plot model accuracy over time showing decay curves and retraining triggers.
-# │ Provenance: Modeled 365-day exponential accuracy decay and retraining resets
+# │ Provenance: Modeled yearlong exponential accuracy decay and retraining resets
 # │             parameterized by RankingDriftScenario and RetrainingInterval.
 # └─────────────────────────────────────────────────────────────────────────────
 # ┌── 1. CANVAS ────────────────────────────────────────────────────────────────
@@ -2817,21 +3195,22 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 3.7))
 # —Parameters (illustrative decay scenario) ---
 
 # ┌── 2. ARRAYS ────────────────────────────────────────────────────────────────
-days = np.arange(0, 365, 1)  # 1-year simulation
+days = np.arange(0, DAYS_PER_YEAR, 1)
+check(len(days) == SkewEconomics.days_per_year, "Figure duration must match the deployment year in the prose.")
 baseline_acc = RankingDriftScenario.acc_initial  # the ranking service at launch
 decay_rate = RankingDriftScenario.gamma  # fitted daily decay from its week-four reading
 threshold = RankingDriftScenario.acc_week4  # drift alert threshold at the week-four value
-retrain_interval = round(RetrainingInterval.interval.scheduled_interval.to("day").magnitude)  # scheduled: every 90 days
+retrain_interval = round(RetrainingInterval.scheduled_days)
 
 # —Compute decay curves ---
 decay = np.exp(-decay_rate * days) * baseline_acc
 sawtooth = np.copy(decay)
 triggered = np.copy(decay)
 
-# Scheduled retraining: reset every 90 days
+# Scheduled retraining at fixed intervals
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
-for i in range(retrain_interval, 365, retrain_interval):
+for i in range(retrain_interval, len(days), retrain_interval):
     sawtooth[i:] = np.exp(-decay_rate * (days[i:] - i)) * baseline_acc
 
 # Trigger-based retraining: reset when crossing threshold
@@ -2848,6 +3227,11 @@ for i in range(1, len(days)):
     triggered[i] = acc
 
 check(triggered.min() > sawtooth.min(), "Triggered retraining should maintain a higher minimum accuracy than the scheduled baseline in this figure.")
+first_reset = int(np.argmax(triggered[1:] == baseline_acc)) + 1
+check(
+    decay[first_reset] < threshold <= decay[first_reset - 1],
+    "Prose: retraining fires when accuracy falls below the threshold, not when it reaches it",
+)
 
 # —Plot ---
 ax.plot(days, sawtooth, '-', color=COLORS['OrangeLine'], label='Scheduled Retraining', linewidth=2)
@@ -2869,9 +3253,71 @@ In this zero-delay model, the scheduled policy dips below the floor each cycle a
 
 Retraining answers gradual drift. A sudden drop with a cause inside the system, such as a broken feature transform, a bad release, or a corrupted upstream table, calls for a different response. The failing layer must be found and contained, often by rollback, long before a retraining run could finish, and that is the work of incident response.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: RETRAINING DECISIONS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Retraining Decisions".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_word
+
+class SelfCheckRetrainingDecisions:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    interval = RetrainingInterval
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    linear_days = interval.T_star / interval.sens_factor
+    reversed_days = interval.T_star * interval.sens_effect
+    multiplied_days = interval.T_star * interval.sens_factor
+
+    # ┌── 3. GUARD (Invariants) ───────────────────────────────────────────────
+    check(
+        linear_days < interval.T_star_4q < interval.T_star < reversed_days, "Only the square-root answer shortens the interval by the correct factor."
+    )
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    traffic_word_str = fmt_word(interval.sens_factor)
+    traffic_factor_str = fmt_int(interval.sens_factor, commas=False)
+    linear_days_str = fmt(linear_days, precision=2, commas=False)
+    reversed_days_str = fmt_int(round(reversed_days), commas=False)
+    multiplied_days_str = fmt_int(round(multiplied_days), commas=False)
+    adjusted_retraining_interval_math = fmt_math(
+        rf"{RetrainingInterval.T_star_days_str}/\sqrt{{{traffic_factor_str}}} = {RetrainingInterval.T_star_4q_days_str}"
+    )
+```
+
+::: {.quiz type="mcq" answer="B"}
+The ranking service's optimal retraining interval is about `{python} RetrainingInterval.T_star_days_str` days. If daily query volume grows `{python} SelfCheckRetrainingDecisions.traffic_word_str`fold, what does the square-root approximation give?
+
+a. About `{python} SelfCheckRetrainingDecisions.linear_days_str` days
+b. About `{python} RetrainingInterval.T_star_4q_days_str` days
+c. About `{python} SelfCheckRetrainingDecisions.reversed_days_str` days
+d. About `{python} SelfCheckRetrainingDecisions.multiplied_days_str` days
+
+::: {.answer}
+The interval scales as one over the square root of traffic, so `{python} SelfCheckRetrainingDecisions.adjusted_retraining_interval_math` days. Dividing by `{python} SelfCheckRetrainingDecisions.traffic_word_str` drops the square root; `{python} SelfCheckRetrainingDecisions.reversed_days_str` days reverses the direction, since more traffic makes staleness costlier.
+
+*Learning Objective*: Apply square-root scaling to predict a new retraining interval.
+:::
+:::
+
+::: {.quiz type="short"}
+A drift monitor flags a PSI spike on the ranking service. Under the triggered-retraining rule, what must hold before a run is scheduled?
+
+::: {.answer}
+Estimated recovered value must exceed the full run cost (compute, validation, deployment, and rollout risk), and fresh validation data must exist. Drift only feeds the benefit estimate. Check that you separated detecting drift from authorizing a run.
+
+*Learning Objective*: Explain what authorizes an automated retraining run.
+:::
+:::
+
 ## Incident Response and Governance {#sec-ml-operations-incident-response-governance-2c9f}
 
-The ranking service from the opening of this chapter drew attention only in week eight, and a product manager noticed before any system did. Drift monitoring could have raised the alarm by week four, when accuracy had already fallen to `{python} RankingDriftScenario.acc_week4_pct_str`, but an alert only relocates the problem. Someone must then decide quickly whether the signal is real, which system caused it, and whether to roll back, and the organization must already have decided which models were allowed to ship and who owns them. Incident response supplies the first set of decisions, governance supplies the second, and the ML Test Score, taken up with operational maturity (@sec-ml-operations-assessing-technical-debt-ml-test-score-0099), audits whether both are in place before a failure tests them.
+The ranking service from the opening of this chapter drew attention only in week `{python} RankingDriftScenario.noticed_word_str`, and a product manager noticed before any system did. Drift monitoring could have raised the alarm by week `{python} RankingDriftScenario.elapsed_word_str`, when accuracy had already fallen to `{python} RankingDriftScenario.acc_week4_pct_str`, but an alert only relocates the problem. Someone must then decide quickly whether the signal is real, which system caused it, and whether to roll back, and the organization must already have decided which models were allowed to ship and who owns them. Incident response supplies the first set of decisions, governance supplies the second, and the ML Test Score, taken up with operational maturity (@sec-ml-operations-assessing-technical-debt-ml-test-score-0099), audits whether both are in place before a failure tests them.
 
 ### Incident response and operational practices {#sec-ml-operations-incident-response-operational-practices-6891}
 
@@ -2924,7 +3370,7 @@ The response workflow above orders an incident's actions; the decision tree orde
 
 ##### Slice analysis {#sec-ml-operations-slice-analysis-9fe6}
 
-Walking that decision tree starts with disaggregating the symptom, because performance metrics aggregated across all traffic can mask significant problems in subpopulations. **Slice analysis**\index{Slice analysis!subpopulation debugging} exposes that masking by computing the same metric separately for each segment, and @tbl-slice-analysis-example shows how a healthy overall accuracy can hide severe degradation in one of them. The same comparison guides pipeline and serving-skew investigations by testing whether an apparent system-wide problem is concentrated in a subpopulation.
+Even while inspecting the data pipeline and serving path, a responder can narrow the search by disaggregating the symptom, because performance metrics aggregated across all traffic can mask significant problems in subpopulations. **Slice analysis**\index{Slice analysis!subpopulation debugging} exposes that masking by computing the same metric separately for each segment, and @tbl-slice-analysis-example shows how a healthy overall accuracy can hide severe degradation in one of them. The same comparison guides pipeline and serving-skew investigations by testing whether an apparent system-wide problem is concentrated in a subpopulation.
 
 ```{python}
 #| echo: false
@@ -2937,7 +3383,7 @@ Walking that decision tree starts with disaggregating the symptom, because perfo
 # │
 # │ Goal: Compute overall traffic % (sum) and overall accuracy (weighted avg)
 # │   from component segment data.
-# │ Show: Overall traffic = 100%, overall accuracy = 91% in table.
+# │ Show: Total traffic and weighted accuracy in the table.
 # │ How: Sum traffic percentages; compute weighted average of accuracy values.
 # │
 # └─────────────────────────────────────────────────────────────────────────────
@@ -2962,9 +3408,13 @@ class SliceAnalysisCalc:
         total_traffic == 100,
         f"Traffic must sum to 100: {total_traffic}",
     )
+    check(overall_accuracy > accuracies[3], "Overall accuracy masks lower tablet accuracy.")
+    check(tuple(slices.traffic_shares) == ("Desktop", "iOS", "Android", "Tablet"), "Prose: traffic_shares follow the four displayed device labels")
+    check(tuple(slices.accuracies) == ("Desktop", "iOS", "Android", "Tablet"), "Prose: accuracies follow the four displayed device labels")
+    check(accuracies[2] < min(accuracies[:2]), "Prose: Android trails both nominal segments")
     check(
-        abs(overall_accuracy - 91.0) < 0.5,
-        f"Overall accuracy mismatch: {overall_accuracy}",
+        min(accuracies[:2]) - accuracies[3] > max(accuracies[:2]) - accuracies[2],
+        "Prose: tablet deficit exceeds even the larger nominal-to-Android gap",
     )
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
@@ -2981,7 +3431,6 @@ class SliceAnalysisCalc:
     tablet_accuracy_pct_tbl_str = fmt_percent(accuracies[3] / 100, precision=0, commas=False, style='symbol')
     tablet_traffic_pct_str = fmt_percent(traffic_pcts[3] / 100, precision=0, commas=False, style='prose')
     tablet_accuracy_pct_str = fmt_percent(accuracies[3] / 100, precision=0, commas=False, style='prose')
-    tablet_accuracy_pct_str = fmt_percent(accuracies[-1] / 100, precision=0, commas=False, style='prose')  # used in the fallacies
 ```
 
 ```{=latex}
@@ -3090,6 +3539,37 @@ While cross-functional handoffs govern internal engineering execution, stakehold
 
 Incident response, debugging runbooks, and governance checks complete the operations loop for a single model, turning silent statistical alerts into owned engineering actions. Standing up every control in this loop at full fidelity on day one, however, is neither possible nor economical for most teams. Deciding which gaps expose a deployment to silent failure right now, and which control to fund next, requires a structured model of operational maturity.
 
+::: {.quiz type="order"}
+Order these debugging checklist phases for testing a suspected cause:
+
+1. Validate that the fix resolves the failure
+2. Reproduce the failure on logged production inputs
+3. Convert the incident into a new check
+4. Isolate the minimal triggering input set
+5. Bisect versioned artifacts to find the change
+
+::: {.answer}
+The correct order is: 2, 4, 5, 1, 3. Each phase narrows the next: reproduce before isolating, find the responsible change before fixing, and confirm the fix before encoding it as a monitoring rule or validation check.
+
+*Learning Objective*: Sequence the phases of the ML debugging checklist.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A CTR alert follows a release that changed only the serving feature code. Replay reproduces a session-length mismatch. What restores the feature contract?
+
+a. Restore the prior transform with its matching cache namespace
+b. Retrain the model on data logged since the release
+c. Roll back to the previous model weights
+d. Quarantine the logs collected during the degraded window
+
+::: {.answer}
+The defect lives in the feature computation, so the prior transform and its compatible cache namespace must return together. Rolling back weights leaves the changed transform running, and retraining would teach against the defect.
+
+*Learning Objective*: Choose a repair that restores a broken feature contract.
+:::
+:::
+
 ## Operational Maturity {#sec-ml-operations-system-design-maturity-framework-9901}
 
 An organization deploying its initial ML model might rely on a hand-run Jupyter notebook, a scheduled cron job, and minimal monitoring. A mature enterprise runs thousands of models through automated pipelines with drift detection, canary deployments, and continuous validation. Both are doing "MLOps," yet they differ greatly in reliability, cost efficiency, and deployment velocity. Because production failures cluster around data dependencies, pipeline boundaries, and monitoring blind spots rather than core model architectures [@paleyes2022], operational maturity provides the systems framework for evaluating how thoroughly a team has fortified those boundaries as it evolves from ad hoc experimentation toward automated operations. Locating a system on this continuum guides resource allocation better than adopting tooling indiscriminately. Placing a system on the continuum starts with an audit of its current practices and then raises three questions in turn: what architecture the next level requires, which organizational and failure-containment patterns keep that architecture working, and how much the move is worth.
@@ -3186,7 +3666,7 @@ Consider how the ranking service evolves across these maturity levels:
 
 - **Ad hoc**: A data scientist trains a model in a Jupyter notebook, exports it as a pickle file, and hands it to an engineer who deploys it to a single server. When accuracy drops, the data scientist retrains manually by running the notebook again with fresh data. Debugging requires the original data scientist because no one else understands the preprocessing steps.
 - **Repeatable**: The training script is version-controlled, with a scheduled Jenkins job that retrains monthly. Features are computed in a SQL script that engineering maintains separately. The model is deployed via container, with basic accuracy monitoring. When the feature SQL changes, the data scientist must manually verify the model still works.
-- **Scalable**: Training and serving use the same feature store, reducing skew. A CI/CD pipeline opens a drift investigation when PSI exceeds 0.25, retrains when evidence supports it, validates the new model against the baseline, and deploys via canary release. Monitoring tracks per-cohort click-through rate, triggering investigation when specific segments degrade. The entire lineage from raw data to production prediction is auditable.
+- **Scalable**: Training and serving use the same feature store, reducing skew. A CI/CD pipeline opens a drift investigation when PSI reaches `{python} DriftDetectionDelay.psi_warn_str`, pages the owning team above `{python} DriftDetectionDelay.psi_critical_str`, retrains when evidence supports it, validates the new model against the baseline, and deploys via canary release. Monitoring tracks per-cohort click-through rate, triggering investigation when specific segments degrade. The entire lineage from raw data to production prediction is auditable.
 
 The ML Test Score and these levels answer different questions, and neither converts into the other. The score reports which category of checks is weakest, and the level reports how far those checks run automatically and share one pipeline. A team places itself by reading @tbl-maturity-levels against its own practices, and the weakest practice is a sensible guide to that placement, so a service with automated training but manually verified features belongs at the repeatable level, as the ranking service above does. The weakest score category then names the next control to add.
 
@@ -3279,7 +3759,7 @@ Once ownership is explicit, the residual failure determines the technical protec
 
 A circuit breaker\index{Circuit breaker pattern!cascade failure prevention} automatically routes traffic away from a failing service when its error rate exceeds a threshold, and in ML serving it needs ML-specific trip conditions. Conventional circuit breakers trip when RPC timeouts or HTTP 5xx error rates exceed a set threshold. In an ML serving context, circuit breakers must also monitor invariants whose violation signals broken inputs rather than gradual drift: sudden shifts in feature bounds, missing-feature rates, or output distribution collapse. Gradual drift scores such as PSI open a diagnosis instead of tripping the breaker. When triggered, the circuit breaker bypasses the model to serve predictions from a deterministic heuristic fallback, a cached lookup table, or a simpler baseline model, preventing corrupted inferences from cascading into downstream transactional systems.
 
-Similarly, bulkhead patterns\index{Bulkhead pattern!resource isolation}[^fn-bulkhead-ml-isolation] isolate candidate or canary models from primary serving paths. For the ranking service, the bulkhead must reserve a canary's full copy of the tables, `{python} ReleaseControlFootprint.copy_gb_str` across two accelerators (@tbl-ml-ops-release-control-footprint), rather than a slice proportional to its traffic share. On multi-tenant accelerator hardware, an unconstrained experimental model suffering an out-of-memory abort, memory leak, or thread-pool exhaustion can crash the shared serving runtime or stall the PCIe bus. Containerized memory limits, isolated worker queues, and supported hardware partitions can contain specific resource failures. Shared memory bandwidth, interconnects, and device-level faults still require explicit isolation analysis and testing.
+Similarly, bulkhead patterns\index{Bulkhead pattern!resource isolation}[^fn-bulkhead-ml-isolation] isolate candidate or canary models from primary serving paths. For the ranking service, the bulkhead must reserve a canary's full copy of the tables, `{python} ReleaseControlFootprint.copy_gb_str` across `{python} ReleaseControlFootprint.accels_per_copy_word_str` accelerators (@tbl-ml-ops-release-control-footprint), rather than a slice proportional to its traffic share. On multi-tenant accelerator hardware, an unconstrained experimental model suffering an out-of-memory abort, memory leak, or thread-pool exhaustion can crash the shared serving runtime or stall the PCIe bus. Containerized memory limits, isolated worker queues, and supported hardware partitions can contain specific resource failures. Shared memory bandwidth, interconnects, and device-level faults still require explicit isolation analysis and testing.
 
 [^fn-bulkhead-ml-isolation]: **Bulkhead pattern**\index{Bulkhead pattern!failure containment}: This pattern partitions system resources to contain failures within isolated zones. In ML serving, a bulkhead allocates fixed accelerator memory, host RAM, and worker thread pools to experimental model versions, so a canary's resource exhaustion is less likely to terminate the primary serving path; the protection depends on the process and hardware isolation actually enforced.
 
@@ -3289,7 +3769,7 @@ These patterns, like every operational practice in this chapter, must also adapt
 
 ### MLOps investment economics {#sec-ml-operations-investment-return-investment-8571}
 
-Spending $\$100\text{K}$ a year on an enterprise feature store and automated retraining pipeline for an internal analytics model that drives $\$20\text{K}$ in decisions is as much an engineering failure as starving a $\$50\text{M}$ ranking engine of basic drift checks. Operational controls pay off only when their engineering and infrastructure cost matches the production value at risk.
+Spending $\$100\text{K}$ a year on an enterprise feature store and automated retraining pipeline for an internal analytics model that drives $\$20\text{K}$ in decisions is as much an engineering failure as starving a `{python} SilentFailureCost.annual_revenue_math` ranking engine of basic drift checks. Operational controls pay off only when their engineering and infrastructure cost matches the production value at risk.
 
 Earlier sections priced each operational control in isolation, from the daily query loss of training-serving skew (@eq-skew-cost) and the payback horizon of pipeline automation (napkin math \ref{nbk-ml-ops-compound-cost-manual-operations}) to net retraining value (@eq-retrain-decision, @eq-optimal-retrain), detection-delay exposure (napkin math \ref{nbk-ml-ops-cost-silent-failures}), and monitoring return (@eq-monitoring-roi). Turning those separate figures into a sound investment decision requires combining them within a single accounting boundary rather than summing them naively. Because an unmitigated skew event manifests simultaneously as lost prediction value, an extended silent failure, and a production incident, adding those estimates directly would count the same underlying damage multiple times. Rigorous accounting establishes a common baseline and evaluation horizon, counts each prevented loss exactly once within a primary category, and separates routine deployment labor savings from emergency response hours already captured in incident costs. For a single ML node, the resulting accounting determines whether deployment speed, incident reduction, and monitoring coverage justify the operational spend; for a portfolio, the same discipline scales to justify platform investment.
 
@@ -3307,7 +3787,7 @@ For a single production ML system, the first threshold is the setup and recurrin
 
 : **Single-Model MLOps Investment**: Illustrative planning inputs for putting one production ML system under operational control. Open-source tooling (MLflow, Feast) can reduce software costs; cloud-managed services trade higher unit costs for reduced engineering overhead. {#tbl-mlops-single-model-investment}
 
-Combining these mixed planning inputs into an annualized budget requires amortizing the one-time pipeline and engineering setup rows alongside the recurring annual tooling categories.
+The pipeline and engineering setup costs are paid once while the tooling costs recur every year, so an annual budget must amortize the setup costs before adding them to the recurring ones.
 
 #### Single-model ROI calculation {#sec-ml-operations-singlemodel-roi-calculation-e70f}
 
@@ -3367,7 +3847,7 @@ class SingleModelROI:
 Consider a revenue-facing model with the following annual figures:
 
 - `{python} SingleModelROI.incidents_avoided_str` incidents/year avoided (at `{python} SingleModelROI.incident_cost_usd_str` each) = `{python} SingleModelROI.incident_savings_k_usd_str` saved
-- `{python} SingleModelROI.hours_saved_monthly_str`/month deployment time saved (at `{python} SingleModelROI.hourly_cost_usd_per_hr_str`) = `{python} SingleModelROI.time_savings_k_usd_str` saved
+- `{python} SingleModelROI.hours_saved_monthly_str`/month deployment time saved (at `{python} SingleModelROI.hourly_cost_usd_per_hr_str`) = `{python} SingleModelROI.time_savings_k_usd_str` saved per year
 - MLOps investment of `{python} SingleModelROI.mlops_investment_k_year_usd_per_yr_str`
 
 $$
@@ -3376,7 +3856,7 @@ $$
 
 #### When to invest more {#sec-ml-operations-invest-14a2}
 
-The `{python} SingleModelROI.benefit_cost_ratio_mult_str` benefit-cost ratio holds because the model is expensive enough that preventing incidents and shortening deployments outweigh the annual platform spend. The returns from single-model MLOps practices compound when teams add additional models. The transition from operating several independent ML nodes to building a centralized platform involves different economics entirely, including shared infrastructure amortization, platform team overhead, and cross-model coordination costs.
+The `{python} SingleModelROI.benefit_cost_ratio_mult_str` benefit-cost ratio holds because the savings from preventing incidents and shortening deployments outweigh the annual platform spend. The returns from single-model MLOps practices compound when teams add additional models. The transition from operating several independent ML nodes to building a centralized platform involves different economics entirely, including shared infrastructure amortization, platform team overhead, and cross-model coordination costs.
 
 For a single model, investment in MLOps should track the model's criticality. A model driving \$10M in annual revenue justifies more operational rigor than an internal analytics model. Monitoring, lineage, and repeatable deployment are often the first investments. A feature store earns its place when shared feature definitions and online-offline parity become material problems, and automated retraining is warranted only when evidence supports the trigger and the validation loop can contain a bad update.
 
@@ -3389,6 +3869,74 @@ For a single model, investment in MLOps should track the model's criticality. A 
 :::
 
 Matching operational spend to model criticality settles how much infrastructure a deployment can justify, but the physical and regulatory environment still governs what that infrastructure can measure and change. When the operations loop leaves the data center for a battery-powered microcontroller or a regulated clinical workflow (@sec-ml-operations-case-studies-641d), power budgets and human oversight reshape how the system preserves evidence, validates updates, and recovers from failure.
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ SELF-CHECK NUMBERS: OPERATIONAL MATURITY
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Self-check questions that close "Operational Maturity".
+# │ Goal: Keep the questions and answers consistent with the chapter.
+# │ Show: The values the questions below print.
+# │ How: Apply each question's premises to the chapter's scenarios.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim.fmt import check, fmt, fmt_int
+
+class SelfCheckOperationalMaturity:
+    # ┌── 1. LOAD (Constants) ─────────────────────────────────────────────────
+    data, model, infrastructure, monitoring = 6, 7, 5, 1  # scenario assumption: quiz premise
+
+    # ┌── 2. EXECUTE (The Compute) ────────────────────────────────────────────
+    scores = (data, model, infrastructure, monitoring)
+    score = min(scores)
+    summed = sum(scores)
+    averaged = summed / len(scores)
+    strongest = max(scores)
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(len(scores) == MLTestScoreSize.categories, "Each suite needs a score.")
+    check(score == monitoring < min(data, model, infrastructure), "Monitoring must rank last.")
+
+    # ┌── 4. OUTPUT (Formatting) ──────────────────────────────────────────────
+    data_str = fmt_int(data)
+    model_str = fmt_int(model)
+    infrastructure_str = fmt_int(infrastructure)
+    monitoring_str = fmt_int(monitoring)
+    score_str = fmt_int(score)
+    averaged_str = fmt(averaged, precision=2)
+    strongest_str = fmt_int(strongest)
+    summed_str = fmt_int(summed)
+```
+
+::: {.quiz type="mcq" answer="A"}
+A deployment scores data `{python} SelfCheckOperationalMaturity.data_str`, model `{python} SelfCheckOperationalMaturity.model_str`, infrastructure `{python} SelfCheckOperationalMaturity.infrastructure_str`, and monitoring `{python} SelfCheckOperationalMaturity.monitoring_str` on the ML Test Score suites. What is its ML Test Score?
+
+a. `{python} SelfCheckOperationalMaturity.score_str`
+b. `{python} SelfCheckOperationalMaturity.averaged_str`
+c. `{python} SelfCheckOperationalMaturity.strongest_str`
+d. `{python} SelfCheckOperationalMaturity.summed_str`
+
+::: {.answer}
+The composite is the minimum category, so monitoring at `{python} SelfCheckOperationalMaturity.score_str` sets the score. Averaging to `{python} SelfCheckOperationalMaturity.averaged_str` hides exactly the weakness the rubric exposes: a barely monitored serving path.
+
+*Learning Objective*: Calculate the ML Test Score from category scores.
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Which signal should trip an ML circuit breaker on the ranking service rather than open a diagnosis?
+
+a. PSI on user age exceeds its alert threshold
+b. Every prediction collapses to one constant score
+c. Weekly click-through rate falls below its target
+d. Mean session length departs from its training baseline
+
+::: {.answer}
+A breaker guards invariants whose violation means broken inputs or outputs, then bypasses the model for a fallback. A PSI alert is a drift score, which opens a diagnosis instead of tripping the breaker.
+
+*Learning Objective*: Distinguish breaker trip conditions from gradual drift signals.
+:::
+:::
 
 ## Case Studies {#sec-ml-operations-case-studies-641d}
 
@@ -3414,7 +3962,7 @@ Six months after launch, the keyword spotter's detection rate had fallen four pe
 
 Keyword spotting partitions its computation across three tiers. The microcontroller runs the audio front end and the `{python} OpsRunningCases.kws_kb_str` INT8 DS-CNN continuously in its always-on island (the low-power domain of the chip that stays awake while the rest sleeps), a companion device or hub runs a heavier verification model when the detector fires, and the cloud aggregates fleet statistics and retrains.
 
-The partition is not peculiar to keyword spotting: battery-constrained wearables such as sleep-staging rings (for example, Oura Ring\index{Oura Ring!wearable ML case study}\index{Edge AI!Oura Ring case study}, which runs lightweight sensor filtering on a microcontroller, sequence inference on a companion phone, and retraining in the cloud [@altini2021promise]) face the same three-tier split and the same noisy-reference problem. Even laboratory reference labels such as polysomnography (PSG)\index{Polysomnography!label uncertainty} carry inter-scorer disagreement and motion-artifact noise from optical photoplethysmography (PPG)\index{Photoplethysmography!data quality challenge} sensors, illustrating why offline edge accuracy is always bounded by reference-label quality rather than exact ground truth.
+The partition is not peculiar to keyword spotting: battery-constrained wearables such as sleep-staging rings (for example, Oura Ring\index{Oura Ring!wearable ML case study}\index{Edge AI!Oura Ring case study}, which runs lightweight sensor filtering on a microcontroller, sequence inference on a companion phone, and retraining in the cloud [@altini2021promise]) face the same three-tier split and the same noisy-reference problem. Even laboratory reference labels such as polysomnography (PSG)\index{Polysomnography!label uncertainty} carry inter-scorer disagreement, and the wearable's optical photoplethysmography (PPG)\index{Photoplethysmography!data quality challenge} sensors add motion-artifact noise, illustrating why offline edge accuracy is always bounded by reference-label quality rather than exact ground truth.
 
 The keyword spotter faces the same evaluation problem with a weaker reference. Its labels come from reviewed recordings, and because the device uploads audio only when it wakes, a spoken wake word that the detector misses leaves no recording at all (@sec-data-engineering-detecting-responding-data-drift-509a). Measuring the false rejections behind the four-point drop therefore takes a separate, consented collection, and the evaluation set must be versioned by microphone revision so that a hardware change appears as a slice rather than being averaged away. Deploying the retrained model across the tiers then adds requirements that no offline study covers: reproducible quantization, numerical validation of the converted model on the device, and a runtime energy budget.
 
@@ -3584,7 +4132,7 @@ Limits and approvals \\of therapy regimens};
 
 :::
 
-Each feedback loop operates on a distinct timescale to balance responsiveness against clinical verification, running across the three pairwise exchanges of @fig-clinaiops (where the diagram collapses runtime AI and the AI developer into one vertex while showing patient-clinician care coordination as the third pair). The **patient treatment loop**\index{Patient treatment loop} executes continuously in real time, capturing sensor telemetry and delivering bounded adjustments for patient self-management. At an asynchronous supervisory cadence, the **clinician oversight loop**\index{Clinician oversight loop} reviews aggregated trends, sets operational boundaries, and validates treatment recommendations before interventions occur. Finally, the **developer feedback loop**\index{Developer feedback loop} aggregates telemetry and clinician override patterns back to engineering teams, driving offline retraining and interface calibration.
+Each feedback loop operates on a distinct timescale to balance responsiveness against clinical verification. Together the loops run across the three pairwise exchanges of @fig-clinaiops, although the diagram collapses runtime AI and the AI developer into one vertex and shows patient-clinician care coordination as the third pair. The **patient treatment loop**\index{Patient treatment loop} executes continuously in real time, capturing sensor telemetry and delivering bounded adjustments for patient self-management. At an asynchronous supervisory cadence, the **clinician oversight loop**\index{Clinician oversight loop} reviews aggregated trends, sets operational boundaries, and validates treatment recommendations before interventions occur. Finally, the **developer feedback loop**\index{Developer feedback loop} aggregates telemetry and clinician override patterns back to engineering teams, driving offline retraining and interface calibration.
 
 ##### Patient treatment loop {#sec-ml-operations-patientai-loop-09c1}
 
@@ -3608,7 +4156,7 @@ Research systems estimate blood pressure indirectly from wearable pulse signals 
 
 ##### Loop implementation {#sec-ml-operations-loop-implementation-2556}
 
-The hypertension workflow labels each of its three panels by the two parties in the exchange (@fig-interactive-loop), matching the three pairwise stakeholder exchanges of @fig-clinaiops while separating runtime AI inference from the out-of-band developer—so the panels do not line up one-to-one with the three operational loops named in @sec-ml-operations-feedback-loops-3cdd. The patient-AI panel is the patient treatment loop, the clinical-AI panel is the clinician oversight loop, and the patient-clinical panel is the coordination those two loops produce together. The developer feedback loop operates out of band, as described in @sec-ml-operations-feedback-loops-3cdd, and does not appear.
+The hypertension workflow labels each of its three panels by the two parties in the exchange (@fig-interactive-loop). These are the same three pairs as in @fig-clinaiops, except that the AI party is runtime inference rather than the out-of-band developer, so the panels do not line up one-to-one with the three operational loops named in @sec-ml-operations-feedback-loops-3cdd. The patient-AI panel is the patient treatment loop, the clinical-AI panel is the clinician oversight loop, and the patient-clinical panel is the coordination those two loops produce together. The developer feedback loop operates out of band, as described in @sec-ml-operations-feedback-loops-3cdd, and does not appear.
 
 Across the top of the figure, the two AI-assisted loops operate concurrently. The patient-AI panel (upper left) captures continuous blood-pressure telemetry and issues recommendations for bounded dose titrations, while the clinical-AI panel (upper right) alerts the physician to severe hypertensive excursions and accepts updated titration boundaries. Below them, the patient-clinical panel captures the resulting clinical relationship, where routine telemetry offloaded to the AI loop frees consultation appointments for longitudinal trend review, adverse-event evaluation, and shared lifestyle goal setting.
 
@@ -3860,6 +4408,16 @@ The keyword spotter and ClinAIOps cases separate stable MLOps principles from th
 
 Across cloud, edge, and clinical deployments, MLOps maturity is not tool accumulation. It is the ability to identify the governing constraint, choose the operational controls that match it, and preserve evidence when the model changes.
 
+::: {.quiz type="short"}
+In ClinAIOps, a clinician rejects a dose recommendation. Why can the developers not treat that rejection as a verified negative label for retraining?
+
+::: {.answer}
+An override records a point-of-care judgment shaped by context, workflow, or caution before treatment effects appear, not a measured endpoint such as blood-pressure control. Check that you separated a judgment from an outcome.
+
+*Learning Objective*: Analyze why clinician overrides are not verified outcome labels.
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-ml-operations-fallacies-pitfalls-e4e0}
 
 Operating production machine learning systems under conventional software assumptions creates distinct failure modes, each a place where a standard software engineering intuition breaks down against the statistical behavior of deployed models.
@@ -3917,36 +4475,54 @@ Dashboards and alert thresholds cannot prevent production outages caused by sile
 
 Teams often configure accuracy dashboards as their primary operational tripwire, assuming degradation will register there first. When outcome labels arrive late, ground-truth accuracy is a lagging indicator, because in production environments such as fraud detection, ad conversion, or credit underwriting those labels often require weeks or months to accumulate through chargebacks or repayment histories. Relying solely on accuracy dashboards leaves the system operating blind throughout this label-delay window. Even when labels arrive promptly, aggregate accuracy can remain deceptively stable while input distributions diverge across critical sub-populations. As detailed in @sec-ml-operations-data-quality-monitoring-c6b6, monitoring input feature distributions with metrics like PSI or Kullback-Leibler (KL) divergence supplies indicators that can be estimated from sufficient input samples without labels. These statistical signals detect distribution shifts without waiting for labels, often enabling investigation before delayed outcome metrics are available, without guaranteeing that prediction errors have not already occurred.
 
-Waiting for labels is slow, and the delay has a price. The same evidence budget that one labeled outcome per second fills in about `{python} DriftDetectionDelay.minutes_needed_high_str` takes `{python} DriftDetectionDelay.days_needed_low_str` at `{python} DriftDetectionDelay.requests_per_day_low_str` outcomes a day. In the silent-failure scenario, each incident detected at monthly rather than daily review costs `{python} SilentFailureCost.loss_diff_usd_str` more (napkin math \ref{nbk-ml-ops-cost-silent-failures}). A leading indicator recovers that time only when it is routed to an owner\index{MLOps pitfalls!alert routing} with a response deadline, an escalation rule, and a diagnostic runbook; drift and freshness warnings parked on an informational dashboard accumulate unnoticed until an emergency forces a response.
+Waiting for labels is slow, and the delay has a price. The same evidence budget that `{python} DriftDetectionDelay.qps_high_word_str` labeled outcome per second fills in about `{python} DriftDetectionDelay.minutes_needed_high_str` takes `{python} DriftDetectionDelay.days_needed_low_str` at `{python} DriftDetectionDelay.requests_per_day_low_str` outcomes a day. In the silent-failure scenario, each incident detected at monthly rather than daily review costs `{python} SilentFailureCost.loss_diff_usd_str` more (napkin math \ref{nbk-ml-ops-cost-silent-failures}). A leading indicator recovers that time only when it is routed to an owner\index{MLOps pitfalls!alert routing} with a response deadline, an escalation rule, and a diagnostic runbook; drift and freshness warnings parked on an informational dashboard accumulate unnoticed until an emergency forces a response.
 
 :::
 
 Observability in production machine learning extends far beyond passive dashboard telemetry. It requires closed operational loops across the entire D·A·M architecture: enforcing input data integrity and feature stability, bounding model behavior through automated validation checks, and routing leading indicators directly to engineers empowered with diagnostic runbooks to investigate changes and limit harm.
 
+::: {.quiz type="tf"}
+True or False: Request-keyed value comparisons are still needed after a feature store unifies training and serving transformation logic.
+
+::: {.answer}
+True. A feature store narrows divergence, but pipelines alone cannot guarantee parity; request-keyed comparisons and schema assertions on offline replays and online inputs keep verifying it.
+
+*Learning Objective*: Evaluate whether a feature store alone guarantees training-serving parity.
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A pipeline retrains weekly and auto-promotes any candidate with better aggregate held-out loss. Which change best limits harm from a bad candidate?
+
+a. Gate promotion on slice-level regression tests
+b. Retrain more often so staleness stays low
+c. Raise the aggregate loss bar for promotion
+d. Evaluate on a larger random held-out split
+
+::: {.answer}
+Aggregate loss can improve while a slice regresses, as `{python} SliceAnalysisCalc.overall_accuracy_pct_str` overall hid tablets at `{python} SliceAnalysisCalc.tablet_accuracy_pct_str`; slice gates block that promotion. Retraining more often is tempting, but it bakes ingestion errors into weights faster.
+
+*Learning Objective*: Evaluate safeguards against automated promotion of bad candidates.
+:::
+:::
+
+::: {.quiz type="short"}
+A fraud team pages only on ground-truth accuracy, and chargeback labels take weeks to arrive. Evaluate this monitoring design.
+
+::: {.answer}
+Weak: accuracy lags by the label delay, leaving weeks blind. Label-free input signals such as PSI can prompt investigation earlier, provided they reach an owner with a deadline. Check that you named label delay as the gap.
+
+*Learning Objective*: Evaluate an accuracy-only monitoring design under label delay.
+:::
+:::
+
 ## Summary {#sec-ml-operations-summary-ac43}
 
-MLOps extends software reliability with controls for learned behavior, data dependencies, and statistical uncertainty. A crashed server or network timeout turns availability dashboards red immediately, alerting operators to take corrective action. A degraded model, by contrast, introduces a silent statistical failure mode. The serving infrastructure returns 200 OK responses within latency deadlines, yet prediction quality can deteriorate undetected. Machine learning operations keeps that decay observable by treating model quality as a dynamic runtime variable rather than a static deployment artifact.
+An ML system can be perfectly available and perfectly wrong because health checks measure whether the serving path answers on time, while prediction quality depends on whether the relationships the model learned still hold. A crashed server or network timeout turns availability dashboards red immediately, alerting operators to take corrective action. A degraded model, by contrast, introduces a silent statistical failure mode. The serving infrastructure returns 200 OK responses within latency deadlines, yet prediction quality can deteriorate undetected. Machine learning operations keeps that decay observable by treating model quality as a dynamic runtime variable rather than a static deployment artifact.
 
-The five principles of @tbl-mlops-principles-summary provide an evaluation framework that applies regardless of scale or domain, and each now has a home in the operations loop. Reproducibility lives in versioned artifacts and the model registry, and separation of concerns in the boundaries that releases and incidents respect. Consistency lives in shared feature definitions checked by request-keyed parity tests, and observable degradation in layered monitoring. Cost-aware automation lives in the retraining criterion and the interval it implies.
+Making decay observable takes layered evidence, and the layers arrive at different speeds. Input checks catch malformed or stale data before inference, drift statistics show that inputs have moved, and delayed outcome metrics confirm whether accuracy has fallen. A signal is not yet a response. It triggers diagnosis, which depends on reproducibility because a fault can be traced to a boundary only when its data, features, code, and environment were versioned.
 
-Infrastructure components implement these principles across three operational boundaries. Feature stores and data versioning govern the data-model interface by reducing training-serving inconsistency. CI/CD pipelines and model registries govern the model-infrastructure interface by enforcing reproducibility and enabling rollback. Monitoring systems, incident response frameworks, and on-call practices govern the production-monitoring interface by making degradation observable and actionable while the retraining decision framework connects measured degradation to economic thresholds.
-
-Domain constraints reshape *how* these principles are implemented without changing *which* principles matter. The capacity-bound ranking service pays for safe releases in memory, a second resident copy of its embedding tables for every shadow, canary, or standby, and pays for retraining in accelerator-hours that contend with those copies. The power-bound keyword spotter pays in flash, radio energy, and evidence it cannot upload. Similarly, ClinAIOps demonstrates why high-stakes clinical deployments require graceful-degradation and human-oversight controls, with three feedback loops functioning as architectural patterns rather than operational overhead.
-
-The chapter's operating rules fit on one page (@tbl-ml-ops-key-equations). Together they let an engineer estimate, before an incident forces the question, what a control costs and when it pays for itself.
-
-| **Quantity**                    | **Formula**                                                                                                                                                                               | **Where derived**                                  |
-|:--------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------|
-| **Skew cost**                   | $\text{Skew Cost} = \text{Rate}_{\text{skew}} \times \DailyQueryVolume\times \ErroneousPredictionCost$                                                                                    | @eq-skew-cost                                      |
-| **Retraining criterion**        | $\text{Retrain if: } \FiniteChange\text{Accuracy} \times \text{Value per Point} > \text{Training Cost} + \text{Deployment Risk}$                                                          | @eq-retrain-decision                               |
-| **A/B sample size**             | $\RequiredUsersPerVariant= \frac{2(\ConfidenceCriticalQuantile+ \PowerCriticalQuantile)^2 \OutcomeStandardDeviation^2}{\MinimumDetectableEffect^2}$                                       | @eq-ab-sample-size                                 |
-| **Detection delay**             | Evidence budget in labeled examples divided by the labeled-outcome arrival rate                                                                                                           | Napkin math \ref{nbk-ml-ops-drift-detection-delay} |
-| **Telemetry cost rate**         | $\text{Cost rate} \approx \TelemetrySeriesCount \TelemetrySamplingFrequency\left(\IngestionPricePerSample+ \TelemetrySampleSize \TelemetryRetentionDuration \StorageCapacityPrice\right)$ | @eq-observability-cost                             |
-| **Monitoring benefit and cost** | $\text{Monitoring Benefit/Cost} = \frac{\text{Incidents Prevented} \times \text{Avg Incident Cost}}{\text{Annual Monitoring Cost}}$                                                       | @eq-monitoring-roi                                 |
-| **Accuracy decay**              | $\AccuracyAfterDeployment(\DeploymentAge) = \InitialAccuracy \cdot e^{-\AccuracyDecayRate \DeploymentAge}$                                                                                | @eq-accuracy-decay                                 |
-| **Optimal retraining interval** | $\RetrainingInterval^* \approx \sqrt{\frac{2 \cdot \RetrainingRunCost}{\DailyQueryVolume\cdot \AccuracyPayoffPerQuery\cdot \InitialAccuracy \cdot \AccuracyDecayRate}}$                   | @eq-optimal-retrain                                |
-
-: **Key Equations**: The chapter's operating rules in the notation of the sections that derive them, in chapter order. The skew cost and retraining criterion are stated with the principles, the sample size with A/B testing, the delay and cost rules with monitoring, and the decay and interval with the retraining decision; the interval is the square-root approximation valid while decay over one interval is small. {#tbl-ml-ops-key-equations tbl-colwidths="[22,58,20]"}
+Each response available to the operations loop then consumes a resource determined by the workload's limiting regime. The capacity-bound ranking service pays for safe releases in accelerator memory and for retraining in accelerator-hours that contend with the copies those releases hold. The power-bound keyword spotter pays in flash, radio energy, and evidence it cannot upload. A clinical deployment pays in clinician review, because a model that influences treatment cannot own the decision.
 
 ::: {.callout-takeaways title="Perfectly available, perfectly wrong"}
 
@@ -3955,22 +4531,19 @@ The chapter's operating rules fit on one page (@tbl-ml-ops-key-equations). Toget
 * **Training-serving skew corrupts inference without crashing**: Feature stores mitigate skew by unifying feature definitions and transformations across environments, but parity is proven only by replaying recorded inputs through both versioned transformations and comparing values per request ID, because marginal distribution screens can miss swapped values.
 * **Reproducibility makes incidents traceable and releases exact**: Freezing code, data, configuration, and environment with deterministic kernels allows exact replay, content-addressed lineage traces an incident to its inputs, and a model registry of immutable versions lets release machinery promote or roll back the exact evaluated artifact.
 * **Deploy through graduated rollout with pretested rollback**: Canary, blue-green, and shadow deployments partition release risk across production traffic, backed by tiered rollback procedures that must be verified through regular operational drills. For a capacity-bound model, each of these controls holds a full second copy of the model in memory, whatever share of traffic it serves.
-* **Retraining is an engineering optimization, not a guess**: The fitted staleness cost model $(\RetrainingInterval^* \approx \sqrt{2\RetrainingRunCost/(\DailyQueryVolume\cdot \AccuracyPayoffPerQuery\cdot \InitialAccuracy \cdot \AccuracyDecayRate)})$ balances retraining compute against prediction quality decay, connecting update cadence to quantitative economics under its stated assumptions.
+* **Retraining is an engineering optimization, not a guess**: The fitted staleness cost model $(\RetrainingInterval^* \approx \sqrt{2\RetrainingRunCost/(\DailyQueryVolume\cdot \AccuracyPayoffPerQuery\cdot \InitialAccuracy \cdot \AccuracyDecayRate)})$ balances total retraining cost against prediction quality decay, connecting update cadence to quantitative economics under its stated assumptions.
 * **Stage infrastructure investments by system risk**: Instrumentation and continuous deployment form the initial operational baseline. High-consequence systems justify greater operational rigor; feature stores and automated retraining should be added as skew and scale demand.
 * **The five principles transfer across domains**: Reproducibility, separation of concerns, consistency, observable degradation, and cost-aware automation remain invariants across applications; domain constraints reshape only their concrete mechanisms and tool implementations.
 * **Production readiness is set by the weakest suite**: The readiness score takes the minimum over data, model, infrastructure, and monitoring tests, so a perfectly validated model with no monitoring scores zero, and the next investment is the missing control in the lowest-scoring suite.
 
 :::
 
-This operational discipline distinguishes production ML engineering from development experimentation. When a deployed model degrades, systematic instrumentation enables practitioners to isolate the failure mode: identifying data drift through distribution divergence checked against labeled outcomes (principle \ref{pri-statistical-drift}), training-serving skew through preprocessing parity audits (principle \ref{pri-training-serving-skew}), configuration debt through artifact provenance, and feedback loops through temporal output tracking. Treating production ML as a "deploy and forget" exercise ignores these distinct dynamics.
+When a deployed model degrades, the decision that matters is to find the failing layer before choosing a remedy. Comparing divergence with labeled outcomes shows whether a shift coincides with a loss of accuracy (principle \ref{pri-statistical-drift}), and a matched-request replay through both versioned transformations separates a broken feature contract from drift (principle \ref{pri-training-serving-skew}). The two findings call for opposite responses. Confirmed drift justifies a retraining run when its expected gain exceeds its cost and rollout risk, whereas retraining on a skewed feature would teach the model against the defect, and the repair is to restore the compatible feature contract.
 
-Tracing each failure mode to its source roots ML operations in the D·A·M taxonomy. In an ML system, code, weights, and accelerator hardware can remain unchanged while the data axis moves beneath them, changing the predictive behavior that the system must validate. That exposure is the other side of the bitter lesson. Behavior learned from data rather than written by hand is what lets these systems outperform hand-built rules, and it is also what lets their behavior change whenever the data does, with no line of code recording the change. The match between model and world is not an engineering state reached once at deployment, but an ongoing cost paid continuously through telemetry, validation checks, and cost-calibrated retraining. System reliability must therefore measure prediction outcomes rather than server uptime alone, because the most dangerous failure mode in production is a green dashboard masking a drifting model. That machinery keeps a model faithful to its objective; whether the objective itself was right, and for whom, is the next question.
+Tracing each failure mode to its source roots ML operations in the D·A·M taxonomy. In an ML system, code, weights, and accelerator hardware can remain unchanged while the data axis moves beneath them, changing the predictive behavior that the system must validate. That exposure is the other side of the bitter lesson, because the behavior learned from data that lets these systems outperform hand-built rules can become less reliable as the world changes, even when the code and weights remain fixed. The match between model and world is not an engineering state reached once at deployment, but an ongoing cost paid continuously through telemetry, validation checks, and cost-calibrated retraining.
 
 ::: {.callout-chapter-connection title="From reliability to responsibility"}
 
 A model can track its training target perfectly and still do harm. It can reproduce historical bias, misallocate errors across groups, or mishandle personal data while every reliability check and aggregate accuracy metric stays green. @Sec-responsible-engineering takes up that specification gap, extending the monitoring discipline of this chapter from predictive quality to the outcomes a system produces for the people it affects.
 
-:::
-
-::: { .quiz-end }
 :::

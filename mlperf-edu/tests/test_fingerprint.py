@@ -425,7 +425,7 @@ def _fingerprint_with_assets(scenario: str) -> dict:
                 "name": "test-dataset",
                 "files": [
                     {
-                        "path": "/Users/vj/cache/dataset.bin",
+                        "path": "/Users/example/cache/dataset.bin",
                         "sha256": "sha256:" + "2" * 64,
                         "n_bytes": 2048,
                     }

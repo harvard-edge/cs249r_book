@@ -22,41 +22,6 @@ from tinytorch.core.losses import MSELoss as MeanSquaredError, CrossEntropyLoss
 from tinytorch.core.optimizers import SGD, Adam
 
 
-class TrainingTester:
-    """Test training capabilities."""
-
-    def __init__(self):
-        self.passed = []
-        self.failed = []
-
-    def test(self, name, func):
-        """Run a test and track results."""
-        try:
-            result = func()
-            if result:
-                self.passed.append(name)
-                print(f"✅ {name}")
-            else:
-                self.failed.append((name, "Did not converge"))
-                print(f"⚠️  {name}: Did not converge")
-            return result
-        except Exception as e:
-            self.failed.append((name, str(e)))
-            print(f"❌ {name}: {e}")
-            return False
-
-    def summary(self):
-        """Print test summary."""
-        total = len(self.passed) + len(self.failed)
-        print(f"\n{'='*60}")
-        print(f"TRAINING TESTS: {len(self.passed)}/{total} passed")
-        if self.failed:
-            print("\nFailed tests:")
-            for name, error in self.failed:
-                print(f"  - {name}: {error}")
-        return len(self.failed) == 0
-
-
 def test_linear_regression():
     """Test if we can learn a simple linear function."""
     # Generate linear data: y = 2x + 1
@@ -370,38 +335,6 @@ def test_adam_vs_sgd():
     )
 
 
-def run_all_training_tests():
-    """Run comprehensive training tests."""
-    print("="*60)
-    print("TRAINING CAPABILITY TEST SUITE")
-    print("Testing that models can actually learn")
-    print("="*60)
-
-    tester = TrainingTester()
-
-    # Basic learning
-    print("\n📈 Basic Learning:")
-    tester.test("Linear regression", test_linear_regression)
-    tester.test("XOR problem", test_xor_learning)
-    tester.test("Multiclass classification", test_multiclass_classification)
-
-    # Gradient mechanics
-    print("\n🔄 Gradient Mechanics:")
-    tester.test("Gradient flow through deep network", test_gradient_flow)
-    tester.test("Optimizer parameter updates", test_optimizer_updates)
-
-    # Optimization behavior
-    print("\n⚡ Optimization Behavior:")
-    tester.test("Learning rate effect", test_learning_rate_effect)
-    tester.test("Adam vs SGD convergence", test_adam_vs_sgd)
-
-    return tester.summary()
-
-
 if __name__ == "__main__":
-    print("🔬 Testing training capabilities...")
-    print("Note: These tests require working autograd for full functionality")
-    print()
-
-    success = run_all_training_tests()
-    sys.exit(0 if success else 1)
+    import pytest
+    raise SystemExit(pytest.main([__file__, "-q"]))

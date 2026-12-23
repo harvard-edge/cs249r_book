@@ -19,13 +19,14 @@ The creation of TinyPy was funded through open-source educational contributions 
 Each instance in TinyPy represents a complete, self-contained Python function or class definition. Every snippet implements a well-defined mathematical operation, algorithmic procedure, deep learning primitive, or data manipulation utility.
 
 ### How many instances are there in total?
-The dataset contains 102 top-level code instances structured into four categories:
+The dataset contains 156 top-level code instances, 111 of them distinct, in five categories:
 - Math and Number Theory: 30 snippets
-- Classic Algorithms and Data Structures: 20 snippets (including 7 complete object-oriented classes)
-- TinyTorch and Deep Learning Primitives: 26 snippets (including 5 complete classes)
+- Classic Algorithms and Data Structures: 20 snippets
+- TinyTorch and Deep Learning Primitives: 26 snippets
 - Utility and String / List Operations: 26 snippets
+- Core Algorithmic Building Blocks: 54 snippets (9 blocks, each included 6 times)
 
-Across these 102 snippets, there are 12 classes and 148 individual functions and methods totaling 2,379 lines of code.
+Across these 156 snippets, there are 24 classes and 214 individual functions and methods totaling 2,672 lines of code.
 
 ### Does the dataset contain all possible instances or is it a sample?
 TinyPy is a curated educational sample. It is intentionally designed to be concise, representative, and pedagogically rich rather than exhaustive.
@@ -127,7 +128,7 @@ Yes. TinyPy is used within TinyTorch to train miniature autoregressive transform
 - Curriculum learning in compiler design and AST analysis.
 
 ### Are there tasks for which the dataset should not be used?
-TinyPy is an educational dataset (~67 KB) designed for rapid learning and conceptual clarity. It is not intended for training production-grade programming copilots, evaluating general software engineering capability, or benchmarking large-scale multi-file codebases.
+TinyPy is an educational dataset (~73 KB) designed for rapid learning and conceptual clarity. It is not intended for training production-grade programming copilots, evaluating general software engineering capability, or benchmarking large-scale multi-file codebases.
 
 ## Distribution
 

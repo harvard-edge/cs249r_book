@@ -56,8 +56,7 @@ def numbers() -> dict:
              fit=f"{fit}", overflow=f"{fit + 1}", digest=c(digest), first=c(first),
              appendbill=c(append_bill), selectbill=c(select_bill),
              billratio=f"{append_bill / select_bill:.1f}", finalneed=c(final_need),
-             pairs=c(turns * (turns - 1) // 2), turnsfirst=c(turns * first),
-             appendpart=c(perturn * turns * (turns - 1) // 2), requestsize=c(fixed + selected),
+             pairs=c(turns * (turns - 1) // 2), requestsize=c(fixed + selected),
              # drawing: token counts in thousands
              kwindow=f"{window / 1e3:.0f}", ksystem=f"{system / 1e3:.0f}", ktools=f"{tools / 1e3:.0f}",
              kstate=f"{state / 1e3:.0f}", kbudget=f"{budget / 1e3:.0f}", kreserve=f"{reserve / 1e3:.0f}",
@@ -77,8 +76,13 @@ def numbers() -> dict:
     yfit = ybudget // perturn
     ydigest = ybudget // turns
     assert yfit < turns and ydigest < perturn
-    n.update(ytools=c(ytools), yfixed=c(yfixed), ybudget=c(ybudget), yfit=f"{yfit}",
-             yoverflow=f"{yfit + 1}", ydigest=c(ydigest), ydigestfit=c(ydigest * turns))
+    n.update(ytools=c(ytools), yfixed=c(yfixed), ybudget=c(ybudget), yfit=f"{yfit}", ydigest=c(ydigest))
+    # Even with no tool declarations, raw results do not last the run.
+    ynofixed = system + state
+    ynotools = limit - ynofixed
+    ynotoolsfit = ynotools // perturn
+    assert ynotoolsfit < turns
+    n.update(ynofixed=c(ynofixed), ynotools=c(ynotools), ynotoolsfit=f"{ynotoolsfit}")
 
     # ---- Attention dilution, toy head (chapter: SoftmaxDilution)
     d = SC.ToyHeadAttentionDilution
@@ -88,6 +92,7 @@ def numbers() -> dict:
     near(short_w, d.result.short_weight, 1e-12)
     near(long_w, d.result.long_weight, 1e-12)
     n.update(ztarget=f"{zt:.0f}", zback=f"{zb:.0f}", shortkeys=c(d.short_keys), longkeys=c(d.long_keys),
+             shortothers=c(d.short_keys - 1),
              shortweight=pct(short_w), longweight=pct(long_w))
 
     # ---- Prefix layout (chapter: ContextLayoutPrice); Q1 asks where reuse ends.
@@ -98,16 +103,12 @@ def numbers() -> dict:
     assert req == fixed + selected == lr.request_tokens
     warm = lp.turns - 1 - rewrites
     total = lp.turns * req
-    unstable = total                                               # ASSUMED in Q1: request ID first
-    after_root = req + (lp.turns - 1) * (trunk + leaf)             # ASSUMED in Q1: request ID after the root
     stable = req + rewrites * (trunk + leaf) + warm * leaf         # ID in the leaf (chapter layout)
     assert stable == lr.uncached_tokens and total == lr.total_input and warm == lr.warm_calls
     near(total / stable, lr.prefill_ratio, 1e-9)
     n.update(root=c(root), trunk=c(trunk), leaf=c(leaf), rewrites=f"{rewrites}", warm=f"{warm}",
-             request=c(req), suffix=c(trunk + leaf), total=c(total), afterroot=c(after_root),
-             stable=c(stable), callsless=f"{lp.turns - 1}",
-             unstableratio=f"{unstable / stable:.1f}", afterratio=f"{after_root / stable:.1f}",
-             hitrate=pct(1 - stable / total))
+             request=c(req), suffix=c(trunk + leaf), total=c(total),
+             stable=c(stable))
 
     # ---- Compaction spacing (chapter: CompactionCadence); Q2 changes the loss rate.
     cc = SC.RepairCompactionWatermarks
@@ -121,21 +122,13 @@ def numbers() -> dict:
     assert passes == cr.passes and alt_passes == cr.alternate_passes
     assert trig + cc.output_reserve <= window
     n.update(high=c(high), low=c(low), alt=c(alt), gap=c(high - low), altgap=c(high - alt),
-             cycle=f"{cyc}", altcycle=f"{alt_cyc}", triglen=c(trig), overshoot=c(trig - high),
-             trigreserve=c(trig + cc.output_reserve), passes=f"{passes}", altpasses=f"{alt_passes}",
-             passratio=f"{alt_passes / passes:.0f}")
+             cycle=f"{cyc}", altcycle=f"{alt_cyc}",
+             passes=f"{passes}", altpasses=f"{alt_passes}")
 
-    # ---- Survival across compactions (chapter: ConstraintRetention)
+    # ---- Survival across compactions (chapter: ConstraintRetention). The formula is checked on the
+    # chapter's own case; the sheet prints only Q2's rate.
     cs = SC.CompactionConstraintRetention
-    rho = 1 - cs.step_success
-    s_short, s_long = cs.step_success ** cs.short_horizon, cs.step_success ** cs.long_horizon
-    near(s_short, cs.result.success[cs.short_horizon], 1e-12)
-    near(s_long, cs.result.success[cs.long_horizon], 1e-12)
-    below = math.ceil(math.log(0.5) / math.log(cs.step_success))
-    assert below == cs.result.first_horizon_below_target
-    n.update(rho=f"{rho * 100:.0f}", keep=f"{cs.step_success:.2f}", roundsshort=f"{cs.short_horizon}",
-             roundslong=f"{cs.long_horizon}", surviveshort=pct(s_short), survivelong=pct(s_long),
-             evenodds=f"{below}")
+    near(cs.step_success ** cs.long_horizon, cs.result.success[cs.long_horizon], 1e-12)
     # Q2 ASSUMED: a better summarizer loses each constraint with probability 0.03 per pass
     qrho = 0.03
     qkeep = 1 - qrho
@@ -149,10 +142,10 @@ def numbers() -> dict:
     assert replaced_suffix == ir.replaced_suffix and iv.notice_tokens == ir.appended_suffix
     assert iv.prefix_tokens == root and iv.request_tokens == req
     n.update(excerpt=c(iv.superseded_tokens), marker=c(iv.marker_tokens), notice=c(iv.notice_tokens),
-             replsuffix=c(replaced_suffix), suffixratio=f"{round(replaced_suffix / iv.notice_tokens)}")
+             replsuffix=c(replaced_suffix))
 
-    # ---- Q5 ASSUMED: two complete policies on the same 100 repair trials, every read, compaction and
-    # correction call charged to its policy. A prunes hard; B selects, audits, keeps handles.
+    # ---- Q2(b) ASSUMED: two context policies on the same 100 repair trials, every read, compaction and
+    # correction call charged to its policy.
     trials = 100
     cost_a, acc_a = 1.20, 50          # USD per attempt, accepted trials
     cost_b, acc_b = 1.60, 80

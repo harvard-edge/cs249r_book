@@ -1,108 +1,11 @@
-// src_shadow\js\components\quiz\navParser.js
-import { STORAGE_KEY_CHAPTERS } from '../../../configs/env_configs.js';
+// Builds the chapter list with quiz progress and caches it in localStorage under
+// chapter_progress_data. The stats view and flashcards read that copy.
 import {getChapterProgress} from './quiz-storage.js'
-// Constants
 const STORAGE_KEY = "chapter_progress_data";
-const LAST_CHAPTER_KEY = STORAGE_KEY_CHAPTERS //"last_visited_chapter"; // New storage key
-const CURRENT_CHAPTER_KEY = "current_chapter";
-const CHAPTER_CARD_SETS_KEY = 'chapter_card_sets';
 
-// Function to update last visited chapter
-export function updateLastVisitedChapter(breadcrumbsNav) {
-    try {
-        if (!breadcrumbsNav) return;
-        
-        // Find the last chapter link in breadcrumbs
-        const chapterLink = breadcrumbsNav.querySelector('li:last-child a');
-        if (!chapterLink) return;
-
-        const chapterNumber = chapterLink.querySelector('span.chapter-number')?.textContent;
-        const chapterTitle = chapterLink.querySelector('span.chapter-title')?.textContent;
-
-        if (chapterNumber && chapterTitle) {
-            // Store current chapter separately
-            const currentChapter = {
-                chapter: parseInt(chapterNumber),
-                title: chapterTitle.trim()
-            };
-            localStorage.setItem(CURRENT_CHAPTER_KEY, JSON.stringify(currentChapter));
-
-            // PHASE 1: Disabled automatic deck creation
-            // ensureChapterCardSetsExists(currentChapter);
-
-            // Get existing chapter data
-            let existingData = [];
-            try {
-                const storedData = localStorage.getItem(LAST_CHAPTER_KEY);
-                const parsedData = JSON.parse(storedData);
-                if (Array.isArray(parsedData)) {
-                    existingData = parsedData;
-                }
-            } catch (error) {
-                console.warn('No existing chapter data found or invalid format');
-            }
-
-            const lastChapter = {
-                chapter: parseInt(chapterNumber),
-                title: chapterTitle.trim()
-            };
-
-            // If we have existing data, update or add the chapter
-            if (existingData.length > 0) {
-                const index = existingData.findIndex(ch => ch.chapter === lastChapter.chapter);
-                if (index !== -1) {
-                    existingData[index] = lastChapter;
-                } else {
-                    existingData.push(lastChapter);
-                }
-                localStorage.setItem(LAST_CHAPTER_KEY, JSON.stringify(existingData));
-            } else {
-                // If no existing data, start a new array
-                localStorage.setItem(LAST_CHAPTER_KEY, JSON.stringify([lastChapter]));
-            }
-        }
-    } catch (error) {
-        console.error('Error updating last visited chapter:', error);
-    }
-}
-
-function ensureChapterCardSetsExists(currentChapter) {
-    try {
-        // Get or initialize chapter_card_sets
-        let cardSets = [];
-        const existingSets = localStorage.getItem(CHAPTER_CARD_SETS_KEY);
-        
-        if (existingSets) {
-            cardSets = JSON.parse(existingSets);
-        }
-        
-        // Check if current chapter exists in card sets
-        const chapterExists = cardSets.some(set => set.chapter === currentChapter.chapter);
-        
-        if (!chapterExists) {
-            // Add new chapter with empty cards array
-            cardSets.push({
-                chapter: currentChapter.chapter,
-                cards: []
-            });
-            
-            // Sort chapters numerically
-            cardSets.sort((a, b) => a.chapter - b.chapter);
-            
-            // Save updated card sets
-            localStorage.setItem(CHAPTER_CARD_SETS_KEY, JSON.stringify(cardSets));
-            console.log(`Initialized chapter ${currentChapter.chapter} in chapter_card_sets`);
-        }
-
-        return true;
-    } catch (error) {
-        console.error('Error ensuring chapter_card_sets:', error);
-        return false;
-    }
-}
-
+// Uses the stored chapter map if it has entries, and the Quarto sidebar otherwise.
+// Returns an empty array if neither is available. Shows a full-page spinner meanwhile.
 export async function parseNavigation(navElement = document.querySelector('#quarto-sidebar')) {
-  // Show loading state
   const loadingDiv = document.createElement('div');
   loadingDiv.className = 'loading-overlay';
   loadingDiv.innerHTML = `
@@ -113,15 +16,12 @@ export async function parseNavigation(navElement = document.querySelector('#quar
   document.body.appendChild(loadingDiv);
 
   try {
-      // Try to use new chapterMap system first
       try {
           const { getDashboardChapterData } = await import('./chapterMapService.js');
           const chapterMapData = await getDashboardChapterData();
           
           if (chapterMapData && chapterMapData.length > 0) {
-              console.log('✅ Using chapterMap data for navigation parsing');
               
-              // Transform chapterMap data to expected format
               const chapters = chapterMapData.map((page, index) => ({
                   chapter: index + 1,
                   title: page.title,
@@ -141,14 +41,9 @@ export async function parseNavigation(navElement = document.querySelector('#quar
       } catch (error) {
           console.warn('ChapterMap system not available, falling back to DOM parsing:', error);
       }
-      
-      // Fallback to original DOM parsing
-      console.log('🔄 Falling back to DOM navigation parsing');
-      
-      // Get quiz progress data
+
       const chapterProgress = await getChapterProgress();
       
-      // Original navigation parsing code...
       const navHTML = typeof navElement === 'string' ? navElement : (navElement?.outerHTML || '');
       if (!navHTML) {
           console.error('No navigation content found');
@@ -172,7 +67,7 @@ export async function parseNavigation(navElement = document.querySelector('#quar
                   chapter: chapterNum,
                   title: title,
                   quizzesTaken: progress.totalAttempted,
-                  totalQuizzes: null, // No complete quiz inventory is available
+                  totalQuizzes: null, // The sidebar does not say how many quizzes a chapter has.
                   passedQuizzes: progress.passedQuizzes
               };
           }
@@ -188,18 +83,6 @@ export async function parseNavigation(navElement = document.querySelector('#quar
 
       return filteredChapters;
   } finally {
-      // Remove loading overlay
       loadingDiv.remove();
   }
-}
-
-// Helper function to get last visited chapter
-export function getLastVisitedChapter() {
-    try {
-        const lastChapter = localStorage.getItem(LAST_CHAPTER_KEY);
-        return lastChapter ? JSON.parse(lastChapter) : null;
-    } catch (error) {
-        console.error('Error getting last visited chapter:', error);
-        return null;
-    }
 }

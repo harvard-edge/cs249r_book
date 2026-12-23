@@ -1,3 +1,4 @@
+import math
 import json
 from pathlib import Path
 
@@ -388,6 +389,8 @@ def test_one_accelerator_from_a_rack_uses_per_device_supply():
         "hardware": {"name": "GB200_NVL72", "accelerators": 1},
     })
     assert plan.hardware_obj.memory.capacity == rack.memory.capacity / rack.accelerator_count
+    # The rack capacity is the sum of 72 x 186 GiB per GPU (NVIDIA's 13.4 TB label).
+    assert math.isclose(plan.hardware_obj.memory.capacity.m_as("GiB"), 186.0, rel_tol=1e-12)
     assert plan.hardware_obj.compute.peak_flops == rack.compute.peak_flops / rack.accelerator_count
 
 
