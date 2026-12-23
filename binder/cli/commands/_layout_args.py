@@ -212,8 +212,7 @@ def layout_parser(book_dir: Optional[Path]) -> argparse.ArgumentParser:
     margins = sub.add_parser(
         "margins",
         help="Strict PyMuPDF margin-geometry gate: fails on both overlaps "
-        "and footer/header overflow (use --legacy for the older "
-        "pdfplumber heuristic).",
+        "and footer/header overflow.",
         description=(
             "Low-level native margin-geometry scanner. It uses rendered "
             "PDF boxes to find margin overlap plus footer/header overflow "
@@ -224,7 +223,7 @@ def layout_parser(book_dir: Optional[Path]) -> argparse.ArgumentParser:
             "Examples:\n"
             "  binder layout margins <pdf> --csv\n"
             '  binder layout margins <pdf> --chapter "Inference at Scale"\n\n'
-            "Native CSV includes layout_strategy and suggested_fix. "
+            "The CSV includes layout_strategy and suggested_fix. "
             "Strategies `margin-offset` and `margin-vspace` are the "
             "deterministic margin repair routes."
         ),
@@ -239,35 +238,15 @@ def layout_parser(book_dir: Optional[Path]) -> argparse.ArgumentParser:
         "title/slug/substring filter.",
     )
     margins.add_argument(
-        "--tol",
-        type=float,
-        default=2.0,
-        help="Legacy mode only: points of slack below the footer line "
-        "before margin content counts as overflow (default 2.0).",
-    )
-    margins.add_argument(
         "--limit",
         type=int,
         default=0,
         help="Only scan the first N pages (0 = all). For quick iteration.",
     )
     margins.add_argument(
-        "--include-overlaps",
-        action="store_true",
-        help="Legacy mode only: also emit warning-level margin text "
-        "crowding and image/text overlap candidates.",
-    )
-    margins.add_argument(
-        "--legacy",
-        action="store_true",
-        help="Use the older pdfplumber footer-band heuristic with suggested "
-        "manual nudge recipes instead of the native PyMuPDF geometry gate.",
-    )
-    margins.add_argument(
         "--csv",
         action="store_true",
-        help="Emit machine-readable findings. Native mode emits rendered "
-        "geometry rows; legacy mode emits the old suggested_fix schema.",
+        help="Emit one CSV row per finding, with the suggested fix.",
     )
 
     overlaps = sub.add_parser(

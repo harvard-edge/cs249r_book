@@ -18,6 +18,8 @@ from binder.cli.core.project_config import resolve_volume_names, resolve_volume_
 # before the PDF is finalized and copied into _build.
 LOG_STALENESS_TOLERANCE_S = 300.0
 
+FOOTER_FRAC = 0.06  # the bottom 6% of a page holds the footer and page number
+
 
 class _PdfVolumeMap(dict):
     """Dictionary that dynamically resolves PDF artifact filenames for arbitrary volumes."""
