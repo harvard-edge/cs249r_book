@@ -38,8 +38,8 @@ def numbers() -> dict:
     infer = rm.intent_inference_latency.to("ms").magnitude
     n.update(rtol=f(rtol, 0), ezero=f(e0, 0), budget=f(rtol - e0, 0), vbelt=f(vbelt, 0), aslip=f(aslip, 1),
              tauu=f(tau_u, 0), taut=f(tau_t, 0), infer=f(infer, 0))
-    # picture: error (mm) against time since capture (ms); 0.5 pt/ms, 3 pt/mm
-    xs, ys = 0.5, 3.0
+    # picture: error (mm) against time since capture (ms); 0.5 pt/ms, 2.6 pt/mm
+    xs, ys = 0.5, 2.6
     tmax = 380.0
     pts_u = [(0.0, e0), ((30 - e0) / vbelt * 1e3, 30.0)]
     pts_t = [(t, e0 + 0.5 * aslip * 1e3 * (t * 1e-3) ** 2) for t in range(0, 341, 10)]

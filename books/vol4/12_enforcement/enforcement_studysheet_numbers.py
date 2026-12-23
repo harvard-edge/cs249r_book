@@ -157,12 +157,8 @@ def numbers() -> dict:
              fclamp=f(calc_transient_impact_force(vh, meff, khand).to("N").magnitude, 1),
              meff=f(meff.to("kg").magnitude, 0), mhand=f(aisle.m_contact_human.to("kg").magnitude, 1))
 
-    # ---- Mistake: inter-sample (zero-order hold) drift at the drive limit (chapter: EnforcementZOHBuffer)
-    hold = Scenarios.WarehouseBaseHoldDrift
-    zv, za, zt = hold.speed.to("m/s").magnitude, hold.acceleration.to("m/s^2").magnitude, hold.period.to("ms").magnitude
-    zdrift = zv * zt + za * zt ** 2 / 2 * 1e-3          # mm (m/s x ms = mm; m/s^2 x ms^2 = 1e-3 mm)
-    assert abs(zdrift - hold.drift.to("mm").magnitude) < 1e-9
-    n.update(zv=f(zv, 1), za=f(za, 1), ztick=f(zt, 0), zdrift=f(zdrift, 3))
+    # ---- Control tick (chapter: EnforcementZOHBuffer)
+    n.update(ztick=f(Scenarios.WarehouseBaseHoldDrift.period.to("ms").magnitude, 0))
     return n
 
 

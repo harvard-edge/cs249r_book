@@ -23,11 +23,11 @@ the model fits this budget. How much each saving helps \hl{depends on the hardwa
 \idea{Compression has three tiers.}{Structure is what the model computes (pruning weights away, distillation).
   Precision is the bits per value (quantization). Execution is how operations run (fusion, skipping zeros).}
 \idea{Zeros help only if they are skipped.}{Stored zeros save nothing. Structured pruning leaves smaller dense
-  matrices. A 2:4 pattern (at most two nonzeros in each fixed group of four) needs hardware built to skip zeros.}
+  matrices. A 2:4 pattern (at most two nonzeros per group of four) needs hardware that skips zeros.}
 \idea{Accuracy holds, then drops.}{Below some bit width, accuracy can fall sharply. Try post-training quantization (PTQ)
   first. Retrain (quantization-aware training, QAT) only if PTQ misses the target.}
-\idea{Quantize last.}{Prune, distill, and merge batch normalization (which rescales outputs) into the layer before it. Then
-  calibrate the value ranges, because earlier steps change the values.}
+\idea{Quantize last.}{Prune, distill and merge batch normalization (which rescales outputs) into the layer before it. Then
+  calibrate value ranges, which those steps change.}
 \idea{Byte savings multiply, but speed does not.}{Conversions and poorly fitting shapes limit speed. Measure latency, energy
   and accuracy on the device, and check that the model's confidence still matches how often it is right.}
 \end{ideas}
@@ -36,14 +36,15 @@ the model fits this budget. How much each saving helps \hl{depends on the hardwa
 \sheetsec{When each technique helps}
 \begin{sheettable}{@{}p{56pt} L l@{}}
 \thead{Technique} & \thead{Helps when} & \thead{Costs}\\ \midrule
-Structured pruning & whole channels or other units are removed, and the rest fit the matrix unit's tiles (fixed-size blocks) & fine-tuning\\
-Unstructured pruning & the kernel (the routine that runs the operation) skips zeros; it saves space only if the share of zeros exceeds index bytes $\div$ (value $+$ index bytes) & index bytes\\
+Structured pruning & whole channels are removed and the rest fit the matrix unit's fixed-size tiles & fine-tuning\\
+Unstructured pruning & the kernel (the operation's code) skips zeros; space is saved only if the share of zeros exceeds index bytes $\div$ (value $+$ index bytes) & index bytes\\
 Distillation & a small student model, trained to mimic a larger teacher, fits the budget & training\\
 Quantization & storage is the limit, or the device has a fast kernel for the format & calibration\\
-Fusion & results would otherwise go to memory between steps & compiling\\
 \end{sheettable}
 \vspace{8pt}
-{\fontsize{8.6}{11}\selectfont\textbf{Energy to know.} Reading one byte from DRAM (main memory) takes \val{drampj} pJ in 45 nm chip technology.\par}
+{\fontsize{8.6}{11}\selectfont\textbf{Accuracy-efficiency frontier.} Lowering the cost of a design on this frontier loses accuracy.
+  Fusing steps avoids memory trips between them, so it can move a model toward the frontier with little or no accuracy
+  loss. Pruning, distillation and very low precision trade accuracy for savings. Stop once accuracy and resource targets are met.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Where one result's time goes on a phone}
@@ -67,13 +68,13 @@ Fusion & results would otherwise go to memory between steps & compiling\\
   \node[note, anchor=west] at ({\xs+\val{timesixteen}*\u+3},8) {\val{timesixteen} ms};
 \end{tikzpicture}\par}
 \vspace{8pt}
-{\fontsize{8.6}{11}\selectfont The phone reads memory at \val{phonebw} GB/s. MobileNetV2, the camera model, spends its frame on arithmetic and activations (layer outputs), so structural techniques and fusion help. INT8 (8-bit integers) helps
-by using the phone's integer accelerator. GPT-2 XL, a language model, mostly reads bytes, so lower precision helps.\par}
+{\fontsize{8.6}{11}\selectfont MobileNetV2, the camera model, spends its frame on arithmetic and activations (layer outputs), so structural techniques and fusion help. INT8 (8-bit integers) helps
+by using an integer accelerator. GPT-2 XL, a language model, mostly reads bytes, so lower precision helps.\par}
 
 \vspace{12pt}
 \fcard{Decode time when memory bandwidth is the limit}%
   {\text{time per token} \approx \frac{\DataVolume}{\Bandwidth}}%
-  {To generate each token for one request (batch size one), decoding reads all the weights and the key-value (KV) cache, which holds earlier tokens'
+  {For each token (batch size one), decoding reads all the weights and the key-value (KV) cache, which holds earlier tokens'
    keys and values. $\DataVolume$ $=$ weight bytes $+$ cache bytes; $\Bandwidth$ is memory bandwidth.
    Weight bytes $=$ parameters $\times$ \val{fpbytes}, \val{intbytes} or \val{nibblebytes} bytes (\val{fpbits}, \val{intbits}, \val{nibblebits} bits).}%
   {Weight-only quantization does not shrink the cache. It saves time only if converting back (dequantization) is fused into the multiply.}{}
@@ -134,7 +135,7 @@ The phone reads memory at \val{phonebw} GB/s, and the batch size is one. GPT-2 X
   (\val{ratefour} tokens/s).
 \item The speedup is \val{timesixteen} $\div$ \val{timefour} $=$ \res{\val{speedfour}$\times$}, less than the
   \val{weightcut}$\times$ cut in weight bytes.
-\item The energy to read DRAM is \val{totalsixteen} MB $\times$ \val{drampj} pJ/byte $=$ \val{energysixteen} J per token. With 4-bit weights it is
+\item The energy to read DRAM (main memory) is \val{totalsixteen} MB $\times$ \val{drampj} pJ/byte (45 nm chips) $=$ \val{energysixteen} J per token. With 4-bit weights it is
   \res{\val{energyfour} J}, \val{energycutfour}$\times$ less.
 \end{steps}
 \takeaway{Time depends on all the bytes each token reads, and the cache did not shrink. The speedup assumes fused dequantization.}
@@ -143,7 +144,7 @@ The phone reads memory at \val{phonebw} GB/s, and the batch size is one. GPT-2 X
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{What if the weights are 8-bit instead?}
-The phone, model and \val{kvmb} MB cache are the same.\par\vspace{4pt}
+The phone, model and cache are the same.\par\vspace{4pt}
 \textbf{Given:} the weights take \val{gptparams}B $\times$ \val{intbytes} byte $=$ \val{weighteight} MB.\par
 \textbf{You:} find the bytes, time and DRAM energy per token, and the speedup over 16-bit. Why is this speedup
 smaller than the 4-bit one?
@@ -155,7 +156,7 @@ smaller than the 4-bit one?
   {Zeros stored in a dense matrix are still read and multiplied. The layer runs faster only if they are skipped, for example
    by removing whole channels, or with a 2:4 pattern on hardware built to skip zeros.}{}
 \mistake{``Removing half the weights gives \val{prunex}$\times$ and 32-bit to 8-bit gives \val{quantx}$\times$, so the model runs \val{paperx}$\times$ faster.''}%
-  {The stored bytes do shrink \val{paperx}$\times$, but the time does not. Pruned shapes can leave tiles partly empty, and converting formats
+  {The stored bytes shrink \val{paperx}$\times$, but the time does not. Pruned shapes can leave tiles partly empty, and converting formats
    and starting kernels still take time. The chapter's illustrative pipeline runs only \val{measuredx}$\times$ faster.}{}
 
 \vspace{2pt}
@@ -169,7 +170,7 @@ smaller than the 4-bit one?
   separate the effect of lower precision from that of the new processor?
 \item Assume pruning sets \val{sparsepct}\% of a layer's weights to zero at scattered positions. Each remaining 8-bit value is stored with a 16-bit
   column index. (a) Is the stored layer smaller than the dense one? (b) What would you do instead to save space?
-\item Assume that a model takes \val{modelpct}\% of a request's latency and that compression makes the model \val{modelgain}$\times$ faster.
+\item Assume a model takes \val{modelpct}\% of a request's latency and compression makes it \val{modelgain}$\times$ faster.
   (a) How much faster is the whole request? (b) What is the largest speedup that compressing the model could give?
 \end{qs}
 \end{rightcol}

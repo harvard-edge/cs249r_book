@@ -39,14 +39,13 @@ def contrast(p, g):
 def numbers() -> dict:
     n = {}
 
-    # ---- Front: GRPO card, the chapter's repair group (GRPOGroup) and lone pass (DifficultyAbsorption)
+    # ---- Front: GRPO card, the lone-pass coefficient sqrt(G - 1) checked against the chapter's groups
+    # (GRPOGroup, DifficultyAbsorption); the card prints the formula only
     repair = SC.RepairGroupOnePassOfThree
     grp = repair.result
-    n["grporewards"] = ",".join(fx(reward, 0) for reward in repair.rewards)
     near(grp.coefficients[1], math.sqrt(2), 1e-6)
     lone = SC.LonePassInGroupOfSixteen.result
     near(lone.coefficients[0], math.sqrt(lone.group - 1), 1e-9)
-    n.update(grpopos=fx(grp.coefficients[1], 2), grponeg=fx(grp.coefficients[0], 2))
 
     # ---- Front curve and worked example (ZeroContrast, RolloutBudget)
     hard, big, tgt = SC.HardTaskRolloutStep, SC.HardTaskRolloutStepDoubledGroup, SC.TargetedTaskRolloutStep
@@ -169,13 +168,13 @@ def numbers() -> dict:
              supcold=fx(s_cold, 1), supsnap=fx(s_snap, 1), supwork=fx(s_work, 1), supcoldcycle=fx(s_cold_cycle, 1),
              supsnapcycle=fx(s_snap_cycle, 1), supgain=fx(s_gain, 1), supshare=pct(s_share))
 
-    # Q4(b) ASSUMED: the trainer steps every 30 s; rollouts admitted 45 s and 130 s after their first
-    # token; lag bound 2 (chapter: eq-vol3-rlvr-staleness, lag = floor(admission age / step time))
-    l_step, l_short, l_long, l_bound = 30, 45, 130, 2
-    lag_short, lag_long = math.floor(l_short / l_step), math.floor(l_long / l_step)
-    assert lag_short <= l_bound < lag_long
-    n.update(lagstep=f"{l_step}", lagshortage=f"{l_short}", laglongage=f"{l_long}", lagbound=f"{l_bound}",
-             lagshort=f"{lag_short}", laglong=f"{lag_long}")
+    # Q4(b) ASSUMED: 2 rollouts per second, 3 trials each of 4 s, 20 verifier workers
+    # (chapter: eq-vol3-verification-throughput-roofline, busy workers = arrival rate x trials x trial time)
+    v_rate, v_trials, v_time, v_workers = 2, 3, 4, 20
+    v_busy = v_rate * v_trials * v_time
+    assert v_busy > v_workers
+    n.update(verrate=f"{v_rate}", vertrials=f"{v_trials}", vertime=f"{v_time}", verworkers=f"{v_workers}",
+             verbusy=f"{v_busy}")
     return n
 
 

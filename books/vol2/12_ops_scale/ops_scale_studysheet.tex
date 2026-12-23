@@ -24,15 +24,16 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
 \idea{The registry records dependencies.}{This model catalog lists which models use each
   version. Release a version only after every direct or indirect user passes retesting. Ship and
   roll back compatible versions together.}
-\idea{A feature is a versioned interface.}{A feature is a computed model input, and a new formula needs a new
-  version. Train only on values available at prediction time.}
+\idea{A feature is a versioned interface.}{A feature is a computed model input. Training and serving must
+  use the same version, or their inputs differ (training-serving skew). Train only on
+  values available at prediction time.}
 \idea{Release in stages to limit exposure.}{A canary stage gets a small share of traffic. Risk =
   chance of a regression (worse results) $\times$ harm per request $\times$ requests exposed. Each stage must
   wait for its most delayed outcome.}
 \idea{Watch for two kinds of drift.}{Input drift changes the data a model receives. Concept drift
   changes how the correct output depends on the input, so only labels reveal it.}
-\idea{All release evidence must describe one version.}{An evaluation contract is one record of that
-  version's tests, pass thresholds, owners, and rollback plan.}
+\idea{Release evidence covers one version.}{One record, the evaluation contract, fixes
+  tests, thresholds, owners, and rollback plan before release. Retest after any change.}
 \end{ideas}
 
 \vspace{7pt}
@@ -42,20 +43,20 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
    \qquad \max_{\ReliabilityTargetIndex} \ErrorBudgetConsumption_{\ReliabilityTargetIndex} \le 1}%
   {For each target $\ReliabilityTargetIndex$, divide the fraction of observations that violated it,
    $\ObservedViolationFraction_{\ReliabilityTargetIndex}$, by the fraction allowed over the same window,
-   $\AllowedViolationFraction_{\ReliabilityTargetIndex}$. If any $\ErrorBudgetConsumption_{\ReliabilityTargetIndex}$ is above one, stop promotion (give the
-   version no additional traffic). An average can hide this.}%
-  {The serving owner acts on availability and latency, and the data owner on freshness (how current features are). For quality,
+   $\AllowedViolationFraction_{\ReliabilityTargetIndex}$. If any $\ErrorBudgetConsumption_{\ReliabilityTargetIndex}$ is above one, stop promotion (send
+   no more traffic), whatever the average.}%
+  {The serving owner acts on availability and latency, and the data owner on freshness (the delay before new events reach features). For quality,
    the model owner rolls back or routes to a validated baseline.}%
   {\begin{tikzpicture}[sheet]
      \pgfmathsetmacro\sc{150/1.5}
-     \foreach \v/\t/\y/\s in {\val{bavail}/availability/39/nbox,\val{blatency}/latency/26/nbox,\val{bfresh}/freshness/13/hotbox,\val{bquality}/quality/0/nbox}{
+     \foreach \v/\t/\y/\s in {\val{bavail}/availability/36/nbox,\val{blatency}/latency/24/nbox,\val{bfresh}/freshness/12/hotbox,\val{bquality}/quality/0/nbox}{
        \node[small, anchor=east] at (44,{\y+4.5}) {\t};
        \node[lab, anchor=east] at (66,{\y+4.5}) {\v};
        \draw[\s] (70,\y) rectangle ({70+\v*\sc},{\y+9});}
-     \draw[ink, line width=0.7pt] ({70+\sc},-4) -- ({70+\sc},53);
-     \node[note, anchor=south] at ({70+\sc},54) {budget limit};
-     \draw[muted, dashed, line width=0.5pt] ({70+\val{bmean}*\sc},-4) -- ({70+\val{bmean}*\sc},53);
-     \node[note, anchor=north] at ({70+\val{bmean}*\sc},-6) {average \val{bmean}};
+     \draw[ink, line width=0.7pt] ({70+\sc},-2) -- ({70+\sc},50);
+     \node[note, anchor=south west] at ({66+\sc},51) {budget limit};
+     \draw[muted, dashed, line width=0.5pt] ({70+\val{bmean}*\sc},-2) -- ({70+\val{bmean}*\sc},50);
+     \node[note, anchor=south east] at ({74+\val{bmean}*\sc},51) {average \val{bmean}};
    \end{tikzpicture}}
 \end{leftcol}%
 \begin{rightcol}
@@ -73,15 +74,16 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
 \fcard{False alerts across many checks}%
   {\Pr(\text{at least one false alert}) = 1-(1-\AlertFalsePositiveRate)^{\AlertCheckCount}}%
   {$\AlertFalsePositiveRate$ is the chance that a healthy metric crosses its alert threshold in one check;
-   $\AlertCheckCount$ counts independent checks. False crossings a day = metrics $\times$ daily checks $\times$ $\AlertFalsePositiveRate$.}%
+   $\AlertCheckCount$ counts independent checks. Expect metrics $\times$ daily checks $\times$ $\AlertFalsePositiveRate$ false crossings a day.}%
   {For a normally distributed metric, limits at three standard deviations (three sigma) give
    $\AlertFalsePositiveRate \approx \val{fprate}$. Over \val{monitors} checks, the chance is \val{anyround}\%. Group related
-   crossings into one alert for the cause's owner.}{}
+   crossings into one alert and route it by level: business (incident lead), portfolio (domain team),
+   model (model owner), or infrastructure (platform team).}{}
 \fcard{Platform benefit-cost ratio}%
   {\text{BCR} = \frac{\ProductionModelCount\,\SavedEngineeringTime\,\EngineerHourlyCost}{\PlatformTotalCost}}%
   {With a shared platform, each of $\ProductionModelCount$ models saves $\SavedEngineeringTime$ hours a month at
    $\EngineerHourlyCost$ per hour. The platform costs $\PlatformTotalCost$ a month. Net return is BCR $-$ 1.}%
-  {With the other terms fixed, BCR grows in proportion to $\ProductionModelCount$.}{}
+  {}{}
 \fcard{Break-even utilization}%
   {\BreakEvenUtilization = \frac{\text{fixed owned cost per hour}}{\text{node rent per busy hour} - \text{energy per busy hour}}}%
   {Owning a node (server) is cheaper than renting it only if it does useful work for more than a share
@@ -108,8 +110,8 @@ to one can break another. Good operations make each change \hl{repeatable}, limi
   routes to a validated baseline (Reliability budget vector).}
 \ans{4}{(a) Look for training values that became available after their prediction time. Remove them and retrain. If the
   offline score falls toward the production score, the leak had raised it. (b) Compare recent inputs with training inputs. A
-  shift is input drift. Then compare recent labels with older labels for similar inputs. If they differ, the correct output
-  has changed, which is concept drift (Key ideas: feature, drift).}
+  shift is input drift. Then compare recent and older labels for similar inputs. A difference too large to be chance
+  is concept drift (Key ideas: feature, drift).}
 \end{answers}
 
 \begin{leftcol}

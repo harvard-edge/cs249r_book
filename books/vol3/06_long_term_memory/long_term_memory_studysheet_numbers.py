@@ -124,11 +124,11 @@ def numbers() -> dict:
     full_log = math.log10(es.vectors)
     n.update(filtlog=f"{filtered_log:g}", scanlog=f"{full_log:g}",
              filtx=f"{30 + 40 * (filtered_log - 3):g}", scanx=f"{30 + 40 * (full_log - 3):g}")
+    assert ridge > 10 * (2 / b)  # the card says that reading memory, not arithmetic, sets the floor
     n.update(scandim=ints(es.dimension), scanb=f"{b:g}", hostbw=f"{bw:g}",
              scanfloor=fx(floor_ms, 1),
              filtfloor=fx(filt_ms, 2), scanbudget=f"{budget_ms:g}",
              ceiling=ints(ceiling // 1000 * 1000),  # rounded down, as in the chapter: the value is a ceiling
-             intensity=f"{2 / b:g}", ridge=f"{ridge:.0f}",
              # plotted curve: log10 of floor in ms against log10 of eligible vectors
              logk=f"{math.log10(per_vec / (bw * 1e9) * 1e3):.6f}",
              logbudget=f"{math.log10(budget_ms):.6f}", logceil=f"{math.log10(ceiling):.6f}")
@@ -141,10 +141,8 @@ def numbers() -> dict:
     q_floor = q_gb / bw * 1e3
     q_ceil = q_budget * 1e-3 * bw * 1e9 / q_vec
     assert q_floor > q_budget and q_ceil < q_n
-    q_b32 = 4                                                          # FP32 bytes per component
     n.update(qvec=ints(q_n), qdim=ints(q_d), qbudget=f"{q_budget}", qvecbytes=ints(q_vec),
-             qgb=fx(q_gb, 3), qfloor=fx(q_floor, 2), qceil=ints(math.floor(q_ceil)),
-             qbfour=f"{q_b32}", qintensityfour=f"{2 / q_b32:g}", qfloorfour=fx(q_floor * q_b32 / b, 2))
+             qgb=fx(q_gb, 3), qfloor=fx(q_floor, 2), qceil=ints(math.floor(q_ceil)))
 
     # Q4 ASSUMED: policy A spends $0.80 per attempt at 40 percent acceptance; policy B adds $0.20 of
     # background maintenance per attempt and reaches 55 percent

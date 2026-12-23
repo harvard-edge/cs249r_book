@@ -11,8 +11,8 @@
 \frontside
 \begin{bigidea}
 \hl{The system is the model.} What a user receives comes from the data pipeline, weights, execution stack, serving path,
-and monitoring together. Choices about Data, Algorithm, and Machine (\hl{D·A·M}) affect one another, and many of the
-costliest failures happen where they meet. The \hl{iron law} shows where the time goes. Find the limiting term, measure it, and set a budget it must meet.
+and monitoring together. Choices about Data, Algorithm, and Machine (\hl{D·A·M}) affect one another, and many costly
+failures happen where they meet. Find what limits the system, measure it, and budget for it.
 \end{bigidea}
 
 \begin{leftcol}
@@ -28,23 +28,25 @@ costliest failures happen where they meet. The \hl{iron law} shows where the tim
   memory but adds work to validate accuracy.}
 \idea{The dual mandate continues after launch.}{Keep checking both trust (skew, bias feedback, and drift in the mix of inputs)
   and the limits on time, memory, and energy.}
+\idea{Larger systems add limits.}{Reason the same way about a workload on many machines, but also
+  check network bandwidth, coordination, and hardware failures.}
 \end{ideas}
 
 \vspace{10pt}
 \sheetsec{The fleet case: every team's test passed}
 {\centering
 \begin{tikzpicture}[sheet, every node/.style={nbox, text width=44pt, align=center, minimum height=18pt}]
-  \node (e) at (26,16) {evaluation path};
-  \node (c) at (88,16) {INT8 calibration};
-  \node (f) at (26,-16) {firmware path};
-  \node (s) at (88,-16) {cohort inputs shift};
+  \node (e) at (26,15) {evaluation path};
+  \node (c) at (88,15) {INT8 calibration};
+  \node (f) at (26,-15) {firmware path};
+  \node (s) at (88,-15) {cohort inputs shift};
   \node[accbox, text width=40pt, align=center, minimum height=18pt] (m) at (153,0) {quantized model};
   \node[hotbox, text width=44pt, align=center, minimum height=18pt] (d) at (220,0) {cohort accuracy drops};
   \draw[arr] (e) -- (c); \draw[arr] (f) -- (s); \draw[arr] (c) -- (m); \draw[arr] (s) -- (m); \draw[arr] (m) -- (d);
 \end{tikzpicture}\par}
 \vspace{5pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}The number ranges of an 8-bit (INT8) model were set (calibrated) on evaluation images.
-Some phones' firmware processed images differently, so the inputs no longer matched.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}An 8-bit (INT8) model had its number ranges set (calibrated) on evaluation images.
+Some phones' firmware processed images differently.\par}
 
 \vspace{12pt}
 \sheetsec{Five lighthouse (reference) models: what limits each}
@@ -53,7 +55,7 @@ Some phones' firmware processed images differently, so the inputs no longer matc
 ResNet-50 (images) & compute & batching, lower precision & more bandwidth, once batched\\
 LLM decode (writes text) & bandwidth & batching, fewer bytes per weight & faster arithmetic\\
 DLRM recommender & capacity & shard (split) and cache its tables & faster arithmetic\\
-MobileNetV2 on a phone & compute & layers with fewer operations, then INT8 & fewer operations, once bandwidth-bound\\
+MobileNetV2 on a phone & compute & fewer operations, then INT8 & more operation cuts after that\\
 Keyword spotting & power & tiny INT8 model & streaming audio to the cloud\\
 \end{sheettable}
 \end{leftcol}%
@@ -68,8 +70,11 @@ What evidence supports deployment? & verification gap; drift; training-serving s
 \vspace{4pt}
 {\fontsize{8.6}{11}\selectfont\color{muted}Data as code: test a data change as carefully as a code change. Bias feedback: predictions shape later
 training data, which can widen gaps between groups. Data gravity: move computation to the data when moving the data costs more.
-Silicon contract: a prediction of which hardware resource a model architecture fills first. Pareto frontier: the designs that no
-other design beats on every goal. Verification gap: tests cannot cover every input.\par}
+Silicon contract: a prediction of which hardware resource a model fills first. Pareto frontier: the designs where improving one goal
+worsens another. Verification gap: tests cannot cover every input.\par}
+\vspace{4pt}
+{\fontsize{8.6}{11}\selectfont Some principles are firm limits (Amdahl's law). Others are sums of parts (iron law), models fitted to data (drift),
+product requirements (latency budget), or rules of thumb (data gravity). Use each only where its assumptions hold.\par}
 
 \vspace{10pt}
 \sheetsec{Formulas you will use}
@@ -83,12 +88,9 @@ other design beats on every goal. Verification gap: tests cannot cover every inp
    $\EfficiencyHw$: fraction of the peak achieved. $\Latency$: fixed overhead. The terms add only if they do not overlap.}{}
 \fcard{Latency budget}%
   {\Pr[\EndToEndRequestLatency \le \CompletionDeadline] \ge \TargetCompletionQuantile}%
-  {At least a share $\TargetCompletionQuantile$ of requests must finish by the deadline $\CompletionDeadline$. To find the request time $\EndToEndRequestLatency$, add steps that run in sequence and count only the slowest of
-   parallel steps.}{}{}
-\fcard{Energy movement}%
-  {\TotalEnergy \approx \DataVolume\,\EnergyPerByteMoved + \Operations\,\EnergyPerOperation}%
-  {Multiply the bytes moved and the operations by their energy costs, $\EnergyPerByteMoved$ per byte and $\EnergyPerOperation$
-   per operation.}{}{}
+  {At least a share $\TargetCompletionQuantile$ of requests must finish by the deadline $\CompletionDeadline$. In a robot, a late answer can be unsafe. To find the request time $\EndToEndRequestLatency$, add steps that run in sequence and count only the slowest of
+   parallel steps.}%
+  {Larger batches raise throughput, but requests wait in a queue. The slowest can then take far longer than the average.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -111,7 +113,7 @@ other design beats on every goal. Verification gap: tests cannot cover every inp
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{What limits the time to generate one token?}
 Llama 2 \val{llparams}B generates one token (decode) for one request (batch one). It reads every weight once and does about
-\val{fppword} operations (FLOPs) per parameter. Its 16-bit weights are split across \val{llshards} H100 GPUs with
+\val{fppword} operations (FLOPs) per parameter. \assumed{} its 16-bit weights are split across \val{llshards} H100 GPUs with
 \val{llbw} TB/s of memory bandwidth and \val{llpeak} TFLOP/s (trillion FLOPs per second) in total.\par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
@@ -160,7 +162,7 @@ GPT-2 XL (\val{gxparams}B parameters) generates one token on one H100 (\val{gxbw
    meets it, but must still pass the other checks.}{}
 \mistake{``Faster arithmetic is what saves energy.''}%
   {One \val{drambits}-bit access to main memory (DRAM) costs about \val{edram} picojoules (pJ), \val{elow}$\times$ a \val{drambits}-bit
-   floating-point operation (FP32, \val{efpthirtytwo} pJ) and \val{ehigh}$\times$ a 16-bit one (FP16, \val{efpsixteen} pJ). The total depends on how many of each occur.}{}
+   floating-point operation (FP32, \val{efpthirtytwo} pJ) and \val{ehigh}$\times$ a 16-bit one (FP16, \val{efpsixteen} pJ). The total is each cost times how often it occurs.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}

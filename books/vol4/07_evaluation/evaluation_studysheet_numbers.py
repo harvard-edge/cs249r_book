@@ -36,16 +36,16 @@ def numbers() -> dict:
     p20 = camp.lower_bound
     n.update(alpha=f(alpha, 2), conf=pct(camp.confidence, 0), lninv=f(ln_inv, 3), nclean=f(n20, 0),
              plowpct=pct(p20, 1), failuppct=pct(camp.failure_upper, 1), rulethree=f(camp.rule_of_three, 2))
-    t90, t99, t999 = camp.nine_targets
-    runs = {k: camp.runs_for(t) for k, t in (("ninety", t90), ("ninetynine", t99), ("threenines", t999))}
+    _, t99, t999 = camp.nine_targets
+    runs = {k: camp.runs_for(t) for k, t in (("ninetynine", t99), ("threenines", t999))}
     assert runs["threenines"] == camp.target_runs
-    n.update(runsninety=f(runs["ninety"], 0), runsninetynine=f(runs["ninetynine"], 0),
-             runsthreenines=f(runs["threenines"], 0), tgtninety=pct(t90, 0), tgtninetynine=pct(t99, 0),
+    n.update(runsninetynine=f(runs["ninetynine"], 0),
+             runsthreenines=f(runs["threenines"], 0), tgtninetynine=pct(t99, 0),
              tgtthreenines=pct(t999, 1))
     cycle = camp.cycle.to("s").magnitude
     n.update(runtime=f(camp.run.to("s").magnitude, 0), treset=f(camp.reset.to("s").magnitude, 0), tcycle=f(cycle, 0))
     # ladder picture: x = 60 * log10(runs) pt, offset so 10 runs sits at x = 0
-    for key, cnt in (("lxclean", n20), ("lxninety", runs["ninety"]), ("lxninetynine", runs["ninetynine"]),
+    for key, cnt in (("lxclean", n20), ("lxninetynine", runs["ninetynine"]),
                      ("lxthreenines", runs["threenines"])):
         n[key] = f(60 * (math.log10(cnt) - 1), 2)
     n.update(tickten=f(10, 0), tickhundred=f(100, 0), tickthousand=f(1000, 0))

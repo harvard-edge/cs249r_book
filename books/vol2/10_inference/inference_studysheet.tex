@@ -19,16 +19,16 @@ network transfers and coordination use up part of each request's latency target.
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{The workload determines batching.}{Vision models wait for a full batch (static) or a set time (dynamic). Language models refill
-  free batch slots at each step (continuous). Recommendation models group their table lookups.}
-\idea{Batching trades waiting for reuse.}{A batch shares each read of the weights, so throughput rises toward a ceiling. A
-  batching window limits the wait to form a batch, not the queue for a busy replica (model copy).}
+\idea{Batching trades waiting for reuse.}{A batch shares each read of the weights. Vision models launch a batch when it fills or a
+  time limit expires (dynamic batching). Requests can still queue for a busy replica (model copy).}
 \idea{The KV cache often limits the batch.}{Each request's cache stores a key and a value (KV) for every token so far, so longer
   contexts fill more GPU memory.}
+\idea{Continuous batching refills free slots.}{Language-model replies differ in length, so a fixed batch leaves finished slots idle.
+  Refill them at each step if requests are waiting and the KV cache has room.}
 \idea{Long prefills can delay decode.}{Prefill reads the prompt; compute often limits a long one. Decode
   writes one token per step; memory bandwidth limits small batches. On a shared GPU, decode waits while a long prefill runs.}
-\idea{Sharding adds communication.}{Sharding splits a model across GPUs. In tensor parallelism they exchange
-  results for every token, so they normally need fast links. To serve more requests, add replicas.}
+\idea{Sharding splits one model across GPUs.}{Shard when the weights do not fit on one GPU, or when a request runs too slowly and
+  the compute time saved exceeds the communication added. For more traffic, add replicas.}
 \end{ideas}
 
 \vspace{7pt}
@@ -37,7 +37,7 @@ network transfers and coordination use up part of each request's latency target.
 \thead{Limit} & \thead{Evidence} & \thead{What to try}\\ \midrule
 KV cache & requests wait for memory while compute idles & fewer KV heads, 8-bit cache, shorter context\\
 Prefill & gaps between tokens spike when long prompts arrive & prefill in chunks (delays that prompt's first token) or on separate GPUs\\
-Queueing & p99 latency (99\% of requests are faster) rises; model time stays steady & pick two replicas at random and use the one with less work left; add replicas\\
+Queueing & p99 latency (99\% of requests are faster) rises; model time stays steady & pick two replicas at random and try the one with less work left; it may refuse if now full; add replicas\\
 \end{sheettable}
 
 \vspace{7pt}
@@ -47,7 +47,7 @@ Queueing & p99 latency (99\% of requests are faster) rises; model time stays ste
   {If the queue does not keep growing (a stable system), mean requests in flight $\RequestConcurrency$ = arrival rate $\ArrivalRate$ $\times$ mean time in system
    $\RequestTimeInSystem$. Each of $\ReplicaCount$ replicas can serve $\EffectiveServiceRate$ requests/s;
    $\TargetServingUtilization < 1$ is the target utilization (share of time busy).}%
-  {Averages do not prove that p99 latency meets its target.}{}
+  {}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
@@ -145,7 +145,7 @@ cache use FP16 (\val{fpbytes} bytes per number). The node has \val{gpus} H100 GP
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Compress the cache or the weights?}
-Keep the worked example's model, node, reserve and context length. Change one thing at a time: (a) an INT8 cache (one byte per number);
+Change one thing from the worked example at a time: (a) an INT8 cache (one byte per number);
 (b) INT4 weights (half a byte per parameter).\par\vspace{4pt}
 \textbf{Given:} \val{budget} GB left for the cache with FP16 weights; \val{perrequest} GB per request with an FP16 cache.\par
 \textbf{You:} find how many requests fit in (a) and in (b). (c) Why does one change admit more?
@@ -157,15 +157,15 @@ Keep the worked example's model, node, reserve and context length. Change one th
   {The worked example's model with INT4 weights (\val{weightsfour} GB) fits on one \val{hbmgb} GB H100. One \val{contextk}K-token request
    brings weights plus cache to \val{onefit} GB, before any runtime reserve. Two requests need \val{twofit} GB, which does not fit.}{}
 \mistake{``Rising p99 means we need a bigger, sharded replica.''}%
-  {If model time is flat while queueing grows, requests are waiting for a free replica. Sharding splits one
-   replica's weights and compute across GPUs and adds communication. Add replicas, and reject some requests during the
-   minutes that new replicas take to start.}{}
+  {If model time is flat while queueing grows, requests are waiting for a free replica. Sharding adds
+   communication. Tensor parallelism splits each layer, so GPUs exchange results for every token and normally need
+   fast links. Add replicas, and reject some requests during the minutes new replicas take to start.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
 \item \assumed{} a decode step takes \val{qfixed} ms plus \val{qreq} ms per sequence; the target is
-  \val{qtarget} ms per token. (a) Find the knee and the throughput ceiling. (b) At batch \val{qbatch}, what share of the ceiling
+  \val{qtarget} ms per token. (a) Find the knee and throughput ceiling. (b) At batch \val{qbatch}, what share of the ceiling
   is reached? Is the target met? (c) What is the largest batch that meets the target?
 \item \assumed{} a request fans out to \val{qleaves} leaves, each independently on time \val{leafpct}\% of the time.
   (a) What share of requests is slow? (b) What share of the time must each leaf be on time to keep \val{leafpct}\% of requests on time?

@@ -34,7 +34,6 @@ def numbers() -> dict:
     a = round(aisle.a_brake.to("m/s^2").magnitude, 2)
     j = round(aisle.j_brake.to("m/s^3").magnitude, 2)  # 64/9 m/s^3, printed as 7.11
     inset = aisle.eps_track.to("mm").magnitude
-    dclear = aisle.d_clear.to("mm").magnitude
     pre = round(v * onset, 1)  # mm (m/s x ms = mm)
     brake = round(v ** 2 / (2 * a) * 1e3, 1)
     ramp = round(v * a / (2 * j) * 1e3, 1)
@@ -45,13 +44,13 @@ def numbers() -> dict:
     capture = Scenarios.WarehouseFinishedStopAtAisleSpeed.result.required_distance.to("mm").magnitude
     gap = round(capture, 1) - round(bound, 1)
     n.update(lease=f(lease, 0), tick=f(tick, 0), bus=f(bus, 0), act=f(act, 0), onset=f(onset, 0),
-             v=f(v, 1), a=f(a, 1), j=f(j, 2), inset=f(inset, 0), clear=f(dclear, 0),
+             v=f(v, 1), a=f(a, 1), j=f(j, 2), inset=f(inset, 0),
              pre=f(pre, 1), brake=f(brake, 1), ramp=f(ramp, 1), ontime=f(ontime, 1), bound=f(bound, 1),
              capture=f(capture, 1), gap=f(gap, 1), gapms=f(gap / v, 0))
-    # picture: to-scale bars, 1 mm = 0.2 pt (1,100 mm = 220 pt)
+    # picture: to-scale bar, 1 mm = 0.2 pt
     s = 0.2
     n.update(ppre=f(pre * s, 2), pstop=f((brake + ramp) * s, 2),
-             pcap=f(capture * s, 2), pclear=f(dclear * s, 2), pbound=f(bound * s, 2))
+             pbound=f(bound * s, 2))
 
     # ---- Your turn: same oracle at the restricted point on the inspected floor
     # (chapter: Scenarios.WarehouseRenewalReferencedStopRestricted; deceleration is the inspected
@@ -74,8 +73,7 @@ def numbers() -> dict:
     # ---- Mistake: the chapter's late-onset trace (Scenarios.WarehouseRenewalStopLateOnsetTrial)
     late = Scenarios.WarehouseRenewalStopLateOnsetTrial.result
     n.update(lateonset=f(late.onset.to("ms").magnitude, 0), latemargin=f(late.onset_margin.to("ms").magnitude, 0),
-             latetravel=f(late.travel.to("mm").magnitude, 1), latedist=f(late.distance_margin.to("mm").magnitude, 0),
-             lateshort=f(dclear - late.travel.to("mm").magnitude, 0))
+             latetravel=f(late.travel.to("mm").magnitude, 1))
 
     # ---- Mistake: falsification fraction vs operational rate (chapter: RareEventOvershoot,
     # Scenarios.WarehouseQueueDelaySpareExhaustion)

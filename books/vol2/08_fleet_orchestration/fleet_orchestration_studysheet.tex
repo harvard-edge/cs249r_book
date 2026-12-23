@@ -12,7 +12,7 @@
 \begin{bigidea}
 A shared fleet wastes money when jobs wait beside idle accelerators. The \hl{scheduler} decides which jobs run,
 where, and when one must give up its accelerators. It checks \hl{feasibility} (can the job run there?) before
-fairness. Scheduling adds to the coordination cost in C\textsuperscript{3} (compute, communication, coordination).
+fairness. Favoring throughput, fairness, waiting time or cost can hurt the others.
 \end{bigidea}
 
 \begin{leftcol}
@@ -24,8 +24,8 @@ fairness. Scheduling adds to the coordination cost in C\textsuperscript{3} (comp
   what is running. An unreachable node may still be running a job, so cut it off (fencing) before reusing its GPUs.}
 \idea{Placement sets the communication time.}{Put the most frequent traffic on the fastest links. Judge a
   placement by completion time, including the wait for nearby GPUs.}
-\idea{Moving or resizing a job must repay its cost.}{A resize pauses the job. A forced stop loses the work since the
-  last checkpoint (saved state) and adds restart time. A change must last long enough to win back the lost time.}
+\idea{Resize a job only if it repays the pause.}{An elastic job declares a range of sizes, so it can shrink instead of
+  stopping. Each extra GPU usually adds less speed. A resize or move must last long enough to regain lost time.}
 \idea{Count utilization in tiers.}{First find which tier in the table below is low. When jobs wait while GPUs sit idle,
   the cause is often a scheduling rule older than the hardware.}
 \idea{Lend idle quota, but keep serving headroom.}{A team's quota (guaranteed share) holds only if lent GPUs return in time. Request
@@ -41,9 +41,9 @@ One leaf switch & \val{ndr} GB/s & pipeline: between stages\\
 Spine (oversubscribed) & \val{spinelo}--\val{spinehi} GB/s & data parallel: once per step\\
 \end{sheettable}
 \vspace{2pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}Tensor parallel splits each layer across GPUs, pipeline parallel gives each stage
-different layers, and data parallel copies the model. A leaf switch joins one rack's nodes. An oversubscribed spine
-joins racks with too few links; when it is full, each port gets the share shown.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}Tensor parallel splits each layer across GPUs, pipeline parallel gives stages
+different layers, and data parallel copies the model. A leaf switch serves one rack. An oversubscribed spine
+has too few links between racks. Its per-port rate assumes balanced traffic fills it.\par}
 
 \vspace{10pt}
 \sheetsec{Which utilization tier is low?}
@@ -89,15 +89,14 @@ Productive: progress kept & repeated work, synchronization, overhead\\
 \fcard{Effective spot price}%
   {\EffectiveSpotTrainingCost = \SpotHourlyPrice \times \frac{\BilledAllocationTime}{\RetainedProductiveTime}}%
   {$\EffectiveSpotTrainingCost$ is the cost per hour of progress kept ($\RetainedProductiveTime$). $\SpotHourlyPrice$ is the
-   price of GPUs the provider can take back. Billed time $\BilledAllocationTime$ adds checkpoints, restarts and
-   lost work. Spot is cheaper if $\EffectiveSpotTrainingCost$ is below the on-demand price.}{}{}
+   price of GPUs the provider can take back. Billed time $\BilledAllocationTime$ adds checkpoints (saving state),
+   restarts, and work lost since the last checkpoint. Spot is cheaper if $\EffectiveSpotTrainingCost$ is below the on-demand price.}{}{}
 
 \vspace{10pt}
 \sheetsec{Match the signal to the objective}
 \begin{sheettable}{@{}l L l@{}}
 \thead{Signal} & \thead{Use it to} & \thead{Scheduler}\\ \midrule
 GPU-hours used & favor jobs that have used less & Tiresias\\
-Iteration boundaries & pause jobs more cheaply & Gandiva\\
 Actual $\div$ fair finish time & expose unfair delay & Themis\\
 Goodput (progress/s) & set GPUs and batch size & Pollux\\
 \end{sheettable}
@@ -188,8 +187,8 @@ does spot cost the same as on demand?\par\vspace{12pt}
   \val{agpu} GPU, \val{acores} cores and \val{amem} GB; team P's is \val{cgpu} GPU, \val{ccores} cores and \val{cmem} GB.
   (a) What is each bundle's dominant share? (b) After progressive filling, how many bundles does each team have, how many GPUs
   are idle, and why?
-\item The A100-\val{largecap} GB pool is \val{poolnew}\% allocated, the A100-\val{smallcap} GB pool \val{poolmid}\% and the V100 pool
-  \val{poolold}\%. All \val{pending} waiting jobs request A100-\val{largecap} GB. (a) Which utilization tier is low, and where? (b) How can you
+\item The A100-\val{largecap} GB pool is \val{poolnew}\% allocated, the A100-\val{smallcap} GB pool \val{poolmid}\% and the V100s
+  \val{poolold}\%. \assumed{} all \val{pending} waiting jobs request A100-\val{largecap} GB. (a) Which utilization tier is low, and where? (b) How can you
   tell if a job needs \val{largecap} GB?
 \item A tensor-parallel group is split across two nodes under one leaf switch. (a) At the front table's rates, how many times as long as inside one node
   does a \val{tpgb} GB exchange take? (b) How often does this delay occur?

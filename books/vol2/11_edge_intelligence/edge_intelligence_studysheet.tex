@@ -33,9 +33,8 @@ must fit the device, communication must fit the uplink, and coordination must re
 
 \vspace{8pt}
 \sheetsec{What each method keeps in memory}
-Choose the smallest update that captures the local change, then retest earlier skills, which it can erase.
-LoRA and
-adapters add small trained parts to frozen weights.\par\vspace{3pt}
+Use the smallest update that fits the data shift. LoRA and
+adapters train small parts added to frozen weights.\par\vspace{3pt}
 \begin{sheettable}{@{}l l l L@{}}
 \thead{Method trains} & \thead{$\TrainableStateMemory$} & \thead{Activations} & \thead{Fits when}\\ \midrule
 All weights & largest & kept & large shift\\
@@ -48,7 +47,7 @@ Residual adapters & low & kept & switching contexts\\
 \vspace{8pt}
 \sheetsec{Upload time and number of rounds}
 Upload time is $\RoundUploadVolume/\Bandwidth$: the update size in round $\CompletedRoundIndex$ divided by uplink bandwidth. Links use
-megabits (Mb/s), so multiply bytes by \val{bitsperbyte}. Downloads add traffic too.\par\vspace{3pt}
+megabits (Mb/s), so multiply bytes by \val{bitsperbyte}. Downloads, security messages and retries add traffic too.\par\vspace{3pt}
 More local training can cut the rounds needed. If clients' data differ (non-IID), their models drift apart and may need
 more rounds. Compare settings by time to target quality.\par
 \end{leftcol}%
@@ -90,24 +89,25 @@ more rounds. Compare settings by time to target quality.\par
   {}{}
 \fcard{Who the model learns from}%
   {\ModelParameters \leftarrow \sum_{\ClientIndex} \frac{\ClientSampleCount_{\ClientIndex}}{\RoundSampleCount}\,\ModelParameters_{\ClientIndex}}%
-  {FedAvg (federated averaging) builds the shared model $\ModelParameters$ from client models $\ModelParameters_{\ClientIndex}$,
-   each weighted by its example count $\ClientSampleCount_{\ClientIndex}$; $\RoundSampleCount$ is the total examples across on-time clients. Coverage ratio = a group's share of completed updates (completion logs) $\div$ its fleet share (deployment inventory). Below one, the group is underrepresented.}%
+  {FedAvg (federated averaging) averages client models $\ModelParameters_{\ClientIndex}$ into the shared model $\ModelParameters$. Each model's weight
+   is its example count $\ClientSampleCount_{\ClientIndex}$ over the on-time clients' total $\RoundSampleCount$. Coverage ratio = a group's share of completed updates $\div$ its share of the fleet. Below one, the group is underrepresented.}%
   {Reweighting cannot add unadmitted devices. Stratify: sample each group's eligible devices separately.
-   To allow for dropouts, select the target number $\div$ the fraction expected to finish. If too few finish, secure aggregation fails.}{}
+   To allow for dropouts, select the target number $\div$ the fraction expected to finish. In secure aggregation, phone pairs add random masks that cancel in the sum. If too few
+   finish, dropouts' masks cannot be removed and the round fails.}{}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
 \ans{Finish}{\val{weightsmb} + \val{gradsmb} + \val{actmb} = \val{sgdmb} MB, \val{sgdmult}$\times$ the weights. That leaves \val{sgdspare} MB,
-  which must also hold the temporary workspace. Cut activations first: \val{sgdactshare}\% of the total
+  which must hold the temporary workspace. Cut activations first: \val{sgdactshare}\% of the total
   (Adaptation memory budget).}
 \ans{1}{(a) \val{payloadmb} MB $\times$ \val{bitsperbyte} = \val{payloadmbit} Mb. At \val{linkslow} Mb/s: \val{uploadslows} s (\val{uploadslowmin} min), late.
   At \val{linkfast} Mb/s: \val{uploadfasts} s, in time. (b) Phones on slow uplinks, because late updates are not counted. (c) \val{targetclients} $\div$
   \val{completefrac} = \val{selectraw}, so \res{\val{selectclients}} (Who the model learns from).}
 \columnbreak
 \ans{2}{(a) Budget: \val{budgetdone} $\div$ \val{budgetfleet} = \val{budgetcover}. Flagship: \val{flagshipdone} $\div$
-  \val{flagshipfleet} = \val{flagshipcover}. (b) Completion logs and deployment inventory. (c) No. The ratio counts completed updates, and
+  \val{flagshipfleet} = \val{flagshipcover}. (b) No. The ratio counts completed updates, and
   weighting adds none. Stratify instead (Who the model learns from).}
 \ans{3}{(a) Head only: $\TrainableStateMemory$ and most activations. (b) Residual adapters: $\TrainableStateMemory$, one adapter
   per context. (c) Biases only: $\TrainableStateMemory$. No new head is needed, but activations must fit (What each method keeps in memory).}
@@ -145,14 +145,15 @@ fit there? Which term would you cut first?
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``A compressed update always uses less network than the data.''}%
-  {A week of photos is \val{rawmb} MB and one update is \val{updatemb} MB, so \val{breakeven} rounds a week upload as much as the photos.
+  {A week of photos is \val{rawmb} MB and one update is \val{updatemb} MB, so \val{breakeven} rounds a week upload as much.
    Hourly rounds (\val{hourlyrounds} a week) upload \val{hourlyupmb} MB, more than the photos.}{}
 \mistake{``Raw data stays on the phone, so federated learning is private.''}%
   {Attackers can rebuild training examples from an update. Secure aggregation hides each update from the server, so it
    cannot check each one for harmful (poisoned) changes.}{}
 \mistake{``The update scores better on new data, so ship it.''}%
-  {It may have erased earlier skills (catastrophic forgetting). Replaying old examples helps but can miss rare classes, so test each class.
-   If adapting hurts, keep the generic model. Large disagreement with a frozen copy of the old model is a reason to hold and test the update.}{}
+  {It may have erased earlier skills (catastrophic forgetting), so test each class. Hold it for more tests if it disagrees often with a frozen
+   copy of the old model, or if too few phones in a group report back. Test on each phone type. Version the adaptation policy
+   (what phones may update) with its base model and adapters, so a rollback restores a matching set.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
@@ -161,7 +162,7 @@ fit there? Which term would you cut first?
   (a) How long does each take? Which is late? (b) Which phones will be underrepresented?
   (c) If \val{misspct}\% of selected phones miss the deadline, how many must you select to expect \val{targetclients} to finish?
 \item \assumed{} budget phones are \val{budgetfleet}\% of the fleet but send \val{budgetdone}\% of completed updates;
-  flagships are \val{flagshipfleet}\% and send \val{flagshipdone}\%. (a) Find both coverage ratios. (b) Which records supply the two shares? (c) Would giving budget phones' updates more weight raise their coverage ratio?
+  flagships are \val{flagshipfleet}\% and send \val{flagshipdone}\%. (a) Find both coverage ratios. (b) Would giving budget phones' updates more weight raise their ratio?
 \item Pick a method and name the memory it cuts: (a) a custom wake word from a few recordings; (b) a flagship switching between
   home, car and office; (c) a budget phone fixing a small calibration shift (same classes), with little room for gradients and optimizer state.
 \item \assumed{} a charging phone draws \val{devicew} W; the update adds \val{updatew} W. The thermal limit is

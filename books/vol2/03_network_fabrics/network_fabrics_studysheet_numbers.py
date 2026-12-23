@@ -87,16 +87,9 @@ def numbers() -> dict:
     n.update(fallkb=f"{fb.messages['small'].to('KB').magnitude:.0f}", fallhdr=f"{t_h:.2f}", fallndr=f"{t_n:.2f}",
              fallspeed=f"{t_h / t_n:.2f}")
 
-    # ---- Cut card: chapter's 1,024-GPU fat-tree, 4:1 spine (Scenarios.RingAllReduceAcross4to1Spine)
-    cut = Scenarios.RingAllReduceAcross4to1Spine
-    r = cut.result
-    n.update(cutgpus=c(cut.fleet.total_accelerators),
-             cutfull=f"{r.bisection_full.to('TB/s').magnitude:.1f}",
-             cutover=f"{r.bisection_oversubscribed.to('TB/s').magnitude:.1f}", cutratio=f"{cut.oversubscription_ratio:.0f}")
-    # 2:1 spine at 30 percent communication (Scenarios.RingAllReduceAcross2to1Spine, cell NonBlockingOversubscription)
+    # ---- Cut card: 2:1 oversubscribed spine (Scenarios.RingAllReduceAcross2to1Spine, cell NonBlockingOversubscription)
     two = Scenarios.RingAllReduceAcross2to1Spine
-    n.update(tworatio=f"{two.oversubscription_ratio:.0f}", twocomm=f"{two.communication_fraction * 100:.0f}",
-             twoloss=f"{two.result.throughput_loss * 100:.1f}")
+    n.update(tworatio=f"{two.oversubscription_ratio:.0f}")
 
     # ---- Sizing table: fat-tree of radix-64 NDR switches (Scenarios.FatTreeNdrSwitch)
     ft = Scenarios.FatTreeNdrSwitch

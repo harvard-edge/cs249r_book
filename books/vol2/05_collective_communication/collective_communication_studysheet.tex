@@ -19,12 +19,12 @@ defined by what each \emph{rank} (usually one GPU) holds afterward. Its \hl{sche
 \begin{ideas}
 \idea{Choose a collective by its result.}{AllReduce leaves the full sum on every rank. It is ReduceScatter
   (one summed piece, or \emph{shard}, per rank), then AllGather, each half the bytes. Call only what the next step needs.}
-\idea{Estimate each round's time from its chunk.}{Every round adds a startup to its transfer. A
-  large ring sends small chunks, so startup can dominate even for large tensors.}
-\idea{Rings save bytes; trees save rounds.}{A ring needs more rounds as the group grows. The simple tree
-  needs few rounds but resends the whole tensor at each level.}
-\idea{Hierarchy uses a node's ports in parallel.}{Sum in each node over fast links (NVLink), send one shard per GPU across nodes,
-  then gather. Shards that share one port take turns.}
+\idea{Estimate each round's time from its chunk.}{Every round adds a startup to its transfer. A ring
+  needs more rounds and smaller chunks as the group grows, so startup can dominate even for large tensors.}
+\idea{Rings save bytes; trees save rounds.}{Without compression or summing in network switches,
+  no AllReduce has a shorter transfer time than a ring. The simple tree needs few rounds but resends the whole tensor at each level.}
+\idea{Hierarchy uses a node's ports in parallel.}{Sum in each node over fast NVLink, send one shard per GPU across nodes,
+  then gather. Shards sharing a port take turns.}
 \idea{The slowest part limits AllToAll.}{Each rank sends different data to every other. The slowest of startup,
   sending, receiving, and the network's busiest links sets the minimum time. Uneven load can overload one receiver.}
 \idea{Judge savings by time to target quality.}{Compression cuts bytes, not startup, and may add training
@@ -60,11 +60,9 @@ Mixture of experts (tokens) & AllToAll\\
    $\MessageStartupLatency$ plus a chunk $\CollectivePayloadSize/\DeviceCount$ at bandwidth $\LinkBandwidth$.
    Below $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\LinkBandwidth$, a chunk is \emph{latency bound}
    (mostly startup); above it, \emph{bandwidth bound}.}%
-  {An NDR InfiniBand port (between nodes) has $\MessageStartupLatency = \val{alpha}\,\MicroUnitPrefix$s, $\LinkBandwidth = \val{beta}$~GB/s,
-   $\LatencyBandwidthCrossoverSize = \val{nstar}$~KB. Measure $\MessageStartupLatency$ and
-   $\LinkBandwidth$ with a benchmark matching the job's operation, size, ranks, algorithm and placement: each rank's
-   GPU, node, network card (NIC) and \emph{rail} (the path joining matching GPUs across nodes). A shard
-   off its rail can be slower.}{}
+  {An NDR InfiniBand network port has $\MessageStartupLatency = \val{alpha}\,\MicroUnitPrefix$s, $\LinkBandwidth = \val{beta}$~GB/s,
+   $\LatencyBandwidthCrossoverSize = \val{nstar}$~KB. Benchmark them with the job's operation, size, ranks, algorithm and placement: each rank's
+   GPU, node, network card (NIC) and \emph{rail} (the path joining matching GPUs across nodes).}{}
 \fcard{Simple tree and the crossover}%
   {\TreeAllReduceCompletionTime \approx 2\log_2\DeviceCount\left(\MessageStartupLatency
    + \frac{\CollectivePayloadSize}{\LinkBandwidth}\right), \qquad

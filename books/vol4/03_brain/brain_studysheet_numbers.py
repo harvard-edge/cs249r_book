@@ -85,7 +85,7 @@ def numbers() -> dict:
              decfp=fx(dec16, 0), decint=fx(dec4, 0), totfp=fx(tot16, 0), totint=fx(tot4, 0),
              rate=fx(rate, 0), period=fx(period, 0),
              ratenext=fx(rate + 1, 0), periodnext=fx(1000 / (rate + 1), 0),
-             speedup=fx(tot16 / tot4, 1), lesstime=pct(1 - tot4 / tot16),
+             speedup=fx(tot16 / tot4, 1),
              ceiling=fx(1000 / t_pre, 1), mspersec=f"{1000:,}")
 
     # ---- Your turn: 8-bit weights (chapter: IntentQuantization, the 8-bit row of tbl-03-intent-quantization)
@@ -123,7 +123,9 @@ def numbers() -> dict:
     near((tol - e0) / vconv, mag(ev.untracked_deadline, "ms"), 1e-9)
     n.update(tol=fx(tol, 0), errzero=fx(e0, 0), slip=fx(slip, 1),
              step=fx(step, 0), horizon=f"{horizon}", renew=fx(renew, 0),
-             infer=fx(infer, 0), age=fx(age, 0), hmin=f"{hmin}", tau=fx(tau, 0), span=fx(span, 0),
+             infer=fx(infer, 0), age=fx(age, 0), hmin=f"{hmin}",
+             hminpoints=f"{hmin + 1}",  # interpolating waypoints from capture needs one more endpoint
+             tau=fx(tau, 0), span=fx(span, 0),
              driftend=fx(drift_end, 0), errend=fx(e0 + drift_end, 0))
 
     # ---- Front decoder table: one fresh H-step chunk from the INT4 intent backbone, per decoder family

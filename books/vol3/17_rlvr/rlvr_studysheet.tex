@@ -11,7 +11,7 @@
 \frontside
 \begin{bigidea}
 In reinforcement learning with verifiable rewards, an automated check, such as a test suite, gives a reward to each attempt
-(a \emph{rollout}) whose outcome it can determine. The training method here compares rollouts of the same task and reinforces the actions in those that
+(a \emph{rollout}) whose outcome it can determine. Training here compares rollouts of the same task and reinforces the actions in those that
 scored above average. The check becomes the \hl{objective}, so the policy (the model being trained) improves only as far as the
 check's \hl{scope and protection} allow.
 \end{bigidea}
@@ -24,8 +24,9 @@ check's \hl{scope and protection} allow.
   solving the task.}
 \idea{Isolate the verifier.}{Apply only the permitted source changes to a fresh copy of the project.
   Keep the tests and the verdict out of reach of the agent and its code.}
-\idea{One final reward credits every turn alike.}{To estimate how a turn changed the chance of success, run the same
-  policy many times from just before and just after it, and compare the pass rates.}
+\idea{One final reward credits every turn alike.}{To compare the chance of passing before and after a turn, run the same policy
+  $\ContinuationCount$ independent times from each point. Each rate's standard error is at most
+  $1/(2\sqrt{\ContinuationCount})$.}
 \idea{Record what was sampled.}{For each model call, save the exact input, sampled token IDs and their log
   probabilities. If a machine failure stops a rollout, its reward is unresolved, not zero.}
 \idea{Judge by outcomes.}{Rising reward or longer self-checking does not prove better work.
@@ -36,7 +37,7 @@ check's \hl{scope and protection} allow.
 \fcard{Reward ordering}%
   {\TrajectoryReward = \CorrectnessReward + \FormatRewardWeight\FormatComplianceScore - \LengthPenaltyWeight\,\NormalizedTrajectoryLength,
    \qquad \FormatRewardWeight + \LengthPenaltyWeight < 1}%
-  {$\CorrectnessReward$ is $1$ for a pass, $0$ for a failure. The weights $\FormatRewardWeight$ and $\LengthPenaltyWeight$ are never negative. The format score $\FormatComplianceScore$ and the length
+  {$\CorrectnessReward$ is $1$ for a pass, $0$ for a failure. The weights $\FormatRewardWeight$ and $\LengthPenaltyWeight$ are nonnegative. The format score $\FormatComplianceScore$ and the length
    $\NormalizedTrajectoryLength$ (tokens used divided by an enforced cap) lie in $[0,1]$. A pass earns
    at least $1-\LengthPenaltyWeight$ and a failure at most $\FormatRewardWeight$, so passes outrank failures.}%
   {}{}
@@ -53,11 +54,10 @@ check's \hl{scope and protection} allow.
   {\GroupRelativeAdvantage_i = \frac{\TrajectoryReward_i - \GroupMeanReward}{\GroupRewardStandardDeviation + \AdvantageStabilizer}}%
   {Group relative policy optimization (GRPO) compares $\GroupSize$ rollouts of one task.
    $\TrajectoryReward_i$ is rollout $i$'s reward; $\GroupMeanReward$ and $\GroupRewardStandardDeviation$ are the group's mean and
-   standard deviation (divide by $\GroupSize$); $\AdvantageStabilizer$ only prevents division by zero. Rewards
-   $[\val{grporewards}]$ give $\val{grponeg}, \val{grpopos}, \val{grponeg}$. If rewards are only $0$ or $1$, a lone pass, correct or hacked, gets about $\sqrt{\GroupSize-1}$.}%
+   standard deviation (divide by $\GroupSize$); $\AdvantageStabilizer$ only prevents division by zero. If rewards are only $0$ or $1$, a lone pass, correct or hacked, gets about $\sqrt{\GroupSize-1}$.}%
   {Averaging over a rollout's own $\RolloutPolicyTokenCount_i$ tokens gives each token weight
    $\GroupRelativeAdvantage_i/\RolloutPolicyTokenCount_i$, so a long failure is pushed down less per token (length bias).
-   Using one divisor for the whole group removes this.}{}
+   One divisor for the whole group removes this.}{}
 \fcard{Reward contrast}%
   {\GroupContrastProbability = 1 - \AttemptPassProbability^{\GroupSize} - (1-\AttemptPassProbability)^{\GroupSize}}%
   {For rewards of $0$ or $1$, this is the chance that a group of $\GroupSize$ independent rollouts, each passing with probability $\AttemptPassProbability$,
@@ -78,10 +78,11 @@ check's \hl{scope and protection} allow.
 \fcard{Rollout slot cycle}%
   {\EnvironmentCycleTime = \TurnHorizon(\ModelTime + \ToolTime) + \RolloutAssessmentTime + \EnvironmentResetTime}%
   {A slot runs one rollout at a time: $\TurnHorizon$ turns of model time $\ModelTime$ and tool time $\ToolTime$, then
-   assessment $\RolloutAssessmentTime$ and reset $\EnvironmentResetTime$. If nothing waits, its capacity is $1/\EnvironmentCycleTime$ rollouts per second.}%
-  {A rollout sampled from one policy version and admitted to training at age $\RolloutAdmissionAge$, timed from its first token, lags the trainer by
-   $\PolicyVersionLag \approx \lfloor\RolloutAdmissionAge/\PolicyUpdateStepTime\rfloor$ updates of $\PolicyUpdateStepTime$ each ($\lfloor\,\rfloor$ rounds down).
-   Long, hard tasks lag most, so strict lag limits drop them.}{}
+   assessment $\RolloutAssessmentTime$ and reset $\EnvironmentResetTime$. Its capacity is at most $1/\EnvironmentCycleTime$ rollouts per second.
+   If updates wait for whole groups, finished slots sit idle until the slowest rollout ends.
+   Verification needs at least (rollouts per second) $\times$ (checks per rollout) $\times$ (seconds per check) workers.
+   The slowest stage limits training.}%
+  {A rollout's lag counts the policy updates since it was sampled. Strict lag limits drop long, hard tasks.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -90,7 +91,7 @@ check's \hl{scope and protection} allow.
 \ans{Finish}{Groups of \val{group}: $\GroupContrastProbability = \val{contrastmod}$;
   $\val{group} \div \val{contrastmod}$ = \val{permod} rollouts. Groups of \val{groupbig}: $\val{missmodfrac}^{\val{groupbig}} = \val{allfailmodbig}$, $\GroupContrastProbability = \val{contrastmodbig}$;
   $\val{groupbig} \div \val{contrastmodbig}$ = \val{permodbig}. Doubling costs more. Contrast is already high, so the cost at \val{group}
-  is only \val{permod} $\div$ \val{pertarget} = \val{modvstarget}$\times$ that of \val{ptarget}\% tasks (Reward contrast).}
+  is \val{permod} $\div$ \val{pertarget} = \val{modvstarget}$\times$ that of \val{ptarget}\% tasks (Reward contrast).}
 \ans{1}{(a) Mean \val{qmean}, standard deviation $\sqrt{\val{qvar}} = \val{qstd}$. The pass gets $\val{qcenteredpass} \div \val{qstd} = \val{qpass}$,
   each failure $\val{qcenteredfail} \div \val{qstd} = \val{qfail}$. (b) Still \val{qpass}, because the
   coefficient depends only on rewards. Apply only permitted source changes to a fresh copy (Isolate the verifier).}
@@ -101,8 +102,8 @@ check's \hl{scope and protection} allow.
   and regrade them in a fresh workspace. (b) Possibly length bias. Train on the same tasks with per-rollout and shared divisors, and compare failure lengths (A reward can be hacked, Group-relative coefficient).}
 \ans{4}{(a) Work is $\val{supturns}\times(\val{supmodel}+\val{suptool}) + \val{supassess} = \val{supwork}$ s, so capacity rises
   $\val{supcoldcycle} \div \val{supsnapcycle}$ = \val{supgain}$\times$. Reset was \val{supshare}\% of the cold cycle.
-  (b) The lags are $\lfloor\val{lagshortage}/\val{lagstep}\rfloor$ = \val{lagshort} and
-  $\lfloor\val{laglongage}/\val{lagstep}\rfloor$ = \val{laglong}, so only the first is allowed (Rollout slot cycle).}
+  (b) No. The checks need $\val{verrate}\times\val{vertrials}\times\val{vertime} = \val{verbusy}$ workers, more than
+  \val{verworkers}. Verification is the limit, so faster resets would not help (Rollout slot cycle).}
 \end{answers}
 
 \begin{leftcol}
@@ -154,11 +155,11 @@ The policy now passes \val{pmod}\% of its attempts. \assumed{} the rate is the s
   (b) That pass came from an added file that makes the test runner report failures as passes. What is its coefficient, and what would prevent this?
 \item \assumed{} $\FormatRewardWeight = \val{wformat}$, $\LengthPenaltyWeight = \val{wlength}$. (a) Compare the lowest score of a pass with the
   highest score of a failure. Does every pass outrank every failure? (b) Keeping $\FormatRewardWeight$, which values of $\LengthPenaltyWeight$ guarantee it?
-\item \assumed{} training reward climbs from \val{rewardstart}\% to \val{rewardend}\%, but held-out acceptance stays flat and failed rollouts grow longer. Give a likely cause, and a check that would test it, for (a) the flat acceptance and (b) the longer failures.
+\item \assumed{} training reward climbs from \val{rewardstart}\% to \val{rewardend}\%, but held-out acceptance stays flat and failed rollouts grow longer. Give a likely cause and a way to test it for (a) the flat acceptance and (b) the longer failures.
 \item \assumed{} a support agent's rollout has \val{supturns} turns of \val{supmodel} s model and \val{suptool} s tool time, then \val{supassess} s of
-  assessment. Reset takes \val{supcold} s cold or \val{supsnap} s from a snapshot. (a) How many times more capacity does a slot have with
-  snapshots, and why? (b) The trainer updates every \val{lagstep} s and allows a lag of at most \val{lagbound} updates. Rollouts enter
-  training \val{lagshortage}~s and \val{laglongage}~s after their first token. Which is allowed?
+  assessment. Reset takes \val{supcold} s cold or \val{supsnap} s from a snapshot. (a) By what factor do snapshots raise
+  slot capacity, and why? (b) The slots finish \val{verrate} rollouts per second, and each needs \val{vertrials} checks
+  of \val{vertime} s. Can \val{verworkers} verifier workers keep up? Would faster resets speed training?
 \end{qs}
 \end{rightcol}
 \end{document}

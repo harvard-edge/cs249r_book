@@ -62,6 +62,7 @@ def numbers() -> dict:
     bw_nvl = h100.nvlink.bandwidth.to("GB/s").magnitude / 2       # registry is bidirectional total; per direction
     assert h100.nvlink.direction == "bidirectional_total"
     bw_pcie = h100.interconnect.bandwidth.to("GB/s").magnitude    # PCIe Gen5 x16, per direction
+    # ASSUMED drive rate: the chapter says only "single-digit gigabytes per second" for flash
     bw_nvme = h100.storage.bandwidth.to("GB/s").magnitude
     n.update(lhbm=c(bw_hbm), lnvlink=c(bw_nvl), lpcie=c(bw_pcie), lnvme=c(bw_nvme))
     # Mistake 3: weights offloaded to host memory cross PCIe every token (printed GB, printed GB/s)

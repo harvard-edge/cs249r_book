@@ -4,7 +4,7 @@
 \input{planning_studysheet_numbers}
 \sheetvolume{4}
 \sheetchapter{11}{Trajectory Planning}
-\sheetsources{Numbers from the chapter's illustrative arm and seam joint; questions marked assumed use new inputs.}
+\sheetsources{Numbers from the chapter's illustrative arm and joint. Assumed inputs are marked.}
 
 \begin{document}
 % ===================================================================== FRONT: LEARN
@@ -23,14 +23,14 @@ instantly, so a plan is admitted (allowed to run) only if its stop fits in the f
   microcontroller (MCU) decides what runs.}
 \idea{Plan requests overlap.}{On this arm, preparing a plan takes longer than the time between plans. The lease is
   permission to follow a plan, and only a newly admitted plan renews it.}
-\idea{A tool speed limit does not limit joint speed.}{Near a singularity, such as a straight elbow, a modest tool
-  speed along the arm needs fast joints. Damping caps the joint rate but makes the tool less accurate.}
+\idea{A collision-free path can still fail.}{Every joint must stay within its position, speed, acceleration, jerk (rate of change of
+  acceleration), torque and current limits at every instant, including seams and the stop.}
 \idea{Join chunks smoothly at the seam.}{Where one chunk replaces another, match position, velocity and acceleration
   (C$^2$). Plan from the state projected to the seam, because the joint keeps moving during computation.}
-\idea{Smooth stops are longer.}{A limit on jerk, the rate of change of acceleration, makes braking build up
-  gradually. At equal peak deceleration, the stop is longer.}
+\idea{Each plan is sent as a fixed trajectory record.}{It holds the motion, its deadlines, a stored stop and the conditions
+  assumed, such as payload. The MCU can check the plan without asking the planner.}
 \idea{Each deadline has its own stop.}{If the lease runs out, the arm stops from its measured state. Otherwise its
-  stored stop begins at the commitment time, when braking is due, unless a new plan is admitted by an earlier cutoff.}
+  stored stop begins at the commitment time, unless a new plan is admitted by an earlier cutoff.}
 \end{ideas}
 
 \vspace{5pt}
@@ -39,7 +39,7 @@ instantly, so a plan is admitted (allowed to run) only if its stop fits in the f
    \qquad \HandoffExceedanceProbability \le \frac{\MissionExceedanceBudget}{\MissionHandoffCount}}%
   {$\ReplacementLatency$ runs from camera capture to admission: $\DispatchObservationAge$ before the request is dispatched and
    $\DispatchAdmissionInterval$ after it. Divide $\ReplacementLatency$ by the time between plans and round up to get the
-   requests in flight (being worked on at once).\par\vspace{2pt}
+   requests in flight (under way at once).\par\vspace{2pt}
    A mission has $\MissionHandoffCount$ handoffs. If each is late with probability at most $\HandoffExceedanceProbability$,
    the chance of any late handoff stays within $\MissionExceedanceBudget$.}%
   {}%
@@ -59,10 +59,9 @@ instantly, so a plan is admitted (allowed to run) only if its stop fits in the f
 \end{leftcol}%
 \begin{rightcol}
 \fcard{Joint rate near a singularity}%
-  {\begin{gathered}\|\GeneralizedVelocities\| = \frac{\ToolSpeedLimit}{\SmallestJacobianSingularNumber}\\[2pt]
+  {\begin{gathered}\|\GeneralizedVelocities\| = \frac{\ToolSpeedLimit}{\SmallestJacobianSingularNumber}, \qquad
    \text{damped: } \|\GeneralizedVelocities\| = \frac{\SmallestJacobianSingularNumber\,\ToolSpeedLimit}{\SmallestJacobianSingularNumber^2+\InverseKinematicsDamping^2}\end{gathered}}%
-  {$\|\GeneralizedVelocities\|$ is the size of the joint-rate vector. $\ToolSpeedLimit$ is the speed of the tool center
-   point (TCP) in the direction where the joints move it least. $\SmallestJacobianSingularNumber$, the smallest singular value of the Jacobian (the matrix from joint rates to tool velocity), is near zero at a singularity. $\InverseKinematicsDamping$ is the damping. With two joints, one turns at
+  {$\|\GeneralizedVelocities\|$ is the size of the joint-rate vector. $\ToolSpeedLimit$ is the requested tool center point (TCP) speed in the direction where the joints move it least. $\SmallestJacobianSingularNumber$ is the smallest singular value of the Jacobian (the matrix from joint rates to tool velocity). Near a singularity, such as a straight elbow, it is almost zero, so a modest tool speed needs fast joints. Damping $\InverseKinematicsDamping$ caps the joint rate but makes the tool less accurate. With two joints, one turns at
    $\|\GeneralizedVelocities\|/\sqrt{2}$ or more.}%
   {The joint speed limit is \val{qdmax}\,rad/s.}{}
 \fcard{Seam torque and the C$^2$ bridge}%
@@ -70,17 +69,17 @@ instantly, so a plan is admitted (allowed to run) only if its stop fits in the f
    \JointAcceleration_{\text{peak}} = \frac{1.5\,\FiniteChange\JointVelocity}{\SeamBridgeDuration}, \qquad
    |\JointJerk|_{\text{peak}} = \frac{6\,\FiniteChange\JointVelocity}{\SeamBridgeDuration^2}\end{gathered}}%
   {Torque $\SeamStepTorque$ closes a velocity gap $\FiniteChange\JointVelocity$ in one control tick $\SamplingPeriod$. The second line uses a
-   symmetric quintic (fifth-degree) bridge lasting $\SeamBridgeDuration$, with zero acceleration at both ends.\par\vspace{2pt}
+   symmetric quintic (up to fifth-degree) bridge lasting $\SeamBridgeDuration$, with zero acceleration at both ends.\par\vspace{2pt}
    Joint inertia $\EffectiveJointInertia$ times acceleration gives torque, and times jerk $\JointJerk$ gives torque rate, limited to $\TorqueRateLimit$.}%
   {Seam joint: $\EffectiveJointInertia$ = \val{jeff}\,kg$\cdot$m$^2$ (rotor only), rated torque \val{rated}\,N$\cdot$m,
    $\TorqueRateLimit$ = \val{taudmax}\,N$\cdot$m/s. }{}
 \fcard{Jerk-limited stop}%
   {\begin{gathered}\StoppingDistance = \frac{\SpeedAtDetection^2}{2\ProfileAccelerationBound} + \frac{\SpeedAtDetection\,\ProfileAccelerationBound}{2\JerkLimit}\\[2pt]
    \SpeedAtDetection \times (\ChunkLease + \text{response delay}) + \StoppingDistance \le \ClearDistance\end{gathered}}%
-  {The first line is the shortest stop within both limits. Its first term is braking from steady speed $\SpeedAtDetection$ at peak deceleration $\ProfileAccelerationBound$. The second is extra travel, because the jerk limit $\JerkLimit$ makes deceleration ramp up and down.\par\vspace{2pt}
-   If the planner stalls, the arm keeps its speed until the lease $\ChunkLease$ runs out and the brakes respond.
-   All the travel must fit in the free path $\ClearDistance$.}%
-  {The first line holds when $\SpeedAtDetection \ge \ProfileAccelerationBound^2/\JerkLimit$, so the stop reaches $\ProfileAccelerationBound$.}{}
+  {In the shortest stop within both limits, the first term is braking from speed $\SpeedAtDetection$ at peak deceleration $\ProfileAccelerationBound$. The second is extra travel, because the jerk limit $\JerkLimit$ makes braking ramp up and down.\par\vspace{2pt}
+   If the planner stalls, the arm keeps its speed until the lease $\ChunkLease$ ends and the brakes respond.
+   $\ClearDistance$ is the free path.}%
+  {The first line holds when $\SpeedAtDetection \ge \ProfileAccelerationBound^2/\JerkLimit$.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE

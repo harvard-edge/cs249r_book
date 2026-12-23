@@ -20,14 +20,12 @@ otherwise the limit is often memory bandwidth, or work that the accelerator neve
 \begin{ideas}
 \idea{Moving data costs more than math.}{One access to DRAM, the large off-chip memory, uses about
   \val{dramovermul}$\times$ the energy of a 32-bit (FP32) multiply.}
-\idea{Accelerators reuse data to avoid DRAM.}{Matrix units use each operand (input value) many times. In a systolic
-  array, each cell passes operands to its neighbors. Vector units do element-wise work.}
-\idea{Each precision has its own peak.}{The H100 GPU's INT8 (8-bit) peak is twice its FP16 (16-bit) peak. Bandwidth is the same,
-  so the ridge (see the roofline) doubles. Compare a rate with the peak of the precision that ran.}
-\idea{Batch one reuses weights least.}{With one request, each new token (piece of text) uses a weight for 2 operations. In a dense layer,
-  a batch of $\BatchSize$ uses it $\BatchSize$ times.}
-\idea{Mapping decides how many bytes move.}{A mapping chooses which data to keep on chip, often the small filters
-  that a convolution reuses. Tiling (working in blocks) and fusing (merging) operations also cut traffic.}
+\idea{Each operation needs the right unit.}{Matrix units reuse each operand (input value) many times. Vector units
+  do element-wise work, and special function units do exponentials. On the wrong unit, work runs far below peak.}
+\idea{Loop order decides what stays on chip.}{It keeps the weights, the inputs or the partial (unfinished) sums in local
+  memory for reuse, while the other two move. A convolution often keeps its small filters (weights).}
+\idea{Tiling makes the reused data fit.}{It splits work into blocks that fit in on-chip memory, so each is
+  reused before it is replaced. Very small blocks get little reuse, and blocks that are too large do not fit.}
 \idea{Profile before you buy hardware.}{The roofline limits one kernel (a program on the accelerator).
   Amdahl's law limits the whole job. A timed run shows which applies.}
 \end{ideas}
@@ -37,8 +35,8 @@ otherwise the limit is often memory bandwidth, or work that the accelerator neve
 \begin{sheettable}{@{}L L@{}}
 \thead{What you see} & \thead{What to do}\\ \midrule
 $\ArithmeticIntensity$ below the ridge, memory traffic near its limit, no gaps between kernels & Move fewer bytes per operation. In a dense layer, use a bigger batch or lower-precision weights.\\
-Element-wise or normalization kernel, low $\ArithmeticIntensity$ & Fuse it with an adjacent kernel if possible. Batching leaves $\ArithmeticIntensity$ low.\\
-$\ArithmeticIntensity$ above the ridge & Choose dimensions and tile sizes that keep the matrix units full.\\
+Element-wise or normalization kernel, low $\ArithmeticIntensity$ & Fuse (merge) it with an adjacent kernel if possible. Batching leaves $\ArithmeticIntensity$ low.\\
+$\ArithmeticIntensity$ above the ridge & Make dimensions multiples of the tile size to keep the matrix units full.\\
 Low memory traffic, with gaps between short kernels & Cut launch overhead: fuse kernels and compile the model.\\
 The job speeds up far less than the kernel & Speed up the work that is not accelerated (Amdahl's law).\\
 \end{sheettable}
@@ -64,7 +62,7 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
   \node[note, anchor=south] at (\xd-6,5) {DRAM \val{edram}};
 \end{tikzpicture}\par}
 \vspace{3pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}SRAM is small on-chip memory. pJ means picojoule.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}SRAM is small on-chip memory. pJ means picojoule. In a systolic array (a matrix unit), cells pass operands to their neighbors.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
@@ -72,9 +70,9 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
   {\AttainableComputeRate = \min(\PeakRate,\ \Bandwidth \times \ArithmeticIntensity), \qquad \RooflineRidgePoint = \frac{\PeakRate}{\Bandwidth}}%
   {Arithmetic intensity $\ArithmeticIntensity$ is the operations done per byte moved. Below the ridge $\RooflineRidgePoint$,
    memory bandwidth $\Bandwidth$ limits the attainable rate $\AttainableComputeRate$. Above it, the peak rate $\PeakRate$ of the precision in use does.}%
-  {Bytes are counted at HBM, the accelerator's main memory. Real kernels can run below this bound. For a dense layer at FP16, $\ArithmeticIntensity \approx \BatchSize$ while weights are most of the bytes.
-   If decoding (generating) a token reads all weights from HBM, its time is at least weight bytes $\div$ $\Bandwidth$.\par
-   H100 peaks, in trillions of operations per second: \val{hpeaksixteen} TFLOP/s at FP16 and \val{hpeakeight} TOPS at INT8. Bandwidth: \val{hbw} TB/s.}%
+  {Bytes are counted at HBM, the accelerator's main memory. Real kernels can run below this bound. A dense layer uses each weight once per input in a batch of $\BatchSize$, so at FP16 $\ArithmeticIntensity \approx \BatchSize$ while weights are most of the bytes.
+   If decoding (generating) a token (piece of text) reads all weights from HBM, its time is at least weight bytes $\div$ $\Bandwidth$.\par
+   H100 peaks, in trillions of operations per second: \val{hpeaksixteen} TFLOP/s at FP16 (16-bit) and \val{hpeakeight} TOPS at INT8 (8-bit). Bandwidth: \val{hbw} TB/s.}%
   {\begin{tikzpicture}[sheet]
      % x: log10(I) -0.3..3.7 -> 30..202 ; y: log10(TFLOP/s) 0..3.5 -> 0..105
      \pgfmathsetmacro\sx{43}\pgfmathsetmacro\sy{30}
@@ -128,7 +126,7 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
   \pgfmathsetmacro\xv{10+log10(\val{lnvme})*57.5}
   \foreach \xx in {\xn,\xp,\xv}{\filldraw[fill=accentsoft, draw=accent, line width=0.5pt] (\xx,0) circle (2.4pt);}
   \filldraw[fill=accent, draw=accent] (\xh,0) circle (2.4pt);
-  \node[note, anchor=south] at (\xv,5) {NVMe \val{lnvme}};
+  \node[note, anchor=south] at (\xv,5) {NVMe \val{lnvme} (assumed)};
   \node[note, anchor=south] at (\xp,5) {PCIe \val{lpcie}};
   \node[note, anchor=south] at (\xn,5) {NVLink \val{lnvlink}};
   \node[note, anchor=south] at (\xh-4,5) {HBM \val{lhbm}};
@@ -152,7 +150,7 @@ The job speeds up far less than the kernel & Speed up the work that is not accel
 \ans{3}{(a) The ridge is \val{ridgesixteen} op/byte. LayerNorm and the classifier are below it (bandwidth). The convolution is above it (compute).
   (b) \val{hbw} $\times$ \val{qthreeln} $=$ \val{qthreelnrate}, \val{hbw} $\times$ \val{qthreehead} $=$ \val{qthreeheadrate}, and the peak, \val{qthreeconvrate} TFLOP/s.
   (c) Fuse LayerNorm with an adjacent kernel. Give the classifier a bigger batch ($\ArithmeticIntensity \approx \BatchSize$).
-  Tune the convolution's dimensions and tile sizes.}
+  Match the convolution's dimensions to the tile size.}
 \ans{4}{(a) HBM traffic near its limit and no gaps between kernels: move fewer bytes. (b) Low traffic and gaps between short
   kernels: fuse them and compile the model. See ``Find the limit, then choose the fix.''}
 \end{answers}

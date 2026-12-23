@@ -20,16 +20,16 @@ which kernel runs on which device. These choices can change \hl{speed or memory 
 \begin{ideas}
 \idea{Frameworks solve three problems.}{Execution (when operations run) mainly sets overhead. Differentiation (gradients)
   adds bytes $\DataVolume$ and operations $\Operations$. Abstraction (kernel, data layout, precision) mainly sets efficiency.}
-\idea{A model has two modes.}{Unlike training, evaluation stops dropout (random zeroing), and batch normalization (rescaling)
-  uses stored averages. A separate setting, no-grad, stops saving activations (layer outputs).}
-\idea{Every operation costs host time.}{Eager mode runs each operation as Python calls it. The host (CPU) takes
+\idea{Eager mode is easy to debug.}{It runs each operation as Python calls it, so you can inspect every value. The host (CPU) takes
   microseconds to issue (dispatch) each one. If kernels finish sooner than that, the accelerator waits.}
+\idea{Compilers need a graph.}{A static graph records every operation before any runs, so a compiler can combine them.
+  Just-in-time (JIT) compilers do this for parts of eager code, but not across code they cannot capture.}
 \idea{Fusion cuts trips to memory.}{Fusion merges a chain of operations into one kernel, with one read, one write,
   one Python call and one launch. Training must still store what the backward pass reads.}
-\idea{Gradients cost memory.}{One backward pass from the loss gives all weight gradients. The saved activations it needs
-  grow with batch size and depth. A smaller batch or checkpointing (recomputing some) cuts them.}
-\idea{The host link is slow.}{CPU-to-accelerator copies can overlap compute if they use pinned memory (pages that never move)
-  and a separate stream (work queue). On one stream, or if the host waits, they take turns.}
+\idea{One backward pass gives all gradients.}{It starts at the loss. Each operation multiplies the gradient it receives by its own
+  local derivative and passes the result back, without building the full derivative matrix.}
+\idea{Gradients cost memory.}{The backward pass needs saved activations (layer outputs), which
+  grow with batch size and depth. A smaller batch or checkpointing (recomputing some of them) cuts this memory.}
 \end{ideas}
 
 \vspace{10pt}
@@ -72,7 +72,7 @@ read, plus the device's cost of running the kernels back to back.\par}
 Fused chain & Bytes read and written: $2\ChainedOperationCount\TensorElementCount\ElementStorageSize$ unfused, $2\TensorElementCount\ElementStorageSize$ fused\\
 Compile breakeven & $\CompilationBreakevenCount = \dfrac{\CompilationTime}{\EagerExecutionTime - \CompiledExecutionTime}$ runs\\
 Saved activations & $\ActivationMemory \approx \BatchSize\,\LayerCount\,\SequenceLength\,\HiddenDimension\,\LayerSavedTensorCount\,\ElementStorageSize$\\
-Host copy & $\BatchTransferTime \approx$ batch bytes$/\HostLinkBandwidth$, ignoring startup. Once running, a batch takes compute $+\ \BatchTransferTime$ if they take turns, or about $\max($compute$, \BatchTransferTime)$ if they overlap\\
+Host copy & $\BatchTransferTime \approx$ batch bytes$/\HostLinkBandwidth$, ignoring startup. Once running, a batch takes compute $+\ \BatchTransferTime$ in turns, or about $\max($compute$, \BatchTransferTime)$ if they overlap. Overlap needs pinned memory (pages that never move) and a separate stream (work queue)\\
 \end{sheettable}
 \vspace{3pt}
 {\fontsize{8.4}{10.4}\selectfont\color{muted}The chain has $\ChainedOperationCount$ elementwise operations on $\TensorElementCount$ values of
@@ -86,8 +86,8 @@ $\HostLinkBandwidth$ host-link bandwidth.\par}
 \thead{If} & \thead{Then}\\ \midrule
 the code changes often & stay in eager mode\\
 the same operations on the same tensor shapes will run more than $\CompilationBreakevenCount$ times & compile it (ahead of time if the target device is fixed)\\
-the dispatch ratio is above 1 & fuse operations, replay launches, or use a bigger batch (more device work, same host cost)\\
-you are choosing a framework & rule out any that cannot run every operation on the target device; then weigh team expertise and migration cost\\
+the dispatch ratio is above 1 & fuse operations, replay launches, or use a bigger batch\\
+you are choosing a framework & rule out any that cannot run the model on the target device; then weigh team skills\\
 \end{sheettable}
 \end{rightcol}
 
@@ -106,15 +106,15 @@ you are choosing a framework & rule out any that cannot run every operation on t
   $=$ \val{q3gb} GB. (b) No. Twice the batch needs \val{q3gb2} GB. (c) Split the batch into \val{q3micro}
   micro-batches of \val{q3b} and add up their gradients, or use checkpointing (``Gradients cost memory'').}
 \ans{4}{(a) The copy takes \val{q4mb} MB $\div$ \val{q4link} GB/s $=$ \val{q4t} ms. In turn: \val{q4t} $+$ \val{q4c} $=$ \val{q4serial} ms.
-  Overlapped: \val{q4ovl} ms, the longer of the two. (b) Copy and compute share one stream, or the host waits for each
-  copy, for example because the batch is not in pinned memory (``The host link is slow'').}
+  Overlapped: \val{q4ovl} ms, the longer one. (b) Copy and compute share one stream, or the host waits for each
+  copy, perhaps because the batch is not in pinned memory (``Host copy'').}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Is a small training step limited by dispatch?}
-One forward and backward pass of the chapter's two-layer network (\val{win}$\,\to\,$\val{whid}$\,\to\,$\val{wout}, batch \val{wbatch},
-\val{wbits}-bit) needs \val{wmflop} million operations (MFLOP) and moves \val{wmb} MB. The device peaks at \val{wpeak} TFLOP/s and \val{wbw} TB/s of memory bandwidth.
+The chapter counts the main forward and backward operations of a two-layer network (\val{win}$\,\to\,$\val{whid}$\,\to\,$\val{wout}, batch \val{wbatch},
+\val{wbits}-bit), without bias additions. They need \val{wmflop} million operations (MFLOP) and move \val{wmb} MB. The device peaks at \val{wpeak} TFLOP/s and \val{wbw} TB/s of memory bandwidth.
 In eager mode, Python makes \val{wentries} calls (\val{wfwd} forward operations, one backward call) that launch \val{wlaunch} kernels.
 \begin{steps}
 \item Device time: \val{wmflop} MFLOP $\div$ \val{wpeak} TFLOP/s $=$ \val{wtc} $\mu$s of compute, and \val{wmb} MB $\div$ \val{wbw} TB/s
@@ -122,7 +122,7 @@ In eager mode, Python makes \val{wentries} calls (\val{wfwd} forward operations,
 \item Host time: \val{wentries} calls $\times$ \val{pyus} $\mu$s $+$ \val{wlaunch} launches $\times$ \val{lnus} $\mu$s $=$ \res{\val{wthost}~$\mu$s}.
 \item Ratio: \val{wthost} $\div$ \val{wtdev} $\approx$ \res{\val{wratio}}. The dispatch share is $\val{wratio}/(1+\val{wratio}) \approx$ \val{wshare}\%.
 \end{steps}
-\takeaway{Host time dominates a step this small, so first cut calls and launches.}
+\takeaway{Host time dominates a step this small, so cut calls and launches first.}
 \end{practicebox}
 
 \vspace{12pt}
@@ -138,14 +138,14 @@ Device time stays \val{wtdev}~$\mu$s.\par\vspace{4pt}
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Every framework runs the same model at the same speed.''}%
-  {Frameworks differ in how they fuse and launch the same math. Issuing the eager decoding step takes the host \val{dhost} ms,
+  {Frameworks differ in how they fuse and launch the same math. The host takes \val{dhost} ms to issue the eager decoding step,
    \val{dratio} times the \val{dread} ms weight read. Replay removes most host time.}{}
 \mistake{``Compilation is a one-time cost, so always turn it on.''}%
   {A code change can force a new compile. In an illustrative ResNet-50 run of \val{m2img} images, eager mode takes
    \val{m2eager} s. With \val{m2rec} compiles of \val{m2comp} s, compiled mode takes \val{m2compiled} s.}{}
 \mistake{``No-grad puts the model in evaluation mode.''}%
-  {No-grad turns off gradient recording, so activations are not saved. Until you set evaluation mode, dropout still zeroes random values, so one input
-   can give different predictions.}{}
+  {No-grad only stops saving activations for gradients. Until you also set evaluation mode, dropout still zeroes random values, so predictions
+   for one input can vary.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}

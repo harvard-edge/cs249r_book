@@ -110,9 +110,9 @@ def numbers() -> dict:
     for k, v in (("barTests", t_tests), ("barSandbox", t_life), ("barModel", t_model), ("barRuntime", t_rt)):
         n[k] = f"{v:.3f}"
 
-    # ---- Mistake: compaction always saves (chapter: PrefixCacheCost, Scenarios.RepairCompactionPayback,
-    # ...PaybackHalfCachedRate). U = c_out K_sum + c_in S_comp; s = c_cache (S - S_comp); N_min = 1 + ceil(U / s)
-    cp, cph = SC.RepairCompactionPayback, SC.RepairCompactionPaybackHalfCachedRate
+    # ---- Mistake: compaction always saves (chapter: PrefixCacheCost, Scenarios.RepairCompactionPayback).
+    # U = c_out K_sum + c_in S_comp; s = c_cache (S - S_comp); N_min = 1 + ceil(U / s)
+    cp = SC.RepairCompactionPayback
     c_in = cp.bill.input_price.to("USD / Mtoken").magnitude
     c_out = cp.bill.output_price.to("USD / Mtoken").magnitude
     c_cache = c_in * cp.bill.cached_fraction
@@ -123,12 +123,8 @@ def numbers() -> dict:
     near(save, usd(cp.result.per_call_saving), 1e-12)
     pay = 1 + math.ceil(r(up, 4) / r(save, 5))                       # from the printed, rounded U and s
     assert pay == cp.result.breakeven_calls <= cp.result.remaining_calls
-    save_half = c_in * cph.bill.cached_fraction * (ctx - comp) / 1e6
-    pay_half = 1 + math.ceil(r(up, 4) / r(save_half, 6))
-    assert pay_half == cph.result.breakeven_calls > cp.result.remaining_calls
     n.update(cpin=fx(c_in, 0), cpout=fx(c_out, 0), cpcache=fx(c_cache, 2), cpctx=f"{ctx:,}", cpto=f"{comp:,}",
-             cpsum=f"{ksum:,}", cpup=fx(up, 4), cpsave=fx(save, 5), cpratio=fx(up / save, 2), cppay=f"{pay}",
-             cprest=f"{cp.result.remaining_calls}", cppayhalf=f"{pay_half}")
+             cpsum=f"{ksum:,}", cpup=fx(up, 4), cpsave=fx(save, 5), cpratio=fx(up / save, 2), cppay=f"{pay}")
 
     # ---- Mistake: cascade gate (chapter: CascadeCost, EconomicsFallacies)
     cc = SC.CodeEditThreeTierCascade
@@ -138,10 +134,10 @@ def numbers() -> dict:
     with_harm = (ccr.spend + harm) / ccr.accepted
     near(with_harm, ccr.per_accepted_with_harm, 1e-9)
     assert with_harm > ccr.direct_per_accepted
-    n.update(cascacc=f"{ccr.accepted:,}", cascceff=fx(ccr.per_accepted, 3),
+    n.update(reachthree=pct(ccr.reach_shares[2]), cascceff=fx(ccr.per_accepted, 3),
              directceff=fx(ccr.direct_per_accepted, 3), fapct=pct(cc.false_accept_rate, 1),
              tieronexits=f"{cc.accepted_by_tier[0]:,}", harmeach=fx(usd(cc.harm_per_false_accept), 0),
-             harmtotal=f"{harm:,.0f}", cascharm=fx(with_harm, 3))
+             cascharm=fx(with_harm, 3))
 
     # ---- Check yourself
     # Q1 ASSUMED: model calls 60 s, tests 150 s, sandbox 50 s on the critical path; a 3x faster model
@@ -166,32 +162,35 @@ def numbers() -> dict:
     w1 = vt * rho / (1 - rho) * svc
     w2 = vt * rho2 / (1 - rho2) * svc
     near(rho2 / (1 - rho2), 6.0, 1e-9)
+    near(w2 / w1, 2.0, 1e-9)                                             # the key says the wait doubles
     n.update(sgood=f"{G}", salpha=fx(al, 1), sstay=f"{stay}", scalls=f"{calls}", sadmit=f"{lam:.0f}",
              sconc=f"{lam * stay:.0f}", scallrate=f"{lam * calls:.0f}", scallsec=fx(call_rate_s, 1), secpermin="60",
              svar=fx(vt, 1), srho=fx(rho, 2), sidle=fx(1 - r(rho, 2), 2), ssvc=fx(svc, 1), sratio=fx(rho / (1 - rho), 0), swait=fx(w1, 2),
-             salphatwo=fx(al2, 1), srhotwo=fx(rho2, 3), sratiotwo=fx(rho2 / (1 - rho2), 0), swaittwo=fx(w2, 1),
-             sloadrise=pct(al / al2 - 1), swaitx=fx(w2 / w1, 0))
+             salphatwo=fx(al2, 1), srhotwo=fx(rho2, 3), sratiotwo=fx(rho2 / (1 - rho2), 0), swaittwo=fx(w2, 1))
 
-    # Q3 ASSUMED: loop at $0.40 per turn; conditional acceptance 0.5, 0.3, 0.1, 0.02; a $5 engineer resolves all
-    turn, qs_, human, human2 = 0.40, (0.5, 0.3, 0.1, 0.02), 5.0, 2.0
-    gains = [q * human for q in qs_]
-    cap = max(i + 1 for i, v in enumerate(gains) if v > turn)
-    gains2 = [q * human2 for q in qs_]
-    cap2 = max(i + 1 for i, v in enumerate(gains2) if v > turn)
-    assert all(v > turn for v in gains[:cap]) and all(v > turn for v in gains2[:cap2])
-    n.update(lturn=fx(turn, 2), lqone=fx(qs_[0], 1), lqtwo=fx(qs_[1], 1), lqthree=fx(qs_[2], 1),
-             lqfour=fx(qs_[3], 2), lhuman=fx(human, 0), lhumantwo=fx(human2, 0),
-             lgone=fx(gains[0], 2), lgtwo=fx(gains[1], 2), lgthree=fx(gains[2], 2), lgfour=fx(gains[3], 2),
-             lhone=fx(gains2[0], 2), lhtwo=fx(gains2[1], 2), lhthree=fx(gains2[2], 2),
-             lhfour=fx(gains2[3], 2))
-    words = {1: "one", 2: "two", 3: "three", 4: "four"}
-    n.update(lcapword=words[cap], lcaptwoword=words[cap2])
+    # Q3 ASSUMED: design A (one attempt) and design B (retry loop) with an engineer who resolves every leftover
+    # ticket (h = 1), then one more turn of B. Chapter: ArchitectureChoice, combined spend per resolved ticket.
+    human, h = 5.0, 1.0
+    a_cost, a_pass, b_cost, b_pass = 0.10, 0.4, 0.50, 0.8
+    turn, q_next = 0.40, 0.1
+
+    def per_resolved(c, p):
+        return (c + (1 - p) * human) / (p + (1 - p) * h)
+
+    a_auto, b_auto = a_cost / a_pass, b_cost / b_pass
+    a_all, b_all = per_resolved(a_cost, a_pass), per_resolved(b_cost, b_pass)
+    assert a_auto < b_auto and a_all > b_all                             # the fallback reverses the ranking
+    assert q_next * human > turn                                         # the added turn lowers the cost
+    n.update(lturn=fx(turn, 2), lqthree=fx(q_next, 1), lhuman=fx(human, 0), lgthree=fx(q_next * human, 2),
+             dacost=fx(a_cost, 2), dapass=fx(a_pass, 1), daleft=fx(1 - a_pass, 1), daauto=fx(a_auto, 2),
+             datotal=fx(a_all, 2), dbcost=fx(b_cost, 2), dbpass=fx(b_pass, 1), dbleft=fx(1 - b_pass, 1),
+             dbauto=fx(b_auto, 2), dbtotal=fx(b_all, 2))
 
     # Q4 ASSUMED: child allocation $4.00, $1.10 settled, a remote job bounded at $1.50 at local stop; bills $0.90 late
     alloc, settled, bound, late = 4.00, 1.10, 1.50, 0.90
     assert late <= bound
     n.update(balloc=fx(alloc, 2), bsettled=fx(settled, 2), bbound=fx(bound, 2), blate=fx(late, 2),
-             bsafe=fx(alloc - settled - bound, 2), bnaive=fx(alloc - settled, 2),
+             bsafe=fx(alloc - settled - bound, 2),
              bclose=fx(alloc - settled - late, 2))
     near(alloc - settled - bound + (bound - late), alloc - settled - late, 1e-9)
     return n

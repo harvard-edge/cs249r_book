@@ -11,8 +11,8 @@
 \frontside
 \begin{bigidea}
 A trajectory records one agent task: the \hl{model} writes responses and the \hl{environment} writes observations.
-Train the model further (fine-tune it) only on selected responses. Release the new model only if it completes more tasks
-when it runs on its own (\hl{closed-loop acceptance}). A lower training loss does not show that.
+Train the model further (fine-tune it) only on selected responses. Release it only if it completes more tasks
+when run on its own (\hl{closed-loop acceptance}). A lower training loss does not show that.
 \end{bigidea}
 
 \begin{leftcol}
@@ -25,8 +25,8 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
 \idea{Rebuild the input the model saw.}{Keep exactly what it received, in order. If old turns are pruned or
   summarized, store the $\TurnHorizon$ calls separately. If each call adds equally many tokens, storage grows up to
   $(\TurnHorizon+1)/2$ times.}
-\idea{Three choices are independent.}{Choose the objective (imitation or preference), the behavior source (such as recordings
-  or a teacher) and the artifact (all weights or a small adapter). Re-evaluate after changing any.}
+\idea{Distillation imitates checked teacher runs.}{The teacher may be a larger model or the same model with a longer prompt.
+  A cheaper student model learns to produce the actions in runs that pass verification.}
 \idea{Where error is measured matters.}{Recordings can miss states the model's own actions lead to. Train on
   recoveries from injected faults, and have an expert label states the model visits (dataset aggregation, DAgger).}
 \idea{Release on closed-loop acceptance.}{Compare losses only on the same unseen tokens and mask. On the same tasks
@@ -44,7 +44,7 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
     \node[lab] at ({15+\i*31},10) {$\PositionLossMask=\m$};}
 \end{tikzpicture}\par}
 \vspace{5pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}The agent's first edit was refused, so it read the tool's schema and tried again. Dark boxes are loss targets ($\PositionLossMask=1$). The rest is context.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}After a refused edit, the agent reads the tool's schema and retries. Dark boxes are loss targets ($\PositionLossMask=1$).\par}
 
 \vspace{12pt}
 \fcard{Weight of one record in a batch}%
@@ -59,7 +59,7 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
   {\MaskedFinetuningLoss = -\frac{1}{\ActiveTargetTokenCount}\sum_{t} \PositionLossMask_{t}\log\Policy(\SequenceToken_t\mid\TokenPrefix)}%
   {This supervised fine-tuning (SFT) loss averages over the $\ActiveTargetTokenCount$ target tokens ($\PositionLossMask_{t}=1$) among $\SequenceLength$ stored tokens.
    \mbox{$\Policy(\SequenceToken_t\mid\TokenPrefix)$} is the probability that the model with weights $\ModelParameters$ gives token $\SequenceToken_t$ after the earlier tokens.
-   Without the mask, the average covers all $\SequenceLength-1$ predictions, and each target's weight is $(\SequenceLength-1)/\ActiveTargetTokenCount$ times smaller (dilution).}%
+   Without the mask, it averages all $\SequenceLength-1$ predictions, making each target's weight $(\SequenceLength-1)/\ActiveTargetTokenCount$ times smaller (dilution).}%
   {}{}
 \fcard{Imitation regret}%
   {\begin{gathered}
@@ -67,7 +67,7 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
      \text{model's own states: extra cost} \le \min\{\TurnHorizon,\ \DeviationDisadvantage\TurnHorizon\LearnerStateDisagreementRate\}
    \end{gathered}}%
   {The model imitates an expert for $\TurnHorizon$ steps, each costing 0 to 1. Regret is its expected extra cost over the expert's. It disagrees with the expert at rate
-   $\ReferenceStateDisagreementRate$ on states recorded from the expert and $\LearnerStateDisagreementRate$ on states it reaches itself.
+   $\ReferenceStateDisagreementRate$ on the expert's recorded states and $\LearnerStateDisagreementRate$ on states it reaches itself.
    One slip adds at most $\DeviationDisadvantage$ if the expert takes over.}%
   {At equal rates, below both caps, the first is $\TurnHorizon/\DeviationDisadvantage$ times the second. The first reaches its cap at
    $\TurnHorizon = 1/\ReferenceStateDisagreementRate$. If one slip can spoil the task, $\DeviationDisadvantage$ nears $\TurnHorizon$ and the second is no better.}%
@@ -90,9 +90,10 @@ when it runs on its own (\hl{closed-loop acceptance}). A lower training loss doe
 \fcard{Direct preference optimization (DPO)}%
   {\PreferenceMargin = \PreferenceScale(\PreferredReferenceRelativeScore - \DispreferredReferenceRelativeScore),
    \quad \text{loss} = -\log\SigmoidFunction(\PreferenceMargin)}%
-  {A pair is a preferred ($w$) and dispreferred ($l$) continuation of one context, and $\PreferenceMargin$ is its margin. $\Delta$ is the log-probability of the
-   selected tokens under the model minus that under its starting checkpoint. $\PreferenceScale$ sets how strongly training resists drift from it.}%
-  {$\SigmoidFunction(\PreferenceMargin)=1/(1+e^{-\PreferenceMargin})$ measures fit to one pair, not the chance of success.}{}
+  {A pair is a preferred ($w$) and dispreferred ($l$) continuation of one context, with margin $\PreferenceMargin$. $\Delta$ is the log-probability of the
+   selected tokens under the model minus that under its starting checkpoint. $\PreferenceScale$ sets how strongly training resists drift.}%
+  {$\SigmoidFunction(\PreferenceMargin)=1/(1+e^{-\PreferenceMargin})$ measures fit to one pair, not the chance of success.
+   The loss, data source and trained weights (all or a small adapter) are independent choices.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -153,16 +154,16 @@ The tool output in the same record grows to \val{yobs} tokens. Nothing else chan
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``Packing is just a speedup; it does not change what is learned.''}%
-  {Packing puts several examples in one row. With ordinary attention, a token also
-   reads the examples before its own, changing what is learned. Use block-diagonal attention (each example sees only itself),
-   restart position numbers in each, and never train one example to predict the next.}{}
+  {Packing puts several examples in one row. With ordinary attention, tokens
+   read earlier examples, changing what is learned. Use block-diagonal attention (each example sees only itself)
+   and never train one example to predict the next.}{}
 \mistake{``A pair score of \val{dpsig} means a \val{dpsigpct}\% chance of success.''}%
   {With $\PreferredReferenceRelativeScore$ = \val{dpdw} and $\DispreferredReferenceRelativeScore$ = $\val{dpdl}$, $\PreferenceScale$ = \val{dpbeta} gives $\PreferenceMargin$ = \val{dpz} and
    $\SigmoidFunction(\PreferenceMargin)=\val{dpsig}$, but $\PreferenceScale$ = \val{dpbetatwo} gives \val{dpztwo} and \val{dpsigtwo}. A training setting ($\PreferenceScale$) changes the score, so it is not a success rate.}{}
 \mistake{``Training \val{adfrac}\% of the weights takes \val{adfrac}\% of the memory.''}%
-  {The frozen base stays in memory. In an \val{adbase}-billion-weight model, a frozen weight takes \val{adfrozenb} bytes and a trained
-   one takes \val{adtrainb}, with its gradient and optimizer values. The base (\val{adbasegb}~GB) and adapters (\val{adadaptgb}~GB) take \val{adkept}\% of
-   full training's \val{adfull}~GB.}{}
+  {An adapter is a small trained add-on that works only with its own base, which stays frozen in memory. In an \val{adbase}-billion-weight model, a frozen weight takes \val{adfrozenb} bytes and a trained
+   one \val{adtrainb}, with its gradient and optimizer values. The base (\val{adbasegb}~GB) and adapters (\val{adadaptgb}~GB) take \val{adkept}\% of
+   full training's \val{adfull}~GB. Sharing a base does not isolate agents' faults.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}

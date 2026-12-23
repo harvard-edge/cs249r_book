@@ -20,9 +20,7 @@ memory needed per GPU, but \hl{adds communication or waiting}. Compare layouts b
 \begin{ideas}
 \idea{There are three main ways to split the work.}{Data parallelism splits the batch, pipeline parallelism
   the layers, and tensor parallelism the matrices in each layer.}
-\idea{The slowest worker sets the step time.}{Every synchronous step waits for its latest worker. If each
-  of $\DeviceCount$ is late independently with probability $\NodeStragglerProbability$, none is late with
-  probability $(1-\NodeStragglerProbability)^{\DeviceCount}$.}
+\idea{The slowest worker sets the step time.}{Synchronous workers wait for the latest one. Averaging their gradients matches one GPU's update on the whole batch if sampling, example weights and optimizer state agree.}
 \idea{Sharding saves memory but needs communication.}{ZeRO (Zero Redundancy Optimizer) splits training state into
   shards across the data-parallel GPUs: first optimizer state, then also gradients, then also weights.}
 \idea{Tensor parallelism needs fast links.}{Layers wait for exchanges. Each way, NVLink carries
@@ -64,13 +62,15 @@ Equal tensor and pipeline splits divide state by $\TensorParallelDegree\Pipeline
    synchronization $\SynchronizationTime$ (late workers, bubbles) do not shrink this way. $\OverlappedTime$ is the part that
    runs during compute, so it adds no time. Efficiency $\ScalingEfficiency$ is the compute share of the step.
    A ring AllReduce of a large gradient ($\GradientPayload$ bytes) at link rate $\LinkBandwidth$ takes
-   about \mbox{$2(\DeviceCount-1)/\DeviceCount\cdot\GradientPayload/\LinkBandwidth$}.}%
+   about \mbox{$2(\DeviceCount-1)/\DeviceCount\cdot\GradientPayload/\LinkBandwidth$}.
+   If each of $\DeviceCount$ workers is late independently with probability $\NodeStragglerProbability$, none is late with
+   probability $(1-\NodeStragglerProbability)^{\DeviceCount}$.}%
   {}{}
 \fcard{Training state per GPU, in bytes per parameter}%
   {\begin{gathered}\text{DDP: } \val{statebytes} \qquad \text{ZeRO-1: } \val{weightgradbytes}+\tfrac{\val{optbytes}}{\DataParallelDegree}\\
    \text{ZeRO-2: } \val{halfbytes}+\tfrac{\val{gradoptbytes}}{\DataParallelDegree} \qquad \text{ZeRO-3: } \tfrac{\val{statebytes}}{\DataParallelDegree}\end{gathered}}%
-  {Distributed data parallelism (DDP) keeps a full copy on each GPU: 16-bit weights and gradients (\val{halfbytes} bytes each) and
-   \val{optbytes} bytes of Adam optimizer state, including 32-bit master weights. $\DataParallelDegree$ is the number of data-parallel GPUs.}%
+  {Distributed data parallelism (DDP) keeps a full copy on each of the $\DataParallelDegree$ GPUs: 16-bit weights and gradients (\val{halfbytes} bytes each) and
+   \val{optbytes} bytes of Adam optimizer state.}%
   {ZeRO-1 and ZeRO-2 send as many bytes as DDP: a ReduceScatter gives each GPU its slice of the summed gradients, then an
    AllGather shares the updated weights. ZeRO-3, like FSDP (Fully Sharded Data Parallel), gathers weights twice per step and sends \val{zthreemult}$\times$ as much.}%
   {\begin{tikzpicture}[sheet]
@@ -97,8 +97,8 @@ Equal tensor and pipeline splits divide state by $\TensorParallelDegree\Pipeline
 \ans{Finish}{(a) \val{statetotal} $\div$ \val{cmodel} = \val{cstate} GB, more than \val{hbm} GB, so no. (b) Weights and gradients
   \val{cstate} $\times$ \val{weightgradbytes}/\val{statebytes} = \val{cwg} GB; optimizer state \val{cstate} $\times$ \val{optbytes}/\val{statebytes} $\div$ \val{cdp} = \val{copt} GB. The total,
   \val{czero} GB, fits. (c) \val{cppminus}/\val{cbubbleden} = \val{cbubble}\%;
-  (\val{tcomp} + \val{ttp}) $\times$ \val{cppminus}/\val{cmicro} = \val{cbub} s, down from \val{tbub} s. (d) Yes, by \val{cgap} s. The bubble shrinks by \val{cshrink} s, but the gradients per
-  GPU double, so their exchange grows by \val{cgrow} s.}
+  (\val{tcomp} + \val{ttp}) $\times$ \val{cppminus}/\val{cmicro} = \val{cbub} s, down from \val{tbub} s. (d) Yes, by \val{cgap} s. The bubble shrinks by \val{cshrink} s, but each GPU's gradients
+  and weights double, so exposed communication grows by \val{cgrow} s.}
 \ans{1}{(a) DDP needs \val{qoneparams}B $\times$ \val{statebytes} bytes = \val{qoneddp} GB and does not fit. ZeRO-1 does: \val{qoneparams}B $\times$ (\val{weightgradbytes} + \val{optbytes}/\val{qonegpus}) = \val{qoneone} GB,
   which leaves \val{qoneleft} GB. (b) ZeRO-1 already fits, and ZeRO-3 sends
   \val{zthreemult}$\times$ the bytes (\emph{Training state per GPU}).}
@@ -107,9 +107,9 @@ Equal tensor and pipeline splits divide state by $\TensorParallelDegree\Pipeline
   (b) No. The layer would wait
   \val{qtwoover}$\times$ as long as it computes (\emph{Tensor parallelism needs fast links}).}
 \ans{3}{(a) $\val{qthreeontime}^{\val{qthreen}} \approx$ \val{qthreeclean}\%; the other \val{qthreelate}\% have a late worker. (b) No. It also depends on how late the last worker is and what
-  other work can continue (\emph{The slowest worker sets the step time}).}
+  other work can continue (\emph{The Fleet Law and scaling efficiency}).}
 \ans{4}{(a) $\CriticalBatchSize \approx$ \val{qfourtrace}M $\div$ \val{qfournorm} = \val{qfourcrit}, reached at \val{qfourcrit} $\div$ \val{qfourlocal} = \val{qfouruseful} workers.
-  (b) The batch is \val{qfourn} $\times$ \val{qfourlocal} = \val{qfourglobal}, or \val{qfourmult}$\times$ $\CriticalBatchSize$. Steps still fall, but by far
+  (b) The batch is \val{qfourn} $\times$ \val{qfourlocal} = \val{qfourglobal}, or \val{qfourmult}$\times$ $\CriticalBatchSize$. Steps fall, but far
   less than the batch grows, so total samples climb (\emph{Critical batch}).}
 \end{answers}
 
@@ -149,7 +149,7 @@ compute, takes \val{tdpexp}~s.
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{A shallower pipeline: tensor \val{reftp}, pipeline \val{cpp}, data \val{cdp}}
 \textbf{Given:} the same job, compute time and tensor time; state of \val{statetotal} GB $\div$ (\val{reftp} $\times$ \val{cpp}) per GPU;
-\val{cmicro} microbatches per copy; \val{cexposed}~s of exposed gradient exchange.\par
+\val{cmicro} microbatches per copy; with ZeRO-1, \val{cexposed}~s of exposed gradient reduction and weight gathering.\par
 \textbf{You:} (a) Does the state fit? (b) Add ZeRO-1 across the \val{cdp} data-parallel GPUs. Does it fit now?
 (c) Find the idle share and idle time. (d) Is the step longer than in the example? Why?
 \end{practicebox}
@@ -169,9 +169,9 @@ compute, takes \val{tdpexp}~s.
 \item \assumed{} a \val{qoneparams}B-parameter model trains on \val{qonegpus} data-parallel GPUs with \val{hbm} GB each and must keep \val{qonekeep} GB
   per GPU for activations. (a) Which option, from DDP to ZeRO-3, fits with the least sharding? (b) Why not use ZeRO-3?
 \item For one layer of the \val{refparams}B model and one sequence, a tensor-parallel group of \val{reftp} GPUs computes for \val{qtwocomp} ms and exchanges data for
-  \val{qtwonv} ms over NVLink. (a) How long would the exchange take over one NDR port? (b) Should this group span two nodes joined by NDR?
+  \val{qtwonv} ms over NVLink. (a) How long would the exchange take over one NDR port? (b) Should this group span two NDR-linked nodes?
 \item \assumed{} each of \val{qthreen} workers is late on \val{qthreep}\% of steps, independently. (a) What share of steps has no late worker?
-  (b) Does this share alone tell you how much time is lost? Why?
+  (b) Does this share alone tell you the time lost? Why?
 \item \assumed{} a pilot run gives $\operatorname{tr}(\GradientCovarianceMatrix)$ $=$ \val{qfourtrace}M and $\lVert\nabla\LossFunction\rVert^{2}$ $=$ \val{qfournorm}.
   The local batch stays at \val{qfourlocal}. (a) At about how many workers does the global batch reach the critical batch? (b) What would \val{qfourn} workers gain, and at what cost?
 \end{qs}

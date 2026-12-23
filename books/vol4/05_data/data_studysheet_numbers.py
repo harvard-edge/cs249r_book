@@ -79,17 +79,13 @@ def numbers() -> dict:
     assert abs(hours2 - turn.campaign_time.to("h").magnitude) < 1e-9
     assert abs(turn.cable_life_used - camp.cable_life_used) < 1e-12
     n.update(treset=f(rst2, 0), tcycle=f(cyc2, 0), tattempts=f(attempts2, 0), tkept=f(kept2, 1),
-             thours=f(hours2, 1), tsaved=f(float(f(hours, 1)) - float(f(hours2, 1)), 1))
+             thours=f(hours2, 1))
 
-    # ---- Front pairing-lag card (chapter: SyncDisplacement, Scenarios.LatchPairingLag)
+    # ---- Pairing lag and clearance used by Q1 (chapter: SyncDisplacement, Scenarios.LatchPairingLag)
     pair = Scenarios.LatchPairingLag
     lag = pair.lag.to("ms").magnitude
     clear = pair.clearance.to("mm").magnitude
-    vg = pair.guarded_speed.to("m/s").magnitude
-    vf = pair.fast_speed.to("m/s").magnitude
-    assert abs(vg * lag - pair.displacement_guarded.to("mm").magnitude) < 1e-9
-    n.update(lag=f(lag, 0), clearance=f(clear, 0), vguarded=f(vg, 2), vfast=f(vf, 2),
-             dxguarded=f(vg * lag, 2), dxfast=f(vf * lag, 1))
+    n.update(lag=f(lag, 0), clearance=f(clear, 0))
 
     # ---- Q1: ASSUMED approach at 0.06 m/s with the same logger lag and clearance
     v1 = 0.06  # m/s, ASSUMED

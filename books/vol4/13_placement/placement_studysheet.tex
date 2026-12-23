@@ -21,19 +21,43 @@ arrives before the motion crosses the \hl{causal boundary}, after which it canno
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{A placement's independence is a claim to test.}{A tick that exceeds its declared worst-case time while the proposer is busy refutes the
-  claim, even if it meets the deadline. A pass supports it only for the states tested.}
-\idea{A low average load does not limit the wait.}{A read can wait behind a burst of traffic. A partitioned cache still shares its
-  miss-tracking registers and its buffer of evicted data.}
+\idea{Independence is a claim to test.}{Under proposer load, a tick over its declared worst-case time refutes it,
+  even if it meets the deadline. A pass covers only tested states.}
+\idea{A low average load can hide long waits.}{A read can wait behind other traffic. Even a partitioned cache
+  shares miss-tracking registers and a buffer of evicted data.}
 \idea{Heat outlasts the load.}{A throttled (slowed) clock stays slow for seconds
   after inference stops, so pausing the proposer cannot rescue the next tick.}
-\idea{Match the remedy to the cause.}{For queues, limit other cores' traffic. If they evict the tick's data, partition
-  the cache. To cut traffic or heat, reduce the proposer's work. For a shared supply, clock or reset, use a separate chip.}
-\idea{A separate chip adds a board link.}{It takes \val{tlink}\,ms of the \val{dda}\,ms
-  allowed from sending an observation to admitting a plan. Inference and plan checks use most of it.}
+\idea{A slow plan uses up stopping distance.}{The time from sending an observation to admitting its plan must stay below spare stopping
+  distance divided by speed (\val{ddamax}\,ms here). The budget is \val{dda}\,ms.}
 \end{ideas}
 
 \vspace{4pt}
+\sheetsec{Match the remedy to the cause}
+\begin{sheettable}{@{}l L l@{}}
+\thead{Cause} & \thead{Remedy} & \thead{Cost}\\ \midrule
+Waiting in queues & limit other cores' traffic & idle capacity\\
+Evicted cache data & partition the cache & less cache for each\\
+Traffic or heat & reduce proposer's work & less accurate motion\\
+Supply, clock, reset & use a separate chip & a \val{tlink}\,ms board link\\
+\end{sheettable}
+\par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}If the tick still exceeds its limit, try the next row.\par}
+
+\vspace{4pt}
+\fcard{Watchdog service window}%
+  {\lvert \InterFeedInterval - \PermissionLoopPeriod \rvert \le (\MaximumCompletionOffset - \MinimumCompletionOffset) + \TickPeriodJitterBound}%
+  {This timer trips (signals a fault) if fed (restarted) too early or late. Each tick feeds it once, $\MinimumCompletionOffset$ to $\MaximumCompletionOffset$ after starting.
+   $\InterFeedInterval$ is the time between feeds. $\TickPeriodJitterBound$ limits how far
+   the time between tick starts strays from the period $\PermissionLoopPeriod$.}%
+  {The trip limits must allow this range and still catch a stalled check.}{}
+\fcard{Thermal hangover}%
+  {\JunctionTemperature = \AmbientTemperature + \DevicePower\JunctionAmbientThermalResistance,
+   \qquad \ThrottleRecoveryTime = \PackageThermalTimeConstant \ln\frac{\ThrottleOnsetJunctionTemperature - \QuiescentJunctionTemperature}{\ThrottleClearTemperature - \QuiescentJunctionTemperature}}%
+  {At steady power $\DevicePower$, the junction (chip) settles at ambient $\AmbientTemperature$ plus power times
+   thermal resistance $\JunctionAmbientThermalResistance$. The clock slows at $\ThrottleTripTemperature$. When the load stops, the chip cools from $\ThrottleOnsetJunctionTemperature$ toward idle
+   $\QuiescentJunctionTemperature$ with time constant $\PackageThermalTimeConstant$. The clock recovers at $\ThrottleClearTemperature$ after $\ThrottleRecoveryTime$.}%
+  {}{}
+\end{leftcol}%
+\begin{rightcol}
 \sheetsec{What each placement still shares}
 \begin{sheettable}{@{}L c c c@{}}
 \thead{Resource} & \thead{Cluster}\cand{b} & \thead{Island}\cand{c} & \thead{MCU}\cand{d}\\ \midrule
@@ -44,28 +68,19 @@ Reset chain & \textbf{shared} & unproven & separate*\\
 Die heat, package & \textbf{shared} & \textbf{shared} & separate\\
 \end{sheettable}
 \par\vspace{3pt}{\fontsize{8.6}{11}\selectfont\color{muted}(b) is a real-time cluster and (c) a safety island on the
-proposer's chip; (d) is a separate microcontroller (MCU). Application cores (a) share every
-row. All four share the board supply.
+proposer's chip; (d) is a separate microcontroller (MCU). All share the board supply.
 *Only if the tick stays in
 island memory (c) or the MCU has its own reset circuit (d).\par}
 
 \vspace{4pt}
-\fcard{Watchdog service window}%
-  {\lvert \InterFeedInterval - \PermissionLoopPeriod \rvert \le (\MaximumCompletionOffset - \MinimumCompletionOffset) + \TickPeriodJitterBound}%
-  {This timer trips (signals a fault) if fed (restarted) too early or too late. Each tick feeds it once, when its checks finish, between
-   $\MinimumCompletionOffset$ and $\MaximumCompletionOffset$ after starting. $\InterFeedInterval$ is the time between feeds. $\TickPeriodJitterBound$ limits how far
-   the time between tick starts strays from the period $\PermissionLoopPeriod$.}%
-  {Set the early trip $\WatchdogEarliestServiceTime$ at the lower end and the late trip
-   $\WatchdogLatestServiceTime$ at or beyond the upper end, but soon enough to catch a stalled check.}{}
-\end{leftcol}%
-\begin{rightcol}
 \fcard{The permission tick's budget}%
   {\begin{gathered}\LoadedEnforcerExecutionTime + \TaskBlockingTime + \TaskInterferenceTime \le \EnforcerDeadline\\[2pt]
    \LoadedEnforcerExecutionTime = \IsolatedEnforcerExecutionTime + \SharedHardwareInterferenceDelay \le \PermissionTickWcet\end{gathered}}%
-  {With the proposer busy, a tick executes for $\LoadedEnforcerExecutionTime$, which is its time alone, $\IsolatedEnforcerExecutionTime$, plus
+  {With the proposer busy, a tick runs for $\LoadedEnforcerExecutionTime$, which is its time alone $\IsolatedEnforcerExecutionTime$ plus
    shared-hardware delay $\SharedHardwareInterferenceDelay$, which the placement claims is zero. Lower-priority tasks on the same processor can block the tick for
    $\TaskBlockingTime$, and higher-priority ones can interrupt it for $\TaskInterferenceTime$. The total must meet the deadline $\EnforcerDeadline$. A tick above the declared worst-case time $\PermissionTickWcet$, the \emph{falsification threshold}, means
-   $\IsolatedEnforcerExecutionTime$ was set too low or shared hardware delayed it.}%
+   this limit was set too low or shared hardware delayed the tick. The \emph{placement record} lists the processor, these limits, the longest times measured with
+   and without load, bus settings, power and heat limits, the protections used, and any untested conditions.}%
   {}%
   {\begin{tikzpicture}[sheet]
      \draw[accbox] (0,0) rectangle (\val{sunl},12);
@@ -83,33 +98,10 @@ island memory (c) or the MCU has its own reset circuit (d).\par}
    \end{tikzpicture}}
 \fcard{Miss-stall share}%
   {\CacheMissStallFraction \le \frac{\PermissionTickWcet/\UnloadedTickExecutionTime - 1}{\InterferenceSlowdownFactor - 1}}%
-  {The tick stalls while a cache miss waits for memory. If shared hardware makes only these stalls $\InterferenceSlowdownFactor$
+  {A cache miss stalls the tick until memory answers. If shared hardware makes only these stalls $\InterferenceSlowdownFactor$
    times longer, they may fill at most this share $\CacheMissStallFraction$ of the unloaded tick
    $\UnloadedTickExecutionTime$ before the loaded tick exceeds $\PermissionTickWcet$.}%
   {}{}
-\fcard{Thermal hangover}%
-  {\JunctionTemperature = \AmbientTemperature + \DevicePower\JunctionAmbientThermalResistance,
-   \qquad \ThrottleRecoveryTime = \PackageThermalTimeConstant \ln\frac{\ThrottleOnsetJunctionTemperature - \QuiescentJunctionTemperature}{\ThrottleClearTemperature - \QuiescentJunctionTemperature}}%
-  {At steady power $\DevicePower$, the junction (chip) settles at ambient $\AmbientTemperature$ plus power times
-   thermal resistance $\JunctionAmbientThermalResistance$. The clock slows at $\ThrottleTripTemperature$. When the load stops, the chip cools from $\ThrottleOnsetJunctionTemperature$ toward idle
-   $\QuiescentJunctionTemperature$ with time constant $\PackageThermalTimeConstant$. The clock recovers at $\ThrottleClearTemperature$ after $\ThrottleRecoveryTime$.}%
-  {}%
-  {\begin{tikzpicture}[sheet]
-     \pgfmathsetmacro\tq{\val{ptq}}\pgfmathsetmacro\tk{\val{ptrip}}\pgfmathsetmacro\tc{\val{pclear}}\pgfmathsetmacro\tauth{\val{ptau}}
-     \fill[accentsoft] (0,0) rectangle (\val{ptrec},{(\tk-50)*1.3});
-     \draw[dim] (0,0) -- (165,0);
-     \draw[dim] (0,0) -- (0,64);
-     \node[note, anchor=south] at (0,65) {\textdegree C};
-     \draw[dim, dashed] (0,{(\tk-50)*1.3}) -- (160,{(\tk-50)*1.3});
-     \draw[dim, dashed] (0,{(\tc-50)*1.3}) -- (160,{(\tc-50)*1.3});
-     \draw[accent, line width=1pt, domain=0:8, samples=40] plot ({\x*20}, {(\tq + (\tk-\tq)*exp(-\x/\tauth) - 50)*1.3});
-     \node[small, anchor=west] at (162,{(\tk-50)*1.3}) {trip \val{trip}};
-     \node[small, anchor=west] at (162,{(\tc-50)*1.3}) {clear \val{clear}};
-     \node[lab, anchor=center] at ({\val{ptrec}/2},18) {\val{fthr}\,MHz};
-     \draw[dim] (\val{ptrec},0) -- (\val{ptrec},-3);
-     \node[note, anchor=north] at (\val{ptrec},-4) {\val{trec}\,s};
-     \node[note, anchor=north east] at (165,-4) {s after load stops};
-   \end{tikzpicture}}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
@@ -124,7 +116,7 @@ island memory (c) or the MCU has its own reset circuit (d).\par}
 \columnbreak
 \ans{2}{$(\val{wcet}/\val{unloaded} - \val{one})/(\val{qslow} - \val{one})$ = \res{\val{qshare}\%}, about \val{qstall}\us{} of stall (Miss-stall share).}
 \ans{3}{(a) Yes: \val{qloaded} + \val{bplusi} = \val{qresp}\us, with \val{qspare}\us{} to spare. (b) At \res{\val{qover}\us{} over} $\PermissionTickWcet$, it
-  refutes the joint claim that the baseline $\IsolatedEnforcerExecutionTime$ is sound and shared hardware adds no delay. (c) Rerun it with the proposer idle and the clock at full speed. If the tick is still over, $\IsolatedEnforcerExecutionTime$ was set too low.
+  refutes the joint claim that this limit holds for the tick alone and shared hardware adds no delay. (c) Rerun it with the proposer idle and the clock at full speed. If the tick is still over, $\PermissionTickWcet$ was set too low.
   If it is over only under load, shared hardware is the likely cause (The permission tick's budget).}
 \ans{4}{Completion spreads over \val{qcmax} $-$ \val{qcmin} = \val{qspread}\us, so the range is \val{qtp} $\pm$ (\val{qspread} + \val{qjit}), or
   \res{\val{qlo} to \val{qhi}\us}.
@@ -179,7 +171,7 @@ Inference stops just as the junction trips.
 \item \assumed{} a loaded test on a shared die records one tick with an execution time of \val{qloaded}\us.
   $\PermissionTickWcet$ = \val{wcet}\us, the deadline is \val{deadline}\us, and $\TaskBlockingTime + \TaskInterferenceTime$ = \val{bplusi}\us.
   (a) Is the deadline met? (b) Which claim does this tick refute? (c) What test helps show whether
-  $\IsolatedEnforcerExecutionTime$ was set too low or shared hardware delayed the tick?
+  $\PermissionTickWcet$ was set too low or shared hardware delayed the tick?
 \item \assumed{} healthy ticks finish between $\MinimumCompletionOffset$ = \val{qcmin}\us{} and
   $\MaximumCompletionOffset$ = \val{qcmax}\us{} after they start. $\TickPeriodJitterBound$ = \val{qjit}\us, and the period is
   \val{period}\,ms. What range of feed intervals must the watchdog accept?

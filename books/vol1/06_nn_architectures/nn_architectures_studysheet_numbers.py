@@ -93,7 +93,7 @@ def numbers() -> dict:
     # Front picture: what doubling the context does (weights fixed, KV cache linear, scores quadratic)
     grow = 2
     n.update(dw=c(1), dkv=c(grow), dsc=c(grow ** 2))
-    # Q3: context grows 4,096 -> 16,384 tokens
+    # Q3: ASSUMED context growth, 4,096 -> 16,384 tokens (the chapter sizes this model at 2,048)
     s0, s1 = 4096, 16384
     n.update(q3s0=c(s0), q3s1=c(s1), q3score=f"{(s1 / s0) ** 2:.0f}", q3kv=f"{s1 / s0:.0f}",
              q3tok=c(s1), q3gb=f"{per_tok * s1 / 1e9:.1f}")

@@ -27,9 +27,9 @@ failure, so that training keeps its progress and serving still answers in time.
 \idea{Checkpoint timing balances two costs.}{Each save takes time. Each failure loses about half
   an interval of work on average. The best interval shrinks only as $\sqrt{\SystemMtbf}$.}
 \idea{A checkpoint counts once committed.}{Every worker saves its part (shard) of the same step. Publishing the manifest, a list of
-  all stored shards, commits the checkpoint. Restart or resize a job only from a committed one.}
-\idea{Serving stays available through replicas.}{Place copies in separate failure domains (racks, power). Keep each chat's history so
-  a copy can rebuild its key-value (KV) attention cache. If that is too slow, use a tested fallback.}
+  all stored shards, commits the checkpoint. Never load an uncommitted one.}
+\idea{Elastic jobs can run on fewer workers.}{They run slower. They must recover lost shards from a checkpoint or live copy at one step,
+  keep the total batch size or validate a new learning rate, and not skip or double-count data.}
 \end{ideas}
 
 \vspace{7pt}
@@ -37,7 +37,7 @@ failure, so that training keeps its progress and serving still answers in time.
 \begin{sheettable}{@{}>{\raggedright\arraybackslash}p{48pt} L L@{}}
 \thead{Failure} & \thead{Evidence} & \thead{First response}\\ \midrule
 Fail-stop & heartbeats stop, or a group operation times out & restart from the last committed checkpoint\\
-Gray (slow) & heartbeats arrive; one worker's compute time is far above the median & replace if expected time saved exceeds restart plus redone steps\\
+Gray (slow) & heartbeats arrive; one worker's compute time is far above the median & replace if time saved will exceed restart, loading, warmup and redone steps\\
 Silent data corruption & loss or gradient size jumps; no error, even with error-correcting memory & replay the step on good hardware. If results differ, remove device, roll back; if not, check data\\
 \end{sheettable}
 
@@ -45,7 +45,7 @@ Silent data corruption & loss or gradient size jumps; no error, even with error-
 \fcard{Replicas in parallel}%
   {\RedundantServiceAvailability = 1 - (1 - \ReplicaAvailability)^{\RedundantReplicaCount}}%
   {$\ReplicaAvailability$ is the share of time one replica is up. $\RedundantServiceAvailability$ is the
-   share when any of $\RedundantReplicaCount$ is up. Faster repair raises both.}%
+   share when any of $\RedundantReplicaCount$ is up. Use separate racks and power.}%
   {Holds if replicas fail independently and any one can carry the load.}{}
 \end{leftcol}%
 \begin{rightcol}

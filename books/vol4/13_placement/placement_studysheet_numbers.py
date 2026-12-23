@@ -43,7 +43,9 @@ def numbers() -> dict:
 
     # ---- Front: relocation toll (chapter: PlacementTransport)
     n.update(tlink=f(aisle.t_board_link.to("ms").magnitude, 2),
-             dda=f(aisle.t_dispatch_to_admission.to("ms").magnitude, 1))
+             dda=f(aisle.t_dispatch_to_admission.to("ms").magnitude, 1),
+             # ceiling on that interval: spare stopping clearance / aisle speed
+             ddamax=f(Scenarios.WarehouseFinishedStopAtAisleSpeed.result.delay_spare.to("ms").magnitude, 1))
 
     # ---- Worked example: candidate (b)'s thermal hangover (chapter: RejectedPlacementThrottle)
     th = Scenarios.WarehouseSharedDieThermalThrottle
@@ -74,8 +76,6 @@ def numbers() -> dict:
              tau=f(tau, 0), fnom=f(fnom, 1), fthr=f(fthr, 0), tq=f(tq, 0), tl=f(tl, 0),
              cycles=f(cycles, 0), texec=f(texec, 0), rthr=f(rthr, 0), over=f(rthr - deadline, 0),
              trec=f(trec, 3), ticks=f(ticks, 0))
-    # picture: cooling curve, x = 20 pt per s over 0..8 s, y = 1.3 pt per degC above 50 degC
-    n.update(ptq=f(tq, 1), ptrip=f(trip, 1), pclear=f(clear, 1), ptau=f(tau, 2), ptrec=f(trec * 20, 2))
 
     # ---- Your turn: ASSUMED hotter bay late in a shift (ambient 50 degC); everything else unchanged
     hot = th.variant(ambient=Q_(50.0, "degC"))
