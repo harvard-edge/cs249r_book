@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,7 +76,7 @@ class LiveWorkflows(unittest.TestCase):
                                         env={"PATH": os.environ["PATH"], **valid, **inputs})
                 self.assertEqual(result.returncode == 0, expected)
 
-    def check(self, name, first_job, needs, condition, push):
+    def check(self, name, first_job, needs, condition, push, guard_condition=None):
         import yaml  # Fail rather than skip if CI stops installing it.
         workflow = yaml.safe_load((WORKFLOWS / name).read_text())
         self.assertEqual(workflow["permissions"], {"contents": "read", "actions": "read"})
@@ -84,11 +85,12 @@ class LiveWorkflows(unittest.TestCase):
             self.assertNotIn("continue-on-error", job)
             for step in job["steps"]:
                 self.assertNotIn("continue-on-error", step)
-        checkout = next(s for s in deploy["steps"] if s.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-        self.assertNotIn("if", checkout)
+                if step.get("uses", "").startswith("actions/checkout@") and step["with"].get("path") != "destination":
+                    self.assertEqual(step["with"]["ref"], "${{ github.sha }}")
+                    self.assertNotIn("if", step)
         self.assertNotIn("if", first)
         self.assertNotIn("permissions", first)
+        self.assertEqual(workflow["jobs"]["guard"].get("if"), guard_condition)
         self.assertEqual(workflow["jobs"]["guard"]["uses"], "./.github/workflows/infra-publish-guard.yml")
         self.assertEqual(workflow["jobs"]["guard"]["with"], {"validate_workflow": "socratiq-validate-dev.yml"})
         self.assertTrue((WORKFLOWS / "socratiq-validate-dev.yml").is_file())
@@ -109,7 +111,8 @@ class LiveWorkflows(unittest.TestCase):
     def test_browser_release(self):
         confirm = self.check(
             "socratiq-publish-live.yml", "confirm",
-            ["confirm", "guard", "build"], BROWSER_CONDITION, "bash socratiq/scripts/deploy_push.sh gh-pages")
+            ["confirm", "guard", "build"], BROWSER_CONDITION, "bash socratiq/scripts/deploy_push.sh gh-pages",
+            guard_condition="inputs.rollback == ''")
         self.confirmation(
             confirm, ["CONFIRM", "ROLLBACK"],
             allowed=[{"CONFIRM": "PUBLISH"}, {"CONFIRM": "ROLLBACK", "ROLLBACK": "0.4.0"}],
@@ -122,6 +125,40 @@ class LiveWorkflows(unittest.TestCase):
             GATEWAY_CONDITION, "wrangler deploy --config socratiq/cloudflare/wrangler.toml")
         self.confirmation(validate, ["CONFIRM"], allowed=[{"CONFIRM": "PUBLISH"}],
                           refused=[{"CONFIRM": ""}, {"CONFIRM": "publish"}])
+
+    def run_step(self, workflow, job, name, gh, **env):
+        """Run one workflow step with a stand-in `gh` whose body is `gh`."""
+        import yaml
+        steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+        step = next(step for step in steps if name in step.get("name", ""))
+        self.assertLessEqual(set(step), {"name", "id", "env", "run"})
+        with tempfile.TemporaryDirectory() as folder:
+            stand_in = Path(folder, "gh")
+            stand_in.write_text("#!/usr/bin/env bash\n" + gh)
+            stand_in.chmod(0o755)
+            output = Path(folder, "output")
+            result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True, env={
+                "PATH": f"{folder}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": os.devnull, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SHA": SHA, **env})
+            return result.returncode == 0, output.read_text() if output.exists() else ""
+
+    def test_shared_guard_needs_a_recent_green_run(self):
+        now = datetime.now(timezone.utc)
+        for conclusion, age, allowed in (("success", 1, True), ("failure", 1, False), ("success", 25, False), (None, 0, False)):
+            run = json.dumps({"conclusion": conclusion, "updated_at": (now - timedelta(hours=age)).isoformat(),
+                              "html_url": "", "head_sha": SHA}) if conclusion else ""
+            with self.subTest(conclusion=conclusion, age=age):
+                passed, output = self.run_step(
+                    "infra-publish-guard.yml", "guard", "Query latest", f"echo '{run}'", OWNER="owner", REPO="repo",
+                    WORKFLOW="socratiq-validate-dev.yml", BRANCH="dev", MAX_AGE="1440", EVENT="")
+                self.assertEqual((passed, "gate_status=ok" in output), (allowed, allowed))
+
+    def test_preview_refuses_replaced_reader_files(self):
+        same, newer = "echo 'reader.js 1'", f"[[ $2 == *ref={SHA} ]] && echo 'reader.js 1' || echo 'reader.js 2'"
+        for gh, allowed in ((same, True), (newer, False), ("exit 1", False), ("true", False)):
+            with self.subTest(gh=gh):
+                passed, _ = self.run_step("socratiq-preview-dev.yml", "preview", "Refuse reader files", gh)
+                self.assertEqual(passed, allowed)
 
     def test_cache_purge_follows_both_releases(self):
         import yaml

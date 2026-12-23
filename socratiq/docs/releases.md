@@ -185,7 +185,7 @@ live archive at `/socratiq/releases/X.Y.Z/` and the initial recovery copy
 described above. Preview has no permanent archive.
 The workflows share the corresponding taxonomy deployment locks and refuse
 non-fast-forward pushes. A live run checks that `main` has not advanced
-before deployment, and a newer preview replaces an older one. If another publisher wins the race, inspect the
+before deployment, and a preview stops if `dev` has newer reader files. If another publisher wins the race, inspect the
 new destination and dispatch again.
 
 ## Recovery
