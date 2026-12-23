@@ -1,3 +1,4 @@
+import { alert, ANSWER_IN_PROGRESS } from '../utils.js';
 import { DropdownHandler } from '../../../components/settings/dropdown-handler.js';
 
 export class MessageObserver {
@@ -78,6 +79,11 @@ export class MessageObserver {
       option.parentNode.replaceChild(newOption, option);
       
       newOption.addEventListener('click', () => {
+        if (dropdown.closest('.ai-message-chat')?.answering) {
+          options.classList.add('hidden');
+          alert(this.shadowRoot, ANSWER_IN_PROGRESS, 'info');
+          return;
+        }
         if (currentLevel) {
           currentLevel.textContent = difficultyLevels[index].slice(2).trim();
         }

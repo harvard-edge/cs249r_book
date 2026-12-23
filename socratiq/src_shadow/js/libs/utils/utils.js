@@ -95,6 +95,8 @@ export function truncateToLastChars(text, maxChars) {
   if (text.length <= maxChars) return text;
   return text.substr(text.length - maxChars);
 }
+export const ANSWER_IN_PROGRESS = 'Wait for this answer to finish, then try again.';
+
 export function alert(shadowElem, text, type) {
   const token = "none";
   try {

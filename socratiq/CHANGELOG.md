@@ -18,6 +18,13 @@ The preview notes below run from newest to oldest. Where they differ, the newer
 note describes 0.4.0. Reports, plans and profiles now cover one volume at a
 time, which replaces the all-books report and shared plan of preview build 1.4.0.
 
+### Study chat
+
+- Show your question above each answer in a box you can edit and send again. Recent preview builds showed its HTML code instead. HTML inside an AI answer still appears as plain text.
+- Wait for an answer to finish before you resend its edited question. Your edit stays while the answer arrives.
+- Press Enter to confirm Japanese, Chinese or Korean characters without sending an unfinished question.
+- Copy and download the answer on screen, never the one before it, and attach a diagram to an answer when you ask for one by editing the question.
+
 ### Progress
 
 - Stop reminding readers about a section that has left the book once they open its chapter. Their credit stays.
