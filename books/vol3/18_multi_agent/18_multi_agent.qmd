@@ -765,15 +765,16 @@ If a concurrent writer advances the branch head before the atomic ref update exe
 
 ```python
 def integrate(repo, task, receipt, contract, max_attempts):
+    runtime = receipt.runtime                                 # runtime records, not worker claims
     for attempt in range(max_attempts):
         head = repo.read_ref(TARGET)                          # h_head for this attempt
-        stale = changed_dependencies(receipt.dependencies_ref, receipt.base_ref, head)
+        stale = changed_dependencies(runtime.dependencies_ref, runtime.base_ref, head)
         if stale:
             return request_revision(task, stale, head)        # regenerate, then return
-        if head == receipt.base_ref:
-            candidate = receipt.candidate_ref                 # fast-forward case
+        if head == runtime.base_ref:
+            candidate = runtime.candidate_ref                 # fast-forward case
         else:
-            candidate = stage_merge(head, receipt.candidate_ref)
+            candidate = stage_merge(head, runtime.candidate_ref)
             if candidate is None:
                 return request_reconciliation(task, head)     # another proposal
         evidence = run_protected_checks(contract, candidate)  # binds this exact candidate
@@ -1336,7 +1337,7 @@ Permissions and consumable budgets require different delegation rules. Permissio
 
 ### Revocation and lineage checks {#sec-vol3-multiagent-revocation-lineage}
 
-Once attenuated grants and sub-budgets are issued down the tree, revoking them in a distributed multi-agent system cannot depend on promptly delivering push notifications to every running child. A robust architectural pattern assigns each task node in the runtime a monotonic generation counter and an operational state (such as active, canceled, or completed). When a grant is issued, the runtime binds it cryptographically to the complete root-to-holder lineage path, recording the exact generation counter of each ancestor at the moment of delegation. Revoking an ancestor marks that node ineligible or advances its generation counter. Node restarts must monotonically advance or preserve generation counters rather than resetting to zero, which would inadvertently revive expired or revoked grants.
+Once attenuated grants and sub-budgets are issued down the tree, revoking them in a distributed multi-agent system cannot depend on promptly delivering push notifications to every running child. A robust architectural pattern assigns each task node in the runtime a monotonic generation counter and an operational state (such as active, canceled, or completed). When a grant is issued, the runtime binds it cryptographically to the complete root-to-holder lineage path, recording the exact generation counter of each ancestor at the moment of delegation. Revoking an ancestor marks that node ineligible or advances its generation counter. Node restarts must preserve or advance generation counters rather than resetting them to zero, and reactivating a canceled node must advance its counter, because a reused generation would inadvertently revive revoked grants.
 
 When an agent submits an operation to the API gateway, the admission check verifies the grant's cryptographic integrity, scope, and expiration while querying the current lifecycle status and generation of every ancestor in the bound lineage path. If any ancestor has been canceled or its generation has advanced, the gateway rejects the descendant's request immediately, even if the leaf worker has not yet received a cancellation signal and still considers itself active. Traversing a lineage path of depth $\LineageDepth$ requires $\mathcal{O}(\LineageDepth)$ ancestor lookups at admission time, whereas advancing an ancestor's generation number invalidates the entire subtree of descendant grants in $\mathcal{O}(1)$ time without rewriting individual token payloads. Gateway caches or indexed summaries can shorten those admission lookups at the cost of cache-invalidation rules, and @tbl-vol3-gateway-epoch-table traces how the check behaves across `migration_task_01` without assuming that cancellation messages arrive everywhere at once.
 
@@ -1511,7 +1512,7 @@ class UslScreen:
 *At 20 percent serial work and 0.02 per-worker overhead, coherency cost turns added workers into lost capacity past the peak.*
 :::
 
-A matched trial is expensive, so before running one a team must decide which worker counts deserve a trial at all. The fixed-work scaling model of @eq-vol3-multiagent-speedup does not replace that benchmarking; its role is to guide the search by identifying promising worker counts. Varying the worker count alters resource contention, sub-task dispatch boundaries, and inter-agent reconciliation costs simultaneously. Any empirical overhead curve therefore holds strictly within the evaluated range and serves as a hypothesis beyond it. To reason about scaling limits systematically, classical systems engineering separates everything that keeps a fleet from ideal division into work that serializes (undivided planning, and any overhead that queues at a single resource) and pairwise reconciliation. These two mechanisms require different architectural remedies.
+A matched trial is expensive, so before running one a team must decide which worker counts deserve a trial at all. The fixed-work scaling model of @eq-vol3-multiagent-speedup does not replace that benchmarking; its role is to guide the search by identifying promising worker counts. Varying the worker count alters resource contention, sub-task dispatch boundaries, and inter-agent reconciliation costs simultaneously. Any empirical overhead curve therefore holds strictly within the evaluated range and serves as a hypothesis beyond it. To reason about scaling limits systematically, classical systems engineering separates everything that keeps a fleet from ideal division into fixed serial work (undivided planning and final assessment) and overhead that grows with worker count (such as pairwise reconciliation). These two mechanisms require different architectural remedies.
 
 ::: {#thrm-vol3-universal-scalability-law .callout-theorem title="Universal scalability law"}
 
@@ -1525,8 +1526,8 @@ $$
 \WorkerCount^*=\sqrt{\frac{1-\ContentionCoefficient}{\CoherencyCoefficient}}
 $$ {#eq-vol3-multiagent-usl-peak}
 
-*   **Contention**\index{Contention coefficient!definition} ($\ContentionCoefficient$): The share of work that serializes, including undivided planning, final assessment, and queueing at single resources such as the supervisor or the integration queue.
-*   **Coherency**\index{Coherency coefficient!definition} ($\CoherencyCoefficient$): The cost of pairwise reconciliation. Each of the $\WorkerCount(\WorkerCount-1)$ ordered worker pairs may exchange state, re-read a peer's output, or resolve a conflicting change, the same count as the mesh round in @sec-vol3-multiagent-topologies.
+*   **Contention**\index{Contention coefficient!definition} ($\ContentionCoefficient$): The share of work that serializes and whose duration remains fixed as workers are added, including undivided planning and final assessment.
+*   **Coherency**\index{Coherency coefficient!definition} ($\CoherencyCoefficient$): The additional elapsed overhead per added worker, which can arise from pairwise reconciliation or sequential dispatch at a supervisor. Each of the $\WorkerCount(\WorkerCount-1)$ ordered worker pairs may exchange state, re-read a peer's output, or resolve a conflicting change, the same count as the mesh round in @sec-vol3-multiagent-topologies.
 *   **Amdahl's law**\index{Amdahl's law!as USL special case} ($\CoherencyCoefficient=0$): Capacity saturates at $1/\ContentionCoefficient$ and never declines.
 *   **Retrograde region** ($\WorkerCount>\WorkerCount^*$): A positive $\CoherencyCoefficient$ makes added workers harmful, not merely useless. Past the peak $\WorkerCount^*=\sqrt{(1-\ContentionCoefficient)/\CoherencyCoefficient}$, each added worker lowers relative capacity; for $\WorkerCount>(1-\ContentionCoefficient)/\CoherencyCoefficient=(\WorkerCount^*)^2$, capacity falls below one, slower than a single worker. With $\ContentionCoefficient=$ `{python} UslScreen.sigma_str` and $\CoherencyCoefficient=$ `{python} UslScreen.kappa_str` from napkin math \ref{nbk-17-the-amdahl-limits-of-multi-agent}, every added worker lowers capacity starting at `{python} UslScreen.first_retrograde_str` workers, and every count from `{python} UslScreen.first_slower_str` workers up finishes later than the serial reference.
 
@@ -1789,7 +1790,7 @@ Consensus among language-model reviewers reflects the correlation of their error
 
 **Pitfall**: *Closing the parent task and releasing its reservations as soon as cancellation is requested.*
 
-A cancellation request immediately closes admission for new subtasks, but active execution, external tool calls, and downstream token charges drain asynchronously. Discarded work is not a rounding error. In the delegation of @tbl-vol3-multiagent-decision-costs, failed attempts and canceled speculative branches account for `{python} DelegationDecision.multi_discard_usd_str` of `{python} DelegationDecision.multi_cost_usd_str` in delegated spend, and that table is complete only because every one of those charges stayed owned until it settled. If the parent task releases its accounting context and budget allocations the moment cancellation is requested, the trailing operations continue running without an owner, and their charges land outside any budget as untracked spend and leaked resources. Robust orchestrators close admission at the enforcement gateways, broadcast cancellation signals downstream, and maintain accounting context and state reservations until all active operations, diagnostic evidence, and billing charges have fully settled under the settlement rule.
+A committed cancellation closes admission for new subtasks at every gateway that checks current state, but active execution, external tool calls, and downstream token charges drain asynchronously. Discarded work is not a rounding error. In the delegation of @tbl-vol3-multiagent-decision-costs, failed attempts and canceled speculative branches account for `{python} DelegationDecision.multi_discard_usd_str` of `{python} DelegationDecision.multi_cost_usd_str` in delegated spend, and that table is complete only because every one of those charges stayed owned until it settled. If the parent task releases its accounting context and budget allocations the moment cancellation is requested, the trailing operations continue running without an owner, and their charges land outside any budget as untracked spend and leaked resources. Robust orchestrators close admission at the enforcement gateways, broadcast cancellation signals downstream, and maintain accounting context and state reservations until all active operations, diagnostic evidence, and billing charges have fully settled under the settlement rule.
 
 :::
 

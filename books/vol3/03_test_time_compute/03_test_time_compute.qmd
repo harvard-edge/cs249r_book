@@ -344,7 +344,7 @@ Of the three axes, only feedback brings in external information absent from the 
 
 When a model service hides its intermediate reasoning tokens behind an API, a runtime that gauges effort from the length of the visible reply understates both token spend and latency. Production systems therefore separate two control surfaces: internal model deliberation and external workflow orchestration. A model service may expose an internal budget that caps how many intermediate tokens a single call may spend, while the runtime independently controls how many calls to dispatch, which tool checks to run, and what context to pass into subsequent requests. Internal budgets adjust depth inside one call; external orchestration governs breadth across branches, schedules sandboxed checks, and assembles revised prompts. Because the service may redact intermediate tokens from the returned text, the runtime must read explicit token-usage headers and termination status codes rather than character counts to enforce quotas and track spend.
 
-### How reasoning models spend output allowances {#sec-vol3-test-time-compute-reasoning-models}
+### Output allowances in reasoning models {#sec-vol3-test-time-compute-reasoning-models}
 
 That internal budget governs **reasoning models**\index{Reasoning model!definition}, which can otherwise burn an entire output allowance on intermediate steps and return an empty or truncated final answer. Trained with reinforcement learning on tasks with objective, verifiable outcomes, such as formal mathematics, logic puzzles, and unit-tested codebases, these models learn to generate extended intermediate scratchpads that propose solutions, check steps, and backtrack within a single call [@openai2024o1; @deepseekai2025deepseekr1]. At the serving layer, those intermediate reasoning tokens are ordinary autoregressive output tokens that consume accelerator compute, fill the KV cache, and incur full output-token charges. Because that scratchpad draws from the call's output allowance, services expose a reasoning-budget parameter\index{Reasoning budget} that turns sequential depth from a fixed model habit into a per-request runtime knob. The orchestrator can set that knob by task, yet internal reasoning still operates strictly over the supplied prompt and static weights. An extended scratchpad can check arithmetic or trace logic across the prompt, but it cannot observe runtime behavior or tell whether a proposed patch fixes a connection leak without running a test suite.
 
@@ -812,7 +812,7 @@ scorer input tokens, which grows quadratically with the number of steps $\Scored
 
 : **Kinds of check and the claims they support**: Learned scorers order candidates; compilers and sealed suites establish bounded properties. None dominates the others on every task, and a deterministic verdict remains incomplete outside its coverage. {#tbl-vol3-verifier-classes tbl-colwidths="[17,17,18,20,11,17]"}
 
-### How base rates limit check precision {#sec-vol3-test-time-compute-check-precision}
+### Base rates and check precision {#sec-vol3-test-time-compute-check-precision}
 
 ```{python}
 #| echo: false
@@ -994,7 +994,7 @@ The probability of any selection is $1-(1-\VerifierPassProbability)^{\CandidateP
 
 With $\ValidCandidateRate$, $\VerifierFalseAcceptanceRate$, and $\VerifierFalseRejectionRate$ held fixed, growing the pool size $\CandidatePoolSize$ does not change precision $\VerifierPrecision$. A wider pool raises the chance of finding at least one passing candidate, but it also raises the chance that the batch holds at least one false pass: $1-[1-(1-\ValidCandidateRate)\,\VerifierFalseAcceptanceRate]^{\CandidatePoolSize}$. In the repair-pool calculation, that false-pass exposure reaches `{python} CheckYield.any_false_pct_str`, while the probability of actually returning a defective candidate is `{python} CheckYield.wrong_pct_str`, because under a first-passing rule a false pass later in the batch does no harm when an earlier valid candidate passes first. Pool availability, passing-set precision, and deployed defect risk are three distinct numbers, and even that separation assumes passive sampling in a fixed order. Picking the candidate with the highest continuous reward score or steering generation with a check can favor candidates that exploit scoring errors.
 
-### How search exploits imperfect checks {#sec-vol3-test-time-compute-selection-pressure}
+### Exploitation of imperfect checks {#sec-vol3-test-time-compute-selection-pressure}
 
 Suppose the scorer ranks a patch that deletes a failing assertion above a patch that fixes the bug. A wider search then gives the defective patch more chances to win. Steering generation or selecting the highest score can concentrate candidates in regions where the evaluator is poorly calibrated. The baseline rates $\ValidCandidateRate$, $\VerifierFalseAcceptanceRate$, and $\VerifierFalseRejectionRate$ may no longer describe the selected candidates. Manheim and Garrabrant sort the ways optimization against an imperfect proxy breaks down into four forms of Goodhart's law,[^fn-goodhart-law-origin] three of which act on test-time search [@manheim2018categorizing]. In *regressional* Goodhart, picking the highest score selects for positive measurement noise. In *extremal* Goodhart, correlations that hold on typical candidates break down in the tail reached by search. In *adversarial* Goodhart, candidate code tampers with or bypasses the test harness.
 
@@ -1222,7 +1222,7 @@ Dependency tracking, provenance-checked invalidation, scoped regeneration, and h
 
 Suppose the repair agent holds several partial candidates at once, some freshly revised and some untouched. At each step it can sample a fresh patch from the root, extend an existing partial candidate by one segment, or run a diagnostic probe to separate competing explanations. Every choice draws from the same task budget while creating different scheduling dependencies. A diagnostic probe that must finish before the next code extension sits on the critical path, whereas independent candidate extensions can run in parallel across worker slots, and dropping a dead-end branch still forfeits the tokens and sandbox time already spent on it. A search policy therefore needs a pruning structure, workspace isolation between branches, separate accounts for tokens, time, and memory, reservations for in-flight work, and an ordered stopping rule.
 
-### Where each search structure prunes {#sec-vol3-test-time-compute-search-structures}
+### Pruning by search structure {#sec-vol3-test-time-compute-search-structures}
 
 Decoding a candidate patch to full length after its first line already rests on a broken premise wastes every remaining token on that branch, yet checking after every short segment stalls generation behind a scorer. Search structures trade those two costs by choosing when to check and discard partial candidates. Flat sampling waits until the end: in best-of-$\CandidatePoolSize$, the runtime dispatches up to $\CandidatePoolSize$ independent generation calls and runs its selector only after all of them finish. Because the calls do not depend on one another, free serving capacity turns directly into lower latency through batching, provided the cluster can run all $\CandidatePoolSize$ streams without slowing per-token decoding, at the price of decoding every flawed branch to completion.
 
@@ -1264,7 +1264,7 @@ Those pruning points set each structure's concurrency, live state, and prefix sh
 
 : **Search structures compared**: Each structure moves the pruning decision to a different point and holds different state. Concurrency describes the dependency graph; actual overlap depends on service capacity. {#tbl-vol3-search-topologies tbl-colwidths="[13,22,21,23,21]"}
 
-### How step pruning bounds tree growth {#sec-vol3-test-time-compute-tree-growth}
+### Step pruning and tree growth {#sec-vol3-test-time-compute-tree-growth}
 
 ```{python}
 #| echo: false
@@ -1527,7 +1527,7 @@ Search depth and wall-clock time also need separate limits. A depth cap limits t
 
 Running out of budget ends the search without lowering the acceptance bar. A finished candidate can still fail regression tests, and a high learned score cannot stand in for a required check pass. If no candidate meets the acceptance contract when a ceiling is reached, the runtime reports an incomplete result, abstains, or escalates to a human operator. That separation is invariant closure (principle \ref{pri-invariant-closure}) applied to deliberation: mechanical limits sit below the model to stop spending, and acceptance evidence sits above the model to authorize returning an answer.
 
-### When to stop searching early {#sec-vol3-test-time-compute-early-exit}
+### Early stopping of search {#sec-vol3-test-time-compute-early-exit}
 
 Hard ceilings stop a search when its allowance runs out, whereas early-stopping rules end the search inside the ceilings as soon as a candidate passes or the next round is no longer worth its cost. Many repair workloads need only the first candidate that meets their acceptance criteria, a stopping rule known as **satisficing**\index{Satisficing!definition}.[^fn-satisficing-aspiration-level] Once a candidate passes the required checks and policy rules, the search stops and returns it. If the search stage checks only compilation, stopping at the first compiling patch hands testing and deployment authorization to the next stage of the pipeline.
 
@@ -1832,7 +1832,7 @@ Unless a problem states otherwise, use the hypothetical givens in @tbl-vol3-test
 
 (a) Find the smallest pool $\CandidatePoolSize$ whose pass@$\CandidatePoolSize$ reaches 90 percent, and the availability gained by its last candidate.
 (b) Compare candidates spent per accepted repair for the parallel pool and for sequential retry that stops at the first pass and gives up after $\CandidatePoolSize$ attempts. What does the parallel pool buy for its premium?
-(c) The workload is actually mixed: half the tasks pass at $0.40$ per candidate and half never pass, so the average rate is still $0.20$. What pool success does the pool size $\CandidatePoolSize$ from part (a) deliver, and what is the largest pool success any $\CandidatePoolSize$ can deliver? What should the runtime do with the second half of the workload instead?
+(c) The workload is actually mixed: half the tasks pass at $0.40$ per candidate and half never pass, so the average rate is still $0.20$. What pool success does the pool size $\CandidatePoolSize$ from part (a) deliver, and what limit does pool success approach as $\CandidatePoolSize$ grows? What should the runtime do with the second half of the workload instead?
 (d) In a benchmark, 4 of 20 samples for one task pass. Compute the subset estimate of pass@5 and compare it with the plug-in value $1-(1-\PassingSampleCount/\GeneratedSampleCount)^5$.
 
 **3. How strict must the check be? (Basic).** A candidate pool has valid-candidate rate $\ValidCandidateRate = 0.10$. The current check has $\VerifierFalseRejectionRate = 0.05$ and $\VerifierFalseAcceptanceRate = 0.01$ and costs \$0.10 per run.
