@@ -2932,7 +2932,7 @@ Consider the reference ResNet-50 classifier on an H100\index{H100!batching throu
 
 ### Benefits of batching {#sec-model-serving-batching-helps-f1dc}
 
-A single request often leaves an accelerator's compute units idle because its operations expose too little parallel work to hide kernel launch overhead or reuse weights streamed from memory (though large spatial inputs or smaller edge accelerators may already saturate at batch one). For workloads that underuse the device at small batches, increasing the batch size improves hardware efficiency\index{GPU utilization!batch size dependency} [@shen2019] by amortizing fixed costs across multiple requests and running inputs in parallel across the batch dimension (example \ref{exmp-cost-latency}).
+A single request often leaves an accelerator's compute units idle because its operations expose too little parallel work to hide kernel launch overhead or reuse weights streamed from memory (though large spatial inputs or smaller edge accelerators may already saturate at batch one). For workloads that underuse the device at small batches, increasing the batch size improves hardware efficiency\index{GPU utilization!batch size dependency} [@shen2019] by amortizing fixed costs across multiple requests and running inputs in parallel across the batch dimension. Because a server is rented by the hour, that efficiency also affects the cost of each query, which example \ref{exmp-cost-latency} weighs against latency.
 
 ```{python}
 #| echo: false
@@ -3346,7 +3346,7 @@ The throughput gains demonstrated in @tbl-model-serving-batching-throughput-trad
 
 How long that wait lasts depends on what triggers dispatch, so the same batch size carries different latencies under different batcher models. Production servers run the dual-trigger batcher, and the analysis also uses three simpler models, each the easiest way to answer one question:
 
-- **Dual-trigger batcher**: The batch launches when it reaches a maximum size or when its oldest request has waited $\BatchingWindow$, whichever comes first. The worked dispatch trace at the end of the configuration guidelines (example \ref{exmp-model-serving-batch-dispatch-decision}) walks through it.
+- **Dual-trigger batcher**: The batch becomes eligible for dispatch when it reaches a maximum size or when its oldest request has waited $\BatchingWindow$, whichever comes first. A busy worker can delay execution beyond that point, as the dispatch trace in example \ref{exmp-model-serving-batch-dispatch-decision} illustrates.
 - **Full-window worst case**: Every request waits out the whole batching window $\BatchingWindow$ before its batch runs. The batching sweep (@tbl-model-serving-batching-throughput-tradeoff) and @fig-throughput-latency-knee use it to bound latency for a single worker.
 - **Count-triggered batcher**: The batch launches once $\BatchSize$ requests have arrived. @Eq-batching-tax uses it to show how formation delay depends on the arrival rate, so a large batch at modest traffic waits far longer than one window.
 - **Calendar-window batcher**: Batches launch on a fixed clock, one every $\BatchingWindow$. It gives the average wait, the distribution of batch sizes, and the tail envelope used to choose a window (@sec-model-serving-queue-waiting-time-analysis-8d5c through @sec-model-serving-practical-configuration-guidelines-9791).
@@ -4641,7 +4641,7 @@ Serving traces show three recurring signatures:
 
 **Diagnosis**: Timeline profiling (Nsight Systems/PyTorch Profiler) reveals large idle gaps between tiny GPU kernels caused by CPU host-side preprocessing bottlenecks and kernel launch overhead.
 
-**Systems lesson**: Serving node optimization requires empirical timeline profiling. Iteratively identifying trace bottlenecks (kernel launch overhead, host-device copy stalls) guides targeted optimizations like kernel fusion and pinned memory.
+**Systems lesson**: Capture the kernel sequence in a CUDA Graph and repeat the trace under the same load. If the gaps between kernels shrink but the GPU still waits for preprocessed inputs, test an additional preprocessing worker. After each change, compare the p99 latency and the remaining idle intervals with the original trace.
 
 :::
 
@@ -4657,11 +4657,11 @@ Serving traces show three recurring signatures:
 
 : **Node-Level Optimization Impact**: Illustrative ranges for matching techniques to measured bottlenecks. Realized gains and implementation cost depend on the model, runtime, hardware, and workload. {#tbl-optimization-impact tbl-colwidths="[18,22,17,20,23]"}
 
-This diagnostic hierarchy ensures engineering resources address structural bottlenecks along the entire request path rather than applying isolated micro-optimizations. A four-level audit checkpoint structures this prioritization from external service boundaries down to device kernels.
+This diagnostic hierarchy ensures engineering resources address structural bottlenecks along the entire request path rather than applying isolated micro-optimizations. Examining the outermost stages first avoids tuning a kernel whose share of the request is too small to matter.
 
 ::: {#chk-model-serving-optimization-hierarchy .callout-checkpoint title="The optimization hierarchy"}
 
-Optimizing inference follows the request path from the outside in across four structural levels:
+Optimizing inference follows the request path from the outside in across four structural levels. For the reference ResNet-50 request, explain what should be measured at each level and what result would justify a change there:
 
 - [ ] **System budget**: Partition the end-to-end latency budget between network transit, host application processing, queueing delay, and kernel execution, and verify compliance with per-stage timing measurements.
 - [ ] **Application level**: Determine whether the arrival stream and latency budget permit batching, and test whether the gain in service capacity outweighs formation and resource-queue waiting.
@@ -6817,7 +6817,7 @@ class FallacySkewCalc:
 
 **Fallacy**: *Training accuracy guarantees serving accuracy.*
 
-Engineers assume identical model weights preserve validation-set performance\index{Training-serving skew!serving accuracy fallacy}. In production, preprocessing differences can shift inputs outside the training distribution. @Sec-model-serving-trainingserving-skew-7b99 explains how resize interpolation, numerical precision, and feature timing can create skew despite identical weights. Validation accuracy holds only over the population it sampled (principle \ref{pri-verification-gap}), and a serving path that transforms inputs differently presents the model with a different population. The illustrative scenario here drops from `{python} FallacySkewCalc.fs_val_acc_pct_str` to `{python} FallacySkewCalc.fs_prod_acc_pct_str`, a `{python} FallacySkewCalc.fs_acc_drop_str` loss; these values are not a reported production incident. Production systems require consistent preprocessing and task-quality monitoring because latency and exception checks cannot detect this failure.
+Engineers assume identical model weights preserve validation-set performance\index{Training-serving skew!serving accuracy fallacy}. In production, preprocessing differences can shift inputs outside the training distribution. @Sec-model-serving-trainingserving-skew-7b99 shows how differences in resize interpolation, channel order, and normalization constants can create skew despite identical weights. Validation accuracy holds only over the population it sampled (principle \ref{pri-verification-gap}), and a serving path that transforms inputs differently presents the model with a different population. The illustrative scenario here drops from `{python} FallacySkewCalc.fs_val_acc_pct_str` to `{python} FallacySkewCalc.fs_prod_acc_pct_str`, a `{python} FallacySkewCalc.fs_acc_drop_str` loss; these values are not a reported production incident. Production systems require consistent preprocessing and task-quality monitoring because latency and exception checks cannot detect this failure.
 
 :::
 
