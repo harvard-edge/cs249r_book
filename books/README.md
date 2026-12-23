@@ -237,12 +237,11 @@ books/
 │   ├── binder/            project manifest (binder.yaml), editorial rules (rules/), and ratchet baselines (baselines/)
 │   └── .lycheeignore      book-specific link-check exclusion patterns
 ├── _extensions/           Quarto extensions (they must sit at the project root)
-├── index-vol1.qmd …       per-volume landing pages for the website
 ├── references*.bib        bibliographies (Volumes I and II share references.bib)
 └── _build/                render output; gitignored and safe to delete
 ```
 
-A chapter lives at `books/vol<N>/<NN_chapter>/<NN_chapter>.qmd`, and there is no other copy of it. See [`docs/REPO_LAYOUT.md`](../docs/REPO_LAYOUT.md) for how this folder fits into the rest of the repository.
+Each volume's website homepage is `books/vol<N>/index.qmd`. A chapter lives at `books/vol<N>/<NN_chapter>/<NN_chapter>.qmd`, and there is no other copy of it. See [`docs/REPO_LAYOUT.md`](../docs/REPO_LAYOUT.md) for how this folder fits into the rest of the repository.
 
 ## Quick Start
 

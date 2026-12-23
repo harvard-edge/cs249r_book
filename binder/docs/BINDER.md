@@ -631,7 +631,7 @@ The binder automatically manages Quarto configurations:
 - **`books/config/_quarto-epub-volN.yml`**: EPUB build configuration (`vol1`–`vol4`)
 - **`books/_quarto.yml`**: Generated copy of the active configuration; its first line names the source file
 
-**Important**: Binder copies the chosen configuration to `books/_quarto.yml` and generates `books/index.qmd` before each volume build. Volume IV sources live inside `books/vol4/`: `books/vol4/index.qmd` supplies the HTML homepage, and `books/vol4/frontmatter/about.qmd` supplies the PDF/EPUB preface. Volumes I–III retain `books/index-volN.qmd`. Both root copies are regenerated on every build and gitignored; edit the canonical sources, never the copies.
+**Important**: Binder copies the chosen configuration to `books/_quarto.yml` and generates `books/index.qmd` before each volume build. The source is the volume's homepage, `books/volN/index.qmd`. For the Volume IV PDF and EPUB it is the preface, `books/vol4/frontmatter/about.qmd`. Both root copies are regenerated on every build and gitignored; edit the canonical sources, never the copies.
 
 Use `./binder/binder switch <format>` to change the active configuration.
 

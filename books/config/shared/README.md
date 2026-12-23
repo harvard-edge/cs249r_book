@@ -30,21 +30,21 @@ or copy by hand:
 
 ### Per-volume landing pages
 
-Volume IV keeps its authored entry-point content inside the volume:
+Every volume keeps its entry-point content inside the volume:
 
 | Format | Source copied to `books/index.qmd` |
 |---|---|
-| HTML | `books/vol4/index.qmd` |
-| PDF / EPUB | `books/vol4/frontmatter/about.qmd` |
+| HTML | `books/volN/index.qmd`, the homepage |
+| PDF / EPUB, when the config lists `volN/frontmatter/about.qmd` (Volumes I–III) | `books/volN/index.qmd`, which is HTML only and prints nothing |
+| PDF / EPUB otherwise (Volume IV) | `books/volN/frontmatter/about.qmd`, the preface |
 
-The HTML site renders the preface separately from the homepage. PDF and EPUB
-include it only through `index.qmd`, with no second `about.qmd` chapter.
-Volumes I–III retain `books/index-volN.qmd` as their source for every format.
+Either way the preface appears once. Volumes I–III print it after the dedication
+or foreword; Volume IV opens with it.
 
 Local Binder and Linux/Windows CI call the same generator,
 `binder/cli/core/volume_index.py`. It creates a fresh copy rather than a symlink,
 and removes legacy symlinks before copying so a build cannot overwrite their
-targets. Root-relative asset paths keep the Volume IV homepage valid when
+targets. Root-relative asset paths keep each homepage valid when
 rendered through the generated root entry point.
 
 **Never commit or edit `books/index.qmd`** (symlink *or* regular file). The

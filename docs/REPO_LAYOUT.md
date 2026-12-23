@@ -53,13 +53,13 @@ codespell, and lint settings), and `.pre-commit-config.yaml`.
 ```
 books/
   vol1/ … vol4/       one directory per volume and one subdirectory per chapter
-                      (vol1/01_introduction/01_introduction.qmd), plus parts/
+                      (vol1/01_introduction/01_introduction.qmd), plus parts/;
+                      volN/index.qmd is the volume's website homepage
   shared/             material more than one volume uses
     frontmatter/  backmatter/  _includes/  assets/  tex/  filters/
     scripts/  publish/  calc/  media/  studysheet/
   config/             _quarto-{html,pdf,epub}-vol{1..4}.yml, binder/, taxonomy-scope.yml, and shared YAML fragments
   _extensions/        Quarto extensions (they must sit at the project root)
-  index-vol1.qmd …    per-volume landing pages for Volumes I–III (Volume IV uses vol4/index.qmd for HTML and vol4/frontmatter/about.qmd for PDF/EPUB; there is no books/index-vol4.qmd)
   references.bib      volume bibliography (canonical master lives in bibs/references.bib)
   _build/             render output; gitignored and disposable
 ```
@@ -67,9 +67,7 @@ books/
 Paths inside `books/config/*.yml` are relative to `books/`. Quarto reads only
 `books/_quarto.yml`, so the binder copies the chosen config there before each
 build and generates `books/index.qmd` from the volume's entry point
-(`books/index-vol1.qmd`–`books/index-vol3.qmd` for Volumes I–III;
-`books/vol4/index.qmd` for Volume IV HTML and `books/vol4/frontmatter/about.qmd`
-for Volume IV PDF/EPUB). Both copies are gitignored, and the first line of
+(`books/volN/index.qmd`; for Volume IV PDF/EPUB, `books/vol4/frontmatter/about.qmd`). Both copies are gitignored, and the first line of
 `_quarto.yml` names the file it came from.
 
 ## binder/

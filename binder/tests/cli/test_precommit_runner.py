@@ -244,7 +244,7 @@ def test_book_check_all_matched_files_fit_single_xargs_batch() -> None:
 
 def test_staged_partition_distinguishes_chapter_entry_and_volume_buckets(tmp_path: Path) -> None:
     books = tmp_path / "books"
-    entry_qmd = books / "index-vol1.qmd"
+    entry_qmd = books / "vol1" / "index.qmd"
     vol1_ch = books / "vol1" / "01_intro" / "01_intro.qmd"
     vol4_ch = books / "vol4" / "01_case" / "01_case.qmd"
     vol1_not = books / "vol1" / "frontmatter" / "notation.qmd"
@@ -466,7 +466,7 @@ def test_fault_injection_refs_math_code_figures(tmp_path: Path, capsys) -> None:
 
 def test_fault_injection_pdf_entry_numbering_unfiltered_raw_qmds(tmp_path: Path, capsys) -> None:
     books = tmp_path / "books"
-    entry = books / "index-vol1.qmd"
+    entry = books / "vol1" / "index.qmd"
     entry.parent.mkdir(parents=True)
     entry.write_text("---\ntitle: Volume I\nnumber-sections: false\n---\n\nLanding.\n", encoding="utf-8")
 

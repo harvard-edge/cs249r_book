@@ -266,9 +266,6 @@ class ConfigManager:
         if not self.active_index.is_file():
             return None
         content = self.active_index.read_bytes()
-        for index_candidate in sorted(self.book_dir.glob("index-*.qmd")):
-            if index_candidate.is_file() and volume_index_bytes(self.book_dir, index_candidate) == content:
-                return index_candidate.relative_to(self.book_dir).as_posix()
         for vol_dir in self.book_dir.iterdir():
             if vol_dir.is_dir() and vol_dir.name.startswith("vol"):
                 for rel in ("index.qmd", "frontmatter/about.qmd"):

@@ -1,6 +1,6 @@
 """The page that starts a volume does not turn off numbering for the whole PDF.
 
-Bad: ``number-sections: false`` at the top level of ``index-vol1.qmd``.
+Bad: ``number-sections: false`` at the top level of ``vol1/index.qmd``.
 Good: the same setting under ``format: html:``.
 
 In a PDF, the settings of this page apply to the whole book. With numbering off, every
@@ -15,7 +15,7 @@ from typing import Iterator
 from binder.topics.check import Check, Finding, Page
 from binder.topics.structure.markdown import front_matter
 
-_ENTRY_PAGE = re.compile(r"(^|/)(index-vol\d\.qmd|vol\d/index\.qmd|vol\d/frontmatter/about\.qmd)$")
+_ENTRY_PAGE = re.compile(r"(^|/)(vol\d/index\.qmd|vol\d/frontmatter/about\.qmd)$")
 _NUMBERING_OFF = re.compile(r"number-sections:\s*false\s*")
 
 
@@ -46,5 +46,5 @@ CHECK = Check(
     note="a volume's first page keeps numbering on in the PDF",
     skip=("/_build/",),
     # Named in full, because a search for chapters leaves these pages out.
-    suffix=(*(f"index-vol{number}.qmd" for number in range(1, 5)), "index.qmd", "about.qmd"),
+    suffix=("index.qmd", "about.qmd"),
 )

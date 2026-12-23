@@ -43,7 +43,7 @@ CASES = {
         "number-offset", "vol1/03_a/notes.qmd", settings("number-offset: [4]"), []),
 
     "numbering off": (
-        "pdf-entry-numbering", "index-vol1.qmd", settings("number-sections: false"),
+        "pdf-entry-numbering", "vol1/index.qmd", settings("number-sections: false"),
         [(3, "pdf_entry_number_sections_off")]),
     "numbering off in html": (
         "pdf-entry-numbering", "vol4/index.qmd", settings("    number-sections: false"), []),
