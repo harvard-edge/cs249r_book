@@ -270,7 +270,7 @@ The best unguided result among models released in 2024 was `{python} CybenchCapa
 
 ### Untrusted input and execution reach {#sec-vol3-sandboxes-cohabitation}
 
-The planted README payload is an instance of indirect prompt injection\index{Indirect prompt injection}, in which attacker-controlled material encountered as task data attempts to redirect model execution [@greshake2023not]. Language models cannot reliably separate control instructions from untrusted data in their input context, and adversarial evaluation can bound the resulting attack success rate but never certify it as zero (@sec-vol3-security-adaptive-attack-testing). While interface-level mechanisms such as message roles and provenance labels help structure conversational context, they do not enforce operating system protections. The sandbox runtime must maintain strict isolation boundaries even when the model faithfully obeys a hostile instruction. Unsafe proposals also arise routinely without an active adversary; an unintended command-line flag, a misspelled path, or a mistaken target directory produces identical operational damage. A production vulnerability in a commercial coding agent illustrates how quickly text-based admission checks collapse when decoupled from low-level isolation.
+The planted README payload is an instance of indirect prompt injection\index{Indirect prompt injection}, in which attacker-controlled material encountered as task data attempts to redirect model execution [@greshake2023not]. Language models cannot reliably separate control instructions from untrusted data in their input context, and adversarial evaluation can bound the resulting attack success rate but never certify it as zero (@sec-vol3-security-adaptive-attack-testing). While interface-level mechanisms such as message roles and provenance labels help structure conversational context, they do not enforce operating system protections. The sandbox runtime must maintain strict isolation boundaries even when the model faithfully obeys a hostile instruction. Unsafe proposals also arise routinely without an active adversary; an unintended command-line flag, a misspelled path, or a mistaken target directory produces identical operational damage. An approval prompt that asks the user to confirm each command before it runs is a natural safeguard against both kinds of proposal, but it too acts only on the text of the command.
 
 ::: {.column-margin .margin-pointer}
 ↪ Why a language model cannot separate control instructions from untrusted data in its input is developed in @sec-vol3-security-injection-entry-points.
@@ -934,7 +934,7 @@ These two ratios point to three storage rules:
 
 - Large test fixtures, model weights, and compiler binaries should remain strictly read-only whenever tasks do not require in-place mutation. Read-only mounts prevent inadvertent copy-up operations while allowing multiple concurrent sandboxes to share host page-cache entries.
 - Build outputs, compiler intermediate files, and execution logs should write directly to dedicated, bounded scratch storage rather than triggering copy-up chains within the primary workspace overlay.
-- Localized edits on very large files or databases belong on block-level snapshotting or extent-sharing filesystems. Copy-on-write saves most I/O when an agent mutates a minor fraction of the workspace, and its performance advantage diminishes rapidly as modifications approach the size of the base image.
+- Localized edits on very large files or databases belong on block-level snapshotting or extent-sharing filesystems.
 
 Even with copy-on-write efficiency, private task storage still needs hard bounds because runaway build logs, recursive file generation, or bloated cache directories can fill a host drive in seconds. The runtime therefore enforces quotas on both storage bytes and inode counts alongside I/O rate limits, surfacing any quota breach as an explicit resource-exhaustion error rather than letting a tool call fail with partial writes or corrupted state. Those per-workspace caps must also feed into host-level admission control, since dozens of sandboxes that each stay within a 10 GB quota can still exhaust a shared physical drive unless aggregate allocation is bounded.
 
@@ -1085,7 +1085,7 @@ $$
 \PoolResidentMemory = \TemplateSharedMemory + \ActiveLeaseCount \, \LeaseDirtyMemory + \StandbyReserveCount \, \StandbyInstanceMemory
 $$ {#eq-vol3-pool-memory}
 
-The equation combines mean active guest pages with the configured standby allowance; it is not an instantaneous bound. It excludes waiting demand, transient restores, quarantine, and host monitor, page-table, and control state. A real budget also sets aside headroom. Napkin math \ref{nbk-08-reserve-from-arrival-rate} applies these sizing relationships to a steady arrival stream.
+The equation combines mean active guest pages with the configured standby allowance; it is not an instantaneous bound. It excludes waiting demand, transient restores, quarantine, and host monitor, page-table, and control state. A real budget also sets aside headroom. Because lease duration sets the active count while restore latency sets the reserve, the two must be estimated separately for a steady arrival stream (napkin math \ref{nbk-08-reserve-from-arrival-rate}).
 
 [^fn-square-root-staffing]: **Square-root staffing**\index{Square-root staffing}: The reserve rule has the form of the square-root staffing rule for many-server queues, which provisions the mean load plus a margin proportional to its square root. @halfin1981heavy showed that holding the margin's coefficient fixed keeps the probability of waiting at a stable value strictly between zero and one as the offered load grows. The relative margin shrinks as $1/\sqrt{\ArrivalRate \InstanceReplenishTime}$. That resemblance motivates a sizing screen; the many-server waiting theorem does not establish a miss guarantee for this replenishment policy.
 
@@ -1207,7 +1207,7 @@ class SandboxPoolReserve:
 *`{python} SandboxPoolReserve.reserve_cap_str` standby instances meet the request-level target only while restore stays fast.*
 :::
 
-While steady Poisson arrivals provide a baseline for continuous operations, agent workloads frequently experience sudden synchronized surges, such as a continuous-integration suite launching parallel repair tasks. A burst also breaks an assumption behind @eq-vol3-pool-reserve, because a host can run only a fixed number of restores at once, so replenishments queue instead of all finishing within $\InstanceReplenishTime$. Napkin math \ref{nbk-08-sizing-a-pre-warmed-microvm-pool} analyzes a deterministic burst under that limit to trace standby consumption, queue draining, and memory budgeting when arrival volume temporarily outstrips replenishment capacity.
+While steady Poisson arrivals provide a baseline for continuous operations, agent workloads frequently experience sudden synchronized surges, such as a continuous-integration suite launching parallel repair tasks. A burst also breaks an assumption behind @eq-vol3-pool-reserve, because a host can run only a fixed number of restores at once, so replenishments queue instead of all finishing within $\InstanceReplenishTime$. The steady-state miss probability then no longer describes how long a task waits, and the wait must be traced from the burst size, the reserve, and the restore concurrency (napkin math \ref{nbk-08-sizing-a-pre-warmed-microvm-pool}).
 
 ```{python}
 #| echo: false
@@ -1312,7 +1312,7 @@ An exhausted reserve must trigger explicit queueing, deferral, or rejection sign
 
 The pool equations and the reset contract answer each of these.
 
-- [ ] **Active-lease estimate**: Arrivals double while trajectories become half as long. Estimate the change in mean active leases, and name which term of @eq-vol3-pool-memory moves.
+- [ ] **Active-lease estimate**: Arrivals double while trajectories become half as long. Estimate the change in mean active leases, and name which term of @eq-vol3-pool-memory moves when the reserve is resized for the same miss target.
 - [ ] **Reserve sensitivity**: Snapshot restore takes an order of magnitude longer. Estimate $\ArrivalRate \InstanceReplenishTime$ from the inputs of napkin math \ref{nbk-08-reserve-from-arrival-rate} and compare the minimum reserves that meet the request-level miss target at the baseline and tenfold lead times.
 - [ ] **Reset coverage**: A reclaimed instance passed a scan for leftover files, but a daemon from the previous lease still holds a socket. Which state domain of @tbl-vol3-reset-architectures failed, and may the instance return to standby?
 
