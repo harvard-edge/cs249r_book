@@ -38,7 +38,7 @@ python3 books/shared/studysheet/build.py books/vol1/01_introduction/introduction
 ```
 
 The build regenerates the numbers, runs lualatex, and fails a sheet that is not exactly two pages,
-leaves less than 24 pt free at the foot of any column, runs a key idea past three lines, or has an
+leaves less than 24 pt free at the foot of any column, runs a key idea past four lines, or has an
 overfull box.
 `binder/tests/book/test_studysheet.py` checks every sheet without LaTeX.
 
@@ -58,7 +58,9 @@ volume's sheets combined in book order as `MLSysBook-StudySheets-VolN.pdf`.
 
 **Live volumes** are `LIVE_VOLUMES` in `build.py`, kept equal to the slides' list (a test checks).
 A released volume's links point at `studysheets-latest`; an unreleased volume's point at
-`studysheets-dev`, which only the dev preview shows. To release a volume, add it there and in
+`studysheets-dev`, which only the dev preview shows. Until then its
+sheets are drafts: each page carries a DRAFT watermark and header label, and the links say so.
+To release a volume, add it there and in
 `slides-publish-live.yml`, then publish the sheets before the book.
 
 **Links.** Under each chapter title the online book shows "For this chapter: Lecture slides ·

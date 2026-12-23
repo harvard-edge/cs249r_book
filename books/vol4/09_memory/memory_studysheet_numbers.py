@@ -24,18 +24,14 @@ def numbers() -> dict:
     # ---- Front: predict and update on the rack-end range (chapter: AisleKalman)
     fusion = Scenarios.WarehouseRackEndRangeFusion
     kf = fusion.result
-    sig_prior = fusion.prior_sigma.to("mm").magnitude
-    sig_w = kf.process_sigma.to("mm").magnitude
     sig_pred = round(kf.predicted_sigma.to("mm").magnitude, 1)
     sig_lidar = rm.lidar.range_precision_max.to("mm").magnitude
     g1 = kf.first_gain
     assert abs(g1 - kf.predicted_sigma.magnitude ** 2 / (kf.predicted_sigma.magnitude ** 2 + sig_lidar ** 2)) < 1e-9
-    n.update(sigprior=f(sig_prior, 0), sigw=f(sig_w, 0), sigpred=f(sig_pred, 1), siglidar=f(sig_lidar, 0),
-             glidar=f(g1, 2), siglidarpost=f(kf.first_sigma.to("mm").magnitude, 1),
-             sigfused=f(kf.fused_sigma.to("mm").magnitude, 1), misshift=f(kf.misdated_shift.to("mm").magnitude, 0),
-             missigmas=f(kf.misdated_shift_sigmas, 0))
+    n.update(sigpred=f(sig_pred, 1), sigfused=f(kf.fused_sigma.to("mm").magnitude, 1),
+             misshift=f(kf.misdated_shift.to("mm").magnitude, 0))
 
-    # ---- Front tiles and worked example: free space ahead of the hull at the rack end
+    # ---- Worked example: free space ahead of the hull at the rack end
     # (chapter: RackEndBelief, Scenarios.WarehouseRackEndFreeSpace)
     fs = Scenarios.WarehouseRackEndFreeSpace.result
     dloc = aisle.delta_loc.to("mm").magnitude
@@ -93,12 +89,13 @@ def numbers() -> dict:
     t2 = (-vd + math.sqrt(vd ** 2 + 2 * ad * slack2)) / ad * 1e3  # ms
     t2cv = slack2 / vd * 1e3
     n.update(qrtol=f(rtol2, 2), qslack=f(slack2, 1), qdisc=f(vd ** 2 + 2 * ad * slack2, 0),
-             qroot=f(math.sqrt(vd ** 2 + 2 * ad * slack2), 2), qtlatch=f(t2, 1), qtcv=f(t2cv, 1),
+             qtlatch=f(t2, 1), qtcv=f(t2cv, 1),
              qover=f(round(t2cv, 1) - round(t2, 1), 1))
 
     # ---- Mistake: a stale camera-to-slot edge on the current wrist (chapter: LatchTransformStaleness)
     stale_s = Scenarios.LatchSlotStaleWristTransform
-    st = stale_s.result
+    # First-order form (no disturbance acceleration), as in key idea 5 and the chapter's cell.
+    st = stale_s.variant(belief=stale_s.belief.variant(growth_acceleration=None)).result
     n.update(wframe=f(st.interval.to("ms").magnitude, 1), drift=f(st.drift_term.to("mm").magnitude, 2),
              lever=f(st.lever_term.to("mm").magnitude, 2), etool=f(st.total.to("mm").magnitude, 2),
              rarm=f(stale_s.lever.to("mm").magnitude, 0), omega=f(stale_s.angular_rate.to("rad/s").magnitude, 2),
@@ -108,17 +105,15 @@ def numbers() -> dict:
     # ---- Mistake: frozen transform restamped by the middleware (chapter: MemoryFrozenTransform)
     fz_s = Scenarios.ConveyorMugFrozenTransform
     fz = fz_s.result
-    mug = Scenarios.ConveyorMugHandleBelief.result
     n.update(repub=f(fz.republish_rate.to("Hz").magnitude, 0), fresh=f(fz_s.freshness_threshold.to("ms").magnitude, 0),
              window=f(fz_s.window.to("ms").magnitude, 0), vbelt=f(aisle.v_conveyor.to("m/s").magnitude, 1),
-             frozenerr=f(fz.error.to("mm").magnitude, 0), grasptol=f(aisle.grasp_tolerance.to("mm").magnitude, 0),
-             mughorizon=f(mug.horizon.to("ms").magnitude, 0))
+             frozenerr=f(fz.error.to("mm").magnitude, 0), grasptol=f(aisle.grasp_tolerance.to("mm").magnitude, 0))
 
     # ---- Q1: ASSUMED a dusty lidar window doubles the range spread; same predicted prior
     sig_l1 = 2 * sig_lidar
     g_q1 = sig_pred ** 2 / (sig_pred ** 2 + sig_l1 ** 2)
     sig_q1 = math.sqrt(1 - round(g_q1, 3)) * sig_pred
-    n.update(qsiglidar=f(sig_l1, 0), qgain=f(g_q1, 3), qsigpost=f(sig_q1, 1))
+    n.update(qsiglidar=f(sig_l1, 0), qgain=f(g_q1, 3), qgainc=f(1 - round(g_q1, 3), 3), qsigpost=f(sig_q1, 1))
     # Q1 evidence: ASSUMED mean square of 200 innovations; NIS from the printed rounded spreads
     nis_count, nu2_mean = 200, 12000.0
     s_innov = round(sig_pred, 1) ** 2 + round(sig_l1, 0) ** 2
@@ -131,9 +126,9 @@ def numbers() -> dict:
     cq = cq_s.result
     mcu = rm.permission_mcu.memory
     tq = cq.query_time.to("us").magnitude
-    bw = mcu.sram_bandwidth.to("GB/s").magnitude
+    clock = rm.permission_mcu.compute.clock_rate.to("MHz").magnitude
     cell = cq_s.esdf_cell_bytes.to("B").magnitude
-    reads = tq * 1e-6 * bw * 1e9 / cell
+    reads = tq * clock  # us x MHz = cycles, at most one cell checked per cycle
     assert abs(reads - cq.reads_budget) < 1e-6
     rh = cq_s.hull_radius.to("m").magnitude
     p2, p5 = (q.to("m").magnitude for q in cq_s.pitches[:2])
@@ -146,8 +141,8 @@ def numbers() -> dict:
     assert abs(esdf5 - cq.rows[5].esdf_bytes.to("kB").magnitude) < 1e-6
     sram_mib = mcu.sram_capacity.to("MiB").magnitude
     sram_mb = mcu.sram_capacity.to("MB").magnitude
-    n.update(tquery=f(tq, 0), sramgbs=f(bw, 1), cellbytes=f(cell, 0), reads=f(reads, 0), rhull=f(rh, 2),
-             reach=f(reach, 2), occfive=f(occ5, 0), slab=f(vol, 2), esdffive=f(esdf5, 0), esdftwo=f(esdf2, 2),
+    n.update(tquery=f(tq, 0), mcuclock=f(clock, 0), cellbytes=f(cell, 0), reads=f(reads, 0), rhull=f(rh, 2),
+             occfive=f(occ5, 0), slab=f(vol, 2), esdffive=f(esdf5, 0), esdftwo=f(esdf2, 2),
              srammib=f(sram_mib, 0), srammb=f(sram_mb, 2), trilinear=f(cq_s.trilinear_reads, 0),
              pitchfive=f(p5, 2), pitchfivecm=f(p5 * 100, 0), pitchtwocm=f(p2 * 100, 0))
 
@@ -156,8 +151,7 @@ def numbers() -> dict:
     b = b_s.result
     n.update(freading=f(b_s.reading.to("N").magnitude, 0), fsigma=f(b_s.reported_sigma.to("N").magnitude, 2),
              frate=f(b_s.drift_rate.to("N/min").magnitude, 1), fspan=f(b_s.span.to("min").magnitude, 0),
-             fshift=f(b.shift.to("N").magnitude, 0), ftrue=f(b.true_value.to("N").magnitude, 0),
-             flost=f(b.lost_share * 100, 0), fexcite=f(b_s.excitation.to("ms").magnitude, 0))
+             fshift=f(b.shift.to("N").magnitude, 0), ftrue=f(b.true_value.to("N").magnitude, 0))
     return n
 
 

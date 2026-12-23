@@ -73,7 +73,6 @@ def numbers() -> dict:
              reviewmin=fx(review_min, 0), reviewrate=fx(rate, 0),
              cattempt=fx(c_attempt, 2), pacc=pct(p_acc), paccfrac=fx(p_acc, 2), ceff=fx(c_eff, 2),
              modelshare=pct(model_share, 1), approvalshare=pct(approval_share, 1),
-             othershare=pct((c_env + c_assess) / c_attempt, 1),
              cgrown=fx(c_grown, 2), pneed=pct(p_need, 1),
              pbad=pct(p_bad), impact=f"{impact:,.0f}", loss=fx(loss, 0), lossmult=fx(loss_mult, 0))
 
@@ -102,7 +101,7 @@ def numbers() -> dict:
     win = SC.HalvedHealthWindow
     widen = 1 / math.sqrt(win.window_share)
     check(win.window_share == 0.5, "The shorter window gives half as many samples")
-    n.update(windowshare=fx(win.window_share, 1), widen=fx(widen, 2), widenradicand=fx(1 / win.window_share, 0))
+    n.update(widen=fx(widen, 2), widenradicand=fx(1 / win.window_share, 0))
 
     # ---- Check yourself
     # Q1 ASSUMED: the same check (misses 10 percent of valid, passes 5 percent of invalid), 10 percent valid;
@@ -115,6 +114,11 @@ def numbers() -> dict:
     n.update(qvalid=pct(q_valid), qinvalid=pct(q_inv, 1), qtarget=pct(q_target),
              qfamax=pct(q_fa_max, 3), qfafold=fx(fa / q_fa_max, 1),
              qpassvalid=fx(q_valid * va, 3), qpassinvalid=fx((1 - q_valid) * fa, 3))
+    # Q1(b) in two steps: the most invalid candidates that may pass, then that amount over the invalid share
+    q_pass_max = r(q_target * r(q_valid * va, 3) / (1 - q_target), 6)
+    near(r(q_pass_max / (1 - q_valid), 5), r(q_fa_max, 5), 1e-12)     # reproduces from the printed 0.004737
+    n.update(qtargetfrac=fx(q_target, 2), qkeepfrac=fx(1 - q_target, 2), qinvalidfrac=fx(1 - q_valid, 2),
+             qpassmax=fx(q_pass_max, 6))
     return n
 
 

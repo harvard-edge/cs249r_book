@@ -34,7 +34,7 @@ def numbers() -> dict:
     loss = 1 - got / rate
     assert abs(loss - f.feeding_loss()) < 1e-9
     n.update(rate=c(rate), jpgkb=c(jpg_kb), disk=c(disk), need=c(need),
-             got=c(got), loss=f"{loss * 100:.0f}", ratiopct=f"{got / rate * 100:.0f}")
+             got=c(got), loss=f"{loss * 100:.0f}")
 
     # ---- Your turn: same disk, but a cache of pre-decoded FP32 tensors (224x224x3 x 4 bytes)
     dec_kb = f.decoded_sample.to("kB").magnitude
