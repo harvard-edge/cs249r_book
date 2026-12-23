@@ -60,6 +60,16 @@ def page_count(pdf_path: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+def copy_properties(pdf_path: str, prs) -> None:
+    """Copy title, author, and subject (which names the slides release) from
+    the PDF to the PowerPoint file properties."""
+    out = subprocess.run(["pdfinfo", pdf_path], capture_output=True, text=True).stdout
+    for key in ("Title", "Author", "Subject"):
+        m = re.search(rf"^{key}:[ \t]*(\S.*)$", out, re.M)
+        if m:
+            setattr(prs.core_properties, key.lower(), m.group(1).strip()[:255])
+
+
 def _rejoin_lines(lines: list[str]) -> str:
     """Join wrapped lines inside a paragraph, fixing soft end-of-line hyphens."""
     out = ""
@@ -243,6 +253,7 @@ def convert_pdf_to_pptx(pdf_path: str, pptx_path: str, dpi: int = 300) -> dict:
         prs = Presentation()
         prs.slide_width = Inches(13.333)
         prs.slide_height = Inches(7.5)
+        copy_properties(pdf_path, prs)
 
         notes = read_notes(pdf_path, len(images))
         for k, img_path in enumerate(images):

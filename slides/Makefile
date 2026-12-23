@@ -352,6 +352,15 @@ kit:
 # One deck in any volume, safe to run for many decks at once: converts only
 # this deck's SVGs (and its volume's kit), then builds the presenting PDF.
 #   make deck V=2 D=06_distributed_training
+# Record the release version that every deck prints and stores in its file
+# properties: make stamp VERSION=0.2.0. The publish workflow runs this; delete
+# assets/release.tex to go back to development copies.
+.PHONY: stamp
+stamp:
+	@echo "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || { echo "Usage: make stamp VERSION=X.Y.Z"; exit 1; }
+	@printf '\\def\\mlsysrelease{%s}\n\\def\\mlsysreleasedate{%s}\n' "$(VERSION)" "$$(LC_ALL=C date -u '+%B %Y')" > assets/release.tex
+	@echo "  ✓ assets/release.tex: v$(VERSION)"
+
 deck-svgs:
 	@find vol$(V)/$(D) assets/kit/vol$(V) -name "*.svg" 2>/dev/null | while read svg; do \
 		pdf="$${svg%.svg}.pdf"; \
