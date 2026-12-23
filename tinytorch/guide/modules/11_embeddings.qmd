@@ -4,13 +4,13 @@ module: 11_embeddings
 notebook: embeddings
 ---
 
-Embeddings are the largest single tensor in most language models (GPT-3's 2.3 GB) but every forward pass only touches a handful of rows. That makes them a row-sparse scatter/gather problem, not a matmul, and it puts them squarely in the memory-bandwidth regime of the roofline. This module builds the lookup table, the positional encodings, and the scatter-add backward pass that every transformer input layer depends on.
+An embedding table stores one vector for each token ID. If a sentence uses the same token twice, both places read the same row, and during training that row must receive the gradient from both. In this module you write the lookup, the backward pass that adds those gradients together, and the vectors that tell the model where each token sits in the sentence.
 
 :::{.callout-note title="Module Info"}
 
-**ARCHITECTURE TIER** | Difficulty: ●●○○ | Time: 3-5 hours | Prerequisites: 01-08, 10
+**ARCHITECTURE TIER** | Difficulty: ●●○○ | Time: 3-5 hours | Prerequisites: 01-10
 
-**Prerequisites: Modules 01-08 and 10** means you should understand:
+`tito` asks for every earlier module. This one uses:
 
 - Tensor operations (shape manipulation, matrix operations, broadcasting)
 - Training fundamentals (forward/backward, optimization)
@@ -23,9 +23,9 @@ If you can explain how a tokenizer converts "hello" to token IDs and how to mult
 
 ## Overview
 
-Neural networks operate on vectors. Language is made of tokens. Embeddings are how the two meet: a learnable lookup table that turns each integer token ID into a dense vector, so the rest of the network can do calculus on it.
+Your tokenizer from Module 10 produces IDs like `[42, 7, 15]`. The numbers are labels, so multiplying them by a weight would mean nothing. An embedding layer uses each ID to pick a row from a table of vectors, and training adjusts those rows.
 
-Your tokenizer from Module 10 produces IDs like `[42, 7, 15]`. By the end of this module you have built the layer that turns those IDs into vectors (the same layer sitting at the input of every transformer from BERT to GPT-6) and the positional encodings that tell the network *where* in the sequence each token lives.
+The lookup says nothing about order. Without more information, "dog bites man" and "man bites dog" give the same three vectors. Positional encodings fix this by adding a vector that depends on where each token sits. You will build both parts, and you will measure how the memory of the table grows with the vocabulary.
 
 ## Commands
 
@@ -95,11 +95,11 @@ To keep this module focused, you will **not** implement:
 
 ## What's next
 
-You now have static geometry: every token ID maps to a fixed vector in space, with positional information added. But the embedding for "bank" is the same whether the next word is "river" or "loan", so the representation has no context. Module 12 answers that question.
+Every token ID now maps to a vector, with its position added. The vector for "bank" is still the same in "river bank" and "bank loan" apart from its position, because the lookup sees one token at a time.
 
 :::{.callout-note title="Up next: Module 12, Attention"}
 
-You will build scaled dot-product attention: the mechanism that lets every embedding look at every other embedding in the sequence and re-weight itself accordingly. Your static `(B, S, D)` embedding tensor becomes a *context-aware* `(B, S, D)` tensor where each position has been shaped by the rest of the sentence.
+You will write scaled dot-product attention, which lets each position combine information from the other positions it is allowed to see. The output has the same `(B, S, D)` shape as your embeddings, but the vector for "bank" now depends on the words around it.
 :::
 
 **Next:** [Module 12: Attention](12_attention.qmd)
@@ -108,7 +108,7 @@ You will build scaled dot-product attention: the mechanism that lets every embed
 
 | Module | What It Does | Your Embeddings In Action |
 |--------|--------------|--------------------------|
-| **12: Attention** | Context-aware representations | `attention(embed_layer(tokens))` produces query, key, value |
+| **12: Attention** | Context-aware representations | `attention(embed_layer(tokens))` returns one context-aware vector for each position |
 | **13: Transformers** | Decoder-only GPT stack | `GPT.forward(tokens)` embeds tokens and positions before the blocks |
 
 : **How embeddings feed into attention and transformer modules.** {#tbl-11-embeddings-downstream-usage}

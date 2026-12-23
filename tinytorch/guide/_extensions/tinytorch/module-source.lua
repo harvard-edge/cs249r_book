@@ -270,7 +270,7 @@ local function module_workflow(args, kwargs, meta)
   local md = table.concat({
     "```bash",
     "# first time",
-    "tito module start " .. nn,
+    "tito module start " .. nn .. " --exercise",
     "",
     "# later sessions",
     "tito module resume " .. nn,
@@ -279,7 +279,7 @@ local function module_workflow(args, kwargs, meta)
     "tito module complete " .. nn,
     "```",
     "",
-    "Your notebook is `modules/" .. module .. "/" .. notebook .. ".ipynb`.",
+    "Your notebook is `modules/" .. module .. "/" .. notebook .. ".ipynb`. Without `--exercise`, `start` creates a notebook that already contains the solutions.",
     "",
   }, "\n")
   return quarto.utils.string_to_blocks(md)

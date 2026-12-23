@@ -105,7 +105,7 @@ We're sharing TinyTorch early because we'd rather shape the direction with commu
       <td>📅 Hosted cloud GPU environments</td>
     </tr>
     <tr>
-      <td>✅ 1,700+ unit, CLI, integration, & milestone tests</td>
+      <td>✅ 2,200+ unit, CLI, integration, & milestone tests</td>
       <td>🔧 Binder / WebAssembly preview</td>
       <td>📅 Video walkthrough lectures</td>
     </tr>
@@ -367,7 +367,7 @@ TinyTorch/
 
 ## 🧪 Testing & Verification Architecture
 
-TinyTorch features an automated, multi-tiered test suite (~1,800 tests across 20 modules) engineered to catch defects early and deliver immediate educational feedback to learners.
+TinyTorch features an automated, multi-tiered test suite (~2,300 tests across 20 modules) engineered to catch defects early and deliver immediate educational feedback to learners.
 
 - **Three-Phase Module Testing (`tito module test <NN>`)**:
   1. **Phase 1: Inline Unit Tests** - Immediate assertion checks embedded directly within notebook cells.

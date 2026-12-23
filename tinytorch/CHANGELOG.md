@@ -13,6 +13,27 @@ for the canonical list.
 
 ## [Unreleased]
 
+- `tito nbgrader generate` now runs the module integration test inside its graded cell. Before this, the cell only defined the test, so every submission earned those points (400 of 1,915 across the 20 modules). Regenerate and re-release assignments to pick up the fix.
+- `tito nbgrader generate` no longer stages a notebook whose solution markers are gone, which could release typed answers.
+- `tito system update` now updates `tinytorch/extensions/` and `tinytorch/models/`, and names the folders it replaces. An existing install gets those two folders from the update after this one.
+- `tito setup` installs into the `.venv` it creates.
+
+## [0.2.4] — 2026-12-18
+
+- Student data safety: atomic progress and export files, backups on reset, `start --exercise` keeps the notebook, and `tito update` refuses folders that are not TinyTorch.
+
+## [0.2.3] — 2026-11-24
+
+- CUDA walkthrough (Extension 8) and a CUDA path in Milestone 07; Labs retired from the site.
+
+## [0.2.2] — 2026-11-06
+
+- Windows short-interval timing fix; clearer broadcasting explanation.
+
+## [0.2.1] — 2026-10-24
+
+- CUDA SGEMM extension; tools resolve from the virtual environment; native sources ship with the package; site dark mode.
+
 ## [0.2.0] — 2026-09-29
 
 **TinyTorch: From Tensors to Transformers.** The first minor release. The 20 modules now carry students from a strided tensor to a transformer that writes Python, and every milestone checks the student's own code against an independent reference before it counts as passed. This release adds the transformer-era milestones, a rebuilt lab guide and companion book, and removes every place we found where a test, a milestone, or CI reported success without checking anything.
@@ -170,7 +191,7 @@ Patch release focused on curriculum alignment, milestone updates, and platform r
 - **Autograd Cleanup** (M06 `autograd`): Cleaned up redundant code in the autograd layer and fixed broadcast-gradient tests.
 
 ### 🎓 Grading & Student Notebooks
-- **Notebook Validation**: Added automated checks to verify that graded notebook cells require active student implementation rather than awarding credit for pre-solved code.
+- **Notebook Validation**: Added a check that every graded module leaves at least one region for the student to implement. Some graded cells still test supplied scaffold code.
 - **Scaffolding Cleanup**: Stripped unnecessary docstring briefings from cells where solutions are intentionally provided, avoiding conflicting instructions for students.
 - **Classroom Schedule**: Aligned the official course timeline for Spring 2027.
 

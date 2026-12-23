@@ -9,31 +9,27 @@ title: "Milestone 06: MLPerf to Generative Serving (2018)"
 
 :::{.callout-tip title="What You'll Learn"}
 
-- The systematic optimization workflow: measure, optimize, validate, repeat
-- Why profiling before optimizing beats large rewrites
+- How to compare a changed model with its baseline on accuracy, storage, and time
 - How to distinguish modeled storage savings, measured accuracy, and measured latency
+- Why the same change helps one model and does little for another
 :::
 
 ## Overview
 
-This is the **Optimization Milestone**: the third act of the historical arc. The Foundation Milestones proved your training loop learns. The Architecture Milestones proved your layers match real data. This one proves your *optimization stack* (the Profiler in Module 14, Quantization in Module 15, Compression in Module 16, Acceleration in Module 17, KV-Cache in Module 18, and Benchmarking in Module 19) can evaluate and optimize, step by step, the entire **Architectural Triad** you built across the curriculum:
+In this milestone you compare changes to a digit classifier, a convolutional network, and a small transformer. For each model you start from a baseline, apply what you built in Modules 14 through 19, and measure what happened to its size, its outputs, and its speed.
 
-1. **DigitMLP** (Milestone 03): Dense, parameter-bound
-2. **SimpleCNN** (the Milestone 04 architecture, untrained here): Spatial, compute-bound
-3. **TinyGPT** (the Milestone 05 architecture, untrained here): Autoregressive, memory-bandwidth and prefix-bound
+1. **DigitMLP** is the network from Milestone 03, trained here. Its weights are most of its cost.
+2. **SimpleCNN** is a small two-layer CNN in the style of Milestone 04, untrained here. It has few weights and performs many operations with each.
+3. **TinyGPT** has the Milestone 05 architecture, untrained here. Generating text makes it repeat work on earlier tokens.
 
-By 2022, ML research was advancing faster than interactive deployment could keep up. Generative transformers like GPT-3 and ChatGPT put heavy pressure on inference serving systems. Teams faced models too slow and expensive to serve interactively, and vendor benchmark numbers used varying datasets, batch sizes, and accuracy floors.
+MLPerf, launched in 2018, made such comparisons possible across companies. Its benchmarks fix the model, the dataset, and the accuracy a submission must reach, so that measured times can be compared. This milestone borrows that approach for a classroom experiment, and its results are not MLPerf results.
 
-MLPerf established standardized evaluation: one protocol, one accuracy floor, and one set of reference models across CPUs, GPUs, and custom accelerators. Optimization changed from an afterthought into the discipline that decides who ships.
-
-In this milestone, you benchmark the complete architectural triad across your optimization stack, map the **Pareto frontier** of non-dominated configurations, render a terminal trade-off curve, and diagnose why different neural architectures face different hardware bottlenecks.
+You will also find the **Pareto frontier** of each set of candidates. One candidate dominates another if it is at least as good on every measure and better on at least one. The frontier holds the candidates that nothing dominates. The digit classifier is compared on storage and error, and the CNN on storage and disagreement with the original model. TinyGPT is also compared on latency.
 
 ## What You'll Recreate
 
-A complete MLPerf-style telemetry and optimization pipeline:
-
-1. **The Architectural Triad Optimization Olympics (`01_optimization_olympics.py`)**: profile, quantize, prune, accelerate, and cache across MLP, CNN, and TinyGPT architectures to compute the multi-dimensional Pareto frontier.
-2. **Autoregressive Generation Speedup (`02_generation_speedup.py`)**: rigorous token-by-token logit equivalence verification and prefix replay acceleration via KV-cache memoization.
+1. **Comparing three models (`01_optimization_olympics.py`)**: profile, quantize, prune, accelerate, and cache, then compute the Pareto frontier.
+2. **Generation with a cache (`02_generation_speedup.py`)**: check that cached and uncached decoding give the same logits, then time both.
 
 ![](../assets/images/diagrams/m06_architectural_triad_pipeline.svg)
 
@@ -44,14 +40,14 @@ A complete MLPerf-style telemetry and optimization pipeline:
 | Module | Component | What It Provides |
 |--------|-----------|------------------|
 | 01–04, 06, 07 | Foundation | Models, loss, autograd, and the optimizer that trains the baseline (the script runs its own training loop, so Modules 05 and 08 are not required) |
-| 09 | Convolutions | YOUR `Conv2d` for the CNN division and the reference Module 17's `im2col_conv2d` is checked against |
+| 09 | Convolutions | Your `Conv2d` for the CNN division and the reference Module 17's `im2col_conv2d` is checked against |
 | 11–13 | Embeddings, Attention & GPT | TinyGPT architecture for autoregressive evaluation (it runs on token IDs, so Module 10 is not required) |
-| 14 | Profiling | YOUR measurement and bottleneck identification |
-| 15 | Quantization | YOUR INT8/FP16 weight quantization implementations |
-| 16 | Compression | YOUR magnitude pruning techniques |
-| 17 | Acceleration | YOUR vectorized operations |
-| 18 | Memoization | YOUR KV-cache for generation |
-| 19 | Benchmarking | YOUR standardized benchmark reports and Pareto frontier |
+| 14 | Profiling | Your measurement and bottleneck identification |
+| 15 | Quantization | Your INT8/FP16 weight quantization implementations |
+| 16 | Compression | Your magnitude pruning techniques |
+| 17 | Acceleration | Your vectorized operations |
+| 18 | Memoization | Your KV-cache for generation |
+| 19 | Benchmarking | Your standardized benchmark reports and Pareto frontier |
 
 : **Prerequisite modules for the MLPerf milestone.** {#tbl-milestone-06-prerequisites}
 
@@ -65,37 +61,35 @@ tito module status
 
 ```bash
 tito milestone run 06            # both required parts, in order
-tito milestone run 06 --part 1   # run the Architectural Triad Optimization Olympics
-tito milestone run 06 --part 2   # speed up transformer generation with the KV cache
+tito milestone run 06 --part 1   # compare the three models with their baselines
+tito milestone run 06 --part 2   # check and time generation with the KV cache
 ```
 
 Each `--part` run records only that part; Milestone 06 completes once both have passed.
 
 ### Pass Gates
 
-Part 1 checks that each optimization is correct before it reports any speed or size. It stops with a teaching message at the first gate that fails:
+Part 1 checks each stage as it runs. If a check fails, the script stops and explains what to look at:
 
-- **Loss:** YOUR `CrossEntropyLoss` on the baseline's first training batch matches a NumPy computation.
-- **Profiler:** YOUR parameter and FLOP counts match counts derived from the layer shapes (2,410 parameters; 4,736 FLOPs at $2 \cdot \text{in} \cdot \text{out}$ per `Linear`), and the measured latency is positive and finite.
-- **Baseline:** the FP32 `DigitMLP` trained with YOUR optimizer reaches at least 80% test accuracy.
-- **Quantization:** every parameter becomes real INT8 codes (integers in $[-128, 127]$) that dequantize back to the weights, and INT8 accuracy stays within 3 points of the baseline.
+- **Loss:** Your `CrossEntropyLoss` on the baseline's first training batch matches a NumPy computation.
+- **Profiler:** Your parameter and FLOP counts match counts derived from the layer shapes (2,410 parameters; 4,736 FLOPs at $2 \cdot \text{in} \cdot \text{out}$ per `Linear`), and the measured latency is positive and finite.
+- **Baseline:** the FP32 `DigitMLP` trained with your optimizer reaches at least 80% test accuracy.
+- **Quantization:** every parameter becomes INT8 codes (integers in $[-128, 127]$) that convert back to within about one quantization step of the weights, and INT8 accuracy falls by at most 3 points from the baseline.
 - **Pruning:** the pruned model's zero fraction lands at 50% ± 2%.
-- **GPT behavior:** before the GPT is cached, timed, or quantized, its logits vary across tokens and positions, changing later tokens never moves earlier predictions, a single token repeated along the sequence gives different predictions at different positions, and changing earlier tokens does.
+- **GPT behavior:** before the GPT is cached, timed, or quantized, its logits vary across tokens and positions, changing later tokens leaves earlier predictions unchanged, changing earlier tokens changes later predictions, and a single token repeated along the sequence gives different predictions at different positions.
 - **KV cache:** the cache returns what was stored, `reset` rewinds it, and cached logits match recomputed logits to within $10^{-4}$.
-- **Kernels:** `vectorized_matmul` matches a loop reference and `im2col_conv2d` matches YOUR `Conv2d`, each to within $10^{-3}$.
-- **Benchmarking:** YOUR `BenchmarkResult` statistics and `pareto_frontier` match hand-worked fixtures before they score any candidate, and each measured latency summary is consistent (minimum no larger than mean and median, which are no larger than maximum).
+- **Kernels:** `vectorized_matmul` matches a loop reference and `im2col_conv2d` matches your `Conv2d`, each to within $10^{-3}$.
+- **Benchmarking:** Your `BenchmarkResult` statistics and `pareto_frontier` match hand-worked fixtures before they score any candidate, and each measured latency summary is consistent (minimum no larger than mean and median, which are no larger than maximum).
 
-INT8 byte counts are read from the code arrays YOUR quantizer returned (one byte per code plus a scale and zero point per tensor), not from the compression ratio it reports. Timings are reported as measured: a ratio below 1 prints as "slower", and only a speedup of 2× or more gets a ⚡. Part 2 first applies the same GPT behavior check (logits vary, no position reads later tokens, every position reads earlier ones), since an all-zero model would pass the cache comparison trivially. It then passes when cached decoding reproduces the recomputed logits at every position.
+INT8 byte counts are read from the code arrays your quantizer returned (one byte per code plus a scale and zero point per tensor), not from the compression ratio it reports. Timings are reported as measured: a ratio below 1 prints as "slower", and only a speedup of 2× or more gets a ⚡. Part 2 first applies the same GPT behavior check (the logits vary, and at the positions it tests, predictions ignore later tokens and respond to earlier ones), since an all-zero model would pass the cache comparison trivially. It then passes when cached decoding reproduces the recomputed logits at every position.
 
 ## Expected Results
 
-### Part 1: Three MLPerf Benchmark Divisions
+### Part 1: Three Models
 
-MLPerf organizes workloads into distinct benchmark divisions because different machine learning domains face different systems constraints. You evaluate the three architectures in their own divisions:
+Each model is compared only with its own baseline. The script calls the three comparisons divisions.
 
-#### Division 1: Edge & Embedded Inference: `DigitMLP` (Dense)
-
-Primary Bottleneck: Dense weight memory capacity (SRAM/Flash storage footprint).
+#### Division 1: `DigitMLP`
 
 @tbl-milestone-06-mlp-scorecard reports the candidates for `DigitMLP` evaluated on held-out TinyDigits test data.
 
@@ -109,17 +103,13 @@ Primary Bottleneck: Dense weight memory capacity (SRAM/Flash storage footprint).
 
 ![](../assets/images/diagrams/m06_division1_mlp_pareto.svg)
 
-**Division 1 Takeaway:** Fully connected feed-forward models are memory-bound by weight parameters. INT8 Quantization shrinks weight memory by $3.95\times$ (from 9,640 B to 2,442 B, scale and zero-point metadata included) with no accuracy change in this run (86.5% on the held-out test set), which puts it on the measured frontier. Baseline FP32 is dominated in this run because INT8 matched its accuracy with less weight memory. Unstructured pruning zeros 50% of the weights with little accuracy loss (86.0%), but requires sparse index storage (such as CSR) to translate sparsity into physical memory reductions.
+Stored as packed INT8 codes, the weights would take 2,442 bytes instead of 9,640, which is $3.95\times$ less with the scale and zero point included. Accuracy did not change in this run, so the quantized model dominates the baseline. Pruning set half of the weights to zero and lost half a point of accuracy. Its dense arrays are as large as before, so it saves nothing until the zeros are stored in a sparse format.
 
-:::{.callout-warning title="MLSys Reality Check: Storage Compression ≠ Compute Acceleration Without Hardware INT8 Support"}
-Quantizing model weights from FP32 to INT8 achieves a modeled **$4.0\times$ reduction in weight memory** and memory bandwidth. However, pure Python and NumPy run *simulated quantization*: weights are stored in 8-bit precision but dequantized back to FP32 at runtime to execute standard BLAS GEMM.
-
-Without dedicated hardware execution units (such as NVIDIA DP4A / Tensor Cores, Apple Neural Engine, or ARM NEON dot-product instructions), CPU inference latency remains flat or slightly slower. Systems engineers keep **storage and bandwidth gains** separate from **compute execution speedups**.
+:::{.callout-warning title="Smaller storage does not mean faster arithmetic"}
+The INT8 sizes in these tables are modeled, as the bytes the codes would occupy if each took one. TinyTorch keeps the codes in float32 arrays and converts them back to FP32 values before it multiplies. The arithmetic is therefore the same as the baseline's, and so is the latency apart from measurement noise. A speedup from INT8 requires kernels that multiply 8-bit integers directly.
 :::
 
-#### Division 2: Spatial Vision & Compute: `SimpleCNN` (Spatial)
-
-Primary Bottleneck: 2D sliding convolution loops and spatial feature extraction throughput.
+#### Division 2: `SimpleCNN`
 
 @tbl-milestone-06-cnn-scorecard reports the candidates for `SimpleCNN` evaluated via Module 19's `Benchmark` harness. The CNN here is untrained, so there is no accuracy to report. Quality is agreement with the FP32 model's outputs (cosine similarity of the output logits on test samples), not accuracy.
 
@@ -133,15 +123,9 @@ Primary Bottleneck: 2D sliding convolution loops and spatial feature extraction 
 
 ![](../assets/images/diagrams/m06_division2_cnn_pareto.svg)
 
-**Division 2 Takeaway:** Convolutional networks have a compact parameter footprint (2.66 KB) but high computational intensity across spatial loops. In this run, Baseline FP32 and INT8 Quantization form the measured frontier: INT8 shrinks storage about $3.7\times$ (down to 714 B) while its outputs still agree with the FP32 model's at about 99.99% cosine similarity, and 50% pruning drops agreement to about 95% without saving memory under dense array storage.
+The weights are already small, so quantization saves less than 2 KB here. The baseline and the quantized model are both on the frontier, because one agrees exactly with the reference and the other is smaller. Pruning is dominated in this run, since it lowered agreement to about 95% without saving memory. None of these changes addresses the loops that take most of the time. The convolution kernel timed below does.
 
-:::{.callout-tip title="Kernel Lowering: Lowering 7 Spatial Loops to BLAS GEMM (Module 17)"}
-While quantization addresses model storage, Module 17's **kernel acceleration** targets the spatial convolution compute bottleneck. By unfolding the input feature map via `im2col` into a 2D patch matrix, the 7 nested Python loops of standard `Conv2d` are lowered into a single vectorized matrix multiplication (`vectorized_matmul`), delivering an empirical **$>70\times$ speedup** (1.83 ms down to 0.02 ms in forward execution).
-:::
-
-#### Division 3: Generative LLM Serving: `TinyGPT` (Autoregressive)
-
-Primary Bottleneck: $O(N^2)$ causal prefix recomputation and DRAM weight streaming during token decoding.
+#### Division 3: `TinyGPT`
 
 @tbl-milestone-06-gpt-scorecard reports the serving strategies for `TinyGPT` across 10 repeated generation trials wrapped in Module 19's `BenchmarkResult`. This GPT is untrained too, so quality is agreement with the FP32 model's logits, not accuracy.
 
@@ -156,34 +140,17 @@ Primary Bottleneck: $O(N^2)$ causal prefix recomputation and DRAM weight streami
 
 ![](../assets/images/diagrams/m06_division3_gpt_pareto.svg)
 
-**Division 3 Takeaway:** Autoregressive generation is limited by causal attention history and weight streaming. KV-Cache memoization skips quadratic prefix reprocessing (in this run, replay latency fell from 5.44 ms to 3.71 ms, about $1.5\times$), and its logits match recompute to within floating-point rounding. INT8 quantization shrinks weight memory about $3.96\times$ (113,152 B to 28,584 B, scale and zero-point metadata included). Combined (`Full Stack`), latency is 3.81 ms, close to KV-cache alone (3.71 ms), at 45 KB including the cache. In this run all four strategies sit on the measured frontier, because each trades latency, memory, and agreement differently; none is best on all three.
+The cache reduced the time in this run from 5.44 ms to 3.71 ms, about $1.5\times$, and its logits match recomputation to within floating-point rounding. It adds 16,384 bytes of storage. Quantization reduces the modeled weight storage about $3.96\times$, from 113,152 B to 28,584 B, and leaves the time nearly unchanged. Applying both gives most of each benefit. All four strategies are on the frontier in this run. Each alternative that improves one measure makes another worse.
 
-### Part 1 (continued): Kernel Acceleration & Systems Speedups
+### Part 1 (continued): Three Kernels
 
-Beyond model compression (quantization and pruning), Milestone 06 evaluates the systems-level kernel optimizations you authored in Modules 17 and 18. Each optimization targets a different computational bottleneck:
+The script also times three pieces of code from Modules 17 and 18 against slower versions that compute the same result:
 
-:::{.callout-note title="🏎️ Kernel 1: Dense Matrix Multiply (Module 17 Vectorization)"}
-- **Baseline (3 Nested Interpreter Loops):** 5.17 ms
-- **Vectorized (NumPy BLAS call):** 0.02 ms
-- **Measured ratio:** **248.5× faster ⚡**
-- **Mechanism:** `vectorized_matmul` replaces interpreter loop overhead with one BLAS call, which runs contiguous vector instructions.
-:::
+- **Matrix multiplication**: `vectorized_matmul` makes one call to BLAS, a library of compiled linear algebra routines, in place of three nested Python loops.
+- **Convolution**: `im2col_conv2d` copies each image patch into a row of a matrix and multiplies once, in place of the loops in your `Conv2d`.
+- **Generation**: `KVCache` stores the keys and values of earlier tokens, so each step projects only the new one. Attention still reads all $t$ cached positions, so a step computes $O(t)$ attention scores instead of $O(t^2)$.
 
-:::{.callout-note title="⚡ Kernel 2: Spatial Convolution Lowering (Module 17 im2col)"}
-- **Baseline (YOUR Conv2d forward):** 1.83 ms
-- **Lowered (im2col Patch GEMM):** 0.02 ms
-- **Measured ratio:** **76.9× faster ⚡**
-- **Mechanism:** `im2col_conv2d` lowers sliding spatial convolution loops into a single contiguous BLAS matrix multiplication.
-:::
-
-:::{.callout-note title="💾 Kernel 3: Autoregressive Memoization (Module 18 KV-Cache)"}
-- **Baseline (full prefix recomputed each step):** 4.59 ms
-- **KV-cached (one new token per step):** 3.68 ms
-- **Measured ratio:** **1.25× faster**
-- **Mechanism:** `KVCache` memoizes previous Key/Value attention tensors, so each step projects only the new token; attention still reads all $t$ cached positions, so a step costs $O(t)$ instead of $O(t^2)$. Cached and uncached logits match within float rounding. On small workloads the cache can be slower, which is why the speedup is measured, not assumed.
-:::
-
-@tbl-milestone-06-acceleration-scorecard summarizes the measured ratios across these three workloads.
+@tbl-milestone-06-acceleration-scorecard lists the times from one run. The first two ratios are large because the baselines run in interpreted Python. The third is small because managing the cache takes a noticeable share of the time in a model this small.
 
 | Kernel / Workload | Baseline (Unoptimized) | Candidate (TinyTorch) | Measured Ratio |
 |:---|---:|---:|:---:|
@@ -191,67 +158,24 @@ Beyond model compression (quantization and pruning), Milestone 06 evaluates the 
 | **2D Conv (4-ch, 8×8)** | 1.83 ms (Conv2d) | 0.02 ms (im2col) | **76.9× faster ⚡** |
 | **Autoregressive Decode (16 tokens)** | 4.59 ms (recompute) | 3.68 ms (cached) | **1.25× faster** |
 
-: **Optimization Tier Acceleration Scorecard.** {#tbl-milestone-06-acceleration-scorecard}
+: **Measured times for three workloads.** Values from one run on our machine; yours will differ. {#tbl-milestone-06-acceleration-scorecard}
 
-### Part 2: Autoregressive Generation Speedup
+### Part 2: Generation With and Without the Cache
 
-@tbl-milestone-06-generation-speedup shows median total prefix-replay time with and without the KV cache.
-
-| Mode | Prefix-replay time | Speed ratio |
-|------|------------|---------|
-| Without KV-Cache | Measured baseline | 1× |
-| With KV-Cache | Measured cached time | Baseline time / cached time |
-
-: **Measured replay time for the same token sequence with and without the KV cache.** {#tbl-milestone-06-generation-speedup}
-
-Small workloads can be slower with caching. Output agreement is required; speedup is an experimental result. On our benchmark run, cached replay delivered a **1.44× speedup** over full causal prefix recomputation.
-
-## The Aha Moment: Systematic Beats Heroic
-
-**The wrong way (heroic optimization):**
-
-```
-"It's too slow! Let me rewrite everything in C++!"
-"Memory is too high! Let me redesign the architecture!"
-"KV-cache sounds complex! Let me try CUDA kernels first!"
-```
-
-Result: weeks of work, marginal gains, introduced bugs.
-
-**The right way (systematic optimization):**
-
-```
-1. MEASURE:   Record baseline accuracy, dense bytes, and latency
-2. OPTIMIZE:  Create rounded and pruned candidates independently
-3. VALIDATE:  Measure each candidate on the same held-out data
-4. REPEAT:    Keep useful changes and investigate remaining costs
-```
-
-Result: a comparison that reveals whether each change meets your accuracy and performance requirements.
-
-**This is what separates ML researchers from ML engineers:**
-
-- YOUR Profiler (Module 14) identifies real bottlenecks (not assumed ones)
-- YOUR Quantization (Module 15) exposes rounding error and modeled packed storage
-- YOUR Pruning (Module 16) changes the zero fraction without shrinking dense arrays
-- YOUR KV-Cache (Module 18) avoids recomputing past keys and values
-
-The full loop (measure, optimize, validate) runs on YOUR tools, not someone else's library.
+Part 2 decodes the same token sequence twice, recomputing the whole prefix at each step and then using the cache. It reports the median time of each and the ratio between them. Our run was 1.44 times faster with the cache. The cache can be slower on a workload this small, so the milestone passes when the outputs agree, whatever the ratio is.
 
 ## Your Code Powers This
-
-Every optimization tool you exercise here comes from YOUR implementations:
 
 @tbl-milestone-06-code-powers names the TinyTorch components that power this milestone.
 
 | Component | Your Module | What It Does |
 |-----------|-------------|--------------|
-| `Profiler` | Module 14 | YOUR measurement and bottleneck identification |
+| `Profiler` | Module 14 | Your measurement and bottleneck identification |
 | Quantization tools | Module 15 | Weight rounding and storage estimates |
 | Pruning tools | Module 16 | Weight masking and sparsity measurement |
-| Vectorization & `im2col_conv2d` | Module 17 | Replacing nested convolution loops with lowered BLAS GEMM kernels (>70× speedup) |
-| `KVCache` | Module 18 | YOUR key-value caching for generation |
-| `Benchmark` & `pareto_frontier` | Module 19 | YOUR standardized reporting and multi-objective Pareto frontier |
+| `vectorized_matmul` & `im2col_conv2d` | Module 17 | Compiled matrix multiplication in place of Python loops |
+| `KVCache` | Module 18 | Your key-value caching for generation |
+| `Benchmark` & `pareto_frontier` | Module 19 | Your standardized reporting and multi-objective Pareto frontier |
 
 : **TinyTorch components that power the MLPerf milestone.** {#tbl-milestone-06-code-powers}
 
@@ -259,25 +183,17 @@ The measured candidates still execute dense float32 operations. Packed storage a
 
 ## Historical Context
 
-Before MLPerf, comparing ML systems was guesswork. Vendors picked their own datasets, batch sizes, and accuracy targets, then claimed wins. MLPerf forced a common protocol: same models, same data, same accuracy floor, so a "2× faster" claim could be checked instead of believed.
+Before MLPerf, vendors often reported results on datasets, batch sizes, and accuracy targets of their own choosing, which made the numbers hard to compare. MLPerf defines the task, the data, and the accuracy to reach, and publishes the results along with a description of each system. A reader can then see what a claimed speedup was measured on.
 
-That protocol marks the point at which ML engineering became as important as ML research. Building a model is only the first step. The production value lies in shipping it within a latency budget, on hardware your users own.
+## Systems Insights
 
-## Systems Insights: Asymmetric Architectural Bottlenecks
+The three models respond to different changes because their costs lie in different places:
 
-MLPerf shows that **optimization is not one-size-fits-all**. Each architecture in the triad is constrained by a different physical bottleneck:
+- **DigitMLP** holds 2,368 of its 2,410 parameters in two weight matrices and performs fewer than 5,000 floating-point operations per image. Quantizing the weights reduces most of what it stores.
+- **SimpleCNN** stores less than 3 KB of weights and applies them at many positions. Replacing its Python loops with one matrix multiplication removes most of its running time.
+- **TinyGPT** processes the whole prefix again for every new token when it has no cache. Storing earlier keys and values removes that repetition, and the saving grows with the length of the text.
 
-1. **DigitMLP (1986): Dense, Parameter-Bound:**
-   - **The Bottleneck:** Over 99% of its memory footprint resides in fully connected weight matrices ($64 \times 32$ and $32 \times 10$). Computational FLOPs are negligible ($< 5{,}000$).
-   - **The Winning Optimization:** **INT8 Quantization** (Module 15) compresses weight storage by $3.95\times$, with no accuracy change in our run (86.5% before and after). Pruning (Module 16) zeros half the weights, but dense array storage is unchanged without sparse index encodings (e.g., CSR).
-
-2. **SimpleCNN (1998): Spatial, Compute-Bound:**
-   - **The Bottleneck:** Parameter memory is small (2.6 KB), but sliding 2D convolution windows across feature maps requires thousands of nested loop iterations. The model is compute-bound and Python loop overhead dominates.
-   - **The Winning Optimization:** **Vectorization & SIMD** (Module 17) turns spatial convolutions into matrix operations (im2col / GEMM), removing interpreter overhead and handing the arithmetic to an optimized BLAS library.
-
-3. **TinyGPT (2017–2022): Autoregressive, Memory-Bandwidth & Prefix-Bound:**
-   - **The Bottleneck:** Autoregressive token-by-token generation re-evaluates self-attention keys and values over a growing prefix. Naive generation scales as $O(N^2)$ in total computation, repeatedly re-reading and re-projecting past tokens through memory.
-   - **The Winning Optimization:** **KV-Cache Memoization** (Module 18) caches prior key and value tensors, so each new token projects only itself while attention still reads the whole cached prefix ($O(t)$ per step instead of $O(t^2)$). Combined with INT8 quantization to cut weight memory traffic, these are two techniques production LLM serving commonly combines.
+This is why Module 14 comes first in the tier. Knowing where a model spends its time and memory tells you which change is worth trying.
 
 ## Read why
 
@@ -285,13 +201,7 @@ The companion book's chapter *Synthesis III: The MLPerf Optimization Olympics* c
 
 ## What's Next
 
-With Milestone 06, the optimization arc is complete. You have:
-
-- Built every core component (Modules 01–13)
-- Implemented and measured optimization techniques (Modules 14–19)
-- Reproduced six landmark systems (Milestones 01–06)
-
-Next, test your framework in the open-ended **Capstone** (Module 20: Torch Olympics), and check your Module 17 kernels against native C++ SIMD, Metal, and Triton ones in **Milestone 07: Custom Kernels**, with the optional extensions described in [Extending TinyTorch](../extensions.qmd).
+In the [Module 20 capstone](../modules/20_capstone.qmd) you choose a model of your own and report its accuracy, size, and speed. If you have not run it yet, [Milestone 07](07_kernels.qmd) checks your Module 17 kernels and times them against compiled ones. [Extending TinyTorch](../extensions.qmd) shows how to add kernels like those yourself.
 
 ## Further Reading
 

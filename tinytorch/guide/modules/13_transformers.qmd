@@ -4,24 +4,24 @@ module: 13_transformers
 notebook: transformers
 ---
 
-A transformer block's cost profile has two regimes that fight for the same HBM: attention at O(N²) memory in sequence length, and MLPs at O(N · d²) compute in hidden width. Stack twelve blocks and the attention matrices alone can exceed the weight matrices once N crosses a few thousand tokens, which is why every production LLM ships with KV caching, activation checkpointing, and attention kernels tuned for the SRAM hierarchy. This module wires LayerNorm, MLPs, and causal self-attention into a working GPT so you can see exactly which components hit which wall first.
+A transformer block does two jobs in turn. Attention lets the positions of a sequence share information, and a small feed-forward network then transforms each position on its own. In this module you write the block and the layer normalization inside it. A stack of these blocks, with an embedding table before it and an output layer after it, is a GPT.
 
 :::{.callout-note title="Module Info"}
 
-**ARCHITECTURE TIER** | Difficulty: ●●●● | Time: 8-10 hours | Prerequisites: 01-08, 10-12
+**ARCHITECTURE TIER** | Difficulty: ●●●● | Time: 8-10 hours | Prerequisites: 01-12
 
-You need tensors, layers, training loops, tokenization, embeddings, and attention already in place. If you can explain how multi-head attention turns queries, keys, and values into a weighted representation, you are ready for this chapter.
+You need tensors, layers, training loops, tokenization, embeddings, and attention already in place. If you can explain how multi-head attention turns queries, keys, and values into a weighted representation, you are ready.
 :::
 
 {{< module-header >}}
 
 ## Overview
 
-This is the module where everything fits together. You have tensors, autograd, layers, a training loop, embeddings, and attention. In this module you wire them into a transformer block, stack the blocks, and end up with a working GPT, the same architecture that powers GPT, Claude, and LLaMA. By the end you can run `model.generate(prompt)` on something you wrote yourself.
+You already have layers, embeddings, attention, and a training loop. This module combines them into a language model.
 
-A transformer block is a small recipe: layer-normalize, run multi-head attention, add a residual; layer-normalize, run an MLP, add a residual. That is it. Stack twelve of those between an embedding table and a language head, train on next-token prediction, and you have a language model. At the configuration in the example below (768 wide, twelve blocks, a 50,000-token vocabulary), it has about 163M parameters, 85M of them in the blocks and the rest in the token table and the separate language head.
+A transformer block follows a short recipe. It normalizes its input, runs multi-head attention, and adds the result back to the input. Then it normalizes again, runs an MLP, and adds that result back too. Stack twelve of those between an embedding table and a language head, train on next-token prediction, and you have a language model. At the configuration in the example below (768 wide, twelve blocks, a 50,000-token vocabulary), it has about 163M parameters, 85M of them in the blocks and the rest in the token table and the separate language head.
 
-The patterns you implement here (pre-norm, residual streams, causal masking, and 4$\times$ MLPs) are what runs in production at billion-token scale. The optimizations differ; the architecture does not.
+The supplied `GPT` class also has a `generate()` method. Give it the token IDs of a prompt and it returns those IDs with new ones added, which your tokenizer turns back into text. A new model has random weights, so it generates nonsense until it is trained, which you do in Milestone 05.
 
 ## Commands
 
@@ -51,9 +51,11 @@ The patterns you implement here (pre-norm, residual streams, causal masking, and
 **The pattern you will enable:**
 ```python
 # Building and using a complete language model
+from tinytorch.models.transformer import GPT
+
 model = GPT(vocab_size=50000, embed_dim=768, num_layers=12, num_heads=12)
 logits = model.forward(tokens)  # Process input sequence
-generated = model.generate(prompt, max_new_tokens=50)  # Generate text
+generated_ids = model.generate(tokens, max_new_tokens=50)  # Returns token IDs
 ```
 
 ### What you're not building yet
@@ -91,16 +93,14 @@ To keep this module focused, you will **not** implement:
 
 ## What's next
 
-You finished the Architecture Tier. You have a transformer that trains, generates text, and matches the structural blueprint of GPT. Everything from here is about making it *fast, small, and deployable*.
+You have completed the Architecture tier. Your transformer is ready for [Milestone 05](../milestones/05_transformer.qmd), which trains TinyGPT on Shakespeare. Run it with `tito milestone run 05`. If you have not run Milestone 04, the CNN on handwritten digits, you can run it now as well.
 
-Before that, two milestones take the Architecture Tier on a historical test drive. The **Architecture Milestones** (a LeNet-style CNN on TinyDigits in Milestone 04 and TinyGPT trained from scratch on Shakespeare in Milestone 05) run your `Conv2d`, `MaxPool2d`, multi-head attention, and `TransformerBlock` on problems those architectures were built to solve. Convolutional networks exploit spatial structure, while autoregressive causal transformers produce coherent generative language. Both prove that the layers you just wrote behave the way the landmark papers claimed.
+:::{.callout-note title="Up next: Milestone 05, then Module 14, Profiling"}
 
-:::{.callout-note title="Up next: Architecture Milestones, then Module 14, Profiling"}
-
-First: two Architecture Milestones exercise your Conv/Pool layers (TinyDigits) and your full TinyGPT decoder stack (generative Shakespeare text) on their landmark problems. Then the Optimization Tier opens with measurement, the right place to start. Before you optimize anything, you need to know *where the time goes*. In Module 14 you instrument your transformer's forward pass and answer concrete questions: how much of a step is spent in attention versus the MLP, how memory grows with sequence length on your machine, and which layer is the actual bottleneck. Every optimization in the chapters that follow (quantization, kernel fusion, KV caching) targets a number you measured in Module 14.
+The Optimization tier makes these models smaller and faster, and it begins with measurement. In Module 14 you will count the parameters and arithmetic of a model and measure its time and memory. The later modules of the tier each try to improve one of those numbers.
 :::
 
-**Next:** [Architecture Milestones](../milestones/index.qmd), then [Module 14: Profiling](14_profiling.qmd)
+**Next:** [Milestone 05: Transformer](../milestones/05_transformer.qmd), then [Module 14: Profiling](14_profiling.qmd)
 
 ### How later modules use this one
 

@@ -10,26 +10,24 @@ title: "Milestone 04: The CNN Revolution (1998)"
 :::{.callout-tip title="What You'll Learn"}
 
 - What weight sharing buys on small images (3× fewer parameters) and why the accuracy case needs larger ones
-- How weight sharing enables translation invariance
-- The hierarchical feature learning that powers all computer vision
+- How convolution and pooling respond when an image shifts
+- How to check that a convolution's filters were trained
 :::
 
 ## Overview
 
-This is the first **Architecture Milestone**. The Foundation Milestones proved your training loop learns; the next two prove your *architectures* do the work they were invented for. Here you pick up the `Conv2d` and `MaxPool2d` layers you just built in Module 09 and first validate them on TinyDigits, then optionally scale to natural images.
+In this milestone you train a small convolutional network on the TinyDigits images from Milestone 03 and compare it with the MLP you trained there. The convolution uses the same filter at every position of the image, so its number of weights depends on the size of the filter and not on the size of the image.
 
-1998\. Yann LeCun deploys LeNet-5: a convolutional neural network that reads handwritten zip codes for the US Postal Service and dollar amounts on bank checks for NCR. It is not a research demo. It is production software, sorting mail and clearing checks at industrial scale, the first commercial success of deep learning.
+Yann LeCun and his colleagues used this idea to read handwritten digits. Their 1998 paper describes LeNet-5 and a commercial system for reading checks that was built on convolutional networks.
 
-The breakthrough is structural. Images are not bags of pixels; nearby pixels matter more than distant ones, and the same edge detector works whether you put it in the corner or the center. Exploit those two facts, local connectivity and weight sharing, and a convolutional layer's parameter count depends on its filter size, not on the size of the image.
-
-You are about to reproduce those same principles using your own `Conv2d` and `MaxPool2d` from Module 09. The default milestone runs offline on TinyDigits; the CIFAR-10 script is the optional scale-up path when you want the natural-image benchmark.
+The TinyDigits experiment runs offline and completes the milestone. A second script trains on CIFAR-10, a set of 32×32 color photographs, and is optional.
 
 ## What You'll Recreate
 
-CNNs that exploit image structure:
-
 1. **TinyDigits**: compare your CNN with Milestone 03's MLP on the same 8×8 images
-2. **CIFAR-10**: scale to natural color images (32×32 RGB)
+2. **CIFAR-10** (optional): train a deeper CNN on natural color images (32×32 RGB)
+
+The TinyDigits network has this structure:
 
 ```
 Images --> Conv2d(1->8, k=3) --> ReLU --> MaxPool2d(2,2) --> Flatten(72) --> Linear(72->10) --> Classes
@@ -56,7 +54,13 @@ tito module status
 
 ```bash
 tito milestone run 04            # TinyDigits, the default: 86-87% after 50 epochs, about 2 minutes
-tito milestone run 04 --part 2   # optional scale-up to CIFAR-10 (downloads the dataset; not needed to complete 04)
+tito milestone run 04 --part 2   # optional: CIFAR-10 (~170 MB download; full training takes several hours)
+```
+
+To try CIFAR-10 on a small subset, run the script directly. This takes about 1.5 hours and, like any direct run, records nothing:
+
+```bash
+python3 milestones/04_1998_cnn/02_lecun_cifar10.py --quick-test
 ```
 
 ## Expected Results
@@ -72,37 +76,31 @@ tito milestone run 04 --part 2   # optional scale-up to CIFAR-10 (downloads the 
 
 ### Pass Criteria
 
-Part 1 (TinyDigits) is the required part. Before training, it checks YOUR `CrossEntropyLoss` on one batch against a NumPy computation and stops if the two disagree, because training can still converge (the gradient comes from Module 06's backward) while every printed loss is wrong. After training, it passes only when all three of these hold, and exits with status 1 otherwise:
+Part 1 (TinyDigits) is the required part. Before training, it checks your `CrossEntropyLoss` on one batch against a NumPy computation and stops if the two disagree, because training can still converge (the gradient comes from Module 06's backward) while every printed loss is wrong. After training, it passes only when all three of these hold, and exits with status 1 otherwise:
 
 - Test accuracy is at least 75%.
-- YOUR `Conv2d` delivered a non-zero gradient to its filters during training.
+- Your `Conv2d` delivered a non-zero gradient to its filters during training.
 - The filters moved at least 25% of their initial norm from their random start.
 
 Accuracy alone cannot tell whether the convolution learned: with the filter gradients zeroed, the `Linear` head still reaches about 81% on random filters. A correct run moves the filters about 76%.
 
-Part 2 (CIFAR-10) is an optional extension, recorded separately. It passes when every conv and linear weight moved from its initial value and test accuracy is at least 25% (20% with `--quick-test`; chance is 10%). These floors are not yet calibrated on the full dataset. `--test-only` is a smoke check on synthetic data that trains nothing and records nothing.
+Part 2 (CIFAR-10) is an optional extension, recorded separately. It passes when training has changed the weights of every convolutional and linear layer (the change must be at least 0.1% of the size of the original weight array, both measured with `np.linalg.norm`) and test accuracy is at least 25%, or 20% with `--quick-test`. Guessing gives 10%. These floors are not yet calibrated on the full dataset. `--test-only` is a smoke check on synthetic data that trains nothing and records nothing.
 
-## The Aha Moment: Structure Matches Reality
+## What the Comparison Shows
 
-An MLP sees an image as 3,072 unrelated numbers. It does not know that pixel (0,0) is next to pixel (0,1). It learns brittle correlations like "if pixel 1,234 is bright and pixel 2,891 is dark…", patterns tied to absolute positions, which fall apart the moment the cat shifts a few pixels to the left.
+A dense layer has a separate weight for every pixel. If it learns to detect a stroke in one place, it has learned nothing about the same stroke one pixel to the left. A convolutional layer is built differently:
 
-A CNN builds spatial structure into the architecture itself:
+1. **Local connectivity**: each output depends on a small neighborhood, here 3×3 pixels. Edges and corners are local patterns, so a small neighborhood is enough to detect them.
+2. **Weight sharing**: the same filter is applied at every position, so a pattern learned in one place is detected everywhere. When the image shifts, the filter's responses shift with it.
+3. **Pooling**: keeping the largest value in each 2×2 block makes the output less sensitive to shifts of a pixel or so. Larger shifts still change it.
 
-1. **Local connectivity**: each neuron only looks at a small neighborhood (3×3 or 5×5). Edges, corners, and textures are local patterns; the network does not need a global view to detect them.
-2. **Weight sharing**: one filter scans the entire image. "Cat in the top-left" and "cat in the bottom-right" trigger the same feature detector, so the network learns the concept once instead of 1,024 times.
-3. **Translation invariance**: pooling makes the output insensitive to small shifts. The network learns *that* a cat is present, not *where* the pixels happened to land.
-
-On 8×8 TinyDigits that structure buys parameters, not accuracy. Trained for the same number of epochs, Milestone 03's 2,410-parameter MLP is as accurate as your 810-parameter CNN, and both approach 90 percent after 100 epochs. With only 64 pixels, a dense layer can afford to connect everything.
+On 8×8 TinyDigits that structure saves parameters without improving accuracy. Trained for the same number of epochs, Milestone 03's 2,410-parameter MLP is as accurate as your 810-parameter CNN, and both approach 90 percent after 100 epochs. With only 64 pixels, a dense layer can afford to connect everything.
 
 The balance shifts as images grow. A dense layer's weights scale with the number of input values; a convolution's do not. On CIFAR-10's 32×32 color images, a 32-unit dense first layer needs 3,072 × 32 = 98,304 weights, while eight 3×3 filters over three channels need 216. That is the constraint LeNet was designed around.
 
-Expect the CNN to train far more slowly than the MLP, about 87 times longer per epoch on the laptop we measured. Module 09's convolution runs in explicit Python loops, which is exactly the overhead its im2col discussion shows how to remove.
+Expect the CNN to train far more slowly than the MLP, about 87 times longer per epoch on the laptop we measured. Module 09's convolution runs in explicit Python loops. In Module 17 you write a version that does the same arithmetic as one matrix multiplication.
 
-The default milestone validates your implementations on TinyDigits, and that part alone completes Milestone 04. The optional Part 2 scales them: 50,000 natural color images, 32×32×3 = 3,072 dimensions per image, 10 categories (airplanes, cars, birds, cats, ships…). This is the hard problem.
-
-Your `DataLoader` streams batches from disk. Your `Conv2d` layers extract features hierarchically: the first layer finds edges, the second finds textures, and the third finds object parts. Your `MaxPool2d` shrinks the spatial map while preserving what matters.
-
-When the optional CIFAR-10 run prints its test accuracy, sit with it for a second, even if it is well short of LeNet's era-defining numbers. The quick run reached 37% on ten classes where guessing gets 10%. You did not download a pretrained model. Every tensor op, every gradient, every parameter update is code you wrote, running on your laptop and training a model that would have made headlines twenty years ago. That is systems engineering.
+CIFAR-10 is a harder problem. It has 50,000 training images of ten kinds of objects, each with 3,072 values. The quick run reached 37% accuracy where guessing gives 10%. That is far below what longer training of larger networks achieves, but it shows that your layers and training loop work on natural images.
 
 ## Your Code Powers This
 
@@ -123,17 +121,15 @@ When the optional CIFAR-10 run prints its test accuracy, sit with it for a secon
 
 ## Historical Context
 
-LeNet-5 was deployed for zip code recognition at the US Postal Service and check-amount reading at NCR, the first neural networks to ship in production at meaningful scale.
+LeCun's group trained convolutional networks on handwritten zip codes from the US Postal Service in 1989. By the late 1990s, a check-reading system based on this work was in commercial use at banks.
 
-CIFAR-10 (2009) became the standard pre-ImageNet benchmark. Reaching 70%+ on it was the signal the field was ready for the next jump in scale.
-
-The 2012 "ImageNet moment" with AlexNet applied the same CNN principles to 1.2 million images on GPUs. The blueprint was already in LeCun's 1998 paper. Only the hardware had to catch up.
+CIFAR-10 was released in 2009 and became a common test for image classifiers. In 2012 AlexNet trained a much larger convolutional network on 1.2 million ImageNet images using two GPUs. It combined the ideas in LeNet with more data, faster hardware, and training techniques such as ReLU activations and dropout.
 
 ## Systems Insights
 
-- **Memory**: 810 parameters on TinyDigits, 3,240 bytes of float32; weight sharing keeps the count fixed as images grow
+- **Memory**: 810 parameters on TinyDigits, 3,240 bytes of float32; the convolution needs no more weights for larger images, but the final linear layer does
 - **Compute**: 3,312 multiply-accumulates per image against the MLP's 2,368; weight reuse trades stored weights for arithmetic
-- **Architecture**: Hierarchical feature learning (edges → textures → objects)
+- **Speed**: The CNN performs about 1.4 times as many multiply-accumulates as the MLP and runs far more slowly, because its loops run in Python. The operation count alone does not predict the time.
 
 ## Read why
 
@@ -141,7 +137,7 @@ The companion book's chapter *Synthesis II: Convolution, Attention, and Generate
 
 ## What's Next
 
-CNNs are the right inductive bias for grid-structured data, but most of the world's interesting signals are sequential, such as text, audio, and time series. **Milestone 05** introduces **Transformers**, the architecture that ate sequence modeling first and, eventually, vision itself.
+A convolution combines nearby pixels. In [Milestone 05](05_transformer.qmd), attention lets a model combine information from different positions in a sequence of text.
 
 ## Further Reading
 
