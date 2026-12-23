@@ -132,7 +132,7 @@ import {
 import { MessageObserver } from "./libs/utils/observers/message_observer.js";
 import { initKnowledgeGraph } from "./components/visualizations/KnowledgeGraph.js";
 import { fillPromptTemplate } from "./libs/utils/prompt_templater.js";
-import { tryMultipleProvidersStream, tryMultipleProvidersSingle, callCloudflareAgent } from "./libs/agents/cloudflareAgent.js";
+import { tryMultipleProvidersStream, tryMultipleProvidersSingle, callCloudflareAgent, currentService } from "./libs/agents/cloudflareAgent.js";
 import { renderMermaidDiagram, renderMermaidFlow } from "./libs/diagram/mermaid.js";
 import {
   initializeSocratiqDB,
@@ -1829,8 +1829,12 @@ function quizPassage(text, sources) {
 async function generateQuiz(params, passage) {
   // Retry only generation. Re-rendering a failed submission or retrying an
   // entire chat action could duplicate a quiz or leave stale loading cards.
+  // Only the service that was asked first may be asked again. The reader decides
+  // whether to send the passage to, or pay for, a different one.
+  const service = currentService();
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 1000));
+    if (currentService() !== service) break;
     try {
       const response = await query_agent_groq_serverless(params, token);
       const questions = Array.isArray(response) ? response : Object.values(response ?? {})[0];

@@ -441,6 +441,12 @@ function getCurrentSettings() {
   return CustomAPIAdapter.getRuntimeSettings();
 }
 
+// Identifies the service that the next request would use.
+export function currentService() {
+  const { enabled, provider, endpoint, model, apiKey } = getCurrentSettings().customAPI ?? {};
+  return enabled ? JSON.stringify([provider, endpoint, model, apiKey]) : 'shared';
+}
+
 export {
   callProviderSingle, 
   callProviderStream, 

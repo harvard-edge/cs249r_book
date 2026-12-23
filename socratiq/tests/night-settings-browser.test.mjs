@@ -262,6 +262,26 @@ test('constructed legacy settings and import corruption preserve stored data', {
       await page.waitForTimeout(2500);
       assert.equal(quizRequests, sent);
     }
+    // A quiz request that fails is repeated only at the service that failed.
+    const personal = { enabled: true, provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-6-luna', apiKey: 'sk-constructed-second-key', saveLocally: false };
+    const off = { ...personal, enabled: false, apiKey: '' };
+    let asked = [], changeTo = null;
+    const busy = name => async route => {
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+      if (route.request().method() !== 'POST') return route.fulfill({ headers });
+      asked.push(name);
+      if (changeTo) await page.evaluate(next => { window.customAPISettings = next; }, changeTo);
+      return route.fulfill({ status: 429, headers, json: { error: { message: 'Constructed limit' } } });
+    };
+    await page.route('https://api.openai.com/**', busy('personal'));
+    await page.route('https://mlsysbook.ai/api/socratiq/ai**', busy('shared'));
+    for (const [from, to, expected] of [[personal, null, ['personal', 'personal', 'personal']], [personal, off, ['personal']], [off, personal, ['shared']]]) {
+      asked = []; changeTo = to;
+      await page.evaluate(next => { window.customAPISettings = next; }, from);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('aiActionCompleted', { detail: { type: 'quiz', title: 'Constructed quiz', text: 'Encryption protects constructed data. A constructed key controls access to the protected data.' } })));
+      await page.waitForTimeout(4500);
+      assert.deepEqual(asked, expected);
+    }
     const readerClear = await page.evaluate(async () => {
       const { SettingsManager } = await import('/js/components/settings/settings.js');
       const { htmlContent } = await import('/indexHtml.js');
