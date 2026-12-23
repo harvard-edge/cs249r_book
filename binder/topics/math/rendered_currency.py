@@ -14,6 +14,13 @@ from typing import Iterator
 from binder.topics.check import Check, Finding, Page
 
 _SKIPPED_TAGS = {"script", "style", "code", "pre"}
+# Tags that have no end tag.
+_VOID_TAGS = {
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
+}
+# The block of macro definitions that MathJax reads at the top of every page.
+_HIDDEN = re.compile(r"display:\s*none")
 
 # (pattern, code, message, suggestion) for text outside math.
 _FAULTS = (
@@ -89,12 +96,18 @@ class _TextParser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         """Enter math or skipped text, or go one level deeper in it."""
-        is_math = any(key == "class" and "math" in (value or "").split() for key, value in attrs)
+        if tag in _VOID_TAGS:
+            return
+        attributes = dict(attrs)
+        is_math = "math" in (attributes.get("class") or "").split()
+        is_skipped = tag in _SKIPPED_TAGS or _HIDDEN.search(attributes.get("style") or "")
         self._math_depth += bool(self._math_depth or is_math)
-        self._skip_depth += bool(self._skip_depth or is_math or tag in _SKIPPED_TAGS)
+        self._skip_depth += bool(self._skip_depth or is_math or is_skipped)
 
     def handle_endtag(self, tag: str) -> None:
         """Go one level up."""
+        if tag in _VOID_TAGS:
+            return
         self._math_depth = max(0, self._math_depth - 1)
         self._skip_depth = max(0, self._skip_depth - 1)
 

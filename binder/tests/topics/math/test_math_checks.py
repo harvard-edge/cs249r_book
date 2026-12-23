@@ -89,6 +89,16 @@ CASES = {
         '<span class="math display">\\[\\frac{1}{2}\\]</span><pre><code>USD $$ \\frac</code></pre>',
         [],
     ),
+    "hidden macro definitions": (
+        "rendered-currency",
+        '<div style="display: none;">\n$$\n\\newcommand{\\T}{\\text{T}}\n$$\n</div><p>Text</p>',
+        [],
+    ),
+    "markup after a line break in code": (
+        "rendered-currency",
+        "<pre>a<br>b<img src='c.png'></pre>\n<p>USD 5</p>",
+        [(2, "rendered_usd_literal")],
+    ),
     "times sign against a word": ("times-spacing", f"5{TIMES}faster\n", [(1, "times_spacing")]),
     "times sign and a space": ("times-spacing", f"5{TIMES} faster\n", []),
     "tight products": (
