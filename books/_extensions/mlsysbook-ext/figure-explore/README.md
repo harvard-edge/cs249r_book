@@ -216,6 +216,19 @@ layout. Keep the static diagram unchanged. Do not replace the source drawing
 with a generic mechanism diagram. SVG artwork continues to arrive as its
 original parsed SVG with fragment IDs namespaced before the factory runs.
 
+The same matplotlib code draws slightly different pictures on macOS and on the Linux machine
+that publishes the site. The player therefore draws on a stored copy of the reviewed plot,
+`reviewed-plots/volN/FIGURE.png`, which is published beside its script. The Diagram tab shows
+the plot from the current build.
+
+After every web build, `books/shared/scripts/verify_explore_plots.py` names the plots that no
+longer match their review. Compare the player with the new plot, correct the player if a
+position moved, and store the plot from the `books/` folder:
+
+```sh
+python3 shared/scripts/verify_explore_plots.py _build/html-vol4 --accept vol4:FIGURE
+```
+
 If optional `data-mlsys-art-width` or `data-mlsys-art-height` attributes are supplied,
 they must match the PNG header and decoded dimensions. Hash, fetch, dimension,
 decode, or source-URL drift failures prevent the factory from running and leave
