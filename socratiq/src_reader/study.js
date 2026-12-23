@@ -49,8 +49,8 @@ export function createStudyTools({scriptUrl, document: doc = document, window: w
     const [primary, fallback] = sources;
     try { await request(primary); }
     catch (error) {
-      // A mirror may not serve the live archive. Only fall back on transport
-      // errors. Never load another module over an incompatible workspace.
+      // If the archive could not be reached, try the copy beside reader.js. After any
+      // other error, do not load a second copy over the first.
       if (!fallback || error?.cause !== 'transport' || win.SocratiqStudy) throw error;
       await request(fallback);
     }

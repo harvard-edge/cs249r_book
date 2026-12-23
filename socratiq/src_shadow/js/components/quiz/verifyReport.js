@@ -1,5 +1,8 @@
+// Checks the checksum in a quiz progress PDF made by generateQuizPDF.js.
+// The stats view calls it when a learner uploads a report.
 import { acceptedContentHashes } from '../../libs/utils/hashUtils.js';
 
+// Undoes PDF string escapes: octal codes, line continuations and named characters.
 function decodePdfLiteral(value) {
     return value.replace(/\\(?:([0-7]{1,3})|\r\n|[\s\S])/g, escape => {
         const literal = escape.slice(1);
@@ -21,6 +24,8 @@ function extractVerificationContent(pdfSection) {
     return content;
 }
 
+// Resolves to isValid: false if the file is not a valid report. A file that the
+// browser cannot open is not handled, and the promise then never settles.
 export async function verifyPDFReport(file) {
     return new Promise((resolve) => {
         const reader = new FileReader();
@@ -30,11 +35,9 @@ export async function verifyPDFReport(file) {
                 const pdfContent = new Uint8Array(e.target.result);
                 const contentStr = new TextDecoder().decode(pdfContent);
                 
-                // Find our verification content with more specific markers
                 const startMarker = '---VERIFY_CONTENT_START---';
                 const endMarker = '---VERIFY_CONTENT_END---';
                 
-                // Find the actual JSON content between markers
                 const startIndex = contentStr.indexOf(startMarker);
                 const endIndex = contentStr.indexOf(endMarker);
                 
@@ -60,7 +63,6 @@ export async function verifyPDFReport(file) {
                     return;
                 }
 
-                // Extract verification data
                 const verificationSection = contentStr.slice(endIndex);
                 const hashPattern = /(?:Verification Code|Metadata Checksum):[^(]*\(([A-Fa-f0-9]{16})\)/;
                 const timestampPattern = /Generated:[^(]*\(([\d]{4}-[\d]{2}-[\d]{2}T[\d]{2}:[\d]{2}:[\d]{2}\.[\d]{3}Z)\)/;
@@ -80,9 +82,6 @@ export async function verifyPDFReport(file) {
 
                 const extractedHash = hashMatch[1];
                 const timestamp = timestampMatch[1];
-                
-                // Compare with last generated content
-                // compareWithLastGenerated(contentToHash, timestamp);
                 
                 // Recompute with the current salt and, for older reports, the legacy salt.
                 const accepted = acceptedContentHashes(contentToHash, timestamp);
@@ -115,4 +114,3 @@ export async function verifyPDFReport(file) {
         reader.readAsArrayBuffer(file);
     });
 }
-

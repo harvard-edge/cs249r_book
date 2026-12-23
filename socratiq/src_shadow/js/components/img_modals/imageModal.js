@@ -1,9 +1,10 @@
+// Enlarges a diagram from the chat in an overlay.
+
+// Shows a copy of the figure. It closes with its button, a click outside, or Escape.
 export function renderModal(shadowRoot, imageElement) {
-    // Remove existing modal if present
     const existingModal = shadowRoot.querySelector('.image-modal-overlay');
     if (existingModal) existingModal.remove();
   
-    // Create modal elements
     const overlay = document.createElement('div');
     overlay.className = 'image-modal-overlay';
     overlay.style.cssText = `
@@ -22,7 +23,6 @@ export function renderModal(shadowRoot, imageElement) {
       overflow: hidden; /* Prevent body scroll */
     `;
   
-    // Create a scrollable container for the content
     const scrollContainer = document.createElement('div');
     scrollContainer.style.cssText = `
       max-width: 90%;
@@ -34,7 +34,6 @@ export function renderModal(shadowRoot, imageElement) {
       padding: 16px;
     `;
   
-    // Clone the image/svg
     const modalImage = imageElement.cloneNode(true);
     modalImage.style.cssText = `
       width: 100%;
@@ -44,7 +43,6 @@ export function renderModal(shadowRoot, imageElement) {
       transition: transform 0.3s;
     `;
   
-    // Add close button
     const closeButton = document.createElement('button');
     closeButton.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -63,19 +61,16 @@ export function renderModal(shadowRoot, imageElement) {
       color: black;
     `;
   
-    // Append elements
     scrollContainer.appendChild(modalImage);
     overlay.appendChild(scrollContainer);
     overlay.appendChild(closeButton);
     shadowRoot.appendChild(overlay);
   
-    // Animate in
     requestAnimationFrame(() => {
       overlay.style.opacity = '1';
       modalImage.style.transform = 'scale(1)';
     });
   
-    // Add event listeners
     const handleKeydown = (e) => {
       if (e.key === 'Escape') closeModal();
     };
@@ -92,20 +87,18 @@ export function renderModal(shadowRoot, imageElement) {
       if (e.target === overlay) closeModal();
     });
     
-    // Close on escape key
     document.addEventListener('keydown', handleKeydown);
   }
 
-// Add near other initialization code in the inject() function
+// Opens a figure in the shadow root when it is clicked, and adds zoom buttons to figures
+// in #text-selection-menu, now and as they appear. refresh() adds missing buttons.
 export function initializeImageZoom(shadowRoot) {
   shadowRoot.addEventListener('click', (e) => {
     const target = e.target;
     if (!(target instanceof Element)) return;
     
-    // Skip if target is within an ink-mde editor
     if (target.closest('.ink-mde')) return;
 
-    // First check if clicked element is the zoom icon
     const isZoomIcon = target.closest('.zoom-icon');
     if (isZoomIcon) {
       const figure = isZoomIcon.closest('figure');
@@ -115,7 +108,6 @@ export function initializeImageZoom(shadowRoot) {
       return;
     }
 
-    // Then check for direct clicks on figures
     const figure = target.closest('figure');
     if (figure) {
       renderModal(shadowRoot, figure);
@@ -123,10 +115,8 @@ export function initializeImageZoom(shadowRoot) {
   });
 
   const addZoomIconToElement = (element) => {
-    // Skip if element already has a zoom icon
     if (element.querySelector('.zoom-icon')) return;
     
-    // Skip if element is inside a modal
     if (element.closest('.image-modal-overlay')) return;
 
     const zoomIcon = document.createElement('button');
@@ -157,7 +147,6 @@ export function initializeImageZoom(shadowRoot) {
       box-shadow: 0 2px 4px rgba(0,0,0,0.1);
     `;
 
-    // Style the SVG icon
     const svgIcon = zoomIcon.querySelector('svg');
     svgIcon.style.cssText = `
       width: 16px;
@@ -165,13 +154,11 @@ export function initializeImageZoom(shadowRoot) {
       color: #4B5563;
     `;
 
-    // Ensure figure has relative positioning
     element.style.position = 'relative';
     element.appendChild(zoomIcon);
   };
 
   const processZoomableElements = () => {
-    // Specifically target figures within text-selection-menu
     const textSelectionMenu = shadowRoot.querySelector('#text-selection-menu');
     if (textSelectionMenu) {
       const figures = textSelectionMenu.querySelectorAll('figure');
@@ -179,7 +166,6 @@ export function initializeImageZoom(shadowRoot) {
         if (!figure.querySelector('.zoom-icon')) {
           addZoomIconToElement(figure);
           
-          // Add hover events to the figure
           figure.addEventListener('mouseenter', () => {
             const zoomIcon = figure.querySelector('.zoom-icon');
             if (zoomIcon) {
@@ -199,10 +185,8 @@ export function initializeImageZoom(shadowRoot) {
     }
   };
 
-  // Initial processing
   processZoomableElements();
 
-  // Create observer to watch for new elements
   const observer = new MutationObserver((mutations) => {
     mutations.forEach(mutation => {
       if (mutation.target.id === 'text-selection-menu' || mutation.target.closest('#text-selection-menu')) {
@@ -211,7 +195,6 @@ export function initializeImageZoom(shadowRoot) {
     });
   });
 
-  // Observe the text-selection-menu or its parent if it exists
   const textSelectionMenu = shadowRoot.querySelector('#text-selection-menu');
   if (textSelectionMenu) {
     observer.observe(textSelectionMenu, { 
@@ -220,22 +203,7 @@ export function initializeImageZoom(shadowRoot) {
     });
   }
 
-  // Return function to manually trigger processing
   return {
     refresh: processZoomableElements
   };
 }
-
-// // Add to your inject() function
-// async function inject() {
-//   try {
-//     // ... existing code ...
-    
-//     // Add this line after other initializations
-//     initializeImageZoom(shadowRoot);
-    
-//     // ... rest of existing code ...
-//   } catch (error) {
-//     console.error("Failed to initialize application:", error);
-//   }
-// }

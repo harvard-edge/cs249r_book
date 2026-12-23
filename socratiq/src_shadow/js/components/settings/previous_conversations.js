@@ -1,3 +1,5 @@
+// The Previous Conversations dialog: lists, searches, opens and deletes saved chats.
+
 import { getDBInstance, resetSocratiqDB } from '../../libs/utils/indexDb.js';
 import { loadChat, deleteChat, clearAllRows, forgetOpenChat } from "../../libs/utils/save_chats";
 import {alert, scrollToBottomSmooth} from "../../libs/utils/utils.js";
@@ -132,18 +134,16 @@ function addItem(shadowEle, entry) {
   item.querySelector("[data-load-chat]").id = `load-chat-${entry.id}`;
   deleteButton.id = `delete-chat-${entry.id}`;
   chatItem.querySelector("span").textContent = typeof entry.title === "string" ? entry.title : "Untitled conversation";
-  // const loadButton = item.querySelector(`#load-chat-${entry.id}`);
 
-  // Allow clicking anywhere on the item to load the chat
+  // The whole row opens the chat, except its delete button.
   chatItem.addEventListener("click", (e) => {
-    // Prevent triggering when clicking the delete button
     if (!deleteButton.contains(e.target)) {
       rowClicked(shadowEle, entry.id);
     }
   });
 
   deleteButton.addEventListener("click", async (e) => {
-    e.stopPropagation(); // Prevent chat loading when deleting
+    e.stopPropagation(); // Do not also open the chat.
     await deleteChat(entry.id, shadowEle);
     populateListAndShowPopover(shadowEle);
   });
@@ -155,17 +155,15 @@ function addItem(shadowEle, entry) {
 function triggerResetChat() {
   const event = new CustomEvent("resetAIChat", {
     detail: {
-      containerId: "reset", // Pass the ID of the message container
+      containerId: "reset",
     },
   });
   window.dispatchEvent(event);
 }
 
 let prevChats;
-// Function to populate a list with conversations and show popover
 async function populateListAndShowPopover(shadowEle) {
   try {
-    // Get database instance
     const dbManager = await getDBInstance();
     if (!dbManager || !dbManager.db) {
       throw new Error('Database not properly initialized');
@@ -176,12 +174,10 @@ async function populateListAndShowPopover(shadowEle) {
       throw new Error('List container not found');
     }
 
-    // Get the store
     const store = dbManager.db
       .transaction(['tinyMLDB_chats'], 'readonly')
       .objectStore('tinyMLDB_chats');
 
-    // Get all entries
     const entries = await new Promise((resolve, reject) => {
       const request = store.getAll();
       request.onsuccess = () => resolve(request.result);
@@ -189,7 +185,7 @@ async function populateListAndShowPopover(shadowEle) {
     });
 
     if (prevChats) {
-      if (entries.length === prevChats.length && listContainer.children.length === entries.length) return; // Entries have not changed
+      if (entries.length === prevChats.length && listContainer.children.length === entries.length) return;
     }
 
     listContainer.innerHTML = "";
@@ -204,7 +200,7 @@ async function populateListAndShowPopover(shadowEle) {
   }
 }
 
-// Function called when a row/item is clicked
+// Opens the chat with this id and closes the dialog.
 async function rowClicked(shadowEle, id) {
   try {
     const result = await loadChat(shadowEle, id, "socratiqDB", "tinyMLDB_chats");
@@ -236,7 +232,7 @@ const toggleModal = async (shadowEle) => {
     } else {
       await populateListAndShowPopover(shadowEle);
       modal.style.display = "block";
-      overlay.style.display = "block"; // Show the overlay when the modal is opened
+      overlay.style.display = "block";
     }
   } catch (error) {
     console.error('Failed to toggle modal:', error);
@@ -244,14 +240,14 @@ const toggleModal = async (shadowEle) => {
   }
 };
 
-// Function to setup modal and integrate settings
+// Connects the dialog and its page overlay. Returns a function that
+// removes the overlay.
 export function setupModal_loadchats(shadowEle) {
   const modal = shadowEle.querySelector("#popover-container");
   const closeBtn = shadowEle.querySelector("#close-btn2");
   const search_chats = shadowEle.querySelector("#chat-search");
   const clearAllButton = shadowEle.querySelector("#clear-btn");
   
-  // Create overlay inside the shadow DOM
   const overlay = document.createElement('div');
   overlay.classList.add("overlay-progressive");
   overlay.style.cssText = `
@@ -267,7 +263,6 @@ export function setupModal_loadchats(shadowEle) {
     display: none;
   `;
 
-  // Style the modal container with absolute positioning relative to viewport
   modal.style.cssText = `
     position: fixed;
     top: 50%;
@@ -283,10 +278,8 @@ export function setupModal_loadchats(shadowEle) {
     display: none;
   `;
 
-  // Append overlay to shadow root
   shadowEle.appendChild(overlay);
 
-  // Event Listeners
   const newChatsBtn = shadowEle.querySelector("#new-chat");
   const initiateLoadChatsBtn = shadowEle.querySelector("#new-chat-btn");
   enableTooltip(newChatsBtn, "Start a new chat or load a previous chat", shadowEle);
@@ -304,7 +297,6 @@ export function setupModal_loadchats(shadowEle) {
     toggleModal(shadowEle);
   });
 
-  // Close on overlay click
   overlay.addEventListener('click', () => {
     toggleModal(shadowEle);
   });
@@ -315,19 +307,16 @@ export function setupModal_loadchats(shadowEle) {
     });
   }
 
-  // Prevent modal from closing when clicking inside it
   modal.addEventListener("click", (event) => {
     event.stopPropagation();
   });
 
-  // Close on escape key
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && modal.style.display === "block") {
       toggleModal(shadowEle);
     }
   });
 
-  // Add clear button logic
   if (clearAllButton) {
     clearAllButton.addEventListener("click", async () => {
       try {
@@ -366,7 +355,6 @@ export function setupModal_loadchats(shadowEle) {
     });
   }
 
-  // Return the cleanup function
   return () => {
     if (overlay && overlay.parentNode) {
       overlay.parentNode.removeChild(overlay);
@@ -417,16 +405,15 @@ async function searchAndShow(queryText, shadowEle){
 }
 
 function arraysEqual(a, b) {
-  if (a === b) return true; // If both are the same instance
-  if (a == null || b == null) return false; // If one is null (and the other is not)
-  if (a.length !== b.length) return false; // If their lengths are different
+  if (a === b) return true;
+  if (a == null || b == null) return false;
+  if (a.length !== b.length) return false;
 
   for (let i = 0; i < a.length; ++i) {
-    if (a[i] !== b[i]) return false; // If any corresponding elements are not equal
+    if (a[i] !== b[i]) return false;
   }
   return true;
 }
-
 
 export function injectLoad_chats(shadowEle) {
   const template = document.createElement("template");
@@ -434,9 +421,7 @@ export function injectLoad_chats(shadowEle) {
   const load_chats = shadowEle.querySelector("#load_chats");
 
   if (load_chats) {
-    // Clone the node deeply
-    // originalprogressContent = load_chats.cloneNode(true);
-    load_chats.innerHTML = ""; // Clear existing content if necessary
+    load_chats.innerHTML = "";
     load_chats.appendChild(template.content.cloneNode(true));
   } else {
     console.error("Button menu not found");

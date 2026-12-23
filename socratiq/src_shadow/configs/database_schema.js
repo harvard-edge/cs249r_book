@@ -1,3 +1,8 @@
+// Schema of the SocratiQ IndexedDB database, read by js/libs/utils/indexDb.js.
+// Readers have data in these stores. Do not rename a store or change a keyPath.
+// Missing stores and indexes are added when the database opens, so an addition here
+// needs no version change.
+// Some stores, such as quizHighScores_, are no longer written to.
 export const DB_CONFIGS = {
   name: "socratiqDB",
   version: 3,
@@ -150,7 +155,7 @@ export const DB_CONFIGS = {
     },
     {
       name: "card_tags",
-      keyPath: "id", // We'll use id = `${card_id}_${tag}`
+      keyPath: "id", // Built from the card id and the tag.
       indexes: [
         { name: "card_id", keyPath: "card_id" },
         { name: "tag", keyPath: "tag" },

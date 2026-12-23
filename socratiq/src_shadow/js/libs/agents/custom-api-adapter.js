@@ -1,9 +1,10 @@
 import { TokenCounter } from '../utils/tokenCounter.js';
-import { BYOK_PROVIDERS, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, readActiveByokConfig, redactSecrets } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PROVIDERS, byokNeedsKey, byokOutputFields, geminiText, geminiThinkingFields, migrateSavedModel, normalizeFinishReason, normalizeProviderId, readActiveByokConfig } from '../../../../src_shared/byok-provider.js';
 
 /**
- * Custom API Adapter for handling user-provided API endpoints
- * Supports multiple API formats including OpenAI, Ollama, Gemini, etc.
+ * Calls the learner's own AI service (OpenAI, Anthropic, Gemini, Groq, OpenRouter,
+ * Ollama or a compatible endpoint) directly from the browser. Failed requests are
+ * never sent to the shared gateway from here.
  */
 export class CustomAPIAdapter {
   // SettingsManager publishes current custom settings after its event reaches
@@ -36,22 +37,17 @@ export class CustomAPIAdapter {
   }
   
   /**
-   * Main entry point for custom API calls
-   * @param {string} prompt - The prompt to send
-   * @param {Object} settings - User settings including custom API config
-   * @param {boolean} isStreaming - Whether to use streaming
-   * @returns {AsyncGenerator|null} - Generator for streaming response or null if no custom API
+   * Yield the answer in chunks. Yields nothing if the service is not configured, so
+   * check hasCustomAPIConfig first. prompt is used only without suppliedMessages.
    */
   static async *callCustomAPI(prompt, settings, isStreaming = true, suppliedMessages) {
-    // Check if custom API is configured
     if (!this.hasCustomAPIConfig(settings)) {
-      return null; // Signal to use default APIs
+      return null;
     }
     
     const config = this.getCustomAPIConfig(settings);
     
     try {
-
       
       if (isStreaming) {
         yield* this._callCustomAPIStreaming(prompt, config, suppliedMessages);
@@ -59,16 +55,11 @@ export class CustomAPIAdapter {
         yield* this._callCustomAPINonStreaming(prompt, config, suppliedMessages);
       }
     } catch (error) {
-      console.error('[CUSTOM_API] Custom API request failed');
-      throw error; // The caller decides whether it is safe to fall back.
+      console.error('Custom API request failed');
+      throw error;
     }
   }
   
-  /**
-   * Check if custom API is properly configured
-   * @param {Object} settings - User settings
-   * @returns {boolean} - True if custom API is configured
-   */
   static hasCustomAPIConfig(settings) {
     return settings?.customAPI?.enabled &&
            settings?.customAPI?.endpoint && 
@@ -77,11 +68,6 @@ export class CustomAPIAdapter {
            !byokNeedsKey(settings.customAPI);
   }
   
-  /**
-   * Get custom API configuration from settings
-   * @param {Object} settings - User settings
-   * @returns {Object} - Custom API configuration
-   */
   static getCustomAPIConfig(settings) {
     return {
       endpoint: settings.customAPI.endpoint,
@@ -91,47 +77,27 @@ export class CustomAPIAdapter {
     };
   }
   
-  /**
-   * Get default model for provider
-   * @param {string} provider - Provider name
-   * @returns {string} - Default model name
-   */
   static _getDefaultModel(provider) {
     return BYOK_PROVIDERS[normalizeProviderId(provider)]?.defaultModel || 'default';
   }
   
-  /**
-   * Make streaming API call to custom endpoint
-   * @param {string} prompt - The prompt to send
-   * @param {Object} config - API configuration
-   * @returns {AsyncGenerator} - Generator for streaming response
-   */
   static async *_callCustomAPIStreaming(prompt, config, suppliedMessages) {
     const messages = suppliedMessages?.length ? suppliedMessages : [{ role: 'user', content: prompt }];
     
-    // Check token count and optimize if needed
     TokenCounter.logTokenUsage(messages, `Custom API ${config.provider} Streaming`);
     
     if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
-      console.warn(`[CUSTOM_API] Request too large for ${config.provider}, attempting to optimize...`);
+      console.warn(`Request too large for ${config.provider}, attempting to optimize...`);
       
       if (!suppliedMessages?.length && prompt.length > 15000) {
-        console.log(`[CUSTOM_API] Truncating large prompt from ${prompt.length} to 15000 characters`);
         messages[0].content = prompt.substring(0, 15000) + "\n\n[Content truncated due to size limits]";
       }
     }
     
     const response = await this._sendRequest(messages, config, true);
-    // Handle different response formats
     yield* this._parseStreamingResponse(response, config.provider);
   }
   
-  /**
-   * Make non-streaming API call to custom endpoint
-   * @param {string} prompt - The prompt to send
-   * @param {Object} config - API configuration
-   * @returns {AsyncGenerator} - Generator for response
-   */
   static async *_callCustomAPINonStreaming(prompt, config, suppliedMessages) {
     const messages = suppliedMessages?.length ? suppliedMessages : [{ role: 'user', content: prompt }];
     
@@ -139,15 +105,13 @@ export class CustomAPIAdapter {
     const data = await response.json();
     this._isFinished(data);
     
-    // Handle different response formats
     const content = this._extractContentFromNonStreamingResponse(data, config.provider);
     
     if (content) {
-      // Simulate streaming by yielding word by word
+      // Yield word by word so the answer appears gradually, as a stream does.
       const words = content.split(' ');
       for (const word of words) {
         yield word + ' ';
-        // Small delay to simulate streaming
         await new Promise(resolve => setTimeout(resolve, 30));
       }
     }
@@ -168,10 +132,8 @@ export class CustomAPIAdapter {
     });
 
     if (!response.ok) {
-      // Handle rate limit errors specifically
       if (response.status === 429) {
-        const errorText = redactSecrets(await response.text());
-        console.error(`[CUSTOM_API] Rate limit exceeded for ${config.provider}:`, errorText);
+        console.error(`Rate limit exceeded for ${config.provider}`);
         throw new Error(`Rate limit exceeded for ${config.provider}. Please try again in a moment or reduce your request size.`);
       }
       throw new Error(`Custom API error: ${response.status} ${response.statusText}`);
@@ -179,13 +141,6 @@ export class CustomAPIAdapter {
     return response;
   }
 
-  /**
-   * Format request body for different providers
-   * @param {Array} messages - Message array
-   * @param {Object} config - API configuration
-   * @param {boolean} streaming - Whether streaming is enabled
-   * @returns {Object} - Formatted request body
-   */
   static _formatRequestForProvider(messages, config, streaming = true) {
     const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n\n');
     const conversation = messages.filter(message => message.role !== 'system');
@@ -233,11 +188,6 @@ export class CustomAPIAdapter {
     };
   }
   
-  /**
-   * Get endpoint URL for different providers
-   * @param {Object} config - API configuration
-   * @returns {string} - Endpoint URL
-   */
   static _getEndpointForProvider(config, streaming = true) {
     let parsed;
     try {
@@ -260,7 +210,7 @@ export class CustomAPIAdapter {
     const cleanEndpoint = parsed.toString();
 
     if (config.provider === 'google-gemini' && !cleanEndpoint.includes('/openai/')) {
-      // Native Gemini endpoint: never put API key in the URL query string; use x-goog-api-key header instead.
+      // The key goes in the x-goog-api-key header, never in the URL.
       const model = config.model || BYOK_PROVIDERS['google-gemini'].defaultModel;
       const baseUrl = cleanEndpoint.replace(/\/$/, '');
       return `${baseUrl}/models/${model}:${streaming ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
@@ -268,13 +218,6 @@ export class CustomAPIAdapter {
     return cleanEndpoint;
   }
 
-  /**
-   * Get headers for different providers
-   * @param {string} provider - Provider name
-   * @param {string} apiKey - API key (if any)
-   * @param {string} endpoint - Endpoint URL
-   * @returns {Object} - Headers object
-   */
   static _getHeadersForProvider(provider, apiKey = null, endpoint = '') {
     const headers = {};
     
@@ -305,12 +248,8 @@ export class CustomAPIAdapter {
     return headers;
   }
   
-  /**
-   * Parse streaming response from different providers
-   * @param {Response} response - Fetch response object
-   * @param {string} provider - Provider name
-   * @returns {AsyncGenerator} - Generator for streaming content
-   */
+  // Reads server-sent events, or Ollama's JSON lines. Throws if the stream ends
+  // without a normal finish, even after text was yielded.
   static async *_parseStreamingResponse(response, provider) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -328,11 +267,11 @@ export class CustomAPIAdapter {
       for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line && pending) {
-          console.error('[CUSTOM_API] Skipped an unreadable stream event');
+          console.error('Skipped an unreadable stream event');
           pending = '';
         }
         const isEvent = line.startsWith('data:');
-        // Ollama sends JSON objects directly without 'data: ' prefix
+        // Ollama sends JSON objects without a "data:" prefix.
         if (!isEvent && !(provider === 'ollama' && line.startsWith('{'))) continue;
         const data = isEvent ? line.slice(5).trim() : line;
         if (data === '[DONE]') return;
@@ -371,12 +310,6 @@ export class CustomAPIAdapter {
     return reason === 'stop';
   }
   
-  /**
-   * Extract content from streaming response based on provider
-   * @param {Object} parsed - Parsed JSON response
-   * @param {string} provider - Provider name
-   * @returns {string|null} - Extracted content
-   */
   static _extractContentFromStreamingResponse(parsed, provider) {
     switch (provider) {
       case 'ollama':
@@ -401,12 +334,6 @@ export class CustomAPIAdapter {
     }
   }
   
-  /**
-   * Extract content from non-streaming response based on provider
-   * @param {Object} data - Response data
-   * @param {string} provider - Provider name
-   * @returns {string|null} - Extracted content
-   */
   static _extractContentFromNonStreamingResponse(data, provider) {
     switch (provider) {
       case 'ollama':
@@ -431,31 +358,5 @@ export class CustomAPIAdapter {
                data.content?.[0]?.text;
     }
   }
-  
-  /**
-   * Test custom API connection
-   * @param {Object} config - API configuration
-   * @returns {Promise<boolean>} - True if connection successful
-   */
-  static async testConnection(config) {
-    try {
-      const testPrompt = "Hello";
-      const requestBody = this._formatRequestForProvider([{ role: 'user', content: testPrompt }], config, false);
-      const endpoint = this._getEndpointForProvider(config, false);
-      
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...this._getHeadersForProvider(config.provider, config.apiKey, config.endpoint)
-        },
-        body: JSON.stringify(requestBody)
-      });
-      
-      return response.ok;
-    } catch (error) {
-      console.error('[CUSTOM_API] Connection test failed:', error);
-      return false;
-    }
-  }
+
 }

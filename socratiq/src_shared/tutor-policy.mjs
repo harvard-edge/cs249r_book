@@ -402,10 +402,11 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
   };
   // Labeled blocks. A label that names the answer ("Answer:", "Reference answer:",
   // "Key terms:", "Misconceptions:", "Notes:", a table header) is cut with its block,
-  // unless its body is only a verdict ("Answer: not yet"). "Key point(s):" and
-  // "Points:" are cut only when the block repeats the key beyond the reader's own
-  // words. A block runs to the next blank line (past blank lines right after a bare
-  // label). Text around kept blocks is still scrubbed below.
+  // unless its body is only a verdict ("Answer: not yet"). So is a list of points
+  // ("Points:"). With the same exception, a single "Key point:" is cut from
+  // a new question. Elsewhere it may be a hint, and is cut only when it covers half of the key or of one point.
+  // A block runs to the next blank line (past blank lines right after a bare label).
+  // Text around kept blocks is still scrubbed below.
   const fresh = value => contentWords(value).filter(word => !asked.includes(` ${word} `));
   const keyWords = new Set(normalized ? fresh(`${normalized.answer} ${normalized.points.join(' ')}`) : []);
   // Under a "Key point:" label, a point stated in the passage's words is still the answer.
@@ -473,11 +474,6 @@ export function scrubKeyEchoes(text, key, { question = '', attempt = '', passage
   return { text: cleaned, removed };
 }
 
-/**
- * Enforce the no-reveal rule in code: drop each sentence of a hint that uses a
- * key term the reader has not used yet. If too little is left, fall back to a
- * neutral nudge. Returns the text the reader may see and the removed terms.
- */
 export const NEUTRAL_HINT = 'Look again at the passage, find the step that explains why, and try once more.';
 // Nudges that replace a removed hint sentence, by rung, used before the reply's own closing question.
 const RUNG_NUDGES = Object.freeze([
@@ -485,6 +481,12 @@ const RUNG_NUDGES = Object.freeze([
   'Focus on the one step your answer leaves out, and ask what it changes.',
 ]);
 export const HELP_WITHHELD = 'Part of this explanation was left out because it would give away the answer to the open check question.';
+/**
+ * Enforce the no-reveal rule in code: drop each sentence that uses a key term the
+ * reader has not used yet. A hint gets a neutral nudge if what is left no longer
+ * points anywhere. With `nudge: false`, for other help, a note says that something
+ * was left out. Returns the text the reader may see and the removed terms.
+ */
 export function redactKeyTermLeaks(text, key, context = {}) {
   const nudge = RUNG_NUDGES[Math.min(Math.max((Number(context.attemptNumber) || 1) - 1, 0), RUNG_NUDGES.length - 1)];
   const leaks = findKeyTermLeaks(text, key, context);

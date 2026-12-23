@@ -1,3 +1,4 @@
+// Validates flashcard decks from imported files and from model output.
 // Imports are validated in full before either storage backend starts writing.
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 const MAX_CARDS = 10000;
@@ -6,6 +7,8 @@ const fail = () => { throw new Error('Invalid or oversized flashcard import'); }
 const chapterNumber = value => Number.isSafeInteger(value) && value >= 0;
 const text = (value, limit = 100000) => typeof value === 'string' && value.length <= limit;
 
+// Returns a normalized copy with default scheduling fields and an ID for every
+// card. Throws on the first problem. The input is not modified.
 export function validateFlashcardImport(data) {
     // Bound unknown compatibility fields too, and reject prototype-related keys.
     let nodes = 0;

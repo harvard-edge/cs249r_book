@@ -1,9 +1,13 @@
+// Builds the chapter or volume progress report as a PDF, from the report data prepared
+// in src_reader/progress/reports. The reader loads it through index.js.
+
 import {jsPDF} from 'jspdf';
 
 const ink = '#16263c', muted = '#495e73', border = '#d6dfe8';
 const clean = value => String(value ?? '').normalize().replace(/\s+/g, ' ').trim();
 const number = n => n == null ? '—' : n.toLocaleString('en-US');
 const ratio = (n, total) => number(n) + ' / ' + number(total);
+// Characters that the built-in PDF fonts can show.
 const winAnsi = /^[\x20-\x7e\xa0-\xff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]*$/;
 
 // Keep ordinary PDF text selectable. For scripts outside the built-in fonts,
@@ -66,6 +70,7 @@ function typography(doc) {
   return {wrap, text};
 }
 
+// Returns the PDF as a Blob. profile holds the optional name, course and student ID.
 export function reportPDF(report, profile = {}) {
   const doc = new jsPDF({unit: 'pt', format: 'a4', compress: true, putOnlyUsedFonts: true});
   const {wrap, text} = typography(doc);

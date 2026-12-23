@@ -1,7 +1,5 @@
-// Remove the HTML import
-// import feedbackHtml from './feedback_modal.html'
-
-// Add the feedback modal HTML as a template literal
+// Feedback dialog of the Study tools. It shows a Google Form in an iframe that is
+// created when the dialog opens and removed when it closes.
 const feedbackHtml = `
 <!-- Modal Structure -->
 <div id="myModal" class="hidden fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center p-4">
@@ -48,7 +46,6 @@ export function openFeedback(shadowRoot) {
         }
     };
 
-    // Function to close modal
     const closeModal = () => {
         modal.classList.add('hidden');
         form.replaceChildren();
@@ -56,7 +53,6 @@ export function openFeedback(shadowRoot) {
         document.removeEventListener('keydown', handleKeydown);
     };
 
-    // Open modal
     openModalButton.addEventListener('click', (e) => {
         e.preventDefault();
         if (!form.firstChild) {
@@ -73,12 +69,11 @@ export function openFeedback(shadowRoot) {
         document.addEventListener('keydown', handleKeydown);
     });
 
-    // Close with close button
     if (closeModalButton) {
         closeModalButton.addEventListener('click', closeModal);
     }
 
-    // Close when clicking outside modal
+    // A click on the backdrop closes the dialog.
     modal.addEventListener('click', (e) => {
         if (e.target === modal) {
             closeModal();

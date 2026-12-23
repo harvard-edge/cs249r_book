@@ -1,10 +1,13 @@
+// Answers and flashcards for the spaced repetition tools. Despite its name, DuckAI
+// uses the learner's own AI service or the shared gateway.
+
 import { callProviderSingle, callProviderStream } from './cloudflareAgent.js';
 import { DEFAULT_PROVIDER, PROVIDER_MODELS } from '../../../configs/env_configs.js';
 import { CustomAPIAdapter } from './custom-api-adapter.js';
 import { readLearnerPreferences } from '../../../../src_shared/preferences.js';
 import { withLearnerCalibration } from '../../../../src_shared/calibration.mjs';
 
-// Shared gateway defaults are configured in one place.
+// The shared gateway has one provider.
 const PROVIDER_CONFIGS = [{
     name: DEFAULT_PROVIDER.toLowerCase(),
     model: PROVIDER_MODELS[DEFAULT_PROVIDER].model,
@@ -32,7 +35,7 @@ export class DuckAI {
                     if (chunk) { customHasContent = true; yield chunk; }
                 }
                 if (!customHasContent) throw new Error('Custom API returned no content');
-                return; // Success with custom API
+                return;
             }
         } catch (error) {
             if (error.incomplete) throw error;
@@ -41,25 +44,19 @@ export class DuckAI {
         throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
     }
 
-    /**
-     * Generate an answer using the optional custom service or configured provider
-     */
     async *generateAnswer(question) {
         const prompt = `Format your response in markdown. Answer this question or define this term concisely in max 2 to 3 sentences without any meta-commentary or introductory phrases: "${question}"`;
         
-        // Try custom API first if configured
         const settings = this.getCurrentSettings();
         if (settings?.customAPI?.enabled) {
             yield* this.customResponse(prompt, settings);
             return;
         }
 
-        // Fallback to default providers
         let lastError = null;
         
         for (const provider of PROVIDER_CONFIGS) {
             try {
-                console.log(`Trying provider: ${provider.name}`);
                 
                 if (provider.streaming) {
                     yield* this._generateAnswerStreaming(prompt, provider);
@@ -67,23 +64,19 @@ export class DuckAI {
                     yield* this._generateAnswerNonStreaming(prompt, provider);
                 }
                 
-                console.log(`Successfully completed with ${provider.name}`);
-                return; // Success, exit the retry loop
+                return;
                 
             } catch (error) {
                 lastError = error;
                 console.error(`${provider.name} failed:`, error);
-                // Continue to next provider
             }
         }
         
-        // If all providers failed
         throw new Error(`All providers failed. Last error: ${lastError?.message || 'Unknown error'}`);
     }
     
-    /**
-     * Generate flashcards using the optional custom service or configured provider
-     */
+    // Yields the raw text. A shared provider's answer must be a list that is not
+    // empty. The caller parses the text and checks each card.
     async *generateFlashcards(text) {
         const prompt = `Create up to 3 flashcards from this text. Format as JSON array with "question" and "answer" fields. Make questions concise but specific. Answers should be clear and informative. Text: "${text}"
 
@@ -94,65 +87,48 @@ Example format:
 ]
  IMPORTANT: OUTPUT ONLY JSON ARRAY, NOTHING ELSE`;
 
-        // Try custom API first if configured
         const settings = this.getCurrentSettings();
         if (settings?.customAPI?.enabled) {
             yield* this.customResponse(prompt, settings);
             return;
         }
 
-        // Fallback to default providers
         let lastError = null;
         
         for (const provider of PROVIDER_CONFIGS) {
             try {
-                console.log(`Trying provider for flashcards: ${provider.name}`);
                 
                 if (provider.streaming) {
                     const result = yield* this._generateFlashcardsStreaming(prompt, provider);
                     if (result) {
-                        console.log(`Successfully completed flashcards with ${provider.name}`);
                         return result;
                     }
                 } else {
                     const result = yield* this._generateFlashcardsNonStreaming(prompt, provider);
                     if (result) {
-                        console.log(`Successfully completed flashcards with ${provider.name}`);
                         return result;
                     }
                 }
                 
-                console.log(`Successfully completed flashcards with ${provider.name}`);
-                return; // Success, exit the retry loop
+                return;
                 
             } catch (error) {
                 lastError = error;
                 console.error(`${provider.name} failed for flashcards:`, error);
-                // Continue to next provider
             }
         }
         
-        // If all providers failed
         throw new Error(`All providers failed for flashcards. Last error: ${lastError?.message || 'Unknown error'}`);
     }
     
-    /**
-     * Streaming answer generation
-     */
     async *_generateAnswerStreaming(prompt, provider) {
         yield* callProviderStream(prompt, provider.name);
     }
     
-    /**
-     * Non-streaming answer generation
-     */
     async *_generateAnswerNonStreaming(prompt, provider) {
         yield await callProviderSingle(prompt, provider.name);
     }
     
-    /**
-     * Streaming flashcards generation
-     */
     async *_generateFlashcardsStreaming(prompt, provider) {
         let content = '';
         // Parse only after the shared transport confirms a complete response.
@@ -165,9 +141,6 @@ Example format:
         return result;
     }
     
-    /**
-     * Non-streaming flashcards generation
-     */
     async *_generateFlashcardsNonStreaming(prompt, provider) {
         const content = await callProviderSingle(prompt, provider.name);
         const result = this._parseFlashcardsJSON(content);
@@ -176,25 +149,21 @@ Example format:
         return result;
     }
     
-    /**
-     * Parse flashcards JSON from content
-     */
     _parseFlashcardsJSON(content) {
         try {
-
             
-            // First try to parse the entire content as JSON
+            // The model may add text around the array, so look for it if this fails.
             if (content.trim().startsWith('[') && content.trim().endsWith(']')) {
                 const finalResult = JSON.parse(content.trim());
 
                 return finalResult;
             }
             
-            // Extract JSON array from the content using multiple patterns
+            // Try the shortest match first, then the longest.
             const patterns = [
-                /\[[\s\S]*?\]/,  // Original pattern
-                /\[[\s\S]*\]/,   // Greedy pattern
-                /\[.*?\]/s       // Dotall pattern
+                /\[[\s\S]*?\]/,
+                /\[[\s\S]*\]/,
+                /\[.*?\]/s
             ];
             
             for (const pattern of patterns) {
@@ -221,10 +190,6 @@ Example format:
         }
     }
     
-    /**
-     * Get current user settings from localStorage
-     * @returns {Object} - User settings object
-     */
     getCurrentSettings() {
         return CustomAPIAdapter.getRuntimeSettings();
     }

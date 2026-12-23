@@ -1,3 +1,5 @@
+// Makes a fill-in-the-blank quiz from the section text without AI. index.js uses it
+// when the AI service is unavailable.
 import nlp from "compromise";
 
 function extractEntitiesAndNouns(text) {
@@ -22,18 +24,16 @@ function generateQuestions(data) {
     let words = nlp(sentence)
       .terms()
       .out("array")
-      .filter((term) => !entities.includes(term) && !nouns.includes(term)); // Extract additional terms for fallback
+      .filter((term) => !entities.includes(term) && !nouns.includes(term));
     let primarySource = entities.length > 0 ? entities : nouns;
 
     primarySource.forEach((entityOrNoun) => {
       let questionText = sentence.replace(entityOrNoun, "______");
       let correctAnswer = entityOrNoun;
 
-      // Combine entities, nouns, and additional words to form choices for wrong answers
       const choices = [...new Set([...primarySource, ...nouns, ...words])]
         .filter((item) => item !== correctAnswer);
 
-      // Shuffle and pick up to three unique wrong answers
       shuffleArray(choices);
       let wrongAnswers = choices.slice(0, 3);
 
@@ -42,7 +42,6 @@ function generateQuestions(data) {
         answers: [],
       };
 
-      // Add wrong answers with explanations
       wrongAnswers.forEach((answer) => {
         question.answers.push({
           text: answer,
@@ -51,14 +50,12 @@ function generateQuestions(data) {
         });
       });
 
-      // Add the correct answer
       question.answers.push({
         text: correctAnswer,
         correct: true,
         explanation: "This is the correct answer based on the context.",
       });
 
-      // Shuffle answers to mix correct and wrong answers
       shuffleArray(question.answers);
 
       questions.push(question);
@@ -68,6 +65,7 @@ function generateQuestions(data) {
   return questions;
 }
 
+// Returns up to three questions, or an empty array if no sentence is suitable.
 export function createQuiz(text) {
   const data = extractEntitiesAndNouns(text);
   const questions = generateQuestions(data);
@@ -77,10 +75,9 @@ export function createQuiz(text) {
 }
 
 function removeHTMLTagsAndSpecialPatterns(text) {
-  // Remove HTML tags
   text = text.replace(/<\/?[^>]+(>|$)/g, "");
 
-  // Remove patterns like 'H1:', 'H2:', etc., more aggressively including possible white spaces
+  // Remove labels of one or two capital letters and a colon, such as "Q:".
   text = text.replace(/\b[A-Z]{1,2}\s*:\s*/g, "");
 
   return text;
@@ -89,7 +86,7 @@ function removeHTMLTagsAndSpecialPatterns(text) {
 function shuffleArray(array) {
   for (let i = array.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [array[i], array[j]] = [array[j], array[i]]; // Swap elements
+    [array[i], array[j]] = [array[j], array[i]];
   }
 }
 
@@ -104,10 +101,10 @@ function isValidQuestion(question) {
 
 function filterAndProcessQuizData(quizData) {
   let validQuestions = quizData.filter(isValidQuestion);
-  shuffleArray(validQuestions); // Shuffle all valid questions
+  shuffleArray(validQuestions);
 
   let filteredQuestions = validQuestions
-    .slice(0, 3) // Take the top 3 questions after shuffling
+    .slice(0, 3)
     .map((question) => {
       return {
         ...question,

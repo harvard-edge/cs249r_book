@@ -11,14 +11,15 @@ import { SpacedRepetitionInnerSearchModal } from "./spaced-repetition-inner-sear
 import { SpacedRepetitionDragHandler } from "./handlers/drag-handler";
 import { SpacedRepetitionInteractionHandler } from "./handlers/interaction-button-handler";
 import { enableTooltip } from "../../components/tooltip/tooltip.js";
-// import { SROnboardingHandler } from "../onboarding/sr-onboarding-handler.js";
 import { FloatingControlsHandler } from "./handlers/floating-controls-handler";
 import { SpacedRepetitionInitializationHandler } from "./handlers/initialization-handler.js";
 import { DeckCreationHandler } from "./handlers/deck-creation-handler.js";
-// import { checkStorageSupport } from "./utils/sqlite-checker.js";
 import { getThemeManager } from "../../libs/utils/theme-manager.js";
 import { resolveChapterTaxonomy, TAXONOMY_SUBJECTS } from "../../../../src_shared/taxonomy-map.js";
 
+// The flashcard window: decks, tags, card editing, review, statistics, import and
+// export. index.js creates the single instance. The copy_download and
+// send_text_highlight modules also use it to open the window and add cards.
 export class SpacedRepetitionModal {
   static instance = null;
 
@@ -26,14 +27,12 @@ export class SpacedRepetitionModal {
     if (!SpacedRepetitionModal.instance) {
       SpacedRepetitionModal.instance = new SpacedRepetitionModal(shadowRoot);
       SpacedRepetitionModal.setupTrigger(shadowRoot);
-      // Store modal instance on shadowRoot for easy access
       shadowRoot.modalInstance = SpacedRepetitionModal.instance;
     }
     return SpacedRepetitionModal.instance;
   }
 
   static setupTrigger(shadowRoot) {
-    // Setup click handler in the shadow root for the spaced repetition button
     shadowRoot.addEventListener("click", (e) => {
       const spacedRepBtn = e.target.closest("#spaced-repetition-btn");
       const spacedRepBtn2 = e.target.closest("#spaced-repetition-btn2");
@@ -46,8 +45,6 @@ export class SpacedRepetitionModal {
   }
 
   async setupInitialization() {
-
-
     if (this.fallbackStorage) {
       return;
     }
@@ -68,50 +65,40 @@ export class SpacedRepetitionModal {
     this.isFirstLoad = true;
     this.fallbackStorage = false;
     this.themeManager = getThemeManager(shadowRoot);
-    // Create modal first
     this.readyPromise = this.createModal().then(async () => {
       this.eventHandler = new SpacedRepetitionEventHandler(this);
 
       try {
-        console.log('[DEBUG] 1. Attempting to initialize storage...');
         await this.initializeStorage();
         
-        console.log('[DEBUG] 2. Storage handler assigned. Type:', this.storageHandler?.constructor.name);
         await this.storageHandler.initializeDatabase();
         
-        console.log('[DEBUG] 3. Database initialized. Setting up interaction handler...');
         this.interactionHandler = new SpacedRepetitionInteractionHandler(
           this,
           this.storageHandler,
           this.shadowRoot
         );
 
-        console.log('[DEBUG] 4. Core handlers initialized. Setting up UI handlers...');
         this.uiHandler = new SpacedRepetitionUIHandler(this);
         this.searchHandler = new SpacedRepetitionInnerSearchModal(this);
         this.deckCreationHandler = new DeckCreationHandler(this);
 
-        console.log('[DEBUG] 5. UI handlers set up. Initializing editors...');
         this.initializeEditors();
 
-        console.log('[DEBUG] 6. Loading data from storage...');
         let loadedData = await this.storageHandler.loadFromLocalStorage(true);
 
-        console.log('[DEBUG] 7. Initial data loaded. Setting up first-time user...');
         // Existing libraries belong to the reader. A missing first-visit
         // preference must never append a tutorial card to an active deck.
         if (loadedData.emptyLibrary && !resolveChapterTaxonomy(window.location.href)) {
           await this.setupInitialization();
         }
 
-        console.log('[DEBUG] 8. Re-loading data after setup...');
         loadedData = await this.storageHandler.loadFromLocalStorage(true);
 
         this.currentChapter = loadedData.currentChapter;
         this.chapterSets = loadedData.chapterSets;
         this.flashcards = loadedData.flashcards;
 
-        console.log('[DEBUG] 9. Data loaded into component state. Rendering UI...');
         if (loadedData.emptyLibrary) this.seedStarterChapterCardsIfNeeded();
         this.renderChapters(true);
         this.showAllCards();
@@ -119,15 +106,13 @@ export class SpacedRepetitionModal {
         this.renderTags();
         this.floatingControlsHandler = new FloatingControlsHandler(this);
         this.setupEventListeners();
-        console.log('[DEBUG] 10. Initialization complete.');
 
       } catch (error) {
-        console.error("❌ FATAL INITIALIZATION FAILURE:", error);
+        console.error("FATAL INITIALIZATION FAILURE:", error);
         return;
       }
     });
 
-    // Rest of constructor code...
     this.debouncedUpdate = this.debounce(() => {
       requestAnimationFrame(() => {
         this.updateUI();
@@ -138,29 +123,23 @@ export class SpacedRepetitionModal {
     
     this.setupTooltip();
     this.setupVisualizationEvents();
-    // this.onboardingHandler = new SROnboardingHandler(this, shadowRoot);
-    // this.setupOnboarding();
   }
 
   async initializeStorage() {
     try {
-      console.log("Using IndexedDB storage (SQLite disabled).");
       
       const { SpacedRepetitionIndexDBHandler } = await import("./handlers/spaced-repetition-indexdb.js");
       this.storageHandler = new SpacedRepetitionIndexDBHandler(this);
       this.fallbackStorage = true;
       
-      // Initialize IndexedDB database
       await this.storageHandler.initializeDatabase();
       
-      // Show notification
       this.storageHandler.notificationHandler?.updateNotification(
         null,
         "Using IndexedDB storage",
         "info"
       );
 
-      // Listen for storage status events
       window.addEventListener('sr-storage-status', (event) => {
         const { type, message } = event.detail;
         
@@ -180,34 +159,19 @@ export class SpacedRepetitionModal {
         }
       });
 
-      console.log(`📦 Storage initialized: indexeddb (fallback: ${this.fallbackStorage})`);
-
     } catch (error) {
-      console.error("❌ Failed to initialize storage:", error);
+      console.error("Failed to initialize storage:", error);
       throw new Error("All storage methods failed to initialize");
     }
   }
 
-
-
   async   createModal() {
     const container = document.createElement("div");
     
-    // Get current theme
     const hostElement = this.shadowRoot.host;
     const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
     const isDark = currentTheme === 'dark';
-    
-    console.log('[MODAL DEBUG 01] Creating modal with theme:', {
-      hostElement: hostElement,
-      currentTheme: currentTheme,
-      isDark: isDark,
-      hostAttribute: hostElement?.getAttribute('data-socratiq-theme'),
-      inputBg: isDark ? 'bg-zinc-700/50' : 'bg-white',
-      inputBorder: isDark ? 'border-zinc-600' : 'border-gray-300'
-    });
-    
-    // Theme-aware classes
+
     const themeClasses = {
       modalBg: isDark ? 'bg-zinc-800' : 'bg-white',
       textPrimary: isDark ? 'text-gray-100' : 'text-gray-900',
@@ -225,9 +189,7 @@ export class SpacedRepetitionModal {
       inputBorder: isDark ? 'border-zinc-600' : 'border-gray-300',
       tagCountBg: isDark ? 'bg-zinc-700' : 'bg-gray-100'
     };
-    
-    console.log('[MODAL DEBUG] Theme classes generated:', themeClasses);
-    
+
     container.innerHTML = `
         <div id="spacedRepetitionModal" class="hidden fixed inset-0 bg-gray-600 bg-opacity-50 h-full w-full z-[9999]">
            
@@ -450,39 +412,11 @@ export class SpacedRepetitionModal {
     this.setupModalControls();
     this.setupTagInput();
     
-    // Update theme for dynamically created elements
     this.updateThemeElements();
 
-    // Add click handlers for main dropdowns
-    // NOTE: These handlers are already set up in SpacedRepetitionUIHandler (ui-handler.js)
-    // Duplicate listeners were causing the dropdowns to toggle twice (open->close->open)
-    // effectively making them stuck in one state.
-    /*
-    const decksDropdown = this.shadowRoot.querySelector(
-      '[data-dropdown="chapters"]'
-    );
-    const tagsDropdown = this.shadowRoot.querySelector(
-      '[data-dropdown="tags"]'
-    );
-    const chapterList = this.shadowRoot.querySelector("#chapterList");
-    const tagList = this.shadowRoot.querySelector("#tagList");
+    // SpacedRepetitionUIHandler owns the Decks and Tags dropdown listeners. A second
+    // listener here would toggle each dropdown twice.
 
-    decksDropdown?.closest("button").addEventListener("click", () => {
-      chapterList.classList.toggle("hidden");
-      decksDropdown.style.transform = chapterList.classList.contains("hidden")
-        ? "rotate(0deg)"
-        : "rotate(180deg)";
-    });
-
-    tagsDropdown?.closest("button").addEventListener("click", () => {
-      tagList.classList.toggle("hidden");
-      tagsDropdown.style.transform = tagList.classList.contains("hidden")
-        ? "rotate(0deg)"
-        : "rotate(180deg)";
-    });
-    */
-
-    // Inside your createModal method, add this style block right after the existing styles
     const style = document.createElement("style");
     style.textContent = `
         /* Customize scrollbars for all scrollable elements */
@@ -537,18 +471,15 @@ export class SpacedRepetitionModal {
   updateThemeElements() {
     if (!this.themeManager) return;
     
-    // Update KBD elements
     this.shadowRoot.querySelectorAll('[data-theme-kbd], kbd').forEach(kbd => {
       const themeClasses = this.themeManager.getThemeClasses();
       kbd.className = `px-2 py-1 text-xs transition-colors duration-150 ${themeClasses.kbdBg} ${themeClasses.kbdBorder} ${themeClasses.kbdText} border`;
     });
     
-    // Update dynamically created deck buttons
     this.shadowRoot.querySelectorAll('[data-chapter]').forEach(button => {
       this.updateDeckButtonTheme(button);
     });
     
-    // Set up theme change listener
     if (!this.unsubscribeThemeChange) {
       this.unsubscribeThemeChange = this.themeManager.onThemeChange(() => {
         this.updateThemeElements();
@@ -563,33 +494,16 @@ export class SpacedRepetitionModal {
     const themeClasses = this.themeManager.getThemeClasses();
     const isActive = button.classList.contains('bg-blue-50') || button.classList.contains('dark:bg-blue-900/30');
     
-    // Remove old theme classes
     button.classList.remove(
       'bg-gray-100', 'dark:bg-zinc-700',
       'bg-blue-50', 'dark:bg-blue-900/30',
       'hover:bg-gray-100', 'dark:hover:bg-zinc-700'
     );
     
-    // Add appropriate theme classes
     if (isActive) {
       button.classList.add(...themeClasses.buttonActive.split(/\s+/));
     } else {
       button.classList.add(...themeClasses.buttonHover.split(/\s+/));
-    }
-  }
-
-  setupOnboarding() {
-    // this.onboardingHandler.initializeOnboarding();
-
-    // Listen for modal show events
-    const srModal = this.shadowRoot.querySelector("#sr-modal");
-    if (srModal) {
-      srModal.addEventListener("shown.bs.modal", () => {
-        if (!this.hasShownFirstTime) {
-          this.hasShownFirstTime = true;
-          // this.onboardingHandler.startOnboarding();
-        }
-      });
     }
   }
 
@@ -633,7 +547,6 @@ export class SpacedRepetitionModal {
       },
     ];
 
-    // Enable tooltips for each element
     tooltipElements.forEach(({ element, text }) => {
       if (element) {
         enableTooltip(element, text, this.shadowRoot);
@@ -642,25 +555,20 @@ export class SpacedRepetitionModal {
   }
 
   async setupEditors() {
-    // Initialize ink-mde editors with modified tab behavior
     const editorOptions = {
       interface: {
         appearance: "dark",
         toolbar: false,
       },
-      // Add placeholders for both editors
-      placeholder: "Front of flashcard...", // Default placeholder for question editor
-      // Allow tab to move between editors
+      placeholder: "Front of flashcard...", // The answer editor overrides this
+      // Let Tab move focus between the editors.
       trapTab: false,
-      // Disable default tab behavior
       keybindings: {
         tab: false,
         shiftTab: false,
       },
-      // ... rest of editorOptions ...
     };
 
-    // Add custom CSS for tag highlighting and ink-mde code styling
     const style = document.createElement("style");
     style.textContent = `
         .tag-highlight {
@@ -715,14 +623,12 @@ export class SpacedRepetitionModal {
 
     this.shadowRoot.appendChild(style);
 
-    // Initialize editors
     const questionElement = this.shadowRoot.querySelector("#questionEditor");
     const answerElement = this.shadowRoot.querySelector("#answerEditor");
     const generateBtn = this.shadowRoot.querySelector("#generateAnswer");
 
     generateBtn?.addEventListener("click", async () => {
       try {
-        // Get question content using getDoc()
         const questionContent = await this.questionEditor.getDoc();
 
         if (!questionContent.trim()) {
@@ -730,21 +636,17 @@ export class SpacedRepetitionModal {
           return;
         }
 
-        // Disable button and show loading state
         generateBtn.disabled = true;
         generateBtn.innerHTML = `<svg class="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
           </svg>`;
 
-        // Get AI instance
         const ai = await DuckAI.getInstance();
 
-        // Clear existing answer
         await this.answerEditor.update("");
         let fullAnswer = "";
 
-        // Generate and stream response
         const stream = ai.generateAnswer(questionContent);
         for await (const chunk of stream) {
           fullAnswer += chunk;
@@ -753,7 +655,6 @@ export class SpacedRepetitionModal {
       } catch (error) {
         console.error("Failed to generate answer:", error);
       } finally {
-        // Reset button
         generateBtn.disabled = false;
         generateBtn.innerHTML = `<svg data-slot="icon" fill="none" stroke-width="1.5" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="w-5 h-5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z"></path>
@@ -761,7 +662,6 @@ export class SpacedRepetitionModal {
       }
     });
 
-    // Initialize editors with different placeholders
     if (questionElement && answerElement) {
       this.questionEditor = ink(questionElement, {
         ...editorOptions,
@@ -776,7 +676,7 @@ export class SpacedRepetitionModal {
 
     const saveBtn = this.shadowRoot.querySelector("#saveCard");
 
-    // Patch modifier key label to show ⌘ on Mac
+    // Show the Mac modifier key in the shortcut hint.
     const shortcutHint = this.shadowRoot.querySelector("#save-card-shortcut-hint");
     if (shortcutHint) {
       const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
@@ -805,12 +705,11 @@ export class SpacedRepetitionModal {
             ?.classList.contains("hidden")
         ) {
           e.preventDefault();
-          saveBtn.click(); // This will trigger the click handler with proper state management
+          saveBtn.click();
         }
       });
     }
 
-    // Setup cancel button handler with escape symbol
     const cancelBtn = this.shadowRoot.querySelector("#cancelAdd");
     if (cancelBtn) {
       cancelBtn.innerHTML = `
@@ -823,7 +722,6 @@ export class SpacedRepetitionModal {
         this.handleModalClose(e);
       });
 
-      // Add escape key handler for cancel
       document.addEventListener("keydown", (e) => {
         if (
           e.key === "Escape" &&
@@ -843,13 +741,12 @@ export class SpacedRepetitionModal {
   }
 
   async handleSave(e) {
-    if (this.isSaving) return; // Prevent multiple saves
+    if (this.isSaving) return;
 
     e.preventDefault();
     this.isSaving = true;
     const saveBtn = this.shadowRoot.querySelector("#saveCard");
 
-    // try
     saveBtn.disabled = true;
     saveBtn.innerHTML = `
             <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -872,33 +769,18 @@ export class SpacedRepetitionModal {
             `;
       }
     });
-    // } finally {
-    //     this.isSaving = false;
-    //     if (saveBtn) {
-    //         saveBtn.disabled = false;
-    //         saveBtn.innerHTML = `
-    //             Save Card
-    //             <span class="inline-flex items-center gap-1 ml-2 text-xs">
-    //                 Ctrl
-    //                 ↵
-    //             </span>
-    //         `;
-    //     }
-    // }
   }
 
   updateTagsList(newTags) {
     const tagList = this.shadowRoot.querySelector("#tagList");
     if (!tagList) return;
     
-    // Ensure tagList has proper scrolling
     tagList.style.cssText = `
         max-height: 200px;
         overflow-y: auto;
         overflow-x: hidden;
     `;
 
-    // Create tags section header if it doesn't exist
     if (!this.shadowRoot.querySelector("#tagsHeader")) {
       const tagsHeader = document.createElement("div");
       tagsHeader.id = "tagsHeader";
@@ -952,7 +834,6 @@ export class SpacedRepetitionModal {
       }
     });
 
-    // Remove tag when clicking the  button
     tagContainer?.addEventListener("click", (e) => {
       if (e.target.matches("button[data-tag]")) {
         e.target.parentElement.remove();
@@ -960,9 +841,7 @@ export class SpacedRepetitionModal {
     });
   }
 
-  // Kai
   setupModalControls() {
-    // Setup event listeners for stats and viz buttons
     const showStatsBtn = this.shadowRoot.querySelector("#showStats");
     const showVizBtn = this.shadowRoot.querySelector("#showViz");
     const statsView = this.shadowRoot.querySelector("#statsView");
@@ -971,28 +850,23 @@ export class SpacedRepetitionModal {
     const addCardForm = this.shadowRoot.querySelector("#addCardForm");
     const closeBtn = this.shadowRoot.querySelector("#closeModal_sr");
     const modal = this.shadowRoot.querySelector("#spacedRepetitionModal");
-    // Add this to your setupModalControls() method
     const copyButton = this.shadowRoot.querySelector("#copyButton");
     if (copyButton) {
       copyButton.addEventListener("click", () => {
         const copyIcon = copyButton.querySelector(".copy-icon");
         const checkIcon = copyButton.querySelector(".check-icon");
 
-        // Hide copy icon, show check icon
         copyIcon.classList.add("hidden");
         checkIcon.classList.remove("hidden");
 
-        // After 1 second, revert back
         setTimeout(() => {
           copyIcon.classList.remove("hidden");
           checkIcon.classList.add("hidden");
         }, 1000);
 
-        // Add your copy functionality here
       });
     }
 
-    // Setup new card button
     if (newCardBtn && addCardForm) {
       newCardBtn.addEventListener("click", () => {
         addCardForm.classList.remove("hidden");
@@ -1012,7 +886,6 @@ export class SpacedRepetitionModal {
         statsView?.classList.toggle("hidden");
         vizView?.classList.add("hidden");
 
-        // Update button text based on visibility
         const span = showStatsBtn.querySelector("span");
         if (span) {
           span.textContent = statsView?.classList.contains("hidden")
@@ -1029,7 +902,6 @@ export class SpacedRepetitionModal {
       });
     }
 
-    // Update viz button with icon and toggle text
     if (showVizBtn) {
       showVizBtn.innerHTML = `
             <div class="flex items-center gap-2">
@@ -1044,7 +916,6 @@ export class SpacedRepetitionModal {
         vizView?.classList.toggle("hidden");
         statsView?.classList.add("hidden");
 
-        // Update button text based on visibility
         const span = showVizBtn.querySelector("span");
         if (span) {
           span.textContent = vizView?.classList.contains("hidden")
@@ -1067,11 +938,9 @@ export class SpacedRepetitionModal {
         });
       }
 
-      // Setup global escape handler
       this.setupModalEscapeHandler();
     }
 
-    // Setup click outside to close
     if (modal) {
       modal.addEventListener("click", (e) => {
         if (e.target === modal) {
@@ -1080,7 +949,6 @@ export class SpacedRepetitionModal {
       });
     }
 
-    // Handle tag removal
     const tagContainer = this.shadowRoot.querySelector("#tagInputContainer");
     tagContainer?.addEventListener("click", (e) => {
       const button = e.target.closest("button[data-tag]");
@@ -1090,7 +958,6 @@ export class SpacedRepetitionModal {
       }
     });
 
-    // Setup card navigation
     const prevBtn = this.shadowRoot.querySelector("#prevCard");
     const nextBtn = this.shadowRoot.querySelector("#nextCard");
 
@@ -1111,10 +978,6 @@ export class SpacedRepetitionModal {
       }
     });
 
-    // Setup review button
-    // ... existing code ...
-
-    // In the HTML template or where the button is defined
     const startReviewBtn = this.shadowRoot.querySelector("#startReview");
     if (startReviewBtn) {
       startReviewBtn.innerHTML = `
@@ -1137,12 +1000,6 @@ export class SpacedRepetitionModal {
       });
     }
 
-    // Add Escape key handler
-    // document.addEventListener('keydown', (e) => {
-    //     if (e.key === 'Escape') {
-    //         this.hide();
-    //     }
-    // });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         this.handleModalClose();
@@ -1154,7 +1011,6 @@ export class SpacedRepetitionModal {
     const vizView = this.shadowRoot.querySelector("#flashcardViz");
     if (!vizView) return;
 
-    // Only set up the container and buttons if they don't exist
     if (!this.shadowRoot.querySelector("#visualization-container")) {
       vizView.innerHTML = `
             <div class="flex gap-2 mb-4">
@@ -1169,12 +1025,10 @@ export class SpacedRepetitionModal {
             </div>
         `;
 
-      // Add view toggle handlers
       const viewNetworkBtn = this.shadowRoot.querySelector("#viewNetwork");
       const viewHeatmapBtn = this.shadowRoot.querySelector("#viewHeatmap");
 
       viewNetworkBtn?.addEventListener("click", () => {
-        // Pass chapter data again when switching to network view
         this.visualization?.update(this.chapterSets);
         this.visualization?.showNetworkView();
       });
@@ -1186,17 +1040,14 @@ export class SpacedRepetitionModal {
       });
     }
 
-    // Initialize visualization
     if (!this.visualization) {
       this.visualization = new FlashcardVisualization(this.shadowRoot);
     }
 
-    // Show initial view with network data
     this.visualization.update(this.chapterSets);
     this.visualization.showNetworkView();
   }
 
-  // Core modal methods
   show() {
     const modal = this.shadowRoot.querySelector("#spacedRepetitionModal");
     if (modal) {
@@ -1204,11 +1055,8 @@ export class SpacedRepetitionModal {
       modal.style.display = "";
 
       if(this.storageHandler) {
-      // Add this line to track modal opens
       this.storageHandler.addReviewActivity()
           .then(async result => {
-              // Debug the review history
-              // await this.storageHandler.debugReviewHistory();
               
               if (this.visualization && this.visualization.currentView === 'heatmap') {
                   this.visualization.updateHeatmapData(result);
@@ -1217,7 +1065,6 @@ export class SpacedRepetitionModal {
           .catch(err => console.error("Failed to track review activity:", err));
       }
 
-      // Re-initialize floating controls if needed
       if (!this.floatingControlsHandler) {
         try {
           this.floatingControlsHandler = new FloatingControlsHandler(this);
@@ -1228,10 +1075,9 @@ export class SpacedRepetitionModal {
             error
           );
         }
-      } else {
       }
       
-      // Ensure chapters are rendered after storage load completes
+      // Render the deck list once storage has loaded.
       Promise.resolve(this.readyPromise)
         .then(() => {
           if (this.storageHandler) {
@@ -1241,11 +1087,9 @@ export class SpacedRepetitionModal {
         .catch(() => {});
     }
 
-    // Ensure modal is fully initialized before potentially starting onboarding
     requestAnimationFrame(() => {
       if (!this.hasShownFirstTime) {
         this.hasShownFirstTime = true;
-        // this.onboardingHandler.startOnboarding();
       }
     });
   }
@@ -1372,7 +1216,6 @@ export class SpacedRepetitionModal {
     this.visualization?.update?.(this.chapterSets);
   }
 
-
   hide() {
     const modal = this.shadowRoot.querySelector("#spacedRepetitionModal");
     if (modal) {
@@ -1380,16 +1223,14 @@ export class SpacedRepetitionModal {
     }
   }
 
-  // KAI
   setCurrentChapter(chapter) {
     this.currentChapter = chapter;
     this.flashcards = this.chapterSets.get(chapter.chapter) || [];
 
-    // Sync with storage handler to ensure cards are saved to the correct deck
+    // The storage handler saves its own current deck, so keep it in step.
     this.storageHandler.inMemoryData.currentChapter = chapter;
     this.storageHandler.inMemoryData.currentDeck = this.chapterSets.get(chapter.chapter) || [];
 
-    // Show first card of the chapter
     if (this.flashcards.length > 0) {
       this.showCard(chapter.chapter, 0);
     }
@@ -1406,12 +1247,10 @@ export class SpacedRepetitionModal {
   async saveNewCard(questionInput="", answerInput="") {
     try {
         let loadingId = null;
-        // Show loading state immediately
         if(!questionInput && !answerInput) {
             loadingId = this.storageHandler.notificationHandler.showLoadingState("Saving card...");
         }
         
-        // Get content from editors using getDoc()
         const question = questionInput || await this.questionEditor.getDoc();
         const answer = answerInput || await this.answerEditor.getDoc();
 
@@ -1422,21 +1261,17 @@ export class SpacedRepetitionModal {
             return;
         }
 
-        // Create new flashcard
         const newCard = new FlashCard(question.trim(), answer.trim());
 
-        // Extract tags
         const questionTags = this.extractTags(question);
         const answerTags = this.extractTags(answer);
         newCard.tags = [...new Set([...questionTags, ...answerTags])];
 
-        // Ensure we have a current chapter
         if (!this.currentChapter) {
             console.error("No chapter selected");
             return;
         }
 
-        // Initialize chapter array if it doesn't exist
         if (!this.chapterSets.has(this.currentChapter.chapter)) {
             this.chapterSets.set(this.currentChapter.chapter, []);
         }
@@ -1446,9 +1281,8 @@ export class SpacedRepetitionModal {
             this.chapterSets.set(this.currentChapter.chapter, []);
         }
 
-        
-        // The modal and storage may reference the very same array. Append
-        // once and roll back the pending card if the transaction fails.
+        // The modal and storage may share the same array, so append once. Remove the
+        // pending card if the save fails.
         const deck = this.chapterSets.get(this.currentChapter.chapter);
         newCard.chapter = this.currentChapter.chapter;
         deck.push(newCard);
@@ -1463,23 +1297,19 @@ export class SpacedRepetitionModal {
             throw error;
         }
 
-        // Clear form
         await this.questionEditor.update("");
         await this.answerEditor.update("");
         const addCardForm = this.shadowRoot.querySelector("#addCardForm");
         addCardForm?.classList.add("hidden");
 
-        // Update UI
         this.uiHandler.updateProgress();
 
         if(questionInput || answerInput) {
-
             this.immediateUpdate(true);
         } else {
             this.immediateUpdate();
         }
 
-        // Update visualization if visible
         if (this.visualization) {
             this.visualization.update(this.flashcards);
         }
@@ -1487,7 +1317,6 @@ export class SpacedRepetitionModal {
         if(questionInput || answerInput) {
             return true;
         }
-        // Show success notification
         this.storageHandler.notificationHandler.updateNotification(
             loadingId,
             "Card saved successfully!",
@@ -1503,87 +1332,6 @@ export class SpacedRepetitionModal {
     }
   }
 
-  renderCards() {
-    const cardList = this.shadowRoot.querySelector("#cardList");
-    if (!cardList) return;
-
-    // Get current theme for flashcard rendering
-    const hostElement = this.shadowRoot.host;
-    const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
-    const isDark = currentTheme === 'dark';
-    
-    console.log('[RENDER CARDS DEBUG] Rendering cards with theme:', {
-      currentTheme: currentTheme,
-      isDark: isDark,
-      cardsCount: this.flashcards.length
-    });
-
-    cardList.innerHTML = this.flashcards
-      .map(
-        (card) => `
-            <div class="rounded-lg p-4 shadow-sm" style="box-shadow: 0 10px 20px var(--socratiq-accent-soft, rgba(142, 21, 55, 0.15)); background-color: ${isDark ? '#0d1117' : '#ffffff'} !important; color: ${isDark ? '#e6edf3' : '#1f2328'} !important;">
-                <div class="flex justify-between items-start mb-2">
-                    <h3 class="text-gray-900 dark:text-white">${escapeSidebarText(
-                      card.question
-                    )}</h3>
-                    <div class="flex space-x-2">
-                        <button class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" data-card-id="${escapeSidebarText(
-                          card.id
-                        )}" data-action="edit">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
-                            </svg>
-                        </button>
-                        <button class="text-gray-400 hover:text-red-600" data-card-id="${escapeSidebarText(
-                          card.id
-                        )}" data-action="delete">
-                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-                <p class="text-gray-600 dark:text-gray-300">${escapeSidebarText(card.answer)}</p>
-                ${
-                  card.tags
-                    ? `
-                    <div class="mt-2 flex flex-wrap gap-1">
-                        ${card.tags
-                          .map(
-                            (tag) => `
-                            <span class="inline-flex items-center px-2 py-1 rounded text-xs bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
-                                #${escapeSidebarText(tag)}
-                            </span>
-                        `
-                          )
-                          .join("")}
-                    </div>
-                `
-                    : ""
-                }
-            </div>
-        `
-      )
-      .join("");
-
-    // Add event listeners for edit and delete buttons
-    cardList.querySelectorAll("[data-action]").forEach((button) => {
-      button.addEventListener("click", (e) => {
-        const cardId = button.dataset.cardId;
-        const action = button.dataset.action;
-
-        if (action === "edit") {
-          this.editCard(cardId);
-        } else if (action === "delete") {
-          this.deleteCard(cardId);
-        }
-      });
-    });
-
-    // Add after cards are rendered
-    // this.dragHandler.initialize();
-  }
-
   clearInputs() {
     const questionInput = this.shadowRoot.querySelector("#questionInput");
     const answerInput = this.shadowRoot.querySelector("#answerInput");
@@ -1597,18 +1345,15 @@ export class SpacedRepetitionModal {
       this.shadowRoot.querySelector("#totalTagCount");
     if (!tagList) return;
     
-    // Ensure tagList has proper scrolling
     tagList.style.cssText = `
         max-height: 200px;
         overflow-y: auto;
         overflow-x: hidden;
     `;
     
-    // Get theme classes for proper styling
     const themeClasses = this.themeManager?.getThemeClasses() || {};
     const tagCountBg = themeClasses.tagCountBg || 'bg-gray-100 dark:bg-zinc-700';
 
-    // Get unique tags and their counts
     const tagCounts = new Map();
     this.chapterSets.forEach((cards) => {
       cards.forEach((card) => {
@@ -1620,12 +1365,10 @@ export class SpacedRepetitionModal {
       });
     });
 
-    // Update total tag count in the header
     if (totalTagCountElement) {
       totalTagCountElement.textContent = tagCounts.size;
     }
 
-    // Render tag list with counts
     tagList.innerHTML = Array.from(tagCounts.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(
@@ -1646,20 +1389,18 @@ export class SpacedRepetitionModal {
       )
       .join("");
 
-    // Add click handlers for tags
     tagList.querySelectorAll("button[data-tag]").forEach((button) => {
       button.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
         const tag = button.dataset.tag;
-        console.log(`[Modal] Tag clicked: "${tag}"`);
         this.switchTag(tag);
       });
     });
   }
 
+  // Removes cards with repeated question and answer text from every deck in memory.
   cleanupChapterSets() {
-    // Process each chapter's cards
     for (const [chapterNum, cards] of this.chapterSets.entries()) {
       if (!cards) continue;
 
@@ -1667,7 +1408,6 @@ export class SpacedRepetitionModal {
       const uniqueCards = [];
 
       cards.forEach((card) => {
-        // Create content signature
         const contentSignature = `${card.question}|||${card.answer}`
           .toLowerCase()
           .trim();
@@ -1676,18 +1416,13 @@ export class SpacedRepetitionModal {
           seenContent.add(contentSignature);
           uniqueCards.push(card);
         } else {
-          console.warn("Removing duplicate card from chapter", chapterNum, {
-            question: card.question,
-            answer: card.answer,
-          });
+          console.warn("Removed a duplicate card from deck", chapterNum);
         }
       });
 
-      // Update chapter with unique cards only
       if (cards.length !== uniqueCards.length) {
         this.chapterSets.set(chapterNum, uniqueCards);
 
-        // Sync with storage handler
         if (
           this.storageHandler &&
           parseInt(this.currentChapter?.chapter) === chapterNum
@@ -1701,44 +1436,37 @@ export class SpacedRepetitionModal {
     }
   }
 
-  // /KAI
   renderChapters(isNoMessage=false) {
     const chapterList = this.shadowRoot.querySelector("#chapterList");
     if (!chapterList) return;
     
-    // Check if storage handler is ready
     if (!this.storageHandler) {
-      console.log('[RENDER DEBUG] Storage handler not ready, skipping renderChapters');
       return;
     }
 
-    // Add these style properties to enable independent scrolling
     chapterList.style.cssText = `
         max-height: 300px;
         overflow-y: auto;
         overflow-x: hidden;
     `;
 
-    // Add click handler for chapter selection (use .onclick to avoid stacking on re-render)
+    // Assigning onclick replaces the old handler, so renders do not stack listeners.
     chapterList.onclick = (e) => {
       const chapterBtn = e.target.closest("button[data-chapter]");
       if (chapterBtn) {
         const chapterNum = parseInt(chapterBtn.dataset.chapter);
 
-        // Update current chapter
         this.currentChapter = {
           chapter: chapterNum,
           title: this.storageHandler.getChapterTitle(chapterNum),
         };
 
-        // Sync with storage handler to ensure cards are saved to the correct deck
+        // The storage handler saves its own current deck, so keep it in step.
         this.storageHandler.inMemoryData.currentChapter = this.currentChapter;
         this.storageHandler.inMemoryData.currentDeck = this.chapterSets.get(chapterNum) || [];
 
-        // Load the chapter's cards
         const cards = this.storageHandler.loadChapter(chapterNum);
 
-        // Update chapterSets if needed
         if (!this.chapterSets.has(chapterNum)) {
           this.chapterSets.set(chapterNum, cards);
         }
@@ -1752,12 +1480,10 @@ export class SpacedRepetitionModal {
       return;
     }
 
-    // Get all chapters and count - MINIMAL CHANGE: Add current chapter if missing
     this.storageHandler
       .getAllChapters()
       .then(async (chapters) => {
-
-        // Add current chapter if it exists and isn't in the list
+        // The current deck may not be stored yet, so add it to the list.
         if (
           this.currentChapter &&
           !chapters.find((c) => c.chapter === this.currentChapter.chapter)
@@ -1768,7 +1494,6 @@ export class SpacedRepetitionModal {
           });
         }
         
-        // Create initial deck if no chapters exist
         if (!chapters || chapters.length === 0) {
           try {
             const initialChapter = {
@@ -1788,7 +1513,6 @@ export class SpacedRepetitionModal {
           chapterCountElement.textContent = chapterCount;
         }
 
-        // Generate HTML for all chapters
         let chaptersContent = "";
         chapters.forEach((chapter) => {
           const isCurrentChapter =
@@ -1853,7 +1577,6 @@ export class SpacedRepetitionModal {
         `;
         });
 
-        // Add "New Deck" button as the last element
         chaptersContent += `
             <div class="mt-2">
                 <button id="newDeckBtn" class="w-full flex items-center justify-center px-3 py-2 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-md transition-colors">
@@ -1864,7 +1587,6 @@ export class SpacedRepetitionModal {
 
         chapterList.innerHTML = chaptersContent;
 
-        // Add click handlers for all chapters
         chapters.forEach((chapter) => {
           const chapterBtn = chapterList.querySelector(
             `[data-chapter="${chapter.chapter}"]`
@@ -1884,21 +1606,19 @@ export class SpacedRepetitionModal {
                 ? "rotate(0deg)"
                 : "rotate(180deg)";
 
-              // Remove highlight from all chapters
               chapterList.querySelectorAll("[data-chapter]").forEach((btn) => {
                 const themeClasses = this.themeManager?.getThemeClasses() || {};
                 const activeClasses = themeClasses.buttonActive || "bg-blue-50 dark:bg-blue-900/30";
                 btn.classList.remove(...activeClasses.split(' '));
               });
 
-              // Add highlight to clicked chapter
               const themeClasses = this.themeManager?.getThemeClasses() || {};
               const activeClasses = themeClasses.buttonActive || "bg-blue-50 dark:bg-blue-900/30";
               chapterBtn.classList.add(...activeClasses.split(' '));
 
               if (chapter.chapter !== this.currentChapter?.chapter) {
                 this.currentChapter = chapter;
-                // Sync with storage handler to ensure cards are saved to the correct deck
+                // The storage handler saves its own current deck, so keep it in step.
                 this.storageHandler.inMemoryData.currentChapter = chapter;
                 this.storageHandler.inMemoryData.currentDeck = this.chapterSets.get(chapter.chapter) || [];
                 this.showAllCards(isNoMessage);
@@ -1907,21 +1627,16 @@ export class SpacedRepetitionModal {
           }
         });
 
-        // Add click handlers for delete buttons
         const deleteButtons = chapterList.querySelectorAll("[data-delete-chapter]");
-        console.log(`Found ${deleteButtons.length} delete buttons:`, deleteButtons);
         deleteButtons.forEach((button) => {
           const chapterNum = parseInt(button.dataset.deleteChapter);
-          console.log(`Adding delete listener for chapter ${chapterNum}`);
           button.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
-            console.log(`Delete button clicked for chapter ${chapterNum}`);
             this.showDeleteConfirmation(chapterNum);
           });
         });
 
-        // Add click handlers for all cards
         const cardButtons = chapterList.querySelectorAll("[data-card-index]");
         cardButtons.forEach((button) => {
           button.addEventListener("click", (e) => {
@@ -1933,8 +1648,6 @@ export class SpacedRepetitionModal {
           });
         });
 
-        // Main Decks dropdown click listener is already registered in SpacedRepetitionUIHandler (ui-handler.js)
-
         if (this.currentChapter) {
           const currentChapterBtn = chapterList.querySelector(
             `[data-chapter="${this.currentChapter.chapter}"]`
@@ -1945,19 +1658,16 @@ export class SpacedRepetitionModal {
           );
 
           if (currentCardsDiv && currentDropdownIcon) {
-            // Show cards for current chapter
             currentCardsDiv.classList.remove("hidden");
             currentDropdownIcon.style.transform = "rotate(180deg)";
-            this.showAllCards(); // Update the main flashcard display
+            this.showAllCards();
           }
         }
 
-        // Add click handler for "New Deck" button
         const newDeckBtn = chapterList.querySelector("#newDeckBtn");
         if (newDeckBtn) {
           newDeckBtn.addEventListener("click", (e) => {
             e.preventDefault();
-            console.log("New Deck button clicked!");
             this.deckCreationHandler.showModal();
           });
         }
@@ -1968,17 +1678,10 @@ export class SpacedRepetitionModal {
   }
 
   showAllCards(isNoMessage=false) {
-    // Get current theme for flashcard rendering
     const hostElement = this.shadowRoot.host;
     const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
     const isDark = currentTheme === 'dark';
-    
-    console.log('[FLASHCARD DEBUG] Rendering cards with theme:', {
-      currentTheme: currentTheme,
-      isDark: isDark
-    });
 
-    // Add custom styles for ink-mde to the shadow DOM
     if (!this.shadowRoot.querySelector("#ink-mde-styles")) {
       const styles = document.createElement("style");
       styles.id = "ink-mde-styles";
@@ -2097,14 +1800,11 @@ export class SpacedRepetitionModal {
     }
 
     const getLastReviewQuality = (card) => {
-      // Add null check for card
       if (!card) return 0;
-      // Safely return 0 (Reset) if lastReviewQuality is not defined
       return card.lastReviewQuality !== undefined ? card.lastReviewQuality : 0;
     };
 
     const buttonClasses = (quality, card) => {
-      // Add null check for card
       if (!card) {
         return `px-3 py-2 text-xs rounded flex flex-col items-start xs:flex-1 min-w-0" style="background-color: ${isDark ? '#21262d' : '#f9fafb'} !important; color: ${isDark ? '#e6edf3' : '#1f2328'} !important;"`;
       }
@@ -2123,7 +1823,6 @@ export class SpacedRepetitionModal {
     const cards =
       this.chapterSets.get(parseInt(this.currentChapter.chapter)) || [];
 
-      console.log("🔄 Modal: Cards:", cards);
       flashcardList.innerHTML = `
       <div class="${cards.length <= 2 
         ? `grid grid-cols-1 md:grid-cols-${cards.length}` 
@@ -2219,9 +1918,8 @@ export class SpacedRepetitionModal {
         </div>
     `;
 
-    // Initialize ink-mde editors with custom styles
     cards.forEach((card, index) => {
-      const questionEditor = ink(
+      ink(
         this.shadowRoot.querySelector(`#question-${index}`),
         {
           doc: card.question,
@@ -2239,7 +1937,7 @@ export class SpacedRepetitionModal {
         }
       );
 
-      const _ = ink(this.shadowRoot.querySelector(`#answer-${index}`), {
+      ink(this.shadowRoot.querySelector(`#answer-${index}`), {
         doc: card.answer,
         interface: {
           toolbar: false,
@@ -2255,7 +1953,6 @@ export class SpacedRepetitionModal {
       });
     });
 
-    // Event listeners remain the same
     const cardElements = flashcardList.querySelectorAll("[data-card-index]");
     cardElements.forEach((card) => {
       card.addEventListener("reviewCard", (e) => {
@@ -2263,11 +1960,10 @@ export class SpacedRepetitionModal {
       });
     });
 
-    // Add event listeners for delete buttons
     const deleteButtons = flashcardList.querySelectorAll(".delete-card-btn");
     deleteButtons.forEach((button) => {
       button.addEventListener("click", (e) => {
-        e.stopPropagation(); // Prevent card click event
+        e.stopPropagation();
         const index = parseInt(button.dataset.deleteIndex);
         if (confirm("Are you sure you want to delete this card?")) {
           this.deleteCard(index);
@@ -2275,53 +1971,11 @@ export class SpacedRepetitionModal {
       });
     });
 
-    // Initialize drag handler after cards are rendered
+    // The card elements are new, so attach the drag listeners again.
     this.dragHandler.initialize();
   }
 
-  editCard(indexOrId) {
-    const cards =
-      this.chapterSets.get(parseInt(this.currentChapter?.chapter)) ||
-      this.flashcards ||
-      [];
-    const index =
-      typeof indexOrId === "number"
-        ? indexOrId
-        : cards.findIndex((c) => String(c.id) === String(indexOrId));
-    const card = cards[index];
-    if (!card) return;
-    const modal = this.shadowRoot.querySelector("#editCardModal");
-
-    // Ensure editors are initialized
-    if (!this.questionEditor || !this.answerEditor) {
-      this.initializeEditors();
-    }
-
-    // Set content using the correct ink-mde methods
-    if (this.questionEditor && this.answerEditor) {
-      try {
-        // Use setValue instead of value
-        this.questionEditor.setValue(card.question || "");
-        this.answerEditor.setValue(card.answer || "");
-      } catch (error) {
-        console.error("Error setting editor values:", error);
-      }
-    } else {
-      console.error("Editors not properly initialized");
-    }
-
-    modal.classList.remove("hidden");
-
-    // Focus the question editor
-    setTimeout(() => {
-      try {
-        this.questionEditor?.focus();
-      } catch (error) {
-        console.error("Error focusing editor:", error);
-      }
-    }, 100);
-  }
-
+  // Records a grade for a card in the current deck, saves it and redraws the window.
   async reviewCard(index, quality) {
     const cardElement = this.shadowRoot.querySelector(
       `[data-card-index="${index}"]`
@@ -2331,8 +1985,7 @@ export class SpacedRepetitionModal {
     );
     const originalButtonContent = clickedButton?.innerHTML;
 
-
-    // Immediately update the button classes for visual feedback
+    // Highlight the chosen grade before the save finishes.
     if (cardElement) {
       const allButtons = cardElement.querySelectorAll(
         'button[onclick*="quality:"]'
@@ -2372,21 +2025,18 @@ export class SpacedRepetitionModal {
         throw new Error("Card not found");
       }
 
-      // Update the card's lastReviewQuality immediately in memory
       cards[index].lastReviewQuality = quality;
 
-      // Convert plain object to FlashCard instance if needed
+      // Cards loaded from storage are plain objects without review().
       let card = cards[index];
       if (!(card instanceof FlashCard)) {
         card = FlashCard.fromData(card);
         cards[index] = card;
       }
 
-      // Apply review
       card.review(quality);
 
       if (this.storageHandler.inMemoryData.currentDeck) {
-        // Find and update the card in currentDeck
         const currentDeckIndex =
           this.storageHandler.inMemoryData.currentDeck.findIndex(
             (c) => c.id === card.id
@@ -2401,10 +2051,8 @@ export class SpacedRepetitionModal {
       await this.storageHandler.saveToLocalStorage();
       await this.immediateUpdate();
 
-      // Update UI immediately
       this.uiHandler.updateProgress();
 
-      // Show popover based on quality
       let message, type;
       switch (quality) {
         case 0:
@@ -2426,12 +2074,10 @@ export class SpacedRepetitionModal {
       }
       showPopover(this.shadowRoot, message, type);
 
-      // Update visualization if needed
       if (this.visualization) {
         this.visualization.update(this.flashcards);
       }
 
-      // Force an immediate progress update
       const stats = this.storageHandler.getCurrentChapterStats();
       const progressBar = this.shadowRoot.querySelector("#progressBar");
       if (progressBar) {
@@ -2439,7 +2085,6 @@ export class SpacedRepetitionModal {
         progressBar.setAttribute("aria-valuenow", stats.percentage);
       }
 
-      // Update progress text
       const progressText = this.shadowRoot.querySelector("#progressText");
       if (progressText) {
         progressText.textContent = `${stats.learned}/${stats.total} cards learned (${stats.percentage}%)`;
@@ -2448,7 +2093,6 @@ export class SpacedRepetitionModal {
       console.error("Error during card review:", error);
       showPopover(this.shadowRoot, "Error updating card progress", "error");
     } finally {
-      // Restore button content
       if (clickedButton && originalButtonContent) {
         clickedButton.innerHTML = originalButtonContent;
         clickedButton.disabled = false;
@@ -2456,11 +2100,8 @@ export class SpacedRepetitionModal {
     }
   }
 
-
-
   deleteCard(indexOrId) {
     try {
-      // Get current chapter's cards
       const cards = this.chapterSets.get(parseInt(this.currentChapter?.chapter));
       if (!cards) return;
 
@@ -2472,16 +2113,12 @@ export class SpacedRepetitionModal {
 
       const cardId = cards[index].id;
 
-      // Remove the card
       cards.splice(index, 1);
       this.storageHandler.purgeCardFromMemory(cardId);
-      // Save to storage
       this.storageHandler.saveToLocalStorage();
 
-      // Show success message
       showPopover(this.shadowRoot, "Card deleted successfully", "success");
 
-      // Update UI
       this.immediateUpdate();
     } catch (error) {
       console.error("Error deleting card:", error);
@@ -2489,17 +2126,7 @@ export class SpacedRepetitionModal {
     }
   }
 
-  // Call this after loading data
-  // async initialize() {
-  //   // await this.storageHandler.initializeDatabase();
-  // //  await  this.storageHandler.loadFromLocalStorage(true);
-  //   // this.renderChapters();
-  //   this.showAllCards(); // Show cards immediately
-
-  // }
-
   initializeEditors() {
-    // Initialize ink-mde editors
     const questionEditorElement = this.shadowRoot.querySelector(
       "#editQuestionEditor"
     );
@@ -2511,7 +2138,7 @@ export class SpacedRepetitionModal {
         placeholder: "Enter question...",
         shortcuts: true,
         toolbar: true,
-        value: "", // Initial empty value
+        value: "",
       });
     }
 
@@ -2520,7 +2147,7 @@ export class SpacedRepetitionModal {
         placeholder: "Enter answer...",
         shortcuts: true,
         toolbar: true,
-        value: "", // Initial empty value
+        value: "",
       });
     }
   }
@@ -2546,7 +2173,7 @@ export class SpacedRepetitionModal {
 
       const questionTags = this.extractTags(question);
       const answerTags = this.extractTags(answer);
-      const allTags = [...new Set([...questionTags, ...answerTags])]; // Combine and deduplicate tags
+      const allTags = [...new Set([...questionTags, ...answerTags])];
 
       const card = new FlashCard(question, answer);
       let chapterNum = parseInt(this.currentChapter.chapter);
@@ -2554,20 +2181,18 @@ export class SpacedRepetitionModal {
         chapterNum = 0;
       }
 
-      // Ensure storage handler knows the current chapter before saving
+      // The storage handler may still point at another deck. Select this one first.
       if (!this.storageHandler.inMemoryData.currentChapter || 
           this.storageHandler.inMemoryData.currentChapter.chapter !== this.currentChapter.chapter) {
         this.storageHandler.inMemoryData.currentChapter = this.currentChapter;
         this.storageHandler.inMemoryData.currentDeck = this.chapterSets.get(this.currentChapter.chapter) || [];
       }
 
-      // Update chapterSets
       if (!this.chapterSets.has(chapterNum)) {
         this.chapterSets.set(chapterNum, []);
       }
       this.chapterSets.get(chapterNum).push(card);
 
-      // Update storageHandler's inMemoryData
       if (!this.storageHandler.inMemoryData.currentDeck) {
         this.storageHandler.inMemoryData.currentDeck = [];
       }
@@ -2575,26 +2200,22 @@ export class SpacedRepetitionModal {
 
       await this.storageHandler.createNewCard(question, answer, allTags);
 
-      // Clear the editors
       await this.questionEditor.update("");
       await this.answerEditor.update("");
 
-      // Show success notification
       this.storageHandler.notificationHandler.updateNotification(
         loadingId,
         "Card saved successfully!",
         "success"
       );
 
-      // Immediate UI updates
       await this.immediateUpdate();
 
-      // Close the modal if it exists
       const modal = this.shadowRoot.querySelector("#newCardModal");
       if (modal) {
         modal.classList.add("hidden");
       }
-      return true; // Return success
+      return true;
     } catch (error) {
       console.error("Error saving card:", error);
       this.storageHandler.notificationHandler.updateNotification(
@@ -2602,48 +2223,37 @@ export class SpacedRepetitionModal {
         "Error saving card",
         "error"
       );
-      return false; // Return failure
+      return false;
     }
   }
 
   extractTags(content) {
-    // Match hashtags that:
-    // - Start with #
-    // - Followed by letters, numbers, underscores or dashes
-    // - Not preceded by other word characters (to avoid matching within URLs etc)
+    // A tag is "#" followed by letters, digits, "_" or "-". It must start the text
+    // or follow whitespace, so fragments inside URLs do not match.
     const tagRegex = /(?:^|\s)#([a-zA-Z0-9_-]+)/g;
     const matches = [...content.matchAll(tagRegex)];
-    return [...new Set(matches.map((match) => match[1]))]; // Remove duplicates
+    return [...new Set(matches.map((match) => match[1]))];
   }
 
+  // Opens the review dialog for a card. cardIndex refers to the storage handler's
+  // current deck. chapterNum is recorded but does not select the deck.
   showCard(chapterNum, cardIndex) {
-    // Use the full deck from storage handler
     const cards = this.storageHandler.inMemoryData.currentDeck;
     if (!cards || cardIndex >= cards.length) return;
 
-    // Get current theme for modal
     const hostElement = this.shadowRoot.host;
     const currentTheme = hostElement?.getAttribute('data-socratiq-theme') || 'light';
     const isDark = currentTheme === 'dark';
-    
-    console.log('[CARD REVIEW MODAL DEBUG] Creating modal with theme:', {
-      currentTheme: currentTheme,
-      isDark: isDark
-    });
 
     let modal = this.shadowRoot.querySelector("#cardReviewModal");
 
-    // Store current review state with reference to storage
     this.currentReview = {
       chapterNum: parseInt(chapterNum),
       currentIndex: cardIndex,
-      cards: this.storageHandler.inMemoryData.currentDeck, // Direct reference to storage
+      cards: this.storageHandler.inMemoryData.currentDeck,
       showingQuestion: true,
     };
 
-    // Rest of your existing modal creation and event handling code...
-
-    // Update the button styles based on current card's state
     const updateButtonStates = () => {
       const currentCard =
         this.currentReview.cards[this.currentReview.currentIndex];
@@ -2653,7 +2263,6 @@ export class SpacedRepetitionModal {
           btn.getAttribute("onclick").match(/quality: (\d+)/)[1]
         );
         
-        // Reset to default state
         const isSelected = currentCard.lastReviewQuality === quality;
         const bgColor = isSelected 
           ? (isDark ? 'rgba(30, 58, 138, 0.2)' : '#f7e6ea')
@@ -2667,12 +2276,11 @@ export class SpacedRepetitionModal {
       });
     };
 
-    // Call updateButtonStates after modal is created and DOM is updated
+    // Wait a frame, because the dialog may be created below.
     requestAnimationFrame(() => {
       updateButtonStates();
     });
 
-    // Create the modal if it doesn't exist
     if (!modal) {
       const modalHTML = `
             <div id="cardReviewModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center" style="backdrop-filter: blur(100px) !important;">
@@ -2778,16 +2386,13 @@ export class SpacedRepetitionModal {
       this.shadowRoot.appendChild(fragment);
       modal = this.shadowRoot.querySelector("#cardReviewModal");
 
-      // Add event listeners after creating the modal
       modal.addEventListener("reviewCard", (event) => {
         const { index, quality } = event.detail;
 
-        // Only update buttons for the current card
         const allButtons = modal.querySelectorAll(
           `button[onclick*="index: ${index}"]`
         );
         allButtons.forEach((btn) => {
-          // Reset to default state
           const bgColor = isDark ? 'rgba(55, 65, 81, 0.5)' : '#f9fafb';
           const textColor = isDark ? '#f9fafb' : '#111827';
           btn.style.backgroundColor = bgColor + ' !important';
@@ -2799,7 +2404,6 @@ export class SpacedRepetitionModal {
           `button[onclick*="index: ${index}"][onclick*="quality: ${quality}"]`
         );
         if (clickedButton) {
-          // Set selected state
           const bgColor = isDark ? 'rgba(30, 58, 138, 0.2)' : '#f7e6ea';
           const textColor = isDark ? '#f9fafb' : '#111827';
           const borderStyle = '1px solid rgba(142, 21, 55, 0.2)';
@@ -2808,25 +2412,20 @@ export class SpacedRepetitionModal {
           clickedButton.style.border = borderStyle + ' !important';
         }
 
-        // Scheduling is handled by the single listener installed below.
+        // The single listener installed below records the review.
       });
 
-      // Rest of your existing event listeners...
     }
 
-    // ... rest of existing showCard code ...
-
-    // Store current review state
     this.currentReview = {
       chapterNum: parseInt(chapterNum),
       currentIndex: cardIndex,
       cards: this.storageHandler.inMemoryData.currentDeck,
-      showingQuestion: true, // Track which side we're showing
+      showingQuestion: true,
     };
 
     const card = this.currentReview.cards[cardIndex];
 
-    // Initialize or update editor
     if (!this.reviewEditor) {
       this.reviewEditor = ink(this.shadowRoot.querySelector("#reviewContent"), {
         doc: card.question,
@@ -2842,7 +2441,6 @@ export class SpacedRepetitionModal {
     const flipBtn = this.shadowRoot.querySelector("#flipCardBtn");
 
     if (flipBtn) {
-      // Set initial state
       this.currentReview = {
         chapterNum: parseInt(chapterNum),
         currentIndex: cardIndex,
@@ -2850,7 +2448,6 @@ export class SpacedRepetitionModal {
         showingQuestion: true,
       };
 
-      // Set initial button content
       flipBtn.innerHTML = `
             <div class="flex items-center gap-2">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
@@ -2860,11 +2457,10 @@ export class SpacedRepetitionModal {
             </div>
         `;
 
-      // Remove any existing listeners to prevent duplicates
+      // Replace the button with a copy to drop listeners from earlier calls.
       const newFlipBtn = flipBtn.cloneNode(true);
       flipBtn.parentNode.replaceChild(newFlipBtn, flipBtn);
 
-      // Add click handler
       newFlipBtn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -2877,7 +2473,6 @@ export class SpacedRepetitionModal {
           return;
         }
 
-        // Toggle state
         this.currentReview.showingQuestion =
           !this.currentReview.showingQuestion;
 
@@ -2890,10 +2485,8 @@ export class SpacedRepetitionModal {
           ? "Show Answer"
           : "Show Question";
 
-        // Update content
         this.reviewEditor.update(content);
 
-        // Update button
         newFlipBtn.innerHTML = `
                 <div class="flex items-center gap-2">
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="w-4 h-4">
@@ -2905,7 +2498,6 @@ export class SpacedRepetitionModal {
       });
     }
 
-    // Add review button event listeners
     const reviewButtons = {
       resetBtn: { quality: 0, text: "Reset" },
       hardBtn: { quality: 2, text: "Hard" },
@@ -2933,7 +2525,6 @@ export class SpacedRepetitionModal {
         const { index, quality } = event.detail;
         this.reviewCard(index, quality);
 
-        // Show feedback based on quality
         let message = "";
         switch (quality) {
           case 0:
@@ -2956,19 +2547,17 @@ export class SpacedRepetitionModal {
           quality === 0 ? "warning" : "success"
         );
 
-        // Move to next card if not the last one
         const cards = this.chapterSets.get(
           parseInt(this.currentReview.chapterNum)
         );
-        if (this.currentReview.currentIndex < cards.length - 1) {
-        } else {
+        if (this.currentReview.currentIndex >= cards.length - 1) {
           showPopover(this.shadowRoot, "Review completed!", "success");
         }
       });
 
     }
 
-    // Update navigation handlers (assign onclick to prevent listener stacking across card views)
+    // Assign onclick so that handlers do not stack across cards.
     const prevBtn = this.shadowRoot.querySelector("#prevCardBtn");
     if (prevBtn) {
       prevBtn.onclick = () => {
@@ -3002,7 +2591,6 @@ export class SpacedRepetitionModal {
       };
     }
 
-    // Add updateNavigationButtons method
     this.updateNavigationButtons = () => {
       const prevBtn = this.shadowRoot.querySelector("#prevCardBtn");
       const nextBtn = this.shadowRoot.querySelector("#nextCardBtn");
@@ -3024,10 +2612,8 @@ export class SpacedRepetitionModal {
       }
     };
 
-    // Initial button state update
     this.updateNavigationButtons();
 
-    // Update close button handler
     const closeBtn = this.shadowRoot.querySelector("#closeReviewModal");
     if (closeBtn) {
       closeBtn.addEventListener("click", (e) => {
@@ -3035,20 +2621,12 @@ export class SpacedRepetitionModal {
       });
     }
 
-    // Add delete button handler
     const deleteBtn = this.shadowRoot.querySelector("#deleteCardBtn");
     if (deleteBtn) {
       deleteBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         try {
           const currentCard = this.currentReview?.cards?.[this.currentReview?.currentIndex];
-          console.log("Delete button clicked. Current card:", currentCard);
-          console.log("Current review state:", {
-            hasReview: !!this.currentReview,
-            currentIndex: this.currentReview?.currentIndex,
-            cardsLength: this.currentReview?.cards?.length,
-            cardId: currentCard?.id
-          });
           
           if (currentCard && currentCard.id) {
             const questionText = typeof currentCard.question === 'string' 
@@ -3056,23 +2634,18 @@ export class SpacedRepetitionModal {
               : 'this card';
             if (confirm(`Are you sure you want to delete this card?\\n\\nQuestion: ${questionText}...`)) {
               const index = this.currentReview?.currentIndex;
-              console.log("Deleting card at index:", index);
-              // Use the working index-based deleteCard method
               this.deleteCard(index);
               
-              // Handle modal state after deletion
               if (this.currentReview && this.currentReview.cards) {
                 if (this.currentReview.cards.length === 0) {
-                  // No cards left, close modal
                   const modal = this.shadowRoot.querySelector("#cardReviewModal");
                   if (modal) modal.classList.add("hidden");
                   this.currentReview = null;
                 } else {
-                  // Adjust index if needed (card was deleted, so if we were at the end, move back)
+                  // The next card moves into this index, so step back only at the end.
                   if (this.currentReview.currentIndex >= this.currentReview.cards.length) {
                     this.currentReview.currentIndex = Math.max(0, this.currentReview.cards.length - 1);
                   }
-                  // Update displayed card
                   const card = this.currentReview.cards[this.currentReview.currentIndex];
                   if (card && this.reviewEditor) {
                     this.reviewEditor.update(card.question);
@@ -3083,8 +2656,6 @@ export class SpacedRepetitionModal {
             }
           } else {
             console.error("Cannot delete card: card not found or missing ID", {
-              currentCard,
-              hasId: !!currentCard?.id,
               currentIndex: this.currentReview?.currentIndex,
               cardsLength: this.currentReview?.cards?.length
             });
@@ -3092,26 +2663,22 @@ export class SpacedRepetitionModal {
           }
         } catch (error) {
           console.error("Error deleting card:", error);
-          console.error("Error stack:", error.stack);
           alert("Error deleting card. Please try again.");
         }
       });
     }
   }
 
-  // Add this new method for switching tags
+  // Shows all cards with a tag as if they were one deck.
   async switchTag(tag) {
-    console.log(`[Modal] switchTag called with: "${tag}"`);
     try {
       if (!this.storageHandler) {
           console.error("[Modal] Storage handler is missing in switchTag");
           return;
       }
-      console.log(`🏷️ Switching to tag: "${tag}"`);
       const cards = await this.storageHandler.getCardsByTag(tag);
-      console.log(`📚 Found ${cards ? cards.length : 0} cards for tag "${tag}"`);
       
-      // Use a special chapter ID for tag view that won't conflict with normal chapters
+      // A deck number that no real deck uses.
       const TAG_VIEW_CHAPTER = 999999;
       
       this.chapterSets.set(TAG_VIEW_CHAPTER, cards);
@@ -3124,14 +2691,11 @@ export class SpacedRepetitionModal {
       this.currentChapter = chapter;
       this.flashcards = cards;
       
-      // Sync with storage handler
       this.storageHandler.inMemoryData.currentChapter = chapter;
       this.storageHandler.inMemoryData.currentDeck = cards;
       
       this.showAllCards();
-      console.log('✅ Tag view updated');
       
-      // Update UI highlighting
       const tagList = this.shadowRoot.querySelector('#tagList');
       if (tagList) {
         const themeClasses = this.themeManager?.getThemeClasses() || {};
@@ -3146,7 +2710,6 @@ export class SpacedRepetitionModal {
         });
       }
       
-      // Clear chapter highlighting
       const chapterList = this.shadowRoot.querySelector('#chapterList');
       if (chapterList) {
         const themeClasses = this.themeManager?.getThemeClasses() || {};
@@ -3162,7 +2725,7 @@ export class SpacedRepetitionModal {
     }
   }
 
-  // Add this new method for immediate updates
+  // Reloads from storage and redraws the window. Unsaved changes in memory are lost.
   async immediateUpdate(isNoMessage=false) {
     if (!this.storageHandler) {
       console.error("Storage handler not initialized");
@@ -3171,7 +2734,6 @@ export class SpacedRepetitionModal {
 
     this.cleanupChapterSets();
     
-    // Storage handler will handle appropriate storage method
     const data = await this.storageHandler.loadFromLocalStorage(isNoMessage);
 
     if (data) {
@@ -3180,16 +2742,12 @@ export class SpacedRepetitionModal {
         this.flashcards = data.flashcards;
     }
 
-    // Update left panel
     this.renderChapters();
 
-    // Update main card view
     this.showAllCards();
 
-    // Render tags
     this.renderTags();
 
-    // Force progress update
     if (this.uiHandler) {
       requestAnimationFrame(() => {
         this.uiHandler.updateProgress();
@@ -3209,7 +2767,6 @@ export class SpacedRepetitionModal {
     return tagSet.size;
   }
 
-  // Add smooth scrolling for stats and visualizations
   showStats() {
     const statsSection = this.shadowRoot.querySelector("#statsSection");
     if (statsSection) {
@@ -3229,7 +2786,6 @@ export class SpacedRepetitionModal {
     }
   }
 
-  // Debounce helper
   debounce(func, wait) {
     let timeout;
     return function executedFunction(...args) {
@@ -3242,7 +2798,7 @@ export class SpacedRepetitionModal {
     };
   }
 
-  // Separate UI update logic
+  // Redraws the deck list, the tags and the progress.
   async updateUI() {
     const updates = [
       this.renderChapters(),
@@ -3250,7 +2806,6 @@ export class SpacedRepetitionModal {
       this.uiHandler.updateProgress(),
     ];
 
-    // Update in batches
     for (let i = 0; i < updates.length; i += 2) {
       const batch = updates.slice(i, i + 2);
       await Promise.all(
@@ -3263,33 +2818,10 @@ export class SpacedRepetitionModal {
           }
         })
       );
-      // Small delay between batches
-      await new Promise((resolve) => setTimeout(resolve, 16)); // ~1 frame
+      await new Promise((resolve) => setTimeout(resolve, 16));
     }
   }
 
-  // Replace immediateUpdate with this
-  scheduleUpdate() {
-    this.debouncedUpdate();
-  }
-
-
-
-  // Add this helper method to the class
-  getButtonClasses(quality, cardIndex) {
-    const baseClasses =
-      "px-3 py-2 text-xs rounded flex flex-col items-start flex-1 min-w-0";
-    const currentCard = this.currentReview?.cards[cardIndex];
-    const isLastUsed = currentCard?.lastReviewQuality === quality;
-
-    return `${baseClasses} ${
-      isLastUsed
-        ? "bg-blue-50 dark:bg-blue-900/20 ring-1 ring-blue-500/20"
-        : "bg-gray-50 hover:bg-gray-100 dark:bg-zinc-700/50 dark:hover:bg-zinc-600/50"
-    }`;
-  }
-
-  // Show delete confirmation
   async showDeleteConfirmation(chapterNum) {
     const chapter = this.chapterSets.get(chapterNum);
     if (!chapter) return;
@@ -3302,7 +2834,7 @@ export class SpacedRepetitionModal {
     if (confirm(message)) {
       try {
         await this.deleteChapter(chapterNum);
-        this.renderChapters(); // Refresh the chapter list
+        this.renderChapters();
       } catch (error) {
         console.error('Error deleting chapter:', error);
         alert('Failed to delete deck. Please try again.');
@@ -3310,7 +2842,6 @@ export class SpacedRepetitionModal {
     }
   }
 
-  // Delete chapter and all its cards
   async deleteChapter(chapterNum) {
     try {
       if (!this.storageHandler) {
@@ -3321,10 +2852,8 @@ export class SpacedRepetitionModal {
         await this.storageHandler.deleteChapter(chapterNum);
       }
 
-      // Update in-memory data
       this.chapterSets.delete(chapterNum);
       
-      // If this was the current chapter, switch to another one
       if (this.currentChapter?.chapter === chapterNum) {
         const remainingChapters = Array.from(this.chapterSets.keys());
         if (remainingChapters.length > 0) {
@@ -3337,24 +2866,10 @@ export class SpacedRepetitionModal {
         }
       }
 
-      console.log(`✅ Deleted chapter ${chapterNum} and all its cards`);
     } catch (error) {
       console.error('Error deleting chapter:', error);
       throw error;
     }
-  }
-
-  // Add this helper method to handle smooth UI updates
-  async updateCardContent(content) {
-    if (!this.reviewEditor) return;
-
-    // Use Promise to handle the update
-    return new Promise((resolve) => {
-      requestAnimationFrame(() => {
-        this.reviewEditor.update(content);
-        resolve();
-      });
-    });
   }
 
   setupModalEscapeHandler() {
@@ -3365,19 +2880,18 @@ export class SpacedRepetitionModal {
       }
     };
 
-    // Store the handler reference for cleanup
     this._escapeHandler = handleEscapeKey;
     document.addEventListener("keydown", handleEscapeKey);
   }
 
+  // Closes the innermost open dialog or form. If none is open, closes the window.
   handleModalClose(event) {
-    // Get all modals in priority order
     const cardReviewModal = this.shadowRoot.querySelector("#cardReviewModal");
     const addCardForm = this.shadowRoot.querySelector("#addCardForm");
     const innerModals = this.shadowRoot.querySelectorAll(".inner-modal");
     const mainModal = this.shadowRoot.querySelector("#spacedRepetitionModal");
 
-    // If this is a click event on the main modal close button, close everything
+    // The main close button closes the window even if a dialog is open.
     const isMainCloseClick = event?.target?.closest("#closeModal_sr");
     if (isMainCloseClick) {
       mainModal.classList.add("hidden");
@@ -3388,7 +2902,6 @@ export class SpacedRepetitionModal {
       return;
     }
 
-    // Handle inner modals in priority order
     if (cardReviewModal) {
       event?.preventDefault();
       event?.stopPropagation();
@@ -3406,7 +2919,6 @@ export class SpacedRepetitionModal {
       return;
     }
 
-    // Handle other inner modals
     for (const modal of innerModals) {
       if (!modal.classList.contains("hidden")) {
         event?.preventDefault();
@@ -3416,7 +2928,7 @@ export class SpacedRepetitionModal {
       }
     }
 
-    // Only close main modal if no inner modals are open and it's not from an inner modal action
+    // No dialog or form is open, so close the window.
     if (
       mainModal &&
       !cardReviewModal &&
@@ -3432,27 +2944,23 @@ export class SpacedRepetitionModal {
 
   addCustomCursor = async (editor) => {
     try {
-      // Await the editor if needed
       if (editor.then) {
         editor = await editor;
       }
 
-      // Wait for editor to be ready
+      // Give the editor time to create its content element.
       await new Promise((resolve) => setTimeout(resolve, 100));
 
-      // Get the CodeMirror content area directly
       const cmContent = this.shadowRoot.querySelector(".cm-content");
       if (!cmContent) {
         return;
       }
 
-      // Check if cursor already exists
       const existingCursor = this.shadowRoot.querySelector(".custom-cursor");
       if (existingCursor) {
         return;
       }
 
-      // Create and add cursor styles if they don't exist
       if (!this.shadowRoot.querySelector("#cursor-styles")) {
         const style = document.createElement("style");
         style.id = "cursor-styles";
@@ -3477,14 +2985,11 @@ export class SpacedRepetitionModal {
         this.shadowRoot.appendChild(style);
       }
 
-      // Create cursor element
       const cursor = document.createElement("div");
       cursor.className = "custom-cursor";
 
-      // Add cursor to content area
       document.body.appendChild(cursor);
 
-      // Track cursor position
       const updateCursorPosition = (e) => {
         const rect = cmContent.getBoundingClientRect();
         const x = e.clientX - rect.left;
@@ -3493,10 +2998,8 @@ export class SpacedRepetitionModal {
         cursor.style.setProperty("--cursor-y", `${y}px`);
       };
 
-      // Add mouse move listener
       cmContent.addEventListener("mousemove", updateCursorPosition);
 
-      // Store reference for cleanup
       this._cursorElement = cursor;
       this._updateCursorPosition = updateCursorPosition;
     } catch (error) {
@@ -3504,109 +3007,13 @@ export class SpacedRepetitionModal {
     }
   };
 
-  // Add cleanup method
-  cleanupCursor() {
-    if (this._cursorElement) {
-      this._cursorElement.remove();
-      this._cursorElement = null;
-    }
-    if (this._updateCursorPosition) {
-      const cmContent = this.shadowRoot.querySelector(".cm-content");
-      if (cmContent) {
-        cmContent.removeEventListener("mousemove", this._updateCursorPosition);
-      }
-      this._updateCursorPosition = null;
-    }
-  }
-  cleanupDuplicateCardsInDOM() {
-    // Track duplicates across all containers
-    const seenContent = new Map(); // Changed to Map to track first occurrence location
-
-    // First, scan all containers to identify original locations
-    const scanForOriginals = (container, containerType) => {
-      if (!container) return;
-      const cards = Array.from(container.children);
-      cards.forEach((cardElement) => {
-        let question, answer;
-
-        if (containerType === "chapter") {
-          question =
-            cardElement.querySelector("span:last-child")?.textContent?.trim() ||
-            "";
-          answer = ""; // Chapter list only shows questions
-        } else {
-          question = cardElement.querySelector("h3")?.textContent?.trim() || "";
-          answer = cardElement.querySelector("p")?.textContent?.trim() || "";
-        }
-
-        const contentSignature = `${question}|||${answer}`.toLowerCase();
-
-        // Only store the first occurrence
-        if (!seenContent.has(contentSignature)) {
-          seenContent.set(contentSignature, containerType);
-        }
-      });
-    };
-
-    // First scan chapter list (left panel) as it's the source of truth
-    const chapterLists = this.shadowRoot.querySelectorAll(".chapter-cards");
-    chapterLists.forEach((list) => scanForOriginals(list, "chapter"));
-
-    // Then scan flashcard list
-    const flashcardList = this.shadowRoot.querySelector("#flashcardList");
-    scanForOriginals(flashcardList, "flashcard");
-
-    // Then scan main card list
-    const cardList = this.shadowRoot.querySelector("#cardList");
-    scanForOriginals(cardList, "card");
-
-    // Now remove duplicates based on where they should appear
-    const removeDuplicates = (container, containerType) => {
-      if (!container) return;
-      const cards = Array.from(container.children);
-      cards.forEach((cardElement) => {
-        let question, answer;
-
-        if (containerType === "chapter") {
-          question =
-            cardElement.querySelector("span:last-child")?.textContent?.trim() ||
-            "";
-          answer = ""; // Chapter list only shows questions
-        } else {
-          question = cardElement.querySelector("h3")?.textContent?.trim() || "";
-          answer = cardElement.querySelector("p")?.textContent?.trim() || "";
-        }
-
-        const contentSignature = `${question}|||${answer}`.toLowerCase();
-        const originalLocation = seenContent.get(contentSignature);
-
-        // Remove if this isn't where the card should appear
-        if (originalLocation && originalLocation !== containerType) {
-          console.warn(`Removing duplicate card from ${containerType}:`, {
-            question,
-            answer,
-            originalLocation,
-          });
-          cardElement.remove();
-        }
-      });
-    };
-
-    // Remove duplicates in reverse order
-    removeDuplicates(cardList, "card");
-    removeDuplicates(flashcardList, "flashcard");
-    chapterLists.forEach((list) => removeDuplicates(list, "chapter"));
-  }
-
-  // Add this to your constructor or initialization method.. KAI
   setupVisualizationEvents() {
     this.shadowRoot.addEventListener("show-card", (e) => {
-      const { chapterNum, cardIndex, card } = e.detail;
+      const { chapterNum, cardIndex } = e.detail;
       this.showCard(chapterNum, cardIndex);
     });
   }
 
-  // Add this method
   setupEventListeners() {
     if (this.floatingControlsHandler) {
       this.floatingControlsHandler.setupEventListeners();

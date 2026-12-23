@@ -257,7 +257,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const panel = shell.querySelector('.reader-panel');
   const closeButton = shell.querySelector('.reader-close');
   const selectionClip = shell.querySelector('.selection-clip');
-  const selectionButton = shell.querySelector('.selection-action');
   const clipButtons = [...shell.querySelectorAll('[data-clip-action]')];
   const clipConfigButton = shell.querySelector('.selection-clip-config-btn');
   const clipMenu = shell.querySelector('.selection-clip-menu');
@@ -300,7 +299,6 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   const preferenceStatus = shell.querySelector('.reader-preferences-status');
   const modelStatusNode = shell.querySelector('.reader-model-status');
   const footnoteLink = shell.querySelector('.reader-footnote-link');
-  const byokBox = shell.querySelector('.reader-byok-box');
   const byokSsoBtn = shell.querySelector('.reader-byok-sso');
   const byokProviderSelect = shell.querySelector('.reader-byok-provider');
   const byokModelInput = shell.querySelector('.reader-byok-model');
@@ -1300,9 +1298,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         signal: controller.signal,
         onChunk: (accumulatedAnswer) => {
           if (controller.signal.aborted || activeController !== controller) return;
-          // Check replies (question, feedback, restatement, answer, summary) appear whole,
-          // once their notes are parsed and checked: no key, praise, or give-away word is
-          // ever shown and then taken back.
+          // Questions, feedback and checked help appear whole, after the checks are done:
+          // no key, praise, or give-away word is ever shown and then taken back.
           if (notesMode || helpKey) return;
           answerNode.innerHTML = renderSafeMarkdown(splitTutorReply(accumulatedAnswer || '', { streaming: true }).visible);
         },
@@ -1350,8 +1347,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
             verdict = 'revealed';
             unconfirmed = `That could not be confirmed as correct. Here is the answer:\n\n${answerKey}\n\nRestate the key step in your own words.`;
           } else if (!lastTry && check?.current && !check.current.recheckUsed) {
-            // The model may have paraphrased the reader instead of quoting them (or misread
-            // an answer as a request). The first time on a question, the try is not counted.
+            // The model may have paraphrased the reader instead of quoting them (or an
+            // honest answer looked like a request to the grader). The first time on a question, the try is not counted.
             check.current.recheckUsed = true;
             uncounted = true;
             unconfirmed = decision.reason === 'request'
@@ -1372,8 +1369,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       const notes = reply.notes || verdict ? { ...(reply.notes || {}), verdict } : reply.notes;
       // Feedback that confirms a correct answer or gives the full answer may use the key's terms.
       const completeAnswer = (unconfirmed || (verdict === 'correct' || verdict === 'revealed' ? reply.visible : guardHint(reply.visible))).trim();
-      // A check step with nothing to show (only notes, or a key that could not be read)
-      // is offered again; it is not counted.
+      // A check step that leaves no text to show, such as a reply with only notes, is
+      // offered again; it is not counted.
       // The key's answer is rendered on its own, so no Markdown in the reply (an open code
       // fence, an image) can absorb or hide it.
       const answerBlock = appendedAnswer ? `**Answer:** ${appendedAnswer}` : '';
@@ -1481,7 +1478,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
       if (!hintRequest) pendingConfidence = null;
       syncConfidenceButtons();
       const verdict = ['asked for a hint', 'not confirmed'].includes(notes?.verdict) ? notes.verdict : normalizeVerdict(notes);
-      // The last try shows the answer, unless the reader saw none (a rejected "correct" with no key).
+      // An unsuccessful last try shows the answer, unless there was no key and the model
+      // gave none.
       const shown = verdict === 'revealed' || (current.attempts > HINT_LADDER_ATTEMPTS && !answerWithheld);
       current.verdicts = [...(current.verdicts || []), verdict === 'correct' ? 'correct' : shown ? 'revealed' : verdict].slice(-6);
       if (verdict === 'correct') {

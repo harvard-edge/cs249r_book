@@ -1,13 +1,26 @@
-import { getCurrentPageUrl } from './utils/textExtractor.js';
-// index.js
+/**
+ * Entry point of the Study tools (study.js): the chat, quizzes, flashcards, stats
+ * and knowledge map that open beside a chapter.
+ *
+ * It runs in one of two modes:
+ * - Embedded: the reader (src_reader/study.js) sets window.__SOCRATIQ_EMBEDDED__,
+ *   loads this file, and calls window.SocratiqStudy. Nothing starts until the page
+ *   calls open() or reads `ready`. Making a reading-report PDF does neither, so it
+ *   never starts the chat or opens its database. This is how the book uses it.
+ * - Standalone: the page loads this file itself. checkWidgetAccess() decides from
+ *   the address or a cookie whether it starts at once. Otherwise a
+ *   #socratiq-toggle on the page can start it.
+ */
+import { getCurrentPageUrl } from "./utils/textExtractor.js";
 import { DEFAULT_PROVIDER } from "../configs/env_configs.js";
 import { htmlContent } from "../indexHtml.js";
 import { styles } from "../cssStyles.js";
-
-// import { updateMarkdownPreview } from "./components/markdown/markdown";
-import { updateMarkdownPreview } from "./components/markdown/streamdown_markdown";
-
-import { highlight, showQuiz } from "./components/highlight/highlight";
+import {
+  updateMarkdownPreview,
+  initiateMarkdown,
+  reinitializeEditableInputs,
+} from "./components/markdown/streamdown_markdown.js";
+import { highlight, showQuiz } from "./components/highlight/highlight.js";
 import {
   alert,
   ANSWER_IN_PROGRESS,
@@ -16,7 +29,6 @@ import {
   assignUniqueIdsToElementAndChildren,
   add_copy_paste_share_buttons,
   make_links_load_new_page,
-  // decodeMessageFromURL,
   assignAndTrackUniqueIds,
   updateCloneAttributes,
   insertDiagramElements,
@@ -31,54 +43,22 @@ import {
   PROGRESSREPORTAGENTPROCESS,
   GENERALAGENTPROCESS,
   QUIZAGENTPROCESS,
-  RESEARCHAGENTPROCESS,
   getConfigs,
   NO_QUIZZES_MESSAGE,
   NO_NEW_QUIZZES_MESSAGE,
   OFFLINE_PROCESS,
 } from "../configs/client.config.js";
-import {
-  query_agent,
-  // query_agent_json,
-} from "./libs/agents/chat_agent_yield.js";
-
+import { query_agent } from "./libs/agents/chat_agent_yield.js";
 import { query_agent_groq_serverless } from "./libs/agents/chat_agent_json_serverless.js";
-
-// import {
-//   initiateMarkdown,
-//   // convertMarkdownToHTML,
-//   reinitializeEditableInputs,
-// } from "./components/markdown/markdown";
-import {
-  initiateMarkdown,
-  // convertMarkdownToHTML,
-  reinitializeEditableInputs,
-} from "./components/markdown/streamdown_markdown";
 import { ini_quiz, reinitializeQuizButtons } from "./components/quiz/load_quiz.js";
 import { SettingsManager, setupModal } from "./components/settings/settings.js";
-// import {
-//   injectLoad_chats,
-//   setupModal_loadchats,
-// } from "./components/settings/previous_conversations.js";
 import {
   loadChat,
   retrieveRecentIDFromLocal,
   saveOpenChat,
   clearMessageContainer,
 } from "./libs/utils/save_chats.js";
-// import { inject_small_highlight_menu } from "./components/highlight_menu/index_highlight_menu.js";
-
-// import {menu_slide, menu_slide_action} from './components/menu/open_close_menu.js'
-import {
-  get_message_element,
-  get_reference_buttons,
-} from "./libs/messaging/messages.js";
-import { initiateResearch } from "./libs/agents/research.js";
-// import {
-//   extractPhrasesInBrackets,
-//   extractWords,
-// } from "./libs/agents/key_terms_summary.js";
-
+import { get_message_element, get_reference_buttons } from "./libs/messaging/messages.js";
 import {
   injectProgress,
   addProgress,
@@ -86,70 +66,43 @@ import {
   showProgressItem,
   toggleProgress,
 } from "./components/progress/progress.js";
-// import { check_menu_open } from "./libs/utils/check_menu_open.js";
 import { validQuiz } from "./components/quiz/validation.js";
 import { createQuiz } from "./components/quiz/backupQuiz.js";
-// import { collapsible_buttons } from "./components/collapsible_buttons/collapsable_buttons.js";
-import {
-  injectFeedback,
-  openFeedback,
-} from "./components/feedback/openFeedback.js";
+import { injectFeedback, openFeedback } from "./components/feedback/openFeedback.js";
 import { showHelpModal } from "./components/help_modal/showHelpModal.js";
-// import {
-//   saveChatHistoryVector,
-//   initiateMemory,
-// } from "./libs/memory/initiate_mem.js";
-// import { searchChatHistoryVector } from "./libs/memory/initiate_mem.js";
 import { replaceElementsWithErrorNotice } from "./libs/utils/cleanup.js";
 import { getThemeManager } from "./libs/utils/theme-manager.js";
-// import {makeGenerativeAIPage} from './components/generative_page/genAI/initiateGenerativeAIPage.js'
-// import {comingSoon, comingSoon2} from './components/generative_page/genAI/comingSoon/comingSoon.js'
-// import {makeGenerativeAIPagev2} from './components/genAI_v2/initiate.js'
 import { injectSvgButtons, indexPageSections } from "./components/quizBtns/injectQuizBtn.js";
-// import {initiateStudyBtn} from './components/quiz/studyPastQuizzes.js'
 import { initStatsDisplay } from "./components/quiz/showQuizStats.js";
-import {
-  parseNavigation,
-  updateLastVisitedChapter,
-} from "./components/quiz/navParser.js";
+import { parseNavigation } from "./components/quiz/navParser.js";
 import { highlight_click } from "./components/highlight_menu/send_text_highlight.js";
 import { insertContextButton } from "./components/highlight_menu/context-button.js";
-// import {initiate_clear_chats} from './components/settings/clear_chats.js'
-import {
-  initializeMenuSlide,
-  shortcutKeys,
-} from "./components/menu/open_close_menu.js";
+import { initializeMenuSlide, shortcutKeys, menu_slide_on } from "./components/menu/open_close_menu.js";
 import { get_text_ref } from "./components/quizBtns/create_text_ref.js";
 import { setupAtMentions } from "./components/quizBtns/smartInput.js";
 import { initializeAllMessageButtons } from "./components/settings/copy_download.js";
-import { menu_slide_on } from "./components/menu/open_close_menu.js";
-import { precomputeParagraphFingerprints, findSimilarParagraphsNonBlocking } from "./libs/agents/fuzzy_match.js";
 import {
-  injectLoad_chats,
-  setupModal_loadchats,
-} from "./components/settings/previous_conversations.js";
+  precomputeParagraphFingerprints,
+  findSimilarParagraphsNonBlocking,
+} from "./libs/agents/fuzzy_match.js";
+import { injectLoad_chats, setupModal_loadchats } from "./components/settings/previous_conversations.js";
 import { MessageObserver } from "./libs/utils/observers/message_observer.js";
 import { initKnowledgeGraph } from "./components/visualizations/KnowledgeGraph.js";
 import { fillPromptTemplate } from "./libs/utils/prompt_templater.js";
-import { tryMultipleProvidersStream, tryMultipleProvidersSingle, callCloudflareAgent, currentService } from "./libs/agents/cloudflareAgent.js";
-import { renderMermaidDiagram, renderMermaidFlow } from "./libs/diagram/mermaid.js";
 import {
-  initializeSocratiqDB,
-  setDBInstance,
-  verifyStores,
-} from "./libs/utils/indexDb.js";
-import { getDBInstance } from "./libs/utils/indexDb.js";
-// Add these imports at the top with your other imports
+  tryMultipleProvidersStream,
+  tryMultipleProvidersSingle,
+  currentService,
+} from "./libs/agents/cloudflareAgent.js";
+import { renderMermaidDiagram, renderMermaidFlow } from "./libs/diagram/mermaid.js";
+import { initializeSocratiqDB, setDBInstance, verifyStores, getDBInstance } from "./libs/utils/indexDb.js";
 import { SpacedRepetitionModal } from "./components/spaced_repetition/spaced-repetition-modal-handler.js";
-
-import { initializeImageZoom } from "./components/img_modals/imageModa.js";
+import { initializeImageZoom } from "./components/img_modals/imageModal.js";
 import { initializeOnboarding } from "./components/onboarding/socratiq-onboarding.js";
 import { enableTooltip } from "./components/tooltip/tooltip.js";
-import { initializePersistentTooltips } from "./components/tooltip/persistentTooltip.js";
-import { reinitializeButtonListeners } from './components/quiz/create_quiz_button_grp.js';
-import { extractTOCAsync, extractTOCWithDebug, saveTOCToChapterMap, getTOCFromChapterMap, getAllChapterMapEntries, shouldExtractTOC } from "./libs/utils/tocExtractor.js";
-
-import {reportPDF} from './reports/reading-pdf.js';
+import { reinitializeButtonListeners } from "./components/quiz/create_quiz_button_grp.js";
+import { extractTOCWithDebug, getTOCFromChapterMap, shouldExtractTOC } from "./libs/utils/tocExtractor.js";
+import { reportPDF } from "./reports/reading-pdf.js";
 
 const loaderMarkdown = `::: loader
 :::
@@ -163,31 +116,26 @@ let getConfig_summative = getConfigs("summative");
 let getConfig_mermaid = getConfigs("mermaid_diagram");
 let accumulatedResponse = "";
 let shadowRoot;
-let main_topic_of_page = "";
+
 let SYSTEM_PROMPT = SYSTEM_PROMPT_ORIG;
 let llm_model;
-let currentUrl;
 let tempQuizTitle = "";
 
-// let firstLoad = true;
-
-// Add this at the top level of the file
 let mermaidCache = new Map();
 const diagramElementMap = new Map();
 
-// Add this at the top level of the file
 let dbInstance = null;
 
 async function initializeDatabase() {
-  // Schema upgrades belong to the database manager. Preference markers must not
-  // reset a reader's saved chats, quizzes, or flashcards.
+  // indexDb.js handles schema upgrades. Do not clear the database when a setting
+  // changes, or readers lose their saved chats, quizzes and flashcards.
   dbInstance = await initializeSocratiqDB();
   setDBInstance(dbInstance);
   await verifyStores();
   return dbInstance;
 }
 
-// Guard to prevent multiple main() executions
+// main() runs once. Calls made while it is starting share one promise.
 let mainExecuted = false;
 let toggleInitialized = false;
 let initializationPromise = null;
@@ -195,12 +143,13 @@ const embeddedMode = window.__SOCRATIQ_EMBEDDED__ === true;
 let embeddedVisible = false;
 let listenersInitialized = false;
 
-// Reader-owned activation never changes the legacy opt-in cookie.
+// Opening Study tools from the reader never sets or clears the standalone cookie.
 const studyAPI = {
   reportPDF,
   version: import.meta.env.SOCRATIQ_STUDY_VERSION,
   // PDF exports reuse this bundle without starting chat or opening its stores.
-  // Explicit embed consumers can still await ready before calling open().
+  // Reading `ready` starts everything without showing it, for a page that wants to
+  // wait before it calls open().
   get ready() { return main().then(() => studyAPI); },
   async open() {
     await main();
@@ -310,54 +259,41 @@ async function initializeApplication(isReEntry) {
   try {
     if (isReEntry) showSocratiqLoader();
     await initializeDatabase();
-    currentUrl = getCurrentPageUrl();
-    
-    // Extract TOC from the page asynchronously (non-blocking)
-    // Use smart extraction that checks if TOC is needed
-    const mainCallId = Math.random().toString(36).substr(2, 9);
-    
-    // Check if we should extract TOC for this URL
-    // Wait longer to ensure database is fully initialized
+
+
     setTimeout(async () => {
       try {
-        // Ensure database is ready before TOC operations
         const db = await getDBInstance();
         if (!db) {
-          console.error(`❌ [${mainCallId}] Database not ready for TOC operations`);
+          console.error("The table of contents needs the database, which is not ready.");
           return;
         }
-        
-        
+
         const currentUrl = getCurrentPageUrl();
         const shouldExtract = await shouldExtractTOC(currentUrl);
-        
+
         if (shouldExtract) {
           await extractTOCWithDebug();
         } else {
-          // Load existing TOC data from chapterMap
           const existingTOC = await getTOCFromChapterMap(currentUrl);
           if (existingTOC) {
             window.pageTOC = existingTOC.tocData;
           }
         }
       } catch (error) {
-        console.error(`❌ [${mainCallId}] Error in smart TOC extraction:`, error);
-        console.error(`❌ [${mainCallId}] Error details:`, error.message, error.stack);
-        // Fallback to regular extraction
+        console.error("Could not check the saved table of contents:", error);
         try {
           await extractTOCWithDebug();
         } catch (fallbackError) {
-          console.error(`❌ [${mainCallId}] Fallback TOC extraction also failed:`, fallbackError);
+          console.error("Could not read the table of contents:", fallbackError);
         }
       }
-    }, 500); // Increased delay from 100ms to 500ms
-    // Store scroll parameters for later use after full initialization
+    }, 500);
     const params = new URLSearchParams(embeddedMode ? "" : window.location.search);
     const x = params.get("x");
     const y = params.get("y");
     const scrollTo = params.get("scroll-to");
-    
-    // Store scroll parameters globally for use after initialization
+
     window.scrollParams = { x, y, scrollTo };
 
     if (document.readyState === "loading") {
@@ -379,35 +315,29 @@ if (!embeddedMode) main().catch(() => {});
 function initializeSocratiqToggle() {
   if (toggleInitialized) return;
   toggleInitialized = true;
-  // Function to set up the button when it's found
+  // Returns false while the page has no toggle button yet.
   const setupButton = () => {
     const toggleButton = document.querySelector("#socratiq-toggle");
 
     if (!toggleButton) {
-      return false; // Button not found yet
+      return false;
     }
 
-    // Sync button state with widget enabled state
     if (checkWidgetAccess()) {
       toggleButton.classList.add("on");
     } else {
       toggleButton.classList.remove("on");
     }
 
-    // Instead of replacing the button, add our listener to the existing one
     toggleButton.addEventListener("click", () => {
-      // Wait a brief moment for any other click handlers to complete
+      // The page's own click handler changes the button first; read its state afterward.
       setTimeout(() => {
-        // Get button state after click (assuming the button class or text changes)
-        // We check for 'on' class or 'ON' text to be safe
         const isEnabled = toggleButton.classList.contains("on") || toggleButton.textContent.toLowerCase().includes("on");
 
         if (isEnabled) {
-          // Set cookie and initialize widget
           document.cookie =
             "socratiq=true; path=/; max-age=" + 60 * 60 * 24 * 365;
 
-          // Set initial chapter in localStorage if not exists
           if (!localStorage.getItem('current_chapter')) {
               localStorage.setItem('current_chapter', JSON.stringify({
                   chapter: 0,
@@ -423,7 +353,6 @@ function initializeSocratiqToggle() {
             main(true).catch(() => {});
           }
         } else {
-          // Remove cookie and widget
           document.cookie = "socratiq=true; path=/; max-age=0";
           const widgetContainer = document.querySelector(
             "#widget-chat-container"
@@ -435,16 +364,13 @@ function initializeSocratiqToggle() {
       }, 100);
     });
 
-    return true; // Button setup complete
+    return true;
   };
 
-  // Try to set up immediately first
   if (!setupButton()) {
-    // If button not found, wait for DOM content to be loaded
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", setupButton);
     } else {
-      // If DOMContentLoaded already fired, try a few more times
       let attempts = 0;
       const checkInterval = setInterval(() => {
         attempts++;
@@ -460,33 +386,28 @@ function checkWidgetAccess() {
   if (embeddedMode) return true;
   const params = new URLSearchParams(window.location.search);
 
-  // Check for both parameters in the URL
   const widgetAccess = params.get("widget_access");
   const socratiqAccess = params.get("socratiq");
 
-  // Prioritize URL parameters
+  // The address wins over the cookie. True is remembered for a year, and false
+  // deletes the cookie.
   if (widgetAccess === "true" || socratiqAccess === "true") {
-    // Set cookie for 1 year
     document.cookie = "socratiq=true; path=/; max-age=" + 60 * 60 * 24 * 365;
     return true;
   } else if (widgetAccess === "false" || socratiqAccess === "false") {
-    // Remove cookie by setting max-age to 0
     document.cookie = "socratiq=true; path=/; max-age=0";
     return false;
   }
 
-  // Check if the socratiq cookie exists if no URL param overrides it
   const cookies = document.cookie.split("; ");
   return cookies.some((cookie) => cookie.trim().startsWith("socratiq=true"));
 }
 
 async function inject() {
   try {
-
     const hostElement = document.createElement("div");
     hostElement.id = "widget-chat-container";
     hostElement.hidden = embeddedMode;
-    // Add styles directly to the hostElement to ensure it has the highest z-index and is fixed
     hostElement.style.position = "fixed";
     hostElement.style.zIndex = "9999";
     document.body.appendChild(hostElement);
@@ -504,10 +425,9 @@ async function inject() {
     precomputeParagraphFingerprints();
     new MessageObserver(shadowRoot);
     setListeners();
-    // Despite its legacy name, highlight binds the workspace composer only.
+    // Despite its name, highlight only sets up the message box in Study tools.
     highlight(shadowRoot);
     initiateMarkdown(shadowRoot);
-    // reinitializeEditableInputs(shadowRoot);
     setupModal(shadowRoot);
     if (embeddedMode) {
       shadowRoot.getElementById("toggleButton").style.display = "none";
@@ -521,6 +441,8 @@ async function inject() {
       closeStudyButton.style.cssText = "font-size:24px;line-height:24px;width:38px;height:38px;min-width:38px;min-height:38px;color:inherit;cursor:pointer;flex-shrink:0";
       closeStudyButton.addEventListener("click", () => studyAPI.close());
       shadowRoot.querySelector("#text-selection-menu h2")?.parentElement.appendChild(closeStudyButton);
+      // Escape closes one thing at a time: the first open dialog or menu in this list,
+      // and Study tools only when none is open.
       document.addEventListener(
         "keydown",
         (e) => {
@@ -615,48 +537,36 @@ async function inject() {
 
     injectFeedback(shadowRoot);
     openFeedback(shadowRoot);
-    const settingsManager = new SettingsManager(shadowRoot); // Assuming `shadowRoot` is available
+    const settingsManager = new SettingsManager(shadowRoot);
     settingsManager.init();
     SYSTEM_PROMPT = settingsManager.generateSystemPrompt();
-    await loadContentAndRetrieveDetails(shadowRoot); // storeName='tinyMLDB_chats', elementId='message-container')
+    await loadContentAndRetrieveDetails(shadowRoot);
     showHelpModal(shadowRoot);
-    // Study and the spaced-repetition modal share one observer per widget.
+    // The flashcard window uses this same theme manager.
     shadowRoot.themeManager = getThemeManager(shadowRoot);
 
     if (embeddedMode) indexPageSections();
     else injectSvgButtons(shadowRoot);
     get_text_ref();
-    // initiateStudyBtn(shadowRoot)
     initStatsDisplay(shadowRoot);
     if (!embeddedMode) {
       highlight_click(shadowRoot);
     }
     insertContextButton(shadowRoot);
-    // initiate_clear_chats(shadowRoot)
     if (!embeddedMode) shortcutKeys(shadowRoot);
     setupAtMentions(shadowRoot);
     ensureButtonsInitialized();
-    // initializeAllMessageButtons(shadowRoot);
-    // await handleSharedMessages();
     injectLoad_chats(shadowRoot);
     setupModal_loadchats(shadowRoot);
     initKnowledgeGraph(shadowRoot);
-    // PHASE 1: Disabled automatic chapter detection from breadcrumbs
-    // const breadcrumbs = document.querySelector(".quarto-page-breadcrumbs");
-    // if (breadcrumbs) {
-    //   updateLastVisitedChapter(breadcrumbs);
-    // }
 
     SpacedRepetitionModal.initialize(shadowRoot);
     initializeImageZoom(shadowRoot);
     if (!embeddedMode) initializeOnboarding(shadowRoot);
 
     addToolTips();
-    
-    // Handle scroll-to-element functionality after full initialization
-    // Try immediate scrolling without delay
+
     handleScrollToElement();
-    
   } catch (error) {
     throw error;
   }
@@ -667,70 +577,59 @@ function addToolTips() {
   const newChatBtn = shadowRoot.querySelector('#new-chat-btn');
   enableTooltip(spacedRepBtn, "Create flashcards", shadowRoot);
   enableTooltip(newChatBtn, "Start a new chat", shadowRoot);
-
 }
 
-// Function to normalize URL by removing query parameters
+// Remove the query, so a reload or a copied link does not scroll again. This also
+// removes any #fragment.
 function normalizeUrlAfterScroll() {
   setTimeout(() => {
     const currentUrl = window.location.href;
     const cleanUrl = window.location.pathname;
-    
-    // Only normalize if there are actually query parameters to remove
+
     if (currentUrl.includes('?')) {
       window.history.replaceState({}, '', cleanUrl);
-    } else {
     }
-  }, 10); // Wait 1 second to ensure scroll animation completes
+  }, 10);
 }
 
-// Function to handle scroll-to-element functionality with retry mechanism
+// Scroll to the place a link asked for: ?x=&y= is a position, ?scroll-to= a paragraph ID.
+// Paragraph IDs are added while the page loads, so look for one several times.
 function handleScrollToElement() {
   if (!window.scrollParams) {
     return;
   }
 
   const { x, y, scrollTo } = window.scrollParams;
-  
+
   if (x && y) {
-    // Scrolling to the captured position
     window.scrollTo(parseInt(x, 10), parseInt(y, 10));
-    
-    // Clean up URL by removing query parameters after successful scroll
+
     normalizeUrlAfterScroll();
-    
+
     return;
   }
 
   if (scrollTo) {
-    
-    // Check how many elements with data-fuzzy-id exist
-    const allFuzzyElements = document.querySelectorAll('[data-fuzzy-id]');
-    
-    // Function to attempt scrolling with retry mechanism
     const attemptScroll = (attempts = 0, maxAttempts = 15) => {
-      const startTime = performance.now();
       const escapedScrollTo = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(scrollTo)) : String(scrollTo);
       const targetElement = document.querySelector(`[data-fuzzy-id="${escapedScrollTo}"]`);
-      const searchTime = performance.now() - startTime;
-      
+
       if (targetElement) {
         targetElement.scrollIntoView({
           behavior: 'smooth',
           block: 'center'
         });
-        
-        // Clean up URL by removing query parameters after successful scroll
+
         normalizeUrlAfterScroll();
-        
+
         return;
       }
-      
+
       if (attempts < maxAttempts) {
         setTimeout(() => attemptScroll(attempts + 1, maxAttempts), 10);
       } else {
-        console.warn(`🔍 Could not find element with ID: ${scrollTo} after ${maxAttempts} attempts`);
-        // Try alternative lookups safely
+        console.warn(`Could not find element with ID: ${scrollTo} after ${maxAttempts} attempts`);
+        // Older links may hold an element ID, a name or a class instead.
         const byId = document.getElementById(scrollTo);
         const fallbackElement =
           byId ||
@@ -741,29 +640,25 @@ function handleScrollToElement() {
             behavior: 'smooth',
             block: 'center'
           });
-          
-          // Clean up URL by removing query parameters after successful scroll
+
           normalizeUrlAfterScroll();
-          
+
           return;
         }
-        
-        console.warn(`🔍 No element found with any selector for: ${scrollTo}`);
+
+        console.warn(`No element found with any selector for: ${scrollTo}`);
       }
     };
-    
-    // Start the scroll attempt
+
     attemptScroll();
   }
 }
 
 function ensureButtonsInitialized() {
-  // Initial check
   initializeAllMessageButtons(shadowRoot);
 
-  // Secondary check after 1 second
+  // Again after a second, for messages that were still rendering.
   setTimeout(() => {
-    const aiMessages = shadowRoot.querySelectorAll(".ai-message-chat");
     initializeAllMessageButtons(shadowRoot);
   }, 1000);
 }
@@ -771,7 +666,6 @@ function ensureButtonsInitialized() {
 async function loadContentAndRetrieveDetails(shadowEle) {
   let lastSavedID;
   try {
-    // First, load any saved chat content
     lastSavedID = retrieveRecentIDFromLocal();
 
     if (lastSavedID !== null) {
@@ -788,28 +682,22 @@ async function loadContentAndRetrieveDetails(shadowEle) {
     console.error("Failed to load content:", error);
   }
 
-  // Add a longer delay to ensure DOM updates are complete and content is loaded
   await new Promise((resolve) => setTimeout(resolve, 1000));
 
-  // Now handle any shared messages
+  // A share link carries the message in the address.
   const params = new URLSearchParams(window.location.search);
   const sharedContent = params.get("shared_messages");
 
   if (sharedContent) {
     try {
-      // Clear URL parameters after getting them
       window.history.replaceState({}, "", window.location.pathname);
 
-      // Decode the shared content
       const decodedContent = JSON.parse(decodeURIComponent(sharedContent));
 
-      // Create new message using the markdown content
       appendNewMessage(decodedContent.markdown);
 
-      // Add another small delay to ensure the shared content is appended
       await new Promise((resolve) => setTimeout(resolve, 500));
 
-      // Open the menu and scroll to the bottom
       menu_slide_on(shadowRoot, true);
       scrollToBottom(shadowRoot);
     } catch (error) {
@@ -817,11 +705,10 @@ async function loadContentAndRetrieveDetails(shadowEle) {
       alert(shadowRoot, "Failed to load shared message", "error");
     }
   }
-
 }
 
-// The text to copy of an answer that stopped early, with a lasting note. The
-// follow-up questions come after %%%, so the note goes before it.
+// Returns the text to copy or save for an answer that stopped early, with a note
+// that says so. The note goes before %%%, where the follow-up questions start.
 function withIncompleteNote(answer, message) {
   const end = answer.includes("%%%") ? answer.indexOf("%%%") : answer.length;
   return `${answer.slice(0, end)}\n\n> ${message}\n\n---\n---\n---\n${answer.slice(end)}`;
@@ -856,7 +743,6 @@ async function handleGeneralAction(
   getConfig_explain.set_field("understanding", understanding);
   getConfig_explain.set_field("power_up", power_up);
   let prompt = text; //getConfig_explain.get_field("prompt");
-  // prompt = text;
 
   if (tempDifficultyLevel) {
     prompt = `${tempDifficultyLevel} \n\n ${prompt}`;
@@ -880,23 +766,19 @@ async function handleGeneralAction(
   params.model = llm_model;
 
   let accumulatedResponse = "";
-  const tempAcummulatedMarkdown = accumulatedResponse + loaderMarkdown;
 
   const clone = get_message_element(shadowRoot, "ai");
   updateCloneAttributes(clone, text, "general");
 
-  // showProgress
   const progress = injectProgress(clone);
   addProgress(GENERALAGENTPROCESS, progress);
   let progressCount = 0;
   showProgressItem(progress, progressCount);
 
-  updateMarkdownPreview(tempAcummulatedMarkdown, clone);
+  updateMarkdownPreview(accumulatedResponse + loaderMarkdown, clone);
 
   progressCount += 1;
   showProgressItem(progress, progressCount);
-
-  let count = 0;
 
   progressCount += 1;
   showProgressItem(progress, progressCount);
@@ -905,15 +787,11 @@ async function handleGeneralAction(
   const unlock = lockMessage(clone);
 
   try {
-    // Iterate over each chunk yielded by the generator
     for await (let chunk of query_agent(params, token)) {
-      count += 1;
       accumulatedResponse += chunk;
       updateMarkdownPreview(accumulatedResponse, clone, 0, '', userInput);
     }
 
-    // Once all chunks have been processed, use the complete response
-    // updateMarkdownPreview(accumulatedResponse);
     accumulatedResponse += "\n\n---\n---\n---\n\n";
   } catch (error) {
     console.error("Error processing streamed response:", error);
@@ -927,8 +805,6 @@ async function handleGeneralAction(
     }
   }
   try {
-    // saveChatHistoryVector(chatId || 1, "assistant", accumulatedResponse, token);
-
     progressCount += 1;
     showProgressItem(progress, progressCount);
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
@@ -953,13 +829,10 @@ async function handleGeneralAction(
 function appendNewMessage(text) {
   const clone = get_message_element(shadowRoot, "ai");
 
-  // Format the shared content with header
   const formattedContent = formatSharedContent(text);
 
-  // Update markdown preview with the shared content
   updateMarkdownPreview(formattedContent, clone);
 
-  // Add reference buttons and copy/paste/share buttons
   const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
   add_copy_paste_share_buttons(
     shadowRoot,
@@ -968,7 +841,6 @@ function appendNewMessage(text) {
     formattedContent
   );
 
-  // Cleanup and finalize
   removeElementById(clone, "progress");
   assignUniqueIdsToElementAndChildren(clone);
   make_links_load_new_page(clone);
@@ -976,20 +848,16 @@ function appendNewMessage(text) {
   scrollToBottom(shadowRoot);
   replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
 
-  // Save to chat history
   saveChatHistory();
 }
 
 function formatSharedContent(text) {
-  // Sanitize the content first
-
-  // Remove any unwanted style definitions
+  // Older shared messages can contain this leaked style sheet as text.
   const cleanedText = text.replace(
     /ul,\s*ol\s*{\s*list-style-position:\s*outside\s*!important;\s*}\s*ul\s*{\s*list-style-type:\s*disc;\s*}\s*p\s*{\s*margin-bottom:\s*1\.5em;\s*}/g,
     ""
   );
 
-  // Get current date
   const currentDate = new Date().toLocaleDateString("en-US", {
     year: "numeric",
     month: "long",
@@ -998,7 +866,6 @@ function formatSharedContent(text) {
     minute: "2-digit",
   });
 
-  // Format with header
   return `
 ::: info Shared Content
 *Shared on ${currentDate}*
@@ -1010,147 +877,6 @@ ${cleanedText}
 `;
 }
 
-function generateUniqueString() {
-  const randomString = Math.random().toString(36).substring(2, 15);
-  return randomString;
-}
-
-function paperSearchAddition(input) {
-  const text = input.value;
-  input.value = "";
-  handleResearchAction(
-    text,
-    ["https://mlsysbook.ai/"],
-    3,
-    3,
-    true
-  );
-  scrollToBottom(shadowRoot);
-}
-
-async function handleResearchAction(
-  sumOfPage,
-  links = ["https://mlsysbook.ai/"],
-
-  understanding = 3,
-  power_up = 3,
-  getNew = false
-) {
-  const newUrl = getCurrentPageUrl();
-  if (currentUrl !== newUrl) {
-    currentUrl = newUrl;
-    getNew = true;
-  }
-  const clone = get_message_element(shadowRoot, "ai");
-  // showProgress
-  const progress = injectProgress(clone);
-  addProgress(RESEARCHAGENTPROCESS, progress);
-  let progressCount = 0;
-  showProgressItem(progress, progressCount);
-
-  updateMarkdownPreview(loaderMarkdown, clone);
-
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-
-  getConfig_explain.set_field("quote", "");
-  getConfig_explain.set_field("understanding", understanding);
-  getConfig_explain.set_field("power_up", power_up);
-  let prompt = getConfig_explain.get_field("prompt");
-
-  prompt = `Output a single search term or phrase for this text that I can use to search for the most related papers on Arxiv. Do not add any commentary. Text: ${sumOfPage}`;
-  getConfig_explain.set_field("prompt", prompt);
-
-  const params = getConfig_explain.return_all_fields();
-  params.model = llm_model;
-
-  try {
-    let topics;
-    if (!main_topic_of_page || getNew) {
-      let research_topics_from_ai = "";
-
-      // Iterate over each chunk yielded by the generator
-      for await (let chunk of query_agent(params, token)) {
-        research_topics_from_ai += chunk;
-      }
-      topics = research_topics_from_ai; //extractPhrasesInBrackets(research_topics_from_ai); //.substring(9))
-
-      main_topic_of_page = topics; // set this globally to cache it...
-    }
-
-    progressCount += 1;
-    showProgressItem(progress, progressCount);
-
-    const randomID = generateUniqueString();
-
-    const researchMarkdown = await initiateResearch(
-      sumOfPage,
-      token,
-      randomID,
-      main_topic_of_page,
-      10
-    );
-
-    updateMarkdownPreview(researchMarkdown, clone, 1);
-
-    const morePapersButton = shadowRoot.querySelector(
-      `#button-more-papers-${randomID}`
-    );
-    const papersContainer = shadowRoot.querySelector(
-      `#more-papers-${randomID}`
-    );
-    const morePaperSearcInput = shadowRoot.querySelector(
-      `#more-papers-search-${randomID}`
-    );
-    const morePaperSearcBtn = shadowRoot.querySelector(
-      `#more-papers-search-button-${randomID}`
-    );
-
-    morePapersButton.addEventListener("click", function () {
-      if (papersContainer) {
-        papersContainer.style.display = "block";
-        this.style.display = "none";
-      }
-    });
-
-    morePaperSearcInput.addEventListener("keydown", function (event) {
-      if (event.key === "Enter") {
-        if (papersContainer) {
-          paperSearchAddition(this);
-        }
-      }
-    });
-
-    morePaperSearcBtn.addEventListener("click", function () {
-      if (papersContainer) {
-        paperSearchAddition(morePaperSearcInput);
-      }
-    });
-
-    progressCount += 1;
-    showProgressItem(progress, progressCount);
-  } catch (error) {
-    console.error("Error processing streamed response:", error);
-    alert(shadowRoot, error + ". Please try again.", "error");
-  }
-
-  progressCount += 1;
-  showProgressItem(progress, progressCount);
-
-  const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
-  add_copy_paste_share_buttons(shadowRoot, clone, ref_buttons_container);
-
-  removeElementById(clone, "progress");
-
-  assignUniqueIdsToElementAndChildren(clone);
-  make_links_load_new_page(clone);
-  scrollToBottom(shadowRoot);
-
-  replaceElementsWithErrorNotice("skeleton-loader", shadowRoot);
-
-  await saveChatHistory();
-}
-
 async function handleQueryActionStream(
   text,
   fromRightClickMenu = false,
@@ -1158,27 +884,22 @@ async function handleQueryActionStream(
   tempDifficultyLevel,
   diagramId = ""
 ) {
-
   accumulatedResponse = "";
   let clone = get_message_element(shadowRoot, "ai", ele);
 
-  // If we have an existing element, ensure it has the correct structure
+  // A repeated request reuses its message, so reset that message to the template.
   if (ele) {
-
-    // Get the template from the shadow DOM
     const templateMessage = shadowRoot.querySelector(
       "#bag-of-stuff #ai-message"
     );
 
     if (!templateMessage) {
-      console.error("5. Could not find AI message template in shadow DOM");
+      console.error("Could not find the AI message template");
       return;
     }
 
-    // Clone the inner content
     const templateContent = templateMessage.cloneNode(true);
 
-    // Clear the existing content and append the template structure
     clone.innerHTML = "";
     while (templateContent.firstChild) {
       clone.appendChild(templateContent.firstChild);
@@ -1187,8 +908,6 @@ async function handleQueryActionStream(
 
   updateCloneAttributes(clone, text, "query");
 
-
-
   const progress = injectProgress(clone);
 
   addProgress(QUERYAGENTPROCESS, progress);
@@ -1196,9 +915,8 @@ async function handleQueryActionStream(
 
   showProgressItem(progress, progressCount);
 
-  const tempAcummulatedMarkdown = loaderMarkdown;
 
-  updateMarkdownPreview(tempAcummulatedMarkdown, clone);
+  updateMarkdownPreview(loaderMarkdown, clone);
   if (!ele) scrollToTopSmooth(shadowRoot);
 
   let relatedConversations = [];
@@ -1206,21 +924,18 @@ async function handleQueryActionStream(
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
-
   let new_ans = "";
 
   let prompt = getConfig_query.get_field("prompt");
   let messages = relatedConversations;
   let newprompt;
 
-  // Find relevant paragraphs using fuzzy matching
   const relevantParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
-  
+
   let backgroundContext = "";
   if (relevantParagraphs.length > 0) {
     backgroundContext = relevantParagraphs.map((match, index) => {
       const refId = `ref-${index + 1}`;
-      // Extract the actual paragraph ID from the selector
       const paragraphId = match.selector.match(/data-fuzzy-id="([^"]+)"/)?.[1] || 'unknown-id';
       return `[${refId}] (id=${paragraphId}:url=${getCurrentPageUrl()}) ${match.text}`;
     }).join('\n\n');
@@ -1228,7 +943,6 @@ async function handleQueryActionStream(
     backgroundContext = "No relevant content found on current page.";
   }
 
-  // Replace the {{background_context}} placeholder in the prompt
   const enhancedPrompt = prompt.replace('{{background_context}}', backgroundContext);
 
   if (tempDifficultyLevel) {
@@ -1240,13 +954,11 @@ async function handleQueryActionStream(
   const params = { prompt: newprompt, messages };
   params.model = llm_model;
 
-  // show progress
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
   let count = 0;
 
-  // show progress
   progressCount += 1;
   showProgressItem(progress, progressCount);
 
@@ -1264,7 +976,6 @@ async function handleQueryActionStream(
 
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
 
-    // add_copy_paste_share_buttons(shadowRoot, clone='', ref_buttons_container);
     add_copy_paste_share_buttons(
       shadowRoot,
       clone,
@@ -1274,17 +985,16 @@ async function handleQueryActionStream(
 
     await removeElementById(clone, "progress");
 
-    // assignUniqueIdsToElementAndChildren(clone);
-
     const idsTracked = assignAndTrackUniqueIds(clone, ["markdown-preview"]);
 
-    // After generating the response, check if we need to update a diagram
+    // The answer and its diagram are requested together, and either can finish first.
+    // A diagram that is ready waits in mermaidCache. An answer that is ready waits in
+    // diagramElementMap, and handleMermaidDiagramAction adds the diagram to it.
     if (diagramId) {
       const diagramData = mermaidCache.get(diagramId);
       if (diagramData?.failed) {
         mermaidCache.delete(diagramId);
       } else if (diagramData) {
-        // Update the cached diagram data with the new explanation
         const updatedContent = `${new_ans}\n\n### Diagram:\n\n`;
 
         accumulatedResponse = updatedContent;
@@ -1301,14 +1011,6 @@ async function handleQueryActionStream(
       } else {
         console.warn(`No diagram found in cache for ID: ${diagramId}`);
 
-        // accumulatedResponse = new_ans + "\n\n---\n---\n---\n";
-
-        // Add diagram generation loader message
-        //           const loadingMessage = `
-        // ::: loader
-        // :::`;
-
-        // Combine the explanation with the loading message
         const tempAccumulatedResponse =
           new_ans +
           "\n\n ### Diagram: \n" +
@@ -1334,9 +1036,7 @@ async function handleQueryActionStream(
       }
     }
 
-    // else {
     accumulatedResponse = new_ans + "\n\n---\n---\n---\n";
-    // }
 
     if (!ele) scrollToTopSmooth(shadowRoot);
 
@@ -1364,17 +1064,13 @@ async function handleQueryActionStream(
     alert(shadowRoot, error + ". Network error.", "error");
 
     await handleOfflineResponse(text, clone, unlock);
-    // alert(shadowRoot, error + ". Please try again.", "error");
   } finally {
     unlock();
   }
 }
 
-// KAI NEW FEATURES
-
 async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
   try {
-    // Get the centralized database instance
     const dbManager = await getDBInstance();
     if (!dbManager || !dbManager.db) {
       throw new Error("Database not properly initialized");
@@ -1385,7 +1081,6 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
 
     updateCloneAttributes(clone, text, "query");
 
-    // Get the latest report using the centralized database
     let lastReport;
     try {
       lastReport = await dbManager.getLatest("progressReports");
@@ -1394,17 +1089,14 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
       lastReport = null;
     }
 
-    // showProgress
     const progress = injectProgress(clone);
     addProgress(PROGRESSREPORTAGENTPROCESS, progress);
 
     let progressCount = 0;
     showProgressItem(progress, progressCount);
 
-    // Add more debug logs
-    const tempAcummulatedMarkdown = loaderMarkdown;
 
-    updateMarkdownPreview(tempAcummulatedMarkdown, clone);
+    updateMarkdownPreview(loaderMarkdown, clone);
     if (!ele) scrollToTopSmooth(shadowRoot);
 
     progressCount += 1;
@@ -1421,7 +1113,6 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
       updateMarkdownPreview(NO_QUIZZES_MESSAGE, clone);
       new_ans = NO_QUIZZES_MESSAGE;
     } else {
-      // Modified this section to handle null lastReport
       let prompt = getConfig_progress_report.get_field("prompt");
       prompt = fillPromptTemplate(prompt, {
         progress_report: text,
@@ -1459,7 +1150,6 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
           updateMarkdownPreview(new_ans, clone);
         }
 
-        // Save the new progress report using the centralized database
         const reportData = {
           id: Date.now(),
           date: new Date().toISOString(),
@@ -1479,14 +1169,11 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
       }
     }
 
-    // After processing the text report and before adding buttons
     const markdownContainer = clone.querySelector(
       ".markdown-preview-container"
     );
 
-    // Create and insert XY Chart
     if (markdownContainer && xyChart && quadrantChart) {
-      // Create and insert XY Chart
       const xyChartResult = await createXYChart(xyChart);
       const quadrantChartResult = await createQuadrantChart(quadrantChart);
 
@@ -1546,7 +1233,6 @@ async function createXYChart(data) {
         align-items: center;
       `;
 
-      // Add title
       const title = document.createElement("h3");
       title.textContent = "Quiz Performance Trends";
       title.style.cssText = `
@@ -1558,7 +1244,6 @@ async function createXYChart(data) {
       `;
       container.appendChild(title);
 
-      // Wrap the chart in a container to control its size
       const chartWrapper = document.createElement("div");
 
       chartWrapper.style.cssText = `
@@ -1570,10 +1255,9 @@ async function createXYChart(data) {
         align-items: center;
       `;
 
-      // Ensure the chart SVG fits within the wrapper
       const chart = result.element;
-      chart.classList.add("zoomable-image"); // Add this class
-      chart.classList.add("chart-svg"); // Add this class to distinguish from icons
+      chart.classList.add("zoomable-image");
+      chart.classList.add("chart-svg");
       chart.style.cssText = `
         max-width: 100%;
         max-height: 100%;
@@ -1621,7 +1305,6 @@ async function createQuadrantChart(data) {
         align-items: center;
       `;
 
-      // Wrap the chart in a container to control its size
       const chartWrapper = document.createElement("div");
       chartWrapper.style.cssText = `
         width: 100%;
@@ -1632,10 +1315,9 @@ async function createQuadrantChart(data) {
         align-items: center;
       `;
 
-      // Ensure the chart SVG fits within the wrapper
       const chart = result.element;
-      chart.classList.add("zoomable-image"); // Add this class for easier targetin
-      chart.classList.add("chart-svg"); // Add this class to distinguish from icons
+      chart.classList.add("zoomable-image");
+      chart.classList.add("chart-svg");
       chart.style.cssText = `
         max-width: 100%;
         max-height: 100%;
@@ -1679,20 +1361,16 @@ async function handleMermaidDiagramAction(text, id) {
 
     for (const provider of preferredOrder) {
       try {
-        // Get complete response from provider
         response = await tryMultipleProvidersSingle({prompt, provider});
 
-        // Try to render the diagram with the complete response
         const result = await renderMermaidFlow(response);
 
-        // If we get a successful result, use it immediately
         if (result.success) {
           const messageContent = `${result.element.outerHTML}`;
           const answered = diagramElementMap.has(id);
           const storedData = takeWaitingAnswer(id);
 
           if (storedData) {
-            // Remove loaders before inserting diagram
             removeSkeletonLoaders(storedData.clone);
             insertDiagramElements(messageContent, storedData.clone);
             await saveChatHistory().catch(error => console.error("Could not save the chat:", error));
@@ -1709,7 +1387,6 @@ async function handleMermaidDiagramAction(text, id) {
           return { success: true };
         }
 
-        // If we get here, the result wasn't successful
         throw new Error(result.error || "Failed to render diagram");
       } catch (error) {
         lastError = error;
@@ -1733,28 +1410,6 @@ async function handleMermaidDiagramAction(text, id) {
       error: error.message,
     };
   }
-}
-
-// Helper function to retrieve cached diagram
-export function getMermaidDiagram(id) {
-  const cached = mermaidCache.get(id);
-  if (!cached) {
-    return null;
-  }
-
-  // Optionally, implement cache expiration
-  const CACHE_TIMEOUT = 30 * 60 * 1000; // 30 minutes
-  if (Date.now() - cached.timestamp > CACHE_TIMEOUT) {
-    mermaidCache.delete(id);
-    return null;
-  }
-
-  return cached;
-}
-
-// Helper function to clear cache
-export function clearMermaidCache() {
-  mermaidCache.clear();
 }
 
 // A viewport summary is a model prompt. It includes labels, instructions and
@@ -1795,6 +1450,17 @@ async function generateQuiz(params, passage) {
 // viewport metadata in chat history. The saved prompt is passage text only.
 const quizCaptures = new WeakMap();
 
+// The flashcard deck that was selected when Study tools loaded. New section
+// quizzes carry its title as a label. The quiz history does not use it.
+let selectedChapter = {};
+setTimeout(() => {
+  try {
+    selectedChapter = JSON.parse(localStorage.getItem('current_chapter') || '{}');
+  } catch (error) {
+    console.error('Error loading chapter info:', error);
+  }
+}, 100);
+
 async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, context, contentWithSources}) {
   const summative = type === 'summative';
   const capture = quizCaptures.get(ele) ?? {context, sources: contentWithSources ?? context?.content?.sources};
@@ -1804,7 +1470,7 @@ async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, co
   config.set_field('prompt', (tempDifficultyLevel || SYSTEM_PROMPT) + '\n\n' + config.get_field('prompt'));
   config.set_field('quote', text);
   const params = config.return_all_fields();
-  const chapterInfo = window.currentChapterInfo || {};
+  const chapterInfo = selectedChapter || {};
   const chapterTitle = summative ? '' : 'Chapter ' + (chapterInfo.chapter || '1') + ': ' + (chapterInfo.title || 'UNKNOWN');
   if (!summative) {
     if (capture.context) params.context = capture.context;
@@ -1842,8 +1508,6 @@ export function setListeners() {
   if (listenersInitialized) return;
   listenersInitialized = true;
   window.addEventListener("resetAIChat", (e) => {
-    // Assuming 'e.detail.containerId' holds the ID of the message container
-    // You need to ensure that the event dispatching this carries such a detail or adjust accordingly
     if (e.detail && e.detail.containerId) {
       clearMessageContainer(shadowRoot);
     } else {
@@ -1864,7 +1528,6 @@ export function setListeners() {
     const tempDifficultyLevel = e.detail.tempDifficultyLevel;
     const xyChart = e.detail.xyChart;
     const quadrantChart = e.detail.quadrantChart;
-    // const selectedNodeDataForSummative = e.detail.selectedNodesData
     const diagramId = e.detail.diagramId;
 
     if (ele?.answering) {
@@ -1876,13 +1539,13 @@ export function setListeners() {
       scrollToBottom(shadowRoot);
     }
 
-    // Store quiz title in temp variable if present, otherwise use the stored temp title
+    // A quiz can be requested again without its title, for example at another difficulty.
+    // Reuse the last title until another kind of action starts.
     const quizTitle = e.detail.title || e.detail.quizTitle || tempQuizTitle;
     if (e.detail.title) {
-      tempQuizTitle = e.detail.title; // Update temp storage only when new title is provided
+      tempQuizTitle = e.detail.title;
     }
 
-    // Reset temp title if action type is not quiz-related
     if (
       actionType !== "quiz" &&
       actionType !== "quiz-study" &&
@@ -1891,11 +1554,9 @@ export function setListeners() {
       tempQuizTitle = "";
     }
 
-    // let getNew = e.detail.getNew || false;
     const fromRightClickMenu = e.detail.fromRightClickMenu || false;
 
     switch (actionType) {
-      //   break;
       case "query":
         await handleQueryActionStream(
           text,
@@ -1905,7 +1566,6 @@ export function setListeners() {
           diagramId
         );
 
-
         break;
       case "quiz":
       case "summative":
@@ -1914,7 +1574,6 @@ export function setListeners() {
 
       case "progress_report":
         await handleProgressReport(text, xyChart, quadrantChart);
-        // saveChatHistoryVector(chatId || 1, "user", text, token);
 
         break;
 
@@ -1930,7 +1589,6 @@ export function setListeners() {
           tempDifficultyLevel,
           diagramId
         );
-        // saveChatHistoryVector(chatId || 1, "user", text, token);
 
         break;
 
@@ -1940,14 +1598,11 @@ export function setListeners() {
       case "settings":
         toggleProgress(settings.show_progress);
         llm_model = settings.llm_model;
-        
-        // Store custom API settings globally for access by API adapters
+
         if (settings.customAPI) {
           window.customAPISettings = settings.customAPI;
-
         } else {
           window.customAPISettings = null;
-
         }
         break;
 
@@ -1957,118 +1612,86 @@ export function setListeners() {
     }
   });
 
-  // Add this near your other event listeners
   window.addEventListener("editedTextSubmitted", (event) => {
     const newText = event.detail.text;
     handleQueryActionStream(newText);
   });
 
-  // Source navigation is owned by the guarded persistent tooltip manager.
+  // Clicks on source links are handled in components/tooltip/persistentTooltip.js.
 
-  // Helper function to scroll to a specific position
   function scrollToPosition(position) {
-    
     if (position && position > 0) {
       window.scrollTo({
         top: position,
         behavior: 'smooth'
       });
-      
-    } else {
     }
   }
 
-  // Check for stored scroll position on page load
+  // A source link to another page passes its scroll position in the address, or in
+  // session storage if the address has none.
   window.addEventListener('load', () => {
-    
-  // Note: Persistent tooltips are now initialized after quiz content is loaded
-  // in the quiz loading function to ensure proper timing
-    
-    // Check URL query parameter first
     const urlParams = new URLSearchParams(window.location.search);
     const scrollToParam = urlParams.get('scrollTo');
-    
-    
+
     if (scrollToParam) {
       const position = parseFloat(scrollToParam);
-      
+
       if (position > 0) {
-        // Wait for everything to be fully rendered
         waitForPageReady(position, () => {
           scrollToPosition(position);
-          // Clean up URL by removing the scrollTo parameter
           const newUrl = new URL(window.location);
           newUrl.searchParams.delete('scrollTo');
           window.history.replaceState({}, '', newUrl.toString());
         });
-      } else {
       }
     } else {
-      // Fallback to sessionStorage
       const storedPosition = sessionStorage.getItem('scrollToPosition');
-      
+
       if (storedPosition) {
         const position = parseFloat(storedPosition);
-        
+
         if (position > 0) {
-          // Wait for everything to be fully rendered
           waitForPageReady(position, () => {
             scrollToPosition(position);
             sessionStorage.removeItem('scrollToPosition');
           });
-        } else {
         }
-      } else {
       }
     }
   });
 
-  // Function to wait for page to be fully ready
+  // Wait about ten seconds for the page to be tall enough to scroll that far, then
+  // scroll anyway.
   function waitForPageReady(position, callback) {
     let attempts = 0;
-    const maxAttempts = 20; // 10 seconds max wait
-    const checkInterval = 500; // Check every 500ms
-    
+    const maxAttempts = 20;
+    const checkInterval = 500;
+
     function checkReady() {
       attempts++;
-      
+
       const documentHeight = document.documentElement.scrollHeight;
       const bodyHeight = document.body.scrollHeight;
       const windowHeight = window.innerHeight;
       const hasContent = documentHeight > windowHeight || bodyHeight > windowHeight;
-      
-      console.log('🔍 Page metrics:', {
-        documentHeight,
-        bodyHeight,
-        windowHeight,
-        hasContent,
-        position,
-        canScroll: position < documentHeight
-      });
-      
-      // Check if page has enough content and position is valid
+
       if (hasContent && position < documentHeight && position > 0) {
-        console.log('✅ Page is ready for scrolling');
         callback();
         return;
       }
-      
-      // If we've tried enough times, scroll anyway
+
       if (attempts >= maxAttempts) {
-        console.log('⚠️ Max attempts reached, scrolling anyway');
         callback();
         return;
       }
-      
-      // Wait and try again
+
       setTimeout(checkReady, checkInterval);
     }
-    
-    // Start checking after a small initial delay
+
     setTimeout(checkReady, 1000);
   }
 
-  // Quiz button functionality
   const quizButton = shadowRoot.querySelector('#quiz-button');
   const quizModal = shadowRoot.querySelector('#quizModal');
   const closeQuizModal = shadowRoot.querySelector('#close-quiz-modal');
@@ -2080,7 +1703,7 @@ export function setListeners() {
       quizModal.style.display = 'flex';
     });
   } else if (quizButton) {
-    // Templates without a picker use the same filtered capture and checks.
+    // Without the quiz picker in the template, start a section quiz directly.
     quizButton.addEventListener('click', startSectionQuiz);
   }
 
@@ -2090,7 +1713,6 @@ export function setListeners() {
     });
   }
 
-  // Close modal when clicking outside
   if (quizModal) {
     quizModal.addEventListener('click', (e) => {
       if (e.target === quizModal) {
@@ -2099,7 +1721,6 @@ export function setListeners() {
     });
   }
 
-  // Quiz option button handlers
   async function startSectionQuiz() {
     if (quizModal) quizModal.style.display = 'none';
     const reportError = text => alert(shadowRoot, text, "error");
@@ -2133,23 +1754,13 @@ export function setListeners() {
   if (cumulativeQuizBtn) {
     cumulativeQuizBtn.addEventListener('click', async () => {
       if (quizModal) quizModal.style.display = 'none';
-      
-      // Import text extraction functionality
+
       const { extractPageTextWithSourcesForQuiz, logTextExtraction, getCurrentPageTitle } = await import('./utils/textExtractor.js');
-      
-      // Extract and log page text content with source mapping
-      console.log('🎯 Cumulative Quiz clicked - extracting page content with source mapping...');
+
       const extractionResult = extractPageTextWithSourcesForQuiz();
       logTextExtraction(extractionResult);
-      
-      // Log additional context
-      console.log('📄 Page Context:', {
-        url: getCurrentPageUrl(),
-        title: getCurrentPageTitle(),
-        extractionTimestamp: new Date().toISOString()
-      });
-      
-      // Create content with source mapping for reference tooltips (similar to KnowledgeGraph)
+
+      // Tooltips in the quiz use these fields to link back to the source.
       const contentWithSources = extractionResult.sources.map((source, index) => ({
         sourceId: source.sourceId,
         label: source.label,
@@ -2162,37 +1773,33 @@ export function setListeners() {
         elementClass: source.elementClass,
         elementTag: source.elementTag
       }));
-      
-      // Create title from page context
+
       const title = `Cumulative Quiz - ${getCurrentPageTitle()}`;
-      
-      // Trigger cumulative quiz functionality with summative type for 10 questions
+
       const aiActionEvent = new CustomEvent('aiActionCompleted', {
         detail: {
-          type: 'summative', // Changed from 'quiz' to 'summative' for 10 questions
-          text: extractionResult.text, // Use the structured text with source sections
+          type: 'summative',
+          text: extractionResult.text,
           title: title,
           sectionId: 'cumulative-content',
           extractedText: extractionResult.text,
           tokenCount: extractionResult.tokens,
           wasSampled: extractionResult.sampled,
-          contentWithSources: contentWithSources, // Add source mapping for tooltips
-          sources: extractionResult.sources // Keep original sources data
+          contentWithSources: contentWithSources,
+          sources: extractionResult.sources
         }
       });
       window.dispatchEvent(aiActionEvent);
     });
   }
 
-  // More Options dropdown functionality
   const moreOptionsButton = shadowRoot.querySelector('#more-options-button');
   const dropdownTemplate  = shadowRoot.querySelector('#more-options-dropdown');
 
-  // Move dropdown to document.body so position:fixed is true-viewport-relative
-  // (Shadow DOM stacking contexts break fixed positioning)
+  // Fixed positioning is relative to the panel inside the shadow root, so the menu
+  // moves to the page body.
   let moreOptionsDropdown = null;
   if (dropdownTemplate) {
-    // Inject dropdown styles into document head once
     if (!document.getElementById('socratiq-dropdown-style')) {
       const ds = document.createElement('style');
       ds.id = 'socratiq-dropdown-style';
@@ -2244,13 +1851,12 @@ export function setListeners() {
       document.head.appendChild(ds);
     }
 
-    // Clone inner content into a fresh div on document.body
     moreOptionsDropdown = document.createElement('div');
     moreOptionsDropdown.id = 'socratiq-more-dropdown';
     moreOptionsDropdown.classList.add('hidden');
     moreOptionsDropdown.innerHTML = dropdownTemplate.querySelector('.dropdown-content').innerHTML;
     document.body.appendChild(moreOptionsDropdown);
-    dropdownTemplate.remove(); // remove original from shadow DOM
+    dropdownTemplate.remove();
   }
 
   const _hideDropdown = () => moreOptionsDropdown?.classList.add('hidden');
@@ -2270,14 +1876,12 @@ export function setListeners() {
     });
   }
 
-  // Close when clicking anywhere outside
   document.addEventListener('click', (e) => {
     if (moreOptionsDropdown && !moreOptionsDropdown.contains(e.target) && !moreOptionsButton?.contains(e.target)) {
       _hideDropdown();
     }
   });
 
-  // Meditation Timer
   const meditationBtn = moreOptionsDropdown?.querySelector('#meditation-btn');
   if (meditationBtn) {
     meditationBtn.addEventListener('click', async () => {
@@ -2287,7 +1891,6 @@ export function setListeners() {
     });
   }
 
-  // Draw-to-Select
   const drawSelectBtn = moreOptionsDropdown?.querySelector('#draw-select-btn');
   if (drawSelectBtn) {
     drawSelectBtn.addEventListener('click', async () => {
@@ -2328,12 +1931,10 @@ export function setListeners() {
 
         if (!capturedText) return;
 
-        // Open the chat panel
         import('./components/menu/open_close_menu.js').then(({ menu_slide_on }) => {
           menu_slide_on(shadowRoot, true);
         });
 
-        // Send captured text as a query
         window.dispatchEvent(new CustomEvent('aiActionCompleted', {
           detail: {
             type: 'query',
@@ -2361,10 +1962,8 @@ async function handleOfflineResponse(text, clone, unlock) {
     addProgress(OFFLINE_PROCESS, progress);
     let progressCount = 0;
 
-    // Show initial progress
     showProgressItem(progress, progressCount);
 
-    // Start with network warning
     let offlineResponse = `::: network-warning
 We are currently unable to connect to our servers. Showing relevant content from the page instead.
 :::
@@ -2381,16 +1980,13 @@ We are currently unable to connect to our servers. Showing relevant content from
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
-    // kkj Show initial loading state
     updateMarkdownPreview(offlineResponse + loaderMarkdown, clone, 0, '', text);
 
-    // Use fuzzy matching to find similar content
     const similarParagraphs = await findSimilarParagraphsNonBlocking(text, 3);
 
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
-    // Add each similar paragraph to the response
     similarParagraphs.forEach((match, index) => {
       offlineResponse += `#### Match ${index + 1} (${Math.round(
         match.similarity * 100
@@ -2400,13 +1996,10 @@ We are currently unable to connect to our servers. Showing relevant content from
     progressCount += 1;
     showProgressItem(progress, progressCount);
 
-    // Add final separator
     offlineResponse += "\n\n---\n---\n---\n";
 
-    // Update the preview with the complete offline response
     updateMarkdownPreview(offlineResponse, clone, 0, '', text);
 
-    // Add reference buttons and copy/paste/share buttons
     const ref_buttons_container = get_reference_buttons(shadowRoot, clone, []);
     add_copy_paste_share_buttons(
       shadowRoot,
@@ -2415,29 +2008,15 @@ We are currently unable to connect to our servers. Showing relevant content from
       offlineResponse
     );
 
-    // Remove progress indicator
     await removeElementById(clone, "progress");
 
-    // Assign unique IDs and save chat history
-    const idsTracked = assignAndTrackUniqueIds(clone, ["markdown-preview"]);
+    assignAndTrackUniqueIds(clone, ["markdown-preview"]);
     unlock();
     await saveChatHistory();
 
-    // Scroll to bottom if needed
     scrollToTopSmooth(shadowRoot);
   } catch (error) {
     console.error("Error in offline response:", error);
     alert(shadowRoot, "Failed to generate offline response", "error");
   }
 }
-
-// Add initialization code for chapter info
-setTimeout(() => {
-  try {
-    const chapterInfo = JSON.parse(localStorage.getItem('current_chapter') || '{}');
-    window.currentChapterInfo = chapterInfo;
-  } catch (error) {
-    console.error('Error loading chapter info:', error);
-    window.currentChapterInfo = {};
-  }
-}, 100);

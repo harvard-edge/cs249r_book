@@ -1,7 +1,9 @@
-// Reject the whole quiz if any item cannot be graded. Dropping only the
-// invalid rows could award cumulative completion on a shorter assessment.
+// Checks shared by the quiz renderer and the quiz score store.
+
 const text = value => typeof value === 'string' && value.trim().length > 0;
 
+// Reject the whole quiz if any item cannot be graded. Dropping only the invalid
+// questions would let a shorter quiz count as a completed one.
 export function validQuiz(questions) {
     return Array.isArray(questions) && questions.length > 0 &&
         questions.every(item => text(item?.question) &&

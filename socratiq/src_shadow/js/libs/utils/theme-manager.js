@@ -1,8 +1,7 @@
+// Decides whether the Study tools use light or dark colors, applies that to the panel,
+// and tells other components when it changes.
+
 import {themeVolume} from '../../../../src_shared/volume.mjs';
-/**
- * Theme Manager - Centralized theme detection and management
- * Provides dynamic theme detection and utilities for theme-aware styling
- */
 
 const legacyPanels = [
     'text-selection-menu', 'text-selection-menu-highlight', 'popover-container',
@@ -29,19 +28,14 @@ class ThemeManager {
         }, 100);
     }
 
-    /**
-     * Initialize theme detection
-     */
     initializeTheme() {
         this.currentTheme = this.detectTheme();
         this.applyTheme();
     }
 
-    /**
-     * Detect current theme using multiple methods
-     */
+    // Checks a theme set by the page first, then page attributes and colors, and the
+    // system preference last.
     detectTheme() {
-        // Check for forced theme
         if (typeof window !== 'undefined' && typeof window.SocratiqWidgetTheme === 'string') {
             const preferred = window.SocratiqWidgetTheme.trim().toLowerCase();
             if (preferred === 'dark' || preferred === 'light') {
@@ -49,13 +43,13 @@ class ThemeManager {
             }
         }
 
-        // Method 1: Check for Quarto toggle button
+        // Quarto's light and dark toggle.
         const toggleButton = document.querySelector(".quarto-color-scheme-toggle");
         if (toggleButton && toggleButton.classList.contains("alternate")) {
             return 'dark';
         }
 
-        // Method 2: Check documentElement and body classes / data-bs-theme attributes
+        // Classes and data-bs-theme on the html and body elements.
         const docEl = document.documentElement;
         const body = document.body;
         if (
@@ -79,7 +73,7 @@ class ThemeManager {
             return 'light';
         }
 
-        // Method 3: Analyze actual page background luminance (takes priority over system preference)
+        // The color of the page itself. It counts more than the system preference.
         const bgColor = this.getEffectiveBackgroundColor(document.body);
         const bgRgb = this.parseColorToRgb(bgColor);
         const luminance = this.getLuminance(bgRgb);
@@ -90,18 +84,18 @@ class ThemeManager {
             return 'light';
         }
 
-        // Method 4: Check text color vs background contrast
+        // With no usable background, light text suggests a dark page.
         const bodyStyle = window.getComputedStyle(document.body);
         const textColor = bodyStyle.getPropertyValue('color');
         const textRgb = this.parseColorToRgb(textColor);
         if (textRgb) {
             const textLuminance = this.getLuminance(textRgb);
-            if (textLuminance > 0.6) { // Light text suggests dark background
+            if (textLuminance > 0.6) {
                 return 'dark';
             }
         }
 
-        // Method 5: Fall back to system preference only when page bg is indeterminate
+        // Nothing on the page decides it.
         if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
             return 'dark';
         }
@@ -113,9 +107,7 @@ class ThemeManager {
         return themeVolume();
     }
 
-    /**
-     * Apply theme to host element and widget root
-     */
+    // Marks the panel with the theme, then calls the change callbacks.
     applyTheme() {
         const currentVolume = this.detectVolume();
         if (this.hostElement?.setAttribute) {
@@ -128,7 +120,6 @@ class ThemeManager {
             widgetRoot.setAttribute("data-socratiq-theme", this.currentTheme);
             widgetRoot.setAttribute("data-socratiq-volume", currentVolume);
         } else {
-            // If .socratiq-widget-root doesn't exist, try to find the main container
             const mainContainer = this.shadowRoot.querySelector('#widget-chat-container') || this.shadowRoot.querySelector('#collaborative-widget-host');
             if (mainContainer?.setAttribute) {
                 mainContainer.setAttribute("data-socratiq-theme", this.currentTheme);
@@ -141,7 +132,6 @@ class ThemeManager {
             this.shadowRoot.getElementById(id)?.classList.toggle('dark-mode', this.isDark());
         }
 
-        // Notify all callbacks
         // A subscription created by a callback belongs to the next change.
         [...this.themeChangeCallbacks].forEach(callback => {
             try {
@@ -152,12 +142,8 @@ class ThemeManager {
         });
     }
 
-    /**
-     * Setup theme change observers
-     */
     setupThemeObserver() {
         const watchedAttributes = ['class', 'style', 'data-bs-theme', 'data-socratiq-volume'];
-        // Observe changes in theme/volume attributes on documentElement and body
         const themeObserver = new MutationObserver((mutationsList) => {
             for (const mutation of mutationsList) {
                 if (mutation.type === 'attributes' && watchedAttributes.includes(mutation.attributeName)) {
@@ -185,7 +171,6 @@ class ThemeManager {
             });
         }
 
-        // Listen for system color scheme changes
         if (window.matchMedia) {
             window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
                 const newTheme = this.detectTheme();
@@ -197,38 +182,17 @@ class ThemeManager {
         }
     }
 
-    /**
-     * Get current theme
-     */
-    getCurrentTheme() {
-        return this.currentTheme;
-    }
-
-    /**
-     * Check if current theme is dark
-     */
     isDark() {
         return this.currentTheme === 'dark';
     }
 
-    /**
-     * Check if current theme is light
-     */
-    isLight() {
-        return this.currentTheme === 'light';
-    }
-
-    /**
-     * Register a callback for theme changes
-     */
+    // Returns a function that removes the callback.
     onThemeChange(callback) {
         this.themeChangeCallbacks.add(callback);
         return () => this.themeChangeCallbacks.delete(callback);
     }
 
-    /**
-     * Get theme-aware CSS classes
-     */
+    // Tailwind classes for the current theme. Ask again after a change.
     getThemeClasses() {
         const isDark = this.isDark();
         return {
@@ -270,71 +234,6 @@ class ThemeManager {
         };
     }
 
-    /**
-     * Get theme-aware inline styles
-     */
-    getThemeStyles() {
-        const isDark = this.isDark();
-        return {
-            bgPrimary: isDark ? '#0d1117' : '#ffffff',
-            textPrimary: isDark ? '#e6edf3' : '#1f2328',
-            bgSecondary: isDark ? '#21262d' : '#f8f9fa',
-            borderPrimary: isDark ? '#30363d' : '#d0d7de'
-        };
-    }
-
-    /**
-     * Apply theme classes to an element
-     */
-    applyThemeToElement(element, classMap) {
-        if (!element) return;
-        
-        const themeClasses = this.getThemeClasses();
-        Object.entries(classMap).forEach(([key, classes]) => {
-            if (themeClasses[key]) {
-                element.classList.add(...themeClasses[key].split(/\s+/));
-            }
-        });
-    }
-
-    /**
-     * Update dynamically created elements with current theme
-     */
-    updateDynamicElements() {
-        // Update all KBD elements
-        this.shadowRoot.querySelectorAll('kbd, [data-theme-kbd]').forEach(kbd => {
-            const themeClasses = this.getThemeClasses();
-            kbd.className = `px-2 py-1 text-xs transition-colors duration-150 ${themeClasses.kbdBg} ${themeClasses.kbdBorder} ${themeClasses.kbdText} border`;
-        });
-
-        this.shadowRoot.querySelectorAll('button, [data-chapter]').forEach(button => {
-            this.updateButtonTheme(button);
-        });
-    }
-
-    /**
-     * Update button theme classes
-     */
-    updateButtonTheme(button) {
-        const themeClasses = this.getThemeClasses();
-        const isActive = button.classList.contains('bg-blue-50') || button.classList.contains('dark:bg-blue-900/30');
-        
-        // Remove old theme classes
-        button.classList.remove(
-            'bg-gray-100', 'dark:bg-zinc-700',
-            'bg-blue-50', 'dark:bg-blue-900/30',
-            'hover:bg-gray-100', 'dark:hover:bg-zinc-700'
-        );
-        
-        // Add appropriate theme classes
-        if (isActive) {
-            button.classList.add(...themeClasses.buttonActive.split(/\s+/));
-        } else {
-            button.classList.add(...themeClasses.buttonHover.split(/\s+/));
-        }
-    }
-
-    // Helper methods for color analysis
     parseColorToRgb(color) {
         if (!color) return null;
 

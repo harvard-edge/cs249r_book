@@ -1,5 +1,6 @@
-// streamdown_markdown.js - STREAMDOWN-powered markdown with custom features
-// This file uses STREAMDOWN's core libraries for powerful streaming markdown
+// Renders model answers for the chat: Markdown, code, Mermaid diagrams, math,
+// spoiler and notice containers, and {{ref:...}} links. It uses markdown-it,
+// KaTeX, Mermaid and DOMPurify, not the Streamdown package, despite the name.
 
 import { isComposing } from '../../../../src_shared/composing.js';
 import mermaid from 'mermaid';
@@ -8,18 +9,13 @@ import markdownit from 'markdown-it';
 import markdownItContainer from 'markdown-it-container';
 import DOMPurify from 'dompurify';
 import { htmlLoader } from './loader';
-import { findClosestAIMessage } from '../../libs/utils/utils.js';
+import { findClosestAIMessage, generateUniqueId } from '../../libs/utils/utils.js';
 import { containsWordReference } from '../../libs/diagram/mermaid';
-import { generateUniqueId } from '../../libs/utils/utils.js';
 
 let shadowEle;
 let mermaidInitialized = false;
 
-// ===== STREAMDOWN CORE FUNCTIONALITY =====
-
-// Initialize STREAMDOWN's core libraries
 async function initializeStreamdown() {
-  // Initialize Mermaid
   if (!mermaidInitialized) {
     mermaid.initialize({
       startOnLoad: false,
@@ -36,17 +32,17 @@ async function initializeStreamdown() {
 
 }
 
-// STREAMDOWN's incomplete markdown parsing (from their source)
+// Adds closing markers so that a partial answer renders while it streams. The
+// code and emphasis checks do not count markers, so a complete answer can also
+// get extra ones.
 function parseIncompleteMarkdown(text) {
   if (!text || typeof text !== 'string') return text;
 
-  // Handle incomplete code blocks
   const codeBlockMatches = text.match(/```[\s\S]*$/);
   if (codeBlockMatches && !text.includes('```', text.lastIndexOf('```') + 3)) {
     text += '\n```';
   }
 
-  // Handle incomplete bold/italic
   const boldMatches = text.match(/\*\*[^*]*$/);
   if (boldMatches && !text.includes('**', text.lastIndexOf('**') + 2)) {
     text += '**';
@@ -57,13 +53,11 @@ function parseIncompleteMarkdown(text) {
     text += '*';
   }
 
-  // Handle incomplete inline code
   const codeMatches = text.match(/`[^`]*$/);
   if (codeMatches && !text.includes('`', text.lastIndexOf('`') + 1)) {
     text += '`';
   }
 
-  // Handle incomplete links
   const linkMatches = text.match(/(!?\[)([^\]]*?)$/);
   if (linkMatches) {
     if (linkMatches[1].startsWith('!')) {
@@ -74,23 +68,12 @@ function parseIncompleteMarkdown(text) {
     }
   }
 
-  // Handle incomplete math
   const mathMatches = text.match(/\$\$[\s\S]*$/);
   if (mathMatches && (text.match(/\$\$/g) || []).length % 2 === 1) {
     text += '$$';
   }
 
   return text;
-}
-
-// STREAMDOWN's markdown parsing with streaming support
-function parseMarkdownWithStreaming(text, parseIncomplete = true) {
-  if (parseIncomplete) {
-    text = parseIncompleteMarkdown(text);
-  }
-
-  // Use markdown-it for parsing (already imported for custom containers)
-  return md.render(text);
 }
 
 // Escape HTML special characters to prevent XSS when inserting into innerHTML
@@ -103,7 +86,7 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-// Code highlighting using plain pre/code with language class (compatible with any CSS theme)
+// The language class lets any code theme style the block.
 function highlightCode(code, language) {
   const escaped = code
     .replace(/&/g, '&amp;')
@@ -113,7 +96,7 @@ function highlightCode(code, language) {
   return `<pre><code${langClass}>${escaped}</code></pre>`;
 }
 
-// STREAMDOWN's Mermaid rendering
+// Returns the diagram as sanitized SVG.
 async function renderMermaid(chart, containerId) {
   if (!mermaidInitialized) {
     await initializeStreamdown();
@@ -144,9 +127,8 @@ async function renderMermaid(chart, containerId) {
   }
 }
 
-// STREAMDOWN's math rendering. The input is decoded text from a text node, so
-// everything outside a math span is escaped: decoding must never turn shown
-// markup back into live HTML.
+// The input is decoded text from a text node, so everything outside a math span
+// is escaped: decoding must never turn shown markup back into live HTML.
 const MATH_SPAN = /\$\$([\s\S]*?)\$\$|\$([^$]+)\$/g;
 function renderMath(text) {
   let html = '';
@@ -164,8 +146,6 @@ function renderMath(text) {
   }
   return last === 0 ? text : html + escapeHtml(text.slice(last));
 }
-
-// ===== CUSTOM CONTAINERS (Our Unique Features) =====
 
 // Model output is untrusted: raw HTML in it is shown as text, never parsed.
 const md = markdownit({
@@ -186,7 +166,7 @@ const FINAL_HTML_POLICY = Object.freeze({
   ADD_TAGS: ['style'],
 });
 
-// 1. Spoiler container with editable input
+// Spoiler container with an editable input.
 md.use(markdownItContainer, 'spoiler', {
   validate: function(params) {
     return params.trim().match(/^spoiler\s+(.*)$/);
@@ -255,7 +235,7 @@ md.use(markdownItContainer, 'spoiler', {
   }
 });
 
-// 2. Info container
+// Info container.
 md.use(markdownItContainer, 'info', {
   validate: function(params) {
     return params.trim().match(/^info\s*(.*)$/);
@@ -288,7 +268,7 @@ md.use(markdownItContainer, 'info', {
   }
 });
 
-// 3. Network warning container
+// Network warning container.
 md.use(markdownItContainer, 'network-warning', {
   validate: function(params) {
     return params.trim().match(/^network-warning\s*(.*)$/);
@@ -321,7 +301,7 @@ md.use(markdownItContainer, 'network-warning', {
   }
 });
 
-// 4. Loader container
+// Loader container.
 md.use(markdownItContainer, 'loader', {
   render: function (tokens, idx) {
     if (tokens[idx].nesting === 1) {
@@ -332,20 +312,16 @@ md.use(markdownItContainer, 'loader', {
   }
 });
 
-// 5. Custom Reference Syntax Plugin
-// Handles {{ref:target-id:display-text}} syntax
+// Inline rule for {{ref:target-id:display-text:source-url}}. The display text and
+// the source URL are optional.
 md.use(function(md) {
-  // Add inline rule for custom references
   md.inline.ruler.before('text', 'custom_ref', function(state, silent) {
     const start = state.pos;
     const max = state.posMax;
     
-    // Look for {{ref: pattern
     if (state.src.charCodeAt(start) !== 0x7B /* { */) return false;
     if (state.src.charCodeAt(start + 1) !== 0x7B /* { */) return false;
-    
-    
-    // Find the closing }}
+
     let pos = start + 2;
     let found = false;
     while (pos < max - 1) {
@@ -361,13 +337,11 @@ md.use(function(md) {
     
     const content = state.src.slice(start + 2, pos);
     
-    // Parse the reference: ref:target-id:display-text:source-url or ref:target-id:display-text or ref:target-id
-    // Handle both 2, 3, and 4 part formats
     if (!content.startsWith('ref:')) {
       return false;
     }
     
-    const refContent = content.substring(4); // Remove 'ref:' prefix
+    const refContent = content.substring(4);
     const parts = refContent.split(':');
     
     let targetId, displayText, sourceUrl;
@@ -386,15 +360,12 @@ md.use(function(md) {
       // Format: ref:target-id:display-text:source-url
       targetId = parts[0];
       displayText = parts[1];
-      sourceUrl = parts.slice(2).join(':'); // Join remaining parts in case URL contains colons
+      sourceUrl = parts.slice(2).join(':'); // The URL itself contains colons
       
-        // Custom reference parsed successfully
     }
-    
-    
+
     if (silent) return true;
     
-    // Create token
     const token = state.push('custom_ref', '', 0);
     token.content = content;
     token.targetId = targetId;
@@ -406,40 +377,34 @@ md.use(function(md) {
     return true;
   });
   
-  // Add renderer for custom references
   md.renderer.rules.custom_ref = function(tokens, idx, options, env, self) {
     const token = tokens[idx];
     const targetId = token.targetId;
     const displayText = token.displayText;
     const sourceUrl = token.sourceUrl;
-    
-    
+
     if (!isValidReferenceId(targetId) || !safeReferenceUrl(sourceUrl)) {
       return md.utils.escapeHtml(displayText || targetId || 'Source');
     }
     const href = safeReferenceUrl(sourceUrl);
     href.hash = targetId;
 
-    // Generate unique ID for this reference
     const refId = `custom-ref-${targetId}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     
-    // Try to get the actual paragraph content for the tooltip
-    let actualContent = displayText; // Default to displayText
+    // Prefer the text of the target element for the tooltip.
+    let actualContent = displayText;
     try {
-      // Try to find the target element to get its actual content
       const targetElement = document.querySelector(`[data-fuzzy-id="${targetId}"]`);
       if (targetElement && targetElement.textContent) {
         actualContent = targetElement.textContent.trim();
-      } else {
       }
     } catch (error) {
     }
     
-    // Build data attributes
     const dataAttributes = [
       `data-target-id="${targetId}"`,
       `data-display-text="${md.utils.escapeHtml(displayText)}"`,
-      `data-quoted-text="${md.utils.escapeHtml(actualContent)}"` // Store the actual quoted text as attribute
+      `data-quoted-text="${md.utils.escapeHtml(actualContent)}"`
     ];
     
     if (sourceUrl) {
@@ -477,12 +442,6 @@ md.use(function(md) {
   };
 });
 
-// ===== CUSTOM REFERENCE HANDLERS =====
-
-/**
- * Handle custom reference clicks
- * @param {string} targetId - The target ID to scroll to
- */
 function isValidReferenceId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(value);
 }
@@ -541,35 +500,26 @@ function handleCustomReferenceClick(targetId, event, linkElement) {
   if (target) scrollToCustomReference(target);
 }
 
-/**
- * Scroll to a custom reference target
- * @param {HTMLElement} targetElement - The element to scroll to
- */
+// Scrolls to the element and highlights it for three seconds.
 function scrollToCustomReference(targetElement) {
-  console.log(`🔍 Scrolling to custom reference target:`, targetElement);
   
-  // Clear any existing highlights
   document.querySelectorAll('.custom-reference-highlight').forEach(el => {
     el.classList.remove('custom-reference-highlight', 'animate');
   });
   
-  // Add highlight class
   targetElement.classList.add('custom-reference-highlight');
   targetElement.animate?.([{ backgroundColor: 'rgba(142, 21, 55, 0.25)' }, { backgroundColor: 'transparent' }], { duration: 3000 });
   
-  // Scroll to element
   try {
     targetElement.scrollIntoView({
       behavior: 'smooth',
       block: 'center'
     });
     
-    // Add animation class
     setTimeout(() => {
       targetElement.classList.add('animate');
     }, 100);
     
-    // Remove highlight after 3 seconds
     setTimeout(() => {
       targetElement.classList.remove('custom-reference-highlight', 'animate');
     }, 3000);
@@ -579,26 +529,19 @@ function scrollToCustomReference(targetElement) {
   }
 }
 
-/**
- * Show custom reference tooltip
- * @param {string} targetId - The target ID
- * @param {Event} event - Mouse event
- * @param {string} displayText - The display text
- */
+// Shows the referenced text near the pointer. The text comes from the link's
+// data attributes, or from the target element on this page.
 function showCustomReferenceTooltip(targetId, event, displayText) {
   const referenceLink = event.target?.closest?.('.custom-reference-pill');
   
-  // Clear any existing hide timeout
   if (window.customTooltipHideTimeout) {
     clearTimeout(window.customTooltipHideTimeout);
     window.customTooltipHideTimeout = null;
   }
   
-  // First, try to get the content from the stored reference data
   let targetContent = '';
   let isCrossPage = false;
   
-  // Find the reference link element to get stored data
   const referenceLinks = shadowEle ? shadowEle.querySelectorAll(`[data-target-id="${targetId}"]`) : document.querySelectorAll(`[data-target-id="${targetId}"]`);
   
   if (referenceLinks.length > 0) {
@@ -607,26 +550,20 @@ function showCustomReferenceTooltip(targetId, event, displayText) {
     const currentUrl = window.location.href;
     const quotedText = linkElement.getAttribute('data-quoted-text');
     
-    // Check if this is a cross-page reference
     isCrossPage = sourceUrl && sourceUrl !== currentUrl;
     
-    // Use the stored quoted text if available
     if (quotedText) {
       targetContent = quotedText;
-    } else {
     }
   }
   
-  // If no stored content, try to find the target element on current page
   if (!targetContent) {
     let targetElement = null;
     
-    // Method 1: Direct ID match
     targetElement = document.querySelector(`[data-fuzzy-id="${targetId}"]`);
     if (targetElement) {
       targetContent = targetElement.textContent || '';
     } else {
-      // Method 2: Partial ID match
       const allElements = document.querySelectorAll('[data-fuzzy-id]');
       for (const element of allElements) {
         const elementId = element.getAttribute('data-fuzzy-id');
@@ -638,16 +575,13 @@ function showCustomReferenceTooltip(targetId, event, displayText) {
     }
   }
   
-  // Truncate the content if it's too long
   let truncatedContent = targetContent;
   if (targetContent.length > 150) {
     truncatedContent = targetContent.substring(0, 150) + '...';
   }
   
-  // Clean up the content - remove extra whitespace and newlines
   truncatedContent = truncatedContent.replace(/\s+/g, ' ').trim();
   
-  // Create or get the global tooltip element in shadow DOM
   const referenceRoot = referenceLink?.getRootNode();
   const container = shadowEle || (referenceRoot?.nodeType === 11 ? referenceRoot : document.body);
   let tooltip = container.querySelector('#global-custom-reference-tooltip');
@@ -671,10 +605,7 @@ function showCustomReferenceTooltip(targetId, event, displayText) {
     `;
     container.appendChild(tooltip);
   }
-  
-  // isCrossPage is already determined above
-  
-  // Update tooltip content safely using DOM construction
+
   tooltip.textContent = '';
   const titleDiv = document.createElement('div');
   titleDiv.style.fontWeight = '600';
@@ -710,7 +641,6 @@ function showCustomReferenceTooltip(targetId, event, displayText) {
   link.addEventListener('mouseout', () => { link.style.textDecoration = 'none'; });
   tooltip.appendChild(link);
   
-  // Add hover events to the tooltip
   tooltip.onmouseenter = () => {
     if (window.customTooltipHideTimeout) {
       clearTimeout(window.customTooltipHideTimeout);
@@ -722,42 +652,34 @@ function showCustomReferenceTooltip(targetId, event, displayText) {
     tooltip.style.display = 'none';
   };
   
-  // Position tooltip relative to the mouse cursor
   const mouseX = event.clientX;
   const mouseY = event.clientY;
   
-  // Show tooltip first to get dimensions
+  // Show it hidden first to measure it.
   tooltip.style.display = 'block';
   tooltip.style.visibility = 'hidden';
   
-  // Get tooltip dimensions
   const tooltipRect = tooltip.getBoundingClientRect();
   const tooltipWidth = tooltipRect.width;
-  const tooltipHeight = tooltipRect.height;
   
-  // Calculate position - simplified for debugging
-  let left = mouseX + 10; // Show to the right of cursor
-  let top = mouseY - 10;  // Show above cursor
+  // Place it above and to the right of the pointer, and flip it at the edges.
+  let left = mouseX + 10;
+  let top = mouseY - 10;
   
-  // Adjust if tooltip goes off screen
   if (left + tooltipWidth > window.innerWidth - 8) {
-    left = mouseX - tooltipWidth - 10; // Show to the left of cursor
+    left = mouseX - tooltipWidth - 10;
   }
   if (top < 8) {
-    top = mouseY + 10; // Show below cursor
+    top = mouseY + 10;
   }
   
-  // Set final position
   tooltip.style.left = `${left}px`;
   tooltip.style.top = `${top}px`;
   tooltip.style.visibility = 'visible';
   
 }
 
-/**
- * Hide custom reference tooltip
- * @param {string} targetId - The target ID
- */
+// Hides after a delay, so the pointer can move into the tooltip.
 function hideCustomReferenceTooltip(targetId) {
   window.customTooltipHideTimeout = setTimeout(() => {
     const container = shadowEle || document;
@@ -768,15 +690,12 @@ function hideCustomReferenceTooltip(targetId) {
   }, 300);
 }
 
-// ===== CORE FUNCTIONS =====
-
 export function initiateMarkdown(shadowElement) {
   shadowEle = shadowElement;
-  // Initialize STREAMDOWN libraries
   initializeStreamdown();
   initializeCustomReferenceInteractions(shadowElement);
   
-  // Make custom reference functions globally available
+  // Also available on window.
   if (typeof window !== 'undefined') {
     window.handleCustomReferenceClick = handleCustomReferenceClick;
     window.showCustomReferenceTooltip = showCustomReferenceTooltip;
@@ -785,13 +704,11 @@ export function initiateMarkdown(shadowElement) {
   
 }
 
-// Content normalization (preserved from original)
+// Moves a trailing list of follow-up questions behind a %%% marker, which
+// updateMarkdownPreview turns into buttons.
 function normalizeMarkdownText(text) {
   const lines = text.split('\n');
-  
-  // Find questions and %%% marker
-  let questionLines = [];
-  
+
   const isQuestion = (line) => {
     const cleanLine = line.replace(/^\d+\.\s*/, '')
                          .replace(/\*\*/g, '')
@@ -799,7 +716,7 @@ function normalizeMarkdownText(text) {
     return cleanLine.endsWith('?');
   };
   
-  // Scan from bottom to top
+  // Scan from the bottom up.
   let consecutiveQuestions = [];
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim();
@@ -818,7 +735,7 @@ function normalizeMarkdownText(text) {
     }
   }
   
-  // If we found consecutive questions (2 or more)
+  // A single question stays in the text.
   if (consecutiveQuestions.length >= 2) {
     let insertPoint = -1;
     for (let i = lines.length - consecutiveQuestions.length - 1; i >= 0; i--) {
@@ -849,26 +766,21 @@ function normalizeMarkdownText(text) {
   return text;
 }
 
-// Enhanced markdown processing with STREAMDOWN features
+// Returns sanitized HTML for a complete or partial Markdown answer.
 async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
-  // Normalize content
   const normalizedText = normalizeMarkdownText(text);
   
-  // Parse with STREAMDOWN's incomplete markdown support
   let processedText = normalizedText;
   if (parseIncomplete) {
     processedText = parseIncompleteMarkdown(normalizedText);
   }
 
-  // Process custom containers first
   const customContainerHtml = md.render(processedText);
   const sanitizedCustomContainerHtml = DOMPurify.sanitize(customContainerHtml, MODEL_HTML_POLICY);
   
-  // Create a temporary container to process the HTML
   const tempDiv = document.createElement('div');
   tempDiv.innerHTML = sanitizedCustomContainerHtml;
 
-  // Process code blocks with STREAMDOWN's highlighting
   const codeBlocks = tempDiv.querySelectorAll('pre code');
   for (const codeBlock of codeBlocks) {
     const code = codeBlock.textContent;
@@ -877,7 +789,6 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
     const language = languageMatch ? languageMatch[1] : 'text';
     
     if (language === 'mermaid') {
-      // Handle Mermaid diagrams
       const mermaidContainer = document.createElement('div');
       mermaidContainer.className = 'mermaid-container';
       mermaidContainer.innerHTML = `
@@ -885,7 +796,7 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
       `;
       
       try {
-        const svg = await renderMermaid(code, Date.now()); // DOMPurify.sanitize applied inside renderMermaid
+        const svg = await renderMermaid(code, Date.now()); // Already sanitized
         const safeSvg = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, html: true } });
         mermaidContainer.innerHTML = `
           <div class="mermaid-diagram">
@@ -914,14 +825,12 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
       // Replace the fenced block, retaining the temporary markdown root.
       codeBlock.parentElement.replaceWith(mermaidContainer);
     } else {
-      // Handle regular code blocks with STREAMDOWN's highlighting
       try {
         const highlightedHtml = highlightCode(code, language);
         const highlightedDiv = document.createElement('div');
         highlightedDiv.innerHTML = highlightedHtml;
         highlightedDiv.className = 'code-block-container';
         
-        // Add copy button
         const copyButton = document.createElement('button');
         copyButton.className = 'copy-button';
         copyButton.innerHTML = '📋';
@@ -940,7 +849,6 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
     }
   }
 
-  // Process math expressions
   const textNodes = [];
   const walker = document.createTreeWalker(
     tempDiv,
@@ -965,9 +873,7 @@ async function processMarkdownWithStreamdown(text, parseIncomplete = true) {
     }
   }
 
-  // Custom references are already processed by the markdown-it plugin above
-  // No need to call processReferences from reference_renderer.js as it handles footnote references
-  // and would interfere with our custom reference system
+  // The markdown-it rule above has already handled {{ref:...}} links.
 
   for (const anchor of tempDiv.querySelectorAll('a')) {
     anchor.setAttribute('rel', 'noopener noreferrer');
@@ -998,7 +904,8 @@ function createUserInputBox(question) {
   return box;
 }
 
-// Main markdown update function using STREAMDOWN. userInput is the question to show above the answer.
+// Renders text into the chat message. userInput is the question to show above the
+// answer.
 export async function updateMarkdownPreview(text, clone, isResearch = 0, markdownPreviewId = '', userInput = '') {
   initializeCustomReferenceInteractions(clone.getRootNode());
   let preview;
@@ -1011,7 +918,7 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
   let contentToRender = text;
   let questions = [];
 
-  // Handle %%% questions (preserved functionality)
+  // Text after %%% holds the suggested follow-up questions.
   const percentIndex = text.indexOf('%%%');
   if (percentIndex !== -1) {
     const questionsText = text.substring(percentIndex + 3);
@@ -1021,10 +928,8 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
     contentToRender = text.substring(0, percentIndex);
   }
 
-  // Process with STREAMDOWN
   const htmlContent = await processMarkdownWithStreamdown(contentToRender, true);
   
-  // Create the final HTML
   const finalHtml = `
     <div class="streamdown-wrapper">
       <style>
@@ -1232,16 +1137,14 @@ export async function updateMarkdownPreview(text, clone, isResearch = 0, markdow
   if (box && box !== current) preview.append(box);
   preview.insertAdjacentHTML('beforeend', DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY));
 
-  // Initialize editable inputs (preserved functionality)
   initializeSpoilerEditing(preview.querySelector('.streamdown-wrapper'));
 
-  // Add questions section (preserved functionality)
   if (questions.length > 0) {
     addQuestionsToPreview(preview, questions, contentToRender, userInput);
   }
 }
 
-// Initialize spoiler editing (preserved functionality)
+// Turns the editable spoiler fields into plain-text inputs that can be submitted.
 export function initializeSpoilerEditing(preview) {
   const editableContainers = preview.querySelectorAll('.editable-container');
   
@@ -1254,10 +1157,8 @@ export function initializeSpoilerEditing(preview) {
     // Sanitizing removes this attribute, also from saved chats.
     // Plain text only, so pasting cannot add markup. Older browsers refuse that value.
     try { editableText.contentEditable = 'plaintext-only'; } catch { editableText.contentEditable = 'true'; }
-    // Add tooltip-style hint
     editableText.setAttribute('title', 'Click to edit, press Enter to submit');
     
-    // Handle enter key press
     editableText.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !isComposing(e)) {
         e.preventDefault();
@@ -1265,12 +1166,10 @@ export function initializeSpoilerEditing(preview) {
       }
     });
     
-    // Handle button click
     enterButton.addEventListener('click', (e) => {
       submitEditedText(editableText.textContent, e);
     });
     
-    // Add visual cues
     editableText.addEventListener('mouseover', () => {
       editableText.style.backgroundColor = 'rgba(13, 110, 253, 0.1)';
       editableText.style.cursor = 'text';
@@ -1292,7 +1191,7 @@ export function initializeSpoilerEditing(preview) {
   });
 }
 
-// Submit edited text (preserved functionality)
+// Sends the edited text as a new question.
 function submitEditedText(text, e) {
   if (!text.trim()) return;
   const aiMessageElement = findClosestAIMessage(e.target);
@@ -1324,7 +1223,7 @@ function submitEditedText(text, e) {
   window.dispatchEvent(event);
 }
 
-// Add questions to preview (preserved functionality)
+// Adds the suggested questions as buttons under the answer.
 function addQuestionsToPreview(preview, questions, contentToRender, userInput = '') {
   const relatedDiv = document.createElement('div');
   relatedDiv.innerHTML = `
@@ -1358,7 +1257,6 @@ function addQuestionsToPreview(preview, questions, contentToRender, userInput = 
   preview.appendChild(relatedDiv);
 }
 
-// Helper functions (preserved)
 function removeLeadingNumberAndAsterisks(text) {
   let cleanedText = text.replace(/^\d+\.\s*/, '');
   cleanedText = cleanedText.replace(/\*/g, '');
@@ -1387,7 +1285,7 @@ function generateDiagramId(type_of_custom_event, text, type_of_action, id) {
   window.dispatchEvent(event);
 }
 
-// Reinitialize editable inputs (preserved functionality)
+// Attaches the input handlers again, for example after a saved chat is restored.
 export function reinitializeEditableInputs(shadowRoot) {
   const editableContainers = shadowRoot.querySelectorAll('.user-input-resubmit');
   
@@ -1397,323 +1295,12 @@ export function reinitializeEditableInputs(shadowRoot) {
     
     if (!editableText || !enterButton) return;
 
-    // Remove existing event listeners
+    // Cloning drops any listeners that are already attached.
     const newEditableText = editableText.cloneNode(true);
     const newEnterButton = enterButton.cloneNode(true);
     editableText.parentNode.replaceChild(newEditableText, editableText);
     enterButton.parentNode.replaceChild(newEnterButton, enterButton);
     
-    // Reinitialize with new elements
     initializeSpoilerEditing(container);
   });
 }
-
-// ===== STREAMDOWN STREAMING RENDERER =====
-// Enhanced streaming renderer using STREAMDOWN's core functionality
-
-export class StreamdownMarkdownRenderer {
-  constructor(shadowElement) {
-    this.shadowElement = shadowElement;
-    this.partialContent = '';
-    this.isStreaming = false;
-    this.streamingQueue = [];
-  }
-
-  escapeHtml(value) {
-    return escapeHtml(value);
-  }
-
-  // Start streaming with STREAMDOWN
-  async startStream(markdownPreviewId = '') {
-    this.isStreaming = true;
-    this.partialContent = '';
-    this.streamingQueue = [];
-    
-    // Initialize STREAMDOWN libraries
-    await initializeStreamdown();
-    
-    const preview = this.shadowElement.querySelector('#' + (markdownPreviewId || 'markdown-preview'));
-    if (preview) {
-      preview.innerHTML = '<div class="streaming-loader">Streaming content...</div>';
-    }
-  }
-
-  // Add chunk with STREAMDOWN's parseIncompleteMarkdown feature
-  async addChunk(chunk, markdownPreviewId = '') {
-    if (!this.isStreaming) return;
-    
-    this.partialContent += chunk;
-    this.streamingQueue.push(chunk);
-    
-    // Use STREAMDOWN's incomplete markdown parsing
-    const processedContent = parseIncompleteMarkdown(this.partialContent);
-    
-    // Render with STREAMDOWN features
-    await this.renderWithStreamdown(processedContent, markdownPreviewId);
-  }
-
-  // Render with STREAMDOWN features
-  async renderWithStreamdown(content, markdownPreviewId = '') {
-    const preview = this.shadowElement.querySelector('#' + (markdownPreviewId || 'markdown-preview'));
-    if (!preview) return;
-
-    try {
-      // Process with STREAMDOWN
-      const htmlContent = await processMarkdownWithStreamdown(content, true);
-      
-      // Create the final HTML
-      const finalHtml = `
-        <div class="streamdown-wrapper">
-          <style>
-            /* STREAMDOWN-inspired styles */
-            .streamdown-wrapper {
-              line-height: 1.6;
-              color: #1f2937;
-              word-wrap: break-word;
-              word-break: break-word;
-              overflow-wrap: break-word;
-            }
-            .streamdown-wrapper pre, .streamdown-wrapper code {
-              white-space: pre-wrap !important;
-              word-wrap: break-word;
-              word-break: break-word;
-              overflow-wrap: break-word;
-            }
-            .streamdown-wrapper pre[style*="white-space: normal"] {
-              white-space: pre-wrap !important;
-            }
-            .streamdown-wrapper pre.dark-mode[style*="white-space: normal"] {
-              white-space: pre-wrap !important;
-            }
-            .streamdown-wrapper pre.dark-mode {
-              white-space: pre-wrap !important;
-              word-wrap: break-word;
-              word-break: break-word;
-              overflow-wrap: break-word;
-            }
-            .streamdown-wrapper pre[style*="white-space"] {
-              white-space: pre-wrap !important;
-            }
-            .streamdown-wrapper pre code {
-              white-space: pre-wrap !important;
-              word-wrap: break-word;
-              word-break: break-word;
-              overflow-wrap: break-word;
-            }
-            .streamdown-wrapper pre {
-              max-width: 100%;
-              overflow-x: auto;
-            }
-            .streamdown-wrapper h3, .streamdown-wrapper h4 {
-              word-wrap: break-word;
-              word-break: break-word;
-              overflow-wrap: break-word;
-            }
-            .streamdown-wrapper hr {
-              margin: 1rem 0;
-              border: none;
-              border-top: 1px solid #e5e7eb;
-            }
-            .streamdown-wrapper * {
-              max-width: 100%;
-              box-sizing: border-box;
-            }
-            .streamdown-wrapper h1, .streamdown-wrapper h2, .streamdown-wrapper h3,
-            .streamdown-wrapper h4, .streamdown-wrapper h5, .streamdown-wrapper h6 {
-              margin-top: 1.5rem;
-              margin-bottom: 0.5rem;
-              font-weight: 600;
-            }
-            .streamdown-wrapper h1 { font-size: 1.875rem; }
-            .streamdown-wrapper h2 { font-size: 1.5rem; }
-            .streamdown-wrapper h3 { font-size: 1.25rem; }
-            .streamdown-wrapper h4 { font-size: 1.125rem; }
-            .streamdown-wrapper h5 { font-size: 1rem; }
-            .streamdown-wrapper h6 { font-size: 0.875rem; }
-            .streamdown-wrapper p { margin-bottom: 1rem; }
-            .streamdown-wrapper ul, .streamdown-wrapper ol {
-              margin-bottom: 1rem;
-              padding-left: 1.5rem;
-            }
-            .streamdown-wrapper li { margin-bottom: 0.25rem; }
-            .streamdown-wrapper blockquote {
-              border-left: 4px solid #e5e7eb;
-              padding-left: 1rem;
-              margin: 1rem 0;
-              color: #6b7280;
-              font-style: italic;
-            }
-            .streamdown-wrapper table {
-              border-collapse: collapse;
-              width: 100%;
-              margin: 1rem 0;
-            }
-            .streamdown-wrapper th, .streamdown-wrapper td {
-              border: 1px solid #e5e7eb;
-              padding: 0.5rem;
-              text-align: left;
-            }
-            .streamdown-wrapper th {
-              background-color: #f9fafb;
-              font-weight: 600;
-            }
-            .code-block-container {
-              position: relative;
-              margin: 1rem 0;
-            }
-            .copy-button {
-              position: absolute;
-              top: 0.5rem;
-              right: 0.5rem;
-              background: #f3f4f6;
-              border: 1px solid #d1d5db;
-              border-radius: 0.25rem;
-              padding: 0.25rem;
-              cursor: pointer;
-              font-size: 0.875rem;
-            }
-            .mermaid-container {
-              margin: 1rem 0;
-              text-align: center;
-            }
-            .mermaid-loading {
-              padding: 2rem;
-              color: #6b7280;
-            }
-            .mermaid-diagram {
-              background: #f9fafb;
-              border-radius: 0.5rem;
-              padding: 1rem;
-            }
-            .mermaid-error {
-              background: #fef2f2;
-              border: 1px solid #fecaca;
-              color: #dc2626;
-              padding: 1rem;
-              border-radius: 0.5rem;
-              margin: 1rem 0;
-            }
-            .math-error {
-              color: #dc2626;
-              background: #fef2f2;
-              padding: 0.125rem 0.25rem;
-              border-radius: 0.25rem;
-              font-size: 0.875rem;
-            }
-            /* Custom Reference Styles */
-            .custom-reference-pill {
-              display: inline-block;
-              background: #e5e7eb;
-              color: #374151;
-              padding: 0.125rem 0.25rem;
-              border-radius: 0.375rem;
-              font-size: 0.625rem;
-              font-weight: 600;
-              cursor: pointer;
-              transition: all 0.2s ease;
-              text-decoration: none;
-              margin: 0 0.125rem;
-              border: 1px solid transparent;
-              vertical-align: middle;
-              line-height: 1.2;
-              word-wrap: break-word;
-              word-break: break-word;
-              max-width: 100%;
-            }
-            .custom-reference-pill:hover {
-              background: #d1d5db;
-              transform: scale(1.1);
-            }
-            .custom-reference-highlight {
-              background-color: var(--socratiq-accent-soft, rgba(142, 21, 55, 0.12));
-              scroll-margin-top: 100px;
-            }
-            .custom-reference-highlight.animate {
-              animation: customHighlightFade 2s ease-out;
-            }
-            @keyframes customHighlightFade {
-              0% { background-color: rgba(142, 21, 55, 0.2); }
-              50% { background-color: rgba(142, 21, 55, 0.4); }
-              100% { background-color: rgba(142, 21, 55, 0.1); }
-            }
-          </style>
-          ${htmlContent}
-        </div>
-      `;
-
-      preview.innerHTML = DOMPurify.sanitize(finalHtml, FINAL_HTML_POLICY);
-      
-      // Reinitialize custom features
-      this.reinitializeCustomFeatures(preview);
-      
-    } catch (error) {
-      console.warn('Error rendering streaming content:', error);
-      preview.innerHTML = DOMPurify.sanitize(`<pre>${this.escapeHtml(this.partialContent)}</pre>`);
-    }
-  }
-
-  // Reinitialize custom features
-  reinitializeCustomFeatures(preview) {
-    initializeCustomReferenceInteractions(this.shadowElement);
-    // Initialize editable inputs
-    initializeSpoilerEditing(preview);
-    
-    // Handle question processing if %%% marker is complete
-    this.processQuestionsIfComplete(preview);
-  }
-
-  // Process questions only when %%% marker is complete
-  processQuestionsIfComplete(preview) {
-    if (this.partialContent.includes('%%%')) {
-      const percentIndex = this.partialContent.indexOf('%%%');
-      const questionsText = this.partialContent.substring(percentIndex + 3);
-      
-      if (questionsText.trim() && questionsText.includes('?')) {
-        const questions = questionsText.split('\n')
-          .map(sentence => sentence.trim())
-          .filter(sentence => sentence.endsWith('?'));
-        
-        if (questions.length > 0) {
-          addQuestionsToPreview(preview, questions, this.partialContent.substring(0, percentIndex));
-        }
-      }
-    }
-  }
-
-  // Complete streaming
-  async completeStream(markdownPreviewId = '') {
-    this.isStreaming = false;
-    
-    // Final render with complete content
-    await this.renderWithStreamdown(this.partialContent, markdownPreviewId);
-    
-    // Clear streaming queue
-    this.streamingQueue = [];
-  }
-
-  // Handle streaming errors
-  handleStreamingError(error, markdownPreviewId = '') {
-    this.isStreaming = false;
-    
-    const preview = this.shadowElement.querySelector('#' + (markdownPreviewId || 'markdown-preview'));
-    if (preview) {
-      preview.innerHTML = DOMPurify.sanitize(`
-        <div class="streaming-error" style="
-          background-color: #f8d7da;
-          border: 1px solid #f5c6cb;
-          color: #721c24;
-          padding: 1rem;
-          border-radius: 4px;
-          margin: 1rem 0;
-        ">
-          <strong>Streaming Error:</strong> ${this.escapeHtml(error.message)}
-          <br><br>
-          <strong>Partial Content:</strong>
-          <pre style="background: white; padding: 0.5rem; border-radius: 3px; margin-top: 0.5rem;">${this.escapeHtml(this.partialContent)}</pre>
-        </div>
-      `);
-    }
-  }
-}
-
-// StreamdownMarkdownRenderer is already exported as a class declaration above

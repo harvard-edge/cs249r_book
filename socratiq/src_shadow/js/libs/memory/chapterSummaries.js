@@ -1,3 +1,5 @@
+// Stores the text and a short extract of each chapter section in the
+// chapterSummaries store of the SocratiQ database.
 import compromise from 'compromise';
 import { getDBInstance } from '../utils/indexDb.js';
 
@@ -8,6 +10,8 @@ export class ChapterSummaryStorage {
         this.DEBOUNCE_DELAY = 2000;
     }
 
+    // Builds the extract from up to four 10-word runs of the text, chosen at random
+    // with a bias toward the start. It is a sample, not a written summary.
     generateSectionSummary(sectionText) {
         const doc = compromise(sectionText);
         const words = doc.terms()
@@ -49,6 +53,8 @@ export class ChapterSummaryStorage {
             .map(index => chunks[index]);
     }
 
+    // Skips a repeat save of the same section within DEBOUNCE_DELAY, even if its
+    // content changed, and skips a section whose content is unchanged.
     async saveSectionSummary(chapterId, sectionId, sectionData) {
         try {
             const saveKey = `${chapterId}-${sectionId}`;
@@ -80,10 +86,8 @@ export class ChapterSummaryStorage {
                 url: window.location.href
             };
 
-            // Check if section already exists and content hasn't changed
             const existingSection = existingData.sections[sectionId];
             if (existingSection && existingSection.content === sectionData.content) {
-                // Skip if content hasn't changed
                 return;
             }
 

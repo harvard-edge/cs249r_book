@@ -1,3 +1,6 @@
+// Sends chat and quiz requests to the learner's own AI service if one is enabled,
+// and to the shared Cloudflare gateway otherwise. The shared path uses one provider.
+
 import { TokenCounter } from "../utils/tokenCounter.js";
 import { CustomAPIAdapter } from "./custom-api-adapter.js";
 import { WORKER_URL_AI, WORKER_URL_AI_STREAM, PROVIDER_MODELS, DEFAULT_PROVIDER, MAX_OUTPUT_TOKENS } from "../../../configs/env_configs.js";
@@ -5,22 +8,17 @@ import { SHARED_PROVIDER } from '../../../../src_shared/provider-config.js';
 import { readLearnerPreferences } from '../../../../src_shared/preferences.js';
 import { withLearnerCalibration } from '../../../../src_shared/calibration.mjs';
 
-// Provider configs are now centrally managed in src_shadow/configs/env_configs.js
 const providerConfigs = PROVIDER_MODELS;
 
-// Determine API URL based on configuration — controlled via env_configs.js
 function getApiUrl(isStreaming = false) {
   return isStreaming ? WORKER_URL_AI_STREAM : WORKER_URL_AI;
 }
 
-// Serialize response content for consistent output
 function serializeResponse(response, isStreaming = false) {
   if (isStreaming) {
-    // For streaming, we expect delta content
     return response.choices?.[0]?.delta?.content ||
       response.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') || '';
   } else {
-    // For single response, we expect full message content
     return response.choices?.[0]?.message?.content || 
            response.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') ||
            response.text || 
@@ -56,7 +54,7 @@ async function sendProviderRequest({prompt, provider, signal, suppliedMessages, 
   );
   TokenCounter.logTokenUsage(messages, `${provider} ${streaming ? 'Streaming' : 'Single'} Request`);
   if (TokenCounter.wouldExceedLimit(messages, TokenCounter.getSafeGroqLimit())) {
-    console.warn(`[TOKEN_WARNING] Request too large for ${provider}, attempting to optimize...`);
+    console.warn(`Request too large for ${provider}, attempting to optimize...`);
     if (!suppliedMessages?.length && prompt.length > 15000) {
       messages[messages.length - 1].content = prompt.substring(0, 15000) + "\n\n[Content truncated due to size limits]";
     }
@@ -93,6 +91,7 @@ async function readProviderJSON(response) {
   return content;
 }
 
+// prompt is used only if suppliedMessages is empty.
 async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences) {
   try {
     const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming:false});
@@ -103,6 +102,8 @@ async function callProviderSingle(prompt, provider = DEFAULT_PROVIDER, signal, s
   }
 }
 
+// Yields text as it arrives. Throws if the stream ends before the provider reports a
+// normal finish, even after text was yielded.
 async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, suppliedMessages, learnerPreferences) {
   try {
     const response = await sendProviderRequest({prompt, provider, signal, suppliedMessages, learnerPreferences, streaming:true});
@@ -157,7 +158,6 @@ async function* callProviderStream(prompt, provider = DEFAULT_PROVIDER, signal, 
   }
 }
 
-// Get target URL for each provider
 function getTargetUrl(provider) {
   provider = provider.toUpperCase();
   const urls = {
@@ -175,7 +175,7 @@ function getTargetUrl(provider) {
   return urls[provider];
 }
 
-// Try multiple providers with single response
+// Returns the whole answer. token and json are not used.
 async function tryMultipleProvidersSingle(
   params,
   token,
@@ -187,15 +187,12 @@ async function tryMultipleProvidersSingle(
   if (settings?.customAPI?.enabled) {
     if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
     try {
-      console.log(`[CUSTOM_API] Attempting custom API for single response: ${settings.customAPI.provider}`);
       const customResult = CustomAPIAdapter.callCustomAPI(params.prompt, settings, false, withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences()));
       if (customResult) {
-        // Collect all chunks from the generator
         let fullResponse = '';
         for await (const chunk of customResult) {
           fullResponse += chunk;
         }
-        console.log(`[CUSTOM_API] Successfully completed single response with custom API: ${settings.customAPI.provider}`);
         if (!fullResponse) throw new Error('Custom API returned no content');
         return fullResponse;
       }
@@ -214,13 +211,12 @@ async function tryMultipleProvidersSingle(
 
   for (const provider of preferredOrder) {
     try {
-
       const result = await callProviderSingle(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences);
       return result;
     } catch (error) {
       lastError = error;
       console.error(`${provider} failed:`, error);
-      // Continue to next provider unless cancelled
+      // A cancelled request must not be sent again.
       if (error.message === "Request was cancelled") {
         throw error;
       }
@@ -230,28 +226,25 @@ async function tryMultipleProvidersSingle(
   throw new Error(`All providers failed. Last error: ${lastError.message}`);
 }
 
-// Try multiple providers with streaming response
+// Yields the answer in chunks. token and json are not used.
 async function* tryMultipleProvidersStream(
   params,
   token,
   json = false,
 ) {
   // A custom API failure must not forward the learner's prompt to another service.
-  let customHasContent = false;
   const settings = getCurrentSettings();
   if (settings?.customAPI?.enabled) {
     if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
     try {
-      console.log(`[CUSTOM_API] Attempting custom API for streaming: ${settings.customAPI.provider}`);
       const customResult = CustomAPIAdapter.callCustomAPI(params.prompt, settings, true, withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences()));
       if (customResult) {
         let received = false;
         for await (const chunk of customResult) {
-          if (chunk) { customHasContent = true; received = true; yield chunk; }
+          if (chunk) { received = true; yield chunk; }
         }
         if (!received) throw new Error('Custom API returned no content');
-        console.log(`[CUSTOM_API] Successfully completed streaming with custom API: ${settings.customAPI.provider}`);
-        return; // Success with custom API
+        return;
       }
     } catch (error) {
       if (error.incomplete) throw error;
@@ -264,11 +257,11 @@ async function* tryMultipleProvidersStream(
   const controller = new AbortController();
   const { signal } = controller;
 
-  // Set a timeout to prevent hanging streams
+  // Stop a stream that has not finished after 60 seconds.
   const timeoutId = setTimeout(() => {
     console.warn('Stream timeout reached, aborting request');
     controller.abort();
-  }, 60000); // 60 second timeout
+  }, 60000);
 
   let lastError = null;
 
@@ -276,17 +269,13 @@ async function* tryMultipleProvidersStream(
   for (const provider of preferredOrder) {
     let hasYieldedContent = false;
     try {
-
-      // Get the generator from callProviderStream
       const generator = callProviderStream(params.prompt, provider, signal, requestMessages(params), params.learnerPreferences);
 
-      // Yield each chunk from the generator
       for await (const chunk of generator) {
         hasYieldedContent = true;
         yield chunk;
       }
 
-      // If we got content, we successfully completed streaming
       if (hasYieldedContent) {
         clearTimeout(timeoutId);
         return;
@@ -296,7 +285,7 @@ async function* tryMultipleProvidersStream(
     } catch (error) {
       lastError = error;
       console.error(`${provider} failed:`, error);
-      // Continue to next provider unless cancelled
+      // Trying again after some text was shown would repeat it.
       if (hasYieldedContent || error.message === "Request was cancelled") {
         clearTimeout(timeoutId);
         throw error;
@@ -310,7 +299,6 @@ async function* tryMultipleProvidersStream(
   }
 }
 
-// Main function that handles both single and streaming
 async function* callCloudflareAgent(
   params,
   token,
@@ -318,24 +306,17 @@ async function* callCloudflareAgent(
   json = false,
 ) {
   if (stream) {
-    // Use streaming version
     yield* tryMultipleProvidersStream(params, token, json);
   } else {
-    // Use single response version
     const result = await tryMultipleProvidersSingle(params, token, json);
     yield result;
   }
 }
 
 /**
- * Translate legacy quiz format to OpenAI-compatible format
- * @param {Object} legacyParams - The legacy parameters object
- * @param {string} legacyParams.chapterId - Chapter identifier
- * @param {string} legacyParams.sectionId - Section identifier  
- * @param {string} legacyParams.prompt - The quiz prompt
- * @param {string} legacyParams.quote - The chapter section content
- * @param {boolean} legacyParams.saveToDb - Whether to save to database
- * @returns {Object} OpenAI-compatible request format
+ * Build chat messages from a quiz request: { prompt, quote, systemPrompt, messages, ... }.
+ * quote is the chapter section text. The caller uses only the messages and
+ * metadata.context of the result, not its model or temperature.
  */
 function translateLegacyQuizFormat(legacyParams) {
   // Preserve decimals, formulas and URLs verbatim. Prefer a whitespace
@@ -348,14 +329,12 @@ function translateLegacyQuizFormat(legacyParams) {
       + '\n\n[Chapter section truncated due to size limits]';
   }
 
-  // Combine prompt and optimized quote into a single content string
   const fullPrompt = `${legacyParams.prompt}\n\nCHAPTER SECTION: ${optimizedQuote}`;
   
   return {
     messages: requestMessages({ ...legacyParams, prompt: fullPrompt }),
-    model: 'openai/gpt-oss-120b', // Default to Groq model
+    model: 'openai/gpt-oss-120b',
     temperature: 0.7,
-    // Preserve original metadata for potential use
     metadata: {
       chapterId: legacyParams.chapterId,
       sectionId: legacyParams.sectionId,
@@ -404,23 +383,16 @@ function parseQuizResponse(response, context = null) {
 }
 
 /**
- * Call Cloudflare proxy with legacy quiz format translation
- * @param {Object} legacyParams - Legacy parameters object
- * @param {string} provider - Provider name (groq, gemini, openai, etc.)
- * @param {boolean} isStreaming - Whether to use streaming endpoint
- * @returns {Promise|AsyncGenerator} Response from the proxy
+ * Request a quiz. Returns the parsed questions, or the raw response object if the
+ * answer is not valid JSON, so the caller must check it. With isStreaming, returns
+ * the text stream instead.
  */
 async function callCloudflareWithLegacyFormat(legacyParams, provider = DEFAULT_PROVIDER, isStreaming = false) {
-  // Translate legacy format to OpenAI format
   const openaiFormat = translateLegacyQuizFormat(legacyParams);
-  
-  // Check token count and optimize if needed
   TokenCounter.logTokenUsage(openaiFormat.messages, `${provider} Legacy Quiz Request`);
   
   if (TokenCounter.wouldExceedLimit(openaiFormat.messages, TokenCounter.getSafeGroqLimit())) {
-    console.warn(`[TOKEN_WARNING] Legacy quiz request too large for ${provider}, attempting to optimize...`);
-    
-    // Optimize the prompt content
+    console.warn(`Legacy quiz request too large for ${provider}, attempting to optimize...`);
     const originalContent = openaiFormat.messages[0].content;
     if (!legacyParams.messages?.length && !legacyParams.systemPrompt && originalContent.length > 15000) {
       openaiFormat.messages[0].content = originalContent.substring(0, 15000) + "\n\n[Content truncated due to size limits]";
@@ -435,8 +407,6 @@ async function callCloudflareWithLegacyFormat(legacyParams, provider = DEFAULT_P
   return parseQuizResponse({choices:[{message:{content}}]}, openaiFormat.metadata?.context);
 }
 
-// Export functions
-// Get current user settings from localStorage
 function getCurrentSettings() {
   return CustomAPIAdapter.getRuntimeSettings();
 }

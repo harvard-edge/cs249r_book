@@ -1,11 +1,13 @@
+// A flashcard and its review schedule. The schedule is a variant of SM-2: each
+// review updates the ease factor and the number of days until the next review.
 export class FlashCard {
     static QUALITY = {
-        BLACKOUT: 0,      // Complete blackout
-        INCORRECT: 1,     // Incorrect, but remembered when shown
-        INCORRECT_EASY: 2, // Incorrect, but seemed easy
-        DIFFICULT: 3,     // Correct, but difficult
-        HESITANT: 4,      // Correct, with hesitation
-        PERFECT: 5        // Perfect recall
+        BLACKOUT: 0,
+        INCORRECT: 1,
+        INCORRECT_EASY: 2,
+        DIFFICULT: 3,
+        HESITANT: 4,
+        PERFECT: 5
     };
 
     constructor(question, answer) {
@@ -16,10 +18,12 @@ export class FlashCard {
         this.interval = 0;
         this.nextReviewDate = new Date();
         this.reviewHistory = [];
-        this.id = crypto.randomUUID(); // Add unique ID for editing/deleting
-        this.lastReviewQuality = 0; // Default to 'Reset' (0)
+        this.id = crypto.randomUUID();
+        this.lastReviewQuality = 0;
     }
 
+    // Rebuilds a card from stored data, which must include nextReviewDate. Null
+    // becomes 1970, so the card counts as due. A missing date is not valid.
     static fromData(data) {
         const card = new FlashCard(data.question, data.answer);
         Object.assign(card, data);
@@ -30,14 +34,12 @@ export class FlashCard {
     edit(question, answer) {
         this.question = question;
         this.answer = answer;
-        // Optionally reset stats when card is edited
-        // this.repetitions = 0;
-        // this.interval = 0;
         return this;
     }
 
+    // Records one review with a quality from 0 to 5 (see QUALITY) and reschedules
+    // the card. This changes the card in memory only; the caller saves it.
     review(quality) {
-        // Record review in history
         this.reviewHistory.push({
             date: new Date(),
             quality: quality,
@@ -45,10 +47,9 @@ export class FlashCard {
             easeFactor: this.easeFactor
         });
 
-        // Update stats based on quality
         if (quality < 3) {
             this.repetitions = 0;
-            // Reduce ease factor more significantly for very poor performance
+            // A blackout costs extra ease on top of the adjustment below.
             if (quality === 0) {
                 this.easeFactor = Math.max(1.3, this.easeFactor - 0.3);
             }
@@ -56,35 +57,24 @@ export class FlashCard {
             this.repetitions += 1;
         }
 
-        // Calculate new ease factor with more granular adjustments
         this.easeFactor = Math.max(1.3, 
             this.easeFactor + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)));
 
-        // Calculate new interval with more sophisticated spacing
         if (this.repetitions === 0) {
-            this.interval = 1; // Review tomorrow
+            this.interval = 1;
         } else if (this.repetitions === 1) {
-            this.interval = quality < 3 ? 1 : 3; // 1 or 3 days based on performance
+            this.interval = quality < 3 ? 1 : 3;
         } else if (this.repetitions === 2) {
-            this.interval = quality < 3 ? 3 : 7; // 3 or 7 days based on performance
+            this.interval = quality < 3 ? 3 : 7;
         } else {
-            // Adjust interval based on quality
             const intervalMultiplier = quality < 3 ? 0.75 : (quality === 5 ? 1.2 : 1.0);
             this.interval = Math.round(this.interval * this.easeFactor * intervalMultiplier);
         }
 
-        // Set next review date
         this.nextReviewDate = new Date();
         this.nextReviewDate.setDate(this.nextReviewDate.getDate() + this.interval);
 
-        this.lastReviewQuality = quality; // Store the last review quality
+        this.lastReviewQuality = quality;
     }
 
-    getReviewStats() {
-        return {
-            totalReviews: this.reviewHistory.length,
-            averageQuality: this.reviewHistory.reduce((sum, review) => sum + review.quality, 0) / this.reviewHistory.length || 0,
-            lastReview: this.reviewHistory[this.reviewHistory.length - 1]?.date || null
-        };
-    }
 }

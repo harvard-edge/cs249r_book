@@ -3,6 +3,12 @@ import { extractReadableBookText } from '../../utils/textExtractor.js';
 
 const IGNORED_CONTEXT_SELECTOR = 'nav, aside:not(.column-margin), header, footer, #socratiq-reader, #widget-chat-container, #collaborative-widget-host, .chapter-concept-map, [data-socratiq-ignore]';
 
+/**
+ * Indexes the page's subsections, callouts and bold keywords for the @ menu.
+ * Writes window.subsections and window.keywords, which smartInput.js reads.
+ * Also adds an id class to headings, paragraphs and list items, and a
+ * data-identifier to keywords.
+ */
 export function get_text_ref() {
     const extractSubsections = () => {
       const sectionElements = Array.from(document.querySelectorAll("section"));
@@ -57,7 +63,7 @@ export function get_text_ref() {
           }
 
           if (currentElement.tagName === "H3" || currentElement.tagName === "P" || currentElement.tagName === "LI") {
-            // Use stable ID based on content instead of random timestamp
+            // The id comes from the text, so it is the same on every visit.
             uniqueClass = generateStableId(currentElement.textContent);
             existingClasses = (currentElement.getAttribute("class") || "").trim();
             if (!existingClasses.split(/\s+/).includes(uniqueClass)) {
@@ -74,7 +80,7 @@ export function get_text_ref() {
           });
         }
 
-        // Index MLSysBook callouts (foldboxes, callout divs, fallacy-pitfall blocks)
+        // Callouts are indexed under their titles, next to the subsections.
         const callouts = section.querySelectorAll('details[class*="callout-"], div.callout, div.fallacy-pitfall');
         callouts.forEach((callout) => {
           if (
@@ -115,7 +121,6 @@ export function get_text_ref() {
         }
         let identifier = element.getAttribute("data-identifier");
         if (!identifier) {
-          // Use stable ID based on the keyword text content
           identifier = generateStableId(element.textContent);
           element.setAttribute("data-identifier", identifier);
         }

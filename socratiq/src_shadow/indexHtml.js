@@ -1,3 +1,6 @@
+// Markup for the Study tools panel. index.js puts it in the shadow root, and
+// messages.js clones the hidden message templates in it.
+
 import { BYOK_PROVIDERS } from '../src_shared/byok-provider.js';
 
 export const htmlContent = `
