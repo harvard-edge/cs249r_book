@@ -57,7 +57,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  In the last lecture we split one training run across a thousand or more accelerators and assumed that all of them kept working. Today we drop that assumption. With that many devices, something fails every few hours, so no plan can count on a quiet run. Instead, the job is built so that each failure costs only a limited amount of work.
+  In the last lecture we split one training run across a thousand or more accelerators and assumed that all of them kept working. Today we drop that assumption. On the 10,000 GPUs of today's example, something fails every few hours, so no plan can count on a quiet run. Instead, the job is built so that each failure costs only a limited amount of work.
 
   \notecue{Teach}{Full lecture notes total 70.5 minutes. Skipping the Optional slides (13.5 minutes) leaves a 57-minute Core lecture adaptable to a 50-minute class. Across two sessions, split cleanly after Checkpoints.}
 }
@@ -91,7 +91,7 @@
   \mlsyscredit{Dubey et al. 2024, The Llama 3 Herd of Models, via Fault Tolerance, War Story 7.2. 3.1 h = 54 days $\times$ 24 / 419 (derived). Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    In 2024 Meta reported on the training of Llama 3 405B, the large language model we met in earlier lectures. The run used 16,384 H100 GPUs, and the report covers 54 days of it. In those 54 days the job was interrupted unexpectedly 419 times. That is about one interruption every 3.1 hours, or nearly eight a day.
+    In 2024 Meta reported on the training of Llama 3 405B, the large language model whose parallelism plan we studied in Lecture 6. The run used 16,384 H100 GPUs, and the report covers 54 days of it. In those 54 days the job was interrupted unexpectedly 419 times. That is about one interruption every 3.1 hours, or nearly eight a day.
 
     We would expect a job that stops this often to fall far behind. Yet more than 90\% of the elapsed time went to useful training, and only three of the interruptions needed significant work by a person. How can a run fail all day, every day, and still keep nine-tenths of its time? This lecture works toward the answer, and we return to this run at the end.
 
@@ -126,10 +126,10 @@
     \begin{column}{0.66\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.03cm}
-        \item Estimate a job's failure interval from component rates.
-        \item Classify faults by persistence, manifestation, and scope.
-        \item Choose a checkpoint interval and price one failure's recovery.
-        \item Contrast training recovery with serving replicas and degradation.
+        \item Estimate how often a job fails from its parts' failure rates.
+        \item Classify a fault by whether it recurs, how it shows, and how far it spreads.
+        \item Choose how often to save, and calculate the time one failure costs.
+        \item Explain why serving relies on spare copies, not checkpoints.
       \end{itemize}
       \vspace{0.02cm}
       {\scriptsize\textcolor{midgray}{Running case: 175B model, 2.45 TB checkpoint, 10,000 GPUs (1,024 for recovery).}}
@@ -143,7 +143,7 @@
     \mlsysnotemeta{1 min}{Core}%
     Because one dead GPU stops the whole job, two questions shape the design of any large run. How often will it fail, and how often should it save itself? The first goal answers the first question. The second goal asks what kind of fault has arrived, since the right response depends on it. The third covers saving and recovering. The last moves from training to serving, where a user is waiting for a reply.
 
-    We will follow one example throughout. It is a model with 175 billion parameters, and the checkpoint, which holds everything needed to resume its training, fills 2.45 TB. We use 10,000 GPUs when we ask how often the job fails and when it should save, and 1,024 GPUs when we follow a single recovery.
+    Our example is again the 175-billion-parameter model. Its checkpoint, which holds everything needed to resume training, fills 2.45 TB, as we found in Lecture 4. We use 10,000 GPUs when we ask how often the job fails and when it should save, and 1,024 GPUs when we follow a single recovery.
 
     \notecue{Watch for}{The lecture uses three figures for the mean time between failures (MTBF). One counts only GPUs, one counts the full system, and one is measured on real clusters. Check which one a slide uses before comparing numbers.}
   }
@@ -446,7 +446,7 @@
     \begin{column}{0.24\textwidth}
       \small $\tau$: interval\\$\delta$: write time\\$M$: system MTBF\\[0.3cm]
       \safeimg[width=\textwidth,height=1.4cm,keepaspectratio]{samsung-980pro-nvme.jpg}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{Local NVMe staging sets part of $\delta$.}}
+      {\footnotesize\textcolor{midgray}{Saving to local NVMe first can shorten $\delta$.}}
     \end{column}
   \end{columns}
   \mlsyscredit{Fault Tolerance, equation 8 and figure 10. 175B job: 2.45 TB at 100 GB/s, $\delta = 24.5$ s; full-system $M = 3.87$ h. Photo: D-Kuru, CC BY-SA 4.0, Wikimedia Commons.}
@@ -454,7 +454,7 @@
     \mlsysnotemeta{3 min}{Core}%
     Saving often and saving rarely both waste time, in different ways. Let $\tau$ be the time between saves and $\delta$ the time that one save takes. The blue curve is the share of time spent writing, $\delta/\tau$, and it falls as the saves move apart. The red line is work that must be repeated after a failure. A failure lands, on average, halfway between two saves, so it destroys half an interval. That loss comes once every $M$ hours, which gives $\tau/2M$, and it grows as the saves move apart.
 
-    Our 175B model fixes the write time. Each parameter takes 14 bytes in the checkpoint, most of them optimizer state, for a total of 2.45 TB. Writing that much to shared storage at 100 GB/s takes 24.5 seconds.
+    Our 175B model fixes the write time. Writing its 2.45 TB to shared storage at 100 GB/s takes 24.5 seconds. Lecture 4 reached a pause of 0.34 seconds, because each node saved to its own drives first and training resumed at once. Here we take the simpler case, in which training waits for the whole write to shared storage.
 
     \notecue{Watch for}{Restarting after a failure also takes time, but that time is the same for every interval, so it does not affect this choice. We count it in the next section.}
 
@@ -489,7 +489,7 @@
   }
 \end{frame}
 
-\begin{frame}{A checkpoint counts only after its manifest is published}
+\begin{frame}{Shards must share one step, and the manifest comes last}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.1cm,keepaspectratio]{cut_step}{2}\\[0.15cm]
   \footnotesize
@@ -501,11 +501,11 @@
   \mlsyscredit{Fault Tolerance, \S7.8.5 (coordinated checkpointing, six-step protocol, two-phase commit: Gray 1978; domino effect: Elnozahy et al. 2002).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    Saving on time helps only if the saved files can be restored together. Each worker writes its own part of the state, called a shard, so one checkpoint is many files.
+    Saving on time helps only if the saved files can be restored together. As in Lecture 4, each worker writes its own shard of the state, so one checkpoint is many files. All of them must describe the same step.
 
     On the left, the workers save at different steps. W1 fails and returns to its last save. W2 has already used a message that W1 sent after that save, so W2 must go back too, and then W3. This chain of rollbacks is called the domino effect. On the right, all the workers save at the same step, so the shards describe one moment of the run.
 
-    The job could still crash while the shards are being written. It therefore saves in two phases, a method known as two-phase commit (Gray, 1978). First, every worker writes its shard and confirms. Only then does the coordinator publish the manifest, the list of all the shards. If the job crashes before that, there is no manifest, and it restores the previous checkpoint.
+    The job could still crash while the shards are being written, and here the rule from Lecture 4 applies. Every worker writes its shard and confirms, and only then does the coordinator publish the manifest. This order is known as two-phase commit (Gray, 1978). After a crash in between, the job restores the previous checkpoint.
 
     \notecue{Watch for}{A folder full of finished shards is not a checkpoint until its manifest exists.}
   }
@@ -636,12 +636,12 @@
   \centering
   \mlsyssteps[width=0.92\textwidth,height=3.8cm,keepaspectratio]{straggler_step}{2}\\[0.08cm]
   {\normalsize\only<1|handout:1>{Job throughput:\quad\choice{A}{99.9\%}\quad\choice{B}{90\%}\quad\choice{C}{50\%}\quad\choice{D}{0\%}}%
-  \only<2->{\textbf{C.} 1 step per 2 s: \textbf{50\%}, about \$1,024 per hour idle at \$2 per GPU-hour.}}\\[0.1cm]
+  \only<2->{\only<0|handout:1>{\par}\textbf{C.} 1 step per 2 s: \textbf{50\%}, about \$1,024 per hour idle at \$2 per GPU-hour.}}\\[0.1cm]
   {\small\uncover<3->{Replace when $n\,(T_{\text{slow}} - T_{\text{healthy}}) > T_{\text{restart}} + T_{\text{load}} + T_{\text{warmup}} + T_{\text{replay}}$ ($n$ slow steps).}}
   \mlsyscredit{Fault Tolerance, Napkin Math 7.4 (1,024 GPUs, 1 s step, compute-bound) and \S7.9.5.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    The paused worker at least went silent for a while. A worker that never goes silent and only runs slowly is harder to catch. Lecture 3 called this a gray failure. Here one GPU of 1,024 has overheated and cut its clock to half speed, yet it still answers every heartbeat. A healthy step takes 1 second. Predict how much of the job's normal throughput remains.
+    The paused worker at least went silent for a while. A worker that never goes silent and only runs slowly is harder to catch. This is called a gray failure, and the weak network link of Lecture 3 was one example. Here one GPU of 1,024 has overheated and cut its clock to half speed, yet it still answers every heartbeat. A healthy step takes 1 second. Predict how much of the job's normal throughput remains.
 
     \notecue{Check}{Half remains, so the answer is C. The slow GPU needs 2 seconds for its share, and no other GPU can move on until it finishes, so the whole job runs at the pace of its slowest member. An answer of 99.9\% counts the power lost in one chip and forgets the barrier. Replacing the GPU also costs time, so the rule on the slide compares the two. Replace it when the slowdown will waste more time than a restart and the repeated work would.}
 
@@ -821,7 +821,7 @@
   \begin{columns}[c]
     \begin{column}{0.30\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=3.6cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.05cm]
-      {\footnotesize\textcolor{midgray}{16,384 of these, 54 days.}}
+      {\footnotesize\textcolor{midgray}{The run used 16,384 H100s (PCIe card shown).}}
     \end{column}
     \begin{column}{0.67\textwidth}
       \small
@@ -853,13 +853,13 @@
   \begin{itemize}\setlength{\itemsep}{0.18cm}
     \item A job on $N$ GPUs fails at least $N$ times as often as one GPU.
     \item Heartbeats miss slow workers and wrong values, so a fleet also checks progress and replays suspect steps.
-    \item Save every $\sqrt{2\delta M}$, and trust only a checkpoint whose manifest was published.
-    \item Each failure also costs detection, restart, load, and warmup, and stale workers must be fenced out.
-    \item Serving stays available through replicas and through fallback models validated in advance.
+    \item The best time between checkpoints depends on how long a save takes and how often jobs fail.
+    \item After a failure, most of the recovery time goes to restarting and warming up, not reading the checkpoint.
+    \item A service stays available by keeping extra copies and tested fallback models ready.
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    The five takeaways follow a failure from its arrival to its repair. Large jobs fail often because they need every part to work. Some faults stop a worker, while others leave it slow or wrong, so heartbeats alone are not enough. A checkpoint limits the work that is lost, provided that its interval is calculated and its manifest comes last. Recovery then takes minutes of its own, and the replaced worker must be kept from writing. Serving cannot spare those minutes, so it prepares replicas and fallback models in advance.
+    The five takeaways follow a failure from its arrival to its repair. Large jobs fail often because they need every part to work. Some faults stop a worker, while others leave it slow or wrong, so heartbeats alone are not enough. A checkpoint limits the work that is lost. The square-root formula gives the interval, and the manifest, published last, tells us that the copy can be trusted. Recovery then takes minutes of its own, and the store must refuse writes from a worker that was replaced. Serving cannot spare those minutes, so it prepares before anything fails.
   }
 \end{frame}
 
@@ -890,7 +890,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    To make these ideas your own, read the listed sections of Chapter 7 and work the self-checks. Then redo Napkin Math 7.2 for 20,000 GPUs to see how the interval changes when the cluster doubles. The two interactive figures cover the recovery timeline and the epoch fence.
+    The most useful exercise is to redo Napkin Math 7.2 for 20,000 GPUs, which shows how the interval changes when the cluster doubles. The listed sections of Chapter 7 and their self-checks prepare you for it. The two interactive figures cover the recovery timeline and the epoch fence.
 
     Among the papers, Dubey et al. and Kokolis et al. report the failure rates we compared today, and Young and Daly are the source of the interval formula. Hochschild et al. describe processor cores that compute wrong answers without any warning. Zu et al. explain how Google's TPU v4 supercomputer swaps in spare chips when a machine fails.
   }
@@ -901,13 +901,13 @@
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} FLEET ORCHESTRATION}}\\[0.5cm]
   {\LARGE\bfseries Who gets which accelerators, when, and where?}\\[0.3cm]
   \mlsysphoto[width=0.6\textwidth,height=4.0cm,keepaspectratio]{azure-datacenter-wenatchee-aerial.jpg}\\[0.2cm]
-  {\normalsize\textcolor{midgray}{Today assumed a spare node was always free to take a failed one's place.}}
+  {\normalsize\textcolor{midgray}{Most recoveries today assumed that a spare node was free to take a failed one's place.}}
   \mlsyscredit{Photo: Azure data centers, Wenatchee, Washington; Tedder, CC BY 4.0, Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Most of the recoveries we studied today assumed that a replacement machine was free when we needed it. In a shared cluster, many jobs want the same machines, and a spare held for one job is a machine that another job cannot use. Someone has to decide who gets which accelerators, when, and where. That is the work of the scheduler and the subject of Lecture 8.
 
-    \notecue{Next}{Lecture 8 opens with a 1,024-GPU cluster at 60\% utilization while more than 50 jobs wait. Why would jobs wait beside idle GPUs?}
+    \notecue{Next}{Lecture 8 opens with a 1,024-GPU cluster whose GPUs are active only 46\% of the time while 50 jobs wait. Why would jobs wait beside idle GPUs?}
   }
 \end{frame}
 

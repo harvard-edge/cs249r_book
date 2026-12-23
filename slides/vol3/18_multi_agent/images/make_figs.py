@@ -101,13 +101,13 @@ def col_axes(size=(5.4, 3.6), fs=15):
 
 def recall_bars():
     fig, ax = plt.subplots(figsize=(3.7, 2.0))
-    ax.barh([1], [819.2], color=C['data'], height=0.6)
-    ax.barh([0], [184.32], color=C['danger'], height=0.6)
+    ax.barh([1], [10.0], color=C['data'], height=0.6)
+    ax.barh([0], [2.25], color=C['danger'], height=0.6)
     ax.set_yticks([0, 1], ['false\naccepts', 'true\naccepts'], fontsize=13)
-    ax.set_xlabel('Rewarded rollouts of 8,192', fontsize=13)
-    ax.text(184.32 + 15, 0, '18.4% of rewards', va='center', fontsize=13, color=C['danger'], fontweight='bold')
-    ax.set_xlim(0, 1000)
-    ax.set_xticks([0, 400, 800])
+    ax.set_xlabel('Share of all attempts (%)', fontsize=13)
+    ax.text(2.25 + 0.2, 0, '18.4% of rewards', va='center', fontsize=13, color=C['danger'], fontweight='bold')
+    ax.set_xlim(0, 12)
+    ax.set_xticks([0, 5, 10])
     sp.save(fig, out / 'recall_bars.svg')
 recall_bars()
 

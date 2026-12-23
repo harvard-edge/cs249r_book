@@ -66,7 +66,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  In Lecture 10 we built a harness that keeps the trajectory record in one worker's memory. That record is the runtime's account of what the agent has done and what is still pending. Agent tasks can run for hours, and over that time a worker will sometimes crash. The record then disappears, but anything the agent already sent to the outside world carries on. Today we ask how a new worker can take over without losing that work or doing it twice. The answer has two halves. The runtime writes down each action before it performs it, and after a crash it rebuilds its state from what was written, without asking the model again. One crash runs through the whole lecture, a worker that dies while a test is running.
+  The harness we built in Lecture 10 keeps the trajectory record in one worker's memory. That record is the runtime's account of what the agent has done and what is still pending. Agent tasks can run for hours, and over that time a worker will sometimes crash. The record then disappears, but anything the agent already sent to the outside world carries on. Today we ask how a new worker can take over without losing that work or doing it twice. The answer has two halves. The runtime writes down each action before it performs it, and after a crash it rebuilds its state from what was written, without asking the model again. One crash runs through the whole lecture, a worker that dies while a test is running.
 
   \notecue{Teach}{Read the thesis aloud once. The full deck runs 70 minutes. Skipping the four Optional slides (group commit, snapshot bytes, retention, open questions) leaves 63.5 minutes, which can be trimmed for a 50-minute class.}
 }
@@ -150,10 +150,10 @@
 
 \begin{frame}{By the end of today you can}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-    \item Rebuild a trajectory's control state by folding its log, without calling the model.
-    \item Order intent before dispatch, and say what each crash position proves.
-    \item Choose a checkpoint stride, and resume under a new owner.
-    \item Replay a recorded run and locate the first point where two runs differ.
+    \item Rebuild a run's state from its log after a crash, without calling the model.
+    \item Record each action before sending it, and say what a crash at each point proves.
+    \item Choose how often to save a checkpoint, and let a new worker resume the run safely.
+    \item Replay a recorded run, and find the first point where two runs differ.
   \end{enumerate}\endgroup
   \vspace{0.3cm}
   \hsathread{closes the horizon and state exposures}
@@ -548,7 +548,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     A replacement worker must therefore do more than reload its state. It also has to be the only worker acting. The resume protocol takes five steps, in order.
 
-    First, the worker proves that it has the whole log, because a gap could hide an intent. Second, it takes ownership by moving the owner number, called the epoch, from 7 to 8, so that late writes from the old worker can be refused. Third, it restores the files and folds the rest of the log. Now it can see that test\_r18 is in doubt, so the fourth step is to ask the test service about that operation by name. Only in the fifth step does it admit new work, and it checks today's limits first, because a budget, an approval, or a deadline may have changed while the run was down.
+    First, the worker proves that it has the whole log, because a gap could hide an intent. Second, it takes ownership by moving the owner epoch from 7 to 8, so that late writes from the old worker can be refused. This number counts owners. The control epoch of Lecture 10 is a separate counter that moves when the harness stops waiting. Third, it restores the files and folds the rest of the log. Now it can see that test\_r18 is in doubt, so the fourth step is to ask the test service about that operation by name. Only in the fifth step does it admit new work, and it checks today's limits first, because a budget, an approval, or a deadline may have changed while the run was down.
 
     If any step cannot be completed, the run waits.
 
@@ -617,7 +617,7 @@
     \mlsysnotemeta{2.5 min}{Core}%
     Perhaps we do not need the log to reproduce a run. At temperature 0 the model always picks its most likely next token, so running the same prompts again might give the same trajectory. Is that true for a recorded run of 30 turns?
 
-    \notecue{Check}{It is false, although a small test can mislead us. On our laptop, which served one request at a time, 30 runs gave the same reply. Researchers at Thinking Machines Lab sent one prompt 1,000 times to a large model on a shared server and received 80 different replies. As Lecture 2 explained, a shared server groups requests into batches, the batch changes the order of floating-point additions, and small differences can change which token ranks first. In an agent, each reply shapes the next turn, so differences accumulate. Even if 99 percent of calls repeated exactly, only 74 percent of 30-turn runs would.}
+    \notecue{Check}{It is false, although a small test can mislead us. On our laptop, which served one request at a time, 30 runs gave the same reply. Researchers at Thinking Machines Lab sent one prompt 1,000 times to a large model on a shared server and received 80 different replies. As Lecture 2 explained, a shared server groups requests into batches, the batch changes the order of floating-point additions, and small differences can change which token ranks first. In an agent, each reply shapes the next turn, so differences accumulate. Even if 99 percent of calls repeated exactly, only 74 percent of 30-turn runs would, by the same compounding we saw in Lecture 10.}
 
     \notecue{Watch for}{The study also showed a fix, arithmetic whose order does not depend on the batch. A hosted provider can still change the model itself, so we need the recorded reply.}
 
@@ -708,7 +708,7 @@
 % =============================================================================
 \begin{frame}{What the new worker should do with test\_r18}
   \mlsysactivity{Retrieval}{2 min}
-  \par{\small At the start, 30 restarts from the prompt chose 8 different first steps; 5 ran the test again.\par}\vspace{0.2cm}
+  \par{\small At the start, 5 of the 30 restarts from the prompt ran the test again.\par}\vspace{0.2cm}
   \begin{minipage}[t][4.4cm][t]{\textwidth}
       \only<1|handout:0>{\normalsize List, in order, what the replacement worker does before it runs anything.}%
       \only<2->{\small
@@ -724,7 +724,7 @@
   \mlsyscredit{Measured runs: images/data/resample.json and summary\_RepairKeyed.json. Durable Execution, \S11.5 and \S11.10.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    We can now return to the crash that opened the lecture. A worker died with test\_r18 in flight, and 5 of the 30 restarts from the prompt ran the test again. This time the replacement worker has a log, a checkpoint, and a way to take ownership. What should it do, in order?
+    The lecture opened with a worker that died with test\_r18 in flight, and 5 of the 30 restarts from the prompt ran the test again. This time the replacement worker has a log, a checkpoint, and a way to take ownership. What should it do, in order?
 
     \notecue{Check}{It proves that the log is complete, takes ownership under epoch 8, restores the files and folds the log, asks the test service about test\_r18, and only then admits new work. The fourth step is easy to skip, because once the state is back the agent looks ready to go. In our keyed run, asking by name found job\_tests\_1, so one job was enough. This also answers the question we set for the lecture. An agent writes down what it is about to do so that whoever takes over knows what may already have happened, and has a name to ask about.}
 
@@ -736,10 +736,10 @@
 
 \begin{frame}{Takeaways}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-    \item Recovery folds an append-only log into the record; the context window cannot rebuild it.
-    \item The intent is durable before dispatch, under a named failure domain; absence proves nothing in an incomplete log.
-    \item Logging each turn lengthens the optimal checkpoint stride about 14 times; resume reconciles before it admits.
-    \item Reproduction replays recorded replies; debugging starts at the first mismatched boundary.
+    \item After a crash, rebuild the run's state from its log, because the context window leaves things out.
+    \item Save the intent before sending a request, on storage that survives the crash you expect.
+    \item Logging every turn makes frequent checkpoints unnecessary, and a new worker settles old operations first.
+    \item Reproduce a run from its recorded replies, and debug it from the first point of difference.
   \end{enumerate}\endgroup
   \note{%
     \mlsysnotemeta{1 min}{Core}%
@@ -797,7 +797,7 @@
     \mlsysnotemeta{0.5 min}{Core}%
     The record now survives a crash, and any call that was in doubt stays visible. But the log describes the world without controlling it. If a task has five steps and fails after the third, the first three have already changed something outside, and rebuilding our own state does not change it back.
 
-    \notecue{Next}{Lecture 12, Failure Recovery, asks how to retry safely, how to offset steps that cannot be undone, and how to stop a run that is failing without reporting an error.}
+    \notecue{Next}{Lecture 12, Failure Recovery, asks how to retry safely, how to clean up after steps that have already happened, and how to stop a run that is failing without reporting an error.}
   }
 \end{frame}
 

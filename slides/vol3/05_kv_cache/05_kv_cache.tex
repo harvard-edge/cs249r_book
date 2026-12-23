@@ -64,7 +64,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  In Lecture 4 we chose which tokens enter each model call. Today we follow those tokens into the machine that serves the model. For every token it processes, the model computes attention keys and values, and the server keeps them in a store called the key-value (KV) cache so that later tokens can use them. That store is large, and an agent holds on to it even while it waits. We will work with one case throughout, the repair agent from Lectures 1 and 4 at code revision r18, served by one NVIDIA DGX H100 node running Llama 3.1 70B.
+  The repair agent has just started a test, and until the test ends it has nothing to say to the model. The server is still holding memory for it. This lecture explains what that memory contains and what to do with it. For every token it processes, the model computes attention keys and values, and the server keeps them in a store called the key-value (KV) cache so that later tokens can use them. So the tokens we chose in Lecture 4 also decide how much memory an agent needs. We will work with one case throughout, the same repair agent at code revision r18, served by one NVIDIA DGX H100 node running Llama 3.1 70B.
 
   \notecue{Teach}{The full lecture runs 70 minutes; omitting the seven optional slides yields a complete 60.5-minute core session.}}
 \mlsystitle{KV Cache Management}{Retained attention state, and how long it stays resident, sets how many agent turns a serving node can sustain.}{cover_virtual_memory_blueprint.png}
@@ -112,7 +112,7 @@
   \mlsysnotemeta{1.5 min}{Core}%
   Why would a server keep state between turns at all? The reason comes from two earlier lectures. Try to say which part of a prompt goes first, and what a 30-turn trajectory costs if every turn processes its whole prompt again.
 
-  \notecue{Check}{The stable part goes first, meaning the instructions and tool schemas, and the part that changes goes last. The model can reuse earlier work only up to the first token that differs, so a change near the front would spoil everything after it. The chart shows what that ordering is worth. In Lecture 2's example, processing the full prompt on every turn adds up to 892,500 input tokens. With reuse, the model processes each token once, which is 51,500 tokens, or 17.3 times less work.}
+  \notecue{Check}{The stable part goes first, meaning the instructions and tool schemas, and the part that changes goes last. The model can reuse earlier work only up to the first token that differs, so a change near the front would spoil everything after it. The chart returns to the comparison we recalled in Lecture 4, now as a measure of what that ordering is worth. In Lecture 2's example, processing the full prompt on every turn adds up to 892,500 input tokens. With reuse, the model processes each token once, which is 51,500 tokens, or 17.3 times less work.}
 
   \notecue{Watch for}{The saving lasts only while the server still holds the keys and values for that prefix. Good prompt order makes reuse possible, and memory is what pays for it.}
 
@@ -128,10 +128,10 @@
     \end{column}
     \begin{column}{0.73\textwidth}
       \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-        \item Size an agent's attention state and the contexts a node holds.
-        \item Show how blocks and shared prefixes recover wasted memory.
-        \item Say when a cached prefix is reusable, and why reusable is not current.
-        \item Choose keep, move, or drop for paused state; turn slots into a rate.
+        \item Calculate how much memory one agent's attention state takes and how many agents fit on a node.
+        \item Explain how fixed-size blocks and shared prefixes recover wasted memory.
+        \item Explain why a cached prefix can be reused even when its text is out of date.
+        \item Decide whether to keep, move, or drop an agent's state while it waits for a tool.
       \end{enumerate}\endgroup
     \end{column}
   \end{columns}
@@ -141,7 +141,7 @@
 
   We answer it in four steps. First we measure how much memory one agent's state takes and how many agents fit. Then we see how a server wastes that memory and how fixed-size blocks and sharing recover it. Next we ask when a later turn may reuse state that an earlier turn left behind, and what such a match does not tell us. Finally we decide what to do with the state while a tool runs, and turn the number of places in memory into a number of turns per second.
 
-  On the stack at the left, this work belongs to the Memory layer. Of the three exposures from Lecture 1, horizon, state, and authority, it addresses state.}
+  On the stack at the left, we are still in the Memory layer, and still working on the state exposure from Lecture 1.}
 \end{frame}
 
 % =============================================================================
@@ -160,7 +160,7 @@
   \mlsyscredit{KV Cache Management, \S5.2 and its context figure (zone sizes); 10.7 GB computed.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Here is the request whose size we want to know. It is the repair agent's prompt at revision r18, and the bar shows the zones that Lecture 4 taught us to arrange, with stable instructions and schemas on the left and the newest observation on the right. To the harness, the software that runs the agent loop, these zones mean different things.
+  Here is the request whose size we want to know. It is the repair agent's prompt at revision r18, and the bar shows the zones that Lecture 4 taught us to arrange, with stable instructions and schemas on the left and the newest observation on the right. The request has 32,768 tokens, a smaller example than the 47,000 we priced there. To the harness, which is Lecture 1's name for the program that runs the agent loop, these zones mean different things.
 
   To the serving engine they do not. When the engine processes the prompt, a step called prefill, every token becomes one set of keys and one set of values at each of the model's 80 layers. A token of tool schema and a token of test output take exactly the same space. The size of the state therefore depends on how many tokens there are and not on what they say. For this request the total is 10.7 GB.
 
@@ -504,7 +504,7 @@ def evict(self, num_tokens: int,
 
   \notecue{Check}{The answer is B. The server compares tokens and checks that the model and its settings are the same. It never looks at the repository. If the prompt repeats an old statement, the server returns the correct state for that old statement. That is why A fails. Choice C expects the cache to notice the new revision, but nothing has told it that one exists. Only the harness knows, and it must rewrite the prompt. The changed tokens then no longer match, and the server processes them again. That miss is the price of a correct prompt.}
 
-  \notecue{Watch for}{Never leave an outdated observation in the prompt to protect the match rate.}
+  \notecue{Watch for}{The rule from Lecture 4 holds here too. Never leave an outdated observation in the prompt to protect the match rate.}
 
   \notecue{Teach}{Take a vote over 2.5 minutes before revealing B.}}
 \end{frame}
@@ -534,7 +534,7 @@ def evict(self, num_tokens: int,
 \mlsysdivider{What should the engine do with an agent's state while its tool runs?}{KV Cache Management, \S5.7}
 \section{Pauses}
 
-\begin{frame}{Measured tool waits span five orders of magnitude}
+\begin{frame}{Tool waits span five orders of magnitude}
   \centering
   \safeimg[width=0.92\textwidth,height=4.9cm,keepaspectratio]{tool_waits.pdf}\\[0.05cm]
   {\small Recomputing context after each pause took 37 to 40\% of model forwarding time.}
@@ -686,7 +686,7 @@ def evict(self, num_tokens: int,
   \mlsysnotemeta{2 min}{Core}%
   Keeping, moving, and dropping all give the model the same state in the end. There is another way to save memory, which is to delete some tokens from the cache permanently, and that does change what the model computes.
 
-  The chart shows how badly it can go. Perplexity measures how poorly the model predicts the next word, so lower is better. When the cache keeps only the most recent tokens, prediction collapses, as the red bars show. Keeping the first four tokens as well repairs it. These are the attention sinks from Lecture 4, where the model places attention it has no other use for.
+  The chart shows how badly it can go. Perplexity measures how poorly the model predicts the next word, so lower is better. When the cache keeps only the most recent tokens, prediction collapses, as the red bars show. Keeping the first four tokens as well repairs it. These first tokens are called attention sinks, because the model places there the attention it has no other use for.
 
   The repaired scores look healthy, but an agent needs more than good average prediction. It may need a rule from turn 1 at turn 30, or a commit hash that appeared once. Such tokens receive little attention until the moment they matter, so a method that deletes unused tokens will delete them.
 
@@ -841,7 +841,7 @@ def evict(self, num_tokens: int,
 
   So the server puts every block in one of four groups, and the arrows show how a block moves among them. A free block is reserved, then filled and active. When its request ends it becomes reclaimable, still useful but available to others, and eviction makes it free again. A shared block is counted once.
 
-  The warning sign is a server that evicts blocks and soon has to load or compute them again. The agents then need more memory than the machine has, which is the thrashing we met in Lecture 4. The cure is to admit fewer agents.
+  The warning sign is a server that evicts blocks and soon has to load or compute them again. The agents then need more memory than the machine has. Denning, whose working set we used in Lecture 4, studied the same condition in 1968 under the name thrashing. The cure is to admit fewer agents.
 
   \notecue{Teach}{In a 50-minute class, skip this telemetry breakdown, note that occupancy alone hides pinned versus reclaimable blocks, and move to the synthesis slide.}}
 \end{frame}
@@ -872,7 +872,7 @@ def evict(self, num_tokens: int,
   \mlsyscredit{Image: NVIDIA, DGX H100/H200 User Guide (GPU tray). KV Cache Management, Napkin Math 5.1, 5.3, and 5.4 (illustrative scenario); derived.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  We can now answer the question we started with. An idle agent exhausts its machine because its state stays in memory while it waits, and nobody else can use that space. Before looking at the table, name three things that would raise the number of turns per second, and say what each one changes.
+  An idle agent exhausts its machine because its state stays in memory while it waits, and nobody else can use that space. That is the answer to today's question, and it also shows where to look for a remedy. Before looking at the table, name three things that would raise the number of turns per second, and say what each one changes.
 
   \notecue{Check}{The first is to keep fewer tokens, which makes each context smaller. The second is to share a common prefix, which raises the slots from 41 to 138. The third is to release state during the test, which shortens each stay from 50 seconds to 5. The table combines the last two. Either one helps alone, and together they take the node from 0.82 turns per second to 27.6. The work is divided between two parties. The harness decides which tokens to keep and in what order, and the serving engine decides where the blocks go and what happens during a pause.}
 
@@ -883,15 +883,15 @@ def evict(self, num_tokens: int,
 
 \begin{frame}{Takeaways}
   \begingroup\normalsize\setstretch{1.0}\begin{enumerate}\setlength{\itemsep}{0.1cm}
-    \item Each retained token costs a fixed number of bytes set by the model, so longer contexts leave room for fewer agents.
-    \item Fixed blocks through a block table recover reservation waste; forks share blocks until one writes.
-    \item A radix cache reuses compatible, resident, permitted prefixes; the harness alone keeps evidence current.
-    \item Paused state is kept, moved, or dropped by the engine; reload beats recompute while links are free.
-    \item Little's law turns slots into turns per second; an idle wait held in memory divides the rate by $1 + T_{\text{tool}}/T_{\text{model}}$.
+    \item Every token an agent keeps takes a fixed amount of memory, so longer contexts mean fewer agents.
+    \item Fixed-size blocks avoid reserving memory that a request never uses.
+    \item A prefix cache saves recomputation, but it cannot tell whether the text is still true.
+    \item When an agent pauses, reloading its saved state is much faster than recomputing it.
+    \item An agent that holds memory while it waits reduces the turns a node can complete.
   \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  These five statements follow the path of the lecture. Every token we keep has a fixed price in memory, set by the model. Blocks stop the server from wasting memory on tokens that never arrive, and they let related requests share what they have in common. The prefix cache extends that sharing to later turns, although it cannot tell us whether the text is still true. When an agent pauses, its state can stay, move, or be dropped, and loading it back is much faster than computing it again as long as the links are free. The last statement ties the others together. What a machine can serve depends on how much each agent holds and also on how long it holds it.
+  The first and last statements answer today's question, and the three between them are the remedies. Every token we keep has a fixed price in memory, set by the model. Blocks stop the server from wasting memory on tokens that never arrive, and they let related requests share what they have in common. The prefix cache extends that sharing to later turns, although it cannot tell us whether the text is still true. When an agent pauses, its state can stay, move, or be dropped, and loading it back is much faster than computing it again as long as the links are free. The last statement ties the others together. What a machine can serve depends on how much each agent holds and also on how long it holds it.
 
   \notecue{Teach}{Emphasize lines 1 and 5 in a rapid close.}}
 \end{frame}
@@ -905,7 +905,7 @@ def evict(self, num_tokens: int,
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Optional}%
-  Some of what we discussed is not settled, and each of these questions concerns the boundary between the agent and the server. The first arises when somebody else runs the server and removes idle prefixes after a few minutes. The harness can pay to keep them or arrange its work around the limit.
+  Each of these questions concerns the boundary between the agent and the server. The first arises when somebody else runs the server and removes idle prefixes after a few minutes. The harness can pay to keep them or arrange its work around the limit.
 
   The second returns to deleting tokens from the cache. A test would have to show that a rule nobody has used for dozens of turns is still obeyed, and it is not clear what test would be enough. The third concerns hints about waiting time. A good hint lets the server plan ahead, and a wrong one wastes memory that belongs to other users.
 

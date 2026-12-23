@@ -430,7 +430,7 @@ def step_memory_sawtooth():
 
 def model_bytes():
     by = lambda q: q.to('byte').magnitude
-    models = [('MNIST', by(Q_(437544, 'B'))), ('ResNet-50', by(Q_(102228128.0, 'B'))), ('GPT-2', by(Q_(6000000000.0, 'B')))]
+    models = [('MNIST', by(Q_(437544, 'B'))), ('ResNet-50', by(Q_(102228128.0, 'B'))), ('GPT-2 XL', by(Q_(6000000000.0, 'B')))]
     tiers = [('microcontroller', by(Q_(520, 'KiB'))), ('H100 cache', by(Q_(50, 'MiB'))), ('H100 memory', by(Q_(80, 'GiB')))]
     y = np.arange(len(models))
     wts = np.array([b for _, b in models])

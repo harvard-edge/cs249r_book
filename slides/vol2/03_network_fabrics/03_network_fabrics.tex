@@ -120,10 +120,10 @@
     \begin{column}{0.66\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.03cm}
-        \item Judge a training fabric by collective time and tail latency.
-        \item Predict when latency vs. bandwidth sets a transfer's time.
-        \item Match a topology's bisection bandwidth to its traffic.
-        \item Diagnose a frozen lossless fabric and a degraded link.
+        \item Judge a network by when its slowest transfer finishes.
+        \item Predict whether startup or bandwidth sets message time.
+        \item Match the wiring of a network to the traffic it carries.
+        \item Find out why a network has frozen or become slow.
       \end{itemize}
       \vspace{0.02cm}
       {\scriptsize\textcolor{midgray}{Running case: 175B model on 1,024 H100s, one 400 Gb/s InfiniBand port per GPU.}}
@@ -275,7 +275,7 @@
     \mlsysnotemeta{2 min}{Core}%
     Once the wire is fast, the slow part may be the computer at each end. On the left is the ordinary route through TCP sockets. The data is copied into the operating system and copied again on its way to the network card, while the CPU runs the transport protocol. This work can hold a fast network back.
 
-    On the right is remote direct memory access, or RDMA. The program asks the network card directly to move the data, and the card runs the transport protocol itself. The operating system is not on the path. With GPUDirect, which we met in Lecture 2, the card also reads straight from GPU memory, so there is no copy in host memory at all. The time needed to start a message falls to a few microseconds. That startup time is one of the two costs of every message.
+    On the right is remote direct memory access, or RDMA. The program asks the network card directly to move the data, and the card runs the transport protocol itself. The operating system is not on the path. With an addition called GPUDirect, the card also reads straight from GPU memory, so there is no copy in host memory at all. The time needed to start a message falls to a few microseconds. That startup time is one of the two costs of every message.
 
     \notecue{Watch for}{RDMA describes who moves the data. It does not say what happens when a packet is lost, which is a separate choice.}
   }
@@ -326,9 +326,9 @@
     \mlsysnotemeta{2.5 min}{Core}%
     We have now met both parts of a message's cost. There is a fixed time to get started, and there is the time to push the bytes through the link. Roger Hockney's model from 1994 adds them. The startup time is $\alpha$, the bandwidth is $\beta$, and a message of $n$ bytes takes $\alpha + n/\beta$.
 
-    The table applies the model to a small and a large message. For a 4 KB control message, nearly all of the time is startup. The 350 MB message is one GPU's share of the gradients in our running case, and there the startup is too small to notice. If the RoCE link ran at 400 Gb/s, the large message would match InfiniBand at 7.0 ms, but the small one would still take 5.08 \textmu s.
+    The table applies the model to a small and a large message. For a 4 KB control message, nearly all of the time is startup. The 350 MB message is what each of the 1,024 GPUs would hold if one 350 GB gradient were cut into equal pieces, and there the startup is too small to notice. If the RoCE link ran at 400 Gb/s, the large message would match InfiniBand at 7.0 ms, but the small one would still take 5.08 \textmu s.
 
-    The two costs are equal when $n = \alpha\beta$, which is 75 KB for this InfiniBand link.
+    The two costs are equal when $n = \alpha\beta$, which is 75 KB for this InfiniBand link, whose 400 Gb/s generation the table calls NDR.
 
     \notecue{Watch for}{These values of $\alpha$ and $\beta$ are modeled. Real ones change with the number of switches and the load.}
   }
@@ -461,7 +461,7 @@
 
     Size depends on the number of ports. With 64-port switches, two layers reach 2,048 GPUs, enough for our cluster.
 
-    \notecue{Watch for}{A third layer adds distance as well as cost. The longest route grows from 3 switches to 5, and each one adds to the startup time.}
+    \notecue{Watch for}{A third layer adds distance as well as cost. The longest route grows from 3 switches to 5, and each one adds to the startup time. A pod in this drawing is one group of switches and its GPUs, not the hundreds of racks of Lecture 2.}
   }
 \end{frame}
 
@@ -500,7 +500,7 @@
 \begin{frame}{Rails give each GPU slot its own switch network}
   \centering
   \mlsyssteps[width=0.9\textwidth,height=4.75cm,keepaspectratio]{rails_step}{3}\\[0.1cm]
-  {\small GPUs in the same slot hold the same part of the model, so their gradients stay on one rail.}
+  {\small Matching slots across model copies hold the same part, so gradients stay on one rail.}
   \mlsyscredit{Network Fabrics, figure 9, \S3.5.3, Napkin Math 3.3, and Lighthouse 3.1. Three nodes and four GPUs per node drawn.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
@@ -684,7 +684,7 @@
 \begin{frame}{A 10\% bandwidth loss can waste 22,000 GPU-hours unseen}
   \centering
   \safeimg[width=0.88\textwidth,height=4.2cm,keepaspectratio]{silent_waste.pdf}\\[0.1cm]
-  {\small A link that connects at 200 instead of 400 Gb/s still reports itself as up.}
+  {\small Another silent fault: a link that connects at 200 instead of 400 Gb/s still reports itself as up.}
   \mlsyscredit{Network Fabrics, \S3.9 and \S3.9.1 (scenario: 10\% bandwidth loss slows each step 2 to 3\%; lines derived at \$2 per GPU-hour).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -817,11 +817,11 @@
 \begin{frame}{Takeaways}
   \small
   \begin{itemize}\setlength{\itemsep}{0.14cm}
-    \item Synchronous training waits for its slowest transfer, so completion time and its tail measure a fabric.
-    \item $T(n) = \alpha + n/\beta$: below $n^* = \alpha\beta$ (75 KB on NDR) startup sets the time; above it, bandwidth.
-    \item Bisection bandwidth caps cut-crossing traffic; wiring such as rails should follow the parallelism plan.
-    \item Lossless flow control can spread pauses and deadlock; congestion control and routing act first.
-    \item Fabric faults usually slow a job silently; compare with a baseline and diagnose top down.
+    \item Training waits for its slowest transfer, so judge a network by when that transfer finishes.
+    \item On our InfiniBand link, startup dominates messages below 75 KB, and bandwidth dominates larger ones.
+    \item The wiring should follow the traffic, because the middle of a network limits what can cross it.
+    \item A network that never drops packets can freeze, so keep its queues from filling.
+    \item A slow link rarely reports an error, so compare its speed with a measured baseline.
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%

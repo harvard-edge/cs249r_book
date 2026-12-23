@@ -542,7 +542,7 @@ def osworld():
         xs = steps
         ax.plot(xs, [v[x] for x in xs], '-o', color=C[ck], lw=2.2, ms=6)
         nm = names.get(m, m)
-        ax.text(104, v[hi] + offs.get(nm, 0), f'{label.get(nm, nm)} {v[hi]:.0f}%', va='center', fontsize=11, color=C[ck], fontweight='bold', bbox=dict(facecolor='white', edgecolor='none', pad=0.8))
+        ax.text(104, v[hi] + offs.get(nm, 0), f'{label.get(nm, nm)} {int(v[hi] + 0.5)}%', va='center', fontsize=11, color=C[ck], fontweight='bold', bbox=dict(facecolor='white', edgecolor='none', pad=0.8))
     ax.set_xticks(steps)
     ax.set_xlim(8, 188)
     ax.set_ylim(0, 70)

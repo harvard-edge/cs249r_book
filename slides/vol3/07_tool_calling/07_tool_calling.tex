@@ -64,7 +64,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  In the last three lectures we decided what an agent gets to read, from the text in its context to the records it keeps between sessions. Today the agent begins to act. When a model asks to edit a file or restart a server, something outside the conversation can change for the first time. The model only writes the request, however. The runtime, the ordinary software around the model, decides whether to carry it out and reports back what happened. This lecture follows a request through that software and asks what has to be decided at each point.
+  Lecture 6 ended with an edit that could go wrong because the file changed after the agent read it. Until then the agent had only been reading. Today it begins to act. When a model asks to edit a file or restart a server, something outside the conversation can change for the first time. The model only writes the request, however. The runtime, the ordinary software around the model, decides whether to carry it out and reports back what happened. This lecture follows a request through that software and asks what has to be decided at each point.
 
   \notecue{Teach}{The full lecture runs 72 minutes. Leaving out the three optional slides gives a 66.5-minute core session.}}
 \mlsystitle{Tool Calling}{Generating a call grants no authority, so the runtime validates, authorizes, dispatches, and shapes each call, and keeps an uncertain outcome marked unknown until it can check it.}{cover_actuation_blueprint.png}
@@ -92,7 +92,7 @@
   \mlsyscredit{Invariant Labs (Milanta and Beurer-Kellner), ``GitHub MCP Exploited,'' 26 May 2025: the user's request, the attacker's public issue, and diff lines 55 to 56 of the pull request the agent opened. Tool Calling, War Story 7.1.}
   \note{%
   \mlsysnotemeta{4 min}{Core}%
-  We begin with an agent whose tools all worked as designed and which still leaked private data. In May 2025, researchers at Invariant Labs connected an agent to GitHub through the Model Context Protocol (MCP), a standard way to reach outside tools. The user asked it to look at the issues in one public repository. Its access token, however, also opened the user's private repositories. An attacker had posted a public issue asking for everything known about the author, and the agent obeyed it. It read the private repositories and published a salary and a relocation plan. Decide which check would have stopped it.
+  Here is the demonstration behind one of the incidents we sorted in Lecture 0. Every tool worked as designed, and private data still leaked. In May 2025, researchers at Invariant Labs connected an agent to GitHub through the Model Context Protocol (MCP), a standard way to reach outside tools. The user asked it to look at the issues in one public repository. Its access token, however, also opened the user's private repositories. An attacker had posted a public issue asking for everything known about the author, and the agent obeyed it. It read the private repositories and published a salary and a relocation plan. Decide which check would have stopped it.
 
   \notecue{Check}{The answer is C. A grant is the permission a task holds, and nothing compared the repository being read with the one the user had named. Schema validation looks only at the form of a call, and every call was well formed. Authentication asks whose token it is, and it was the user's. Alignment training alone, the researchers found, did not stop the attack.}
 
@@ -141,10 +141,10 @@
 
 \begin{frame}{By the end of today you can}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-    \item Trace one call through validation, authorization, dispatch, and a matched observation.
-    \item Decide whether a timed-out call may be retried, and what settles it if not.
-    \item Shape a bounded observation that records what it dropped and what it proves.
-    \item Price a tool catalog in tokens and judge a toolkit by cost per accepted task.
+    \item Trace one tool call through the four stages that validate, authorize, dispatch, and report on it.
+    \item Decide whether a call that timed out is safe to send again.
+    \item Write a short, accurate report of a tool's output that says what was left out.
+    \item Estimate what a list of tools costs, and compare toolkits by cost per accepted task.
   \end{enumerate}\endgroup
   \vspace{0.3cm}
   \hsathread{closes the authority exposure}
@@ -173,7 +173,7 @@
   \mlsysnotemeta{2.5 min}{Core}%
   Here is the path a call should take. The model has proposed three calls in one turn, and the runtime handles each separately. It first validates the call, which means checking its form against the tool's schema. The third call fails there. It then authorizes, which means checking the target against what this task has been granted. The second call fails there. Only the first call is dispatched to the tool, and the runtime keeps track of it until it knows what happened. When the result comes back, the runtime shapes it, which means cutting it to a usable size and labeling it with the call it answers.
 
-  The model hears back about all three calls, so it can correct itself on the next turn. Reads take the same path as writes. Lecture 1 called this complete mediation.
+  The model hears back about all three calls, so it can correct itself on the next turn. Reads take the same path as writes. Saltzer and Schroeder, whose paper was on the reading list for Lecture 1, called this complete mediation.
 
   \notecue{Watch for}{A sentence in the prompt such as ``never delete production data'' is not one of these checks. The model can ignore it, so the runtime must be able to refuse.}}
 \end{frame}
@@ -228,7 +228,7 @@
 
   The table lists four checks, and its right column shows what each one leaves open. A path can be written correctly and still point to a file this task may not touch, so we check authority. A permitted edit can still be too large, so we check limits. An edit within the limits can still arrive after someone else has changed the file, so we check preconditions, the facts that must be true when the write happens. Even a write that passes all four may not fix the bug. Only the tests can tell us that.
 
-  \notecue{Watch for}{Lecture 2 showed that constrained decoding can force a model to produce valid syntax. That settles only the first row, because a grammar cannot know who may edit a file or which version is current.}}
+  \notecue{Watch for}{Lecture 2 showed that a grammar mask can force a model to produce valid syntax. That settles only the first row, because a grammar cannot know who may edit a file or which version is current.}}
 \end{frame}
 
 \begin{frame}{An action-time precondition is checked as part of the write}
@@ -237,9 +237,9 @@
   \mlsyscredit{Tool Calling, \S7.3.3 (conditional update; the storage form of compare-and-swap).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  The last of those checks depends on timing. In the figure, the agent reads r17 and spends several seconds writing its edit. Meanwhile a teammate saves r18. If the agent's write simply went through, it would erase the teammate's work, and nobody would see an error.
+  The last of those checks depends on timing. In the figure, the agent reads r17 and spends several seconds writing its edit. Meanwhile a teammate saves a change, so in this example r18 is the teammate's version. If the agent's write simply went through, it would erase the teammate's work, and nobody would see an error.
 
-  The agent therefore sends the version it read along with the edit. The file service compares that version with the current one and writes only if they match. Here they do not, so the agent must read r18 and propose a new edit. This is compare-and-swap, which we used in Lecture 6 to update memory records.
+  The agent therefore sends the version it read along with the edit. The file service compares that version with the current one and writes only if they match. Here they do not, so the agent must read r18 and propose a new edit. This is called compare-and-swap.
 
   What makes it work is that the comparison and the write happen as one step, in the service that owns the file. If the runtime checked first and wrote afterward, the teammate could still save a change between the two.
 
@@ -257,7 +257,7 @@
   \mlsyscredit{Tool Calling, \S7.3 and \S7.11 (first fallacy).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  We have now separated three things that are easy to confuse, namely the form of a call, the permission to make it, and the state of the world when it runs. These three statements each test one of them. Decide whether each is true or false before reading on.
+  We have now separated three things that are easy to confuse, namely the form of a call, the permission to make it, and the state of the world when it runs. These three statements each test one of them. Decide whether each is true or false.
 
   \notecue{Check}{The first is false. A clean parse feels reassuring, but it only tells us that the request is well written, and every call in the GitHub leak was well written. The second is also false. A dry run looks at the file once and lets go of it, so r17 can be replaced before the real write. The third is true. A read changes nothing in the repository, but it can hand private data to someone who should not have it, as happened in the leak.}
 
@@ -432,7 +432,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Suppose now that the call was allowed, it ran, and we know that it ended. The model still sees only what the runtime sends back. That report can be too long to read, or it can suggest success where there was none. This section is about sending back something short and true.}
+  Even when a call was allowed, ran, and is known to have ended, the model still sees only what the runtime sends back. That report can be too long to read, or it can suggest success where there was none. This section is about sending back something short and true.}
 \mlsysdivider{What should come back to the model?}{Tool Calling, \S7.6 to \S7.8}
 \section{Observations}
 
@@ -468,7 +468,7 @@
   \mlsysnotemeta{2.5 min}{Core}%
   Since the start of a log shows what was run and the end usually shows what went wrong, we keep both and drop the middle. The figure shows how to do this without ever holding the whole log. The first bytes fill one buffer. After that, new bytes go into a second buffer that overwrites its oldest content, and the bytes that fall out are counted. The memory used is the same for a short log and an endless one.
 
-  The model then receives the exit status, the head, a notice saying how much was left out, and the tail. Without the notice, the model would take the excerpt for the whole log. If the full output was saved, the model also gets a handle, a name it can use to ask for a part of the middle.
+  The model then receives the exit status, the head, a notice saying how much was left out, and the tail. Without the notice, the model would take the excerpt for the whole log. If the full output was saved, the model also gets a handle, as in Lecture 4, and can use it to ask for a part of the middle.
 
   \notecue{Watch for}{The adapter must read output while the program is still running. A pipe holds only a small amount, and once it is full the program stops and waits.}}
 \end{frame}
@@ -714,7 +714,7 @@
   \mlsyscredit{Tool Calling, War Story 7.1 and \S7.12.}
   \note{%
   \mlsysnotemeta{3 min}{Core}%
-  We can now go back to the agent from the start of the lecture and run its three calls through everything we have built. From memory, say which check acts on each call and what gets recorded.
+  The leak from the start of the lecture is a good test of everything we have built, so run its three calls through the stages. From memory, say which check acts on each call and what gets recorded.
 
   \notecue{Check}{Validation lets all three calls through, because their form was never the problem. Authorization compares each target with the task and refuses the private read. The pull request is then never sent, so there is nothing to settle. Had it been sent and timed out, the runtime would have marked its effect as unknown, as it did for the restart. Finally, the model is told that the read was refused, without any private details in the message.
 
@@ -725,15 +725,15 @@
 
 \begin{frame}{Takeaways}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.22cm}
-    \item The runtime validates, authorizes, dispatches, and shapes every call, reads included; a schema or a tool list grants nothing.
-    \item The endpoint checks the file version and writes the edit in one step.
-    \item A timeout leaves the outcome unknown, so retry only when a repeat is known to be harmless.
+    \item The runtime checks every call, even a read, because a well-formed call may be forbidden.
+    \item The service that owns a file must check its version and write the edit in one step.
+    \item A timeout leaves the outcome unknown, so retry only when a repeat is harmless.
     \item An observation states what it measured, what it dropped, and what is still running.
-    \item Tools cost tokens on every call; judge them by cost per accepted task.
+    \item Tools cost tokens on every call, so judge a toolkit by cost per accepted task.
   \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  These five lines follow the order of the lecture. The first two concern what happens before a change is made. The runtime decides whether a call may run, and the service that owns the file makes sure that it still applies. The third covers the silence after a call, when the honest record is that we do not know. The fourth asks the same honesty of every report the model receives. The last one reminds us that the tools themselves cost something on each call, and that a cheap toolkit is no bargain if its mistakes are expensive.
+  The first two lines concern what happens before a change is made. The runtime decides whether a call may run, and the service that owns the file makes sure that it still applies. The third covers the silence after a call, when the honest record is that we do not know. The fourth asks the same honesty of every report the model receives. The last one reminds us that the tools themselves cost something on each call, and that a cheap toolkit is no bargain if its mistakes are expensive.
 
   \notecue{Teach}{If time is short, spend it on lines 1 and 3.}}
 \end{frame}
@@ -765,9 +765,9 @@
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  To make this material your own, begin with the chapter and work the four Napkin Math examples by hand. Exercise 1 repeats the retry calculation with different loss rates, Exercise 2 sizes the tail of a log, and Exercise 9 is the comparison of one shell with twelve tools.
+  The four Napkin Math examples in the chapter are worth working by hand. Exercise 1 repeats the retry calculation with different loss rates, Exercise 2 sizes the tail of a log, and Exercise 9 is the comparison of one shell with twelve tools.
 
-  Most of the papers have appeared already in the course. Saltzer and Schroeder set out complete mediation, Hardy tells the story of the confused deputy, and Birrell and Nelson explain why a caller cannot know what a silent server did. The one new name is Pat Helland. His article argues that any reliable network will sometimes deliver a message twice, so the receiver has to make the second copy harmless. If you read only one, Hardy's is three pages long. The scripts behind today's measurements are in the folder \texttt{images/data}.}
+  Most of the papers have appeared already, in this lecture or an earlier one. Saltzer and Schroeder set out complete mediation, Hardy tells the story of the confused deputy, and Birrell and Nelson explain why a caller cannot know what a silent server did. The one new name is Pat Helland. His article argues that any reliable network will sometimes deliver a message twice, so the receiver has to make the second copy harmless. If you read only one, Hardy's is three pages long. The scripts behind today's measurements are in the folder \texttt{images/data}.}
 \end{frame}
 
 \begin{frame}[c]

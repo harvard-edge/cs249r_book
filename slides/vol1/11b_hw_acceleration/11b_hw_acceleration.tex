@@ -63,7 +63,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  In the last lecture we found the two limits on any accelerator, how fast it can calculate and how fast its memory can feed it. The roofline drew those limits as a ceiling. A ceiling says what is possible, and it does not say how to get there. Today we study the mapping, which is the plan that decides where each operand sits and in what order the work runs. A chip reaches its ceiling only when that plan is a good one.
+  In the last lecture we found the two limits on any accelerator, how fast it can calculate and how fast its memory can feed it. The roofline drew those limits as a ceiling. A ceiling says what is possible, and it does not say how to get there. Today we study the mapping, which is the plan that decides where each operand sits and in what order the work runs. Lecture 10b used the same word for turning real numbers into integers, and the two are unrelated. A chip reaches its ceiling only when that plan is a good one.
 
   \notecue{Teach}{Read the thesis aloud once. The full lecture totals 72 minutes; skipping the slides marked Optional leaves a complete 50-minute Core lecture.}
 
@@ -98,8 +98,9 @@
       \small H100, FP16:\\[0.1cm]
       What is the ridge point?\\[0.1cm]
       Where does ResNet-50's stage-3 3$\times$3 conv sit at batch 32?\\[0.1cm]
-      What rate does the roofline allow it?\\[0.3cm]
-      \mlsysphoto[width=\textwidth,height=2.2cm,keepaspectratio]{nvidia-h100-pcie.jpg}
+      What rate does the roofline allow it?\\[0.15cm]
+      \mlsysphoto[width=\textwidth,height=1.25cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.02cm]
+      {\footnotesize\textcolor{midgray}{PCIe card shown; the numbers are for the SXM module}}
     \end{column}
     \begin{column}{0.58\textwidth}
       \centering
@@ -124,9 +125,9 @@
   {\normalsize By the end of today you will be able to:}\\[0.25cm]
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
     \item Trace a systolic array cycle by cycle and estimate how much input keeps it busy.
-    \item Count the traffic of a loop order and a tile, and test a tile against on-chip capacity.
-    \item Predict what a shape one past a tile, or one past a wave, costs.
-    \item Say what a compiler decides, and diagnose a kernel that misses its fast path.
+    \item Choose a tile that fits on the chip and count the memory traffic it saves.
+    \item Predict the cost of a layer whose shape does not fill its tiles.
+    \item Explain what a compiler chooses, and find out why a kernel runs slowly.
   \end{enumerate}\endgroup\par\vspace{0.2cm}
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
@@ -497,7 +498,7 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
     \mlsysnotemeta{2.5 min}{Core}%
     A tile that fits is still not enough, because the layer must also divide evenly into tiles. On the left, a layer 4,096 wide meets an array 128 wide. It divides into exactly 32 tiles in each direction, and every tile is full. Now suppose a layer is 129 wide. How much of the array is in use along that dimension?
 
-    \notecue{Check}{About half. The first 128 columns fill one tile, and the one remaining column needs a second tile of its own. The array runs that second tile at full cost with 127 of its 128 columns idle. One extra column sounds like a cost of about 1 percent, but the hardware cannot run part of a tile. If both dimensions are 129, the losses multiply and only about 25 percent of the array does useful work. This is why model designers choose a width of 512 over 500, and why Lecture 10 rounded MobileNetV2's channel counts to multiples of 8.}
+    \notecue{Check}{About half. The first 128 columns fill one tile, and the one remaining column needs a second tile of its own. The array runs that second tile at full cost with 127 of its 128 columns idle. One extra column sounds like a cost of about 1 percent, but the hardware cannot run part of a tile. If both dimensions are 129, the losses multiply and only about 25 percent of the array does useful work. This is why model designers choose a width of 512 over 500, and why Lecture 10 pruned a layer to 248 channels and not to 250.}
 
     \notecue{Teach}{Have the class vote on utilization at width 129 before showing the sawtooth plot.}
 
@@ -547,7 +548,7 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
 \mlsysdivider{Who makes these choices for every layer of a model?}{Hardware Acceleration, \S11.7.2, \S11.7.6, \S11.7.7, \S11.8}
 \section{The Compiler}
 
-\begin{frame}{One layer can be mapped in about 620 million ways}
+\begin{frame}{Three mapping choices multiply to about 620 million}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=3.65cm,keepaspectratio]{space_step}{2}\\[0.3cm]
   \uncover<2->{\small Ansor, an automatic search tool, beat the best earlier result by up to\\[0.05cm]
@@ -567,13 +568,13 @@ for (int bkIdx = 0; bkIdx < K; bkIdx += BLOCKSIZE) \{
   \centering
   \mlsyssteps[width=\textwidth,height=4.0cm,keepaspectratio]{compiler_step}{4}\\[0.2cm]
   \uncover<5->{\small ResNet-50, batch one, H100 (modeled): fusion cuts 174 kernels to 56.\\[0.05cm]
-    \normalsize Compiled, it takes 0.33 ms, of which \textbf{the arithmetic is about 8 $\mu$s}.}
+    \normalsize Compiled in FP16, it takes 0.33 ms, of which \textbf{the arithmetic is about 8 $\mu$s}.}
   \mlsyscredit{Hardware Acceleration, \S11.8 (ResNet-50 for GPU inference; modeled latencies) and \S11.4.5.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    A compiler handles a whole model in four stages, shown here from left to right. It first rewrites the graph of operations. A convolution, a BatchNorm, and a ReLU that follow one another become a single kernel, so the values between them never go out to memory. It then selects a kernel for each layer, using the Tensor Cores when the layer qualifies. Next it plans memory, so that tensors needed at different times can share space. Finally it schedules the work, so that copying data overlaps with computing.
+    A compiler handles a whole model in four stages, shown here from left to right. It first rewrites the graph of operations. A convolution, a BatchNorm, and a ReLU that follow one another become a single kernel, as in Lecture 10, so the values between them never go out to memory. It then selects a kernel for each layer, using the Tensor Cores when the layer qualifies. Next it plans memory, so that tensors needed at different times can share space. Finally it schedules the work, so that copying data overlaps with computing.
 
-    ResNet-50 shows what this buys. For a single image on an H100, fusion reduces 174 kernels to 56, and the pass takes a modeled 0.33 milliseconds. The arithmetic itself accounts for only about 8 microseconds of that. Most of the rest is the fixed cost of running each kernel, however little it computes. With one image at a time, then, fewer kernels matter more than faster ones.
+    ResNet-50 shows what this buys. For a single image on an H100, fusion reduces 174 kernels to 56, and the pass takes a modeled 0.33 milliseconds in FP16, between the FP32 and INT8 times in Lecture 11. The arithmetic itself accounts for only about 8 microseconds of that. Most of the rest is the fixed cost of running each kernel, however little it computes. With one image at a time, then, fewer kernels matter more than faster ones.
   }
 \end{frame}
 
@@ -818,7 +819,7 @@ torch.backends.cudnn.allow_tf32 = True
   \mlsyscredit{Boehm, ``How to Optimize a CUDA Matmul Kernel for cuBLAS-like Performance: a Worklog,'' 2022, results table (FP32, one A6000); Hardware Acceleration, Napkin Math 11.6 and 11.10.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    We can now explain the 75 times we began with. Each bar is one version of Boehm's kernel, and we have met the ideas behind nearly all of them. Adjacent loads gave the first large jump. Tiles in shared memory came next. The kernel then kept smaller tiles in each thread's registers, one level closer to the arithmetic, and that gave two more large steps. Wider loads, an automatic search over tile sizes, and one more level of tiling closed most of the remaining gap to cuBLAS. No step removed a single multiplication. Each one changed where the operands were kept and how they were fetched.
+    These are the steps behind the 75 times we began with. Each bar is one version of Boehm's kernel, and we have met the ideas behind nearly all of them. Adjacent loads gave the first large jump. Tiles in shared memory came next. The kernel then kept smaller tiles in each thread's registers, one level closer to the arithmetic, and that gave two more large steps. Wider loads, an automatic search over tile sizes, and one more level of tiling closed most of the remaining gap to cuBLAS. No step removed a single multiplication. Each one changed where the operands were kept and how they were fetched.
 
     The same holds for the ResNet-50 convolution we recalled at the start. The roofline allows it 989 TFLOP/s. It approaches that rate only if its tiles fit on the chip, its shape fills them, and the compiler selects a Tensor Core kernel. That is the answer to today's question. The chip sets the ceiling, and the mapping decides how close we come to it.
   }
@@ -826,23 +827,23 @@ torch.backends.cudnn.allow_tf32 = True
 
 \begin{frame}{Takeaways}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-    \item A systolic array is busy only between fill and drain, so it needs hundreds of input rows per weight load.
-    \item A loop order keeps one operand in place; a tile that fits keeps all three close.
-    \item A shape one past a tile, or a tile count one past a wave, pays for the whole extra tile or wave.
-    \item A compiler searches these choices for every layer; check which kernel actually ran.
+    \item A systolic array needs hundreds of input rows to outweigh the time spent filling and draining.
+    \item Keeping a tile on the chip lets each loaded value serve many multiplications.
+    \item A layer slightly larger than a whole number of tiles pays for one more full tile.
+    \item The compiler makes these choices for you, so check which kernel actually ran.
   \end{enumerate}\endgroup
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These four points follow the order of the lecture, and each one answers a question we asked along the way. The first is about time, because an array must fill before it is useful. The second is about space, since keeping data close is what saves the traffic. The third is a warning about shapes, where a small change in size can cost a whole extra unit of work. The last is a habit. The compiler does most of this for you, so your part is to check what it did. As a test, try to name the example behind each point without looking back.
+    Each of these four points answers a question we asked along the way. The first is about time, because an array must fill before it is useful. The second is about space, since keeping data close is what saves the traffic. The third is a warning about shapes, where a small change in size can cost a whole extra unit of work. The last is a habit. The compiler does most of this for you, so your part is to check what it did. As a test, try to name the example behind each point without looking back.
 
-    \notecue{Teach}{Ask which slide taught each takeaway. If tight on time, focus on the second (loop order versus tiles) and third (tile and wave quantization).}
+    \notecue{Teach}{Ask which slide taught each takeaway. If tight on time, focus on the second (keeping a tile on the chip) and third (partly filled tiles).}
   }
 \end{frame}
 
 \begin{frame}{Open questions}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.35cm}
-    \item Hand-written kernels still lead on new hardware for months. Should the next accelerator be designed so a compiler can map it well, even at some cost in peak rate?
+    \item Compilers can still trail hand-tuned kernels on specialized chips. Should the next accelerator be designed so a compiler can map it well, even at some cost in peak rate?
     \item Model designers already choose widths of 512 over 500. Who should fit shapes to tiles and waves: the model team or the compiler?
     \item A fixed dataflow is efficient yet inflexible, whereas a GPU relies on software to find reuse; which wins as models change faster than chips?
   \end{itemize}

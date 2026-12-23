@@ -111,7 +111,7 @@ class Svg:
 
 def restarts():
     """Column figure: first steps chosen by 30 restarts from the prompt."""
-    r = {'temp': 0.8, 'n': 30, 'distinct': 8, 'by_tool': {'read_file': 16, 'grep': 9, 'run_tests': 5}, 'n0': 30, 'distinct0': 1}
+    r = {'temp': 0.8, 'n': 30, 'by_tool': {'read_file': 16, 'grep': 9, 'run_tests': 5}, 'n0': 30, 'distinct0': 1}
     order = [('read_file', 'read a file'), ('grep', 'search the code'), ('run_tests', 'run the tests')]
     fig, ax = plt.subplots(figsize=(5.0, 3.0))
     ys = np.arange(len(order))[::-1]
@@ -126,7 +126,7 @@ def restarts():
     ax.tick_params(labelsize=13)
     ax.set_xlabel(f"Restarts, of {r['n']}", fontsize=14)
     ax.spines['left'].set_visible(False)
-    ax.set_title(f"{r['distinct']} distinct first calls", fontsize=15, color=C['text'], fontweight='bold', loc='left')
+    ax.set_title(f"{len(r['by_tool'])} kinds of first step", fontsize=15, color=C['text'], fontweight='bold', loc='left')
     sp.save(fig, OUT / 'restarts.svg')
 
 def lost():

@@ -134,7 +134,7 @@
   \mlsyscredit{Lecture 9 (Fleet Efficiency): ML goodput and its three factors.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
-  Last lecture gave us a way to judge whether a fleet uses its hardware well. Before we apply it to this replica, we should check that it still measures the right thing. Name the three factors of ML goodput, and then decide which of them would notice a request that finished after its user had given up.
+  Lecture 9 gave us a way to judge whether a fleet uses its hardware well. Before we apply it to this replica, we should check that it still measures the right thing. Name the three factors of ML goodput, and then decide which of them would notice a request that finished after its user had given up.
 
   \notecue{Check}{The factors are scheduling, runtime, and program goodput, and none of them would notice. Each one measures how much of the fleet's capacity turns into computation, and a late answer takes as much computation as one that arrives on time. Runtime and program goodput look like candidates because both describe how well the hardware runs, but neither knows when the answer was due. Serving therefore needs another measure on top. A service-level objective (SLO) states what the endpoint promises, such as a limit on response time. SLO goodput counts only the acceptable responses per second that keep the promise.}
 
@@ -148,11 +148,11 @@
     \begin{column}{0.66\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.03cm}
-        \item Define SLO goodput and serving tax; read a latency frontier.
-        \item Size concurrency with Little's law and iteration-level batching.
-        \item Budget KV memory for admission and pick the lever per factor.
-        \item Split phases, shard replicas, and test decode against its target.
-        \item Route, contain, and scale a replica fleet under real traffic.
+        \item Measure capacity by counting only on-time responses.
+        \item Estimate how many requests are open at once, and choose how to batch them.
+        \item Calculate how many requests fit in GPU memory.
+        \item Split a request's work across GPUs and still meet its target.
+        \item Route traffic and add replicas so that the slowest requests still arrive on time.
       \end{itemize}
     \end{column}
     \begin{column}{0.31\textwidth}
@@ -568,7 +568,7 @@
   \end{column}
   \begin{column}{0.27\textwidth}
     \centering\mlsysphoto[width=\textwidth,height=2.6cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.05cm]
-    {\footnotesize H100: 80 GB HBM and 3.35 TB/s per card}
+    {\footnotesize H100: 80 GB, 3.35 TB/s\\ PCIe card shown; the numbers are for the SXM module\par}
   \end{column}
   \end{columns}
   \mlsyscredit{Serving at Scale, \S10.16 (fallacies), \S10.7.3, \S10.7.5. Photo: Geekerwan, CC BY 3.0, Wikimedia Commons.}
@@ -599,8 +599,8 @@
   \mlsyssteps[width=\textwidth,height=5.0cm,keepaspectratio]{roofline_step}{3}
   \end{column}
   \begin{column}{0.32\textwidth}
-    \centering\mlsysphoto[width=\textwidth,height=2.5cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.05cm]
-    {\footnotesize H100: 989 TFLOP/s FP16 over 3.35 TB/s gives a ridge of 295 FLOP/byte\par}\vspace{0.2cm}
+    \centering\mlsysphoto[width=\textwidth,height=2.0cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.05cm]
+    {\footnotesize H100: 989 TFLOP/s FP16 over 3.35 TB/s gives a ridge of 295 FLOP/byte.\\ PCIe card shown; the numbers are for the SXM module.\par}\vspace{0.2cm}
     \raggedright\footnotesize\textbf{Prefill}: intensity $\approx$ prompt length\\[0.05cm] \textbf{Decode}: intensity $\approx$ batch
   \end{column}
   \end{columns}
@@ -637,7 +637,7 @@
       {\bfseries Time to move the cache}\\[0.1cm]
       Median chat, 377 MB:\\ 0.8 ms over NVLink,\\ 7.5 ms over InfiniBand\\[0.3cm]
       128K request, 42.9 GB:\\ 95 ms over NVLink\\[0.3cm]
-      {\footnotesize\textcolor{midgray}{Per direction: NVLink 450 GB/s, InfiniBand 50 GB/s.}\par}
+      {\footnotesize\textcolor{midgray}{Per direction: NVLink 450 GB/s, InfiniBand NDR 50 GB/s.}\par}
     \end{column}
     \begin{column}{0.67\textwidth}
       \centering\safeimg[width=\textwidth,height=5.0cm,keepaspectratio]{disagg.pdf}
@@ -701,14 +701,14 @@
 \end{frame}
 
 \begin{frame}{Predict: does the replica meet a 50 ms TPOT?}
-  \mlsysactivity{Predict}{3 min}
+  \mlsysactivity{Predict}{2.5 min}
   \centering
   \mlsyssteps[width=0.97\textwidth,height=4.75cm,keepaspectratio]{budget_step}{3}\\[0.05cm]
   {\small Step one: INT4 weights cut GEMM (matrix-multiply, 34 ms) by 45\%. Does the step reach 50 ms?}
   \mlsyscredit{Serving at Scale, \S10.15.1 and table 26 (constructed budget).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  We can now test the replica against a promise of 50 ms per token, with one request running alone. The top bar is the chapter's constructed budget for one decode step, 85 ms in total, divided by kind of work. The largest part is matrix multiplication, labeled GEMM, at 34 ms. Storing the weights in 4 bits shortens that part by 45\%. Predict whether the step then meets the target.
+  We can now test the replica against a promise of 50 ms per token, with one request running alone. The top bar is the chapter's constructed budget for one decode step, 85 ms in total, divided by kind of work. That is about 16 times the 5.2 ms floor that Lecture 9 found for reading the weights, so there is time to recover. The largest part is matrix multiplication, labeled GEMM, at 34 ms. Storing the weights in 4 bits shortens that part by 45\%. Predict whether the step then meets the target.
 
   \notecue{Check}{It does not. The step falls only to 69.7 ms. Cutting the largest part nearly in half sounds decisive, but the other 51 ms is untouched, and that alone exceeds the target. No improvement to matrix multiplication could have been enough. The remaining savings must come from the rest of the step. Operator fusion and graph replay, both from Lecture 9, shorten attention, element-wise work, and launch overhead, and they bring the step to 49.6 ms. The time spent in AllReduce has not changed, so it is now a larger share of the step.}
 
@@ -900,11 +900,11 @@ class TenantQuota:
 \begin{frame}{Takeaways}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.18cm}
-    \item For a fixed mix, SLO goodput counts completions per second that meet the endpoint's acceptance and latency requirements.
-    \item Batching trades waiting for reuse up to a knee; iteration-level admission keeps slots full.
-    \item Free HBM over per-request KV state admits 12 long requests or 1,397 chats.
-    \item Chunk or split the phases, and shard only as far as the collectives allow.
-    \item A fleet routes on work, budgets the fan-out tail, and keeps ready headroom.
+    \item A fleet's serving capacity is the number of acceptable responses it returns on time each second.
+    \item Larger batches raise throughput up to a point, and continuous batching keeps the batch full.
+    \item Memory limits how many requests a replica can hold, and longer conversations take more of it.
+    \item Process long prompts in small pieces, and add GPUs only until communication cancels the gain.
+    \item Send each request to a replica with little work left, and keep spare replicas for bursts.
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Core}%

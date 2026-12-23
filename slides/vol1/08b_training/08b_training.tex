@@ -132,10 +132,10 @@
   \normalsize
   By the end of today, you will be able to:\\[0.2cm]
   \begin{itemize}\setlength{\itemsep}{0.22cm}
-    \item Explain what FP16 and BF16 keep and lose, and why 32 bits remain.
-    \item Trace where attention's bytes go, and compute softmax one block at a time.
-    \item Size a micro-batch and a checkpoint schedule for a step that does not fit.
-    \item Name what each technique costs: numerics, arithmetic, or update frequency.
+    \item Explain what a number loses in 16 bits, and why some values stay in 32.
+    \item Explain why attention waits on memory, and compute softmax one block at a time.
+    \item Choose a micro-batch size and a checkpoint schedule that make a step fit.
+    \item Name what each technique costs in precision, arithmetic, or update frequency.
   \end{itemize}
   \vspace{0.15cm}
   {\small\textcolor{midgray}{Running case: GPT-2 XL, 48 layers, batch 32 $\times$ 1,024 tokens, one H100 (80 GiB = 85.9 GB).}}\\[0.2cm]
@@ -289,7 +289,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  One tensor accounts for most of the 311 GB that remain. This section finds it, asks why attention moves so many bytes, and then computes attention in small tiles that never leave the chip. Because the tensor is never written to memory, it no longer has to fit there.
+  One tensor accounts for most of the 311 GB that remain. This section finds it, asks why attention moves so many bytes, and then computes attention in small tiles that never leave the chip. Lecture 6b told us that tiling saves the memory, and now we see how. Because the tensor is never written to memory, it no longer has to fit there.
 }
 \mlsysdivider{Why does attention move more bytes than its arithmetic needs?}{Model Training, \S8.3.3, \S8.3.4, and \S8.6.4}
 \section{Tiling}
@@ -549,7 +549,7 @@
   \mlsyscredit{Model Training, \S8.6.5 (interactive Explore figure: Activation Checkpointing).}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    Accumulation holds fewer sequences at a time. The other choice is to keep all 32 and hold fewer of their activations. This is activation checkpointing, and it is unrelated to the checkpoints that Part 1 saved to disk. Follow the top row, the forward pass. Only $a_0$ and $a_3$ are saved, and the others are dropped as soon as the next layer has used them. The backward pass runs from right to left. When it needs $a_4$, it starts from $a_3$ and runs that layer forward again. When it reaches the first segment, it starts from $a_0$ and rebuilds $a_1$ and $a_2$. Each rebuilt value is freed once it has been used, so only one segment is rebuilt in memory at a time.
+    Accumulation holds fewer sequences at a time. The other choice is to keep all 32 and hold fewer of their activations. This is activation checkpointing, which Lecture 7 introduced, and it is unrelated to the checkpoints that Part 1 saved to disk. Follow the top row, the forward pass. Only $a_0$ and $a_3$ are saved, and the others are dropped as soon as the next layer has used them. The backward pass runs from right to left. When it needs $a_4$, it starts from $a_3$ and runs that layer forward again. When it reaches the first segment, it starts from $a_0$ and rebuilds $a_1$ and $a_2$. Each rebuilt value is freed once it has been used, so only one segment is rebuilt in memory at a time.
 
     \notecue{Check}{What does each orange box cost? It costs one more forward computation of that layer. The backward work itself does not change.}
   }
@@ -761,16 +761,16 @@
 \begin{frame}{Takeaways}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.25cm}
-    \item 16-bit formats raise the arithmetic peak 15$\times$ and halve activations; 32-bit master weights and loss scaling keep the numerics.
-    \item FlashAttention computes exact attention tile by tile, keeping two numbers per row instead of the score matrix.
-    \item Accumulation trades update frequency for memory; checkpointing trades one forward pass.
-    \item Fit the step first, then profile it; each technique costs numerics, arithmetic, or update frequency.
+    \item Sixteen-bit numbers halve the activations, but accumulated values need 32 bits.
+    \item Attention can be computed exactly in small tiles, without ever storing all the scores.
+    \item To hold fewer activations, run smaller batches in turn or recompute some layers during the backward pass.
+    \item Every technique that saves memory has a cost that an engineer should state.
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Four sentences are worth keeping, one from each part of the lecture. Sixteen-bit formats save memory and time, provided that values which accumulate stay in 32 bits. Attention can be computed exactly without ever storing its score matrix. When activations still do not fit, we can hold fewer sequences or recompute some layers, and the two have different prices. The last point is about order. A step has to fit before it can be profiled, and every technique used to make it fit has a cost that an engineer should be able to state.
+    Four sentences are worth keeping, one from each part of the lecture. Sixteen-bit formats save memory and time, provided that values which accumulate stay in 32 bits. Attention can be computed exactly without ever storing its score matrix. When activations still do not fit, we can hold fewer sequences or recompute some layers, and the two have different prices. The last point is about price. Every technique we used to make the step fit cost something in precision, in arithmetic, or in how often the weights update.
 
-    \notecue{Teach}{Ask students to star the line they would have gotten wrong before class.}
+    \notecue{Teach}{Have students name the price of one technique to a neighbor without looking at the slide.}
   }
 \end{frame}
 
@@ -783,7 +783,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    These questions do not have settled answers, and each one extends something from today. The first follows our precision section downward. An 8-bit format halves the bytes again, but its range is so narrow that each tensor needs its own scale factor, and at some point that bookkeeping costs more than it saves. The second puts a price on the choice between time and hardware. Rental rates, the deadline, and how well two GPUs share the work would all enter the answer. The third asks where else a computation spends its time moving data that it could have kept on the chip.
+    Each of these questions extends something from today into territory that is still being worked out. The first follows our precision section downward. An 8-bit format halves the bytes again, but its range is so narrow that each tensor needs its own scale factor, and at some point that bookkeeping costs more than it saves. The second puts a price on the choice between time and hardware. Rental rates, the deadline, and how well two GPUs share the work would all enter the answer. The third asks where else a computation spends its time moving data that it could have kept on the chip.
 
     \notecue{Teach}{Skip in a 50-minute class, or choose one question for a two-minute discussion or a short written answer.}
   }
@@ -809,7 +809,7 @@
   \centering
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} DATA SELECTION}}\\[0.5cm]
   {\LARGE\bfseries Which data is worth training on?}\\[0.4cm]
-  {\normalsize\textcolor{midgray}{Memory constrained the training-time law until today's techniques fit the step, yet its numerator, $6PD$, never changed.}}
+  {\normalsize\textcolor{midgray}{The step now fits, but the work in the training-time law, $6PD$, is the same as before.}}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
     Part 1 gave us a law for training time, with the total work $6PD$ on top and the speed of the machine below. Everything in these two lectures concerned the machine. We made the step fit, and we made each operation cheaper. The work itself, the parameters $P$ times the training tokens $D$, is exactly what it was. The next lecture turns to $D$ and asks whether every token deserves to be trained on.

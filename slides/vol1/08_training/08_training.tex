@@ -61,7 +61,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{1 min}{Core}%
-  In the last lecture we followed one training step through the framework, from the forward pass to the weight update. A real training run repeats that step millions of times, so today we ask what the whole run costs.
+  Why should training a model cost so much more than running it? Lecture 7 closed with that question, after following one training step through the framework. A real training run repeats that step millions of times, so today we work out what the whole run costs.
 
   Two costs will matter. The first is time, because a run does so much arithmetic that even a fast chip needs weeks. The second is memory, because a step that does not fit on the chip never runs at all. We will work out both for one model, GPT-2 XL, on one accelerator, the NVIDIA H100. Then we will ask where real runs lose time. Making an oversized step fit is the subject of Part 2, the next lecture.
 
@@ -163,13 +163,13 @@
       \begin{itemize}\setlength{\itemsep}{0.15cm}
         \item Estimate how long a training run takes and what it costs.
         \item Count the memory that one training step holds.
-        \item Explain how the scope of fine-tuning decides what fits.
+        \item Explain how the scope of fine-tuning, meaning which weights train, decides what fits.
         \item Read a profile and find where the time went.
       \end{itemize}
     \end{column}
     \begin{column}{0.42\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=2.8cm,keepaspectratio,trim=120 60 120 80,clip]{nvidia-h100-pcie.jpg}\\[0.1cm]
-      {\footnotesize\textcolor{midgray}{An NVIDIA H100 (PCIe card shown).\\Today's numbers: the 700 W SXM module.}}
+      {\footnotesize\textcolor{midgray}{PCIe card shown; the numbers\\are for the SXM module.}}
     \end{column}
   \end{columns}
   \vspace{0.05cm}
@@ -484,7 +484,7 @@
   \mlsyscredit{Code: github.com/pytorch/pytorch, torch/optim/adam.py at v2.5.1 (elided). Bytes: Model Training, \S8.3.2. Time and share derived for GPT-2 XL on one H100.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Adam's state takes up a great deal of room. Every step also has to read and rewrite it, so we should check whether that takes a great deal of time. The code is the core of Adam in PyTorch. For each parameter it reads four 32-bit numbers, which are the gradient, the two moments, and the weight. It writes back the last three. In total 28 bytes move, for only about a dozen FLOPs.
+    Adam's state takes up a great deal of room. Every step also has to read and rewrite it, so we should check whether that takes a great deal of time. The code is the core of Adam in PyTorch. For each parameter it reads four 32-bit numbers, which are the gradient, the two moments, and the weight. It writes back the last three. That is the 28 bytes per parameter we counted in Lecture 7, for only about a dozen FLOPs.
 
     With so little arithmetic per byte, the speed of memory sets the pace. For GPT-2 XL the update moves 42 GB, and the H100's memory carries 3.35 TB/s, so the update takes about 12.5 ms. That is about 2 percent of a 0.60 s step. Adam's state is expensive to hold and cheap to update, so we can keep our attention on capacity.
 
@@ -639,7 +639,7 @@
   \mlsyscredit{Model Training, \S8.6.2 (interactive Explore figure: Overlapped Data Prefetching). Times are illustrative minutes.}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
-    Worker processes make the host faster. The other half of the fix, prefetching, changes when the host does its work. The top schedule has no prefetching, and its times are illustrative. The host opens a file and reads two batches while the GPU waits. Then the GPU trains on them while the host waits. Taking turns in this way, they need 95 minutes for three batches.
+    Worker processes make the host faster. The other half of the fix, prefetching, changes when the host does its work. Lecture 7 overlapped copies with computation, and here we do the same with reading files. The top schedule has no prefetching, and its times are illustrative. The host opens a file and reads two batches while the GPU waits. Then the GPU trains on them while the host waits. Taking turns in this way, they need 95 minutes for three batches.
 
     In the bottom schedule the host does not stop. As soon as the first batch is ready, the GPU starts training on it, and the host goes on to read the second. By the time the GPU finishes, the next batch is waiting. After the first 20 minutes the GPU is never idle, and the same work takes 65 minutes. No read and no training block became any shorter. They only overlap.
 
@@ -778,14 +778,14 @@
 \begin{frame}{Takeaways}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.25cm}
-    \item Run time is $6PD$ over peak times utilization; utilization moves time and energy together.
-    \item Mixed-precision Adam holds 16 bytes per parameter before any activation.
-    \item A step holds weights, gradients, optimizer state, and activations; only activations grow with batch and sequence.
-    \item Busy time bounds MFU; profile before fixing, and fit before profiling.
+    \item Training time is the total arithmetic divided by the speed the chip delivers.
+    \item Training with Adam holds 16 bytes per parameter, even in mixed precision.
+    \item Of everything a step keeps in memory, only the activations grow with the batch and the sequence length.
+    \item Make the step fit, then profile the run before trying to make it faster.
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These four lines answer the question we began with. Training costs so much because $6PD$ is an enormous amount of work, and only part of the chip's peak rate goes into doing it. Memory decides what fits, because Adam's 16 bytes per parameter come first and the activations are added on top of them. When a run that fits is still slow, a profile shows where its time goes. Pick the one line that you would have missed before today, and explain it in a sentence of your own.
+    These four lines answer the question we began with. Training costs so much because every token costs six FLOPs for every parameter and a run reads billions of tokens, and only part of the chip's peak rate goes into doing it. Memory decides what fits, because Adam's 16 bytes per parameter come first and the activations are added on top of them. When a run that fits is still slow, a profile shows where its time goes. Pick the one line that you would have missed before today, and explain it in a sentence of your own.
 
     \notecue{Teach}{Ask students to star the line they would have missed before today.}
   }
@@ -809,7 +809,7 @@
   \mlsyscredit{OPT-175B logbook screenshot (Zhang et al., Meta AI, Dec.\ 2021), github.com/facebookresearch/metaseq, projects/OPT/chronicles; MIT. Cropped.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Some questions about training have no settled answer, and the people who run these jobs face them all the time. The screenshot comes from the logbook of OPT-175B, the language model that Meta trained in 2021. It lists seven restarts in a single day.
+    The people who run large training jobs face these questions all the time. The screenshot comes from the logbook of OPT-175B, the language model that Meta trained in 2021. It lists seven restarts in a single day.
 
     When restarts are that frequent, a team can search for the cause or make each restart cheaper, and PaLM's team never found a cause. How often to save is a related choice. It depends on how long a save takes, how long a step takes, and how often the run fails. The last question concerns what the rest of us get to see. We could check a run's utilization ourselves only if its developers published the numbers. Choose one question and defend an answer in two or three sentences.
 

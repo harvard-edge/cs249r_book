@@ -61,7 +61,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Lecture 1 placed a model inside a loop that the runtime controls. The model proposes, and the runtime checks, acts, and reports back. Today we open the smallest piece of that loop, a single call to the model. We ask what a call returns, how far the reply can be trusted, and what it costs. One example runs through the lecture. The repair agent from Lecture 1 wants to read \cd{src/pool.py}, and we follow that request from the text that is sent to the time and tokens it uses. To see real replies, mistakes included, we ran the request on a small open model with 0.5 billion parameters.
+  Lecture 1 placed a model inside a loop that the runtime controls. The model proposes, and the runtime checks, acts, and reports back. Today we open the smallest piece of that loop, a single call to the model. We ask what a call returns, how far the reply can be trusted, and what it costs. One example runs through the lecture. The repair agent has a new bug, in code that shares a pool of connections among threads. It wants to read \cd{src/pool.py}, and we follow that request from the text that is sent to the time and tokens it uses. To see real replies, mistakes included, we ran the request on a small open model with 0.5 billion parameters.
 
   \notecue{Teach}{The full lecture runs 70.5 minutes. Omitting the six optional slides leaves 61.5 minutes, so a fifty-minute class must also trim some core activities.}}
 \mlsystitle{The Foundation Model}{A model call is a token-bounded proposal across an untrusted boundary, so the runtime checks it, and output length and resent input set its time and price.}{cover_processor_blueprint.png}
@@ -107,10 +107,10 @@
 
 \begin{frame}{Why does a capable model need a contract per call?}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.1cm}
-    \item Separate what the model proposes from what the runtime executes, and admit a request by its token count.
-    \item Show how temperature and top-p reshape candidates, and why only a recorded call replays.
-    \item Read the call's status first, and name the one property each check certifies.
-    \item Estimate a call's time from its output length, and the input a trajectory resends.
+    \item Explain why the runtime must check a model's reply before acting on it.
+    \item Explain why the same request can bring different replies, even at temperature zero.
+    \item Decide what to do with a reply from its status and from what each check proves.
+    \item Estimate how long a call takes and how much input a long run sends.
   \end{enumerate}\endgroup
   \vspace{0.12cm}
   {\footnotesize\textcolor{midgray}{Running case: the repair agent's inspection call, read\_file("src/pool.py"), run on a real 0.5B model.}}\\[0.1cm]
@@ -399,7 +399,7 @@
       Approximate top-k missed the 1.0 for every index $\ge$ 10,240.\\[0.12cm]
       Fix: exact top-k, 32-bit.\\[0.15cm]
       \centering\mlsysphoto[trim=370 150 190 145,clip,width=\textwidth,height=2.7cm,keepaspectratio]{google-tpu-v4-board.jpg}\\[0.04cm]
-      {\scriptsize\textcolor{midgray}{Accelerator serving path: TPU v4 board.}\par}
+      {\scriptsize\textcolor{midgray}{Illustration: a TPU v4 board.}\par}
     \end{column}
   \end{columns}
   \mlsyscredit{Reproduction code: Anthropic, ``A postmortem of three recent issues,'' 2025 (excerpted). Photo: Norman P. Jouppi et al., CC BY 4.0, Wikimedia Commons. The Foundation Model, War Story 2.1.}
@@ -702,7 +702,7 @@
   \notecue{Watch for}{The 80\% is calculated from the recorded token counts and our reference rates. It was not timed on Azure's machines.}}
 \end{frame}
 
-\begin{frame}{How does re-sent input grow when turns double?}
+\begin{frame}{How does resent input grow when turns double?}
   \mlsysactivity{Predict}{2.5 min}
   \begin{columns}[c]
     \begin{column}{0.37\textwidth}
@@ -715,18 +715,18 @@
         30 turns: \textbf{892,500} tokens
       \end{mlsyscard}
       \vspace{0.08cm}
-      {\small At 60 turns, re-sent input grows:\\[0.04cm] \choice{A}{2$\times$}\quad \answerat{2}{B}{3.5$\times$}\quad \choice{C}{4$\times$}}
+      {\small At 60 turns, resent input grows:\\[0.04cm] \choice{A}{2$\times$}\quad \answerat{2}{B}{3.5$\times$}\quad \choice{C}{4$\times$}}
     \end{column}
     \begin{column}{0.59\textwidth}
       \centering
       \mlsyssteps[width=\textwidth,height=4.35cm,keepaspectratio]{resend60_step}{3}\\[0.02cm]
-      \uncover<3->{\footnotesize Re-sent input grows quadratically. With prefix reuse, fresh prefill grows linearly.}
+      \uncover<3->{\footnotesize Resent input grows quadratically. With prefix reuse, fresh prefill grows linearly.}
     \end{column}
   \end{columns}
   \mlsyscredit{The Foundation Model, Napkin Math 2.2 and equation 9 (scenario values); reference floors from equations 7 and 8. Derived.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  A code completion ends after one call, but an agent keeps going. The model remembers nothing between calls, so the runtime sends the whole history every time, and the history keeps growing. In this example, 30 turns send 892,500 tokens of input. Predict how many times larger the total is after 60 turns.
+  A code completion ends after one call, but an agent keeps going. The model remembers nothing between calls, so the runtime sends the whole history every time, and the history keeps growing. This is the 30-turn puzzle from Lecture 0, and the answer is 892,500 tokens of input. Now predict how many times larger the total is after 60 turns.
 
   \notecue{Check}{The answer is B. Doubling the turns doubles the number of times the first prompt is sent, and A would be right if nothing else were sent. The added history grows about fourfold, because there are twice as many turns and each carries about twice as much, and that is where C comes from. The total falls between the two. The green line shows a way to avoid the repeated work. With prefix reuse, a service keeps what it computed for the unchanged part of the prompt, so only new tokens need prefill. That work grows 1.9$\times$.}
 
@@ -784,11 +784,11 @@
 
 \begin{frame}{Takeaways}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.22cm}
-    \item A model call returns a proposal; the runtime validates, authorizes, executes, and observes.
-    \item Sampling reshapes candidates without testing them; only a recorded response replays exactly.
-    \item Read the status before the payload: only COMPLETED enters the candidate path.
-    \item Each check certifies one property; self-review adds none, and a mask guarantees only syntax.
-    \item One output token costs about 295 prompt tokens; resent history grows with the square of the horizon.
+    \item A model call returns a proposal, and nothing happens until the runtime acts on it.
+    \item Sampling settings change which reply is likely, but they never test whether it is right.
+    \item Read how a call ended before reading its text, because a truncated reply can look complete.
+    \item Each check proves one thing, so passing one says nothing about the others.
+    \item Writing one token takes about as long as reading 295, and long runs resend their history.
   \end{enumerate}\endgroup
   \note{%
   \mlsysnotemeta{1 min}{Core}%

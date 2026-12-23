@@ -200,7 +200,7 @@ def dls():
     ax.minorticks_off()
     ax.set_xlim(92, 0)
     ax.set_xlabel('Elbow angle (degrees; 0 is straight)', fontsize=FS)
-    ax.set_ylabel('Joint rate (rad/s)', fontsize=FS)
+    ax.set_ylabel('Joint-rate norm (rad/s)', fontsize=FS_S)
     ax.tick_params(labelsize=FS_S)
     save_slot(fig, 'dls.svg')
 dls()

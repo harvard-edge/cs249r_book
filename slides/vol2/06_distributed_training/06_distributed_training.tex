@@ -61,7 +61,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  This lecture is about splitting one training job across many GPUs. The split is needed because a large model does not fit on one GPU, and because one GPU would take too long. Every way of splitting relieves one pressure and creates another. The GPUs now have to send data to each other, wait for each other, or sit idle for part of each step. No method removes that overhead, but each one puts it in a different place, so the design question is where it does the least harm.
+  Lecture 5 took the split of a model as given and priced the traffic that it creates. Now we choose the split ourselves. A split is needed because a large model does not fit on one GPU, and because one GPU would take too long. Every way of splitting relieves one pressure and creates another. The GPUs now have to send data to each other, wait for each other, or sit idle for part of each step. No method removes that overhead, but each one puts it in a different place, so the design question is where it does the least harm.
 
   Our main example is a 175-billion-parameter model on 1,024 GPUs. It begins the lecture with a plan that cannot fit in memory. It ends with a plan that fits and, in the chapter's step model, reaches 81\% of ideal scaling.
 
@@ -105,7 +105,7 @@
   \mlsyscredit{Photo: FritzchensFritz (CC0), Wikimedia Commons. Goyal et al. 2017, ``Accurate, Large Minibatch SGD,'' \S1, \S4.3, \S5.5 (8 to 352 GPUs, about 90\% scaling efficiency). Distributed Training, War Story 6.1.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    In 2017, Facebook AI Research asked how quickly a standard image classifier, ResNet-50, could be trained (Goyal et al., 2017). The baseline was one server with eight P100 GPUs, the chip in the photograph. It made 90 epochs, or passes over the ImageNet training images, in 29 hours. The team then used 32 such servers, for 256 GPUs in all, and finished in one hour.
+    In 2017, Facebook AI Research asked how quickly a standard image classifier, ResNet-50, could be trained (Goyal et al., 2017). The baseline was one server with eight P100 GPUs, the chip in the photograph, from the same Pascal generation as the GPUs Uber used. It made 90 epochs, or passes over the ImageNet training images, in 29 hours. The team then used 32 such servers, for 256 GPUs in all, and finished in one hour.
 
     Each GPU still processed 32 images per step, as before. The global batch, which is the number of images all the GPUs process together before one update, therefore grew from 256 to 8,192. The network kept up as well. Gradients traveled while the backward pass was still running, so much of the transfer was hidden behind computation, and throughput stayed near 90\% of ideal.
 
@@ -161,7 +161,7 @@
   \mlsyscredit{Photos: Pokiiri (CC BY-SA 4.0); ChrisDag (CC BY 2.0); Wikimedia Commons. Numbers: Distributed Training, Definition 6.1, Napkin Math 6.7, \S6.5.3.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    ResNet-50 fits on one GPU, so that team split the work only to save time. A large language model leaves no such choice. Our example for the rest of the lecture is the 175-billion-parameter model from Lectures 1 and 2.
+    ResNet-50 fits on one GPU, so that team split the work only to save time. A large language model leaves no such choice. Our example for the rest of the lecture is the 175-billion-parameter model we have followed since Lecture 1.
 
     Training it takes more memory than the weights alone. Each parameter also needs a gradient, a high-precision master copy of the weight, and two running averages kept by the Adam optimizer. Together these take 16 bytes per parameter, and we call them the training state. For this model the state is 2,800 GB. One H100 holds 80 GB, so at least 35 GPUs are needed only to store it.
 
@@ -198,10 +198,10 @@
       \small
       By the end of today, you will be able to:\\[0.08cm]
       \begin{itemize}\setlength{\itemsep}{0.08cm}
-        \item Compute scaling efficiency; find the scaling wall.
-        \item Judge when a bigger batch or a looser barrier helps.
-        \item Size sharded state and a pipeline bubble.
-        \item Place tensor, pipeline, and data parallelism on tiers.
+        \item Compute scaling efficiency and explain why it falls.
+        \item Judge when a larger batch or less waiting helps.
+        \item Calculate a split's memory per GPU and idle time.
+        \item Decide which links carry each kind of parallelism.
       \end{itemize}
     \end{column}
     \begin{column}{0.33\textwidth}
@@ -217,7 +217,7 @@
     \mlsysnotemeta{1.5 min}{Core}%
     If more GPUs shorten the computation but leave a 14-second transfer in place, copying the model everywhere cannot be the whole answer. The question for the lecture is therefore how one job should be divided across 1,024 GPUs.
 
-    The four goals follow the order in which we answer it. We first copy the model onto every GPU and find where that stops paying. We then ask how large the batch can usefully grow, and what it costs to wait for slow GPUs. Next we divide the model itself, first its stored state and then its computation. Finally we put the pieces together on a real cluster and decide which links carry which traffic.
+    We first copy the model onto every GPU and find where that stops paying. We then ask how large the batch can usefully grow, and what it costs to wait for slow GPUs. Next we divide the model itself, first its stored state and then its computation. Finally we put the pieces together on a real cluster and decide which links carry which traffic.
 
     In the terms of Lecture 1's Fleet Law, today concerns two parts of a training step, the time spent communicating and the time spent waiting for others.
   }
@@ -916,7 +916,7 @@ model = FSDP(model, sharding_strategy=
   \safeimg[width=0.92\textwidth,height=3.8cm,keepaspectratio]{recomp_bars.pdf}\\[0.15cm]
   {\small Selective recomputation reruns only cheap, large tensors (softmax, dropout), for a few percent.}\\[0.2cm]
   {\footnotesize\texttt{y = torch.utils.checkpoint.checkpoint(block, x, use\_reentrant=False)}}
-  \mlsyscredit{Distributed Training, \S6.3.1 (compute phase); Chen et al. 2016; Korthikanti et al. 2023. Code: PyTorch torch.utils.checkpoint docs.}
+  \mlsyscredit{1.1 TB and 19 GB: the whole 175B model, four sequences. Distributed Training, \S6.3.1 (compute phase); Chen et al. 2016; Korthikanti et al. 2023. Code: PyTorch torch.utils.checkpoint docs.}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
     Even a good plan can run short of memory, because training must also keep activations for the backward pass. For the whole 175B model with four sequences, they come to about 1.1 TB. Activation checkpointing, which we relied on in the ZeRO-3 test, stores only a few of them and recomputes the rest when they are needed. That brings the total down to about 19 GB.
@@ -1029,17 +1029,17 @@ model = FSDP(model, sharding_strategy=
 \begin{frame}{Takeaways}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.2cm}
-    \item Replicas reproduce one-device SGD; their AllReduce stays near $2M$, so efficiency hits a wall.
-    \item The slowest worker sets each synchronous step, and the critical batch caps useful replicas.
-    \item ZeRO and FSDP fit the state by sending up to 1.5$\times$ the bytes and gathering every layer.
-    \item Pipelines idle $(p-1)/(m+p-1)$; tensor parallelism needs the NVLink domain.
-    \item A plan is one point $DP \times PP \times TP$ that fits memory, batch, and every tier.
+    \item Adding GPUs shortens the computation but not the gradient exchange.
+    \item Past the critical batch size, adding model copies saves few training steps.
+    \item Sharding makes a large model fit but can send 1.5 times the bytes.
+    \item Tensor parallelism belongs on the fast links inside a node, while pipeline stages can span nodes.
+    \item A good plan fits in memory and gives the most frequent traffic the fastest link.
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These five points make one argument. Copying the model is the simplest plan, and the first two points say what stops it. The gradient exchange never gets shorter, the slowest worker sets the pace, and the batch eventually stops helping.
+    These five points make one argument. Copying the model is the simplest plan, and the first two points say what stops it. The gradient exchange never gets shorter, and a larger batch eventually stops helping. The slowest worker also sets the pace of every step.
 
-    The next two describe how to divide the model and what that costs. Sharding pays in traffic, pipelines pay in idle time, and tensor parallelism works only where the links are fast.
+    The next two describe how to divide the model and what that costs. Sharding pays in traffic, and pipelines pay in idle time while they fill and drain. Tensor parallelism exchanges data in every layer, so a slow link would cost more time than the split saves.
 
     The last point is that these choices must be made together. A plan that fits in memory but overloads a link will be slow, and a plan that runs fast with too large a batch will waste its samples.
   }
@@ -1054,7 +1054,7 @@ model = FSDP(model, sharding_strategy=
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Optional}%
-    These questions have no settled answer, and each one tests a rule from today. If NVLink reaches across several servers, tensor parallelism can spread wider, but it is less clear what the other splits should do. Llama 3 used its GPUs less efficiently in order to use more of them, so the second question asks how much finishing sooner is worth. The third asks whether a cluster of unequal machines would make waiting so costly that stale updates become worthwhile.
+    Each of these questions tests a rule from today. If NVLink reaches across several servers, tensor parallelism can spread wider, but it is less clear what the other splits should do. Llama 3 used its GPUs less efficiently in order to use more of them, so the second question asks how much finishing sooner is worth. The third asks whether a cluster of unequal machines would make waiting so costly that stale updates become worthwhile.
 
     \notecue{Teach}{Skip this slide in a short session, or assign one question as a brief written reflection.}
   }
@@ -1073,7 +1073,7 @@ model = FSDP(model, sharding_strategy=
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    The chapter works through the calculations in this lecture, and sections 6.3 to 6.6 are the most useful to reread. Redoing the pipeline exercise for 16 stages is good practice, because the bubble formula from today gives a way to check the answer. The interactive figures help with the schedules, which are easier to follow when they move. Among the papers, Goyal et al.\ is a good place to begin, since it describes the run that opened the lecture.
+    The chapter works through the calculations in this lecture, and sections 6.3 to 6.6 are the most useful to reread. Redoing the pipeline exercise for 16 stages is good practice, because the bubble formula from today gives a way to check the answer. The interactive figures help with the schedules, which are easier to follow when they move. Among the papers, McCandlish et al.\ explains the critical batch, and Narayanan et al.\ shows how NVIDIA combined the three splits.
   }
 \end{frame}
 

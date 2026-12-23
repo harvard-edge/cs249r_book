@@ -54,7 +54,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   The last lecture connected the GPUs to one another. This lecture asks what feeds them. A training fleet reads its data from storage, and it saves its progress back to storage so that a failure does not erase weeks of work. If reading is too slow, the GPUs sit idle, and faster GPUs do not help because they wait for the same data. If saving is too slow, training stops for a long time at every save.
 
-  One job runs through the whole lecture. It trains a language model with 175 billion parameters for 30 days on 2,048 H100 GPUs, housed in 256 nodes of eight. We want to know how fast storage must feed and save that fleet.
+  One job runs through the whole lecture. It trains the 175-billion-parameter model we have followed since Lecture 1, this time for 30 days on 2,048 H100 GPUs, housed in 256 nodes of eight. We want to know how fast storage must feed and save that fleet.
 
   \notecue{Teach}{The full lecture takes 71 minutes. Skipping the Optional slides saves 13 minutes and leaves 58 minutes of Core material, which needs further trimming for a 50-minute session.}
 }
@@ -75,7 +75,7 @@
   \begin{columns}[c]
     \begin{column}{0.42\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=3.4cm,keepaspectratio]{nvidia-h100-pcie-four.jpg}\\[0.1cm]
-      {\footnotesize\textcolor{midgray}{H100 accelerators. Each of the job's 256 nodes holds eight.}}
+      {\footnotesize\textcolor{midgray}{H100 GPUs (PCIe cards shown). Each of the job's 256 nodes holds eight.}}
     \end{column}
     \begin{column}{0.55\textwidth}
       \begin{mlsyscard}{mlsysaccent}
@@ -148,10 +148,10 @@
     \begin{column}{0.66\textwidth}
       \small
       \begin{itemize}\setlength{\itemsep}{0.06cm}
-        \item Size required input bandwidth and find the limiting pipeline stage.
+        \item Calculate the input bandwidth a fleet needs and find the stage that limits it.
         \item Explain why millions of small files starve a fast file system.
-        \item Plan a sub-second checkpoint pause that still restores cleanly.
-        \item Price data placement by total delivery cost.
+        \item Plan a checkpoint that pauses training for under a second and can still be restored.
+        \item Compare storage choices by the total cost of delivery.
       \end{itemize}
       \vspace{0.02cm}
       {\scriptsize\textcolor{midgray}{Running case: 175B model, 256 nodes $\times$ 8 H100s, 30 days, 6 TB read, 10.6 PB written.}}
@@ -788,7 +788,7 @@ dcp.save(state, checkpoint_id="ckpt/31000")
   \mlsyscredit{Data Storage, \S4.11 fallacies and pitfalls.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Each of these four claims sounds reasonable, and each may even hold on a single machine. Decide whether each one holds for a large fleet, and say why.
+    An engineer who has worked only on a single machine could easily believe all four of these claims. Decide whether each one holds for a large fleet, and say why.
 
     \notecue{Check}{All four are false. Small files are a problem because every open goes to the metadata server, which is overloaded long before the drives are busy. Average bandwidth is the wrong size for checkpoints because all nodes write at once, and the burst can be 10 times the average or more.
 
@@ -834,17 +834,17 @@ dcp.save(state, checkpoint_id="ckpt/31000")
 \begin{frame}{Takeaways}
   \normalsize
   \begin{itemize}\setlength{\itemsep}{0.18cm}
-    \item Tiers quote bandwidth at different scopes; 5\% misses at 100$\times$ cost 83\% of the rate.
-    \item Required bandwidth is consumers $\times$ batch bytes $\div$ compute time, at the slowest stage.
-    \item Shards amortize file opens; the metadata server saturates before the bytes do.
-    \item A checkpoint writes each byte once, pauses for the local write, and counts at its manifest.
-    \item Versioned, keyed writes make replay safe; price placement by the whole delivery bill.
+    \item When a miss is 100 times slower than a hit, even a few misses take most of the time.
+    \item Required bandwidth is the number of GPUs loading data times batch bytes, divided by compute time.
+    \item Packing samples into large files keeps opens from overloading the metadata server.
+    \item A checkpoint can be restored only once its manifest, the list of its parts, is published.
+    \item Choose where to keep data by the full cost of delivering it, not the price per gigabyte.
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    These five points follow the order of the lecture. A bandwidth figure means little until we know who shares it, and a few slow misses can take most of the time. What the GPUs demand comes from a short equation, and the slowest stage decides what they receive. Large shards protect the metadata server.
+    The first three points are about feeding the fleet. A fast tier helps only if nearly every read finds its data there. The equation in the second point gives what the GPUs demand, and the slowest stage of the path decides what they receive. Large files, or shards, let the data servers work at full speed.
 
-    A checkpoint is written once, locally first, and it counts only when its manifest is published. Finally, data that is versioned and written under fixed keys can be replayed safely, and the right place to keep it depends on the whole bill, not on the price per gigabyte.
+    The fourth point is about saving. Training pauses only for the local write, but until the manifest exists, the job must keep its previous checkpoint. The last point is about cost, which includes egress fees and idle GPUs as well as storage. Whatever tier we choose, data that is versioned and written under fixed keys can be replayed safely.
   }
 \end{frame}
 

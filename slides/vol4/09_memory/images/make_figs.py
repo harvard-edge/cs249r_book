@@ -326,7 +326,7 @@ def ray_grid():
         if step >= 3:
             b.append(t(x0 + 7.5 * cs, y0 + 4 * cs + 34, 'return', 27, SLATE, weight='bold'))
             b.append(t(x0 + 10.2 * cs, y0 + 4 * cs + 34, 'behind: still t0', 27, SLATE, weight='bold'))
-            b.append(t(x0 + 10 * cs, y0 + ray_row * cs - 12, 'unknown', 26, SLATE, weight='bold', halo=True))
+            b.append(t(x0 + 10 * cs, y0 + ray_row * cs - 12, 'not renewed', 26, SLATE, weight='bold', halo=True))
         if step >= 4:
             b.append(t(466, 378, 'Unknown and expired cells count as obstacles.', 28, SLATE, weight='bold'))
         svg(f'ray_grid_step{step}.svg', '\n'.join(b), w=860, h=395)

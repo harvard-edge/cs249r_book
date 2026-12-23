@@ -121,7 +121,7 @@
   \safeimg[width=0.90\textwidth,height=2.85cm,keepaspectratio]{recall_int8.pdf}\\[0.16cm]
   {\Large\bfseries\textcolor{mlsysaccent}{Why does INT8 help more at large batch?}}\\[0.10cm]
   \uncover<2->{{\small Each batch size runs into a different limit. Today explains both.}}
-  \mlsyscredit{Model Compression, table 13: batch one modeled from an engine profile; large batch from MLPerf Inference against a modeled FP32 rate.}
+  \mlsyscredit{Model Compression, table 12: batch one modeled from an engine profile; large batch from MLPerf Inference against a modeled FP32 rate.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     We already have a hardware puzzle of our own, left over from Lecture 10b. There we converted ResNet-50 to 8-bit integers and ran it on an H100. With one image at a time, the pass became only 1.3 times faster. With large batches, throughput rose 5.9 times. The chip and the weights were the same in both cases. Before reading on, recall what might make the difference.
@@ -138,10 +138,10 @@
   \vspace{-0.1cm}
   {\normalsize By the end of today you will be able to:}\\[0.25cm]
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-    \item Explain why accelerators are built around reuse of fetched data.
-    \item Compute a chip's ridge point for each number format.
-    \item Place a layer on the roofline and name the lever that moves it.
-    \item Bound a whole job's speedup with Amdahl's law, and name the resource a workload exhausts first.
+    \item Explain why accelerators try to use each fetched value many times.
+    \item Compute a chip's ridge point, where its limit changes from memory to arithmetic.
+    \item Place a layer on the roofline and decide what would speed it up.
+    \item Use Amdahl's law to estimate how much a faster chip speeds up a whole job.
   \end{enumerate}\endgroup\par\vspace{0.2cm}
   \threadstrip{0}{1}{0}{0}{1}
   \note{%
@@ -168,7 +168,7 @@
   \begin{columns}[c,onlytextwidth]
     \begin{column}{0.48\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=4.5cm,keepaspectratio]{nvidia-h100-pcie.jpg}\\[0.1cm]
-      {\footnotesize\textcolor{midgray}{An H100 card}}
+      {\footnotesize\textcolor{midgray}{PCIe card shown; the numbers are for the SXM module}}
     \end{column}
     \begin{column}{0.48\textwidth}
       \centering
@@ -220,11 +220,11 @@
   \mlsyscredit{Hardware Acceleration, figure 4 and \S11.2.3, after Horowitz 2014 (45 nm estimates).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    We can put a price on the trip. In 2014 Mark Horowitz of Stanford published energy estimates for the basic steps of computing, and we first used them in Lecture 6. Each grid line on this chart is a factor of ten. An FP32 multiply costs 3.7 picojoules, and reading a value from a small on-chip SRAM costs about the same. Now predict the cost of reading that value from off-chip DRAM. Is it closest to 2, 20, or 200 multiplies?
+    We can put a price on the trip with the energy estimates that Mark Horowitz of Stanford published in 2014. Lecture 10b used them to compare a DRAM read with INT8 arithmetic, which is very cheap. Here we compare it with FP32 arithmetic and with memory on the chip. Each grid line on this chart is a factor of ten. An FP32 multiply costs 3.7 picojoules, and reading a value from a small on-chip SRAM costs about the same. Now predict the cost of reading that value from off-chip DRAM. Is it closest to 2, 20, or 200 multiplies?
 
     \notecue{Check}{It is closest to 200. One DRAM read costs 640 picojoules, as much as 173 multiplies. Since SRAM costs about one multiply, 20 seems a generous guess for the next memory out. But DRAM is on another chip, and leaving the chip is the expensive part.}
 
-    \notecue{Watch for}{Lecture 6 gave this ratio as 139, because it compared the read with a multiply and an add together.}
+    \notecue{Watch for}{The ratio depends on the arithmetic. Lecture 6 gave 139, because it counted a multiply and an add together, and Lecture 10b gave about 2,100 for an INT8 multiply-accumulate.}
 
     \notecue{Teach}{Take a show of hands on 2, 20, and 200 before showing the DRAM bar.}
   }
@@ -310,9 +310,9 @@
   \mlsyscredit{Hardware Acceleration, Napkin Math 11.1 (a deliberately naive baseline).}
   \note{%
     \mlsysnotemeta{3 min}{Optional}%
-    We can now estimate what this reuse is worth. Suppose a DRAM access costs 640 picojoules and one multiply-accumulate, or MAC, costs about 1. The naive design keeps nothing on the chip. For every MAC it loads two inputs and the running sum, and then writes the sum back. The systolic array is 128 cells wide, so it loads two values and uses them for 128 MACs. Work out the energy per MAC for each design.
+    We can now estimate what this reuse is worth. Suppose a DRAM access costs 640 picojoules and one multiply-accumulate, or MAC, costs about 1, between the INT8 and FP32 costs in Lecture 10b. The naive design keeps nothing on the chip. For every MAC it loads two inputs and the running sum, and then writes the sum back. The systolic array is 128 cells wide, so it loads two values and uses them for 128 MACs. Work out the energy per MAC for each design.
 
-    \notecue{Check}{The naive design makes 4 accesses per MAC, which comes to 2,561 picojoules. If you got less, check that you counted the write as well as the 3 loads. The systolic array spreads 2 accesses over 128 MACs, which adds 10 picojoules to the 1 for arithmetic. The multiplier is the same in both, so the whole 233-fold difference comes from moving less data.}
+    \notecue{Check}{The naive design makes 4 accesses per MAC, which comes to 2,561 picojoules. The systolic array spreads 2 accesses over 128 MACs, which adds 10 picojoules to the 1 for arithmetic. The multiplier is the same in both, so the whole 233-fold difference comes from moving less data.}
 
     \notecue{Watch for}{Real processors do better than this baseline, because they have caches and registers. The ratio shows the value of reuse, not the advantage of a TPU over a CPU.}
 
@@ -874,10 +874,10 @@
 
 \begin{frame}{Takeaways}
   \begingroup\normalsize\begin{enumerate}\setlength{\itemsep}{0.3cm}
-    \item Moving a value costs far more than computing on it; accelerators win by reuse, in arrays and on-chip memory.
-    \item The ridge is peak over bandwidth, one per number format. The FP16 ridge has doubled since 2017.
-    \item Below the ridge, only fewer bytes or more reuse help; above it, only a faster datapath.
-    \item Work outside the fast path caps the whole job, and each workload exhausts a different resource first.
+    \item Moving a value costs far more than computing on it, so accelerators reuse each value many times.
+    \item The ridge point, peak rate divided by bandwidth, is the reuse a chip needs to stay busy.
+    \item Fewer bytes help a layer below the ridge, and only faster arithmetic helps a layer above it.
+    \item Work that stays off the accelerator limits how much a faster chip can speed up the job.
   \end{enumerate}\endgroup
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
@@ -914,7 +914,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    The chapter sections listed here cover this lecture. The five worked examples are worth doing by hand, because they are the calculations we did in class. The interactive figures let you step through the systolic array, the sparse selector, and the H100 roofline.
+    The five worked examples in the chapter are worth doing by hand, because they are the calculations we did in class. The interactive figures let you step through the systolic array, the sparse selector, and the H100 roofline.
 
     Among the papers, Jouppi and colleagues describe the first TPU, and Williams and colleagues introduce the roofline. Sze and colleagues survey the ways chips reuse data, which prepares you for the next lecture. Horowitz is the source of the energy figures.
 
