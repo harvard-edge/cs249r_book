@@ -5,7 +5,7 @@
 import {bookVolume} from '../../../../src_shared/volume.mjs';
 import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, isByokCleared, KEY_NOT_CLEARED, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
 import { DropdownHandler } from './dropdown-handler.js';
@@ -763,13 +763,12 @@ export class SettingsManager {
     };
     
     this.saveSettings(this.settings.customAPI);
-    if (typeof clearByokConfig === "function") {
-      this.isSyncingByok = true;
-      try { clearByokConfig(); } finally { this.isSyncingByok = false; }
-    }
+    this.isSyncingByok = true;
+    try { clearByokConfig(); } finally { this.isSyncingByok = false; }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
     
-    showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
+    if (isByokCleared()) showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
+    else showPopover(this.shadowEle, KEY_NOT_CLEARED, "error", 8000);
   }
 
   // Applies and stores the service, then tells the reader panel. Returns false,

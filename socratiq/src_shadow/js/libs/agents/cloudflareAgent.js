@@ -336,9 +336,6 @@ function translateLegacyQuizFormat(legacyParams) {
     model: 'openai/gpt-oss-120b',
     temperature: 0.7,
     metadata: {
-      chapterId: legacyParams.chapterId,
-      sectionId: legacyParams.sectionId,
-      saveToDb: legacyParams.saveToDb,
       context: legacyParams.context
     }
   };
@@ -411,7 +408,16 @@ function getCurrentSettings() {
   return CustomAPIAdapter.getRuntimeSettings();
 }
 
-// Identifies the service that the next request would use.
+// Names the service that the next request would use, without its key, so the name can
+// be stored.
+export function serviceName() {
+  const { enabled, provider, endpoint } = getCurrentSettings().customAPI ?? {};
+  if (!enabled) return 'shared';
+  return [provider, URL.canParse(endpoint) ? new URL(endpoint).host : ''].join(' ').trim();
+}
+
+// Identifies the service that the next request would use. The result holds the
+// reader's key: compare it, but never store or show it.
 export function currentService() {
   const { enabled, provider, endpoint, model, apiKey } = getCurrentSettings().customAPI ?? {};
   return enabled ? JSON.stringify([provider, endpoint, model, apiKey]) : 'shared';

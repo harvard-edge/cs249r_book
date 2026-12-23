@@ -93,13 +93,16 @@ import {
   tryMultipleProvidersStream,
   tryMultipleProvidersSingle,
   currentService,
+  serviceName,
 } from "./libs/agents/cloudflareAgent.js";
+import { quizTypeOf } from "./components/quiz/quiz-storage.js";
 import { renderMermaidDiagram, renderMermaidFlow } from "./libs/diagram/mermaid.js";
 import { initializeSocratiqDB, setDBInstance, verifyStores, getDBInstance } from "./libs/utils/indexDb.js";
 import { SpacedRepetitionModal } from "./components/spaced_repetition/spaced-repetition-modal-handler.js";
 import { initializeImageZoom } from "./components/img_modals/imageModal.js";
 import { initializeOnboarding } from "./components/onboarding/socratiq-onboarding.js";
 import { enableTooltip } from "./components/tooltip/tooltip.js";
+import { removeFromAddress, scrollToLinkedPassage } from "./components/tooltip/followed-link.js";
 import { reinitializeButtonListeners } from "./components/quiz/create_quiz_button_grp.js";
 import { extractTOCWithDebug, getTOCFromChapterMap, shouldExtractTOC } from "./libs/utils/tocExtractor.js";
 import { reportPDF } from "./reports/reading-pdf.js";
@@ -289,13 +292,6 @@ async function initializeApplication(isReEntry) {
         }
       }
     }, 500);
-    const params = new URLSearchParams(embeddedMode ? "" : window.location.search);
-    const x = params.get("x");
-    const y = params.get("y");
-    const scrollTo = params.get("scroll-to");
-
-    window.scrollParams = { x, y, scrollTo };
-
     if (document.readyState === "loading") {
       await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
     }
@@ -458,7 +454,6 @@ async function inject() {
             "#socratiq-meditation-modal",
             ".stats-modal",
             "#socratiq-knowledge-graph-modal",
-            "#spacedRepetitionModal",
             "#context-menu",
             ".at-mentions-dropup",
           ];
@@ -493,17 +488,11 @@ async function inject() {
               openOverlay.style.display = "";
               return;
             }
-            if (openOverlay.id === "spacedRepetitionModal") {
-              openOverlay.classList.add("hidden");
-              openOverlay.classList.remove("open", "show", "active");
-              openOverlay.style.display = "none";
-              return;
-            }
             const closeBtn =
               openOverlay.id === "socratiq-knowledge-graph-modal"
                 ? openOverlay.querySelector(":scope > div > button")
                 : openOverlay.querySelector(
-                    "#close-btn, #close-btn2, #closeModal, #close-quiz-modal, #closeModal_sr, #closeButtonHelpModal, #closeHelpModal, #closeQuizModal, #closeReviewModal, #closeDeckModal, #closeSearchModal, #closeEditModal, .close-button, .close-modal, .modal-close, [data-close-modal], .close-modal-btn, .close"
+                    "#close-btn, #close-btn2, #closeModal, #close-quiz-modal, #closeButtonHelpModal, #closeHelpModal, #closeQuizModal, .close-button, .close-modal, .modal-close, [data-close-modal], .close-modal-btn, .close"
                   );
             if (closeBtn && typeof closeBtn.click === "function") {
               closeBtn.click();
@@ -559,7 +548,7 @@ async function inject() {
 
     addToolTips();
 
-    handleScrollToElement();
+    scrollToLinkedPassage().catch(error => console.error("Could not scroll to the source:", error));
   } catch (error) {
     throw error;
   }
@@ -570,81 +559,6 @@ function addToolTips() {
   const newChatBtn = shadowRoot.querySelector('#new-chat-btn');
   enableTooltip(spacedRepBtn, "Create flashcards", shadowRoot);
   enableTooltip(newChatBtn, "Start a new chat", shadowRoot);
-}
-
-// Remove the query, so a reload or a copied link does not scroll again. This also
-// removes any #fragment.
-function normalizeUrlAfterScroll() {
-  setTimeout(() => {
-    const currentUrl = window.location.href;
-    const cleanUrl = window.location.pathname;
-
-    if (currentUrl.includes('?')) {
-      window.history.replaceState({}, '', cleanUrl);
-    }
-  }, 10);
-}
-
-// Scroll to the place a link asked for: ?x=&y= is a position, ?scroll-to= a paragraph ID.
-// Paragraph IDs are added while the page loads, so look for one several times.
-function handleScrollToElement() {
-  if (!window.scrollParams) {
-    return;
-  }
-
-  const { x, y, scrollTo } = window.scrollParams;
-
-  if (x && y) {
-    window.scrollTo(parseInt(x, 10), parseInt(y, 10));
-
-    normalizeUrlAfterScroll();
-
-    return;
-  }
-
-  if (scrollTo) {
-    const attemptScroll = (attempts = 0, maxAttempts = 15) => {
-      const escapedScrollTo = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(String(scrollTo)) : String(scrollTo);
-      const targetElement = document.querySelector(`[data-fuzzy-id="${escapedScrollTo}"]`);
-
-      if (targetElement) {
-        targetElement.scrollIntoView({
-          behavior: 'smooth',
-          block: 'center'
-        });
-
-        normalizeUrlAfterScroll();
-
-        return;
-      }
-
-      if (attempts < maxAttempts) {
-        setTimeout(() => attemptScroll(attempts + 1, maxAttempts), 10);
-      } else {
-        console.warn(`Could not find element with ID: ${scrollTo} after ${maxAttempts} attempts`);
-        // Older links may hold an element ID, a name or a class instead.
-        const byId = document.getElementById(scrollTo);
-        const fallbackElement =
-          byId ||
-          document.querySelector(`[name="${escapedScrollTo}"]`) ||
-          document.querySelector(`.${escapedScrollTo}`);
-        if (fallbackElement) {
-          fallbackElement.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center'
-          });
-
-          normalizeUrlAfterScroll();
-
-          return;
-        }
-
-        console.warn(`No element found with any selector for: ${scrollTo}`);
-      }
-    };
-
-    attemptScroll();
-  }
 }
 
 function ensureButtonsInitialized() {
@@ -683,7 +597,7 @@ async function loadContentAndRetrieveDetails(shadowEle) {
 
   if (sharedContent) {
     try {
-      window.history.replaceState({}, "", window.location.pathname);
+      removeFromAddress('shared_messages');
 
       const decodedContent = JSON.parse(decodeURIComponent(sharedContent));
 
@@ -1107,10 +1021,12 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
       new_ans = NO_QUIZZES_MESSAGE;
     } else {
       let prompt = getConfig_progress_report.get_field("prompt");
+      // An evaluation that one AI service wrote is not sent to another.
+      const service = serviceName();
       prompt = fillPromptTemplate(prompt, {
         progress_report: text,
         previous_evaluation:
-          lastReport?.content || "This is your first progress report.",
+          (lastReport?.metadata?.service === service && lastReport.content) || "This is your first progress report.",
       });
 
       let messages = [];
@@ -1150,6 +1066,7 @@ async function handleProgressReport(text, xyChart, quadrantChart, ele = "") {
           originalText: text,
           metadata: {
             model: llm_model,
+            service,
             timestamp: Date.now(),
           },
         };
@@ -1443,19 +1360,11 @@ async function generateQuiz(params, passage) {
 // viewport metadata in chat history. The saved prompt is passage text only.
 const quizCaptures = new WeakMap();
 
-// The flashcard deck that was selected when Study tools loaded. New section
-// quizzes carry its title as a label. The quiz history does not use it.
-let selectedChapter = {};
-setTimeout(() => {
-  try {
-    selectedChapter = JSON.parse(localStorage.getItem('current_chapter') || '{}');
-  } catch (error) {
-    console.error('Error loading chapter info:', error);
-  }
-}, 100);
-
-async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, context, contentWithSources}) {
+async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, quizType, context, contentWithSources}) {
   const summative = type === 'summative';
+  // A quiz that is made again at another difficulty keeps its type.
+  const oldForm = ele?.querySelector('form[data-quiz]');
+  quizType ??= oldForm ? quizTypeOf(oldForm, title) : 'section';
   const capture = quizCaptures.get(ele) ?? {context, sources: contentWithSources ?? context?.content?.sources};
   const passage = quizPassage(text, capture.sources);
   const config = summative ? getConfig_summative : getConfig_quiz;
@@ -1463,13 +1372,7 @@ async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, co
   config.set_field('prompt', (tempDifficultyLevel || SYSTEM_PROMPT) + '\n\n' + config.get_field('prompt'));
   config.set_field('quote', text);
   const params = config.return_all_fields();
-  const chapterInfo = selectedChapter || {};
-  const chapterTitle = summative ? '' : 'Chapter ' + (chapterInfo.chapter || '1') + ': ' + (chapterInfo.title || 'UNKNOWN');
-  if (!summative) {
-    if (capture.context) params.context = capture.context;
-    params.chapterId = chapterTitle;
-    params.sectionId = title || chapterInfo.title || 'UNKNOWN';
-  }
+  if (!summative && capture.context) params.context = capture.context;
 
   const clone = get_message_element(shadowRoot, 'ai', ele);
   quizCaptures.set(clone, capture);
@@ -1487,7 +1390,7 @@ async function handleQuizAction({text, title, ele, tempDifficultyLevel, type, co
   if (validQuiz(questions)) {
     showQuiz(clone);
     if (!ele) scrollToTopSmooth(shadowRoot);
-    await ini_quiz(clone, questions, title, chapterTitle, '', capture.sources, capture.context);
+    await ini_quiz(clone, questions, title, {sources: capture.sources, context: capture.context, quizType});
     if (offline) injectOfflineWarning(clone);
   } else {
     // Do not render a submit button or record an empty quiz as an attempt.
@@ -1612,79 +1515,6 @@ export function setListeners() {
 
   // Clicks on source links are handled in components/tooltip/persistentTooltip.js.
 
-  function scrollToPosition(position) {
-    if (position && position > 0) {
-      window.scrollTo({
-        top: position,
-        behavior: 'smooth'
-      });
-    }
-  }
-
-  // A source link to another page passes its scroll position in the address, or in
-  // session storage if the address has none.
-  window.addEventListener('load', () => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const scrollToParam = urlParams.get('scrollTo');
-
-    if (scrollToParam) {
-      const position = parseFloat(scrollToParam);
-
-      if (position > 0) {
-        waitForPageReady(position, () => {
-          scrollToPosition(position);
-          const newUrl = new URL(window.location);
-          newUrl.searchParams.delete('scrollTo');
-          window.history.replaceState({}, '', newUrl.toString());
-        });
-      }
-    } else {
-      const storedPosition = sessionStorage.getItem('scrollToPosition');
-
-      if (storedPosition) {
-        const position = parseFloat(storedPosition);
-
-        if (position > 0) {
-          waitForPageReady(position, () => {
-            scrollToPosition(position);
-            sessionStorage.removeItem('scrollToPosition');
-          });
-        }
-      }
-    }
-  });
-
-  // Wait about ten seconds for the page to be tall enough to scroll that far, then
-  // scroll anyway.
-  function waitForPageReady(position, callback) {
-    let attempts = 0;
-    const maxAttempts = 20;
-    const checkInterval = 500;
-
-    function checkReady() {
-      attempts++;
-
-      const documentHeight = document.documentElement.scrollHeight;
-      const bodyHeight = document.body.scrollHeight;
-      const windowHeight = window.innerHeight;
-      const hasContent = documentHeight > windowHeight || bodyHeight > windowHeight;
-
-      if (hasContent && position < documentHeight && position > 0) {
-        callback();
-        return;
-      }
-
-      if (attempts >= maxAttempts) {
-        callback();
-        return;
-      }
-
-      setTimeout(checkReady, checkInterval);
-    }
-
-    setTimeout(checkReady, 1000);
-  }
-
   const quizButton = shadowRoot.querySelector('#quiz-button');
   const quizModal = shadowRoot.querySelector('#quizModal');
   const closeQuizModal = shadowRoot.querySelector('#close-quiz-modal');
@@ -1772,6 +1602,7 @@ export function setListeners() {
       const aiActionEvent = new CustomEvent('aiActionCompleted', {
         detail: {
           type: 'summative',
+          quizType: 'cumulative',
           text: extractionResult.text,
           title: title,
           sectionId: 'cumulative-content',

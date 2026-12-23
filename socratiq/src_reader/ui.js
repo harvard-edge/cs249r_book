@@ -24,6 +24,8 @@ import {
   readActiveByokConfig,
   saveByokConfig,
   clearByokConfig,
+  isByokCleared,
+  KEY_NOT_CLEARED,
   startOpenRouterPKCE,
   completeOpenRouterPKCE,
   validateByokKeyFormat,
@@ -469,7 +471,8 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
   byokDisconnectBtn?.addEventListener('click', () => {
     clearByokConfig();
     refreshByokUI();
-    byokStatusNode.textContent = 'Switched back to the free shared model. Personal key cleared.';
+    byokStatusNode.textContent = isByokCleared()
+      ? 'Switched back to the free shared model. Personal key cleared.' : KEY_NOT_CLEARED;
   });
 
   const handleByokChanged = () => refreshByokUI();
@@ -483,7 +486,9 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
         refreshByokUI();
         if (byokStatusNode) byokStatusNode.textContent = 'Connected via OpenRouter SSO for this session.';
       }
-    }).catch(() => {});
+    }).catch(() => {
+      if (byokStatusNode) byokStatusNode.textContent = 'The OpenRouter sign-in did not finish. Please try again.';
+    });
   }
   function renderClipOptionCheckboxes(container) {
     if (!container) return;

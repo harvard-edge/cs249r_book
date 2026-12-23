@@ -82,7 +82,7 @@ again.
 | Reading plan | Local storage, per volume | **Download plan** |
 | Report profile | Local storage, per volume | Not exported by itself; appears in reports |
 | Weekly leaderboard | Local storage, per volume | Not exported, since it holds other people's aliases |
-| Flashcards | IndexedDB, `socratiqDB`; [some in local storage](docs/study-tools.md#flashcards) | JSON or Anki download in Study tools. Both leave out cards in local storage, such as those made from a quiz. Anki files also lose the review schedule |
+| Flashcards | IndexedDB, `socratiqDB` | JSON or Anki download in Study tools. Anki files lose the review schedule |
 | Quiz results | IndexedDB, `socratiqDB`; streak and count in local storage | A PDF with the scores and the latest answers, which cannot be loaded again |
 | Saved chats, knowledge graph | IndexedDB, `socratiqDB` | No full export; single answers can be copied or downloaded |
 | Settings, preferences, guide and tour state | Local storage | Not exported |

@@ -206,7 +206,7 @@ class PersistentTooltipManager {
     }
   }
 
-  // The scrollTo parameter tells index.js on the target page where to scroll.
+  // followed-link.js reads scrollTo on the page that opens.
   navigateToSourceWithPosition(url, position) {
     url = safeSourceUrl(url);
     if (!url) return;
@@ -215,11 +215,6 @@ class PersistentTooltipManager {
       const urlObj = new URL(url);
       urlObj.searchParams.set('scrollTo', position.toString());
       url = urlObj.toString();
-    }
-    
-    // Also keep the position in sessionStorage as a backup.
-    if (position && position > 0) {
-      try {sessionStorage.setItem('scrollToPosition', position.toString());} catch { /* Navigation also carries the position in its URL. */ }
     }
     
     window.location.href = url;

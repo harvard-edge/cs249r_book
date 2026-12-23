@@ -36,12 +36,7 @@ function attachQuizSubmitListener(button, handler) {
     button.addEventListener('click', listener);
 }
 
-export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attributes='', contentWithSources=null, context=null) {
-    // Earlier section callers passed captured context in the source-list slot.
-    if (!context && contentWithSources && !Array.isArray(contentWithSources)) {
-        context = contentWithSources;
-        contentWithSources = context.content?.sources || null;
-    }
+export async function ini_quiz(shadowRoot, quizData, title, {sources: contentWithSources = null, context = null, quizType = 'section'} = {}) {
     const quizPageUrl = context?.url || window.location.href;
     const sourcePageUrls = [...new Set((contentWithSources || []).map(source => source.pageUrl).filter(Boolean))];
     const quizForm = shadowRoot.querySelector('#quiz-form');
@@ -53,10 +48,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         quizForm.setAttribute('role', 'status');
         quizForm.textContent = 'No usable quiz was generated. Try another passage or generate a new quiz.';
         return;
-    }
-
-    if (attributes && attributes['final-review']) {
-        quizForm.classList.add('final-review-quiz');
     }
 
     const generateUniqueId = () => {
@@ -86,12 +77,6 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
             background-color: #333;
         }
 
-        .final-review-quiz {
-            background-color: #EFE4D4;  /* Lighter version of #E0C9A6 */
-            padding: 20px;
-            border-radius: 8px;
-        }
-
     `;
     shadowRoot.appendChild(style);
 
@@ -101,7 +86,7 @@ export async function ini_quiz(shadowRoot, quizData, title, chapterTitle, attrib
         quizForm.classList.add('socratiq-quiz');
         
         quizForm.setAttribute('data-quiz', JSON.stringify(quizData));
-        quizForm.setAttribute('chapter-title', chapterTitle);
+        quizForm.setAttribute('data-quiz-type', quizType);
         quizForm.setAttribute('data-quiz-title', title);
         quizForm.setAttribute('data-context-url', quizPageUrl);
         quizForm.setAttribute('data-source-page-urls', JSON.stringify(sourcePageUrls));

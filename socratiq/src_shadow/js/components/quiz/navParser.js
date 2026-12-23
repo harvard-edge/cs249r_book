@@ -1,5 +1,5 @@
 // Builds the chapter list with quiz progress and caches it in localStorage under
-// chapter_progress_data. The stats view and flashcards read that copy.
+// chapter_progress_data. Nothing else reads that copy.
 import {getChapterProgress} from './quiz-storage.js'
 const STORAGE_KEY = "chapter_progress_data";
 

@@ -243,7 +243,7 @@ async function saveQuizResult(incorrectQuestions, score, title, quizType = 'sect
         return;
     }
     
-    const isCumulative = quizType === 'cumulative' || title.toLowerCase().includes('cumulative');
+    const isCumulative = quizType === 'cumulative';
     const metadata = {
         ...quizMetadata(title, pageUrl, sourcePageUrls),
         quizType: isCumulative ? 'cumulative' : 'section',
@@ -338,6 +338,12 @@ function captureAttempt(form) {
     return {quizData, answers, incorrectQuestions, score};
 }
 
+// 'cumulative' for a quiz about the whole page, otherwise 'section'. Quizzes saved
+// before 0.4.0 have no type, but the title of a cumulative one says so.
+export function quizTypeOf(form, title) {
+    return form.dataset.quizType || (/cumulative/i.test(title || '') ? 'cumulative' : 'section');
+}
+
 // Wraps a quiz's submit handler. It grades and saves the attempt, then calls the
 // original handler with it. The wrapper returns false, and the learner can submit
 // again, if the quiz is invalid, has unanswered questions, or could not be saved.
@@ -381,7 +387,7 @@ export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
         const radios = quizForm.querySelectorAll('input[type="radio"]');
         radios.forEach(input => { input.disabled = true; });
 
-        const quizType = quizTitle.toLowerCase().includes('cumulative') ? 'cumulative' : 'section';
+        const quizType = quizTypeOf(quizForm, quizTitle);
         
         try {
             await persistQuizSubmission(incorrectQuestions, score, quizTitle, quizType, pageUrl, sourcePageUrls, quizData, answers);

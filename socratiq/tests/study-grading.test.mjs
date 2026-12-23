@@ -33,7 +33,7 @@ test('Study rejects ungradable attempts and uses the submitted selection and mat
     };
     async function render(questions, sources = []) {
       root.innerHTML = '<div class="ai-message-chat"><div id="quiz"><form id="quiz-form"></form><button id="submit-quiz-btn">Submit</button><p id="result"></p></div></div>';
-      await ini_quiz(root, questions, title, '', '', sources);
+      await ini_quiz(root, questions, title, {sources});
     }
     const invalid = [
       [], [{}, item], [{...item, answers: []}],

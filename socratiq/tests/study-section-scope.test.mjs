@@ -36,8 +36,6 @@ test('Section Quiz uses the visible section once and preserves technical notatio
       <p style="margin-top:120vh">PRIVATE_BELOW</p></section></main></div>
       <script type="module">window.__SOCRATIQ_EMBEDDED__=true;import('/js/index.js').then(()=>window.SocratiqStudy.open());</script>`});
   });
-  // The flashcard deck selected in local storage names the chapter of a new quiz.
-  await page.addInitScript(() => localStorage.setItem('current_chapter', JSON.stringify({chapter:7, title:'Memory'})));
   await page.goto(origin + '/vol1/serving/?PRIVATE_QUERY#PRIVATE_FRAGMENT');
   const study = page.locator('#widget-chat-container');
   await expect(study.locator('#quiz-button')).toBeVisible({timeout:20000});
@@ -63,7 +61,6 @@ test('Section Quiz uses the visible section once and preserves technical notatio
     for (const fragment of question.split('______')) assert.ok(passage.includes(fragment.trim()), question);
   }
   await expect(study.locator('.ai-message-chat[data-type=quiz]')).toHaveAttribute('data-prompt', passage);
-  await expect(study.locator('.ai-message-chat[data-type=quiz] [chapter-title]').first()).toHaveAttribute('chapter-title', 'Chapter 7: Memory');
 
   // Summative retry uses one message and cannot turn wrapper text into
   // questions when the selected material has no usable passage.
@@ -78,6 +75,22 @@ test('Section Quiz uses the visible section once and preserves technical notatio
   await expect(sparse).toContainText('Could not build a quiz', {timeout:20000});
   await expect(sparse.locator('button.socratiq-quiz-submit')).toHaveCount(0);
   await expect(sparse).toHaveAttribute('data-prompt', 'Latency matters.');
+
+  // A progress report includes the last evaluation only if the same service wrote it.
+  const evaluationSent = async service => {
+    requests.length = 0;
+    await page.evaluate(async service => {
+      const {getDBInstance} = await import('/js/libs/utils/indexDb.js');
+      const db = await getDBInstance();
+      for (const row of await db.getAll('progressReports')) await db.delete('progressReports', row.id);
+      await db.put('progressReports', {id:1, date:'2026-01-01', content:'CONSTRUCTED_EVALUATION', metadata:{service}});
+      window.dispatchEvent(new CustomEvent('aiActionCompleted', {detail:{type:'progress_report', text:'Constructed scores'}}));
+    }, service);
+    await expect.poll(() => requests.length, {timeout:15000}).toBeGreaterThan(0);
+    return JSON.stringify(requests[0]).includes('CONSTRUCTED_EVALUATION');
+  };
+  assert.equal(await evaluationSent('shared'), true);
+  assert.equal(await evaluationSent('openai api.openai.com'), false);
 
   const result = await page.evaluate(async passage => {
     const {translateLegacyQuizFormat} = await import('/js/libs/agents/cloudflareAgent.js');

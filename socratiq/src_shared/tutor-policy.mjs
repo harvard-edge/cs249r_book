@@ -613,7 +613,10 @@ export function verifyCorrectVerdict(attempt, notes, { question = '' } = {}) {
   // attempt, if it is shorter).
   const questionWords = evidenceWords(question);
   const ownWords = quotes.filter(quote => !(questionWords.length && quoteInAttempt(quote, questionWords)));
-  const covered = ownWords.reduce((sum, quote) => sum + quote.length, 0);
+  // Words quoted twice count once.
+  const distinct = [...new Set(ownWords.map(quote => ` ${quote.join(' ')} `))];
+  const covered = distinct.filter(quote => !distinct.some(other => other !== quote && other.includes(quote)))
+    .reduce((sum, quote) => sum + quote.trim().split(' ').length, 0);
   return covered >= Math.min(3, tokens.words.length) && ownWords.length
     ? { accepted: true, reason: null } : { accepted: false, reason: 'evidence' };
 }

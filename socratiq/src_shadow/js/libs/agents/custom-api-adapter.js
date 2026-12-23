@@ -256,6 +256,11 @@ export class CustomAPIAdapter {
     let buffer = '';
     let pending = '';
     let finished = false;
+    // An event that cannot be read may have held part of the answer.
+    const checkComplete = () => {
+      if (pending.startsWith('{') && !finished) throw this._incompleteError();
+      pending = '';
+    };
     
     while (true) {
       const { done, value } = await reader.read();
@@ -266,15 +271,12 @@ export class CustomAPIAdapter {
       
       for (const rawLine of lines) {
         const line = rawLine.trim();
-        if (!line && pending) {
-          console.error('Skipped an unreadable stream event');
-          pending = '';
-        }
+        if (!line) checkComplete();
         const isEvent = line.startsWith('data:');
         // Ollama sends JSON objects without a "data:" prefix.
         if (!isEvent && !(provider === 'ollama' && line.startsWith('{'))) continue;
         const data = isEvent ? line.slice(5).trim() : line;
-        if (data === '[DONE]') return;
+        if (data === '[DONE]') { checkComplete(); return; }
         if (!data) continue;
 
         // One event can span several data lines. A blank line ends it.

@@ -510,6 +510,10 @@ test('a "correct" verdict stands when its quotes are the reader\'s own words, in
   assert.equal(verifyCorrectVerdict('Each value is REUSED; traffic falls!', { evidence: ['each value is reused', 'traffic falls'] }).accepted, true);
   // A "correct" without quotes is not confirmed: the prompt requires them.
   assert.equal(verifyCorrectVerdict('Values are reused.', { verdict: 'correct' }).accepted, false);
+  // The same words quoted twice are one piece of evidence.
+  for (const evidence of [['data moves', 'data moves'], ['data moves', 'moves']]) {
+    assert.equal(verifyCorrectVerdict('Well, data moves around somehow.', { evidence }).accepted, false);
+  }
 });
 
 test('praise for words the reader never wrote, and requests to the grader, do not stand', () => {

@@ -9,6 +9,8 @@ import {
   buildByokRequest,
   byokNeedsKey,
   clearByokConfig,
+  completeOpenRouterPKCE,
+  isByokCleared,
   keepsStoredKey,
   parseByokEvent,
   readActiveByokConfig,
@@ -239,6 +241,33 @@ test('native Gemini answers join every text part and leave thoughts out', () => 
   assert.equal(parseByokEvent(JSON.stringify(geminiEvent('SAFETY')), 'gemini-native').finishReason, 'SAFETY');
 });
 
+test('a personal key counts as cleared only when every copy is gone', () => {
+  const key = JSON.stringify({ apiKey: KEY }), old = JSON.stringify({ theme: 'dark', customAPI: { apiKey: KEY } });
+  const stores = () => ({ sessionStore: makeStore({ [BYOK_SESSION_KEY]: key }), localStore: makeStore({ [BYOK_PERSISTED_KEY]: key, userSettings: old }) });
+  const working = stores();
+  assert.equal(isByokCleared(working), false);
+  clearByokConfig(working);
+  assert.equal(isByokCleared(working), true);
+  assert.equal(JSON.parse(working.localStore.getItem('userSettings')).theme, 'dark');
+  for (const name of ['sessionStore', 'localStore']) {
+    const blocked = stores();
+    blocked[name].setItem = blocked[name].removeItem = () => { throw new Error('Constructed blocked storage'); };
+    clearByokConfig(blocked);
+    assert.equal(isByokCleared(blocked), false, name);
+  }
+});
+
+test('an address with a code is left alone unless a sign-in was started', async () => {
+  const replaced = [];
+  const result = await completeOpenRouterPKCE({
+    sessionStore: makeStore(), localStore: makeStore(),
+    locationObj: { href: 'https://mlsysbook.ai/vol1/chapter/?code=page-value&state=page-state' },
+    historyObj: { replaceState: (...args) => replaced.push(args) },
+    fetchImpl: () => assert.fail('no request'),
+  });
+  assert.deepEqual([result, replaced], [null, []]);
+});
+
 test('Study Tools accepts each normal ending and rejects every other one', async () => {
   const lines = (...events) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
   const chat = (content, finish_reason = null) => ({ choices: [{ delta: { content }, finish_reason }] });
@@ -267,6 +296,9 @@ test('Study Tools accepts each normal ending and rejects every other one', async
     ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{},\ndata: "finish_reason":"length"}]}\n\ndata: [DONE]\n\n'],
     ['openai', lines(chat('Text'), { choices: [{ delta: { content: null, refusal: 'Declined' } }] }, chat('', 'stop'))],
     ['open-router', lines(chat('Text'), { error: { message: 'Upstream' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })],
+    // A damaged event may have held part of the answer.
+    ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{"con\n\n' + lines(chat(' more')) + 'data: [DONE]\n\n'],
+    ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{"con\ndata: [DONE]\n\n'],
     ['anthropic', lines(text('Text'))],
     ['anthropic', lines(text('Text'), { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })],
     ['anthropic', lines(text('Text'), ...stop('refusal'))],

@@ -121,11 +121,25 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
       const markup=()=>'<div class="ai-message-chat"><div id="quiz"><form id="quiz-form"></form><button id="submit-quiz-btn">Submit</button><p id="result"></p></div></div>';
       root.innerHTML=markup();
       const question=[{question:'Constructed restored question',answers:[{text:'Correct',correct:true,explanation:'Constructed'},{text:'Wrong',correct:false,explanation:'Constructed'}]}];
-      await ini_quiz(root,question,'Captured section','', '', {url:urls[1],title:'Introduction',content:{totalLength:30,sourceCount:1},position:{scrollPercentage:{y:0}},timestamp:'constructed'});
+      await ini_quiz(root,question,'Captured section',{context:{url:urls[1],title:'Introduction',content:{totalLength:30,sourceCount:1},position:{scrollPercentage:{y:0}},timestamp:'constructed'}});
       const sectionUrl=root.querySelector('form').getAttribute('data-context-url');
       root.innerHTML=markup();
-      await ini_quiz(root,question,'Selected source quiz','', '', [{pageUrl:urls[0],label:'Vol1',position:0},{pageUrl:urls[1],label:'Vol2',position:0}]);
+      await ini_quiz(root,question,'Selected source quiz',{sources:[{pageUrl:urls[0],label:'Vol1',position:0},{pageUrl:urls[1],label:'Vol2',position:0}]});
       const generatedScope=JSON.parse(root.querySelector('form').getAttribute('data-source-page-urls'));
+      const typed=[];
+      for(const [title,options] of [['How cumulative error grows',{}],['Everything on this page',{quizType:'cumulative'}]]){
+        root.innerHTML=markup();
+        await ini_quiz(root,question,title,{context:{url:location.origin+'/constructed/typed'},...options});
+        root.innerHTML=root.innerHTML;
+        reinitializeQuizButtons(root);
+        root.querySelector('input').checked=true;
+        const saved=new Promise(resolve=>window.addEventListener('quizSubmitted',resolve,{once:true}));
+        root.querySelector('button.socratiq-quiz-submit').click();
+        await saved;
+        typed.push((await db.getAll('quizStats')).find(row=>row.title===title).isCumulative);
+      }
+      root.innerHTML=markup();
+      await ini_quiz(root,question,'Selected source quiz',{sources:[{pageUrl:urls[0],label:'Vol1',position:0},{pageUrl:urls[1],label:'Vol2',position:0}]});
       root.innerHTML=root.innerHTML;
       reinitializeQuizButtons(root);
       root.querySelector('input').checked=true;
@@ -133,7 +147,7 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
       root.querySelector('button.socratiq-quiz-submit').click();
       await submitted;
       const restoredStats=(await db.getAll('quizStats')).find(row=>row.title==='Selected source quiz');
-      return {urls,title,legacyHigh,legacyHistory,firstPass,post,sectionUrl,generatedScope,restoredStats,concurrent,damaged,enhancedRace,abortResult,commitResult};
+      return {urls,title,legacyHigh,legacyHistory,firstPass,post,sectionUrl,generatedScope,restoredStats,concurrent,damaged,enhancedRace,abortResult,commitResult,typed};
     });
     if(process.env.QUIZ_STORAGE_RECEIPT) await writeFile(process.env.QUIZ_STORAGE_RECEIPT,JSON.stringify(receipt,null,2));
     const {urls,title,firstPass,post}=receipt;
@@ -165,6 +179,7 @@ test('legacy quizzes isolate same-title volumes, retain old records, and preserv
     assert.ok(!post.mixedRecord.quizHistory.some(row=>row.quizTitle==='Cumulative Quiz - selected material'));
     assert.ok(!(post.hostAmongSourcesRecord?.quizHistory || []).some(row=>row.quizTitle==='Cumulative Quiz - host among sources'),'a multi-page quiz never credits its host page');
     assert.equal(new Set(post.questions.filter(row=>row.quizTitle==='Same question across volumes').map(row=>row.pageUrl)).size,2);
+    assert.deepEqual(receipt.typed,[false,true],'the quiz type decides, not a word in the title');
     assert.equal(receipt.sectionUrl,urls[1]);
     assert.deepEqual(receipt.generatedScope,urls.slice(0,2));
     assert.deepEqual(receipt.restoredStats.sourcePageUrls,urls.slice(0,2));

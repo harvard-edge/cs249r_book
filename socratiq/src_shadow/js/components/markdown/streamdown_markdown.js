@@ -501,8 +501,7 @@ function handleCustomReferenceClick(targetId, event, linkElement) {
 }
 
 // Scrolls to the element and highlights it for three seconds.
-function scrollToCustomReference(targetElement) {
-  
+export function scrollToCustomReference(targetElement) {
   document.querySelectorAll('.custom-reference-highlight').forEach(el => {
     el.classList.remove('custom-reference-highlight', 'animate');
   });

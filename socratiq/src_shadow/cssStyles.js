@@ -1117,69 +1117,6 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   display: none !important;
 }
 
-.sr-notification {
-    background: white;
-    border-radius: 4px;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-    margin: 8px;
-    padding: 12px;
-    min-width: 200px;
-    animation: slideIn_2 0.3s ease-out;
-}
-
-.sr-notification-content {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.sr-spinner {
-    width: 16px;
-    height: 16px;
-    border: 2px solid #f3f3f3;
-    border-top: 2px solid var(--socratiq-accent, #8e1537);
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-}
-
-
-@keyframes slideIn_2 {
-    from {
-        transform: translateX(100%);
-        opacity: 0;
-    }
-    to {
-        transform: translateX(0);
-        opacity: 1;
-    }
-}
-
-.sr-notification.success {
-    background: #e6ffe6;
-    border-left: 4px solid #28a745;
-}
-
-.sr-notification.error {
-    background: #ffe6e6;
-    border-left: 4px solid #dc3545;
-}
-
-.sr-notification.saving {
-    background: #e6f3ff;
-    border-left: 4px solid var(--socratiq-accent, #8e1537);
-}
-
-.save-button-content {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-}
-
-
-#saveCard:disabled {
-    opacity: 0.75;
-    cursor: not-allowed;
-}
      .boarding-highlight {
         background: rgba(255, 255, 255, 0.1);
         border-radius: 4px;
@@ -1413,9 +1350,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   color: var(--socratiq-study-text, #e6edf3) !important;
 }
 :host([data-socratiq-theme="dark"]) #newDeckBtn,
-:host([data-theme="dark"]) #newDeckBtn,
-:host([data-socratiq-theme="dark"]) #createDeckBtn,
-:host([data-theme="dark"]) #createDeckBtn {
+:host([data-theme="dark"]) #newDeckBtn {
   color: var(--socratiq-accent, #E85D75) !important;
 }
 :host([data-socratiq-theme="dark"]) #socratiq-knowledge-graph-modal > div,
@@ -1530,7 +1465,7 @@ export const styles = `${utilities}\n${katex}\n${boardingStyles}
   #sr-modal-content_inner > .grid {
     display: flex;
     flex-direction: column;
-    margin-top: 28px;
+    margin-top: 44px;
     gap: 8px;
     overflow-y: auto !important;
   }
