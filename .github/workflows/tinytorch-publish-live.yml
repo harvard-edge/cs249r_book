@@ -631,7 +631,8 @@ jobs:
           fi
 
       - name: 📊 Download slide decks from release
-        continue-on-error: true
+        # Deploy replaces the whole site, so a missing deck would publish dead
+        # links. Fail here instead, as the PDF check above does.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -642,12 +643,14 @@ jobs:
           gh release download tinytorch-slides-v0.1.0 \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "*.pdf" \
-            --dir tinytorch/guide/_build/assets/slides || echo "⚠️ No slides release found"
+            --dir tinytorch/guide/_build/assets/slides
 
-          echo ""
-          echo "📦 Slides folder contents:"
-          ls -la tinytorch/guide/_build/assets/slides/ || echo "No slides folder"
-          echo "✅ Downloaded $(ls tinytorch/guide/_build/assets/slides/*.pdf 2>/dev/null | wc -l) slide decks"
+          count=$(ls tinytorch/guide/_build/assets/slides/*.pdf 2>/dev/null | wc -l)
+          if [ "$count" -lt 20 ]; then
+            echo "::error::Only $count slide decks found, expected at least 20; not deploying."
+            exit 1
+          fi
+          echo "✅ Downloaded $count slide decks"
 
       - name: 📦 Emit release manifest
         # Single source of truth for "what release does this bundle ship?".
@@ -663,12 +666,12 @@ jobs:
           RELEASE_ID="${NEW_VERSION#tinytorch-v}"
 
           # Inputs that DEFINE a TinyTorch release. We hash framework source
-          # (modules/), the user-facing site (guide/, but never its build
+          # (src/), the user-facing site (guide/, but never its build
           # output), and the release-defining metadata (pyproject.toml,
           # MANIFEST.in). Scripts are intentionally excluded — they're build
           # tooling, not part of the citable artifact.
           RELEASE_HASH=$(python3 scripts/version/release.py compute-hash \
-            --paths tinytorch/modules tinytorch/guide \
+            --paths tinytorch/src tinytorch/guide \
                     tinytorch/pyproject.toml tinytorch/MANIFEST.in \
             --exclude '_build' '__pycache__' '*.pyc' '.DS_Store' \
                       '.ipynb_checkpoints' '*.egg-info')

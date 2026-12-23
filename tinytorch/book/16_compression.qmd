@@ -9,7 +9,7 @@
 
 Quantization shrinks each stored number; compression reduces how many numbers a model keeps or computes with. Pruning zeroes the weights or whole neurons that matter least, low-rank factorization replaces a weight matrix with two thin ones, and knowledge distillation trains a small student to match a large teacher's full output distribution, including the probabilities it assigns to wrong classes.
 
-In PyTorch, applying magnitude-based pruning is an effortless one-liner:
+In PyTorch, applying magnitude-based pruning takes one line:
 
 ```python
 import torch
@@ -24,7 +24,7 @@ print("Sparsity ratio:", (layer.weight == 0).float().mean().item())  # 0.5
 print("Tensor storage shape:", layer.weight.shape)                   # (128, 128)
 ```
 
-Underneath that simple call, the systems reality of compression reveals critical nuances:
+Three facts sit underneath that call:
 
 1. **The dense array illusion:** A pruned tensor with 50% zeros in a dense float32 array still occupies exactly the same memory footprint and performs the same number of arithmetic multiplications. Dense GEMM kernels do not check for zeros before multiplying.
 2. **Mask indirection overhead:** Pruning frameworks maintain auxiliary binary masks alongside original weights, temporarily *increasing* memory consumption until weights are pruned permanently.
@@ -48,7 +48,7 @@ This chapter implements TinyTorch's compression tools (pruning, SVD factorizatio
 
 Start with weights `[[1, 0.1, 3], [-2, 0.2, 1]]`. Removing the three smallest magnitudes zeros `0.1`, `0.2`, and the first `1`; a stable ranking resolves the tie between the two entries of magnitude one. The matrix remains $2 \times 3$, and `x @ W` still computes three outputs. A small magnitude is a candidate for removal, but its effect also depends on the input and the weights that follow it.
 
-Do that to a $4096 \times 4096$ layer and then look at what the computer sees. The array still has 16.8 million cells. In FP32 it still occupies 67.1 MB, and a packed INT8 representation would still occupy 16.8 MB. A zero takes the same number of bytes as any other value. The forward pass $Y = XW$ still performs $2 \times 4096 \times 4096 \approx 33.5$ million floating-point operations per token (counting a multiply and an addition separately), because the multiply loop does not check for zeros before it multiplies. The dense operation count and allocation are unchanged; elapsed time remains a measurement for @sec-profiling's profiler.
+Do that to a $4096 \times 4096$ layer and then look at what the computer sees. The array still has 16.8 million cells. In FP32 it still occupies 67.1 MB, and a packed INT8 representation would still occupy 16.8 MB. A zero takes the same number of bytes as any other value. The forward pass $Y = XW$ still performs $2 \times 4096 \times 4096 \approx 33.6$ million floating-point operations per token (counting a multiply and an addition separately), because the multiply loop does not check for zeros before it multiplies. The dense operation count and allocation are unchanged; elapsed time remains a measurement for @sec-profiling's profiler.
 
 ::: {#lst-compression-zero-storage lst-pos="H" lst-cap="**Zeroing leaves dense storage unchanged**: The assertions check the state contract described in the surrounding text."}
 ```python
@@ -77,7 +77,7 @@ $$\text{Memory}_{\text{CSR}} = \text{NNZ} \times (\text{sizeof}(V) + \text{sizeo
 *Because each nonzero requires an explicit column index, CSR with equal-width values and indices saves memory only when sparsity exceeds $50\%$ (plus the row pointers); narrower values, such as FP16 with 32-bit indices, move the breakeven toward $67\%$.*
 :::
 
-![**Compressed Sparse Row (CSR) 3-array representation**: Storing sparse matrices requires three coordinated buffers: nonzero `values`, corresponding `col_indices`, and `row_ptr` slicing bounds. Below $50\%$ sparsity with equal-width values and indices, column index metadata outweighs the memory saved by omitting zero elements.](assets/images/diagrams/16_csr-three-arrays.svg){#fig-csr-three-arrays width="100%" fig-alt="Diagram comparing a dense 3x3 grid with five zeros against CSR 3-array representation showing values, col_indices, and row_ptr arrays."}
+![**Compressed Sparse Row (CSR) 3-array representation**: Storing sparse matrices requires three coordinated buffers: nonzero `values`, corresponding `col_indices`, and `row_ptr` slicing bounds. Below $50\%$ sparsity with equal-width values and indices, column index metadata outweighs the memory saved by omitting zero elements. The last row owns the entries from `row_ptr[2]` $= 2$ up to, but not including, `row_ptr[3]` $= 4$, so its values are $3.5$ and $4.0$. The row pointers also take space, so this small grid needs 48 bytes in CSR against 36 dense.](assets/images/diagrams/16_csr-three-arrays.svg){#fig-csr-three-arrays width="100%" fig-alt="Diagram comparing a dense 3x3 grid with five zeros against CSR 3-array representation showing values, col_indices, and row_ptr arrays."}
 
 
 ---
@@ -88,7 +88,7 @@ $$\text{Memory}_{\text{CSR}} = \text{NNZ} \times (\text{sizeof}(V) + \text{sizeo
 
 ::: {.column-margin}
 **↪ Jump ahead:** @sec-capstone
-*Integrating distilled student models into the final production optimization pipeline.*
+*Integrating low-rank factorization into the final production optimization pipeline.*
 :::
 
 
@@ -100,17 +100,17 @@ In sparse deep learning libraries and model compression pipelines (such as PyTor
 
 $$W_{\text{sparse}} = W \odot M, \qquad M_{i,j} = \begin{cases} 1 & |W_{i,j}| \ge \theta \\ 0 & |W_{i,j}| < \theta \end{cases}$$
 
-where $\odot$ multiplies element by element and $M$ is the binary mask. A percentile threshold can miss the intended count when magnitudes tie. The module instead ranks entries and selects the requested number, with a stable tie order. On its own it does not change the shape, so the dense allocation and arithmetic count are unchanged. Without specialized hardware support (such as NVIDIA Ampere 2:4 structured sparse Tensor Cores), unstructured zero values still traverse the memory bus and consume ALU cycles, failing to shift the Roofline curve (@sec-profiling). Modern LLM pruning algorithms address accuracy rather than this hardware limitation: Wanda (Sun et al., 2023) scores weights by $|W_{ij}| \cdot \|X_j\|_2$, and SparseGPT (Frantar and Alistarh, 2023) uses an approximate second-order reconstruction, both preserving perplexity at high sparsity. The module still implements plain magnitude pruning because it makes the storage and arithmetic contract easy to check.
+where $\odot$ multiplies element by element and $M$ is the binary mask. A percentile threshold can miss the intended count when magnitudes tie. The module instead ranks entries and selects the requested number, with a stable tie order. On its own it does not change the shape, so the dense allocation and arithmetic count are unchanged. Without specialized hardware support (such as NVIDIA Ampere 2:4 structured sparse Tensor Cores), unstructured zero values still traverse the memory bus and consume ALU cycles, so neither the FLOPs nor the bytes of @sec-profiling's roofline model go down. Modern LLM pruning algorithms address accuracy rather than this hardware limitation: Wanda (Sun et al., 2023) scores weights by $|W_{ij}| \cdot \|X_j\|_2$, and SparseGPT (Frantar and Alistarh, 2023) uses an approximate second-order reconstruction, both preserving perplexity at high sparsity. The module still implements plain magnitude pruning because it makes the storage and arithmetic contract easy to check.
 
 ### Structured pruning: delete whole neurons
 
 To achieve immediate inference speedups on standard hardware without relying on sparse runtime engines, production optimizers like Torch-Pruning employ structured pruning to eliminate entire channels, attention heads, or hidden neurons. By physically slicing out structural dimensions rather than masking individual entries, this technique yields smaller dense matrices that directly reduce memory traffic and FLOP counts in off-the-shelf BLAS libraries. @sec-layers's `Linear` stores its weight as inputs by outputs and computes $y = xW + b$, so a hidden neuron in a two-layer network is one column of the first weight matrix, one entry of its bias, and one row of the second weight matrix. Delete all three together and the network still computes a valid function, just with one fewer hidden unit. If $W_1$ is $D \times H$ and $W_2$ is $H \times K$, removing neuron $j$ turns them into $D \times (H-1)$ and $(H-1) \times K$. Both matrices are now smaller dense arrays, and the ordinary matrix multiply from @sec-layers runs on them unchanged.
 
-The question is which neurons to delete. The simplest score is the norm of the neuron's incoming weights, the length of column $j$ of $W_1$ measured either as a sum of absolute values (L1) or as the root of a sum of squares (L2); Module 16 uses L2, the deletion function in The Code uses L1, and on the worked trace they agree. For bounded inputs, a column of small weights contributes little to the preactivation, but its bias can still produce a large activation. The score ignores that bias and does not establish that removal is harmless. Ranking columns by that norm and keeping the top fraction is the whole algorithm. It is a crude score, because it ignores how much the next layer relies on that neuron, and the worked trace below shows exactly when it misjudges.
+The question is which neurons to delete. The simplest score is the norm of the neuron's incoming weights, the length of column $j$ of $W_1$ measured either as a sum of absolute values (L1) or as the root of a sum of squares (L2); Module 16 uses L2, the deletion function in The Code uses L1, and on the worked trace they agree. In the $2 \times 3$ matrix from The Problem the three columns have absolute sums $3$, $0.3$, and $4$, so the middle neuron goes first. Deleting its column leaves the dense $2 \times 2$ matrix `[[1, 3], [-2, 1]]`. For bounded inputs, a column of small weights contributes little to the preactivation, but its bias can still produce a large activation. The score ignores that bias and does not establish that removal is harmless. Ranking columns by that norm and keeping the top fraction is the whole algorithm. It is a crude score, because it ignores how much the next layer relies on that neuron, and the worked trace below shows exactly when it misjudges.
 
 ### Low-rank factorization: replace the matrix with two thin ones
 
-In model compression and efficient parameter adaptation—ranging from SVD layer decomposition to modern low-rank adaptation (LoRA)—low-rank factorization decomposes large projection matrices into pairs of narrow matrices. By projecting activations through a low-dimensional bottleneck subspace, this architecture reduces both parameter storage and floating-point operations while preserving the principal transformation dynamics. For a concrete example, the $3 \times 3$ matrix filled with $4/3$ can be represented by a column $[1,1,1]^T$ times a row $[4/3,4/3,4/3]$. Six stored numbers reproduce nine entries because all columns point in the same direction. Its rank is one, the number of independent column directions. Low-rank factorization seeks a few such directions that reproduce a more general matrix approximately.
+In model compression and efficient parameter adaptation, from SVD layer decomposition to modern low-rank adaptation (LoRA), low-rank factorization decomposes large projection matrices into pairs of narrow matrices. By projecting activations through a low-dimensional bottleneck subspace, this architecture reduces both parameter storage and floating-point operations while preserving the principal transformation dynamics. For a concrete example, the $3 \times 3$ matrix filled with $4/3$ can be represented by a column $[1,1,1]^T$ times a row $[4/3,4/3,4/3]$. Six stored numbers reproduce nine entries because all columns point in the same direction. Its rank is one, the number of independent column directions. Low-rank factorization seeks a few such directions that reproduce a more general matrix approximately.
 
 Every $M \times N$ matrix can be written as a sum of simple pieces. The **singular value decomposition** says
 
@@ -139,7 +139,7 @@ where $\|\cdot\|_F$ is the Frobenius norm.[^fn-frobenius-svd-error] You can read
 [^fn-frobenius-svd-error]: **Frobenius norm**: the square root of the sum of the squares of every entry, which is the ordinary vector length applied to a matrix as if it were one long vector. For the $3 \times 3$ matrix in the worked trace, the Frobenius norm equals $\sqrt{18} \approx 4.24$, so a reconstruction error of $1.41$ is one third of the norm but only $2/18 \approx 11\%$ of the matrix energy (the squared norm).
 [^fn-svd-activation-traffic]: **Activation traffic in low-rank factorization**: While factorizing $W \in \mathbb{R}^{M \times N}$ into $W_A \in \mathbb{R}^{M \times r}$ and $W_B \in \mathbb{R}^{r \times N}$ strictly reduces parameter storage and multiply-accumulate FLOPs for $r < \frac{MN}{M+N}$, it introduces an intermediate hidden activation tensor $h = x W_A \in \mathbb{R}^{B \times r}$ for batch size $B$. In unfused execution runtimes, $h$ must be written to DRAM or L2 cache after the first GEMM and reloaded for the second GEMM. If $B$ is large, the memory bandwidth consumed by streaming intermediate activations can offset the weight traffic savings, making operator fusion of $x W_A W_B$ or kernel chaining essential.
 
-![**Low-rank SVD factorization and breakeven rank**: A weight matrix $W \in \mathbb{R}^{M \times N}$ is factorized into two thin matrices $W_A \in \mathbb{R}^{M \times r}$ and $W_B \in \mathbb{R}^{r \times N}$. The scree plot (left) reveals exponential decay of singular values, indicating low effective rank. Stored parameters drop from $M \times N$ to $r(M+N)$, achieving real storage and FLOP savings whenever chosen rank $r < \frac{MN}{M+N}$ (right).](assets/images/diagrams/16_svd-rank-breakeven.svg){#fig-svd-rank-breakeven width="100%" fig-alt="Left panel shows singular value scree plot. Right panel shows parameter count scaling with rank r, crossing the original uncompressed line at the breakeven rank."}
+![**Low-rank SVD factorization and breakeven rank**: A weight matrix $W \in \mathbb{R}^{M \times N}$ is factorized into two thin matrices $W_A \in \mathbb{R}^{M \times r}$ and $W_B \in \mathbb{R}^{r \times N}$. The left panel shows the shapes of the two factors. Stored parameters drop from $M \times N$ to $r(M+N)$, achieving real storage and FLOP savings whenever chosen rank $r < \frac{MN}{M+N}$ (right).](assets/images/diagrams/16_svd-rank-breakeven.svg){#fig-svd-rank-breakeven width="100%" fig-alt="Left panel shows W factored into A and B. Right panel shows parameter count scaling with rank r, crossing the original uncompressed line at the breakeven rank."}
 
 ### Distillation: teaching the small model from the large one
 
@@ -149,9 +149,11 @@ where $\|\cdot\|_F$ is the Frobenius norm.[^fn-frobenius-svd-error] You can read
 *Soft target entropy: higher temperature $T=4$ uncovers dark knowledge in non-target class distributions.*
 :::
 
-In production model deployment pipelines—such as compressing foundation models into edge-ready variants like DistilBERT or mobile vision backbones—knowledge distillation recovers accuracy lost during structural pruning or architecture downsizing. By supervising a compact student model with the softened probability distributions of a high-capacity teacher, the training process transfers dark knowledge about inter-class similarities that one-hot labels discard. Pruning and factorization both approximate the original computation and can reduce accuracy. The usual repair is to train the smaller model for a while afterward, and one way to guide that training is **knowledge distillation** (Hinton, Vinyals, and Dean, 2015). Instead of training the small *student* only on the true labels, you also train it to match the full output distribution of the large *teacher*.
+In production model deployment pipelines, such as compressing foundation models into edge-ready variants like DistilBERT or mobile vision backbones, knowledge distillation recovers accuracy lost during structural pruning or architecture downsizing. By supervising a compact student model with the softened probability distributions of a high-capacity teacher, the training process transfers dark knowledge about inter-class similarities that one-hot labels discard. Pruning and factorization both approximate the original computation and can reduce accuracy. The usual repair is to train the smaller model for a while afterward, and one way to guide that training is **knowledge distillation** (Hinton, Vinyals, and Dean, 2015). Instead of training the small *student* only on the true labels, you also train it to match the full output distribution of the large *teacher*.
 
-The loss has two parts. The hard part is the ordinary cross-entropy from @sec-losses between the student's prediction and the true label. The soft part compares the student's and teacher's softmax outputs after both sets of logits are divided by a **temperature** $T > 1$, which flattens the distributions so the small probabilities become visible. The comparison is the Kullback-Leibler divergence, $\sum_k p_k \log (p_k / q_k)$, which is zero when the two distributions agree and grows as they separate. A weight $\alpha$ mixes the two:
+Fine-tuning the small model on the labels alone hands it one number per example, the index of the correct class. The large model knows more than that. Show it a picture and its logits might be $[6, 2, 0]$ for cat, dog, and car, which softmax turns into $0.98$, $0.018$, and $0.002$. The ranking of the wrong answers, dog far ahead of car, is information the label throws away, and in the softmax output it is nearly invisible anyway. Divide the logits by $3$ first and the same three become $0.715$, $0.188$, and $0.097$, a distribution a student can actually be trained to match.
+
+The loss has two parts. The hard part is the ordinary cross-entropy from @sec-losses between the student's prediction and the true label. The soft part compares the student's and teacher's softmax outputs after both sets of logits are divided by a **temperature** $T > 1$, which flattens the distributions so the small probabilities become visible. The comparison is the Kullback-Leibler divergence, $\sum_k p_k \log (p_k / q_k)$, which is zero when the two distributions agree and grows as they separate. If the student gives cat and dog the same logit, say $[3, 3, 0]$, its probabilities at $T = 3$ are $0.422$, $0.422$, and $0.155$, and the divergence from the teacher's $0.715$, $0.188$, and $0.097$ is $0.178$, computed from the unrounded probabilities. A weight $\alpha$ mixes the two:
 
 $$\mathcal{L} = \alpha \, \mathrm{KL}\!\left(p_{\text{teacher}}^{(T)} \,\|\, p_{\text{student}}^{(T)}\right) + (1 - \alpha)\, \mathrm{CE}\!\left(p_{\text{student}}, y\right)$$
 
@@ -274,13 +276,13 @@ The returned arrays have shapes $(M,r)$, $(r,)$, and $(r,N)$ and own $r(M+N+1)$ 
 from tinytorch.perf.compression import low_rank_approximate
 
 def factorize_linear(layer: Linear, rank_ratio: float):
-    """Replace one Linear(N -> M) with Linear(N -> r) then Linear(r -> M). Not in Module 16."""
-    U, S, Vt = low_rank_approximate(layer.weight.data, rank_ratio)   # weight is [N, M]
+    """Replace one Linear(M -> N) with Linear(M -> r) then Linear(r -> N). Not in Module 16."""
+    U, S, Vt = low_rank_approximate(layer.weight.data, rank_ratio)   # weight is [M, N]
     root = np.sqrt(S)
     inner = Linear(layer.in_features, len(S), bias=False)
-    inner.weight = Tensor(U * root, requires_grad=True)             # [N, r], column i scaled by sqrt(sigma_i)
+    inner.weight = Tensor(U * root, requires_grad=True)             # [M, r], column i scaled by sqrt(sigma_i)
     outer = Linear(len(S), layer.out_features, bias=layer.bias is not None)
-    outer.weight = Tensor(root[:, None] * Vt, requires_grad=True)   # [r, M], row i scaled by sqrt(sigma_i)
+    outer.weight = Tensor(root[:, None] * Vt, requires_grad=True)   # [r, N], row i scaled by sqrt(sigma_i)
     if layer.bias is not None:
         outer.bias = Tensor(layer.bias.data.copy(), requires_grad=True)
     return Sequential(inner, outer)
@@ -292,8 +294,6 @@ Because @sec-layers's weight is inputs by outputs, `inner` maps the input width 
 ### The distillation loss
 
 Each approximation above can alter the model's predictions. The pruned pair in the worked trace moves its output by $0.1$ on a single input; a $4096 \times 4096$ layer cut to rank 256 loses whatever sits in singular values 257 through 4096. Recovery training can reduce that error, and the question is what objective to train on.
-
-Fine-tuning the small model on the labels alone hands it one number per example, the index of the correct class. The large model knows more than that. Show it a picture and its logits might be $[6, 2, 0]$ for cat, dog, and car, which softmax turns into $0.98$, $0.018$, and $0.002$. The ranking of the wrong answers, dog far ahead of car, is information the label throws away, and at $T = 1$ it is nearly invisible anyway. Divide the logits by $T = 3$ first and the same three become $0.715$, $0.188$, and $0.097$, a distribution a student can actually be trained to match.
 
 The loss has a soft term and a hard term. The soft term is the KL divergence from the teacher's tempered softmax to the student's, the hard term is @sec-losses's cross-entropy, and $\alpha$ mixes them. The module packages the two models and the two constants in a class whose only real method is the loss.
 
@@ -471,7 +471,7 @@ The teacher-student objective transfers directly. [Hinton, Vinyals, and Dean (20
 ::: {.column-margin}
 ![](assets/images/diagrams/16_compression-margin-sparsity-24.svg){width="100%" fig-alt="Card illustrating NVIDIA 2:4 structured sparsity where a four-float row block compresses into two stored values and two-bit index metadata to double Tensor Core throughput."}
 
-*2:4 structured sparsity: storing two nonzero weights per four-element block with two-bit indices achieves 2.0x math throughput on Tensor Cores.*
+*2:4 structured sparsity: storing at most two nonzero weights per four-element block with two-bit indices achieves up to 2x peak math throughput on Tensor Cores.*
 :::
 
 ::: {#psp-compression-structured-vs-unstructured .callout-perspective title="Production Bridge: 2:4 Structured Sparsity and Hardware Accelerators"}

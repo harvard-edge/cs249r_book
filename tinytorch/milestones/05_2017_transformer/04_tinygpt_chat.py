@@ -602,7 +602,7 @@ def run_milestone(args=None):
     custom_prompt = getattr(args, "prompt", default_prompt)
 
     temperature = getattr(args, "temperature", 0.35)
-    epochs = getattr(args, "epochs", 8 if sample_only else 10)
+    epochs = getattr(args, "epochs", None) or (8 if sample_only else 10)
     top_k = getattr(args, "top_k", 5)
     should_stream = getattr(args, "stream", True)
     is_interactive = getattr(args, "interactive", False)
@@ -1115,8 +1115,8 @@ def main():
     parser.add_argument(
         "--epochs",
         type=int,
-        default=10,
-        help="Number of training epochs",
+        default=None,
+        help="Number of training epochs (default: 10, or 8 with --quick)",
     )
     parser.add_argument(
         "--top-k",

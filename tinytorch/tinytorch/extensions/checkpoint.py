@@ -49,7 +49,9 @@ How it works:
 
 What it leaves out: randomness. A segment that uses dropout would draw
 different random numbers the second time; production versions save and
-restore the random state. It also does not choose the segments for you.
+restore the random state. It also does not choose the segments for you. It also
+saves nothing for a segment whose inputs need no gradient, such as a first block
+fed raw data: that segment runs normally, so that its own weights still train.
 
 Where to go next: measure it. Count the bytes the tape holds for a deep stack
 of layers with and without checkpointing, and time the extra forward pass.
@@ -98,4 +100,8 @@ def checkpoint(function, *args):
                     grads.append(None)
             return tuple(grads)
 
+    # The checkpoint node joins the tape only if one of its inputs is on it. With
+    # no such input, the segment's own weights would silently get no gradient.
+    if not any(isinstance(a, Tensor) and a.requires_grad for a in args):
+        return function(*args)
     return CheckpointFunction.apply(*args)

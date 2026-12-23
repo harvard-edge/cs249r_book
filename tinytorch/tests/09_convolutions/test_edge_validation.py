@@ -1,15 +1,13 @@
-"""Edge-case validation for Conv2d and MaxPool2d, run against Module 09's source."""
-from pathlib import Path
-import runpy
-
+"""Edge-case validation for Conv2d and MaxPool2d, run against the exported package."""
 import numpy as np
 import pytest
 
 
 @pytest.fixture(scope="module")
 def spatial():
-    source = Path(__file__).resolve().parents[2] / "src/09_convolutions/09_convolutions.py"
-    return runpy.run_path(str(source), run_name="convolutions_edge_audit")
+    import tinytorch.core.autograd  # completes every operation with its backward half
+    from tinytorch.core import spatial as module
+    return vars(module)
 
 
 def _reference_conv(x, w, b, stride, padding):
@@ -67,3 +65,24 @@ def test_maxpool_valid_padding_has_no_infinite_outputs(spatial, kernel, padding)
     pool = spatial["MaxPool2d"](kernel, stride=1, padding=padding)
     x = spatial["Tensor"](np.arange(25, dtype=float).reshape(1, 1, 5, 5))
     assert np.all(np.isfinite(pool(x).data))
+
+
+def test_maxpool_padding_never_beats_negative_input(spatial):
+    x = spatial["Tensor"](np.full((1, 1, 2, 2), -5.0))
+    out = spatial["MaxPool2d"](2, stride=2, padding=1)(x)
+    np.testing.assert_allclose(out.data, -5.0)
+
+
+def test_batchnorm_running_mean_weights_the_new_batch_by_momentum(spatial):
+    bn = spatial["BatchNorm2d"](1)
+    bn(spatial["Tensor"](np.full((2, 1, 2, 2), 10.0)))
+    np.testing.assert_allclose(bn.running_mean, [10.0 * bn.momentum])
+
+
+def test_strided_conv_input_gradient(spatial):
+    conv = spatial["Conv2d"](1, 1, kernel_size=1, stride=2)
+    x = spatial["Tensor"](np.zeros((1, 1, 4, 4)), requires_grad=True)
+    conv(x).sum().backward()
+    expected = np.zeros((4, 4))
+    expected[::2, ::2] = conv.weight.data.item()
+    np.testing.assert_allclose(x.grad[0, 0], expected, rtol=1e-6)

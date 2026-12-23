@@ -275,7 +275,7 @@ class HealthCommand(BaseCommand):
         struct_table.add_column("Type", style="dim", width=25)
 
         required_paths = [
-            ('src/', 'Source modules directory (student workspace)'),
+            ('src/', 'Source modules directory (replaced by tito system update)'),
             ('tests/', 'Test suite directory'),
             ('tito/', 'CLI infrastructure'),
             ('requirements.txt', 'Dependencies file')

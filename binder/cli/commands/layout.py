@@ -20,9 +20,7 @@ from binder.cli.core.cli_args import canonical_volumes, parse_exit_ok, selected_
 from binder.cli.core.discovery import format_volume_display_name
 from binder.cli.core.pdf import default_pdf_path
 from binder.cli.layout import (
-    margin_boxes,
     margin_geometry_report,
-    margin_overflow,
     plan,
     table_audit,
     whitespace,
@@ -108,14 +106,12 @@ class LayoutCommand:
                 as_csv=opts.csv,
             )
         if opts.subcommand == "margins":
-            return self._margins(
+            return self._overlaps(
                 Path(opts.pdf),
-                tol=opts.tol,
                 limit=opts.limit,
-                csv=opts.csv,
+                strict=True,
                 chapter_filter=parse_chapter_filter(opts.chapter),
-                include_overlaps=opts.include_overlaps,
-                legacy=opts.legacy,
+                csv=opts.csv,
             )
         if opts.subcommand == "overlaps":
             return self._overlaps(
@@ -376,63 +372,6 @@ class LayoutCommand:
                 total_flagged=total_flagged,
             )
         return True
-
-    def _margins(
-        self,
-        pdf_path: Path,
-        tol: float = 2.0,
-        limit: int = 0,
-        csv: bool = False,
-        chapter_filter: Optional[List[str]] = None,
-        include_overlaps: bool = False,
-        legacy: bool = False,
-    ) -> bool:
-        """Strict margin layout gate.
-
-        By default this uses the Binder-native PyMuPDF geometry scanner, which
-        gates both element-on-element margin overlap and footer/header overflow.
-        ``--legacy`` keeps the older pdfplumber footer-band heuristic available
-        for source nudge recipes.
-        """
-        if not legacy:
-            return self._overlaps(
-                pdf_path,
-                limit=limit,
-                strict=True,
-                chapter_filter=chapter_filter,
-                csv=csv,
-            )
-
-        if not pdf_path.exists():
-            console.print(f"[red]PDF not found:[/red] {pdf_path}")
-            return False
-        try:
-            import pdfplumber  # type: ignore  # noqa: F401
-        except ImportError:
-            console.print(
-                "[red]pdfplumber not installed.[/red] Run: [cyan]pip install pdfplumber[/cyan]"
-            )
-            return False
-
-        console.print(
-            f"[bold blue]Scanning margins[/bold blue] {pdf_path.name} "
-            f"[dim](margin col <{int(margin_boxes.LEFT_MARGIN_RIGHT_FRAC * 100)}% "
-            f"or >{int(margin_boxes.RIGHT_MARGIN_LEFT_FRAC * 100)}% width, "
-            f"overflow = below {int((1 - margin_boxes.FOOTER_FRAC) * 100)}% page height "
-            f"+ {tol:.0f}pt)[/dim]"
-        )
-        findings, scanned = margin_overflow.collect_findings(
-            pdf_path,
-            tol,
-            limit,
-            chapter_filter=chapter_filter,
-            include_overlaps=include_overlaps,
-        )
-        if csv:
-            margin_overflow.write_csv(self._repo_root(), findings)
-        else:
-            margin_overflow.print_report(findings, scanned, pdf_path)
-        return not any(f.severity == "error" for f in findings)
 
     def _overlaps(
         self,

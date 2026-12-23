@@ -65,7 +65,7 @@ These are not in a subfolder because the review records in
 | `content/` | Manuscript formatting and editing: `format_div_spacing.py`, `format_python_in_qmd.py`, `format_tables.py`, `section_splitter.py`. Run through `./binder/binder format` and `./binder/binder debug`. |
 | `maintenance/` | Baselines of older violations: `bib_lint.py` rebuilds the two for `check bib` and can tidy a `.bib` file; `regen_captions_baseline.py` rebuilds `captions_baseline.json`. |
 | `structure/` | `gen_structure.py` writes `books/shared/STRUCTURE.md`. |
-| `publish/` | `extract_figures.py`, `fetch_audio_overviews.py` |
+| `publish/` | `fetch_audio_overviews.py`. For the figure list of a volume, use `./binder/binder info figures`. |
 | `audit/` | `build_citation_reference_packets.py`, for reading each citation beside its source ([workflow](audit/citation_reference_workflow.md)) |
 
 ## Relocated Scripts
@@ -89,6 +89,5 @@ Run from the repository root and check `--help` / `--dry-run` first:
 ```bash
 python3 binder/tools/scripts/maintenance/regen_captions_baseline.py --help
 python3 binder/tools/scripts/maintenance/regen_captions_baseline.py --dry-run
-python3 binder/tools/scripts/publish/extract_figures.py --help
 bash books/shared/scripts/mit_press/mit-press-release.sh --help
 ```

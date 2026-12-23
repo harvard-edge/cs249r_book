@@ -18,8 +18,8 @@ LeNet achieved 99%+ accuracy on handwritten digits, launching the deep learning
 revolution that led to modern computer vision.
 
 🎯 MILESTONE 4 PART 1: CONVOLUTION VS. DENSE ON THE SAME DIGITS (Offline)
-Using YOUR Tiny🔥Torch spatial modules, you'll build a CNN that OUTPERFORMS the
-MLP from Milestone 03 on the SAME dataset. This proves spatial operations matter!
+Using YOUR Tiny🔥Torch spatial modules, you'll build a CNN that matches the
+MLP from Milestone 03 on the SAME dataset with 3× fewer parameters.
 
 ✅ REQUIRED MODULES (Run after Module 09):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -74,11 +74,12 @@ MLP from Milestone 03 on the SAME dataset. This proves spatial operations matter
     ┌──────────────────┬────────────────┬────────────────┐
     │ Architecture     │ Parameters     │ Expected Acc.  │
     ├──────────────────┼────────────────┼────────────────┤
-    │ MLP (M03)        │ 2,378          │ 75-85%         │
-    │ CNN (This)       │ ~800           │ 85-95%         │  ← BETTER with FEWER params!
+    │ MLP (M03)        │ 2,410          │ 86-90%         │
+    │ CNN (This)       │ 810            │ 85-90%         │
     └──────────────────┴────────────────┴────────────────┘
+    Both after 50 epochs.
 
-    The CNN should achieve ~10% HIGHER accuracy with 3× FEWER parameters!
+    The CNN should reach about the same accuracy with 3× FEWER parameters!
     This is the power of exploiting spatial structure.
 
 📌 PART 2: After proving CNNs work, Part 2 (02_lecun_cifar10.py) scales to
@@ -110,9 +111,8 @@ from tinytorch.core.dataloader import DataLoader, TensorDataset
 
 console = Console()
 
-# Success criterion. The docstring expects 85-95% test accuracy, but measured
-# 2026-09-28 over three full 50-epoch runs of this script: 85.5%, 85.0%, 86.0%.
-# A correct CNN lands at the bottom of that stated range, so gating at 85%
+# Success criterion. Measured 2026-09-28 over three full 50-epoch runs of this
+# script: 85.5%, 85.0%, 86.0%. Gating at 85%
 # would fail correct work on an unlucky shuffle. 75% fails a network that has
 # not learned while leaving margin for run-to-run variation.
 MIN_TEST_ACCURACY = 75.0
@@ -178,10 +178,10 @@ MIN_CONV_RELATIVE_CHANGE = 0.25
 # │ MLP (Milestone 03)   │ CNN (This Milestone)    │ Why It's Better            │
 # ├──────────────────────┼─────────────────────────┼────────────────────────────┤
 # │ Flatten first        │ Conv2d first            │ Preserves spatial structure│
-# │ 2,378 parameters     │ ~800 parameters         │ Weight sharing = efficient │
+# │ 2,410 parameters     │ 810 parameters          │ Weight sharing = efficient │
 # │ No spatial awareness │ Local connectivity      │ Neighbors processed together│
 # │ Global patterns only │ Hierarchical features   │ Edges → Shapes → Objects   │
-# │ 75-85% accuracy      │ 85-95% accuracy         │ ~10% improvement!          │
+# │ 86-90% (50 epochs)   │ 85-90% (50 epochs)      │ Same accuracy, 3× smaller  │
 # └──────────────────────┴─────────────────────────┴────────────────────────────┘
 #
 # =============================================================================
@@ -251,7 +251,7 @@ def load_digits_dataset():
     """
     Load the TinyDigits dataset (8×8 curated digits).
 
-    Returns 150 training + 47 test grayscale images of handwritten digits (0-9).
+    Returns 1,000 training + 200 test grayscale images of handwritten digits (0-9).
     Each image is 8×8 pixels, perfect for quick CNN demonstrations.
     Ships with TinyTorch - no downloads needed!
     """
@@ -479,7 +479,7 @@ def train_cnn():
         "  • Shared weights across space (convolution)\n"
         "  • Local connectivity (receptive fields)\n"
         "  • Pooling for translation invariance\n\n"
-        "[bold]Can spatial operations outperform dense layers?[/bold]",
+        "[bold]Can spatial operations match dense layers with fewer parameters?[/bold]",
         title="🎯 ACT 1: THE CHALLENGE",
         border_style="cyan",
         box=box.DOUBLE

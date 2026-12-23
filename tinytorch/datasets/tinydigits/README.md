@@ -52,7 +52,7 @@ Following Andrej Karpathy's philosophy: "~1000 samples is the sweet spot for edu
 
 ## Curation Process
 
-Created from the sklearn digits dataset (8×8 downsampled MNIST):
+Created from scikit-learn's digits dataset, a copy of the test set of the UCI Optical Recognition of Handwritten Digits dataset:
 
 1. **Balanced Sampling**: 100 training samples per digit class (1000 total)
 2. **Test Split**: 20 samples per digit (200 total) from remaining examples
@@ -60,7 +60,7 @@ Created from the sklearn digits dataset (8×8 downsampled MNIST):
 4. **Normalization**: Pixels normalized to [0, 1] range
 5. **Shuffled**: Training and test sets randomly shuffled for fair evaluation
 
-The sklearn digits dataset itself is derived from the UCI ML hand-written digits datasets.
+Source data: E. Alpaydin and C. Kaynak (1998), Optical Recognition of Handwritten Digits, UCI Machine Learning Repository, https://doi.org/10.24432/C50P49.
 
 ## Why TinyDigits vs Full MNIST?
 
@@ -134,7 +134,7 @@ TinyDigits is curated from the sklearn digits dataset for educational use in Tin
 **Original Source**:
 - sklearn.datasets.load_digits()
 - Derived from UCI ML hand-written digits datasets
-- License: BSD 3-Clause (sklearn)
+- License: CC BY 4.0 (UCI Machine Learning Repository)
 
 **TinyTorch Curation**:
 ```bibtex
@@ -158,4 +158,4 @@ This ensures reproducibility and allows customization for specific educational n
 
 ## License
 
-See [LICENSE](LICENSE) for details. TinyDigits inherits the BSD 3-Clause license from sklearn.
+See [LICENSE](LICENSE) for details. TinyDigits is distributed under CC BY 4.0, the license of its UCI source dataset.
