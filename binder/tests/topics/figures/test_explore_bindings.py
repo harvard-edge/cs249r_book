@@ -87,3 +87,14 @@ def test_chapters_without_players_pass(books):
     other = books / "vol1" / "other.qmd"
     other.write_text("# Other\n")
     assert check(books, "vol1/other.qmd") == []
+
+
+def test_a_player_needs_the_plot_it_was_reviewed_with(books):
+    registry = json.loads((books / REGISTRY).read_text())
+    key, entry = next((k, e) for k, e in registry.items() if e["art_kind"] == "png")
+    name = str(Path(entry["source"]).relative_to("books"))
+    plot = books / FOLDER / f"reviewed-plots/vol{entry['volume']}/{entry['figure_id']}.png"
+    plot.write_bytes(plot.read_bytes() + b"changed")
+    assert f"{key} has a stored plot" in " ".join(message for _, message in check(books, name))
+    plot.unlink()
+    assert f"{key} has no stored plot" in " ".join(message for _, message in check(books, name))

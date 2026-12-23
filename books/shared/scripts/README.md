@@ -14,6 +14,7 @@ All paths in Quarto configs are relative to `books/` (for example `shared/script
 | `fix_lightbox_paths.py` | `post-render` (HTML) | Repairs Quarto lightbox `href` paths for mediabag SVGs. |
 | `frontmatter_float_labels.py` | `post-render` (HTML) | Numbers front-matter figures and tables (`P.1`, `P.2`, …). |
 | `fix_figure_alts.py` | `post-render` (HTML) | Repairs rendered image alt descriptions, lightbox titles, and home-logo link accessibility. |
+| `compare_explore_plots.py` | `post-render` (HTML) | Names the interactive plots that changed since their review. Warns, and does not stop the build. |
 | `verify_rendered_xrefs.py` | `post-render` (HTML) | Fails the build if any unresolved cross-reference literal (`?@xxx-yyy`) remains in rendered HTML. |
 | `epub_postprocess.py` | `post-render` (EPUB) | Extracts the built EPUB, fixes cross-references and W3C `epubcheck` XHTML/SVG issues, and repackages it. |
 | `save_latex_log.py` | `post-render` (PDF) | Preserves authoritative LuaLaTeX `.log` / `.aux` intermediates needed by `binder check pdf` and `binder layout chapter`. |
