@@ -411,6 +411,19 @@ test('a service chosen after another tab turned personal AI off is recorded with
   }
 });
 
+test('a leftover key that is switched off does not hide a newly chosen service', () => {
+  // Older versions kept the key in the saved settings after personal AI was turned off.
+  const leftover = { enabled: false, provider: 'anthropic', endpoint: BYOK_PROVIDERS.anthropic.endpoint, apiKey: 'constructed-old-key', saveLocally: true };
+  for (const next of [{ enabled: true, provider: 'openai', apiKey: KEY, saveLocally: false }, { enabled: true, provider: 'ollama', apiKey: '', saveLocally: false }]) {
+    const localStore = makeStore({ userSettings: JSON.stringify({ customAPI: leftover }) });
+    const keepStored = keepsStoredKey(readActiveByokConfig({ sessionStore: makeStore(), localStore }), next, localStore);
+    saveByokConfig(next, { sessionStore: makeStore(), localStore, keepStored });
+    const { enabled, provider, apiKey } = readActiveByokConfig({ sessionStore: makeStore(), localStore });
+    assert.deepEqual([enabled, provider, apiKey], [true, next.provider, '']);
+    assert.doesNotMatch(localStore.getItem('userSettings'), /constructed-(old-)?key/);
+  }
+});
+
 test('a service without its key gives way to a complete one another tab remembered', () => {
   const sessionStore = makeStore();
   const localStore = makeStore({ userSettings: '{}' });

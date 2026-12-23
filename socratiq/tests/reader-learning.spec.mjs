@@ -302,6 +302,12 @@ test('A key saved in one tab is never redirected or replaced by a model edit in 
     expect(await inStorage()).not.toContain(oldKey);
   }
 
+  // Pasting the same key again, as asked, can remember it.
+  await box.locator('.reader-byok-key').fill(oldKey);
+  await box.locator('.reader-byok-remember').check();
+  await box.getByRole('button', {name: 'Connect model', exact: true}).click();
+  await expect(box.locator('.reader-byok-status')).toContainText('Key remembered in this browser.');
+
   // A session-only service here does not forget the key that another tab has remembered since.
   await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
   await page.goto('/vol1/chapter/');

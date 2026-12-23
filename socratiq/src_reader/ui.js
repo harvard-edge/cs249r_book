@@ -437,6 +437,7 @@ export function mountReader({ captureSelection, captureParagraph, requestExplana
     }
     if (apiKey && apiKey === loadedKey && !(sameProvider && active.apiKey === apiKey)) {
       loadedKey = byokKeyInput.value = '';
+      loaded = { ...loaded, apiKey: '', saveLocally: false };
       refreshByokStatus();
       byokStatusNode.textContent = 'This key is no longer saved here. Paste your key again. If it needs a custom address, set that in Study tools first.';
       return;

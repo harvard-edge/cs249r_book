@@ -181,8 +181,9 @@ export function byokNeedsKey({ provider, endpoint, apiKey } = {}) {
 
 function storedKey(localStore) {
   const read = name => { try { return JSON.parse(localStore.getItem(name)); } catch { return null; } };
-  const legacy = read('userSettings')?.customAPI;
-  return read(BYOK_PERSISTED_KEY)?.apiKey || (legacy?.saveLocally === true && legacy.apiKey) || '';
+  // Only a key that a new tab would use counts, not one that was switched off.
+  const usable = saved => (saved?.enabled && saved.saveLocally === true && saved.apiKey) || '';
+  return isSharedPublicOrigin() ? '' : usable(read(BYOK_PERSISTED_KEY)) || usable(read('userSettings')?.customAPI);
 }
 
 /**
