@@ -18,16 +18,17 @@ concept_map:
     - Worst-case execution time
     - Safety microcontroller
     - Setpoint interpolation across rates
+    - Proposal header and black-channel contract
+    - Recovery handshake
   claims:
     Independence requirement: Under any workload the proposer can generate, the permission path must meet its response
       bound and keep its authority to refuse, and separate processors are one realization of that requirement, a
       hypothesis that loaded tests must still confirm.
-    Rate tiers from time constants: Each tier takes its rate from a different physical constant (winding L/R and
-      the PWM carrier for the current loop, base travel per tick for the permission tick, weight-sweep cost for
-      the chunk policy, prefill cost for the intent model), not from convenience.
-    Delay spends phase margin: Sample-and-hold, compute, and bus transport each subtract omega_c*tau of phase at
-      crossover, so fast loops must close inside the drive and the permission tick can supervise them but never
-      sit in them.
+    Rate tiers from time constants: Winding dynamics and the PWM carrier set the current-loop rate, travel per tick limits the permission
+      period, and inference costs constrain chunk renewal and intent planning.
+    Delay spends phase margin: At crossover, delay costs phase margin equal to angular frequency times the sum of half the sample
+      period, computation time, and bus delay, so the drives close the fast loops and the permission tick
+      supervises them.
     Freshest-proposal mailbox: Proposals cross rate boundaries as state messages, not events, so a single-slot seqlock
       or wait-free multi-slot mailbox gives the faster reader one bounded, nonblocking attempt per tick that returns
       a complete snapshot or keeps the previous one.
@@ -50,12 +51,18 @@ concept_map:
     Handoff record and event timing: Every interface limit is located at one of five handoffs and one of five limits
       (latency, bandwidth, heat, determinism, fault isolation) and recorded as a handoff record against the capture-to-brake
       event timing.
-    Worst-case execution time: A declared WCET is an analytical upper bound on a task's run time on a given processor,
-      distinct from the unknown true worst case and from any measured maximum.
+    Worst-case execution time: A declared WCET is a time budget that must cover the true worst case, which static analysis can
+      bound and a measured maximum can underestimate.
     Safety microcontroller: A safety microcontroller claims lockstep cores, ECC, memory protection, clock and supply
       monitors, self-test, and an external windowed watchdog, far more than physical separation on a board.
     Setpoint interpolation across rates: The permission path interpolates admitted waypoints into a setpoint for
       every bus cycle and falls back on its own when waypoints stop arriving.
+    Proposal header and black-channel contract: Every proposal carries a sequence number, evidence and dispatch
+      timestamps, a requested expiry that the permission path caps at its own derived lease, a parent digest, a
+      frame identifier, a payload type, and a CRC, so the endpoints run every check and the link need not be trusted.
+    Recovery handshake: After a halt, the host discards pending chunks and state tied to the interrupted motion, and the
+      safety microcontroller checks the new opening waypoint against the measured rest pose before clearing
+      FAULT_HELD.
   previews:
     - concept: Expiring intent lease
       owner: 10_intent
@@ -159,9 +166,8 @@ concept_map:
       evidence:
       - chapter: 04_nervous
         concept: Rate tiers from time constants
-        quote: Each tier takes its rate from a different physical constant (winding L/R and the PWM carrier for
-          the current loop, base travel per tick for the permission tick, weight-sweep cost for the chunk policy,
-          prefill cost for the intent model), not from convenience.
+        quote: Winding dynamics and the PWM carrier set the current-loop rate, travel per tick limits the permission
+          period, and inference costs constrain chunk renewal and intent planning.
       - chapter: 03_brain
         concept: Memory-wall renewal ceiling
         quote: At batch size 1 a proposer streams every weight once per fresh evaluation, so its renewal rate
@@ -188,6 +194,13 @@ concept_map:
           together with its latched stop.
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why does the same bus delay cost more phase margin in a faster joint loop?'
+      links:
+        - relationship: rel.feedback-delay.loop-stability-margin
+          section: sec-nervous-time-constants-phase-lag
+          quote: 'these stages collectively erode the phase margin at crossover'
+          context: 'At a higher crossover frequency, the command spends a larger fraction of a cycle in transit.'
     concepts:
     - id: vol4.timing.feedback-delay
       label: Feedback-loop delay
@@ -230,7 +243,7 @@ concept_map:
       status: draft
       evidence:
         section: sec-nervous-time-constants-phase-lag
-        quote: The current-loop rate follows directly from the winding's electrical time constant $\PhaseInductance/\PhaseResistance$,
+        quote: The current-loop rate follows from the PWM carrier and the winding's electrical time constant $\PhaseInductance/\PhaseResistance$,
           and the loop closes within the drive's local inverter. The harder timing question arises one level
           up, at the joint. There, inertia and structural compliance set the required closed-loop bandwidth,
           and every digital stage between sensor and actuator (sampling, computation, bus transport) exacts
@@ -256,7 +269,7 @@ concept_map:
           bus transport, actuator brake onset, and sensor evidence age at admission are deducted:
 
           $$\ChunkRenewalPeriod + \RenewalJitterAllowance < \ChunkLease \le \frac{\ClearDistance - \LocalizationBound
-          - \ProtectiveClearanceMargin - \SpeedAtDetection^2/2\CredibleBrakingDeceleration}{\SpeedAtDetection}
+          - \ProtectiveClearanceMargin - \SpeedAtDetection^2/(2\CredibleBrakingDeceleration)}{\SpeedAtDetection}
           - \PermissionLoopPeriod - \CommandTransportTime - \ActuatorResponseTime - \ObservationAge - \DispatchAdmissionInterval$$ {#eq-nervous-lease-rule}
 
           where $\ChunkRenewalPeriod$ is the chunk policy''s nominal renewal period, $\RenewalJitterAllowance$
@@ -306,7 +319,7 @@ concept_map:
           is this exclusive physical ability to modify drive states, encompassing PWM configuration registers,
           current references, gate-driver outputs, and bridge-enable lines. Under this architecture, the
           host publishes candidate proposals $\CandidateProposal_t$ and the safety microcontroller's permission
-          path alone turns them into admitted commands $\AdmittedCommand_t$. The difference between holding
+          path alone turns them into admitted commands $\AdmittedControlCommand_t$. The difference between holding
           that authority and merely appearing to is a question of wiring (@fig-04-privilege-enforcer-registers).
           When the permission path is the sole writer of the drive registers and can trip a drive inhibit,
           every motion passes its checks. When the host can also write those registers, one unchecked write
@@ -329,7 +342,7 @@ concept_map:
           is this exclusive physical ability to modify drive states, encompassing PWM configuration registers,
           current references, gate-driver outputs, and bridge-enable lines. Under this architecture, the
           host publishes candidate proposals $\CandidateProposal_t$ and the safety microcontroller's permission
-          path alone turns them into admitted commands $\AdmittedCommand_t$. The difference between holding
+          path alone turns them into admitted commands $\AdmittedControlCommand_t$. The difference between holding
           that authority and merely appearing to is a question of wiring (@fig-04-privilege-enforcer-registers).
           When the permission path is the sole writer of the drive registers and can trip a drive inhibit,
           every motion passes its checks. When the host can also write those registers, one unchecked write

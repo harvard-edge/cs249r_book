@@ -2772,7 +2772,7 @@ class HeadSamplingMissScenario(BaseScenario):
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``calc_independent_success``. Those implementations document their derivations and sources.
+    Derivation: Each occurrence must escape sampling, with independent probability one minus the retention probability.
 
     Examples
     --------
@@ -2793,13 +2793,10 @@ class HeadSamplingMissScenario(BaseScenario):
     def miss(self) -> float:
         """Probability that independent head sampling retains none of the failure occurrences.
 
-        ``(1 - p)^n``: no occurrence retained, the complement of ``calc_independent_success``.
+        Equation: (1 - retention_probability) ** occurrences."""
+        from ...physics.agents import calc_independent_miss
 
-        Equation:
-            return 1 - calc_independent_success(self.retention_probability, self.occurrences)"""
-        from ...physics.agents import calc_independent_success
-
-        return 1 - calc_independent_success(self.retention_probability, self.occurrences)
+        return calc_independent_miss(self.retention_probability, self.occurrences)
 
 
 class TraceRetentionScenario(BaseScenario):

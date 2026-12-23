@@ -13,7 +13,7 @@
     ['Pin behavior checkpoints', 'Panel (a) shows the synchronous reference. In panel (b), A and C start from behavior version v0 and B starts from v1. Each record retains that version when the rollout releases its slot.'],
     ['Release A’s slot', 'A finishes generation. The rollout slot can serve another request while verification proceeds on the compact record.'],
     ['Record A’s unavailable reward', 'In this example, A’s verifier returns no usable verdict. The record keeps its group ID and its unavailable status. No numeric reward can be assigned.'],
-    ['Record B’s resolved failure', 'B finishes with a verified task failure. This is a resolved reward under the task’s scoring rule. C continues running.'],
+    ['Record B’s resolved failure', 'B finishes with a verified task failure. This is a resolved reward under the task’s scoring rule. Panel (b) shows the full rollout timelines. At B’s finish, C is still running. Its verifier result reaches panel (c) later.'],
     ['Check A and B for freshness', 'A and B pass their record-level lag checks and reach assembly under their group IDs. A’s planned group must wait because A’s reward is unavailable. B alone cannot establish that its planned group is complete.'],
     ['Release C’s slot', 'C finishes at trainer version v4. The verifier reports a pass in this example. The record still carries v0 from sampling.'],
     ['Exclude stale C', 'C exceeds the permitted policy lag. Record its exclusion reason and cost. The trainer can update only from a complete planned group whose members all have resolved rewards and pass the freshness check.']
@@ -38,6 +38,9 @@
     svg.classList.add('v3b-original-art');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', title + ' Original diagram with live record states.');
+    const timelineHeading = svg.querySelector('text[x="20"][y="230"]');
+    if (!timelineHeading) throw Error('Missing original asynchronous timeline heading');
+    timelineHeading.textContent = '(b) Asynchronous collection · complete rollout timelines';
     const originalCount = svg.children.length;
     const svgNode = (type, attrs, content) => {
       const node = document.createElementNS('http://www.w3.org/2000/svg', type);

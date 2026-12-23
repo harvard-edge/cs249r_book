@@ -2,6 +2,18 @@
 (()=>{
   'use strict';
   let serial=0;
+  // figure-views.css keeps the framed figure in the reading column, so margin
+  // material Quarto generated inside it (caption citations, placed in the
+  // diagram panel) would render in the body above the caption. Move it beside
+  // the figure in the outer float, whose page grid puts it in the margin.
+  function liftMarginNotes(figure){
+    const host=figure.parentElement;
+    if(!host||!host.classList.contains('page-columns'))return;
+    let anchor=figure;
+    for(const note of figure.querySelectorAll('.column-margin')){
+      anchor.after(note);anchor=note;
+    }
+  }
   function enhance({figure,diagram,explore,initialView='diagram'}){
     if(!figure||!diagram||!explore||!figure.contains(diagram)||!figure.contains(explore))throw new Error('Figure views require two panels in one figure.');
     if(figure.dataset.figureViewsReady==='true')return;
@@ -17,7 +29,12 @@
       const button=document.createElement('button');
       button.type='button';button.id=prefix+'-'+name+'-tab';button.setAttribute('role','tab');
       button.setAttribute('aria-controls',panel.id);button.textContent=name==='diagram'?'Diagram':'Explore';
-      panel.setAttribute('aria-labelledby',button.id);button.addEventListener('click',()=>select(name));
+      panel.setAttribute('aria-labelledby',button.id);
+      button.addEventListener('click',()=>{
+        select(name);
+        // WebKit can leave focus on the chapter body after a pointer click.
+        button.focus({preventScroll:true});
+      });
       button.addEventListener('keydown',event=>{
         const key=event.key;if(!['ArrowLeft','ArrowRight','Home','End'].includes(key))return;
         event.preventDefault();const target=key==='Home'?'diagram':key==='End'?'explore':name==='diagram'?'explore':'diagram';
@@ -33,6 +50,7 @@
       figure.dispatchEvent(new CustomEvent('mlsys-view-change',{detail:{view:name},bubbles:false}));
     }
     figure.classList.add('mlsys-figure-views');figure.dataset.figureViewsReady='true';figure.insertBefore(tabs,figure.firstChild);
+    liftMarginNotes(figure);
     select(initialView==='explore'?'explore':'diagram');
     return {select};
   }

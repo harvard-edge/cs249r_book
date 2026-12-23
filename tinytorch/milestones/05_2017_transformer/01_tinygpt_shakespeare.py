@@ -18,7 +18,7 @@ Behind ChatGPT sits this exact mathematical and systems engine:
    that make generative sampling fast and interactive in production.
 
 🎯 MILESTONE 05: TRAIN TINYGPT FROM SCRATCH & GENERATE TEXT
-In this capstone milestone, YOU bring together all 20 modules of TinyTorch:
+In this capstone milestone, YOU bring together 12 modules of TinyTorch:
 - Tokenizing text with YOUR Tokenizer
 - Projecting into continuous space with YOUR Embeddings
 - Computing self-attention with YOUR Causal Multi-Head Attention

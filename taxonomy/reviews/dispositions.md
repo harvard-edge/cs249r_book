@@ -15,7 +15,7 @@ These decisions concern an editorial draft. They are source-backed model-assiste
 | External mappings | No exact match is asserted without target version, concept scope comparison, evidence, and an explicit mapping decision. |
 | Historical study | Preserve artifacts and recompute only what their inputs support. Do not use model summaries as evidence of human usability, preregistration, isolation, or community endorsement. |
 
-The boundary and term decisions are in [accepted-boundaries.json](boundary-resolution/accepted-boundaries.json) and [accepted-entry-terms.json](boundary-resolution/accepted-entry-terms.json). The [inventory](inventory.json) records every current concept and relationship, targeted review coverage, lexical diagnostics, sparse concepts, and affected StaffML assignments. The [assignment decisions](boundary-resolution/assignment-decisions.json) preserve before/after tags and hashes; this scope screen does not validate the question answers or their arithmetic. Mechanical completeness is not assertion-level semantic verification.
+The boundary and term decisions are in [accepted-boundaries.json](boundary-resolution/accepted-boundaries.json) and [accepted-entry-terms.json](boundary-resolution/accepted-entry-terms.json). The [historical inventory](inventory.json) records that candidate’s concepts and relationships, targeted review coverage, lexical diagnostics, sparse concepts, and affected StaffML assignments. The [assignment decisions](boundary-resolution/assignment-decisions.json) preserve before/after tags and hashes; this scope screen does not validate the question answers or their arithmetic. Mechanical completeness is not assertion-level semantic verification.
 
 ## Preexisting staged proposals
 

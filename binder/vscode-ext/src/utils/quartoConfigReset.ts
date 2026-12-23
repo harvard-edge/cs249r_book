@@ -1,6 +1,6 @@
 /**
  * Helpers for resetting Quarto config YAML (uncomment all chapter/appendix entries).
- * Delegates to the binder: ./binder/binder reset <format> [--vol1|--vol2]
+ * Delegates to the binder: ./binder/binder reset <format> [--vol1|--vol2|--vol3|--vol4|--all]
  */
 
 import type { BuildFormat, VolumeId } from '../types';
@@ -10,7 +10,7 @@ export function getQuartoResetCommand(format: BuildFormat, volume: VolumeId): st
   return `./binder/binder reset ${format} --${volume}`;
 }
 
-/** Reset command for one format, both volumes (used by "Reset Quarto config"). */
+/** Reset command for all formats and all volumes (used by "Reset Quarto config"). */
 export function getQuartoResetAllFormatsCommand(): string {
   return './binder/binder reset all';
 }

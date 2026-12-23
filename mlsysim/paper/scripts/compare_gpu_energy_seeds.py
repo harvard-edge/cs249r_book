@@ -18,6 +18,10 @@ configuration of the plans it writes, into ``gpu-energy-seeds/``:
 A pair whose two runs report different GPUs stops the script. Runs without a
 partner are listed and left out. Run from ``mlsysim/``; ``--check`` fails if
 the committed files are stale.
+
+If a manifest lists trials while the run's ``trials.jsonl`` is absent, the
+script stops, writes nothing, and ``--check`` fails, as in
+``analyze_gpu_energy.py``. It never writes or accepts a comparison with no pairs.
 """
 
 from __future__ import annotations
@@ -122,9 +126,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="fail if the committed files are stale")
     parser.add_argument("--data", type=Path, default=DATA)
     args = parser.parse_args(argv)
-    pairs, summary = compare(args.data)
+    try:
+        pairs, summary = compare(args.data)
+    except boards.RawRecordsMissing as error:
+        print(error, file=sys.stderr)
+        return 1
     paths = {args.data / SEEDS / "seed_pairs.csv": pairs, args.data / SEEDS / "seed_summary.csv": summary}
     count = pairs.count("\n") - 1
+    if not count:
+        # An empty comparison would match an empty rebuild, so it is never written or accepted.
+        print("no verified pair of runs: nothing was written or checked", file=sys.stderr)
+        return 1
     if args.check:
         stale = [p.name for p, text in paths.items() if not p.exists() or p.read_text() != text]
         if stale:

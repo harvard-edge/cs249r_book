@@ -4,7 +4,7 @@ Every value the sheet prints is computed here from mlsysim, as in the chapter's 
 and written as \\setnum{key}{value} to edge_intelligence_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own examples and questions are marked ASSUMED.
 MB is decimal (10^6 bytes). Phone RAM is binary in the registry (GiB);
-the sheet prints both forms for RAM and decimal MB for wire payloads.
+the sheet prints GiB for RAM and decimal MB for wire payloads.
 """
 import math
 from pathlib import Path
@@ -38,7 +38,7 @@ def numbers() -> dict:
     allowance = mb(prof.KeyboardBackgroundBudgetExample)
     ram = Platforms.Mobile.ram
     n.update(allowancemb=f"{allowance:.0f}", overmb=f"{total - allowance:.0f}",
-             phoneramgib=f"{ram.to('GiB').magnitude:.0f}", phoneramgb=f"{ram.to(GB).magnitude:.1f}")
+             phoneramgib=f"{ram.to('GiB').magnitude:.0f}")
 
     # Front bar: 0.55 pt per MB (360 MB -> 198 pt); allowance as a dashed limit.
     scale = 0.55
@@ -84,11 +84,11 @@ def numbers() -> dict:
     select_raw = target_clients / (1 - miss_share)
     n.update(targetclients=f"{target_clients}", misspct=f"{miss_share * 100:.0f}",
              completefrac=f"{1 - miss_share:.2f}", selectraw=f"{select_raw:.1f}",
-             selectclients=f"{math.ceil(select_raw)}", selectmult=f"{math.ceil(select_raw) / target_clients:.2f}")
+             selectclients=f"{math.ceil(select_raw)}")
 
     # ---- Q2: coverage ratio. Fleet shares from the chapter's tier profile; completed-update shares ASSUMED.
     budget_fleet, flagship_fleet = float(prof.BudgetFleetShare), float(prof.FlagshipFleetShare)
-    budget_done, flagship_done = 0.05, 0.40  # ASSUMED shares of completed updates
+    budget_done, flagship_done = 0.06, 0.40  # ASSUMED shares of completed updates
     n.update(budgetfleet=f"{budget_fleet * 100:.0f}", flagshipfleet=f"{flagship_fleet * 100:.0f}",
              budgetdone=f"{budget_done * 100:.0f}", flagshipdone=f"{flagship_done * 100:.0f}",
              budgetcover=f"{budget_done / budget_fleet:.2f}", flagshipcover=f"{flagship_done / flagship_fleet:.1f}")
@@ -104,18 +104,15 @@ def numbers() -> dict:
              summs=f"{lat + dlat}")
 
     # ---- Mistake: a week of photos against 4-bit updates (Scenarios.PhoneImagesVersusQuantizedUpdates,
-    # cell FederatedSavings), at the chapter's daily and hourly cadences.
+    # cell FederatedSavings), at the chapter's hourly cadence.
     fs = Scenarios.PhoneImagesVersusQuantizedUpdates
     raw, upd = mb(fs.raw_volume), mb(fs.update_size)
     breakeven = raw / upd
     assert abs(breakeven - fs.break_even_rounds) < 1e-9
-    daily, hourly = fs.rounds_per_week["daily"], fs.rounds_per_week["hourly"]
+    hourly = fs.rounds_per_week["hourly"]
     n.update(rawmb=f"{raw:.0f}", updatemb=f"{upd:.1f}", breakeven=f"{breakeven:.0f}",
-             dailyrounds=f"{daily}", hourlyrounds=f"{hourly}",
-             dailyupmb=f"{daily * upd:.1f}", hourlyupmb=f"{hourly * upd:.0f}")
-    # ---- Mistake: latency forces local inference, not local learning (chapter, Simpler alternatives first:
-    # a 33 ms camera deadline against 50-200 ms network round trips; prose values).
-    n.update(cameradeadlinems="33", rttlowms="50", rtthighms="200")
+             hourlyrounds=f"{hourly}",
+             hourlyupmb=f"{hourly * upd:.0f}")
     return n
 
 

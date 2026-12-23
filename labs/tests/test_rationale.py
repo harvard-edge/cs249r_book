@@ -12,14 +12,14 @@ from mlsysbook_labs.rationale import (
 
 def test_rationale_evaluation_verified():
     challenge = RationaleChallenge(
-        question="If batch size increases from 1 to 4 on ResNet-50, what happens?",
-        metric_label="Throughput",
-        options={"4x": "Throughput ~4x", "1x": "Throughput flat"},
+        question="If batch size increases from 1 to 8 on ResNet-50, which resource limits the batch and how does batch latency change?",
+        metric_label="Batch latency",
+        options={"longer": "The batch takes longer", "shorter": "The batch finishes sooner"},
         mechanisms={
             "compute": "Crosses ridge point into compute-bound regime",
             "memory": "Remains memory-bound",
         },
-        correct_option="4x",
+        correct_option="longer",
         correct_mechanism="compute",
         concept_title="The Iron Law & Ridge Point",
         chapter_reference="Chapter 2: System Paradigms",
@@ -35,12 +35,17 @@ def test_rationale_evaluation_verified():
     proposal = mlsysim.Engine.solve(
         mlsysim.Models.Vision.ResNet50,
         mlsysim.Hardware.Cloud.H100,
-        batch_size=4,
+        batch_size=8,
     )
+
+    # This fixture must actually cross the roofline for the declared efficiency.
+    assert baseline.latency_memory > baseline.latency_compute
+    assert proposal.latency_compute > proposal.latency_memory
+    assert proposal.latency > baseline.latency
 
     eval_result = evaluate_rationale(
         challenge=challenge,
-        student_prediction="4x",
+        student_prediction="longer",
         student_mechanism="compute",
         baseline_profile=baseline,
         proposal_profile=proposal,

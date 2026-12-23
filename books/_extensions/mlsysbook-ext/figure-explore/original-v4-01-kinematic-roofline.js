@@ -58,7 +58,7 @@ window.MLSysFigureLessons["original-v4-01-kinematic-roofline"]=async(root,contex
  return window.MLSysOriginalPlayer.create({
   root,outer:context.outer,layout:'compact',
   title:"Why does braking overtake delay travel above the 0.53 m/s crossover speed?",
-  intro:"Sweep speed from 0.30 m/s past the 0.53 m/s crossover and 1.5 m/s drive limit to see where the elementary stopping distance reaches the 1.10 m clearance. The dispatch-to-admission interval draws on the remaining distance.",
+  intro:"Sweep speed past the 0.53 m/s crossover and the 1.5 m/s drive limit to see when the elementary stopping distance reaches the 1.10 m clearance.",
   scope:"mlsysim Scenarios.WarehouseAisleStopAtDriveLimit (new-explore-batch.calc.py): pre-brake subtotal \u03c4_delay = 133.6 ms, with dispatch-to-admission charged separately, deceleration a_brake = 2.0 m/s\u00b2, clear distance D_clear = 1.10 m (1,100 mm), crossover v* = 0.53 m/s (0.5344 m/s), drive limit 1.5 m/s (762.9 mm), and elementary ceiling 1.85 m/s.",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},

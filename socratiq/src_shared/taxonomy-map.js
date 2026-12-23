@@ -2828,9 +2828,9 @@ export function formatChapterTaxonomyPrompt(urlOrPath = '') {
       .slice(0, 3)
       .map((s) => `${s.code} ${s.name}`)
       .join(', ');
-    return `Active chapter ML Systems Taxonomy (${shortCode} ${chapter.title}): Groups ${chapter.groups.join(', ')} | Subjects ${topSubjects}. Situate explanations and trade-offs across Foundations (F), Stack (S), Lifecycle (P), Qualities (Q), and System Types (T).`;
+    return `Active chapter ML Systems Taxonomy (${shortCode} ${chapter.title}): Groups ${chapter.groups.join(', ')} | Subjects ${topSubjects}. Groups: Foundations (F), Stack (S), Lifecycle (P), Qualities (Q), and System Types (T).`;
   }
-  return 'ML Systems Taxonomy lens: situate mechanisms and trade-offs across the 5 Groups — Foundations (F), Stack (S), Lifecycle (P), Qualities (Q), and System Types (T).';
+  return 'ML Systems Taxonomy: 5 Groups — Foundations (F), Stack (S), Lifecycle (P), Qualities (Q), and System Types (T).';
 }
 
 /**

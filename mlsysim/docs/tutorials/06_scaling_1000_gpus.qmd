@@ -8,15 +8,12 @@ categories: ["fleet", "advanced"]
 ```{python}
 #| echo: false
 #| output: false
-import mlsysim  # installed via `pip install mlsysim` (see workflow)
 from mlsysim import Models, Systems, Infrastructure
 from mlsysim.solvers import DistributedModel, ReliabilityModel, CheckpointModel, SustainabilityModel
 from mlsysim.systems.reliability import Reliability
 from mlsysim.systems.types import Fleet
 
-Engine = mlsysim.Engine
-
-_model = Models.Language.Llama3_70B
+_model = Models.Language.Llama3_8B
 _dgx = Systems.Nodes.DGX_H100
 _ib = Systems.Fabrics.InfiniBand_NDR
 _dist_solver = DistributedModel()
@@ -45,8 +42,10 @@ _rel_results = {}
 for _n in _gpu_counts:
     _fl = Fleet(name=f"{_n}-GPU", node=_dgx, count=_n // _gpus_per_node, fabric=_ib)
     _dist_results[_n] = _dist_solver.solve(
-        model=_model, fleet=_fl, batch_size=max(64, _n), precision="fp16", tp_size=_gpus_per_node, pp_size=1
+        model=_model, fleet=_fl, batch_size=max(64, _n), precision="fp16",
+        tp_size=_gpus_per_node, pp_size=1, activation_recomputation=True
     )
+    assert _dist_results[_n].node_profile.feasible
     _rel_results[_n] = _rel_solver.solve(
         fleet=_fl, job_duration_hours=_job_hours, checkpoint_time_s=_ckpt_time_s
     )
@@ -84,9 +83,7 @@ _geo_ratio = (
 
 ## The Question
 
-A team has `{python} _model.name` (`{python} f"{_params_b:.1f}B"` parameters) and a budget for `{python} _gpu_counts[-1]` `{python} _dgx.accelerator.name` GPUs. Communication overhead
-(AllReduce, pipeline bubbles) will consume some of the scaling efficiency, as every
-distributed-training engineer expects. How do communication overhead and cluster reliability
+A team has `{python} _model.name` (`{python} f"{_params_b:.1f}B"` parameters) and a budget for `{python} _gpu_counts[-1]` `{python} _dgx.accelerator.name` GPUs. Tensor-parallel and data-parallel groups each need to synchronize. How do communication overhead and cluster reliability
 evolve as the fleet scales from `{python} _gpu_counts[0]` to `{python} _gpu_counts[-1]` GPUs over a `{python} _job_days`-day training run?
 
 ::: {.callout-note}
@@ -129,27 +126,23 @@ but also this rollback time.
 
 ## 1. Setup
 
-```python
-import mlsysim
-from mlsysim import Engine
+```{python}
+from mlsysim import Models, Systems
+from mlsysim.solvers import DistributedModel
+from mlsysim.systems.types import Fleet
+from mlsysim.show import table, info
+
+model = Models.Language.Llama3_8B
+solver = DistributedModel()
 ```
 
 ---
 
 ## 2. Single-Node Baseline
 
-The simplest case is `{python} _gpus_per_node` GPUs in a single `{python} _dgx.name` node (`{python} f"{_nvlink_gbs:.0f} GB/s"` intra-node NVLink per direction), with no cross-node data-parallel traffic. This configuration sets the ceiling for scaling efficiency.
+The simplest case is `{python} _gpus_per_node` GPUs in a single `{python} _dgx.name` node (`{python} f"{_nvlink_gbs:.0f} GB/s"` intra-node NVLink per direction), with no cross-node data-parallel traffic. We recompute activations during the backward pass to reduce the memory needed for training. Check that the per-GPU footprint fits before interpreting the timing estimates.
 
 ```{python}
-from mlsysim import Models, Systems
-from mlsysim.solvers import DistributedModel
-from mlsysim.systems.types import Fleet, Node, NetworkFabric
-from mlsysim.core.units import Q_
-from mlsysim.show import table, info
-
-model = Models.Language.Llama3_70B
-solver = DistributedModel()
-
 # Single DGX H100 node: 8 GPUs, NVLink interconnect
 single_node = Fleet(
     name="Single Node",
@@ -160,33 +153,33 @@ single_node = Fleet(
 
 baseline = solver.solve(
     model=model, fleet=single_node,
-    batch_size=64, precision="fp16", tp_size=8, pp_size=1
+    batch_size=64, precision="fp16", tp_size=8, pp_size=1,
+    activation_recomputation=True
 )
+assert baseline.node_profile.feasible
 
 info("Single-Node Baseline",
      GPUs=single_node.total_accelerators,
-     Compute_latency=baseline.node_profile.latency.to('ms'),
+     Replica_latency=baseline.node_profile.latency.to('ms'),
      Communication=baseline.communication_latency.to('ms'),
      Scaling_efficiency=f"{baseline.scaling_efficiency:.1%}")
 ```
 
-With `{python} _gpus_per_node` GPUs on a single node at batch size 64, compute takes `{python} f"{_dist_results[8].node_profile.latency.to('ms').magnitude:,.1f} ms"` and intra-node tensor-parallel AllReduce over NVLink takes `{python} f"{_dist_results[8].communication_latency.to('ms').magnitude:,.1f} ms"`, yielding a baseline scaling efficiency of `{python} f"{_dist_results[8].scaling_efficiency:.1%}"`.
+With `{python} _gpus_per_node` GPUs on a single node at batch size 64, the replica roofline latency is `{python} f"{_dist_results[8].node_profile.latency.to('ms').magnitude:,.1f} ms"` and intra-node tensor-parallel AllReduce over NVLink takes `{python} f"{_dist_results[8].communication_latency.to('ms').magnitude:,.1f} ms"`, yielding a baseline scaling efficiency of `{python} f"{_dist_results[8].scaling_efficiency:.1%}"`.
 
 This tutorial uses the three dimensions of **3D parallelism**:
 
 - **TP (Tensor Parallelism)** = `{python} _gpus_per_node`: splits each layer's weight matrices across `{python} _gpus_per_node` GPUs within a node, communicating via NVLink (`{python} f"{_nvlink_gbs:.0f} GB/s"`)
 - **PP (Pipeline Parallelism)** = 1: no pipeline stages (the model is not split across sequential stages), so no pipeline bubbles
-- **DP (Data Parallelism)** = $N / `{python} _gpus_per_node`$: each node processes different data batches, synchronizing gradients via AllReduce over `{python} _ib.name` (`{python} f"{_ib_gbps:.0f} Gbps"`)
+- **DP (Data Parallelism)** = the number of nodes: each node processes different data batches, synchronizing gradients via AllReduce over `{python} _ib.name` (`{python} f"{_ib_gbps:.0f} Gbps"`)
 
-Setting PP=1 isolates the communication vs. reliability comparison cleanly. Real production
-systems often use PP > 1 for models too large to fit on one node with TP alone, which
-introduces pipeline bubble overhead (idle time proportional to $1/\text{PP}$ stages).
+With one pipeline stage, the losses below come from communication and failures. Splitting a model across $P$ balanced stages introduces fill and drain time. For $M$ microbatches without interleaving, the idle share is $(P-1)/(M+P-1)$. Stage time includes tensor-parallel communication.
 
 ---
 
 ## 3. Scale Sweep: 8 to 1024 GPUs
 
-The sweep below covers cluster sizes from `{python} _gpu_counts[0]` to `{python} _gpu_counts[-1]` GPUs. At each scale, it measures
+The sweep below covers cluster sizes from `{python} _gpu_counts[0]` to `{python} _gpu_counts[-1]` GPUs. At each scale, it estimates
 communication overhead (intra-node TP AllReduce plus inter-node DP AllReduce) and scaling efficiency.
 
 ```{python}
@@ -206,8 +199,10 @@ for n_gpus in gpu_counts:
     r = solver.solve(
         model=model, fleet=fleet,
         batch_size=max(64, n_gpus),
-        precision="fp16", tp_size=8, pp_size=1
+        precision="fp16", tp_size=8, pp_size=1,
+        activation_recomputation=True
     )
+    assert r.node_profile.feasible
     results[n_gpus] = r
     rows.append([
         n_gpus, n_nodes,
@@ -219,8 +214,7 @@ for n_gpus in gpu_counts:
 table(["GPUs", "Nodes", "Comm (ms)", "Bubble (ms)", "Efficiency"], rows)
 ```
 
-Once the global batch scales linearly with GPU count from 64 GPUs (`{python} f"{_dist_results[64].communication_latency.to('ms').magnitude:.1f} ms"` AllReduce, `{python} f"{_dist_results[64].scaling_efficiency:.1%}"` scaling efficiency) to 1024 GPUs (`{python} f"{_dist_results[1024].communication_latency.to('ms').magnitude:,.1f} ms"` AllReduce, `{python} f"{_dist_results[1024].scaling_efficiency:.1%}"` scaling efficiency), ring AllReduce bandwidth utilization stabilizes and scaling efficiency degrades gradually. This is **Amdahl's Law** in action: if the serial fraction (communication)
-is $f$, the maximum speedup at $N$ GPUs is $1 / (f + (1-f)/N)$.
+The global batch scales linearly with GPU count from 64 GPUs (`{python} f"{_dist_results[64].communication_latency.to('ms').magnitude:.1f} ms"` AllReduce, `{python} f"{_dist_results[64].scaling_efficiency:.1%}"` scaling efficiency) to 1024 GPUs (`{python} f"{_dist_results[1024].communication_latency.to('ms').magnitude:,.1f} ms"` AllReduce, `{python} f"{_dist_results[1024].scaling_efficiency:.1%}"` scaling efficiency). Each data-parallel replica gets the same number of samples as the fleet grows over this range. This is **weak scaling**. The bytes transferred per replica in a ring AllReduce approach a limit, but each additional hop adds startup latency.
 
 This communication analysis, however, assumes that every node stays healthy for
 the entire `{python} _job_days`-day training run. Communication is not the whole story.
@@ -318,7 +312,7 @@ table(["GPUs", "Comm Loss (h)", "Ckpt Loss (h)", "Ckpt/Comm"], rows)
 ::: {.callout-important}
 ## Key Insight
 
-**While ring AllReduce overhead plateaus with cluster size, reliability overhead grows as $\sqrt{N}$.** Between 64 and 1024 GPUs, unoverlapped communication loss changes by only `{python} f"{(_comm_loss[1024] - _comm_loss[64]) / _comm_loss[64]:.1%}"` (from `{python} f"{_comm_loss[64]:.1f} h"` to `{python} f"{_comm_loss[1024]:.1f} h"` over `{python} _job_hours` hours), whereas synchronous checkpoint I/O and failure rollback losses grow `{python} f"{_ckpt_loss[1024] / _ckpt_loss[64]:.1f}×"` (from `{python} f"{_ckpt_loss[64]:.1f} h"` at 64 GPUs to `{python} f"{_ckpt_loss[1024]:.1f} h"` at 1024 GPUs, or `{python} f"{_ckpt_ratio[1024]:.0%}"` of the unoverlapped communication loss). When DP communication is overlapped with backward computation, checkpoint I/O and failure recovery become the primary scaling bottleneck.
+**With a fixed checkpoint write time and independent failures, the estimated checkpoint and rollback loss at the optimal interval grows as $\sqrt{N}$.** Between 64 and 1024 GPUs, unoverlapped communication loss changes by `{python} f"{(_comm_loss[1024] - _comm_loss[64]) / _comm_loss[64]:.1%}"` (from `{python} f"{_comm_loss[64]:.1f} h"` to `{python} f"{_comm_loss[1024]:.1f} h"` over `{python} _job_hours` hours), whereas synchronous checkpoint I/O and failure rollback losses grow `{python} f"{_ckpt_loss[1024] / _ckpt_loss[64]:.1f}×"` (from `{python} f"{_ckpt_loss[64]:.1f} h"` at 64 GPUs to `{python} f"{_ckpt_loss[1024]:.1f} h"` at 1024 GPUs, or `{python} f"{_ckpt_ratio[1024]:.0%}"` of the unoverlapped communication loss). Overlapping DP communication with the backward pass can reduce the time spent waiting for gradients. Compare the remaining TP and DP delays with checkpoint and rollback time to see which cost dominates.
 :::
 
 ---
@@ -363,6 +357,6 @@ print(render_tutorial_links("06_scaling_1000_gpus"))
 ## Next Steps
 
 - **[Geography is a Systems Variable](07_geography.qmd)**: Discover that location changes carbon footprint by `{python} f"{_geo_ratio:.0f}"`$\times$
-- **[The $9M Question](08_nine_million_dollar.qmd)**: Quantify the infrastructure cost of chain-of-thought reasoning
+- **[The Cost of Longer Answers](08_nine_million_dollar.qmd)**: Quantify the infrastructure cost of chain-of-thought reasoning
 - **[Sensitivity Analysis](09_sensitivity.qmd)**: Use sensitivity sweeps to find which parameter matters most
 - **[Full Stack Audit](12_full_stack_audit.qmd)**: Combine all solvers into a complete system analysis

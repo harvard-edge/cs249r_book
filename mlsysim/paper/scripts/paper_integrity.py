@@ -50,7 +50,7 @@ def render_values_tex(records: dict) -> str:
 def source_paths(root: Path) -> list[Path]:
     """Enumerate inputs rather than trusting a receipt to choose what gets checked."""
     paths = [root / "pyproject.toml"]
-    for directory, suffixes in (("mlsysim", (".py", ".yaml", ".yml")),
+    for directory, suffixes in (("mlsysim", (".py", ".yaml", ".yml", ".json")),
                                 ("tests", (".py",)),
                                 ("paper/scripts", (".py",)),
                                 ("paper/data", (".csv", ".json"))):
@@ -76,8 +76,15 @@ def file_hashes(root: Path, paths: list[Path]) -> dict[str, str]:
             for p in paths}
 
 
+def checkout_state(root: Path) -> tuple[str, bool]:
+    """Capture the revision and local edits before generating any outputs."""
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    status = subprocess.check_output(["git", "status", "--porcelain"], cwd=root, text=True)
+    return revision, bool(status.strip())
+
+
 def write_timing_receipt(root: Path, records: dict, samples: list[dict],
-                         initial_source_hashes: dict[str, str]) -> None:
+                         initial_source_hashes: dict[str, str], initial_checkout: tuple[str, bool]) -> None:
     """Write durations and a portable equivalent of the generating invocation.
 
     Host-specific executable and checkout paths belong in private run logs. The
@@ -87,6 +94,7 @@ def write_timing_receipt(root: Path, records: dict, samples: list[dict],
     source_hashes = file_hashes(root, source_paths(root))
     if source_hashes != initial_source_hashes:
         raise ValueError("source inputs changed during generation; rerun after edits finish")
+    revision, dirty = initial_checkout
     receipt = {
         "schema_version": 2,
         "kind": "local wall-clock measurements, not hardware-model accuracy",
@@ -98,8 +106,8 @@ def write_timing_receipt(root: Path, records: dict, samples: list[dict],
         "command_kind": "normalized equivalent invocation",
         "command": REPLAY_COMMAND,
         "replay": REPLAY_INSTRUCTIONS,
-        "code_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
-        "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=root, text=True).strip()),
+        "code_sha": revision,
+        "dirty": dirty,
         "source_sha256": source_hashes,
         "output_sha256": file_hashes(root, output_paths(root)),
         "seed": None,

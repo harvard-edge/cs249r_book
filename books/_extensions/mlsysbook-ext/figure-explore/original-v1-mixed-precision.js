@@ -8,7 +8,7 @@ const D={"fp16":{"min_normal":6.103515625e-05,"min_normal_text":"2⁻¹⁴ ≈ 6
 // END calc.py output
 // Drawing coordinates in the verified SVG (viewBox 0 0 226.312 135.47): six boxes and the white step-label plates.
 const BOX={grad32:[.47,.375,76.68,28.24],master:[148.48,.375,76.68,28.24],w16:[148.48,53.355,76.68,28.235],fwd:[148.48,106.336,76.68,28.234],sloss:[.47,106.336,76.68,28.234],sgrad:[.47,53.355,76.68,28.235]};
-const PLATE={1:[174.06,34.67,25.52,8.79],2:[168.38,87.7,36.88,8.68],3:[98.63,116.04,28.37,8.82],4:[18.24,90.93,41.14,9.91],5:[8.65,37.89,60.32,10.03],6:[96.15,9.54,33.32,9.91]};
+const PLATE={1:[172.75,32.80,28.14,12.52],2:[167.08,85.79,39.49,12.50],3:[97.27,114.15,31.08,12.60],4:[16.94,89.64,43.73,12.48],5:[7.32,36.62,62.98,12.55],6:[94.78,8.17,36.07,12.64]};
 const ARROW={1:[[186.82,28.6],[186.82,53]],2:[[186.82,81.6],[186.82,106]],3:[[148.1,120.45],[77.5,120.45]],4:[[38.81,106],[38.81,81.96]],5:[[38.81,53],[38.81,28.98]],6:[[77.5,14.49],[148.1,14.49]]};
 // The moving token swerves to this side of its arrow while passing the step-label plate (the phone view crops the outer tag columns).
 const SIDE={1:[1,0],2:[[1,0],[-1,0]],3:[0,1],4:[1,0],5:[[-1,0],[1,0]],6:[0,-1]};
@@ -58,7 +58,7 @@ function lesson(){
   back(t14,['all finite','S fits both']),{active:['sgrad'],plate:4,token:[4,'g·S']});
  add('Copy to FP32 and unscale (stage 5)',`Dividing by S = ${t14.S_plain} returns the tracked gradient to exactly ${D.unscaled.small_text} and the largest entry to ${D.unscaled.large_text}. Because S is a power of two, scaling and unscaling only shift the exponent here.`,
   {tags:{grad32:['FP32 · g after ÷ S',`g: ${short(D.unscaled.small_text)} (exact)`,`max: ${D.unscaled.large_text}`,'ok']},status:['unscaled','÷ '+t14.S_pow],ledger:{grad32Small:D.unscaled.small,grad32Large:D.unscaled.large}},{active:['grad32'],plate:5,token:[5,'÷ '+t14.S_pow]});
- add('Update the FP32 master weight (stage 6)',`With a toy learning rate η = ${U.eta_text}, the change is −${U.delta_text}, exactly one FP32 step at this weight: w becomes ${U.w_new_text}. Near 0.1, adjacent FP16 values are ${U.ulp16_text} apart, so the same change applied to an FP16 copy would round away.`,
+ add('Update the FP32 master weight (stage 6)',`With a toy learning rate η = ${U.eta_text}, the master weight decreases by ${U.delta_text}, exactly one FP32 step at this weight. Its new value is ${U.w_new_text}. Near 0.1, adjacent FP16 values are ${U.ulp16_text} apart, so the same change applied to an FP16 copy would round away.`,
   {tags:{master:['FP32 · toy w',U.w_new_text,`moved −${U.delta_text.split(' ≈ ')[0]} (1 FP32 step)`,'ok']},status:['update applied','w − η·g'],ledger:{w32:U.w_new,update:'applied'}},{active:['master'],plate:6,token:[6,'− η·g']});
  const B=D.bf16;
  add('BF16 comparison: no scale path',`BF16 keeps FP32's 8-bit exponent, so the gradient ${B.small_text} and the entry ${B.large_text} are representable without scaling. Step 3 is dropped, and step 5 still copies the gradients to FP32 but has nothing to unscale. That is why BF16 usually omits loss scaling. The cost is mantissa precision: w = ${T.w32_text} becomes ${B.w_text} in BF16. The tags now show this BF16 run on the same toy values; the boxes keep the figure's FP16 labels. Framework implementations vary.`,

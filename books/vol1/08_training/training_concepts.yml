@@ -16,7 +16,11 @@ concept_map:
     - Single-node data parallelism
     - Sharding within one node
     - Training checkpoints
+    - Batch size and convergence
+    - Optimizer state and selection
   claims:
+    Batch size and convergence: At fixed epoch size, a larger global batch reduces updates per epoch, but beyond the critical batch
+      size it saves progressively fewer updates to target loss, even with learning-rate scaling and warmup.
     Training-time law: In the macroscopic D·A·M product form of the iron law, training work is about 6PD FLOPs (D tokens times 6P FLOPs per token) and run time is that work over peak rate times utilization,
       so every point of utilization recovered at constant power removes time, energy, and dollars in the same proportion,
       while memory sits outside the law as a feasibility constraint.
@@ -30,12 +34,12 @@ concept_map:
       bytes but leaves the 16 B/param static state unchanged, FP16 needs dynamic loss scaling to keep gradients
       above its normal floor while BF16 usually does not, and the speedup is bounded by the work that stays off
       the matrix units.
-    Checkpointing and accumulation: Activation checkpointing recomputes segment interiors to cut activation memory
-      from O(L) to O(sqrt L) for about one extra forward pass, and gradient accumulation builds a large effective
-      batch from micro-batches that fit, reproducing the large-batch gradient only when losses are normalized consistently.
-    Profile to find the limiting term: Which technique helps depends on which resource is saturated, so the workflow
-      is timeline first, then hardware counters, then one targeted fix and a re-profile, feasibility comes before
-      speed, and a fix on a stage that is not the bottleneck buys nothing.
+    Checkpointing and accumulation: With evenly spaced checkpoints, recomputing segment interiors can reduce saved activation memory
+      from O(L) to O(sqrt L) for about one extra forward pass, and gradient accumulation can reproduce
+      the full-batch gradient when per-example computations and loss weighting remain unchanged.
+    Profile to find the limiting term: After checking feasibility, use a timeline and hardware counters to locate the limiting resource,
+      apply one targeted fix, and profile again to see how much of the affected stage lay on the critical
+      path.
     Fine-tuning scope: 'Training scope decides which memory terms exist: full fine-tuning of an 8B model needs about
       128 GB of static state, while adapters such as LoRA shrink gradients and optimizer state to well under one
       percent of parameters, and activations still follow the backward path through every frozen layer.'
@@ -48,12 +52,15 @@ concept_map:
     Single-node data parallelism: Data parallelism replicates the model and averages gradients with AllReduce, whose
       per-device traffic depends on parameter count rather than batch, so splitting a fixed batch across one node's
       accelerators raises the share of unhidden synchronization unless it overlaps with backward.
-    Sharding within one node: When per-replica state does not fit, ZeRO stages shard optimizer state, then gradients,
-      then parameters across one node's accelerators, trading memory for communication, and layerwise model parallelism
-      pays a pipeline bubble unless micro-batches are pipelined.
+    Sharding within one node: When training state exceeds one accelerator’s memory, successive ZeRO stages shard optimizer state,
+      gradients, and parameters. Splitting layers across devices introduces pipeline bubbles that microbatching
+      can shrink.
     Training checkpoints: A training checkpoint saves persistent state (weights, master copy, optimizer moments)
       plus scheduler, RNG, data position, and scaler state for exact resume, and checkpoint cadence trades save
       stalls against replayed work, so fault tolerance is a throughput decision.
+    Optimizer state and selection: Optimizers from SGD with momentum through RMSprop, Adam, and AdamW trade
+      convergence stability against per-parameter moment buffers, motivating memory-efficient variants such as
+      Adafactor, 8-bit optimizers, and low-rank projection methods when optimizer state dominates accelerator RAM.
   previews:
     - concept: Selection inequality
       owner: 09_data_selection
@@ -161,12 +168,10 @@ concept_map:
     - 'Effective batch size: micro-batch * accumulation steps * devices'
     - 'Attention: softmax(QK^T / sqrt(d_k))V'
     - 'Checkpoint memory: kA + (L/k)A with k_opt = sqrt(L)'
-    - 'Communication-overhead speedup: N / (1 + (N - 1)r)'
     - 'Training energy: E = P_device * T'
     - 'Ring AllReduce time: 2(N - 1)/N * V / B'
     - T_{\text{train}} = \frac{O}{R_{\text{peak}} \times \eta_{\text{hw}}}
     - \mathbf{A}^{(l)} = f\left(\mathbf{A}^{(l-1)}\mathbf{W}^{(l)} + \mathbf{b}^{(l)}\right)
-    - \text{GELU}(x) = x \cdot \Phi(x) = x \cdot \frac{1}{2}\left[1 + \text{erf}\left(\frac{x}{\sqrt{2}}\right)\right]
   methodologies:
     - Profile-select-compose-reprofile optimization
     - D·A·M bottleneck classification
@@ -187,7 +192,7 @@ concept_map:
     - Distributed training scale-up planning
     - Flash Attention for long-context transformer training
     - Profiler-guided data pipeline optimization
-    - Training energy and carbon-footprint estimation
+    - Training-energy estimation (with carbon accounting owned by 15_responsible_engr)
 
   explorer_graph:
     schema_version: 1
@@ -229,9 +234,9 @@ concept_map:
           which is what pushes a large model past one accelerator's memory.
       - chapter: 05_nn_computation
         concept: Training holds four kinds of state
-        quote: Training memory is weights plus gradients plus optimizer state plus saved activations, while inference
-          keeps only the weights and the largest adjacent pair of activation buffers, and raising the batch leaves
-          parameter state fixed while multiplying saved activations.
+        quote: Larger training batches increase saved activation memory without changing storage for weights,
+          gradients, or optimizer state, and the inference budget of weights plus the largest adjacent
+          buffer pair assumes a sequential network with no later consumers.
     - source: Mixed precision
       predicate: changes attainable precision-specific throughput in
       target:
@@ -269,27 +274,46 @@ concept_map:
           job and low for a data-starved one.
       - chapter: 12_benchmarking
         concept: Benchmark specification
-        quote: A claim becomes testable only when the benchmark fixes the input and output boundary, a quality
-          floor, the model and runtime, the metrics, an open-loop synchronized harness, and recorded run rules,
-          and a number reported without them cannot be reproduced or refuted.
+        quote: A reproducible benchmark fixes the workload boundary, quality floor, model, runtime, metrics,
+          and run rules and uses a timing harness that captures the intended work and matches the deployment's
+          arrival pattern.
 
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why can activation checkpointing lower model FLOPs utilization while the accelerator stays busy?'
+      links:
+        - relationship: rel.activation-recompute.model-flops-utilization
+          section: sec-model-training-identifying-bottlenecks-f57f
+          quote: 'It can therefore exclude recomputation and padding even when those operations keep the device busy.'
+          context: 'Rebuilding discarded activations during the backward pass saves memory but adds arithmetic that the utilization metric excludes.'
     concepts:
+    - id: vol1.training.work
+      label: Dense transformer training work
+      teaches: Training-time law
+      summary: Counting the forward pass and both backward matrix products gives the approximate arithmetic
+        work per token.
+      section: sec-model-training-iron-law-training-performance-a53f
     - id: vol1.training.quality-time
       label: Time to target quality
       teaches: Training-time law
       summary: Elapsed training time needed to reach a stated quality threshold, coupling convergence work
         with achieved execution rate.
-      section: sec-model-training-time-to-quality
+      section: sec-model-training-learning-rate-scheduling-integration-451b
     - id: vol1.training.mfu
-      label: Model FLOPs utilization
+      label_from: mlsys.model-flops-utilization
       teaches: Model FLOPs utilization
       summary: Achieved model arithmetic divided by the relevant peak arithmetic rate; useful work differs
         from device busy time.
       section: sec-model-training-identifying-bottlenecks-f57f
       aliases:
       - MFU
+    - id: vol1.training.trace
+      label: Tracing accelerator stalls
+      teaches: Profile to find the limiting term
+      summary: A shared timeline ties an idle interval to the host operation, transfer, or synchronization
+        delaying the next kernel.
+      section: sec-model-training-identifying-bottlenecks-f57f
     - id: vol1.training.checkpoint
       label: Activation checkpointing
       teaches: Checkpointing and accumulation
@@ -300,7 +324,7 @@ concept_map:
       - gradient checkpointing
       - recomputation
     - id: vol1.training.batch
-      label: Training batch size
+      label_from: mlsys.batch-size
       teaches: Training-time law
       summary: The number of training examples contributing to a parameter update; it affects execution
         efficiency and the updates required to reach target quality.
@@ -356,5 +380,6 @@ concept_map:
       status: draft
       evidence:
         section: sec-model-training-scale-physical-ceiling-e06c
-        quote: larger batches stop reducing the number of updates needed to reach a target loss
+        quote: More replicas can still raise throughput in samples per second, but the extra samples needed
+          to reach the target can offset that gain.
     maps: []

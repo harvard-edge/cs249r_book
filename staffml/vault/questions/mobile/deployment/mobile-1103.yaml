@@ -12,8 +12,8 @@ taxonomy_concepts:
   - mlsys.bound-regime
   - mlsys.arithmetic-intensity
 title: CI/CD to On-Device Performance Gap
-scenario: Your MLOps pipeline benchmarks a 3 Billion parameter model (INT8 quantized, 3 GB footprint) for the Google Tensor G3 (7.5 TOPS, 60 GB/s bandwidth). In the CI/CD cloud environment using batched requests, the model is compute-bound. On the Tensor G3 serving a single user (batch size 1), TPU compute utilization is only 1.6%, generating exactly 20 tokens per second.
-question: Why is a 3B INT8 model compute-bound in batched CI but only 1.6% utilized at batch size 1 on Tensor G3?
+scenario: Your MLOps pipeline benchmarks a 3 Billion parameter model (INT8 quantized, 3 GB footprint) for the Google Tensor G3 (assume an estimated 15 INT8 TOPS NPU peak, since Google publishes no figure, and 60 GB/s estimated memory bandwidth). In the CI/CD cloud environment using batched requests, the model is compute-bound. On the Tensor G3 serving a single user (batch size 1), TPU compute utilization is only 0.8%, generating exactly 20 tokens per second.
+question: Why is a 3B INT8 model compute-bound in batched CI but only 0.8% utilized at batch size 1 on Tensor G3?
 details:
   realistic_solution: The discrepancy occurs because the bottleneck changes with batching. In the CI/CD pipeline, many requests share the same 3 GB INT8 weight footprint during each decode step, so weight reads are amortized across the batch and matrix multiplies expose enough parallelism to look compute-bound. On the Tensor G3 serving one user, each generated token effectively streams about one model footprint through the memory hierarchy with little batch reuse, so the TPU spends most wall time waiting on LPDDR bandwidth rather than executing arithmetic.
   common_mistake: |
@@ -23,19 +23,19 @@ details:
   napkin_math: |
     **Assumptions & Constraints:**
     - 3 Billion parameter INT8 model (3 GB footprint).
-    - Google Tensor G3: 7.5 TOPS (7500 GOps/s), 60 GB/s memory bandwidth.
+    - Google Tensor G3: assume the NPU peak is about 15 INT8 TOPS (15,000 GOps/s, an estimate; Google publishes no figure) and memory bandwidth is 60 GB/s (an estimate).
     - Batch size 1 decode has effective model working-set traffic of ~3 GB per token, approximating one pass over the 3 GB INT8 weight footprint after limited cache reuse.
     - Batched CI amortizes that same weight traffic across many requests, so per-request memory traffic is much lower and compute units stay busier.
 
     **Calculations:**
     - Memory-limited throughput: 60 GB/s / 3 GB effective traffic per token = 20 tokens/sec.
     - Compute required: 3B params * 2 ops = 6 Giga-Ops per token.
-    - Compute time per token: 6 GOps / 7500 GOps/s = 0.8 ms.
+    - Compute time per token: 6 GOps / 15,000 GOps/s = 0.4 ms.
     - Actual time per token from memory bottleneck: 1 sec / 20 tokens = 50 ms.
-    - Compute utilization: 0.8 ms / 50 ms = 1.6%.
+    - Compute utilization: 0.4 ms / 50 ms = 0.8%.
 
     **Conclusion & Interpretation:**
-    - **Result: 1.6% utilization (Memory-Bandwidth Bound)**. Batched CI can appear compute-bound because weights are reused across many examples; single-user decode loses that reuse, so model working-set traffic dominates latency even though the arithmetic per token is small relative to peak TOPS.
+    - **Result: 0.8% utilization (Memory-Bandwidth Bound)**. Batched CI can appear compute-bound because weights are reused across many examples; single-user decode loses that reuse, so model working-set traffic dominates latency even though the arithmetic per token is small relative to peak TOPS.
 status: published
 provenance: imported
 requires_explanation: false

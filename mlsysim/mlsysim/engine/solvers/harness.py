@@ -9,6 +9,8 @@ a particular serving engine, provider quota, or queueing burst.
 
 from __future__ import annotations
 
+from decimal import Decimal
+from numbers import Integral
 from typing import Mapping
 
 from ..results import (
@@ -18,13 +20,20 @@ from ..results import (
     TrajectoryBudgetMeterResult,
 )
 from .base import ForwardModel
+from ...core._validation import validate_nonnegative, validate_positive
 from ...core.types import Quantity
+from ...core.units import Q_
 from ...physics.agents import calc_bounded_liability, calc_drr_calls_per_round, calc_used_fraction
 from ...physics.serving import calc_littles_law_occupancy
 
 
 def _per_token_usd(price: Quantity) -> float:
     return float(price.to("USD / token").magnitude)
+
+
+def _decimal_amount(amount: Quantity, unit: str = "USD") -> Decimal:
+    """Convert the quoted amount before rescaling, preserving exact budget ties."""
+    return Q_(Decimal(str(amount.magnitude)), amount.units).m_as(unit)
 
 
 def _count(q: Quantity) -> float:
@@ -169,19 +178,39 @@ class DeficitRoundRobinModel(ForwardModel):
         >>> result.call_ratio == 2
         True
         """
+        validate_positive(quantum, "quantum")
+        if not classes:
+            raise ValueError("classes must contain at least one backlogged class")
+        if not isinstance(rounds, Integral) or rounds <= 0:
+            raise ValueError("rounds must be a positive integer")
+
         weight = {k: c["weight"] for k, c in classes.items()}
         charge = {k: c["input"] + c["output"] for k, c in classes.items()}
+        for k, c in classes.items():
+            validate_positive(weight[k], f"{k} weight")
+            validate_nonnegative(c["input"], f"{k} input")
+            validate_nonnegative(c["output"], f"{k} output")
+            validate_positive(charge[k], f"{k} charge")
+            validate_positive(weight[k] * quantum, f"{k} credit per round")
+
         per_round = {k: calc_drr_calls_per_round(weight[k], quantum, charge[k]) for k in classes}
         total_w, total_calls = sum(weight.values()), sum(per_round.values())
-        credit, calls, spent = ({k: 0.0 for k in classes} for _ in range(3))
-        for _ in range(rounds):
-            for k in classes:
-                credit[k] += weight[k] * quantum
-                while credit[k] >= charge[k]:
-                    credit[k] -= charge[k]
-                    calls[k] += 1
-                    spent[k] += charge[k]
+        calls = {}
+        for k, c in classes.items():
+            # Count whole calls independently of the long-run rate. Decimal
+            # credit preserves ties when a class has a fractional weight.
+            earned = Decimal(str(weight[k])) * Decimal(str(quantum))
+            cost = Decimal(str(c["input"])) + Decimal(str(c["output"]))
+            credit = Decimal(0)
+            calls[k] = 0
+            for _ in range(rounds):
+                # Serve whole calls and carry the remainder to the next round.
+                served, credit = divmod(credit + earned, cost)
+                calls[k] += int(served)
+        spent = {k: calls[k] * charge[k] for k in classes}
         sim_calls, sim_spent = sum(calls.values()), sum(spent.values())
+        if not sim_calls:
+            raise ValueError("rounds must be sufficient to serve at least one call")
         return DeficitRoundRobinResult(
             credit_per_round={k: weight[k] * quantum for k in classes},
             charge_per_call=charge,
@@ -275,27 +304,27 @@ class BoundedLiabilityAdmissionModel(ForwardModel):
         >>> result.admitted and result.headroom == 4
         True
         """
-        usd = lambda q: float(q.to("USD").magnitude)  # noqa: E731
-        c_max, actual, held, fin = usd(allowance), usd(settled), usd(reserved), usd(finalization_reserve)
-        p_in, p_out = _per_token_usd(input_price), _per_token_usd(output_price)
+        c_max, actual, held, fin = map(_decimal_amount, (allowance, settled, reserved, finalization_reserve))
+        p_in = _decimal_amount(input_price, "USD / token")
+        p_out = _decimal_amount(output_price, "USD / token")
         c_in = calc_bounded_liability(input_tokens, 0, p_in, p_out)
         c_out = calc_bounded_liability(0, output_allowance, p_in, p_out)
         liability = c_in + c_out
         spend_headroom = c_max - actual
-        headroom = c_max - actual - held - fin
+        headroom = spend_headroom - held - fin
         return BoundedLiabilityAdmissionResult(
-            input_liability=c_in,
-            output_liability=c_out,
-            liability=liability,
-            spend_headroom=spend_headroom,
-            headroom=headroom,
+            input_liability=float(c_in),
+            output_liability=float(c_out),
+            liability=float(liability),
+            spend_headroom=float(spend_headroom),
+            headroom=float(headroom),
             spend_check_admits=liability <= spend_headroom,
             admitted=liability <= headroom,
-            finalization_shortfall=fin - (c_max - (actual + held + liability)),
-            input_share=c_in / liability,
-            max_input_tokens=(headroom - c_out) / p_in,
-            tokens_per_probe=usd(probe) / p_in,
-            reservation_share=held / c_max,
+            finalization_shortfall=float(liability - headroom),
+            input_share=float(c_in / liability),
+            max_input_tokens=float((headroom - c_out) / p_in),
+            tokens_per_probe=float(_decimal_amount(probe) / p_in),
+            reservation_share=float(held / c_max),
         )
 
 
@@ -404,6 +433,6 @@ class TrajectoryBudgetMeterModel(ForwardModel):
             cost_ratio=without / with_reuse,
             used_with_reuse=used_r,
             used_without_reuse=used_n,
-            leading_with_reuse=max(used_r, key=used_r.get),
-            leading_without_reuse=max(used_n, key=used_n.get),
+            leading_with_reuse=max(used_r, key=used_r.__getitem__),
+            leading_without_reuse=max(used_n, key=used_n.__getitem__),
         )

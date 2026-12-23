@@ -1,53 +1,43 @@
 # Instructor Quick-Start Guide
 
-> **Get mlsysim into your ML Systems course in 15 minutes.**
+This demonstration compares the time to transfer model weights with the time
+to perform the arithmetic in one forward pass. Students can repeat the
+calculation on a laptop.
 
----
-
-## The 15-Minute Adoption Path
-
-### Minute 0–3: Install and Verify
+## Set up the demonstration
 
 ```bash
-pip install mlsysim
-python3 -c "import mlsysim; print(mlsysim.__version__)"
-# Should print: 0.3.2
+python -m pip install mlsysim
+python -c "import mlsysim; print(mlsysim.__version__)"
 ```
 
-### Minute 3–8: Your First Live Demo
+Record the installed version with the assignment so students can reproduce
+the outputs.
 
-Copy this into a Jupyter cell or Python script. This IS your first lecture demo:
+## Compare two accelerators
 
 ```python
 import mlsysim
 
-# "Is Llama-3 8B compute-bound or memory-bound on an H100?"
-profile = mlsysim.Engine.solve(
-    mlsysim.Models.Language.Llama3_8B,
-    mlsysim.Hardware.Cloud.H100,
-    batch_size=1,
-)
+model = mlsysim.Models.Language.Llama3_8B
+a100 = mlsysim.Hardware.Cloud.A100
+h100 = mlsysim.Hardware.Cloud.H100
 
-print(f"Bottleneck: {profile.bottleneck}")              # → Memory
-print(f"MFU:        {profile.mfu:.3f}")                 # → 0.003 (nearly idle compute!)
-print(f"Latency:    {profile.latency.to('ms'):~P.2f}")  # → 4.80 ms
+for batch in (1, 256):
+    a = mlsysim.Engine.solve(model, a100, batch_size=batch, precision="fp16", efficiency=0.5)
+    h = mlsysim.Engine.solve(model, h100, batch_size=batch, precision="fp16", efficiency=0.5)
+    print(batch, a.bottleneck, h.bottleneck, (a.latency / h.latency).m_as(""))
 
-# Now change batch_size to 256 and watch the bottleneck shift...
+print("Bandwidth ratio", (h100.memory.bandwidth / a100.memory.bandwidth).m_as(""))
+print("FP16 peak ratio", (h100.peak_for_precision("fp16") / a100.peak_for_precision("fp16")).m_as(""))
 ```
 
-**The teaching moment:** Students predict "Compute-bound, because GPUs are fast."
-They run it and see "Memory-bound, MFU=0.3%." Their intuition breaks. You rebuild
-it with the Roofline model. That's the entire first lecture.
+At batch size one, the weight transfer limits both accelerators. Ask the
+class which hardware ratio explains the modeled speedup. Increasing the
+batch size shares the weight read across more work. For an exercise about
+specific prompt lengths and the KV cache, use `ServingModel`.
 
-### Minute 8–12: Your First Homework Problem
-
-> **Problem:** The H100 has 3.17× more FP16 Tensor Core throughput than the A100 (`989` vs. `312` TFLOP/s FP16 dense).
-> Use `Engine.solve()` to compare Llama-3-8B inference at batch=1 on both.
-> How much faster is H100? Why isn't it 3.17×?
-
-**Expected answer:** `1.64×` faster (`7.89 ms` on A100 vs. `4.80 ms` on H100). Memory-bound decode scales with HBM bandwidth ratio (`3.35 / 2.04 = 1.64×`), not FLOP/s ratio. Students learn that peak FLOP/s does not govern memory-bound workloads.
-
-### Minute 12–15: Plan Your Semester
+## Choosing exercises
 
 | Week | Topic | mlsysim Exercise |
 |------|-------|-----------------|
@@ -58,7 +48,7 @@ it with the Roofline model. That's the entire first lecture.
 | 10 | TCO & Carbon | Move training to Quebec: how much carbon saved? |
 | 12 | Design Challenge | $5M budget, Llama-3 70B at 1000 QPS — design the fleet |
 
-Each exercise takes 20–30 minutes of class time. Solutions are in
+Worked solutions accompany the problems in
 [exercises.md](exercises.md).
 
 ---
@@ -70,16 +60,16 @@ Each exercise takes 20–30 minutes of class time. Solutions are in
 - No GPU required. No cloud account. Everything runs on a laptop CPU.
 - See [prerequisites.md](prerequisites.md) for detailed setup.
 
-## What You Get
+## Teaching materials
 
 | Material | File | Description |
 |----------|------|-------------|
-| Tutorial slides | `slides/tutorial_module*.tex` | 320+ Beamer slides with speaker notes across 4 modules |
-| 8 exercises | `exercises.md` | Hands-on problems with expected answers |
+| Tutorial slides | `slides/tutorial_module*.tex` | Lecture slides with speaker notes |
+| Exercises | `exercises.md` | Hands-on problems with expected answers |
 | Cheat sheet | `cheatsheet.md` | Single-page reference (Iron Law + key equations) |
-| Pre/post quiz | `assessment/quiz.md` | 10-question assessment with distractor analysis |
-| Backward design | `DESIGN.md` | Learning goals, "aha moments," facilitation notes |
-| 6 SVG figures | `slides/images/svg/` | Publication-quality diagrams (Roofline, AllReduce, etc.) |
+| Pre/post quiz | `assessment/quiz.md` | Questions with explanations of the answer choices |
+| Backward design | `DESIGN.md` | Learning goals and teaching notes |
+| Figures | `slides/images/svg/` | Diagrams of the roofline model and collective communication |
 
 ## Auto-Grading Hint
 
@@ -106,20 +96,10 @@ assert result.feasible, "Model should fit on this hardware"
 
 This works with Gradescope, nbgrader, or any Python-based autograder.
 
-## The Pedagogical Framework
+## Connecting the exercise to the textbook
 
-mlsysim is organized around the **Iron Law of ML Systems**:
-
-```
-Time = FLOPs / (N × Peak × MFU × η_scaling × Goodput)
-```
-
-Every concept in your course maps to one term in this equation. Every homework
-problem is about understanding which term is the bottleneck and how to improve it.
-The 20-wall taxonomy (plus sensitivity and inverse-synthesis solvers) provides the vocabulary; the Iron Law provides the structure.
-
-See [laws-explained.qmd](../docs/laws-explained.qmd) for plain-English explanations
-of all 20 constraints and [curriculum-map.qmd](../docs/curriculum-map.qmd) for direct chapter, lab, and slide deck pairings across the *Machine Learning Systems* textbook.
+The [chapter map](https://mlsysbook.ai/mlsysim/curriculum-map.html) pairs
+worked examples with the chapters that introduce the relevant constraints.
 
 ## Getting Help
 

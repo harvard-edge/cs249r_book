@@ -506,7 +506,7 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
 
     A symmetric double-S profile that accelerates, then immediately decelerates.
     With t_j = a/j and x the time from the start of the jerk ramp to the end of
-    the constant-acceleration plateau minus t_j (peak speed ``a*x)``:
+    the constant-acceleration plateau (peak speed ``a*x``):
 
         plateau reached (x >= t_j):  D = a * x * (x + t_j),  T = 2 (x + t_j)
         no plateau (D < 2 a^3 / j^2): D = 2 j tau^3,           T = 4 tau

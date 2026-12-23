@@ -21,10 +21,10 @@
       return n;
     };
 
-    // Exact coordinates on verifiedArtwork (0 0 425.994 130.37)
-    const logBox = (i, j) => [1.22 + j * 47.96, 15.32 + i * 33.85, 42.32, 28.21];
-    const rowBox = k => [238.58 + k * 31.032, 15.32, 31.03, 22.57];
-    const colBox = k => [238.58 + k * 31.032, 71.24, 31.03, 22.57];
+    // Exact coordinates on verifiedArtwork (0 0 425.695 135.924)
+    const logBox = (i, j) => [0.25 + j * 48.155, 15.47 + i * 33.99, 42.49, 28.33];
+    const rowBox = k => [238.19 + k * 31.16, 15.19, 31.16, 22.66];
+    const colBox = k => [238.19 + k * 31.16, 71.56, 31.16, 22.66];
     const center = b => [b[0] + b[2] / 2, b[1] + b[3] / 2];
 
     const steps = [
@@ -75,10 +75,10 @@
     const svg = verifiedArtwork.cloneNode(true);
     svg.removeAttribute('width');
     svg.removeAttribute('height');
-    svg.setAttribute('viewBox', '-12 -10 450 162');
+    svg.setAttribute('viewBox', '-12 -10 450 158');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', '2 by 3 logical tensor mapped to row-major and column-major 1D memory layouts');
-    svg.prepend(svgNode('rect', { x: -12, y: -10, width: 450, height: 162, fill: '#ffffff' }));
+    svg.prepend(svgNode('rect', { x: -12, y: -10, width: 450, height: 158, fill: '#ffffff' }));
 
     const overlay = svgNode('g', { class: 'tml-overlay' });
     const dynamic = svgNode('g', {});
@@ -159,7 +159,7 @@
         [0, 2, 4].forEach(k => dynamic.append(drawRect(colBox(k), '#CB202D', 'rgba(203,32,45,0.10)', '3.5 2')));
         dynamic.append(
           svgNode('path', { d: 'M 254 41.5 H 316', fill: 'none', stroke: '#008F45', 'stroke-width': 2.2 }),
-          svgNode('text', { x: 285, y: 49.5, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#008F45' }, 'contiguous (+1)'),
+          svgNode('text', { x: 285, y: 51.5, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#008F45' }, 'contiguous (+1)'),
           svgNode('path', { d: 'M 254 97.5 Q 285 108 316 97.5 Q 347 108 378 97.5', fill: 'none', stroke: '#CB202D', 'stroke-width': 2, 'stroke-dasharray': '3 2' }),
           svgNode('text', { x: 316, y: 115, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.5, 'font-weight': '700', fill: '#CB202D' }, 'stride +2 jumps')
         );
@@ -192,8 +192,8 @@
       } else if (s.mode === 'transpose') {
         dynamic.append(
           svgNode('rect', { x: 236.5, y: 13.5, width: 190, height: 26.2, rx: 3, fill: 'none', stroke: '#7E317B', 'stroke-width': 2.6 }),
-          svgNode('rect', { x: 236.5, y: 43, width: 190, height: 20, rx: 3.5, fill: '#EFE0EF', stroke: '#7E317B', 'stroke-width': 1.5 }),
-          svgNode('text', { x: 331.5, y: 53.5, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.8, 'font-weight': '700', fill: '#5b1f59' }, 'Zero-copy .T view: shape (3, 2), strides [1, 3]')
+          svgNode('rect', { x: 236.5, y: 41.4, width: 190, height: 16, rx: 3.5, fill: '#EFE0EF', stroke: '#7E317B', 'stroke-width': 1.5 }),
+          svgNode('text', { x: 331.5, y: 49.9, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.8, 'font-weight': '700', fill: '#5b1f59' }, 'Zero-copy .T view: shape (3, 2), strides [1, 3]')
         );
         focusBox.setAttribute('x', '234');
         focusBox.setAttribute('y', '11');

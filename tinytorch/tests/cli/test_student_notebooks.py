@@ -8,7 +8,9 @@ the learner's notebook, never the reference implementation in src/.
 
 import io
 import json
+import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -231,6 +233,159 @@ def test_reference_conversion_keeps_solutions_for_dev_export(tmp_path):
     text = (tmp_path / "modules" / "01_demo" / "demo.ipynb").read_text(encoding="utf-8")
     assert "BEGIN SOLUTION" in text
     assert "return x + 1" in text
+
+
+@requires_jupytext_cli
+def test_conversion_leaves_the_notebook_untouched_when_its_backup_fails(tmp_path, monkeypatch):
+    from tito.core import modules
+
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    _write_notebook(notebook, ["# the student's own work"])
+    before = notebook.read_bytes()
+
+    real_copyfile, runs = shutil.copyfile, []
+
+    def disk_full_for_backups(source, destination, *args, **kwargs):
+        if ".backup-" in Path(destination).name:
+            raise OSError(28, "No space left on device")
+        return real_copyfile(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(modules.shutil, "copyfile", disk_full_for_backups)  # shutil's own: shared by all
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: runs.append(args))
+    ok = convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    assert not ok
+    assert runs == [], "jupytext ran although the backup failed"
+    assert notebook.read_bytes() == before, "the notebook was replaced without a backup"
+    assert not list(notebook.parent.glob("demo.ipynb.backup-*")), "a partial backup was left behind"
+
+
+def _answer_in_markdown(notebook: dict) -> None:
+    notebook["cells"].append(_cell("**My answer:** the copy costs O(n) memory.", "markdown"))
+
+
+def _tag_a_cell(notebook: dict) -> None:
+    notebook["cells"][0]["metadata"]["tags"] = ["ask-in-office-hours"]
+
+
+def _note_in_notebook_metadata(notebook: dict) -> None:
+    notebook["metadata"]["my_notes"] = {"strides": "why is .T free?"}
+
+
+def _answer_in_a_text_widget(notebook: dict) -> None:
+    """Same source: the answer is only in the saved state of an ipywidgets Textarea."""
+    notebook["metadata"]["widgets"] = {"application/vnd.jupyter.widget-state+json": {
+        "version_major": 2, "version_minor": 0,
+        "state": {"5f1c": {"model_name": "TextareaModel", "model_module": "@jupyter-widgets/controls",
+                           "model_module_version": "2.0.0",
+                           "state": {"value": "The copy costs O(n) memory."}}}}}
+
+
+def _only_run_it(notebook: dict) -> None:
+    """What running and viewing the notebook changes, and nothing a student wrote."""
+    notebook["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
+    notebook["metadata"]["language_info"] = {"name": "python", "version": "3.12.0"}
+    cell = next(cell for cell in notebook["cells"] if cell["cell_type"] == "code")
+    cell["metadata"].update(execution={"iopub.execute_input": "2026-12-18T10:00:00Z"}, collapsed=True)
+    cell["outputs"], cell["execution_count"] = [{"output_type": "stream", "name": "stdout", "text": "ok\n"}], 1
+
+
+@requires_jupytext_cli
+@pytest.mark.parametrize("edit, kept", [
+    (_answer_in_markdown, True), (_tag_a_cell, True), (_note_in_notebook_metadata, True),
+    (_answer_in_a_text_widget, True), (_only_run_it, False),
+], ids=["markdown-answer", "cell-tag", "notebook-metadata", "widget-answer", "only-run"])
+def test_conversion_keeps_the_backup_of_anything_the_student_wrote(tmp_path, edit, kept):
+    """Same code, but the student wrote something: that backup must stay. A notebook
+    that was only run (outputs, timing, kernel) leaves no backup behind."""
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    assert convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+    edited = json.loads(notebook.read_text(encoding="utf-8"))
+    edit(edited)
+    notebook.write_text(json.dumps(edited), encoding="utf-8")
+    before = notebook.read_bytes()
+
+    assert convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    backups = list(notebook.parent.glob("demo.ipynb.backup-*"))
+    if kept:
+        assert len(backups) == 1 and backups[0].read_bytes() == before, backups
+        assert notebook.read_bytes() != before
+    else:
+        assert backups == [], "a backup of a notebook that was only run was left behind"
+
+
+@requires_jupytext_cli
+def test_conversion_never_overwrites_a_save_undone_while_it_was_backed_up(tmp_path, monkeypatch):
+    """Jupyter saves B over the student's A while the backup is copied, then saves A again.
+
+    The backup holds B, so the live A is the only copy of A: it must not be replaced.
+    """
+    from tito.core import modules
+
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    _write_notebook(notebook, ["# A: what the student has"])
+    original = notebook.read_bytes()
+    _write_notebook(tmp_path / "b.ipynb", ["# B: a save the student then undid"])
+    undone = (tmp_path / "b.ipynb").read_bytes()
+    real_copyfile = shutil.copyfile
+
+    def save_and_undo_around_the_backup(source, destination, *args, **kwargs):
+        if ".backup-" not in Path(destination).name:
+            return real_copyfile(source, destination, *args, **kwargs)
+        notebook.write_bytes(undone)
+        try:
+            return real_copyfile(source, destination, *args, **kwargs)
+        finally:
+            notebook.write_bytes(original)
+
+    monkeypatch.setattr(modules.shutil, "copyfile", save_and_undo_around_the_backup)
+    ok = convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    assert not ok
+    assert notebook.read_bytes() == original, "the student's notebook was replaced"
+    backups = list(notebook.parent.glob("demo.ipynb.backup-*"))
+    assert [backup.read_bytes() for backup in backups] == [undone], backups
+
+
+@requires_jupytext_cli
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_conversion_keeps_the_notebooks_permissions(tmp_path):
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    _write_notebook(notebook, ["# private work"])
+    notebook.chmod(0o600)
+
+    assert convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    assert stat.S_IMODE(notebook.stat().st_mode) == 0o600
+
+
+@requires_jupytext_cli
+def test_conversion_never_overwrites_a_save_made_while_it_runs(tmp_path, monkeypatch):
+    """Jupyter saves the notebook after it was backed up and before the new one is moved in."""
+    src_dir = _make_demo_module(tmp_path)
+    notebook = tmp_path / "modules" / "01_demo" / "demo.ipynb"
+    _write_notebook(notebook, ["# what the student had"])
+    _write_notebook(tmp_path / "saved.ipynb", ["# what the student saved meanwhile"])
+    saved = (tmp_path / "saved.ipynb").read_bytes()
+    real_run = subprocess.run
+
+    def save_then_run(args, *rest, **kwargs):
+        if "--to" in args:  # the jupytext conversion itself
+            notebook.write_bytes(saved)
+        return real_run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", save_then_run)
+    ok = convert_py_to_notebook(src_dir, tmp_path / ".venv", _quiet_console(), project_root=tmp_path)
+
+    assert not ok
+    assert notebook.read_bytes() == saved, "the save made during conversion was overwritten"
+    assert sorted(p.name for p in notebook.parent.iterdir() if not p.name.startswith("demo.ipynb.backup-")) \
+        == ["demo.ipynb"], "the generated notebook was left behind"
 
 
 # ---------------------------------------------------------------------------

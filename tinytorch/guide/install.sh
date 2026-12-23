@@ -108,7 +108,7 @@ SPARSE_PATH="tinytorch"
 NON_INTERACTIVE="${TINYTORCH_NON_INTERACTIVE:-}"
 # Version is fetched from GitHub tags or branch pyproject.toml
 # Can be overridden for testing: TINYTORCH_VERSION=0.1.5 ./install.sh
-TINYTORCH_DEFAULT_VERSION="0.2.3"  # TINYTORCH_INSTALL_VERSION
+TINYTORCH_DEFAULT_VERSION="0.2.4"  # TINYTORCH_INSTALL_VERSION
 TINYTORCH_VERSION="${TINYTORCH_VERSION:-$TINYTORCH_DEFAULT_VERSION}"
 
 # ============================================================================
@@ -535,7 +535,7 @@ check_git_version() {
     # Check for git >= 2.25.2 (sparse url bug fixed)
     if [ "$major" -eq 2 ] && [ "$minor" -ge 26 ]; then
         return 0
-    elif [ "$major" -gt 3 ]; then
+    elif [ "$major" -ge 3 ]; then
         return 0
     elif [ "$major" -eq 2 ] && [ "$minor" -eq 25 ] &&  [ "$rev" -ge 2 ] ; then
         return 0
@@ -930,8 +930,9 @@ do_install() {
         run_with_timeout "$PIP_INSTALL_TIMEOUT" "$venv_python" -m pip "$@" -q 2>/dev/null &
         local step_pid=$!
         spin $step_pid "$description"
-        wait $step_pid
-        local status=$?
+        # Under `set -e` a bare `wait` would end the script before the messages below
+        local status=0
+        wait $step_pid || status=$?
         if [ $status -eq 124 ]; then
             print_error "Timed out after ${PIP_INSTALL_TIMEOUT}s: $description"
             echo "  This can happen with a very slow connection, or if pip is configured"

@@ -19,7 +19,6 @@ from rich.columns import Columns
 from rich.cells import cell_len
 import sys
 import os
-import json
 import time
 import signal
 import subprocess
@@ -71,31 +70,31 @@ MILESTONE_SCRIPTS = {
         "id": "01",
         "name": "Perceptron (1958)",
         "year": 1958,
-        "title": "Frank Rosenblatt's First Neural Network",
+        "title": "A single layer making predictions",
         "script": "milestones/01_1958_perceptron/01_rosenblatt_forward.py",
         "required_parts": [1],
         "required_modules": [1, 2, 3],  # Tensor, Activations, Layers (forward pass only)
-        "description": "Build the first neural network (forward pass)",
-        "historical_context": "Rosenblatt's perceptron proved machines could learn",
+        "description": "Run a perceptron forward with random weights",
+        "historical_context": "Frank Rosenblatt's perceptron learned to classify patterns from examples",
         "emoji": "🧠"
     },
     "02": {
         "id": "02",
         "name": "XOR Crisis (1969)",
         "year": 1969,
-        "title": "The Problem That Stalled AI",
+        "title": "The limit of a single layer",
         "script": "milestones/02_1969_xor/01_xor_crisis.py",
         "required_parts": [1],
         "required_modules": [1, 2, 3],  # Just forward pass: Tensor, Activations, Layers
-        "description": "Single-layer perceptron CANNOT solve XOR (75% max)",
-        "historical_context": "Minsky & Papert proved limits of single-layer networks",
+        "description": "See why a single layer gets at most 75% of XOR right",
+        "historical_context": "Minsky and Papert proved limits of single-layer networks",
         "emoji": "🔀"
     },
     "03": {
         "id": "03",
         "name": "MLP Revival (1986)",
         "year": 1986,
-        "title": "Backpropagation Breakthrough",
+        "title": "Training a network with a hidden layer",
         # Both parts are the milestone: XOR shows hidden layers are sufficient,
         # TinyDigits shows the same MLP learns real data.
         "required_parts": [1, 2],
@@ -103,28 +102,28 @@ MILESTONE_SCRIPTS = {
             {
                 "name": "XOR Solved",
                 "script": "milestones/02_1969_xor/02_xor_solved.py",
-                "description": "Hidden layers + backprop SOLVE the impossible XOR problem!",
+                "description": "Train a hidden layer with backpropagation to solve XOR",
                 # Runs 01-04, 06, 07 (manual loop, no DataLoader or Trainer).
                 "required_modules": [1, 2, 3, 4, 6, 7]
             },
             {
                 "name": "TinyDigits",
                 "script": "milestones/03_1986_mlp/01_rumelhart_tinydigits.py",
-                "description": "Scale up to real data - handwritten digit recognition",
+                "description": "Train on images of handwritten digits",
                 # Runs 01-07 (YOUR DataLoader, manual loop; no Trainer).
                 "required_modules": [1, 2, 3, 4, 5, 6, 7]
             }
         ],
         "required_modules": [1, 2, 3, 4, 5, 6, 7],  # Union of both parts
-        "description": "Solve XOR with hidden layers, then train on real data",
-        "historical_context": "Rumelhart, Hinton & Williams (Nature, 1986) ended the AI Winter",
+        "description": "Solve XOR with a hidden layer, then read handwritten digits",
+        "historical_context": "Rumelhart, Hinton, and Williams (Nature, 1986) popularized backpropagation",
         "emoji": "🎓"
     },
     "04": {
         "id": "04",
         "name": "CNN Revolution (1998)",
         "year": 1998,
-        "title": "LeNet - Computer Vision Breakthrough",
+        "title": "A convolutional network for images",
         # Part 1 (TinyDigits, offline) is the milestone. Part 2 (CIFAR-10) is an
         # optional extension: it needs a large download, so it is recorded per
         # part when run but never required for completion.
@@ -140,21 +139,21 @@ MILESTONE_SCRIPTS = {
             {
                 "name": "CIFAR-10",
                 "script": "milestones/04_1998_cnn/02_lecun_cifar10.py",
-                "description": "Scale to natural images with YOUR DataLoader (requires download)",
+                "description": "Train on color photographs with your DataLoader (requires download)",
                 # Imports 01-05, 07, 09 (+06 via autograd); no Trainer.
                 "required_modules": [1, 2, 3, 4, 5, 6, 7, 9]
             }
         ],
         "required_modules": [1, 2, 3, 4, 5, 6, 7, 9],  # Union of both parts
-        "description": "Build LeNet for digit recognition, then scale to natural images",
-        "historical_context": "Yann LeCun's convolutional networks revolutionized computer vision",
+        "description": "Train a LeNet-style network on digits, then optionally on photographs",
+        "historical_context": "LeCun and colleagues used LeNet-5 to read handwritten digits",
         "emoji": "👁️"
     },
     "05": {
         "id": "05",
         "name": "Transformer Era (2017)",
         "year": 2017,
-        "title": "TinyGPT: Autoregressive Language Modeling (ChatGPT Foundation)",
+        "title": "TinyGPT, a small language model",
         # Parts 1-2 are the milestone: train an autoregressive transformer
         # (TinyGPT) and prove attention routes information (sequence tasks).
         # Parts 3-4 (TinyCopilot, Conversational Q&A) are optional extensions:
@@ -171,7 +170,7 @@ MILESTONE_SCRIPTS = {
             {
                 "name": "Sequence Routing",
                 "script": "milestones/05_2017_transformer/02_vaswani_attention.py",
-                "description": "Prove attention mechanism on sequence reversal and copying",
+                "description": "Check attention by reversing and copying short sequences",
                 # Runs 01-07 and 11-13 (no Trainer, no tokenizer).
                 "required_modules": [1, 2, 3, 4, 5, 6, 7, 11, 12, 13]
             },
@@ -192,15 +191,15 @@ MILESTONE_SCRIPTS = {
             }
         ],
         "required_modules": [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13],  # TinyGPT training requirements
-        "description": "Train TinyGPT from scratch on Shakespeare, TinyCopilot code generation, and concept Q&A",
-        "historical_context": "Vaswani et al. (2017) and the Generative LLM revolution (2020-2022) proved transformers and emergent autoregressive scaling",
+        "description": "Train TinyGPT to generate text, then check attention on short sequences",
+        "historical_context": "Vaswani et al. (2017) introduced the transformer for machine translation",
         "emoji": "🤖"
     },
     "06": {
         "id": "06",
         "name": "MLPerf to Generative Serving (2018)",
         "year": 2018,
-        "title": "MLPerf to ChatGPT Serving (The Optimization Olympics)",
+        "title": "Measuring smaller and faster models",
         # Both parts are the milestone: compression (Part 1) and generation
         # speedup via KV caching (Part 2) cover different optimization modules.
         "required_parts": [1, 2],
@@ -223,22 +222,22 @@ MILESTONE_SCRIPTS = {
             }
         ],
         "required_modules": [1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19],  # Union of both parts
-        "description": "Compress and accelerate TinyGPT across the MLPerf Pareto frontier",
-        "historical_context": "MLPerf standardized ML benchmarks (2018), paving the way for ChatGPT-scale production serving (2022)",
+        "description": "Compare quantized, pruned, and cached models with their baselines",
+        "historical_context": "MLPerf (2018) gave the field shared rules for measuring ML performance",
         "emoji": "🏆"
     },
     "07": {
         "id": "07",
         "name": "Custom Kernels (2024)",
         "year": 2024,
-        "title": "Your Kernels vs. Native Silicon: C++ SIMD, Apple Metal & Triton",
+        "title": "Your kernels beside compiled ones",
         "script": "milestones/07_2024_kernels/01_custom_kernels.py",
         "required_parts": [1],
         # Only Module 17's code runs; 01, 06, 09, 14 are its declared
         # prerequisites (Module Dependencies), which its export depends on.
         "required_modules": [1, 6, 9, 14, 17],
-        "description": "Verify YOUR Module 17 kernels on ragged shapes, then time them against bundled C++ SIMD, Metal, and Triton kernels",
-        "historical_context": "Modern AI systems rely on custom GPU shaders to bypass framework overhead (2024)",
+        "description": "Check your Module 17 kernels against NumPy, then time C++, Metal, or Triton kernels if your machine has them",
+        "historical_context": "Frameworks call hand-written kernels for operations that a compiler does not fuse well",
         "emoji": "⚡"
     }
 }
@@ -330,24 +329,11 @@ def _module_progress_to_int(module_value):
         return None
 
 
-def _load_completed_module_numbers() -> set:
-    """Read completed module numbers from the canonical .tito progress file."""
-    progress_file = Path(".tito") / "progress.json"
-    completed = set()
-    if not progress_file.exists():
-        return completed
+def _load_completed_module_numbers(project_root: Path = Path(".")) -> set:
+    """Completed module numbers (ints) from the shared progress reader."""
+    from ..core.progress import read_progress
 
-    try:
-        with open(progress_file, 'r', encoding='utf-8') as f:
-            progress_data = json.load(f)
-    except (json.JSONDecodeError, IOError):
-        return completed
-
-    for module_value in progress_data.get("completed_modules", []):
-        module_num = _module_progress_to_int(module_value)
-        if module_num is not None:
-            completed.add(module_num)
-    return completed
+    return {int(mid) for mid in read_progress(project_root)[0]["completed_modules"]}
 
 
 def _required_modules_for(milestone: dict) -> list[int]:
@@ -565,43 +551,6 @@ class MilestoneSystem:
 
         return status
 
-    def check_milestone_unlock(self, completed_module: str) -> dict:
-        """Check if completing a module unlocks a milestone."""
-        result = {
-            "milestone_unlocked": False,
-            "milestone_id": None,
-            "milestone_data": None,
-            "celebration_needed": False
-        }
-
-        completed_num = _module_progress_to_int(completed_module)
-
-        # Find milestones made runnable by this completed module.
-        for milestone_id, milestone in self.MILESTONES.items():
-            trigger_module = milestone.get("trigger_module")
-            if trigger_module:
-                should_check = trigger_module == completed_module
-            else:
-                required_modules = _required_modules_for(milestone)
-                should_check = bool(required_modules) and completed_num == max(required_modules)
-
-            if should_check:
-                status = self.get_milestone_status()
-                milestone_status = status["milestones"][milestone_id]
-
-                if milestone_status["can_unlock"]:
-                    # Unlock the milestone!
-                    self._unlock_milestone(milestone_id)
-                    result.update({
-                        "milestone_unlocked": True,
-                        "milestone_id": milestone_id,
-                        "milestone_data": milestone,
-                        "celebration_needed": True
-                    })
-                break
-
-        return result
-
     def run_milestone_test(self, milestone_id: str) -> dict:
         """Run tests to validate milestone achievement."""
         if milestone_id not in self.MILESTONES:
@@ -643,41 +592,15 @@ class MilestoneSystem:
             "victory_condition": milestone.get("victory_condition", "")
         }
 
-    def _unlock_milestone(self, milestone_id: str) -> None:
-        """Record milestone unlock in progress tracking."""
-        milestone_data = self._get_milestone_progress_data()
-
-        if milestone_id not in milestone_data["unlocked_milestones"]:
-            milestone_data["unlocked_milestones"].append(milestone_id)
-            milestone_data["unlock_dates"][milestone_id] = datetime.now().isoformat()
-            milestone_data["total_unlocked"] = len(milestone_data["unlocked_milestones"])
-
-        self._save_milestone_progress_data(milestone_data)
-
     def _is_module_completed(self, module_name: str) -> bool:
-        """Check if a module has been completed."""
-        # Check module progress file
-        progress_file = Path(".tito") / "progress.json"
-        if progress_file.exists():
-            try:
-                with open(progress_file, 'r', encoding='utf-8') as f:
-                    progress_data = json.load(f)
-                    module_num = _module_progress_to_int(module_name)
-                    completed_nums = {
-                        _module_progress_to_int(mod)
-                        for mod in progress_data.get("completed_modules", [])
-                    }
-                    return module_num in completed_nums
-            except (json.JSONDecodeError, IOError):
-                pass
-        return False
+        """Check if a module ("01", 1 or "01_tensor") has been completed."""
+        from ..core.progress import module_id, read_progress
+
+        return module_id(module_name) in read_progress(Path("."))[0]["completed_modules"]
 
     def _get_milestone_progress_data(self) -> dict:
         """Read the milestone ledger (normalized; see tito/core/milestone_tracker.py)."""
         return milestone_tracker.load(_tito_dir())
-
-    def _save_milestone_progress_data(self, milestone_data: dict) -> None:
-        milestone_tracker.save(_tito_dir(), milestone_data)
 
 
 class MilestoneCommand(BaseCommand):
@@ -778,7 +701,7 @@ class MilestoneCommand(BaseCommand):
         test_parser.add_argument(
             'milestone_id',
             nargs='?',
-            help='Milestone ID to test (1-6), or test next available'
+            help='Milestone ID to test (01-07), or test next available'
         )
 
         # Demo subcommand
@@ -788,7 +711,7 @@ class MilestoneCommand(BaseCommand):
         )
         demo_parser.add_argument(
             'milestone_id',
-            help='Milestone ID to demonstrate (1-6)'
+            help='Milestone ID to demonstrate (01-07)'
         )
 
     def run(self, args: Namespace) -> int:
@@ -1096,7 +1019,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in milestone_system.MILESTONES:
             console.print(Panel(
                 f"[red]Invalid milestone ID: {milestone_id}[/red]\n\n"
-                f"Valid milestone IDs: 1, 2, 3, 4, 5, 6",
+                f"Valid milestone IDs: {', '.join(sorted(milestone_system.MILESTONES))}",
                 title="Invalid Milestone",
                 border_style="red"
             ))
@@ -1150,7 +1073,7 @@ class MilestoneCommand(BaseCommand):
         if milestone_id not in milestone_system.MILESTONES:
             console.print(Panel(
                 f"[red]Invalid milestone ID: {milestone_id}[/red]\n\n"
-                f"Valid milestone IDs: 1, 2, 3, 4, 5, 6",
+                f"Valid milestone IDs: {', '.join(sorted(milestone_system.MILESTONES))}",
                 title="Invalid Milestone",
                 border_style="red"
             ))
@@ -1441,12 +1364,6 @@ class MilestoneCommand(BaseCommand):
         else:
             console.print(f"\n[bold cyan]🔍 Checking prerequisites for Milestone {milestone_id}...[/bold cyan]\n")
 
-            # Check module completion status using module workflow
-            from .module.workflow import ModuleWorkflowCommand
-
-            module_workflow = ModuleWorkflowCommand(self.config)
-            progress_data = module_workflow.get_progress_data()
-
             # Determine required modules based on what we're running
             # If running specific part(s), use per-part requirements if available
             # Otherwise use milestone-level requirements
@@ -1456,14 +1373,7 @@ class MilestoneCommand(BaseCommand):
                 required_modules.update(part_reqs)
             required_modules = sorted(required_modules)
 
-            completed_modules = progress_data.get('completed_modules', [])
-
-            # Convert completed to set of integers. Handles "01" and "01_tensor".
-            completed_set = {
-                module_num
-                for module_num in (_module_progress_to_int(m) for m in completed_modules)
-                if module_num is not None
-            }
+            completed_set = _load_completed_module_numbers(self.config.project_root)
             missing_modules = [m for m in required_modules if m not in completed_set]
 
             if missing_modules:
@@ -1506,7 +1416,7 @@ class MilestoneCommand(BaseCommand):
             for module_num in required_modules:
                 console.print(f"  [green]✓[/green] Module {module_num:02d} exports available")
 
-            _warn_on_stale_exports(console, module_workflow.config.project_root, required_modules)
+            _warn_on_stale_exports(console, self.config.project_root, required_modules)
 
             console.print(f"\n[green]✅ YOUR Tiny🔥Torch is ready![/green]\n")
 
@@ -1555,6 +1465,7 @@ class MilestoneCommand(BaseCommand):
         # Run the selected parts, recording each part's outcome as it finishes.
         tito_dir = _tito_dir()
         part_outcomes = []  # (part_no, name, passed)
+        unsaved = []  # (part_no, name, passed) that ran but could not be written to disk
         interrupted = False
         for idx, (part_no, (script_name, script_file, script_desc)) in enumerate(zip(selected_parts, scripts_to_run)):
             if len(scripts_to_run) > 1 or n_parts > 1:
@@ -1580,7 +1491,8 @@ class MilestoneCommand(BaseCommand):
             passed = returncode == 0
             part_outcomes.append((part_no, script_name, passed))
             if not args.skip_checks:
-                milestone_tracker.record_part_result(tito_dir, milestone_id, part_no, passed)
+                if not milestone_tracker.record_part_result(tito_dir, milestone_id, part_no, passed)["saved"]:
+                    unsaved.append((part_no, script_name, passed))
 
             if not passed:
                 console.print(f"[yellow]⚠️ Part {part_no} ({script_name}) failed (exit code {returncode})[/yellow]")
@@ -1613,6 +1525,29 @@ class MilestoneCommand(BaseCommand):
 
         if interrupted:
             return 130
+
+        if unsaved:
+            # The script's result is real, but the ledger never heard of it:
+            # say so instead of celebrating or calling the part "recorded".
+            lines = [
+                f"  Part {p}: {name}: " + ("[green]passed[/green]" if ok else "[red]failed[/red]")
+                + ", [bold red]NOT recorded[/bold red]"
+                for p, name, ok in unsaved
+            ]
+            # In a multi-part run some parts may have saved; only say nothing
+            # changed when none did.
+            effect = ("Your progress did not change." if len(unsaved) == len(part_outcomes)
+                      else "The parts listed above were not recorded.")
+            console.print(Panel(
+                "\n".join(lines) + "\n\n"
+                "[red]tito could not save the result to .tito/milestones.json (see the message above).[/red]\n"
+                f"[yellow]{effect}[/yellow]\n\n"
+                "[dim]Check that .tito/ is writable and the disk has space, then run: "
+                f"tito milestone run {milestone_id}[/dim]",
+                title="Result Not Saved",
+                border_style="red"
+            ))
+            return 1
 
         ledger = milestone_tracker.load(tito_dir)
         missing = milestone_tracker.missing_required_parts(ledger, milestone_id)

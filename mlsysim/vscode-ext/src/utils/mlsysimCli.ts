@@ -1,60 +1,27 @@
 import * as vscode from 'vscode';
-import { execSync } from 'child_process';
-import { log } from './terminal';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { runInTerminal } from './terminal';
 
-/** Get the configured Python path */
-function getPythonPath(): string {
+const exec = promisify(execFile);
+
+function pythonPath(): string {
   return vscode.workspace.getConfiguration('mlsysim').get<string>('pythonPath', 'python3');
 }
 
-/** Build a CLI command string */
-export function mlsysimCommand(subcommand: string): string {
-  return `${getPythonPath()} -m mlsysim ${subcommand}`;
+export async function readPython(cwd: string, args: string[]): Promise<string> {
+  const { stdout } = await exec(pythonPath(), args, { cwd, timeout: 30_000, encoding: 'utf8' });
+  return stdout.trim();
 }
 
-/** Run mlsysim CLI and parse JSON output (synchronous, for tree providers) */
-export function callMlsysimJson<T>(cwd: string, subcommand: string, label: string, timeout = 30_000): T | null {
-  try {
-    const cmd = `${getPythonPath()} -m mlsysim -o json ${subcommand}`;
-    const stdout = execSync(cmd, {
-      cwd,
-      encoding: 'utf-8',
-      timeout,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    return JSON.parse(stdout) as T;
-  } catch (err) {
-    log(`${label} failed: ${err}`);
-    return null;
-  }
+export async function callMlsysimJson<T>(cwd: string, args: string[]): Promise<T> {
+  return JSON.parse(await readPython(cwd, ['-m', 'mlsysim', '-o', 'json', ...args])) as T;
 }
 
-/** Check if mlsysim CLI is available */
-export function isMlsysimAvailable(cwd: string): boolean {
-  try {
-    execSync(`${getPythonPath()} -m mlsysim --help`, {
-      cwd,
-      encoding: 'utf-8',
-      timeout: 10_000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    return true;
-  } catch {
-    return false;
-  }
+export function runPython(args: string[], cwd: string, label: string): Thenable<void> {
+  return runInTerminal([pythonPath(), ...args], cwd, label);
 }
 
-/** Get Python version string */
-export function getPythonVersion(cwd: string): string {
-  try {
-    const output = execSync(`${getPythonPath()} --version`, {
-      cwd,
-      encoding: 'utf-8',
-      timeout: 5_000,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    return output.trim().replace('Python ', '');
-  } catch {
-    return 'unavailable';
-  }
+export function runMlsysim(args: string[], cwd: string, label: string): Thenable<void> {
+  return runPython(['-m', 'mlsysim', ...args], cwd, label);
 }

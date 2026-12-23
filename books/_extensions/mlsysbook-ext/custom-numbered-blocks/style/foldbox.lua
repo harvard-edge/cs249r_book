@@ -25,13 +25,6 @@ defaultOptions={
 blockStart = function (tt, fmt)
   local Open =""
   local BoxStyle =" fbx-default closebutton"
-  -- Special case for quiz answers
-  if tt.type == "callout-quiz-answer" then
-    BoxStyle = " fbx-answer closebutton"
-  else
-    -- All other callout types use default styling
-    BoxStyle = " fbx-default closebutton"
-  end
 
   local texEnv = "fbx"
   if #tt.title > 0 then tt.typlabelTag = tt.typlabelTag..":" end

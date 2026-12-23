@@ -34,24 +34,15 @@ def main():
         mfu=0.45
     )
 
-    print(f"Total Energy Consumed: {res_poland.total_energy_kwh.to('MWh'):.1f~P}")
+    print(f"Facility energy (Poland): {res_poland.total_energy_kwh.to('MWh'):.1f~P}")
+    print(f"Facility energy (Quebec): {res_quebec.total_energy_kwh.to('MWh'):.1f~P}")
     print("-" * 40)
     print(f"Carbon Footprint (Poland): {res_poland.carbon_footprint_kg / 1000:,.1f} Tonnes")
     print(f"Carbon Footprint (Quebec): {res_quebec.carbon_footprint_kg / 1000:,.1f} Tonnes")
     print("-" * 40)
     
     ratio = res_poland.carbon_footprint_kg / res_quebec.carbon_footprint_kg
-    print(f"The exact same training run produces {ratio:.1f}x more carbon in Poland than Quebec.")
+    print(f"Modeled operational emissions ratio (Poland / Quebec): {ratio:.1f}")
 
 if __name__ == "__main__":
     main()
-
-# Expected output (mlsysim v0.1.1):
-# Evaluating a 30-day training run on 256x H100 GPUs...
-#
-# Total Energy Consumed: 125.4 megawatt_hour
-# ----------------------------------------
-# Carbon Footprint (Poland): 102.8 Tonnes
-# Carbon Footprint (Quebec): 1.7 Tonnes
-# ----------------------------------------
-# The exact same training run produces 61.1x more carbon in Poland than Quebec.

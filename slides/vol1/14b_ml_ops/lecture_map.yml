@@ -4,7 +4,8 @@ title: "ML Operations, Part 2"
 subtitle: "Monitoring a live model and deciding when to act"
 layer: operations
 minutes: 75
-notes_minutes: 71.5
+notes_minutes: 71
+core_minutes: 50
 target_ideas: 30
 thesis: "Once a model is live, operations learns that it has gone wrong only as fast as evidence arrives, so every monitor, alert threshold, retraining interval, and incident response is a choice priced in samples, days, false alarms, and dollars."
 
@@ -20,10 +21,10 @@ hook:
 driving_question: "Once a model is live, how do we learn that it has gone wrong, how long does that take, and when should we retrain, roll back, or wait?"
 
 goals:
-  - "Say what each monitoring layer can see and when, and join predictions to outcomes without mistaking pending labels for wrong answers."
-  - "Compute how long a drop takes to confirm from its size, the traffic, and the label delay, and price the wait."
-  - "Set an alert so it fires on changes that matter and reaches someone who can act."
-  - "Derive the retraining interval that minimizes total cost, and triage an incident from data first to a new check."
+  - "Say what each monitoring layer can see, and explain its detection delay."
+  - "Work out how long it takes to confirm a drop in accuracy."
+  - "Set an alert that fires only on changes someone should act on."
+  - "Choose how often to retrain, and what to check first in an incident."
 
 recall: "Part 1 (Lecture 14), from memory: name the five steps of the operations loop, and the three controls every release needs. (Detect, diagnose, decide, release, recover. Staged exposure, a check that every node runs the tested version, a rehearsed and state-aware rollback; for the ranking service each holds a second 100 GB copy of the tables.) Part 1's loop ring returns with release and recover checked; today lights detect, diagnose, and decide. One line from Part 1's hook: Zillow's forecasts were wrong while every server stayed up."
 
@@ -35,31 +36,31 @@ segments:
     read: "§14.6, §14.6.2 (outcome join, data quality monitoring)"
     concept_questions: [1, 2, 3]
     land: "Each layer sees a different failure at a different delay: infrastructure per request, input checks per batch, drift statistics after hundreds of samples, and outcomes only when labels mature; a missing label is pending until its window closes."
-    minutes: 11.5
+    minutes: 12.5
   - name: How Fast
     divider_question: "How long before we can confirm the model got worse?"
     read: "§14.6.2 (Napkin Math 14.2, 14.3)"
     concept_questions: [4, 5, 6, 7]
     land: "Confirmation time is the label delay plus the evidence a drop needs divided by the rate labels arrive; halving the drop quadruples the evidence, and every day of waiting has a price."
-    minutes: 11.5
+    minutes: 10.5
   - name: When to Alert
     divider_question: "When should a monitor wake someone up?"
     read: "§14.6.2 (feature distribution monitoring, PSI policy), §14.8.1 (severity, alert fatigue)"
     concept_questions: [8, 9, 10]
     land: "At production scale significance is free, so an alert needs an effect size, a false-alarm budget, an owner, and a deadline; a drift band opens an investigation, never a retraining run."
-    minutes: 9.0
+    minutes: 11
   - name: Retrain or Wait
     divider_question: "When is a retraining run worth its cost?"
     read: "§14.7"
     concept_questions: [11, 12, 13]
     land: "A run pays when recovered value beats compute, validation, deployment, and risk; the best interval balances the staleness triangle against the run cost and grows only as the square root of that cost; detection delay sets the floor a trigger actually holds."
-    minutes: 15.5
+    minutes: 14
   - name: Respond
     divider_question: "The alert has fired. What do we check first, and what does a fix restore?"
     read: "§14.8.1, §14.9.1"
     concept_questions: [14, 15]
-    land: "An incident is a data question first; the repair restores the whole contract (transform, cache, weights) and is verified on replay before traffic, and the incident ends only when it has become a check."
-    minutes: 9.5
+    land: "An incident is a data question first; the repair restores the whole contract (transform and matching cache) and is verified on replay before traffic, and the incident ends only when it has become a check."
+    minutes: 12
 
 concept_questions:
   - id: 1
@@ -118,10 +119,10 @@ concept_questions:
     read: "§14.8.1 (on-call practices), §14.6.3 (Napkin Math 14.5)"
   - id: 10
     q: "What turns a drift signal into an action?"
-    picture: "Vote frame on table 13's age-bin bars (training against serving shares, six bins; three bins moved 3 points; PSI 0.029). Reveal: the three PSI bands drawn as an escalation ladder (continue, investigate, notify the owner), then table 19's severity rungs (P0 15 min, P1 1 h, P2 4 h, P3 24 h) with an owner on each."
-    numbers: "Table 13: contributions 0.0067, 0.0038, 0.0021, 0.0021, 0.0067, 0.0079, total 0.029, below the 0.1 warning band (book). Bands below 0.1, 0.1 to 0.25, at least 0.25 are conventions, not laws (§14.6.2, footnote 22). Severity deadlines from table 19 (illustrative policy in the chapter)."
+    picture: "Vote frame on illustrative age-bin bars (training against serving shares, six bins; three bins moved 3 points; PSI 0.029). Reveal: the three PSI bands drawn as an escalation ladder (continue, investigate, notify the owner), then table 19's severity rungs (P0 15 min, P1 1 h, P2 4 h, P3 24 h) with an owner on each."
+    numbers: "Illustrative shares, computed contributions 0.0067, 0.0038, 0.0021, 0.0021, 0.0067, 0.0079, total 0.029, below the 0.1 warning band. Bands below 0.1, 0.1 to 0.25, at least 0.25 are conventions, not laws (§14.6.2, footnote 22). Severity deadlines from table 19 (illustrative policy in the chapter)."
     example: "Knight's 97 'Power Peg disabled' e-mails (Part 1) are the counterexample in one line: a signal with no owner and no deadline. PSI is never a retraining trigger by itself (§14.6.2)."
-    read: "§14.6.2 (PSI policy, table 13), §14.8.1 (table 19)"
+    read: "§14.6.2 (PSI policy), §14.8.1 (table 18)"
   - id: 11
     q: "Why does a drift alert not authorize a retraining run?"
     picture: "New balance diagram from listing 5: on one pan, estimated value recovered (from quality loss, feature drift, prediction shift); on the other, compute, validation, deployment, and rollout risk; a decision rule below it that also requires fresh validation data. Second step: Facebook's cadence ladder and He et al.'s freshness line (moved from Part 1) as the measured range of answers."
@@ -142,7 +143,7 @@ concept_questions:
     read: "§14.7.3"
   - id: 14
     q: "At 2 AM click-through drops 12 percent with no stack trace. What do you check first?"
-    picture: "Diagnose frame moved from Part 1: four candidate causes as cards; then the debugging tree's five stages with the kit D·A·M triangle (data vertex lit); then table 20's slices as bars (desktop 94, iOS 92, Android 88, tablet 62, overall 91)."
+    picture: "Diagnose frame moved from Part 1: four candidate causes as cards; then the debugging tree's five stages with the kit D·A·M triangle (data vertex lit); then table 19's slices as bars (desktop 94, iOS 92, Android 88, tablet 62, overall 91)."
     numbers: "Debugging tree order: data pipeline integrity, training-serving skew by replay, slices, temporal dynamics, model attribution (§14.8.1). Table 20 (book): overall 91 percent hides a tablet slice at 62 percent on 5 percent of traffic."
     example: "Data first, because an altered input reaches every prediction and can be checked in minutes; drift does not move 12 percent in an hour. Feature attribution comes last and says what the model relied on and cannot say what caused the error (Lecture 15b prices explanations, and the methods are reading; one line)."
     read: "§14.8.1 (debugging tree, slice analysis)"
@@ -183,7 +184,7 @@ active_learning:
   - at_minute: 36.5
     type: vote
     prompt: "The age feature's PSI is 0.029; three bins moved 3 points each. Page the on-call engineer, open a ticket for the owner, or log it?"
-    answer: "Log it and keep watching outcomes and critical slices: 0.029 is below the 0.1 warning band (table 13). A page needs a severity, which needs impact, which PSI alone does not show. Students who say 'page' read a visible histogram change as harm."
+    answer: "Log it and keep watching outcomes and critical slices: 0.029 is below the 0.1 warning band. A page needs a severity, which needs impact, which PSI alone does not show. Students who say 'page' read a visible histogram change as harm."
   - at_minute: 49
     type: estimate
     prompt: "T* is about sqrt(2C / (Q V A0 gamma)). Q = 1,000,000/day, V = $0.50, A0 = 0.94, gamma = 0.0024/day, C = $5,000. How often should the ranking service retrain? What if a cheaper validation path cuts C to $1,250?"

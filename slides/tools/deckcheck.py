@@ -68,7 +68,9 @@ notes          (error)   Every frame has a note that opens with
                          note tags (NARRATE:, ENGAGE:, WARN:, LINK:, FLEX:,
                          LAND:, BEAT:); notes total 68 to 73 minutes; no
                          note over 220 words (keeps Portrait US Letter study
-                         notes cleanly clear of the footer); no \\note between
+                         notes cleanly clear of the footer); no \\frac,
+                         \\sqrt, or \\sum in a note (PowerPoint notes are plain text,
+                         so write a/b or "the square root of"); no \\note between
                          frames and no \\mlsysnote replaced before a theme
                          frame uses it.
                (warning) Untagged title, divider, or closing notes
@@ -100,11 +102,24 @@ numbers-basis  (warning) A recurring quantity (H100 memory, HBM bandwidth,
                          peak) with a different value on the same basis
                          elsewhere in the volume. State the basis or align it.
 
+activity-label (error)   An activity tag is one of the seven labels that each
+                         volume's first lecture explains: Predict, Estimate,
+                         Vote, Diagnose, Discuss, Recall, Your turn; and a
+                         title that opens with one of them ("Vote: ...")
+                         agrees with the tag.
+alt-text       (error)   A picture the deck shows has no description for
+                         screen readers: \\mlsysalt{name}{text} in the
+                         alt.tex beside the picture.
+               (warning) A description whose picture no longer exists.
+lecture-map    (error)   The goals and minutes in lecture_map.yml differ from
+                         the slides (tools/mapsync.py fixes this).
+
 What it cannot see: anything on the rendered page (run fitcheck.py and look),
 whether a number is right, and whether a slide teaches its idea.
 """
 
 import argparse
+import os
 import re
 import sys
 from collections import Counter, defaultdict
@@ -128,6 +143,7 @@ for _v in ("vol1", "vol2", "vol3", "vol4"):
 NOTE_MIN, NOTE_MAX = 68.0, 73.0
 NOTE_WORD_LIMIT = 220
 ACTIVITY_MIN_COUNT = 3
+ACTIVITY_LABELS = ("Predict", "Estimate", "Vote", "Diagnose", "Discuss", "Recall", "Your turn")
 ACTIVITY_GAP_WARN, ACTIVITY_GAP_ERR = 15.0, 16.0
 
 # ----------------------------------------------------------------------------
@@ -551,7 +567,13 @@ class Volume:
         # Lectures named in the volume's course plan (built or not), so a callback
         # to a lecture still being built is not reported as an unknown lecture.
         self.planned = set()
-        plan = Path.home() / "GitHub/AIConfigs/projects/MLSysBook/.claude/docs/slides" / self.name / "COURSE_PLAN.md"
+        plan_dir = os.environ.get("SLIDES_COURSE_PLAN_DIR")
+        plan = self.dir / "COURSE_PLAN.md"
+        if plan_dir:
+            for candidate in (Path(plan_dir) / self.name / "COURSE_PLAN.md", Path(plan_dir) / "COURSE_PLAN.md"):
+                if candidate.exists():
+                    plan = candidate
+                    break
         if plan.exists():
             self.planned = {re.sub(r"^0+(?=\d)", "", m) for m in
                             re.findall(r"^#{2,4} Lecture (\d+b?)\b", plan.read_text(), re.M)}
@@ -867,7 +889,7 @@ def rule_next(deck, vol, out):
             f"(expected NEXT LECTURE | {nxt.title.upper()})")
 
 
-KEEP_FILES = {"make_figs.py", "SOURCES.yml"}
+KEEP_FILES = {"make_figs.py", "SOURCES.yml", "alt.tex"}
 OUT_EXT = (".svg", ".pdf", ".png", ".jpg", ".jpeg")
 
 
@@ -1040,30 +1062,14 @@ MIN_RE = re.compile(
 TAG_RE = re.compile(
     r"\[(CORE|OPTIONAL)\b[^\]]*\]|\\mlsysnotemeta\{[^}]*\}\{(Core|Optional)\b[^}]*\}", re.I)
 LLM_NOTE_TAG = re.compile(r"\b(NARRATE|ENGAGE|WARN|LINK|FLEX|LAND|BEAT)\s*:")
-# 2026-11-23: notes address the learner; classroom mechanics live only in
-# \notecue{Teach}{...}. These phrases outside a Teach cue mean the note is
-# talking to the instructor (see rules/slides/speaker-notes.md).
+# Notes address the learner. These phrases mean a note is talking to the
+# instructor about running the class, which the notes leave out.
 # 2026-11-24: a hyphenated "Click-" (Click-prediction, Click-through) names a task, not a classroom step.
 INSTRUCTOR_VOICE = re.compile(
     r"\b(?:Ask|Have|Give|Let|Invite|Poll|Remind)\s+(?:students|pairs|the class|anyone)\b"
     r"|\b(?:Most|Many|Some) students\b|\bClick(?:ing)?\b(?!-)(?: forward)?|\bshow of hands\b"
     r"|\bthumbs (?:up|down)\b|\bvote with\b|\b50-minute class\b"
     r"|\bStep \d+ (?:reveals|shows|adds|highlights|plots)\b")
-
-
-def strip_teach_cues(text):
-    """Remove every \\notecue{Teach}{...} (balanced braces) from a note."""
-    out, i, key = [], 0, "\\notecue{Teach}{"
-    while True:
-        j = text.find(key, i)
-        if j < 0:
-            return "".join(out) + text[i:]
-        out.append(text[i:j])
-        k, depth = j + len(key), 1
-        while k < len(text) and depth:
-            depth += {"{": 1, "}": -1}.get(text[k], 0)
-            k += 1
-        i = k
 
 
 def note_minutes(text):
@@ -1073,7 +1079,7 @@ def note_minutes(text):
     return float(m.group(1) or m.group(2))
 
 
-CLOSING_TITLE = re.compile(r"^(Takeaways|Open questions|Read and explore|Read, practice|Five things)", re.I)
+CLOSING_TITLE = re.compile(r"^(Takeaways|Open questions|Further reading|Five things)", re.I)
 
 
 def is_structural(f):
@@ -1133,11 +1139,18 @@ def rule_notes(deck, vol, out):
             bad_tag = LLM_NOTE_TAG.search(text)
             if bad_tag:
                 out("notes", "error", f.num, deck.line_of(off),
-                    f"robotic note tag \"{bad_tag.group(0)}\"; write natural prose with \\mlsysnotemeta and \\notecue{{Check|Watch for|Teach|Next}}{{...}}")
-            voice = INSTRUCTOR_VOICE.search(strip_teach_cues(text))
+                    f"robotic note tag \"{bad_tag.group(0)}\"; write natural prose with \\mlsysnotemeta and \\notecue{{Check|Watch for|Next}}{{...}}")
+            if re.search(r"\\notecue\s*\{\s*Teach\s*\}", text):
+                out("notes", "error", f.num, deck.line_of(off),
+                    "note has a \\notecue{Teach} cue; notes do not carry classroom instructions")
+            voice = INSTRUCTOR_VOICE.search(text)
             if voice:
                 out("notes", "warning", f.num, deck.line_of(off),
-                    f"note speaks to the instructor (\"{voice.group(0)}\"); address the learner and move classroom mechanics into \\notecue{{Teach}}{{...}}")
+                    f"note speaks to the instructor (\"{voice.group(0)}\"); address the learner and leave out how to run the class")
+            stacked = re.search(r"\\(?:[dt]?frac|sqrt|sum|prod|int)(?![A-Za-z])", text)
+            if stacked:
+                out("notes", "error", f.num, deck.line_of(off),
+                    f"note uses {stacked.group(0)}, which PowerPoint notes cannot show; write a/b or say it in words")
             n = len(detex(re.sub(r"\\[A-Za-z]+", " ", text)).split())
             if n > NOTE_WORD_LIMIT:
                 out("notes", "error", f.num, deck.line_of(off),
@@ -1633,6 +1646,79 @@ def rule_step_continuity(deck, vol, out):
                 break
 
 
+def rule_activity_label(deck, vol, out):
+    for f in deck.frames:
+        if not f.activity:
+            continue
+        label = f.activity[0].strip()
+        if label not in ACTIVITY_LABELS:
+            out("activity-label", "error", f.num, f.line,
+                f"activity label '{label}' is not one of: {', '.join(ACTIVITY_LABELS)}")
+        m = re.match(r"(%s|Retrieval|Exercise)\b\s*:" % "|".join(ACTIVITY_LABELS), f.title.strip())
+        if m and m.group(1) != label:
+            out("activity-label", "error", f.num, f.line,
+                f"the title opens with '{m.group(1)}:' but the tag says '{label}'")
+
+
+PICTURE_EXT = (".svg", ".jpg", ".jpeg", ".png", ".pdf")
+
+
+def shown_pictures(deck):
+    """Files of the pictures a deck shows, wherever they live."""
+    src, vol_name = deck.src, deck.volume
+    names = re.findall(r"\{([^{}\s#]+\.(?:pdf|png|jpe?g|svg))\}", src)
+    names += re.findall(r"\\(?:includegraphics|safeimg)\*?(?:\[[^\]]*\])?\{([^{}#]+)\}", src)
+    names += ["\\mlsyskit/" + n for n in re.findall(r"\\mlsyskitfig(?:\[[^\]]*\])?\{([^{}#]+)\}", src)]
+    for n, k in re.findall(r"\\mlsyssteps(?:\[[^\]]*\])?\{([^{}#]+)\}\{(\d+)\}", src):
+        names += [f"{n}{i}" for i in range(1, int(k) + 1)]
+    found = set()
+    for n in names:
+        n = n.strip().replace("\\mlsyskit/", f"assets/kit/{vol_name}/").replace("\\mlsysphotos/", "assets/photos/")
+        n = re.sub(r"^(\.\./)+", "", n)
+        base = n[:-len(Path(n).suffix)] if Path(n).suffix.lower() in PICTURE_EXT else n
+        for folder in (deck.path / "images", ROOT / "assets" / "kit" / vol_name, ROOT / "assets" / "photos", ROOT):
+            hit = next((folder / (base + e) for e in PICTURE_EXT if (folder / (base + e)).is_file()), None)
+            if hit:
+                found.add(hit)
+                break
+    return found
+
+
+def rule_alt_text(deck, vol, out):
+    def described(folder):
+        p = folder / "alt.tex"
+        return set(re.findall(r"^\\mlsysalt\{([^{}]+)\}\{[^{}]{20,}\}", p.read_text(), re.M)) if p.exists() else set()
+
+    cache = {}
+    for pic in sorted(shown_pictures(deck)):
+        if pic.stem.startswith("logo-"):       # repeated page furniture
+            continue
+        keys = cache.setdefault(pic.parent, described(pic.parent))
+        if pic.stem not in keys:
+            out("alt-text", "error", None, None,
+                f"{pic.name} has no description; add \\mlsysalt{{{pic.stem}}}{{...}} to {pic.parent.relative_to(ROOT)}/alt.tex")
+    images = deck.path / "images"
+    for key in sorted(described(images)):
+        if not any((images / (key + e)).is_file() for e in PICTURE_EXT):
+            out("alt-text", "warning", None, None, f"images/alt.tex describes {key}, which no longer exists")
+
+
+def rule_lecture_map(deck, vol, out):
+    import mapsync                     # imports this module, so load it late
+    path = deck.path / "lecture_map.yml"
+    if not path.exists():
+        return
+    old = path.read_text()
+    try:
+        same_ = mapsync.sync(old, mapsync.read_deck(deck.raw)) == old
+    except (AssertionError, KeyError, TypeError) as e:
+        out("lecture-map", "error", None, None, f"lecture_map.yml cannot be compared with the slides: {e}")
+        return
+    if not same_:
+        out("lecture-map", "error", None, None,
+            f"goals or minutes differ from the slides; run tools/mapsync.py {deck.volume}/{deck.folder}")
+
+
 RULES = {
     "cover": rule_cover, "callbacks": rule_callbacks, "next-lecture": rule_next,
     "unused-images": rule_unused, "style": rule_style, "notes": rule_notes,
@@ -1640,6 +1726,8 @@ RULES = {
     "numbers-basis": rule_numbers,
     "dead-refs": rule_dead_refs, "dividerstack": rule_dividerstack,
     "section-refs": rule_section_refs, "step-continuity": rule_step_continuity,
+    "activity-label": rule_activity_label, "alt-text": rule_alt_text,
+    "lecture-map": rule_lecture_map,
 }
 
 

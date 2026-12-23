@@ -5,8 +5,9 @@ from __future__ import annotations
 import math
 import numpy as np
 
+from mlsysim.core.types import require_dimensionality
 from mlsysim.core.units import ureg
-from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
+from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range
 
 
 CANFD_DATA_FIELD_SIZES = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
@@ -30,7 +31,6 @@ def calc_action_chunk_streaming_amortization(
         Number of steps predicted per chunk H (>= 1).
     bus_efficiency : float, optional
         Sustained DRAM efficiency fraction eta in (0, 1] (default 0.70).
-        This physical range is a caller requirement, not validated here.
 
     Returns
     -------
@@ -71,10 +71,12 @@ def calc_action_chunk_streaming_amortization(
     >>> bool(result["tau_step"] * 4 == result["t_stream"])
     True
     """
-    validate_at_least(chunk_horizon, 1, "chunk_horizon")
+    validate_count(chunk_horizon, "chunk_horizon")
     validate_positive(model_weight_memory, "model_weight_memory")
     validate_positive(memory_bandwidth, "memory_bandwidth")
 
+    validate_positive(bus_efficiency, "bus_efficiency")
+    validate_range(bus_efficiency, 0, 1, "bus_efficiency")
     b_sustained = memory_bandwidth * bus_efficiency
     t_stream = (model_weight_memory / b_sustained).to(ureg.second)
     f_single = (1.0 / t_stream).to(ureg.hertz)
@@ -168,7 +170,7 @@ def calc_chunk_renewal_schedule(
     """
     validate_positive(chunk_rate, "chunk_rate")
     validate_positive(chunk_step, "chunk_step")
-    validate_at_least(chunk_horizon, 1, "chunk_horizon")
+    validate_count(chunk_horizon, "chunk_horizon")
     validate_positive(inference_latency, "inference_latency")
 
     period = (1.0 / chunk_rate).to(ureg.millisecond)
@@ -246,7 +248,7 @@ def calc_temporal_ensemble_weights(decay: float, predictions: int):
     >>> bool(np.allclose(result["weights"], np.ones(4) / 4))
     True
     """
-    validate_at_least(predictions, 1, "predictions")
+    validate_count(predictions, "predictions")
     validate_nonnegative(decay, "decay")
     raw = np.exp(-decay * np.arange(predictions))
     w = raw / raw.sum()
@@ -406,6 +408,9 @@ def calc_phase_lag_total(
     >>> bool(result["tau_total"] == result["tau_zoh"])
     True
     """
+    # Pint treats radians as dimensionless. Keep Hz distinct from rad/s
+    # because the cycles-to-radians conversion below already supplies 2 pi.
+    require_dimensionality(crossover_frequency, ureg.hertz, "crossover_frequency", match_root_units=True)
     validate_positive(crossover_frequency, "crossover_frequency")
     validate_positive(sample_period, "sample_period")
 
@@ -485,17 +490,20 @@ def calc_canfd_frame_bits(
                                           res 1, BRS 1          (17 bits; 36 extended)
         data rate, after BRS:             ESI 1, DLC 4, data 8n,
                                           stuff count 4, CRC 17 (n <= 16) or 21,
-                                          fixed stuff bits 6 (CRC-17) or 7 (CRC-21)
-        nominal rate, after the switch:   CRC delimiter 1, ACK slot 1,
-                                          ACK delimiter 1, EOF 7, intermission 3
-                                                                (13 bits)
+                                          fixed stuff bits 6 (CRC-17) or 7 (CRC-21),
+                                          CRC delimiter 1
+        nominal rate, after the switch:   ACK slot 1, ACK delimiter 1, EOF 7,
+                                          intermission 3        (12 bits)
 
     Dynamic stuff bits (one after five equal bits) apply from SOF through the
     end of the data field. The worst case over a stuffed run of L bits is
-    floor((L - 1) / 4); the nominal-rate share is floor((L_nom - 1) / 4) and
-    the rest fall in the data phase. The CRC field uses the fixed stuff bits
-    above instead. BRS and the CRC delimiter straddle the rate switch; both
-    are counted whole at the nominal rate, which slightly overstates the time.
+    floor((L - 1) / 4); those sent before BRS, floor((L_nom - 2) / 4), run at
+    the nominal rate and the rest, including one that follows BRS, at the data
+    rate. The CRC field uses the fixed stuff bits above instead. The rate
+    switches at the sample point of BRS and back at the sample point of the CRC
+    delimiter. With the same sample-point fraction in each of those two bits per
+    rate, they take one nominal plus one data bit time together, which is how
+    they are counted: BRS nominal, CRC delimiter data.
 
     Assumptions: The stated base/extended frame layout, legal DLC padding, and the selected worst-case or unstuffed mode.
 
@@ -527,19 +535,20 @@ def calc_canfd_frame_bits(
 
     arb_bits = 36 if extended_id else 17
     ctrl_data_bits = 1 + 4 + 8 * data_field  # ESI, DLC, data field
-    trailer_nominal = 1 + 1 + 1 + 7 + 3  # CRC delimiter, ACK, ACK delimiter, EOF, intermission
+    crc_delimiter = 1  # pairs with BRS across the two rate switches
+    trailer_nominal = 1 + 1 + 7 + 3  # ACK, ACK delimiter, EOF, intermission
 
     if worst_case_stuffing:
         stuffed_run = arb_bits + ctrl_data_bits
         stuff_total = (stuffed_run - 1) // 4
-        stuff_nominal = (arb_bits - 1) // 4
+        stuff_nominal = (arb_bits - 2) // 4  # a stuff bit that follows BRS is at the data rate
         stuff_data = stuff_total - stuff_nominal
     else:
         stuff_nominal = 0
         stuff_data = 0
 
     bits_nominal = arb_bits + trailer_nominal + stuff_nominal
-    bits_data = ctrl_data_bits + 4 + crc_bits + fixed_stuff + stuff_data
+    bits_data = ctrl_data_bits + 4 + crc_bits + fixed_stuff + crc_delimiter + stuff_data
 
     return {
         "data_field_bytes": data_field,
@@ -1038,6 +1047,7 @@ def calc_delay_phase_margin_ceiling(phase_margin, crossover):
     >>> bool(delay * 2 == 1 * ureg.second)
     True
     """
+    require_dimensionality(crossover, ureg.radian / ureg.second, "crossover", match_root_units=True)
     validate_positive(crossover, "crossover")
     pm = phase_margin.to(ureg.radian).magnitude
     if pm <= 0:

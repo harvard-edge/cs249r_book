@@ -10,48 +10,69 @@
 % ===================================================================== FRONT
 \frontside
 \begin{bigidea}
-Arithmetic is cheap; \hl{moving bytes is not}. An accelerator wins by keeping operands close and
-reusing them, so it reaches its peak only on work that does enough math per byte. Otherwise memory
-bandwidth, or work the accelerator never touches, sets the time.
+On an accelerator, arithmetic is cheap and \hl{moving data is expensive}. The chip is fast because it keeps data
+close to its compute units and reuses it. It reaches its peak only on work that does enough math per byte moved;
+otherwise the limit is often memory bandwidth, or work that the accelerator never runs.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Moving data costs more than math.}{A DRAM access costs about \val{dramovermul}$\times$ the energy of
-  an FP32 multiply. Specialized hardware exists to avoid that trip.}
-\idea{Reuse is the design.}{Matrix units reuse each operand many times;
-  a systolic array passes operands between neighbors; vector units do element-wise work.}
-\idea{A peak belongs to one path.}{INT8 doubles the H100's compute ceiling, not its bandwidth, so the
-  ridge doubles. Quote achieved op/s against that path's own peak.}
-\idea{Batch one streams every weight.}{Decoding a token reads all weights for 2 operations each. A dense
-  layer reuses each weight $\BatchSize$ times, so $\ArithmeticIntensity \approx \BatchSize$ at FP16.}
-\idea{Mapping decides the bytes.}{Local weights or partial sums, on-chip tiles and fusion can cut
-  HBM bytes; fewer bytes for the same work move the kernel right.}
-\idea{Profile before buying.}{The roofline bounds a kernel; Amdahl bounds the job. A profile shows
-  which limit you actually hit.}
+\idea{Moving data costs more than math.}{One access to DRAM, the large off-chip memory, uses about
+  \val{dramovermul}$\times$ the energy of a 32-bit (FP32) multiply.}
+\idea{Each operation needs the right unit.}{Matrix units reuse each operand (input value) many times. Vector units
+  do element-wise work, and special function units do exponentials. On the wrong unit, work runs far below peak.}
+\idea{Loop order decides what stays on chip.}{It keeps the weights, the inputs or the partial (unfinished) sums in local
+  memory for reuse, while the other two move. A convolution often keeps its small filters (weights).}
+\idea{Tiling makes the reused data fit.}{It splits work into blocks that fit in on-chip memory, so each is
+  reused before it is replaced. Very small blocks get little reuse, and blocks that are too large do not fit.}
+\idea{Profile before you buy hardware.}{The roofline limits one kernel (a program on the accelerator).
+  Amdahl's law limits the whole job. A timed run shows which applies.}
 \end{ideas}
 
-
-\vspace{12pt}
-\sheetsec{What limits it, and which lever}
+\vspace{8pt}
+\sheetsec{Find the limit, then choose the fix}
 \begin{sheettable}{@{}L L@{}}
-\thead{You see} & \thead{Lever}\\ \midrule
-Below the ridge; HBM near peak, kernels back to back & dense layer ($\ArithmeticIntensity \approx \BatchSize$): bigger batch, narrower weights\\
-Element-wise or normalization, $\ArithmeticIntensity$ near 1--2 & fuse into a neighbor: batching does not help\\
-$\ArithmeticIntensity$ above the ridge & shapes and tiles that keep the matrix units full\\
-Low HBM traffic, gaps between short kernels & launch overhead: compile, fuse, capture the graph\\
-Job speedup far below the kernel gain & Amdahl: fix the unaccelerated work\\
+\thead{What you see} & \thead{What to do}\\ \midrule
+$\ArithmeticIntensity$ below the ridge, memory traffic near its limit, no gaps between kernels & Move fewer bytes per operation. In a dense layer, use a bigger batch or lower-precision weights.\\
+Element-wise or normalization kernel, low $\ArithmeticIntensity$ & Fuse (merge) it with an adjacent kernel if possible. Batching leaves $\ArithmeticIntensity$ low.\\
+$\ArithmeticIntensity$ above the ridge & Make dimensions multiples of the tile size to keep the matrix units full.\\
+Low memory traffic, with gaps between short kernels & Cut launch overhead: fuse kernels and compile the model.\\
+The job speeds up far less than the kernel & Speed up the work that is not accelerated (Amdahl's law).\\
 \end{sheettable}
+
+\vspace{8pt}
+\sheetsec{Energy per 32-bit operation or access (45 nm chip)}
+{\centering
+\begin{tikzpicture}[sheet]
+  \draw[dim] (10,0) -- (240,0);
+  \foreach \tk/\tl in {0.1/0.1,1/1,10/10,100/100,1000/1000 pJ}{
+    \pgfmathsetmacro\x{10+(log10(\tk)+1)*57.5}
+    \draw[dim] (\x,0) -- (\x,-2.5);
+    \node[small, anchor=north] at (\x,-4) {\tl};}
+  \pgfmathsetmacro\xm{10+(log10(\val{emulfp})+1)*57.5}
+  \pgfmathsetmacro\xs{10+(log10(\val{esram})+1)*57.5}
+  \pgfmathsetmacro\xd{10+(log10(\val{edram})+1)*57.5}
+  \filldraw[fill=accentsoft, draw=accent, line width=0.5pt] (\xm,0) circle (2.4pt);
+  \draw[dim] (\xs,0) -- (\xs,9);
+  \filldraw[fill=accentsoft, draw=accent, line width=0.5pt] (\xs,11.4) circle (2.4pt);
+  \filldraw[fill=accent, draw=accent] (\xd,0) circle (2.4pt);
+  \node[note, anchor=south east] at (\xm+1,5) {FP32 multiply \val{emulfp}};
+  \node[note, anchor=south west] at (\xs-1,15) {8 KB SRAM read \val{esram}};
+  \node[note, anchor=south] at (\xd-6,5) {DRAM \val{edram}};
+\end{tikzpicture}\par}
+\vspace{3pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}SRAM is small on-chip memory. pJ means picojoule. In a systolic array (a matrix unit), cells pass operands to their neighbors.\par}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Formulas you will use}
 \fcard{Roofline and ridge}%
   {\AttainableComputeRate = \min(\PeakRate,\ \Bandwidth \times \ArithmeticIntensity), \qquad \RooflineRidgePoint = \frac{\PeakRate}{\Bandwidth}}%
-  {Intensity $\ArithmeticIntensity$ = operations per byte moved. Below the ridge $\RooflineRidgePoint$, bandwidth
-   $\Bandwidth$ sets the rate; above it, the peak $\PeakRate$ of that precision path does.}%
-  {Bounds at HBM. Batch-one decode: time per token $\ge$ weight bytes $\div \Bandwidth$. H100: \val{hpeaksixteen} TFLOP/s FP16,
-   \val{hpeakeight} TOPS (tera-ops/s) INT8, \val{hbw} TB/s.}%
+  {Arithmetic intensity $\ArithmeticIntensity$ is the operations done per byte moved. Below the ridge $\RooflineRidgePoint$,
+   memory bandwidth $\Bandwidth$ limits the attainable rate $\AttainableComputeRate$. Above it, the peak rate $\PeakRate$ of the precision in use does.}%
+  {Bytes are counted at HBM, the accelerator's main memory. Real kernels can run slower. A dense layer does 2 operations per 2-byte FP16 weight for each input in a batch of $\BatchSize$, so $\ArithmeticIntensity \approx \BatchSize$ when weights are most of the bytes.
+   If decoding (generating) a token (piece of text) reads all weights from HBM, its time is at least weight bytes $\div$ $\Bandwidth$.\par
+   H100 peaks, in trillions of operations per second: \val{hpeaksixteen} TFLOP/s at FP16 (16-bit) and \val{hpeakeight} TOPS at INT8 (8-bit). Bandwidth: \val{hbw} TB/s.}%
   {\begin{tikzpicture}[sheet]
      % x: log10(I) -0.3..3.7 -> 30..202 ; y: log10(TFLOP/s) 0..3.5 -> 0..105
      \pgfmathsetmacro\sx{43}\pgfmathsetmacro\sy{30}
@@ -81,36 +102,17 @@ Job speedup far below the kernel gain & Amdahl: fix the unaccelerated work\\
      \pgfmathsetmacro\xg{30+(log10(\val{gintensity})+0.3)*\sx}\pgfmathsetmacro\yg{log10(\val{gattain})*\sy}
      \filldraw[fill=accent, draw=accent] (\xg,\yg) circle (2.4pt);
      \node[note, anchor=west] at (\xg+5,\yg-4) {GPT-2 XL decode};
-     \pgfmathsetmacro\xc{30+(log10(\val{convsixteen})+0.3)*\sx}
+     \pgfmathsetmacro\xc{30+(log10(\val{qthreeconv})+0.3)*\sx}
      \filldraw[fill=accent, draw=accent] (\xc,\ys) circle (2.4pt);
      \node[note, anchor=north west] at (\xe+4,\ys-5) {ResNet-50 conv};
    \end{tikzpicture}}
 \fcard{Amdahl's law}%
   {\text{Speedup} = \frac{1}{(1-\ParallelFraction) + \ParallelFraction/\AcceleratorGain} \;\le\; \frac{1}{1-\ParallelFraction}}%
-  {$\ParallelFraction$: share of baseline time the faster path covers; $\AcceleratorGain$: that path's gain.}%
-  {Data loading, host work, transfers and launches stay in $1-\ParallelFraction$.}{}
+  {$\ParallelFraction$ is the share of the original time that the accelerator speeds up, and $\AcceleratorGain$ is how
+   many times faster it runs.}%
+  {Work that the accelerator leaves unchanged, such as data loading or kernel launches, stays in $1-\ParallelFraction$.}{}
 \vspace{10pt}
-\sheetsec{Energy per 32-bit event (45 nm)}
-{\centering
-\begin{tikzpicture}[sheet]
-  \draw[dim] (10,0) -- (240,0);
-  \foreach \tk/\tl in {0.1/0.1,1/1,10/10,100/100,1000/1000 pJ}{
-    \pgfmathsetmacro\x{10+(log10(\tk)+1)*57.5}
-    \draw[dim] (\x,0) -- (\x,-2.5);
-    \node[small, anchor=north] at (\x,-4) {\tl};}
-  \pgfmathsetmacro\xm{10+(log10(\val{emulfp})+1)*57.5}
-  \pgfmathsetmacro\xs{10+(log10(\val{esram})+1)*57.5}
-  \pgfmathsetmacro\xd{10+(log10(\val{edram})+1)*57.5}
-  \filldraw[fill=accentsoft, draw=accent, line width=0.5pt] (\xm,0) circle (2.4pt);
-  \draw[dim] (\xs,0) -- (\xs,9);
-  \filldraw[fill=accentsoft, draw=accent, line width=0.5pt] (\xs,11.4) circle (2.4pt);
-  \filldraw[fill=accent, draw=accent] (\xd,0) circle (2.4pt);
-  \node[note, anchor=south east] at (\xm+1,5) {FP32 multiply \val{emulfp}};
-  \node[note, anchor=south west] at (\xs-1,15) {8 KB SRAM read \val{esram}};
-  \node[note, anchor=south] at (\xd-6,5) {DRAM \val{edram}};
-\end{tikzpicture}\par}
-\vspace{10pt}
-\sheetsec{Bandwidth per tier (H100 server, GB/s each way)}
+\sheetsec{Bandwidth of each data path (H100 server, GB/s)}
 {\centering
 \begin{tikzpicture}[sheet]
   \draw[dim] (10,0) -- (240,0);
@@ -124,83 +126,87 @@ Job speedup far below the kernel gain & Amdahl: fix the unaccelerated work\\
   \pgfmathsetmacro\xv{10+log10(\val{lnvme})*57.5}
   \foreach \xx in {\xn,\xp,\xv}{\filldraw[fill=accentsoft, draw=accent, line width=0.5pt] (\xx,0) circle (2.4pt);}
   \filldraw[fill=accent, draw=accent] (\xh,0) circle (2.4pt);
-  \node[note, anchor=south] at (\xv,5) {NVMe \val{lnvme}};
+  \node[note, anchor=south] at (\xv,5) {NVMe \val{lnvme} (assumed)};
   \node[note, anchor=south] at (\xp,5) {PCIe \val{lpcie}};
   \node[note, anchor=south] at (\xn,5) {NVLink \val{lnvlink}};
   \node[note, anchor=south] at (\xh-4,5) {HBM \val{lhbm}};
 \end{tikzpicture}\par}
+\vspace{3pt}
+{\fontsize{8.6}{11}\selectfont\color{muted}NVMe is storage, PCIe links the GPU to the host CPU, and NVLink links GPUs to each other. Link values are for one direction.\par}
 \end{rightcol}
 
 % ===================================================================== BACK
 \backside
 \begin{answers}
-\ans{Finish}{\val{gops} G $\div$ \val{yweightgb} GB $=$ \val{yintensity} op/byte, far below \val{ridgeeight}: bandwidth
-  bound. Floor \val{yweightgb} GB $\div$ \val{hbw} TB/s $=$ \val{yfloorms} ms, a floor \val{yspeedup}$\times$ lower
-  (\val{ycut}\% less time), all from halved bytes; the INT8 peak is never reached.}
-\ans{1}{One over (\val{qoneserialfrac} $+$ \val{qonepg}) $=$ \val{qonespeed}$\times$; ceiling one over \val{qoneserialfrac}
-  $=$ \val{qoneceiling}$\times$. Fix the data loading first: it caps the job.}
-\ans{2}{\val{edram} $\div$ \val{esram} $=$ \val{dramoversram} SRAM reads. Streaming: \val{qtwonaiveacc} $\times$ \val{edram} $+$
-  \val{qtwomac} $=$ \val{qtwonaive} pJ per MAC; array: \val{qtwosysacc} fetches per \val{qtwowidth} MACs add \val{qtwodram} pJ,
-  \val{qtwosys} pJ in all, \val{qtworatio}$\times$ less. Reuse, not faster math.}
+\ans{Finish}{\val{gops} billion $\div$ \val{yweightgb} GB $=$ \val{yintensity} op/byte, far below \val{ridgeeight}, so bandwidth
+  is still the limit. Time: \val{yweightgb} GB $\div$ \val{hbw} TB/s $=$ \val{yfloorms} ms at best, \val{yspeedup}$\times$ faster
+  (\val{ycut}\% less time) because the bytes are halved.}
+\ans{1}{(a) \val{qonetotal} $\div$ (\val{qoneserialfrac} $+$ \val{qonepg}) $=$ \val{qonespeed}$\times$. (b) \val{qonetotal} $\div$ \val{qoneserialfrac} $=$ \val{qoneceiling}$\times$.
+  (c) Fix data loading first.}
+\ans{2}{(a) \val{edram} $\div$ \val{esram} $=$ \val{dramoversram} reads. (b) First design: \val{qtwonaiveacc} $\times$ \val{edram} $+$
+  \val{qtwomac} $=$ \val{qtwonaive} pJ. Array: \val{qtwosysacc} $\times$ \val{edram} $\div$ \val{qtwowidth} $+$ \val{qtwomac} $=$ \val{qtwosys} pJ,
+  \val{qtworatio}$\times$ less. (c) Sums stay on chip, and each operand serves \val{qtwowidth} MACs.}
 \columnbreak
-\ans{3}{All against ridge \val{ridgesixteen}. LayerNorm \val{qthreeln}: $\le$ \val{qthreelnrate} TFLOP/s, fuse it.
-  Head \val{qthreehead}: $\le$ \val{qthreeheadrate} TFLOP/s, a bigger batch helps ($\ArithmeticIntensity \approx \BatchSize$).
-  Conv \val{qthreeconv}: compute bound at \val{qthreeconvrate} TFLOP/s; tune tiles and shapes.}
-\ans{4}{Profile the timeline. HBM traffic near \val{hbw} TB/s with kernels back to back: bandwidth, so cut
-  bytes. Gaps between short kernels and low traffic: launch overhead, so compile, fuse or capture the graph.}
+\ans{3}{(a) The ridge is \val{ridgesixteen} op/byte. LayerNorm and the classifier are below it (bandwidth). The convolution is above it (compute).
+  (b) \val{hbw} $\times$ \val{qthreeln} $=$ \val{qthreelnrate}, \val{hbw} $\times$ \val{qthreehead} $=$ \val{qthreeheadrate}, and the peak, \val{qthreeconvrate} TFLOP/s.
+  (c) Fuse LayerNorm with an adjacent kernel. Give the classifier a bigger batch ($\ArithmeticIntensity \approx \BatchSize$).
+  Match the convolution's dimensions to the tile size.}
+\ans{4}{(a) HBM traffic near its limit and no gaps between kernels: move fewer bytes. (b) Low traffic and gaps between short
+  kernels: fuse them and compile the model. See ``Find the limit, then choose the fix.''}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Is batch-one decoding limited by math or memory?}
-GPT-2 XL (\val{gparams} billion parameters, \val{gweightgb} GB at FP16) generates one token at a time on an H100
-(\val{hpeaksixteen} TFLOP/s FP16, \val{hbw} TB/s).
+GPT-2 XL (\val{gparams} billion parameters, \val{gweightgb} GB at FP16) generates (decodes) one token at a time on an H100
+(\val{hpeaksixteen} TFLOP/s at FP16, \val{hbw} TB/s). Each token reads every weight once and does 2 operations per weight.
 \begin{steps}
-\item Work and bytes: 2 per parameter $=$ \val{gops} GFLOP on \val{gweightgb} GB, so
+\item Intensity: 2 $\times$ \val{gparams} billion $=$ \val{gops} billion operations. Divide by \val{gweightgb} GB:
   $\ArithmeticIntensity =$ \res{\val{gintensity} op/byte}.
-\item Ridge: \val{hpeaksixteen} $\div$ \val{hbw} $=$ \res{\val{ridgesixteen} op/byte}, far above: bandwidth bound.
-\item Ceiling: \val{hbw} TB/s $\times$ \val{gintensity} $=$ \val{gattain} TFLOP/s, \res{\val{gshare}\% of peak}.
-  Floor: \val{gweightgb} GB $\div$ \val{hbw} TB/s $=$ \res{\val{gfloorms} ms per token}: at most about \val{gtokens} tokens/s.
+\item Ridge: \val{hpeaksixteen} $\div$ \val{hbw} $=$ \res{\val{ridgesixteen} op/byte}. The intensity is far below it, so
+  bandwidth is the limit.
+\item Highest rate: \val{hbw} TB/s $\times$ \val{gintensity} op/byte $=$ \val{gattain} TFLOP/s, only \res{\val{gshare}\% of peak}.
+\item Shortest time per token, bytes $\div$ bandwidth: \val{gweightgb} GB $\div$ \val{hbw} TB/s $=$ \res{\val{gfloorms}~ms}.
 \end{steps}
-\takeaway{Divide, compare with the ridge, then let bytes $\div$ bandwidth set the time.}
+\takeaway{Compare intensity with the ridge first. If bandwidth is the limit, bytes $\div$ bandwidth gives the shortest time.}
 \end{practicebox}
 
 \vspace{12pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{Do INT8 weights help decoding?}
-Same model and H100, weights in INT8 (1 byte each), run on the INT8 path (\val{hpeakeight} TOPS).\par\vspace{4pt}
-\textbf{Given:} \val{gops} G operations per token on \val{yweightgb} GB; INT8 ridge
-\val{hpeakeight} $\div$ \val{hbw} $=$ \val{ridgeeight}.\par
-\textbf{You:} find the intensity, the bound, the time floor per token, and say where the speedup comes from.
+Use the same model and H100 with INT8 weights (1 byte each) and INT8 arithmetic (\val{hpeakeight} TOPS).\par\vspace{4pt}
+\textbf{Given:} each token still needs \val{gops} billion operations but reads only \val{yweightgb} GB. The INT8 ridge is
+\val{hpeakeight} $\div$ \val{hbw} $=$ \val{ridgeeight} op/byte.\par
+\textbf{You:} find the intensity, decide whether bandwidth or compute is the limit, and find the shortest time per token.
+Where does the speedup come from?
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``INT8 doubles the peak, so every layer runs twice as fast.''}%
-  {In FP16 the stage-3 ResNet-50 convolution reaches \val{convsixteen} op/byte. Its activations move
-   \val{convact} MB and its weights \val{convweight} MB. An INT8 kernel with FP16 activations reaches
-   \val{convmixed} op/byte, below its INT8 ridge of \val{ridgeeight}. With INT8 activations it reaches
-   \val{convall} op/byte, above that ridge.}{}
-\mistake{``For batch-one serving, buy the bigger peak.''}%
-  {At batch one the ceiling is bandwidth. An A100 has \val{peakratio}$\times$ a T4's peak (\val{apeak} vs.\
-   \val{tpeak} TFLOP/s) but \val{bwratio}$\times$ its bandwidth (\val{abw} vs.\ \val{tbw} GB/s) at
-   \val{costratio}$\times$ the price: about equal bandwidth-bound throughput per dollar.}{}
-\mistake{``Weights that spill to host memory only cost capacity.''}%
-  {If all \val{gweightgb} GB cross PCIe each token, the transfer floor is \val{gweightgb} GB $\div$ \val{lpcie} GB/s $=$
-   \val{offms} ms, not \val{gfloorms} ms from HBM: \val{offratio}$\times$. Keep weights on the device.}{}
+  {At batch one on an H100, a compiled ResNet-50 takes a modeled \val{ronesixteen} \textmu s at FP16, mostly the fixed cost of launching and
+   running kernels. INT8 cuts the arithmetic from \val{rmathsixteen} to \val{rmatheight} \textmu s at peak rate, so the total barely changes.
+   A bandwidth-bound layer gains only if it moves fewer bytes.}{}
+\mistake{``For batch-one serving, buy the chip with the bigger peak.''}%
+  {Bandwidth sets the highest rate that a dense layer can reach at batch one. An A100 GPU has \val{peakratio}$\times$ the peak
+   and \val{bwratio}$\times$ the bandwidth of a T4 GPU at \val{costratio}$\times$ the price. Modeled throughput per dollar is about equal.}{}
+\mistake{``Weights that do not fit can sit in host memory at little cost.''}%
+  {If all \val{gweightgb} GB cross PCIe for each token, the transfer takes at least \val{gweightgb} GB $\div$ \val{lpcie} GB/s $=$
+   \val{offms} ms. The same bound for HBM is \val{gfloorms} ms, \val{offratio}$\times$ less. Use a GPU that holds the weights.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} \val{qonefrac}\% of a training step's baseline time runs \val{qonegain}$\times$ faster on a new
-  accelerator; \val{qoneserial}\% is data loading. Speedup? Ceiling? What would you fix first?
-\item How many 8 KB SRAM reads cost as much energy as one DRAM access? \assumed{} a MAC that streams 3 operands in and
-  1 out of DRAM (one 32-bit access each), against a \val{qtwowidth}-wide systolic array that fetches 2 operands per \val{qtwowidth} MACs.
-  Charge \val{qtwomac} pJ of arithmetic per MAC. Energy per MAC for each?
-\item On the H100 at FP16, place LayerNorm (\val{qthreeln} op/byte), ResNet-50's classifier head at batch
-  \val{qthreebatch} (\val{qthreehead}) and the stage-3 convolution (\val{qthreeconv}). Ceiling and lever for each?
-\item A batch-one kernel runs far below peak. Is it bandwidth bound or launch bound? What observation decides it,
-  and which fix follows each?
+\item \assumed{} a new accelerator runs \val{qonefrac}\% of a training step's original time \val{qonegain}$\times$ faster. The other
+  \val{qoneserial}\% is data loading, which does not change. (a) Find the speedup of the step. (b) What is the highest speedup any
+  accelerator could give? (c) What would you fix first?
+\item Use the front's energy scale. (a) How many 8 KB SRAM reads use the energy of one DRAM access? (b) \assumed{} one design
+  makes \val{qtwonaiveacc} DRAM accesses per multiply-accumulate (MAC). A \val{qtwowidth}-wide systolic array keeps sums on chip and reads
+  2 operands from DRAM per \val{qtwowidth} MACs. Counting only DRAM and arithmetic (\val{qtwomac} pJ per MAC), find each design's energy per MAC. (c) Why is the array's lower?
+\item On the H100 at FP16, LayerNorm (a normalization kernel) does \val{qthreeln} op/byte, ResNet-50's dense classifier \val{qthreehead} at batch
+  \val{qthreebatch}, and a convolution \val{qthreeconv}. For each, find (a) the limit, (b) the highest rate, and (c) a fix to try.
+\item A batch-one kernel runs far below peak. What would a profile show, and what would you do, if the limit is (a) bandwidth or
+  (b) launch overhead?
 \end{qs}
 \end{rightcol}
 \end{document}

@@ -141,7 +141,9 @@ def _quantity_to_float(value: Any, unit: str, default: float) -> float:
 def _peak_tflops(hardware: Any, precision: str) -> float:
     peak = None
     precision_flops = getattr(getattr(hardware, "compute", None), "precision_flops", {}) or {}
-    if precision:
+    if precision and hasattr(hardware, "peak_for_precision"):
+        peak = hardware.peak_for_precision(precision, warn_on_fallback=True)
+    elif precision:
         peak = precision_flops.get(precision)
     if peak is None:
         peak = getattr(getattr(hardware, "compute", None), "peak_flops", None)

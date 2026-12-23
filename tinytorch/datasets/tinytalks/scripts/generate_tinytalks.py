@@ -1,7 +1,7 @@
 """
 TinyTalks Dataset Generator
 
-Systematically generates the TinyTalks v1.0 dataset with 350 Q&A pairs
+Systematically generates the TinyTalks v1.0 dataset with 301 Q&A pairs
 across 5 difficulty levels.
 
 Usage:

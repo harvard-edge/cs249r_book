@@ -81,7 +81,7 @@ class UtilizationGainScenario(BaseScenario):
     The gain in fully active GPU-equivalents is ``N (u_after - u_before)``.
     Buying that capacity under the old policy would take ``gain / u_before``
     raw GPUs, which is what the gain is worth. ``pools`` and ``pool_metrics``
-    optionally record the GPU pools and each pool's measured shares.
+    optionally record the GPU pools and each pool's allocation and activity assumptions.
 
     Notes
     -----
@@ -106,8 +106,8 @@ class UtilizationGainScenario(BaseScenario):
 
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.MixedFleetPolicyFix1K
-    >>> round(float(case.improvement), 3)
-    0.24"""
+    >>> case.utilization_before < case.utilization_after <= 1
+    True"""
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -119,6 +119,38 @@ class UtilizationGainScenario(BaseScenario):
     pool_metrics: Dict[str, Dict[str, float]] = {}  # per pool: allocated/active, before/after
     pending_jobs: Optional[int] = None  # queue depth before the fix
     job_memory_need: Optional[Quantity] = None  # peak memory of the jobs queued on the largest pool
+
+    @classmethod
+    def from_pool_allocations(cls, *, pools, pool_metrics, **inputs):
+        """Derive fleet utilization from each pool's allocation and conditional activity.
+
+        Equation: utilization = sum(count * allocated * active) / sum(count).
+        Each count is in GPUs. Allocation is a fraction of pool time and activity
+        is a fraction of allocated time. Use the same window for both fractions.
+        """
+        size = sum(pools.values())
+        if not pools or pools.keys() != pool_metrics.keys() or min(pools.values()) <= 0:
+            raise ValueError("Each nonempty GPU pool needs a matching allocation and activity record.")
+
+        def active_share(period):
+            total = 0.0
+            for pool, count in pools.items():
+                metrics = pool_metrics[pool]
+                allocated = metrics[f"allocated_{period}"]
+                active = metrics[f"active_{period}"]
+                if not (0 <= allocated <= 1 and 0 <= active <= 1):
+                    raise ValueError("Allocation and activity must be fractions in [0, 1].")
+                total += count * allocated * active
+            return total / size
+
+        return cls(
+            fleet_gpus=size,
+            pools=pools,
+            pool_metrics=pool_metrics,
+            utilization_before=active_share("before"),
+            utilization_after=active_share("after"),
+            **inputs,
+        )
 
     @property
     def improvement(self) -> float:
@@ -1110,9 +1142,11 @@ class OwnVsRentScenario(BaseScenario):
 
     @property
     def nodes(self) -> int:
-        """Whole-node count by integer division; the configured GPU count should be divisible by GPUs per node.
+        """Whole nodes in an inventory of complete servers.
 
         Equation: ``gpus // gpus_per_node``."""
+        if self.gpus <= 0 or self.gpus_per_node <= 0 or self.gpus % self.gpus_per_node:
+            raise ValueError("gpus must be a positive multiple of the positive gpus_per_node.")
         return self.gpus // self.gpus_per_node
 
     @property

@@ -3,7 +3,11 @@
 
 Reads job outcomes for the current workflow run and generates Shields.io endpoint
 badge JSON files for each volume under `site/status/vol{1,2,3,4}.json`.
-Optionally publishes the updated JSONs to the `gh-pages` branch.
+Optionally publishes them to `status/` on the `gh-pages` branch.
+
+Every push that changes a book input builds all four volumes (see
+book_scope.py), so each badge is evaluated from this run's own jobs; nothing
+is carried over from an earlier run.
 """
 
 from __future__ import annotations
@@ -14,6 +18,9 @@ import subprocess
 import sys
 from pathlib import Path
 import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import book_scope  # noqa: E402  (sibling module, not an installed package)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STATUS_DIR = REPO_ROOT / "site" / "status"
@@ -103,74 +110,76 @@ def evaluate_volume_status(volume: dict, jobs: list[dict]) -> dict:
     return badge("passing", "brightgreen")
 
 
-def update_status_files(jobs: list[dict]) -> None:
-    """Update all volume JSON files in site/status/."""
-    STATUS_DIR.mkdir(parents=True, exist_ok=True)
+def update_status_files(jobs: list[dict], status_dir: Path = STATUS_DIR) -> list[str]:
+    """Write every volume's badge into `status_dir`; return the file names."""
+    status_dir.mkdir(parents=True, exist_ok=True)
+    names = []
     for vol in VOLUMES:
         badge_data = evaluate_volume_status(vol, jobs)
-        out_path = STATUS_DIR / f"{vol['key']}.json"
+        out_path = status_dir / f"{vol['key']}.json"
         out_path.write_text(json.dumps(badge_data, indent=2) + "\n", encoding="utf-8")
+        names.append(out_path.name)
         print(f"📊 {vol['key']}: {badge_data['message']} ({badge_data['color']}) -> {out_path}")
+    return names
 
 
-def publish_to_gh_pages(repo: str, token: str) -> None:
-    """Clone gh-pages and push updated status files."""
+def clone_gh_pages(repo: str, token: str, dest: Path) -> None:
+    if dest.exists():
+        subprocess.run(["rm", "-rf", str(dest)], check=False)
+    subprocess.run(
+        ["git", "clone", "--depth=1", "--branch=gh-pages",
+         f"https://x-access-token:{token}@github.com/{repo}.git", str(dest)],
+        check=True, capture_output=True,
+    )
+
+
+def commit_status(repo_dir: Path, names: list[str]) -> bool:
+    """Stage and commit the status files in the clone; False if nothing changed."""
+    git = lambda *args, **kw: subprocess.run(["git", *args], cwd=str(repo_dir), **kw)  # noqa: E731
+    git("config", "user.name", "github-actions[bot]", check=True)
+    git("config", "user.email", "github-actions[bot]@users.noreply.github.com", check=True)
+    git("add", *[f"status/{name}" for name in names], check=True)
+    if git("diff", "--cached", "--quiet", check=False).returncode == 0:
+        return False
+    git("commit", "-m", "🏷️ Update per-volume status badges", check=True)
+    return True
+
+
+def push_status(repo_dir: Path) -> bool:
+    return subprocess.run(["git", "push", "origin", "gh-pages"], cwd=str(repo_dir), check=False).returncode == 0
+
+
+def publish_to_gh_pages(jobs: list[dict], head_sha: str, branch: str, repo: str, token: str,
+                        attempts: int = 3) -> bool:
+    """Publish this run's badges to gh-pages; True when done.
+
+    2026-12-18: the run must still be the book state of `branch`, checked
+    right before each push, so a re-run of an older run (or one overtaken
+    while publishing) never overwrites newer results; it stops without
+    writing and counts as done. A rejected push means another run published
+    first: retry from a fresh clone. False, failing the step, if freshness
+    cannot be checked or no push lands (it used to report success).
+    """
     print("🚀 Publishing per-volume status files to gh-pages...")
     repo_dir = REPO_ROOT / "_temp_gh_pages_status"
-    if repo_dir.exists():
-        subprocess.run(["rm", "-rf", str(repo_dir)], check=False)
-
     try:
-        subprocess.run(
-            [
-                "git",
-                "clone",
-                "--depth=1",
-                "--branch=gh-pages",
-                f"https://x-access-token:{token}@github.com/{repo}.git",
-                str(repo_dir),
-            ],
-            check=True,
-            capture_output=True,
-        )
-
-        dest_dir = repo_dir / "status"
-        dest_dir.mkdir(parents=True, exist_ok=True)
-
-        for vol in VOLUMES:
-            src = STATUS_DIR / f"{vol['key']}.json"
-            if src.exists():
-                (dest_dir / f"{vol['key']}.json").write_text(
-                    src.read_text(encoding="utf-8"), encoding="utf-8"
-                )
-
-        subprocess.run(["git", "config", "user.name", "github-actions[bot]"], cwd=str(repo_dir), check=True)
-        subprocess.run(
-            ["git", "config", "user.email", "github-actions[bot]@users.noreply.github.com"],
-            cwd=str(repo_dir),
-            check=True,
-        )
-
-        subprocess.run(["git", "add", "status"], cwd=str(repo_dir), check=True)
-
-        diff_check = subprocess.run(
-            ["git", "diff", "--cached", "--quiet"], cwd=str(repo_dir), check=False
-        )
-        if diff_check.returncode == 0:
-            print("🟡 No changes in volume status files; skipping push.")
-            return
-
-        subprocess.run(["git", "commit", "-m", "🏷️ Update per-volume status badges"], cwd=str(repo_dir), check=True)
-
-        for attempt in range(1, 4):
-            push_res = subprocess.run(["git", "push", "origin", "gh-pages"], cwd=str(repo_dir), check=False)
-            if push_res.returncode == 0:
-                print(f"✅ Successfully pushed volume status badges to gh-pages on attempt {attempt}")
-                return
-            print(f"⚠️ Push failed on attempt {attempt}, rebasing...")
-            subprocess.run(["git", "pull", "--rebase", "origin", "gh-pages"], cwd=str(repo_dir), check=False)
-
-        print("⚠️ Could not push volume status files to gh-pages after 3 attempts (non-fatal)")
+        for attempt in range(1, attempts + 1):
+            clone_gh_pages(repo, token, repo_dir)
+            if not commit_status(repo_dir, update_status_files(jobs, repo_dir / "status")):
+                print("🟡 No changes in volume status files; skipping push.")
+                return True
+            current = book_scope.is_still_current(head_sha, branch)
+            if current is None:
+                print(f"❌ Could not compare {head_sha[:10]} with origin/{branch}", file=sys.stderr)
+                return False
+            if not current:
+                print(f"⏭️ {head_sha[:10]} is no longer the book state of {branch}; not publishing")
+                return True
+            if push_status(repo_dir):
+                print(f"✅ Volume status badges published (attempt {attempt})")
+                return True
+            print(f"⚠️ gh-pages moved during attempt {attempt}; retrying from a fresh clone")
+        return False
     finally:
         if repo_dir.exists():
             subprocess.run(["rm", "-rf", str(repo_dir)], check=False)
@@ -187,11 +196,14 @@ def main() -> int:
         jobs = fetch_workflow_jobs(repo, run_id, token)
         print(f"  Found {len(jobs)} total jobs in run.")
 
-    update_status_files(jobs)
-
-    if "--publish-gh-pages" in sys.argv and token and repo:
-        publish_to_gh_pages(repo, token)
-
+    if not ("--publish-gh-pages" in sys.argv and token and repo):
+        update_status_files(jobs)
+        return 0
+    head_sha = os.environ.get("GITHUB_SHA", "")
+    branch = os.environ.get("GITHUB_REF_NAME", "dev")
+    if not publish_to_gh_pages(jobs, head_sha, branch, repo, token):
+        print("❌ Could not publish volume status badges", file=sys.stderr)
+        return 1
     return 0
 
 

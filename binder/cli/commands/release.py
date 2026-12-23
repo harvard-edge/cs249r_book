@@ -22,7 +22,13 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from ..core.discovery import format_volume_display_name
+from binder.cli.commands.layout import PURPOSE_FITS
+from binder.cli.core.cli_args import (
+    add_volume_flags,
+    parse_exit_ok,
+    selected_volumes,
+)
+from binder.cli.core.discovery import format_volume_display_name
 
 console = Console()
 
@@ -141,20 +147,6 @@ def _stage(
 
 
 SOURCE_STAGES: tuple[ReleaseStage, ...] = (
-    _stage(
-        "labels-vol1",
-        "Volume I object labels",
-        "source",
-        "required",
-        ("check", "labels", "--all-types", "--vol1", "--quiet"),
-    ),
-    _stage(
-        "labels-vol2",
-        "Volume II object labels",
-        "source",
-        "required",
-        ("check", "labels", "--all-types", "--vol2", "--quiet"),
-    ),
     _stage(
         "refs-inline",
         "Inline cross-reference hygiene",
@@ -327,12 +319,12 @@ class ReleaseCommand:
                 "PDF verification, and optional network advisory checks."
             ),
         )
-        volume_group = parser.add_mutually_exclusive_group()
-        volume_group.add_argument(
-            "--vol1", action="store_true", help="Run Volume I artifact stages only."
-        )
-        volume_group.add_argument(
-            "--vol2", action="store_true", help="Run Volume II artifact stages only."
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        add_volume_flags(
+            parser,
+            book_dir=book_dir,
+            include_all=True,
+            help_template="Run {label} release stages",
         )
         parser.add_argument(
             "--dry-run",
@@ -384,8 +376,8 @@ class ReleaseCommand:
 
         try:
             ns = parser.parse_args(args)
-        except SystemExit:
-            return ("-h" in args) or ("--help" in args)
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
 
         volumes = self._selected_volumes(ns)
         stages = self._build_stage_plan(volumes, include_layout=not ns.no_layout)
@@ -420,21 +412,33 @@ class ReleaseCommand:
         return not failed
 
     def _selected_volumes(self, ns: argparse.Namespace) -> list[str]:
-        """Return the volumes chosen by ``--vol1``/``--vol2``, defaulting to both."""
-        if ns.vol1:
-            return ["vol1"]
-        if ns.vol2:
-            return ["vol2"]
-        return ["vol1", "vol2"]
+        """Return the volumes chosen by CLI flags, defaulting to all book volumes."""
+        book_dir = getattr(self.config_manager, "book_dir", None)
+        return selected_volumes(ns, default_all=True, book_dir=book_dir)
+
+    def _label_stages(self, volumes: list[str]) -> list[ReleaseStage]:
+        """Create per-volume ``check labels`` stages for each selected volume."""
+        return [
+            _stage(
+                f"labels-{volume}",
+                f"{format_volume_display_name(volume)} object labels",
+                "source",
+                "required",
+                ("check", "labels", "--all-types", f"--{volume}", "--quiet"),
+            )
+            for volume in volumes
+        ]
 
     def _build_stage_plan(self, volumes: list[str], *, include_layout: bool) -> list[ReleaseStage]:
         """Assemble the full ordered stage list before option filtering.
 
-        Order: source stages, artifact advisory stages, then per volume a PDF
-        build followed by its PDF verify stages, the final ``check all`` stage,
-        and finally the network advisory stages.
+        Order: per-volume label stages, volume-neutral source stages, artifact
+        advisory stages, then per volume a PDF build followed by its PDF verify
+        stages, the final ``check all`` stage, and finally the network advisory
+        stages.
         """
-        stages = list(SOURCE_STAGES)
+        stages = self._label_stages(volumes)
+        stages.extend(SOURCE_STAGES)
         stages.extend(ARTIFACT_ADVISORY_STAGES)
         for volume in volumes:
             stages.append(self._build_pdf_stage(volume, include_layout=include_layout))
@@ -540,7 +544,9 @@ class ReleaseCommand:
                 output_excerpt=self._excerpt(output, ns.output_limit),
             )
         except subprocess.TimeoutExpired as exc:
-            output = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
+            output = exc.stdout or ""
+            if isinstance(output, bytes):  # even with text=True
+                output = output.decode("utf-8", errors="replace")
             return StageResult(
                 stage=stage,
                 status="failed",
@@ -577,8 +583,8 @@ class ReleaseCommand:
     def _is_layout_advisory_only(output: str) -> bool:
         """Return True when a build log shows a clean PDF with only layout-planner findings.
 
-        Requires the build-completed, clean-text, Auto Layout Plan, and zero
-        Purpose-overflow markers, and the absence of any PDF-validation failure.
+        Requires the build-completed, clean-text, Auto Layout Plan, and
+        Purpose-fits markers, and the absence of any PDF-validation failure.
         """
         return (
             "PDF validation failed" not in output
@@ -586,7 +592,7 @@ class ReleaseCommand:
             and "PDF build completed" in output
             and "no unresolved refs or render errors in text" in output
             and "Auto Layout Plan" in output
-            and "PASS: 0 Purpose overflow" in output
+            and PURPOSE_FITS in output
         )
 
     def _print_stage_result(self, result: StageResult) -> None:
@@ -715,8 +721,8 @@ class ReleaseCommand:
         return completed.stdout.strip() if completed.returncode == 0 else ""
 
     def _excerpt(self, text: str, limit: int) -> str:
-        """Normalize line endings, strip, and truncate to ``limit`` chars with a marker."""
+        """Return the last ``limit`` characters, where a stage says what went wrong."""
         cleaned = text.replace("\r\n", "\n").replace("\r", "\n").strip()
         if len(cleaned) <= limit:
             return cleaned
-        return cleaned[:limit] + "\n... [truncated]"
+        return "[truncated] ...\n" + cleaned[len(cleaned) - limit :]

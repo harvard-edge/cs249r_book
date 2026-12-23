@@ -14,7 +14,6 @@ overhead unless a scenario states it.
 from __future__ import annotations
 
 import math
-from fractions import Fraction
 from typing import Optional, Sequence
 
 from ..results import (
@@ -38,6 +37,7 @@ from ...physics.agents import (
     calc_pruned_tree_nodes,
 )
 from .base import ForwardModel
+from .utils import _time_fraction_seconds
 
 
 def _per_token(price: Quantity) -> float:
@@ -51,17 +51,6 @@ def _usd(x: float) -> Quantity:
 
 def _ratio(a, b) -> float:
     return (a / b).to("").magnitude
-
-
-def _time_fraction_seconds(duration: Quantity) -> Fraction:
-    """Interpret a time's decimal magnitude and unit scale without rounding its sum.
-
-    Admission compares budgets, so binary rounding in ``0.1 * 3`` must not
-    reject a declared ``0.3 s`` deadline. Using the original decimal magnitude
-    preserves smaller declared budgets as smaller; no epsilon admits extra work.
-    """
-    seconds_per_unit = Q_(1, duration.units).to("second").magnitude
-    return Fraction(str(duration.magnitude)) * Fraction(str(seconds_per_unit))
 
 
 class ProbeVsAnswerModel(ForwardModel):

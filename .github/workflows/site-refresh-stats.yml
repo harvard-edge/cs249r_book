@@ -29,16 +29,21 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write
+  contents: read
 
+# Only one refresh at a time. The shared gh-pages-deploy lock is taken by the
+# publish job alone: gathering the numbers takes up to 18 minutes and needs no
+# lock, and GitHub keeps a single pending job per concurrency group, so holding
+# the lock that long risked cancelling a publish that was waiting for it.
 concurrency:
-  group: gh-pages-deploy      # never race the publish workflow
+  group: site-refresh-stats
   cancel-in-progress: false
 
 jobs:
   refresh:
     name: '🔢 Refresh stats.json'
     runs-on: ubuntu-latest
+    timeout-minutes: 40  # longest successful run 18.0 min over 40 runs (measured 2026-12-05)
 
     steps:
       - name: 📥 Checkout
@@ -63,6 +68,32 @@ jobs:
           DISCOVERY_TOKEN: ${{ secrets.DISCOVERY_TOKEN }}
           PUBLISHED_STATS_URL: https://mlsysbook.ai/stats.json
         run: python3 site/scripts/refresh_site_data.py
+
+      - name: 📤 Hand the payloads to the publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: site-shared-data
+          path: |
+            stats.json
+            adopters.json
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: '🚀 Publish stats.json to gh-pages'
+    needs: refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 15  # new job: one shallow clone and a two-file push
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages-deploy      # never race the publish workflows
+      cancel-in-progress: false
+    steps:
+      - name: 📥 Fetch the payloads
+        uses: actions/download-artifact@v8
+        with:
+          name: site-shared-data
 
       - name: 🚀 Publish shared data to gh-pages
         run: |

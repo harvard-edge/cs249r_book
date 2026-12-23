@@ -163,7 +163,6 @@ class SubmissionHandler:
 
         # Derive paths from the project root in config
         self.tito_dir = self.config.project_root / ".tito"
-        self.progress_file = self.tito_dir / "progress.json"
         self.milestones_file = self.tito_dir / "milestones.json"
         self.config_file = self.tito_dir / "config.json" # Though config is passed via CLIConfig
 
@@ -207,7 +206,8 @@ class SubmissionHandler:
         """
         Reads distinct local files and assembles the Unified Payload.
         """
-        progress_data = self._read_json_safe(self.progress_file)
+        from .progress import read_progress
+        progress_data = read_progress(self.config.project_root)[0]  # normalized module ids
         # Normalize through the milestone ledger so only milestones complete
         # under the per-part rule are reported (legacy files included).
         from .milestone_tracker import normalize

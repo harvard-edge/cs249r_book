@@ -42,8 +42,6 @@ on:
       - 'site/**'
       - 'courses/**'
       - 'taxonomy/**'
-      - 'binder/cli/**'
-      - 'binder/tests/**'
       - 'staffml/app/src/data/mlsys-taxonomy.json'
       - 'shared/**'
       - '.github/workflows/site-validate-dev.yml'
@@ -54,8 +52,6 @@ on:
       - 'site/**'
       - 'courses/**'
       - 'taxonomy/**'
-      - 'binder/cli/**'
-      - 'binder/tests/**'
       - 'staffml/app/src/data/mlsys-taxonomy.json'
       - 'shared/**'
       - '.github/workflows/site-validate-dev.yml'
@@ -79,7 +75,7 @@ jobs:
   build-site:
     name: '🔨 Build Unified Site'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25  # longest successful run 9.5 min over 73 runs (measured 2026-12-05)
 
     steps:
       - name: 📥 Checkout
@@ -99,20 +95,22 @@ jobs:
 
       - name: Install concept map generator dependencies
         run: |
-          python3 -m pip install -r taxonomy/requirements.txt pytest
+          python3 -m pip install -r taxonomy/requirements.txt
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends graphviz
 
       - name: 🧭 Validate taxonomy and offline site stats
         run: |
-          ./binder/binder concepts check
-          ./binder/binder concepts coverage --check
-          ./binder/binder concepts agreement --check
+          ./taxonomy/taxonomy check
+          ./taxonomy/taxonomy coverage --check
+          ./taxonomy/taxonomy agreement --check
           python3 staffml/vault-cli/scripts/check_schema_sync.py
-          python3 -m pytest binder/tests/test_linkml_schema.py binder/tests/test_framework.py binder/tests/test_field_concept_graph.py binder/tests/test_taxonomy.py binder/tests/test_concept_coverage.py binder/tests/test_taxonomy_coverage.py binder/tests/test_taxonomy_agreement.py site/scripts/test_build_stats.py -q
+          python3 -m pytest taxonomy/tests/ site/scripts/test_build_stats.py -q
 
       - name: 🔧 Setup Quarto
         uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: release  # latest stable Quarto, resolved when the job runs
 
       - name: 🔨 Build Unified Site (HTML)
         working-directory: site
@@ -168,18 +166,21 @@ jobs:
   summary:
     name: '📊 Summary'
     runs-on: ubuntu-latest
+    timeout-minutes: 20  # longest successful run 0.1 min over 76 runs (measured 2026-12-05)
     needs: [build-site, check-links]
     if: always()
 
     steps:
       - name: 📊 Generate Summary
         run: |
-          echo "## 🌐 Unified Site Validation Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Check | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|-------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| 🔨 Site Build (HTML) | ${{ needs.build-site.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| 🔗 Link Check | ${{ needs.check-links.result }} (non-blocking) |" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## 🌐 Unified Site Validation Results"
+            echo ""
+            echo "| Check | Status |"
+            echo "|-------|--------|"
+            echo "| 🔨 Site Build (HTML) | ${{ needs.build-site.result }} |"
+            echo "| 🔗 Link Check | ${{ needs.check-links.result }} (non-blocking) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: ❌ Check for failures
         run: |

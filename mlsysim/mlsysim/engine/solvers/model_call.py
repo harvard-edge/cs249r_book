@@ -9,6 +9,8 @@ None models queueing, batching, attention, or serving overhead.
 
 from __future__ import annotations
 
+import math
+import sys
 from typing import Dict, Optional, Sequence
 
 from ..results import (
@@ -20,6 +22,7 @@ from ..results import (
 )
 from ...core.types import Quantity
 from ...physics.agents import (
+    _scaled_logit_gap,
     calc_nucleus,
     calc_pass_posterior,
     calc_append_only_context,
@@ -147,9 +150,9 @@ class SamplingModel(ForwardModel):
         Equation: At temperature T, p_i=exp(z_i/T)/sum_j exp(z_j/T). The
         nucleus is the smallest descending-probability prefix whose mass reaches top_p.
 
-        Assumptions: Both distributions use identical fixed logits. Inputs must
-        avoid overflow in the reported direct exponential partition sum and a
-        zero comparison tail in the tail ratio.
+        Assumptions: Both distributions use identical finite logits. A partition
+        sum or tail ratio above the floating-point range is reported as infinity.
+        A threshold of one keeps every token with positive represented mass.
 
         Excludes: Random token draws, changes in future logits, and a prediction
         of quality, factuality, or diversity over a generated sequence.
@@ -167,18 +170,43 @@ class SamplingModel(ForwardModel):
         >>> result.sharp_tail < result.base_tail
         True
         """
-        import math
-
+        if len(logits) < 2:
+            raise ValueError("sampling comparisons require at least two logits")
         base = calc_tempered_softmax(logits, base_temperature)
         sharp = calc_tempered_softmax(logits, sharp_temperature)
         kept, mass, renorm = calc_nucleus(base, top_p)
-        base_tail, sharp_tail = 1 - max(base), 1 - max(sharp)
-        scaled = [z / base_temperature for z in logits]
-        partition_sum = math.inf if max(scaled) > 709.0 else sum(math.exp(s) for s in scaled)
-        if sharp_tail == 0.0:
-            tail_ratio = math.inf if base_tail > 0.0 else 1.0
-        else:
+        best = max(range(len(logits)), key=logits.__getitem__)
+        base_tail = math.fsum(p for i, p in enumerate(base) if i != best)
+        sharp_tail = math.fsum(p for i, p in enumerate(sharp) if i != best)
+        log_partition = logits[best] / base_temperature - math.log(base[best])
+        try:
+            partition_sum = math.exp(log_partition)
+        except OverflowError:
+            partition_sum = math.inf
+        if base_temperature == sharp_temperature:
+            tail_ratio = 1.0
+        elif min(base_tail, sharp_tail) >= sys.float_info.min:
             tail_ratio = base_tail / sharp_tail
+        else:
+            # Individual tail probabilities can underflow even when their
+            # ratio is representable. Center the remaining logits separately.
+            others = [z for i, z in enumerate(logits) if i != best]
+            runner_up = max(others)
+
+            def log_tail(temperature, top_probability):
+                gap = _scaled_logit_gap(runner_up, logits[best], temperature)
+                weights = (math.exp(_scaled_logit_gap(z, runner_up, temperature)) for z in others)
+                return gap + math.log(math.fsum(weights)) + math.log(top_probability)
+
+            base_log_tail = log_tail(base_temperature, base[best])
+            sharp_log_tail = log_tail(sharp_temperature, sharp[best])
+            if base_log_tail == sharp_log_tail == -math.inf:
+                tail_ratio = math.inf if base_temperature > sharp_temperature else 0.0
+            else:
+                try:
+                    tail_ratio = math.exp(base_log_tail - sharp_log_tail)
+                except OverflowError:
+                    tail_ratio = math.inf
         return SamplingResult(
             partition_sum=partition_sum,
             base_probabilities=base,

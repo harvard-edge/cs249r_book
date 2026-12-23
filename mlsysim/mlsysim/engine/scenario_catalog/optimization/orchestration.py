@@ -96,20 +96,21 @@ Training10KIdleHour = _st.IdleCapacityCostScenario(
 )
 
 
-MixedFleetPolicyFix1K = _st.UtilizationGainScenario(
-    name="A three-pool 1,024-GPU cluster raised from 60 to 84 percent utilization",
+# Scenario assumption: the active fraction of allocated time is the same in
+# each pool within a period. Allocation varies by pool as templates change.
+_activity = {"active_before": 0.72, "active_after": 0.94}
+
+MixedFleetPolicyFix1K = _st.UtilizationGainScenario.from_pool_allocations(
+    name="Policy changes on a three-pool cluster",
     description="Capability matching, memory profiling, and backfill on a fleet of A100-80 GB, "
     "A100-40 GB, and V100-32 GB pools bought in three rounds.",
-    fleet_gpus=_Clusters.Training_1K.total_accelerators,
-    utilization_before=0.60,  # scenario assumption: observed pre-fix utilization
-    utilization_after=0.84,  # scenario assumption: observed post-fix utilization
     device_hour_rate=_Infrastructure.Pricing.Fleet.GpuHourRef.rate,
-    # scenario assumption: pool inventory and per-pool measurements before and after
+    # Scenario assumptions: inventory and time-averaged allocations.
     pools={"A100-80GB": 400, "A100-40GB": 424, "V100-32GB": 200},
     pool_metrics={
-        "A100-80GB": {"allocated_before": 0.95, "active_before": 0.72, "allocated_after": 0.89, "active_after": 0.94},
-        "A100-40GB": {"allocated_before": 0.64, "allocated_after": 0.88},
-        "V100-32GB": {"allocated_before": 0.0, "allocated_after": 0.71},
+        "A100-80GB": {"allocated_before": 0.95, "allocated_after": 0.89, **_activity},
+        "A100-40GB": {"allocated_before": 0.64, "allocated_after": 0.88, **_activity},
+        "V100-32GB": {"allocated_before": 0.0, "allocated_after": 0.71, **_activity},
     },
     pending_jobs=50,  # scenario assumption: queue depth before the fix
     job_memory_need=Q_(35, "GB"),  # scenario assumption: peak memory of the template-bound jobs

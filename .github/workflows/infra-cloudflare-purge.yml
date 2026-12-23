@@ -66,12 +66,16 @@ name: '🔧 Infra · 🧹 Purge Cloudflare Cache'
 #   - kits-publish-live.yml         — Upstream deploy (hardware kits)
 #   - tinytorch-publish-live.yml    — Upstream deploy (TinyTorch site)
 #   - mlsysim-publish-live.yml      — Upstream deploy (MLSysIM docs)
-#   - labs-publish-live.yml         — Upstream deploy (Marimo labs)
+#   - labs-publish-live.yml         — Upstream deploy (Marimo labs; retired 2026-11-24)
 #   - staffml-publish-live.yml      — Upstream deploy (StaffML interview app)
 #   - slides-publish-live.yml       — Upstream deploy (slide decks)
 #   - site-publish-live.yml         — Upstream deploy (landing site)
 #   - instructors-publish-live.yml  — Upstream deploy (instructor materials)
 #   - mlperf-edu-publish-live.yml    — Upstream MLPerf EDU independent preview
+#   - taxonomy-publish-live.yml     — Upstream deploy (ML Systems Taxonomy)
+#   - studysheets-publish-live.yml  — Upstream deploy (chapter study sheets)
+#   - socratiq-publish-live.yml     — Upstream deploy (SocratiQ reader)
+#   - socratiq-gateway-publish-live.yml — Upstream deploy (SocratiQ AI gateway)
 #
 # =============================================================================
 
@@ -81,7 +85,9 @@ permissions:
 concurrency:
   # Serialize purges so a burst of back-to-back deploys collapses into a
   # single trailing purge rather than racing the Cloudflare API.
-  group: cloudflare-purge
+  # Each browser release also carries its own post-purge URL check.
+  # Keep its run from being dropped by the pending-workflow limit.
+  group: ${{ github.event.workflow_run.name == '💬 SocratiQ · 🚀 Publish (Live)' && format('socratiq-purge-{0}', github.run_id) || 'cloudflare-purge' }}
   cancel-in-progress: false
 
 on:
@@ -97,6 +103,10 @@ on:
       - '🌐 Landing Site · 🚀 Publish (Live)'
       - '🎓 Instructors · 🚀 Publish (Live)'
       - 'MLPerf EDU · Publish Independent Preview (Live)'
+      - '🧭 Taxonomy · 🚀 Publish (Live)'
+      - '📝 Study Sheets · 🚀 Publish (Live)'
+      - '💬 SocratiQ · 🚀 Publish (Live)'
+      - '💬 SocratiQ Gateway · 🚀 Publish (Live)'
       - 'pages-build-deployment'
     types: [completed]
   workflow_dispatch:
@@ -171,17 +181,58 @@ jobs:
         env:
           CLOUDFLARE_CACHE_PURGE_TOKEN: ${{ secrets.CLOUDFLARE_CACHE_PURGE_TOKEN }}
           CLOUDFLARE_ZONE_ID: ${{ steps.config.outputs.zone_id }}
+          UPSTREAM_COMMIT_MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
         run: |
           set -euo pipefail
+          # site-refresh-stats pushes only stats.json and adopters.json to
+          # gh-pages every six hours, and the Pages build that follows would
+          # otherwise wipe the whole zone four times a day. Purge just those
+          # two URLs for that commit; every other deploy purges everything.
+          case "$UPSTREAM_COMMIT_MESSAGE" in
+            "🔢 Refresh site stats"*)
+              body='{"files": ["https://mlsysbook.ai/stats.json", "https://mlsysbook.ai/adopters.json"]}'
+              echo "Stats-only Pages deploy: purging stats.json and adopters.json" ;;
+            *)
+              body='{"purge_everything": true}' ;;
+          esac
           response=$(curl --silent --show-error --fail-with-body \
             --request POST \
             --url "https://api.cloudflare.com/client/v4/zones/${CLOUDFLARE_ZONE_ID}/purge_cache" \
             --header "Authorization: Bearer ${CLOUDFLARE_CACHE_PURGE_TOKEN}" \
             --header "Content-Type: application/json" \
-            --data '{"purge_everything": true}')
+            --data "$body")
           echo "$response" | python3 -m json.tool
           # Cloudflare returns { "success": true, ... } on success; the curl
           # --fail-with-body flag already catches HTTP non-2xx, but we double-
           # check the JSON body in case the API returns 200 with success=false
           # (rare but documented).
           echo "$response" | python3 -c "import sys, json; data = json.load(sys.stdin); sys.exit(0 if data.get('success') else 1)"
+
+  verify-socratiq:
+    name: Verify active SocratiQ URLs after cache purge
+    needs: purge
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.name == '💬 SocratiQ · 🚀 Publish (Live)' && github.event.workflow_run.head_branch == 'main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Execute only the trusted default-branch verifier. The published
+      # branch is data and never supplies a script, environment or action.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: socratiq/scripts
+      - uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: destination
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /vol[1-4]/index.html
+            /vol[1-4]/[0-9][0-9]_*/[0-9][0-9]_*.html
+            /vol[1-4]/shared/assets/scripts/socratiq/
+            /socratiq/releases/
+      - run: python3 socratiq/scripts/deploy_component.py verify-stable gh-pages

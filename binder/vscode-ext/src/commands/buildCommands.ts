@@ -7,10 +7,12 @@ import { runInVisibleTerminal } from '../utils/terminal';
 import { getQuartoResetAllFormatsCommand, withQuartoResetPrefix } from '../utils/quartoConfigReset';
 import { showBuildManifest } from '../utils/buildManifest';
 
-/** Map volume → PDF filename (derived from book title in Quarto config). */
+/** Map volume -> PDF filename matching books/config/_quarto-pdf-vol{1..4}.yml and core/pdf.py. */
 const PDF_FILENAMES: Record<VolumeId, string> = {
-  vol1: 'Introduction-to-Machine-Learning-Systems.pdf',
-  vol2: 'Advanced-Machine-Learning-Systems.pdf',
+  vol1: 'Machine-Learning-Systems-Vol1.pdf',
+  vol2: 'Machine-Learning-Systems-Vol2.pdf',
+  vol3: 'Machine-Learning-Systems-Vol3.pdf',
+  vol4: 'Machine-Learning-Systems-Vol4.pdf',
 };
 
 /**

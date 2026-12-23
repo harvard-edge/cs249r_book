@@ -17,7 +17,9 @@ from typing import Dict, Sequence
 from ..results import (AllReduceAlgorithmResult, AllToAllDispatchResult, CompressionRunResult,
                        ErrorFeedbackResult, HierarchicalAllReduceResult, OverlapBudgetResult,
                        RingTraceResult)
-from ...core.types import Quantity
+from ...core._validation import validate_count, validate_nonnegative, validate_positive
+from ...core.types import Quantity, require_dimensionality, require_unit_family
+from ...core.units import ureg
 from ...physics.communication import (calc_ring_allreduce_data_factor, calc_ring_allreduce_latency_steps,
                                       calc_ring_allreduce_latency_time, calc_ring_allreduce_time,
                                       calc_ring_collective_data_factor, calc_ring_tree_crossover_size,
@@ -230,7 +232,7 @@ class AllToAllDispatchModel(ForwardModel):
         hidden_dim : int
             Positive hidden-vector width in elements.
         bytes_per_element : Quantity
-            Storage per element as a byte quantity.
+            Positive storage per element as a byte quantity.
         alpha : Quantity
             Nonnegative startup latency per round as a time quantity.
         bandwidth : Quantity
@@ -264,6 +266,18 @@ class AllToAllDispatchModel(ForwardModel):
         >>> r.hot_remote_tokens == r.uniform_remote_tokens
         True
         """
+        validate_count(total_tokens, "total_tokens", minimum=0)
+        validate_count(n_devices, "n_devices")
+        validate_count(n_experts, "n_experts")
+        validate_count(hidden_dim, "hidden_dim")
+        bytes_per_element = require_unit_family(bytes_per_element, ureg.byte, "bytes_per_element", "data")
+        bandwidth = require_unit_family(bandwidth, ureg.byte / ureg.second, "bandwidth", "data")
+        alpha = require_dimensionality(alpha, ureg.second, "alpha")
+        validate_positive(bytes_per_element, "bytes_per_element")
+        validate_positive(bandwidth, "bandwidth")
+        validate_nonnegative(alpha, "alpha")
+        validate_nonnegative(receive_skew, "receive_skew")
+
         per_device = total_tokens // n_devices
         per_pair = per_device // n_devices
         remote = n_devices - 1

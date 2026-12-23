@@ -173,7 +173,7 @@ def _validate_package_exported(through: Optional[int] = None):
         if Tensor is None:
             hard_errors.append(
                 "tinytorch.Tensor is None after import "
-                "(export failed silently — run: tito dev export --all)"
+                "(export failed silently; see the fix below)"
             )
         else:
             t = Tensor([1, 2, 3])
@@ -223,9 +223,10 @@ def pytest_configure(config):
             error_msg = "\n".join(f"  • {e}" for e in errors)
             if through is None:
                 fix = (
-                    "To fix this, run:\n\n"
-                    "    tito dev export --all\n\n"
-                    "This exports all module notebooks to the tinytorch package.\n"
+                    "Working through the course? Run `tito module complete NN` for each\n"
+                    "module named above to export your own notebook.\n\n"
+                    "Developing TinyTorch? Run `tito dev export --all`. It replaces the\n"
+                    "notebooks in modules/ with the reference solutions.\n"
                 )
             else:
                 # A student run: `tito dev export` would overwrite their notebooks.

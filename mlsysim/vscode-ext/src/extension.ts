@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { getProjectRoot } from './utils/workspace';
+import { getProjectRoot, getScenarioDirectory } from './utils/workspace';
 import { initializeRunManager, runInTerminal, rerunLastCommand, rerunCommand, revealTerminal, log } from './utils/terminal';
 import { ZooTreeProvider } from './providers/zooTreeProvider';
 import { ScenarioTreeProvider } from './providers/scenarioTreeProvider';
@@ -13,13 +13,6 @@ import { CommandRunRecord } from './types';
 
 export function activate(context: vscode.ExtensionContext): void {
   const root = getProjectRoot();
-  if (!root) {
-    vscode.window.showWarningMessage(
-      'MLSysim Workbench: could not find project root (mlsysim/__init__.py not found).',
-    );
-    return;
-  }
-
   log(`Activated with project root: ${root}`);
 
   initializeRunManager(context);
@@ -42,8 +35,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // --- Generic action command ---
   context.subscriptions.push(
-    vscode.commands.registerCommand('mlsysim.runAction', (command: string, label: string) => {
-      runInTerminal(command, root, label);
+    vscode.commands.registerCommand('mlsysim.runAction', (command?: string | string[], label = 'MLSysim') => {
+      if (command?.length) { return runInTerminal(command, root, label); }
+      return vscode.window.showInformationMessage('Choose an action in the MLSysim sidebar.');
     }),
   );
 
@@ -58,8 +52,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // --- Terminal commands ---
   context.subscriptions.push(
     vscode.commands.registerCommand('mlsysim.rerunLastCommand', () => rerunLastCommand()),
-    vscode.commands.registerCommand('mlsysim.rerunCommand', (record: CommandRunRecord) => rerunCommand(record)),
-    vscode.commands.registerCommand('mlsysim.revealTerminal', () => revealTerminal(root)),
+    vscode.commands.registerCommand('mlsysim.rerunCommand', (record?: CommandRunRecord) => record ? rerunCommand(record) : rerunLastCommand()),
+    vscode.commands.registerCommand('mlsysim.revealTerminal', () => revealTerminal()),
   );
 
   // --- Register command groups ---
@@ -68,13 +62,20 @@ export function activate(context: vscode.ExtensionContext): void {
   registerZooCommands(context, root);
 
   // --- Watch for scenario file changes ---
-  const scenarioWatcher = vscode.workspace.createFileSystemWatcher(
-    new vscode.RelativePattern(root, 'mlsysim/examples/yaml/*.{yaml,yml}'),
-  );
-  scenarioWatcher.onDidChange(() => scenarioProvider.refresh());
-  scenarioWatcher.onDidCreate(() => scenarioProvider.refresh());
-  scenarioWatcher.onDidDelete(() => scenarioProvider.refresh());
-  context.subscriptions.push(scenarioWatcher);
+  const scenarioDirectory = getScenarioDirectory(root);
+  if (scenarioDirectory) {
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(scenarioDirectory, '*.{yaml,yml}'));
+    watcher.onDidChange(() => scenarioProvider.refresh());
+    watcher.onDidCreate(() => scenarioProvider.refresh());
+    watcher.onDidDelete(() => scenarioProvider.refresh());
+    context.subscriptions.push(watcher);
+  }
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event => {
+    if (event.affectsConfiguration('mlsysim.pythonPath')) {
+      zooProvider.refresh();
+      infoProvider.refresh();
+    }
+  }));
 
   log('Extension fully activated.');
 }

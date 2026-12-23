@@ -140,7 +140,10 @@ InferenceReadinessProbe = _st.HealthProbeScenario(
 
 SdcExposure10K = _st.SdcExposureScenario(
     name="Silent-corruption exposure of the 10,000-GPU cluster",
-    description="The generic per-GPU-hour SDC rate across every GPU of a 2 s synchronous step, over a three-month run.",
+    description=(
+        "Exposure under an illustrative, uncalibrated SDC rate per GPU-hour, "
+        "with a 2 s synchronous step over a three-month run."
+    ),
     n_devices=_Clusters.Training_10K.total_accelerators,
     event_rate=_Reliability.SdcRatePerGpuHr,
     step_time=Q_(2, "second"),  # scenario assumption: illustrative step time
@@ -150,6 +153,7 @@ SdcExposure10K = _st.SdcExposureScenario(
 
 SdcExposure100K = SdcExposure10K.variant(
     name="Silent-corruption exposure of a 100,000-GPU fleet",
+    description="Per-step exposure under an illustrative, uncalibrated SDC rate per GPU-hour.",
     n_devices=10 * _Clusters.Training_10K.total_accelerators,  # scenario assumption: ten times the cluster
     run_duration=None,
 )

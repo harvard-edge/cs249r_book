@@ -210,8 +210,13 @@ TINYML_ANOMALY_CASE = _lit(
     "prov:tinyml-anomaly-case",
     "Banbury et al. (2021), 'MLPerf Tiny Benchmark' (arXiv:2106.07597), Anomaly Detection reference benchmark",
     url="https://arxiv.org/abs/2106.07597",
-    verified="2026-11-12",
-    notes="MLPerf Tiny v0.5 ToyADMOS Deep AutoEncoder reference case (0.86 AUC target quality, 10.4 ms latency, and 516 uJ per inference on Cortex-M4 reference hardware).",
+    verified="2026-12-11",
+    notes=(
+        "ToyADMOS autoencoder. Banbury et al. report 0.86 AUC after quantization against "
+        "a 0.85 target. The ARM mbed OS example (10.4 ms and 516 uJ per inference) is "
+        "from V. J. Reddi, Tiny Machine Learning (2022), slide 61, "
+        "https://chips-compilers-mlsys-22.github.io/assets/slides/TinyML%20%40%20Chips%20%26%20Compilers.pdf#page=61"
+    ),
 )
 CLINICAL_IMAGING_WORKFLOW_ANCHORS = Provenance(
     id="prov:clinical-imaging-workflow-anchors",
@@ -266,6 +271,17 @@ HOROWITZ_ENERGY = _lit(
     "prov:horowitz-2014",
     "Horowitz (2014), \"Computing's Energy Problem (and what we can do about it)\", ISSCC — 45 nm per-operation/per-byte energies",
     url="https://ieeexplore.ieee.org/document/6757323",
+)
+# The 640 pJ 32-bit DRAM read is from the energy table of Horowitz's ISSCC 2014
+# keynote (45 nm), reproduced as Table 1 of Han et al. (2015); the ISSCC paper
+# text itself gives 1.3-2.6 nJ per 64-bit access. Split out 2026-12-17 (SSOT
+# audit L4-103/104) so the DRAM entry cites where its numbers are printed.
+HOROWITZ_ENERGY_TABLE_DRAM = _lit(
+    "prov:horowitz-2014-energy-table-dram",
+    "Horowitz (2014) ISSCC keynote 45 nm energy table, 32-bit DRAM read 640 pJ, as reproduced in Han et al. (2015), Learning both Weights and Connections, Table 1",
+    url="https://arxiv.org/abs/1506.02626",
+    verified="2026-12-17",
+    notes="640 pJ per 32-bit read; 160 pJ/B = 640 pJ / 4 B. The ISSCC 2014 paper text gives 1.3-2.6 nJ per 64-bit access (163-325 pJ/B).",
 )
 ON_CHIP_MEMORY_ACCESS_ENERGY_ANCHORS = Provenance(
     id="prov:on-chip-memory-access-energy-anchors",
@@ -999,7 +1015,7 @@ OPEN_X_EMBODIMENT_DATASET = _lit(
     "Open X-Embodiment Collaboration et al. (2023), Open X-Embodiment: Robotic Learning Datasets and RT-X Models",
     url="https://arxiv.org/abs/2310.08864",
     verified="2026-09-18",
-    notes="1M+ robot trajectories across 22 embodiments and 527 tasks.",
+    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes; a chapter that needs the exact composition reads its Tier 2 CSV.",
 )
 
 DROID_DATASET = _lit(
@@ -1012,10 +1028,10 @@ DROID_DATASET = _lit(
 
 BRIDGE_DATA_V2_DATASET = _lit(
     "prov:bridge-data-v2-2023",
-    "Walke et al. (2023), BridgeData V2: A Dataset for Robot Manipulation at Scale",
-    url="https://arxiv.org/abs/2308.08451",
-    verified="2026-09-18",
-    notes="60k trajectories across 24 environments for visual-motor skill learning with WidowX 250.",
+    "Walke et al. (2023), BridgeData V2: A Dataset for Robot Learning at Scale, CoRL 2023",
+    url="https://arxiv.org/abs/2308.12952",
+    verified="2026-12-17",
+    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3). Title and arXiv id corrected 2026-12-17.",
 )
 
 ALOHA_BIMANUAL_DATASET = _lit(
@@ -1224,6 +1240,29 @@ CHINCHILLA = _lit(
     url="https://arxiv.org/abs/2203.15556",
 )
 
+# Added 2026-12-20 (pins-to-LEGO audit): Gopher's specification, read by more
+# than one chapter, moves from a plot CSV lookup into Models.Language.
+RAE_GOPHER_2021 = _lit(
+    "prov:rae-gopher-2021",
+    "Rae et al. (2021), Scaling Language Models: Methods, Analysis & Insights from Training Gopher (Table 1: 280B parameters, 80 layers, 128 heads, key/value size 128, d_model 16,384; 300B training tokens)",
+    url="https://arxiv.org/abs/2112.11446",
+    verified="2026-12-20",
+)
+# Added 2026-12-20: the two-year transistor doubling cadence that several
+# chapters compare against, and the 3.4-month training-compute doubling.
+MOORE_1975 = _lit(
+    "prov:moore-1975",
+    "Moore (1975), Progress in Digital Integrated Electronics, IEDM Technical Digest: revised the component-count doubling from yearly to about every two years",
+    url="https://ieeexplore.ieee.org/document/1478174",
+    verified="2026-12-20",
+)
+AMODEI_HERNANDEZ_2018 = _lit(
+    "prov:amodei-hernandez-2018",
+    "Amodei and Hernandez (2018), AI and Compute, OpenAI: training compute of the largest runs since 2012 doubled every 3.4 months",
+    url="https://openai.com/index/ai-and-compute/",
+    verified="2026-12-20",
+)
+
 PALM_MFU = _lit(
     "prov:chowdhery-palm-2022",
     "Chowdhery et al. (2022), PaLM: Scaling Language Modeling with Pathways",
@@ -1336,12 +1375,30 @@ INFINIBAND_XDR_GBS = Provenance(
     verified="2026-03-06",
 )
 
+INFINIBAND_GDR_GBS = Provenance(
+    id="prov:infiniband-gdr-gbs-derived",
+    kind=ProvenanceKind.DERIVED,
+    ref="InfiniBand GDR 1.6 Tb/s per port (IBTA roadmap, after XDR 800 Gb/s) → 200 GB/s",
+    url="https://www.infinibandta.org/infiniband-roadmap/",
+    notes="Byte rate = line rate ÷ 8. Roadmap generation, not shipping. Added 2026-12-17; the entry was named GXDR and cited the XDR record.",
+    verified="2026-12-17",
+)
+
 ETHERNET_400G_GBS = Provenance(
     id="prov:ethernet-400g-gbs-derived",
     kind=ProvenanceKind.DERIVED,
     ref="400 GbE → 50 GB/s",
     notes="Byte rate = 400 Gb/s ÷ 8.",
     verified="2026-03-06",
+)
+
+ETHERNET_1P6T_GBS = Provenance(
+    id="prov:ethernet-1p6t-gbs-derived",
+    kind=ProvenanceKind.DERIVED,
+    ref="IEEE Std 802.3dj-2026, 1.6 Tb/s Ethernet (8 x 200 Gb/s lanes) → 200 GB/s",
+    url="https://standards.ieee.org/ieee/802.3dj/11067/",
+    notes="Byte rate = 1600 Gb/s ÷ 8. Added 2026-12-17; the entry had cited the 800 GbE record.",
+    verified="2026-12-17",
 )
 
 ETHERNET_800G_GBS = Provenance(
@@ -1434,6 +1491,19 @@ ENERGY_HIERARCHY_CONVENTIONS = _conv(
     notes="Order-of-magnitude teaching figures; effective system-level energy, consistent with the Horowitz (2014) energy trend.",
 )
 
+AMBA_AXI4_SPEC = _ds(
+    "prov:amba-axi4-spec",
+    "Arm AMBA AXI and ACE Protocol Specification (IHI 0022): AXI4 INCR bursts of "
+    "1 to 256 transfers (AxLEN + 1); a burst must not cross a 4 KB address boundary",
+    "https://developer.arm.com/documentation/ihi0022/latest",
+    verified="2026-12-20",
+    notes=(
+        "Confirmed 2026-12-20 against secondary sources quoting the specification "
+        "(Arm Community forum thread 8138; ZipCPU, AXI address limits, 2020); the Arm "
+        "document itself was not read directly."
+    ),
+)
+
 LPDDR5_6400_TIMINGS = _ds(
     "prov:lpddr5-6400-timings",
     "JEDEC JESD209-5C LPDDR5-6400 timings as encoded in the Ramulator 2.0 "
@@ -1441,6 +1511,9 @@ LPDDR5_6400_TIMINGS = _ds(
     "https://github.com/CMU-SAFARI/ramulator2/blob/main/python/ramulator/dram/lpddr5.py",
     verified="2026-09-29",
     notes=(
+        "Bank organization (added 2026-12-20): bank-group mode has 4 bank groups of 4 "
+        "banks, the 8-bank mode 8 banks (Synopsys, Key Features Designers Should Know "
+        "About LPDDR5; Steiner et al. 2022, MEMSYS, doi 10.1145/3565053.3565062). "
         "Checked at ramulator2 main 72427a1bba (2026-09-02). BG mode, CKR 4:1: "
         "t_RCD = t_RP(per bank) = 15 x 1.25 ns = 18.75 ns. The JEDEC standard is "
         "not read directly (jedec.org access), so the values rest on the "
@@ -1460,6 +1533,17 @@ JEDEC_MEMORY_INTERFACE_WIDTHS = _conv(
         "Added 2026-10-20. HBM3: 1,024 data bits per stack in 16 channels of 64 bits. "
         "DDR5: 64 data bits per DIMM channel as two independent 32-bit subchannels. "
         "Added 2026-10-20: the DDR5-4800 speed grade transfers 4,800 MT/s per pin."
+    ),
+)
+
+HBM_GENERATION_INTERFACES = _conv(
+    "prov:hbm-generation-interfaces",
+    "HBM interface widths (JEDEC JESD235, JESD238, JESD270-4) and representative per-pin data rates",
+    notes=(
+        "Added 2026-12-22. HBM1: 1,024 bits at 1 Gb/s, 128 GB/s per stack. HBM3E: 1,024 bits; "
+        "the 9.2 Gb/s rate is the entry speed of shipping parts, not a JEDEC limit (Siemens "
+        "HBM3E/HBM4 design guide, 2026: 9.2 to 9.8 Gb/s typical), about 1.2 TB/s per stack. "
+        "HBM4 (JESD270-4, April 2025): 2,048 bits at up to 8 Gb/s, 2 TB/s per stack."
     ),
 )
 
@@ -1606,6 +1690,13 @@ BARROSO_DATACENTER_ECONOMICS = _lit(
     "prov:barroso-datacenter-economics",
     "Barroso et al. (2018), The Datacenter as a Computer (3rd ed.)",
     url="https://doi.org/10.1007/978-3-031-01761-2",
+)
+
+H100_PURCHASE_PRICE_ANCHORS = _est(
+    "prov:h100-purchase-price-anchors",
+    "MLSysIM H100 purchase-price anchors (one GPU about $30,000; one eight-GPU DGX H100 node about $350,000)",
+    notes="Representative 2023-2024 street prices reported in industry press; NVIDIA publishes no list price. Split from the Barroso et al. (2018) record 2026-12-17 (SSOT audit L1-54/55): that book predates the H100 and supports the costing method, not these prices.",
+    verified="2026-12-17",
 )
 
 CAPACITY_LEAD_TIMES = _est(
@@ -1895,6 +1986,13 @@ TAN_EFFICIENTNET_2019 = _lit(
         "77.1% ImageNet top-1; B4 19M, 4.2B, 82.9%; B7 66M, 37B, 84.3%. The ICML 2019 version "
         "(v1-v3) printed 76.3% (B0), 82.6% (B4), and 84.4% (B7)."
     ),
+)
+TORCHVISION_RESNET50_V1_WEIGHTS = _lit(
+    "prov:torchvision-resnet50-v1-weights",
+    "PyTorch torchvision documentation, ResNet50_Weights.IMAGENET1K_V1",
+    url="https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.resnet50.html",
+    verified="2026-12-22",
+    notes="ImageNet-1K acc@1 76.13; the weights that closely reproduce the original paper's result.",
 )
 HOWARD_MOBILENETV3_2019 = _lit(
     "prov:howard-mobilenetv3-2019",
@@ -2205,12 +2303,13 @@ SCALING_EFFICIENCY_REFERENCE_JOB_MODELED = Provenance(
         "GPT-3 175B on DGX H100 + NDR InfiniBand (moved from HDR 2026-11-20 so the tiers match the 8,192-GPU "
         "Frontier_8K step the chapters model); TP8 x PP8 (64-GPU replica); fixed global batch "
         "1,536 sequences (Brown et al. 2020 Table 2.1), one sequence per micro-batch, overlap_comm=True, "
-        "efficiency=LocalComputeEfficiency 0.45, fp16. Raw 0.8738 (256), 0.8318 (1,024), 0.5733 (8,192), "
+        "efficiency=LocalComputeEfficiency 0.45, fp16. Including per-microbatch TP startup and TP fill/drain, "
+        "the raw tiers are 0.8670 (256), 0.8113 (1,024), 0.5069 (8,192), "
         "rounded to 2 dp. Same sweep as vol2 fig-fleet-orchestration-scaling-efficiency-curve. Published "
         "strong-scaling retention is higher with larger batch and interleaved pipelines: MegaScale Table 2 "
         "is 0.90 from 256 to 1,024 and 0.93 from 3,072 to 12,288 GPUs."
     ),
-    verified="2026-11-20",
+    verified="2026-12-10",
 )
 
 # --- Accelerator life cycle (2026-10-13) ---

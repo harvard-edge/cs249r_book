@@ -1,7 +1,7 @@
 """Numbers for the Durable Execution study sheet (Volume III, Chapter 11).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
-(CheckpointCadence, GroupCommit, RerunReproduction, RetentionCost), and written as
+(CheckpointCadence, GroupCommit, RerunReproduction), and written as
 \\setnum{key}{value} to durable_execution_studysheet_numbers.tex next to this file.
 Inputs the sheet chooses for its own questions are marked ASSUMED.
 A printed result is computed from the rounded values the sheet prints beside it, and checked
@@ -12,6 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from mlsysim import Scenarios as SC
+from mlsysim.fmt import check
 
 
 def fx(x, nd):
@@ -60,7 +61,7 @@ def numbers() -> dict:
         totals[k] = cap + rec
         w = names[k]
         n.update({f"stride{w}": f"{k}", f"count{w}": f"{count}", f"lostA{w}": f"{lost[0]}",
-                  f"lostB{w}": f"{lost[1]}", f"lostsum{w}": f"{sum(lost)}", f"capture{w}": fx(cap, 0),
+                  f"lostB{w}": f"{lost[1]}", f"capture{w}": fx(cap, 0),
                   f"recovery{w}": fx(rec, 0), f"total{w}": fx(cap + rec, 0)})
     best = min(totals, key=totals.get)
     assert best == res.best_stride == 25
@@ -77,7 +78,7 @@ def numbers() -> dict:
     n.update(turns=f"{turns}", crashA=f"{crashes[0]}", crashB=f"{crashes[1]}", ncrash=f"{len(crashes)}",
              pause=fx(pause, 1), restore=fx(restore, 0), rebuild=fx(rebuild, 1), reexec=fx(reexec, 0),
              best=f"{best}", rate=fx(rate, 2), klog=fx(k_log, 0), kexec=fx(k_exec, 1), gain=fx(gain, 0),
-             restoretwo=fx(len(crashes) * restore, 0), everyturn=fx(every[2] + every[3], 0),
+             everyturn=fx(every[2] + every[3], 0),
              balanceinside=fx(2 * pause / (rate * rebuild), 0), execinside=fx(2 * pause / (rate * reexec), 1))
 
     # ---- Your turn. ASSUMED: the capture pause rises to 2 s (four times); all else unchanged
@@ -87,12 +88,16 @@ def numbers() -> dict:
         count, lost, cap, rec = trace(turns, crashes, k, pause2, restore, rebuild)
         t2[k] = (cap, rec)
         w = names[k]
-        n.update({f"slowcap{w}": fx(cap, 0), f"slowtotal{w}": fx(cap + rec, 0)})
+        n[f"slowtotal{w}"] = fx(cap + rec, 0)
+        if k != 10:                                                    # stride 10 is given with its working on the sheet
+            n[f"slowcap{w}"] = fx(cap, 0)
     assert min(t2, key=lambda k: sum(t2[k])) == 25
     k_slow = math.sqrt(2 * pause2 / (rate * rebuild))
-    near(k_slow / k_log, math.sqrt(pause2 / pause), 1e-9)                # quadrupling the pause doubles it
+    stride_ratio = k_slow / k_log
+    near(stride_ratio, math.sqrt(pause2 / pause), 1e-9)
+    check(math.isclose(stride_ratio, 2), "The study sheet says the longer pause doubles the optimal stride.")
     n.update(slowpause=fx(pause2, 0), kslow=fx(k_slow, 0), slowinside=fx(2 * pause2 / (rate * rebuild), 0),
-             pausefactor=fx(pause2 / pause, 0), strideratio=fx(k_slow / k_log, 0))
+             pausefactor=fx(pause2 / pause, 0), strideratio=fx(stride_ratio, 0))
 
     # ---- Q1. ASSUMED: a 3 ms batch timer, a 5 ms quorum flush, 25 intents per batch
     # (method as the chapter's GroupCommit: first waits timer + flush, last waits the flush, work = flush / batch)
@@ -102,8 +107,7 @@ def numbers() -> dict:
     near(gf / gb, gc.result.work_per_record.to("ms").magnitude, 1e-9)
     q_timer, q_flush, q_batch = 3.0, 5.0, 25
     n.update(qtimer=fx(q_timer, 0), qflush=fx(q_flush, 0), qbatch=f"{q_batch}",
-             qfirst=fx(q_timer + q_flush, 0), qlast=fx(q_flush, 0), qwork=fx(q_flush / q_batch, 1),
-             qtimertwo=fx(2 * q_timer, 0), qfirsttwo=fx(2 * q_timer + q_flush, 0))
+             qfirst=fx(q_timer + q_flush, 0), qlast=fx(q_flush, 0), qwork=fx(q_flush / q_batch, 1))
 
     # ---- Mistake: a temperature-zero rerun (chapter: RerunReproduction, Scenarios.GreedyRerunReproduction)
     rr = SC.GreedyRerunReproduction
@@ -111,22 +115,6 @@ def numbers() -> dict:
     p_all = rr.result.success[h]
     near(p_all, q ** h, 1e-12)
     n.update(rerunq=pct(q), rerunh=f"{h}", rerunall=pct(p_all), rerunqfrac=fx(q, 2))
-
-    # ---- Mistake: pruning the log (chapter: RetentionCost, Scenarios.RepairTrajectoryRetention)
-    rt = SC.RepairTrajectoryRetention
-    rres = rt.result
-    cost_usd = rres.cost.to("USD").magnitude
-    attempt = rt.attempt_cost.to("USD").magnitude
-    near(rres.attempt_share, cost_usd / attempt, 1e-12)
-    n.update(retcents=fx(cost_usd * 100, 1), retmonths=fx(rt.period.to("month").magnitude, 0),
-             retattempt=fx(attempt, 2), retshare=pct(rres.attempt_share, 1),
-             retlogshare=pct(rres.log_share, 2), retworkspace=pct(rres.workspace_share))
-
-    # ---- Resume budget: the cold prefill floor (chapter: ResumePrefill, Scenarios.ResumedContextColdPrefill)
-    cp = SC.ResumedContextColdPrefill
-    t_cold = cp.result.prefill_time.to("second").magnitude
-    assert 2.0 < t_cold < 2.7                                          # the chapter's guard: about 2.3 s
-    n.update(coldtokens=f"{cp.prompt_tokens:,}", coldprefill=fx(t_cold, 1))
     return n
 
 

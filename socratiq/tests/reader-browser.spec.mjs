@@ -143,3 +143,34 @@ test('stopping a request prevents late output from replacing a new passage', asy
   await expect(page.locator('#socratiq-reader .reader-thread')).toContainText('Explanation of the new passage.');
   await expect(page.locator('#socratiq-reader .reader-thread')).not.toContainText('Obsolete answer');
 });
+
+test('the launcher clears Explore readouts, narration, and captions as the reader scrolls', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('/vol2/chapter/');
+  const launcher = page.locator('#socratiq-reader .reader-launcher');
+  await expect(launcher).toBeVisible();
+  await page.locator('main').evaluate(main => {
+    const figure = document.createElement('figure');
+    figure.dataset.figureView = 'explore';
+    figure.innerHTML = '<div class="mlsys-explore-panel"><p data-mlsys-keep>Carbon balance</p><p class="mlsys-original-narration">The job finishes before its deadline.</p></div><figcaption>Carbon-aware scheduling</figcaption>';
+    for (const item of figure.querySelectorAll('p, figcaption')) {
+      item.style.margin = '100vh 0';
+      item.style.textAlign = 'right';
+    }
+    main.append(figure);
+    main.style.paddingBottom = '100vh';
+    figure.dispatchEvent(new CustomEvent('mlsys-view-change', {bubbles: true}));
+  });
+
+  for (const selector of ['[data-mlsys-keep]', '.mlsys-original-narration', 'figcaption']) {
+    await launcher.evaluate((button, target) => {
+      const line = document.querySelector(target).getBoundingClientRect();
+      const launcherRect = button.getBoundingClientRect();
+      window.scrollBy(0, line.top - launcherRect.top);
+    }, selector);
+    await expect(launcher).toHaveCSS('opacity', '0');
+    await expect(launcher).toHaveCSS('pointer-events', 'none');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(launcher).toHaveCSS('opacity', '1');
+  }
+});

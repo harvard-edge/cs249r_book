@@ -1,104 +1,88 @@
 import * as vscode from 'vscode';
-import { runInTerminal } from '../utils/terminal';
-import { mlsysimCommand } from '../utils/mlsysimCli';
+import { basename } from 'path';
+import { runMlsysim } from '../utils/mlsysimCli';
+import { readZoo, ZooEntry } from '../utils/zoo';
 
-const HARDWARE_ITEMS = [
-  'H100', 'H200', 'B200', 'A100', 'V100', 'MI300X', 'TPUv5p', 'T4',
-  'MacBookM3Max', 'iPhone15Pro', 'Snapdragon8Gen3',
-  'JetsonOrinNX', 'CoralDevBoard', 'ESP32', 'HimaxWE1',
-];
+function selectEntry(rows: ZooEntry[], title: string) {
+  const choices = rows.map(row => ({ label: row.name, description: row.key, detail: row.category, key: row.key }));
+  return vscode.window.showQuickPick(choices, { title, matchOnDescription: true });
+}
 
-const MODEL_ITEMS = [
-  'GPT2', 'GPT3', 'GPT4', 'BERT_Base', 'BERT_Large',
-  'Llama2_7B', 'Llama2_70B', 'Llama3_8B', 'Llama3_70B', 'Mamba',
-  'ResNet50', 'MobileNetV2', 'YOLOv8Nano', 'AlexNet',
-  'DLRM', 'StableDiffusion', 'KWS_DSCNN', 'WakeVision',
-];
+async function selectYaml(title: string): Promise<string | undefined> {
+  const files = await vscode.window.showOpenDialog({
+    canSelectMany: false,
+    filters: { YAML: ['yaml', 'yml'] },
+    title,
+  });
+  return files?.[0]?.fsPath;
+}
+
+async function positiveInput(prompt: string): Promise<string | undefined> {
+  const value = await vscode.window.showInputBox({
+    prompt,
+    validateInput(input) {
+      const number = Number(input);
+      return Number.isFinite(number) && number > 0 ? undefined : 'Enter a positive number.';
+    },
+  });
+  return value === undefined ? undefined : String(Number(value));
+}
 
 export function registerEvalCommands(context: vscode.ExtensionContext, root: string): void {
-  // Quick Eval: model → hardware → batch/precision → run
   context.subscriptions.push(
     vscode.commands.registerCommand('mlsysim.evalQuick', async () => {
-      const model = await vscode.window.showQuickPick(MODEL_ITEMS, {
-        placeHolder: 'Select a model workload',
-        title: 'MLSysim Quick Eval — Step 1: Model',
-      });
+      let zoo;
+      try {
+        zoo = await readZoo(root);
+      } catch (error) {
+        vscode.window.showErrorMessage(`Cannot read the MLSysIM registries. Check mlsysim.pythonPath. ${error}`);
+        return;
+      }
+      const model = await selectEntry(zoo.models, 'Select a model workload');
       if (!model) { return; }
-
-      const hardware = await vscode.window.showQuickPick(HARDWARE_ITEMS, {
-        placeHolder: 'Select target hardware',
-        title: 'MLSysim Quick Eval — Step 2: Hardware',
-      });
+      const hardware = await selectEntry(zoo.hardware, 'Select target hardware');
       if (!hardware) { return; }
 
       const config = vscode.workspace.getConfiguration('mlsysim');
-      const batchSize = config.get<number>('defaultBatchSize', 1);
-      const precision = config.get<string>('defaultPrecision', 'fp16');
-      const efficiency = config.get<number>('defaultEfficiency', 0.5);
-
-      const cmd = mlsysimCommand(
-        `eval ${model} ${hardware} --batch-size ${batchSize} --precision ${precision} --efficiency ${efficiency}`
-      );
-      runInTerminal(cmd, root, `Eval: ${model} on ${hardware}`);
+      return runMlsysim([
+        'eval', model.key, hardware.key,
+        '--batch-size', String(config.get<number>('defaultBatchSize', 1)),
+        '--precision', config.get<string>('defaultPrecision', 'fp16'),
+        '--efficiency', String(config.get<number>('defaultEfficiency', 0.5)),
+      ], root, `Eval: ${model.label} on ${hardware.label}`);
     }),
-  );
-
-  // Evaluate a specific YAML file
-  context.subscriptions.push(
     vscode.commands.registerCommand('mlsysim.evalYaml', async () => {
-      const files = await vscode.window.showOpenDialog({
-        canSelectMany: false,
-        filters: { 'YAML': ['yaml', 'yml'] },
-        title: 'Select scenario YAML',
-      });
-      if (!files || files.length === 0) { return; }
-
-      const cmd = mlsysimCommand(`eval ${files[0].fsPath}`);
-      runInTerminal(cmd, root, `Eval: ${files[0].fsPath.split('/').pop()}`);
+      const file = await selectYaml('Select scenario YAML');
+      if (file) { return runMlsysim(['eval', file], root, `Eval: ${basename(file)}`); }
     }),
-  );
-
-  // Evaluate current file
-  context.subscriptions.push(
     vscode.commands.registerCommand('mlsysim.evalCurrentFile', (resource?: vscode.Uri) => {
-      const filePath = resource?.fsPath ?? vscode.window.activeTextEditor?.document.uri.fsPath;
-      if (!filePath || (!filePath.endsWith('.yaml') && !filePath.endsWith('.yml'))) {
+      const file = resource?.fsPath ?? vscode.window.activeTextEditor?.document.uri.fsPath;
+      if (!file || !/\.ya?ml$/i.test(file)) {
         vscode.window.showWarningMessage('MLSysim: open a YAML scenario file first.');
         return;
       }
-      const cmd = mlsysimCommand(`eval ${filePath}`);
-      runInTerminal(cmd, root, `Eval: ${filePath.split('/').pop()}`);
+      return runMlsysim(['eval', file], root, `Eval: ${basename(file)}`);
     }),
+    vscode.commands.registerCommand('mlsysim.exportSchema', () => runMlsysim(['schema'], root, 'Export Schema')),
   );
 
-  // Optimize commands
-  const optimizers = [
-    { command: 'mlsysim.optimizeParallelism', sub: 'parallelism', label: 'Optimize Parallelism' },
-    { command: 'mlsysim.optimizeBatching', sub: 'batching', label: 'Optimize Batching' },
-    { command: 'mlsysim.optimizePlacement', sub: 'placement', label: 'Optimize Placement' },
-  ];
-
-  for (const opt of optimizers) {
-    context.subscriptions.push(
-      vscode.commands.registerCommand(opt.command, async () => {
-        const files = await vscode.window.showOpenDialog({
-          canSelectMany: false,
-          filters: { 'YAML': ['yaml', 'yml'] },
-          title: `Select scenario YAML for ${opt.label}`,
-        });
-        if (!files || files.length === 0) { return; }
-
-        const cmd = mlsysimCommand(`optimize ${opt.sub} ${files[0].fsPath}`);
-        runInTerminal(cmd, root, `${opt.label}: ${files[0].fsPath.split('/').pop()}`);
-      }),
-    );
+  for (const [command, subcommand, label] of [
+    ['mlsysim.optimizeParallelism', 'parallelism', 'Optimize Parallelism'],
+    ['mlsysim.optimizeBatching', 'batching', 'Optimize Batching'],
+    ['mlsysim.optimizePlacement', 'placement', 'Optimize Placement'],
+  ]) {
+    context.subscriptions.push(vscode.commands.registerCommand(command, async () => {
+      const file = await selectYaml(`Select scenario YAML for ${label}`);
+      if (!file) { return; }
+      const args = ['optimize', subcommand, file];
+      if (subcommand === 'batching') {
+        const latency = await positiveInput('P99 latency limit in milliseconds');
+        if (latency === undefined) { return; }
+        const rate = await positiveInput('Arrival rate in queries per second');
+        if (rate === undefined) { return; }
+        args.push('--sla-ms', latency, '--qps', rate);
+      }
+      return runMlsysim(args, root, `${label}: ${basename(file)}`);
+    }));
   }
-
-  // Export schema
-  context.subscriptions.push(
-    vscode.commands.registerCommand('mlsysim.exportSchema', () => {
-      const cmd = mlsysimCommand('schema');
-      runInTerminal(cmd, root, 'Export Schema');
-    }),
-  );
 }

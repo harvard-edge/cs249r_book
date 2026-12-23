@@ -60,7 +60,9 @@ class PreviewCommand:
 
         target_path = chapter_file.relative_to(self.config_manager.book_dir).as_posix()
         console.print(f"[blue]🌐 Starting preview for[/blue] [bold]{target_path.removesuffix('.qmd')}[/bold]")
-        self.config_manager.activate_config("html")
+        folder = target_path.split("/")[0]
+        volume = folder if folder.startswith("vol") else None
+        self.config_manager.activate_config("html", volume=volume)
         return self._serve(["quarto", "preview", target_path])
 
     def _serve(self, preview_cmd: list) -> bool:

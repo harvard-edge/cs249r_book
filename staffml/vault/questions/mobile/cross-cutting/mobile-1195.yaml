@@ -12,28 +12,28 @@ taxonomy_concepts:
   - mlsys.bound-regime
   - mlsys.memory-bandwidth
 title: FedAvg Memory Bottleneck on Hexagon NPU
-scenario: A cross-device Federated Averaging (FedAvg) client runs on a Snapdragon 8 Gen 3 device. The local update phase processes a dataset of 1,000 user samples. The model requires 2 GOPS of compute and 160MB of memory operations (weights, activations, gradients) per sample. Engineers expected the local training epoch to finish in under 50ms by utilizing the NPU. Instead, the system logs show the local epoch takes exactly 2.5 seconds. Given the device uses shared LPDDR5X RAM with an effective bandwidth of 64 GB/s.
+scenario: A cross-device Federated Averaging (FedAvg) client runs on a Snapdragon 8 Gen 3 device. The local update phase processes a dataset of 1,000 user samples. The model requires 2 GOP of compute and 160MB of memory operations (weights, activations, gradients) per sample. Engineers expected the local training epoch to finish in under 50ms by utilizing the NPU. Instead, the system logs show the local epoch takes exactly 2.5 seconds. Given the device uses shared LPDDR5X RAM with an effective bandwidth of 64 GB/s.
 question: Why does a FedAvg local epoch take 2.5 seconds instead of under 50ms despite high TOPS?
 details:
-  realistic_solution: The local FL training phase is deeply memory-bound. Because federated learning on mobile devices often processes samples sequentially or with very small batch sizes to preserve memory, the arithmetic intensity (operations per byte transferred) is incredibly low. Even though the NPU can execute 45 trillion operations per second, it spends the vast majority of its time starving for data. The execution time is fundamentally dictated by the time it takes the shared LPDDR5X memory to shuttle the weights and gradients back and forth, completely ignoring the NPU's peak compute capabilities.
+  realistic_solution: Moving 160 GB at 64 GB/s takes 2.5 s, enough to explain the logged epoch time, and the epoch averages 2 TOp / 2.5 s = 0.8 TOPS. The scenario's 2 GOP and 160 MB per sample give only 12.5 ops/byte, the low arithmetic intensity typical of on-device training that processes samples one at a time or in very small batches and rereads weights. The NPU peaks at an estimated 45 trillion INT8 inference operations per second, but training runs well below that, and that peak does not decide this case. If the training kernels could exceed 0.8 TOPS independently of memory traffic, the transfers take longer than compute in the roofline model; at exactly 0.8 TOPS the two times tie. The log alone cannot tell how much time the NPU spent stalled, so profile kernel time against transfer time before blaming the shared LPDDR5X bandwidth.
   common_mistake: |
     **The Pitfall:** Assuming the NPU's peak TOPS is the sole factor determining training latency.
-    **The Rationale:** Engineers look at the marketing specs (45 TOPS) and the small dataset size and assume the compute will be trivial.
-    **The Consequence:** Failing to calculate the memory bandwidth limit, leading to incorrect performance expectations and misdiagnosing the 2.5s delay as thermal throttling or OS overhead.
+    **The Rationale:** Engineers look at the estimated peak (45 TOPS INT8) and the small dataset size and assume the compute will be trivial.
+    **The Consequence:** Failing to calculate the memory bandwidth limit, leading to incorrect performance expectations and blaming the 2.5s delay on thermal throttling or OS overhead without first checking that memory traffic alone accounts for it.
   napkin_math: |
     **Assumptions & Constraints:**
-    - Compute Requirement: 1,000 samples × 2 GOPS = 2,000 GOPS (2 TOPS).
-    - Hardware: NPU at 45 TOPS, Memory Bandwidth at 64 GB/s.
+    - Compute Requirement: 1,000 samples × 2 GOP = 2,000 GOP (2 TOp).
+    - Hardware: estimated NPU peak of 45 TOPS, effective memory bandwidth of 64 GB/s (77 GB/s peak).
     - Memory Requirement: 1,000 samples × 160 MB/sample = 160 GB total transfer.
 
     **Calculations:**
-    - Compute-Bound Time: 2 TOPS / 45 TOPS = 0.044 seconds (44 ms).
-    - Memory-Bound Time: 160 GB / 64 GB/s = 2.5 seconds.
-    - Arithmetic Intensity: 2 GOPS / 160 MB = 12.5 OPS/byte.
-    - Roofline Ridge: 45,000 GOPS / 64 GB/s ≈ 703 OPS/byte.
+    - Compute floor at the INT8 inference peak: 2 TOp / 45 TOPS = 0.044 seconds (44 ms); training-precision throughput is lower, so this is optimistic.
+    - Memory transfer time: 160 GB / 64 GB/s = 2.5 seconds.
+    - Arithmetic Intensity: 2 GOP / 160 MB = 12.5 OPS/byte.
+    - Roofline ridge (INT8 inference peak over effective bandwidth): 45,000 GOP/s / 64 GB/s ≈ 703 ops/byte.
 
     **Conclusion & Interpretation:**
-    - **Result: Memory-Bound Execution**. Because the workload's arithmetic intensity (12.5) is vastly lower than the hardware ridge point (703), the NPU idles waiting on DRAM, resulting in exactly **2.5s** of data transfer latency.
+    - **Result: traffic accounts for the logged time; stall fraction unknown**. The 160 GB of traffic takes **2.5s** at the 64 GB/s effective bandwidth (160/77 ≈ 2.078s even at the 77 GB/s peak), matching the logs. The 703 ops/byte ridge uses the INT8 inference peak; for training, the crossover is 2 TOp / 2.5 s = 0.8 TOPS, so memory takes longer than compute only if the training kernels could independently exceed 0.8 TOPS; at exactly that capacity compute alone would also take 2.5s.
 status: published
 provenance: imported
 requires_explanation: false

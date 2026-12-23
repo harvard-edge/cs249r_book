@@ -59,7 +59,7 @@ def numbers() -> dict:
     lc_, ltp_, ldp_, lbub_ = r(lc, 3), r(ltp, 3), r(ldp, 3), r(lbub, 3)
     sstep_, lstep_ = sc_ + stp_ + sdp_ + sbub_, lc_ + ltp_ + ldp_ + lbub_
     near(sstep_, sstep, 0.006)
-    near(lstep_, lstep, 0.0006)
+    near(lstep_, lstep, 4 * 0.0005)  # four independently rounded components
     speedup = sstep_ / lstep_
     sfrac, lfrac = sc_ / sstep_, lc_ / lstep_
     near(sfrac, rs.scaling_efficiency, 0.005)          # chapter: compute-time fraction = scaling efficiency
@@ -79,30 +79,45 @@ def numbers() -> dict:
 
     # ---- Problem to finish: accelerators twice as fast on 1,024 GPUs (chapter: FasterAcceleratorFallacy)
     accel = 2                                                     # chapter's scenario assumption
-    comm_ = r(stp_ + sdp_, 2)                                      # exposed TP + DP exchange
-    halved = r((sc_ + sbub_) / accel, 2)
-    after = halved + comm_
-    newcompute = r(sc_ / accel, 3)
-    near(after, (sc + sbub) / accel + (stp + sdp), 0.01)
-    smallgpusec = small.fleet.total_accelerators * sstep_
-    largegpusec = large.fleet.total_accelerators * lstep_
-    n.update(smallgpuseconds=f"{smallgpusec:,.0f}", largegpuseconds=f"{largegpusec:,.0f}",
-             gpusecondsratio=f"{largegpusec / smallgpusec:.2f}")
-    n.update(accel=f"{accel}", commexposed=fx(comm_, 2), halfbubble=fx(sbub_ / accel, 3), halved=fx(halved, 2), afterstep=fx(after, 2),
-             afterspeedup=f"{sstep_ / after:.1f}", newcompute=fx(newcompute, 3),
-             afterfraction=pct(newcompute / after))
+    node = rs.node_profile
+    arith_after = node.latency_compute.to("s").magnitude / accel
+    comp_after_exact = max(arith_after, node.latency_memory.to("s").magnitude) + node.latency_overhead.to("s").magnitude
+    bubble_ratio = (small.pipeline_depth - 1) / small.microbatches_per_replica
+    bub_after_exact = (comp_after_exact + stp) * bubble_ratio
+    dp_raw = rs.dp_communication_latency.to("s").magnitude
+    bw_after = arith_after * (2 / 3) / small.microbatches_per_replica
+    dp_exposed_after_exact = dp_raw - min(dp_raw * 0.85, bw_after)
+    comm_after_exact = stp + dp_exposed_after_exact
+    stage_and_idle_exact = comp_after_exact + bub_after_exact
+    after_exact = stage_and_idle_exact + comm_after_exact
 
-    # ---- Mistakes: reliability (chapter: Gpt4TrainingScenario, ReliabilityGap) and linear scaling
-    mttf = Systems.Reliability.Gpu.mttf_hours
-    mttf = float(getattr(mttf, "magnitude", mttf))
-    gpus = Models.Language.GPT4.training_accelerators_ref.to("count").magnitude
-    mtbf = mttf / gpus
-    n.update(mttf=f"{mttf:,.0f}", fleetgpus=f"{gpus:,.0f}", mtbf=f"{mtbf:.0f}", perday=f"{24 / mtbf:.0f}")
-    a1k, a10k, a4n = SC.NodeAvailability1K, SC.NodeAvailability10K, SC.FourNinesAvailability10K
+    newcompute = r(comp_after_exact, 3)
+    newbubble = r(bub_after_exact, 3)
+    stage_and_idle = r(stage_and_idle_exact, 2)
+    newgrad = r(dp_exposed_after_exact, 2)
+    comm_ = r(stp_ + newgrad, 2)
+    after = r(stage_and_idle + comm_, 2)
+    near(comm_, comm_after_exact, 0.005)
+    near(after, after_exact, 0.005)
+    assert round(stage_and_idle + comm_, 2) == after
+    # one decimal: the whole percent depends on whether the student rounds the step time first
+    parts_sum = newcompute + newbubble + comm_
+    assert fx(100 * newcompute / after, 1) == fx(100 * newcompute / parts_sum, 1) == fx(100 * comp_after_exact / after_exact, 1)
+    n.update(accel=f"{accel}", newgrad=fx(newgrad, 2), commexposed=fx(comm_, 2),
+             newbubble=fx(newbubble, 3), stageandidle=fx(stage_and_idle, 2), afterstep=fx(after, 2),
+             afterspeedup=f"{sstep_ / after:.1f}", newcompute=fx(newcompute, 3),
+             afterfraction=fx(100 * newcompute / after, 1))
+
+    # ---- Mistakes: interruptions measured at Meta (chapter: Llama3PretrainingRecord), availability, linear scaling
+    snapshot_days = float(Literature.TrainingRuns.Llama3_405B_SnapshotDays)
+    interruptions = float(Literature.TrainingRuns.Llama3_405B_UnexpectedInterruptions)
+    llama_gpus = Models.Language.Llama3_405B.training_accelerators_ref.to("count").magnitude
+    n.update(llamagpus=f"{llama_gpus:,.0f}", snapshotdays=f"{snapshot_days:.0f}",
+             interruptionhours=f"{snapshot_days * 24 / interruptions:.0f}")
+    a1k, a4n = SC.NodeAvailability1K, SC.FourNinesAvailability10K
     n.update(threenines=f"{a1k.availability * 100:.1f}", fournines=f"{a4n.availability * 100:.2f}",
-             thousand=f"{a1k.n_components:,}", tenthousand=f"{a4n.n_components:,}",
+             thousand=f"{a1k.n_components:,}",
              allupthree=f"{a1k.all_up * 100:.1f}", allupfour=f"{a4n.all_up * 100:.1f}",
-             allupten=f"{a10k.all_up * 100:.3f}",
              # for the front plot: per-node availabilities as fractions
              lnthree=f"{math.log(a1k.availability):.7f}", lnfour=f"{math.log(a4n.availability):.7f}")
     plan = SC.CoordinationOverheadExample
@@ -124,14 +139,14 @@ def numbers() -> dict:
     cis, cil = ci(small), ci(large)
     n.update(link=f"{link:.0f}", peak=f"{peak:.0f}", balance=sci(balance), cismall=sci(cis), cilarge=sci(cil),
              balancelog=f"{math.log10(balance):.3f}", cismalllog=f"{math.log10(cis):.3f}",
-             cilargelog=f"{math.log10(cil):.3f}", cigrowth=f"{cil / cis:.1f}",
-             smallofbalance=pct(cis / balance), largeofbalance=pct(cil / balance))
+             cilargelog=f"{math.log10(cil):.3f}")
 
     # ---- Check yourself
-    # Q1 ASSUMED: a job needs 4,000 nodes at 99.98 percent each; per-node MTTF is the chapter's 50,000 h
+    # Q1 ASSUMED: a job needs 4,000 nodes at 99.98 percent each; then 10x the nodes at a tenth of the downtime
     qnodes, qavail = 4_000, 0.9998
+    qnodes_b, qavail_b = 40_000, 0.99998
     n.update(qnodes=f"{qnodes:,}", qavail=f"{qavail * 100:.2f}", qallup=pct(qavail ** qnodes),
-             qmtbf=f"{mttf / qnodes:.1f}")
+             qnodesb=f"{qnodes_b:,}", qavailb=f"{qavail_b * 100:.3f}", qallupb=pct(qavail_b ** qnodes_b))
 
     # Q2 ASSUMED: a worker moves 8 GB per step and does 1.0e14 FLOPs, on the chapter's link and peak
     qbytes, qflop = 8, 1.0e14
@@ -140,7 +155,7 @@ def numbers() -> dict:
     qt_math = qflop / (peak * 1e12)
     qci_half = qci / 2
     n.update(qbytes=f"{qbytes}", qbytesfull=f"{qbytes}\\times10^{{9}}", qflop=sci(qflop), qci=sci(qci), qlink=f"{qt_link:.2f}", qmath=f"{qt_math:.2f}",
-             qhalfbytes=f"{qbytes // 2}", qcihalf=sci(qci_half), qlinkhalf=f"{qt_link / 2:.2f}")
+             qcihalf=sci(qci_half))
     assert qci > balance > qci_half
 
     # Q4 ASSUMED: scaling exponent 0.1; budget 1.2e24 FLOPs; chapter's 6 FLOPs per parameter-token and
@@ -150,7 +165,7 @@ def numbers() -> dict:
     tpp = float(Literature.Chinchilla.TokensPerParam)
     p_opt = math.sqrt(budget / (k * tpp))
     d_opt = tpp * p_opt
-    n.update(qalpha=f"{alpha}", qmult=f"{2 ** (1 / alpha):,.0f}", qinvalpha=f"{1 / alpha:.0f}", qpow=f"2^{{{1 / alpha:.0f}}}",
+    n.update(qalpha=f"{alpha}", qmult=f"{2 ** (1 / alpha):,.0f}", qpow=f"2^{{{1 / alpha:.0f}}}",
              qbudget=sci(budget), flopsper=f"{k:.0f}", tokensper=f"{tpp:.0f}",
              qparams=f"{p_opt / 1e9:.0f}", qtokens=f"{d_opt / 1e12:.0f}", qhave=f"{havetok / 1e9:.0f}",
              qkt=f"{k * tpp:.0f}")

@@ -1,139 +1,204 @@
 # SocratiQ
 
-SocratiQ is the book's in-page tutor and study workspace. The shared reader is
-included in the HTML configuration for all four volumes. The larger study bundle
-loads only when a reader opens **Study tools**.
+SocratiQ is the book's in-page tutor and study workspace. It has two parts:
 
-## Reading and studying
+- **The reader** (`reader.js`) loads on every page of the four volumes. It
+  explains selected passages, checks understanding and records reading progress.
+- **Study tools** (`study.js`) hold quizzes, flashcards, saved chats, the
+  knowledge graph and settings. This larger file loads only when someone opens
+  **Study tools** or downloads a reading report.
 
-The reader supports selected text → **Explain this**, follow-up questions,
-**Simplify**, **Show an example**, and **Check my understanding**. On touch
-screens, **Choose a paragraph** previews a passage before a request is sent.
-**Recent passages** retains up to five discussions and drafts on the current
-page. **Start over** clears only the current discussion. **Copy answer** includes
-source provenance; the source link returns to the passage in the same tab.
+| Guide | What it covers |
+| --- | --- |
+| [Learner guide](../books/shared/frontmatter/socratiq/socratiq.qmd) | How readers use SocratiQ |
+| [Progress and reports](docs/progress.md) | Reading marks, points, badges, plans and reports |
+| [Tutor](docs/tutor.md) | Tutoring modes, the answer key and its limits |
+| [Study tools](docs/study-tools.md) | Startup, saved chats, quizzes and flashcards |
+| [Learning design](docs/learning-design.md) | The research behind the design and a proposed pilot |
+| [Maintenance](docs/maintaining.md) | Directory map, data rules and how to add a feature |
+| [Embedding](docs/embedding.md) | Use SocratiQ in another static book |
+| [Releases](docs/releases.md) | Preview, publish and roll back |
+| [AI gateway](cloudflare/README.md) | The shared model service |
+| [Reading assignments](docs/reading-assignments.md) | A proposal for signed homework receipts, not implemented |
+| [Change log](CHANGELOG.md) | Changes by version |
 
-**Study tools** opens the existing workspace for quizzes, flashcards, saved
-conversations, progress, the knowledge graph, settings, and exports. Returning to
-the reader preserves its current discussion. The workspace mounts once per page;
-opening it does not enable a persistent activation cookie.
+## What a reader can do
 
-The first deliberate reader opening offers a skippable tour; **Replay tour**
-reopens it. **Learning preferences** saves the explanation level and optional
-background/goal in this browser, shared with study settings. Saving preferences
-sends nothing; subsequent AI requests include them. **Clear preferences** resets
-the intermediate level and clears both text fields. No account or device sync is
-provided.
+Select text and choose **Explain this**, or use **Choose a paragraph** to pick
+one with the pointer or the arrow keys and Enter. The reader can then ask a
+question or choose **More detail**, **Simplify**, **Show an example**, **Map to
+taxonomy** or **Check my understanding**. Nothing is sent until the reader asks
+for help.
 
-AI-generated explanations and questions can be wrong. A source link identifies
-the supplied passage; it does not establish that every generated claim is
-supported. Check-understanding feedback is not a graded assessment or evidence
-of mastery. The graph's extracted relationships are not authored prerequisite
-relationships.
+- **Recent passages** keeps up to five discussions and drafts on the current
+  page. **Start over** clears only the current one.
+- **Copy answer** includes the source. The source link returns to the passage.
+- **Learning preferences** saves an explanation level and an optional background
+  and goal in this browser. Later AI requests include them.
+- **Guides** explains each feature. The tour opens the first time and can be
+  replayed.
+
+AI answers can be wrong. A source link shows which passage was supplied, not
+that every claim is supported by it. Feedback on an answer is not a grade.
+
+## AI models
+
+Without any setup, requests go through the book's gateway at
+`https://mlsysbook.ai/api/socratiq` to a shared, free model. The gateway holds
+the provider key. The reader uses `openai/gpt-oss-120b` and falls back once to
+`openai/gpt-oss-20b` when the first is busy. Study tools use the smaller one.
+Both names are set in `src_shared/provider-config.js`.
+
+The fallback is used only when the provider is busy, not when the gateway's own
+limit is reached. In either case, if the service asks for a wait of two minutes
+or less, the reader counts down and asks the larger model once more by itself.
+One question therefore makes at most three calls: the larger model, the smaller
+one, and the larger one again. After that the reader offers **Retry**.
+
+An explanation that is cut off stays visible and is marked. A cut-off
+step of a check is discarded and offered again, because it could not be checked.
+
+Readers can connect a personal model in the reader or in Study tools. Those
+requests go straight to the chosen service, not through the gateway. The key
+lasts for the browser session unless the reader chooses to remember it. On a
+`github.io` address, such as a preview, it is never remembered, because other
+sites share that address.
+While a personal model is on, SocratiQ never switches to the shared one.
+
+Never put a provider key in a script, a page or a build.
 
 ## Data and service boundaries
 
-- Reader discussions live in page memory and disappear on reload or navigation.
-- Study records use browser-local IndexedDB and local storage. They are not
-  synchronized to an account or another device. Browser data deletion also
-  removes these records; use the workspace's exports to retain study material.
-- Progress summarizes recorded results and cumulative-quiz outcomes. An unknown
-  number of available chapter quizzes is not replaced with an invented target.
-- Quiz identities include their source page so matching titles in different
-  volumes do not share scores. Old records without an unambiguous source remain
-  unassigned rather than being attributed to an arbitrary volume.
-- Schema repairs preserve existing stores and records. Saved chat HTML is
-  sanitized on restoration; imports are validated before writes.
-- Selecting or previewing text does not send it. Asking for AI help sends the
-  selected passage, local section context, question, and bounded conversation
-  history to the configured proxy. Study AI actions likewise send their requested
-  source content. There is no reader usage or learning analytics pipeline.
-- Cloud quiz submission and collaborative synchronization are unavailable. Local
-  storage does not imply that those services have been restored.
+There are no accounts and no analytics. The records below are stored in the
+browser and do not sync between devices. The list after the table says when some
+of them are sent to another service. Clearing site data erases them. Only the
+progress backup, the reading plan and the flashcard downloads can be loaded
+again.
 
-The production chat gateway is `https://mlsysbook.ai/api/socratiq`.
-Its source and operating contract are documented in
-[cloudflare/](cloudflare/README.md). Reader and study Groq defaults use the shared
-configuration in `src_shared/provider-config.js`; provider credentials stay on
-the Worker. The gateway supports the explicitly allowed Groq models and rejects
-unsupported providers without choosing a fallback. The study workspace's custom
-API option is an explicit user override, separate from the public gateway.
+| Data | Kept in | Saved with |
+| --- | --- | --- |
+| Reader discussions | Page memory, until the page closes | **Copy answer** |
+| Reading marks, practice, badges, bookmarks | Local storage, per volume | **My progress → Download backup** |
+| Reading plan | Local storage, per volume | **Download plan** |
+| Report profile | Local storage, per volume | Not exported by itself; appears in reports |
+| Weekly leaderboard | Local storage, per volume | Not exported, since it holds other people's aliases |
+| Flashcards | IndexedDB, `socratiqDB`; [some in local storage](docs/study-tools.md#flashcards) | JSON or Anki download in Study tools. Both leave out cards in local storage, such as those made from a quiz. Anki files also lose the review schedule |
+| Quiz results | IndexedDB, `socratiqDB`; streak and count in local storage | A PDF with the scores and the latest answers, which cannot be loaded again |
+| Saved chats, knowledge graph | IndexedDB, `socratiqDB` | No full export; single answers can be copied or downloaded |
+| Settings, preferences, guide and tour state | Local storage | Not exported |
+| Personal model key | Session storage, and also local storage if remembered | Never exported |
 
-The Worker is activated with a dedicated encrypted Groq credential, after
-verification of Groq and Cloudflare Free plans. Activation and local transport
-tests do not establish live model quality or available quota. Local tests use
-constructed upstream responses. The deployment health check establishes dispatch
-only; live inference controls and browser checks establish different parts of the
-request path. See the gateway README for limits, disable/rollback procedures,
-provider privacy, and the manual deployment workflow. No API key belongs in a
-book script or build.
+These actions contact another service:
+
+- **AI help** sends the selected passage, nearby section text, the question,
+  recent messages and saved preferences to the model service. AI actions in
+  Study tools send the text they work on.
+- **Analyze my Progress** sends a summary of the quiz history and recent results,
+  with questions, chosen answers, scores, dates and page addresses. It also sends
+  the previous AI evaluation, if there is one, even if another service wrote it.
+- **Feedback** loads a Google Form.
+- **Sharing a badge** opens the chosen site or the device's share sheet. The
+  reader decides whether to post.
+- **Sharing from Study tools** copies a link that contains the answer, or opens an
+  email draft for a quiz or for flashcards. The flashcard draft contains every
+  deck in IndexedDB, not only the open one.
+
+Model answers and restored chats are cleaned before they are shown, so they
+cannot run scripts, load images or embed other pages. Restored chats keep their
+quiz forms, which cannot send anything to a server. Diagrams use Mermaid's strict
+mode.
+
+The quiz PDF from Study tools holds a hidden copy of the scores with a checksum.
+The checksum detects damage to that copy. It does not cover the visible page and
+cannot prove who made the report. Reading reports have no checksum.
 
 ## Build and test
+
+You need Node 22. The self-check test also needs Quarto, the deployment tests
+need Python 3 with PyYAML, and the last command below needs pytest.
 
 ```bash
 cd socratiq
 npm ci
-npx playwright install chromium webkit
-npm run build:reader
-npm run build:vite
-npm run test:local
-npm run test:gateway
-npm run test:reader:browser
-cd ..
-python -m pytest -q binder/tests/test_socratiq_html_integration.py --confcutdir=binder/tests
+npx playwright install chromium webkit firefox
+npm run build:component
+npm run verify:component
 ```
 
-The reader build writes `books/shared/assets/scripts/socratiq/reader.js`. The
-study build writes `books/shared/assets/scripts/socratiq/study.js` and the legacy
-artifact at `binder/tools/scripts/socratiQ/bundle.js`. Commit generated artifacts
-with their source changes. Both builds embed WOFF2 math fonts without duplicate
-TTF/WOFF copies. Quarto stages the shared directory in every volume;
-the study loader resolves its URL beside the deployed reader script, preserving
-the volume prefix. The `socratiq-validate.yml` workflow checks rebuild drift and
-runs local, browser, and Quarto integration tests.
+The build writes `reader.js` and `study.js` to
+`books/shared/assets/scripts/socratiq/`. Commit them with the source change. CI
+fails if they do not match the source.
 
-Tests using constructed responses exercise behavior, not model quality. Storage
-tests use isolated browser data. Chromium and WebKit viewport tests cover phone
-and tablet layouts; they do not replace physical-device checks of native
-selection handles, software keyboards, or assistive technology.
+It also puts a copy of both in `dist/component/` with a `release.json` that lists
+their checksums. Git ignores that folder. Do not copy `release.json` into
+`books/shared/assets/scripts/socratiq/`, because a release stops if it finds one
+there.
 
-Optional live checks send public or author-constructed passages to the configured
-service and save raw evidence. They are excluded from CI:
+Browser tests load those built files, so build again before you run them.
+
+```bash
+npm run test:local                 # units, Study tools, storage
+npm run test:reader:browser        # reader in Chromium
+npm run test:gateway               # AI gateway, without Wrangler
+npm run test:quizzes               # self-checks in rendered chapters
+SOCRATIQ_READER_BROWSER=webkit npm run test:progress
+SOCRATIQ_READER_BROWSER=firefox npm run test:progress
+python3 -m unittest discover -s tests -p 'test_deploy*.py'
+(cd .. && python3 -m pytest -q binder/tests/book/test_socratiq_html_integration.py --confcutdir=binder/tests)
+```
+
+To work on the reader, edit `src_reader/`, run `npm run build:component`, and open
+the [sample chapter](docs/embedding.md#try-a-local-chapter) or a chapter built
+with Quarto. To work on Study tools alone, run `npm run dev`.
+
+To try the current scripts on finished book pages, build the volumes and run
+`node tests/rendered-book-check.mjs`. It replaces the scripts in the pages, so it
+does not show whether the book itself contains the right ones. For the live site,
+use [`verify-stable`](docs/releases.md).
+
+The tests use made-up model answers. They check behavior, not the quality of
+real answers. Three scripts call the live service and save what it returns. Run
+them by hand, since they use the shared free quota:
 
 ```bash
 node tests/reader-live-smoke.mjs /tmp/socratiq-live-UNIQUE-RUN
 node tests/reader-quality-probes.mjs /tmp/socratiq-probes-UNIQUE-RUN
+node tests/reader-mode-eval.mjs /tmp/socratiq-mode-eval-UNIQUE-RUN
 ```
 
-Review the saved answers against the source and the declared criteria. Do not
-interpret these small, unscored probes as learning-effectiveness measurements.
+The last one follows a script on public chapters: an explanation, a simpler one,
+a check with a wrong answer, and a follow-up. It checks fixed rules such as word
+limits. It does not cover **More detail**, **Show an example**, **Show the
+answer** or **Map to taxonomy**. By default it runs a step every 45 seconds and
+stops after 16 requests, including retries. It saves the last response of each
+step. Read the saved answers against the passage. These small runs do not measure
+learning.
 
 ## Code map
 
 | Location | Responsibility |
 | --- | --- |
-| `src_reader/index.js` | Book entry point and configuration |
-| `src_reader/context.js` | Visible passage capture, math source, bounded context, source return |
-| `src_reader/picker.js` | Explicit paragraph picking |
-| `src_reader/ui.js` | Reader interaction and request lifecycle |
-| `src_reader/passage-sessions.js` | Bounded discussion snapshots and restoration |
-| `src_reader/environment.js` | Theme, viewport geometry, and listener cleanup |
-| `src_reader/study.js` | Lazy study loading and recovery |
-| `src_reader/transport.mjs` | Request validation, streaming, cancellation, and service errors |
-| `src_reader/render.js`, `styles.js` | Sanitized Markdown/math and responsive presentation |
-| `src_shadow/js/index.js` | Study bootstrap and embedded open/close bridge |
-| `src_shadow/js/components/` | Quizzes, flashcards, progress, history, graph, settings |
-| `src_shadow/js/libs/` | Provider adapters, storage, and shared utilities |
-| `src_shadow/configs/` | Study provider settings and prompts |
+| `src_reader/index.js` | Entry point on a book page |
+| `src_reader/ui.js` | Reader panel, the steps of a check, request lifecycle |
+| `src_reader/context.js`, `picker.js` | Passage capture and paragraph picking |
+| `src_reader/transport.mjs` | Requests, streaming, waiting and service errors |
+| `src_reader/render.js`, `macros.js`, `styles.js` | Markdown, math and layout |
+| `src_reader/passage-sessions.js` | Recent passages |
+| `src_reader/guides.js`, `onboarding.js` | Feature help and the tour |
+| `src_reader/study.js` | Loads Study tools on demand |
+| `src_reader/progress/` | Reading marks, practice, badges, backups and reports |
+| `src_shared/` | Code both parts use: tutor policy, models and keys, preferences, calendar, volume, taxonomy |
+| `src_shadow/js/index.js` | Study tools startup and the bridge to the reader |
+| `src_shadow/js/components/` | Quizzes, flashcards, saved chats, graph and settings |
+| `src_shadow/js/libs/` | Model requests, storage and utilities |
+| `src_shadow/configs/` | Database layout, provider settings and prompts |
+| `cloudflare/` | AI gateway and its tests |
+| `scripts/` | Packaging, deployment checks and taxonomy sync |
+| `tests/` | `reader-*` for the reader, `study-*` for Study tools, `gateway-*` for the AI gateway, `test_deploy*.py` for releases |
 
-For standalone study development, `npm run dev` starts the Vite fixture with
-legacy activation enabled. The book integration instead uses an explicit
-embedded bridge and keeps the reader as its single entry point.
+After the taxonomy changes, run `./taxonomy/taxonomy build` and then
+`node socratiq/scripts/sync-taxonomy.mjs` from the repository root. This
+regenerates `src_shared/taxonomy-map.js`. Do not edit that file by hand.
 
-## Release and rollback
-
-Publish through the existing book release process after review. Neither a local
-merge nor a successful build updates the public website. Confirm live inference
-and operational ownership before describing a release as restored. Removing the
-reader script includes from `books/config/_quarto-html-vol{1,2,3,4}.yml` disables
-the companion without changing book content or deleting stored study records.
+To remove SocratiQ from the book, delete the reader script from the Quarto HTML
+configurations. Readers' saved records stay in their browsers.

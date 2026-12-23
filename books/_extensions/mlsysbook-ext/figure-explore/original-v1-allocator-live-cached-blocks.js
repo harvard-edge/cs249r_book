@@ -34,59 +34,59 @@
       },
       {
         label: 'Carve 2 units from cached B for Tensor D',
-        description: 'Before A is released, Tensor D allocates 2 units at the front of B’s 4-unit cached block ([4..6]), leaving a 2-unit cached remainder ([6..8]). Live: 10, Cached: 2 (largest free block: 2).',
+        description: 'Before A is released, the allocator gives D the first 2 units of B’s cached block. The other 2 units stay free. Live: 10, Cached: 2 (largest free block: 2).',
         live: 10, free: 2, largest: 2
       },
       {
         label: 'Snapshot (c): release A into a split pool',
-        description: 'Tensor A finishes and returns its 4 front units ([0..4]) to the cache. Total reusable memory is now 4 + 2 = 6 units, but live Tensor D ([4..6]) splits the two free blocks (largest free block: 4).',
+        description: 'Releasing A frees the first 4 units of the pool. The 2 units between D and C are also free. D separates these gaps, so the largest contiguous block holds only 4 of the 6 free units.',
         live: 6, free: 6, largest: 4
       },
       {
         label: 'Fail the 6-unit contiguous request',
-        description: 'A new tensor requests 6 contiguous units. Sliding the 6-unit span hits live Tensor D after 4 units at [0..6] and hits live Tensor C after 2 units at [6..12], causing external fragmentation OOM.',
+        description: 'A new tensor requests 6 contiguous units. Starting at the first gap, the dashed span crosses live tensor D after 4 units. Starting at the other gap, it crosses C after 2. Neither gap can hold the request, so allocation fails in this fixed pool.',
         live: 6, free: 6, largest: 4
       }
     ];
 
-    // Canonical SVG (0 0 340.954 246.548):
-    // Row (a): y=16.79, h=19.81; Row (b): y=83.29, h=19.81; Row (c): y=149.78, h=19.80; Request: y=200.71, h=19.80
-    // Unit width = 339.54 / 12 = 28.295, x0 = 0.71
-    const X0 = 0.71;
-    const UW = 28.295;
+    // Canonical SVG (0 0 340.905 281.178):
+    // Row (a): y=19.00; Row (b): y=95.31; Row (c): y=171.62; Request: y=230.98; each h=22.61
+    // Unit width = 339.17 / 12 = 28.264, x0 = 0.82
+    const X0 = 0.82;
+    const UW = 28.264;
 
     const svg = verifiedArtwork.cloneNode(true);
     svg.removeAttribute('width');
     svg.removeAttribute('height');
-    svg.setAttribute('viewBox', '-12 -10 365 266');
+    svg.setAttribute('viewBox', '-12 -10 365 301');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', 'Caching allocator pool fragmentation across snapshots a, b, and c');
-    svg.prepend(svgNode('rect', { x: -12, y: -10, width: 365, height: 266, fill: '#ffffff' }));
+    svg.prepend(svgNode('rect', { x: -12, y: -10, width: 365, height: 301, fill: '#ffffff' }));
 
     const overlay = svgNode('g', { class: 'alloc-overlay' });
     const dimBands = [
-      svgNode('rect', { x: -2, y: 1, width: 345, height: 42, fill: '#ffffff', 'fill-opacity': '0.68' }),
-      svgNode('rect', { x: -2, y: 67, width: 345, height: 42, fill: '#ffffff', 'fill-opacity': '0.68' }),
-      svgNode('rect', { x: -2, y: 134, width: 345, height: 42, fill: '#ffffff', 'fill-opacity': '0.68' }),
-      svgNode('rect', { x: -2, y: 184, width: 345, height: 42, fill: '#ffffff', 'fill-opacity': '0.74' })
+      svgNode('rect', { x: -2, y: 0, width: 345, height: 62, fill: '#ffffff', 'fill-opacity': '0.68' }),
+      svgNode('rect', { x: -2, y: 77, width: 345, height: 61, fill: '#ffffff', 'fill-opacity': '0.68' }),
+      svgNode('rect', { x: -2, y: 153, width: 345, height: 61, fill: '#ffffff', 'fill-opacity': '0.68' }),
+      svgNode('rect', { x: -2, y: 227, width: 345, height: 30, fill: '#ffffff', 'fill-opacity': '0.74' })
     ];
     // Step 2 intermediate overlay on Row (c) showing A still live before release
     const liveAPatch = svgNode('g', {});
     liveAPatch.append(
-      svgNode('rect', { x: X0, y: 149.78, width: (4 * UW).toFixed(2), height: 19.8, fill: '#d1f3ff', stroke: '#006395', 'stroke-width': 1.2 }),
-      svgNode('text', { x: (X0 + 2 * UW).toFixed(2), y: 159.7, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-family': 'system-ui, sans-serif', 'font-size': 8.2, 'font-weight': '700', fill: '#00486e' }, 'Live A (4) — still in use')
+      svgNode('rect', { x: X0, y: 171.62, width: (4 * UW).toFixed(2), height: 22.61, fill: '#d1f3ff', stroke: '#006395', 'stroke-width': 1.2 }),
+      svgNode('text', { x: (X0 + 2 * UW).toFixed(2), y: 182.9, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-family': 'system-ui, sans-serif', 'font-size': 8.4, 'font-weight': '700', fill: '#00486e' }, 'Live A (4), still in use')
     );
-    const intermediateCounts = svgNode('text', { x: 4, y: 185.1, 'font-size': 7.2, 'font-family': 'system-ui, sans-serif', fill: '#17242b' });
+    const intermediateCounts = svgNode('text', { x: 1, y: 209.6, 'font-size': 8, 'font-family': 'system-ui, sans-serif', fill: '#17242b' });
     liveAPatch.append(
-      svgNode('rect', { x: -1, y: 133, width: 343, height: 12, fill: 'white' }),
-      svgNode('text', { x: 4, y: 142.8, 'font-size': 8, 'font-weight': 700, 'font-family': 'system-ui, sans-serif', fill: '#17242b' }, 'Carve D from cached B while A is live'),
-      svgNode('rect', { x: -1, y: 174, width: 343, height: 16, fill: 'white' }),
+      svgNode('rect', { x: -1, y: 154, width: 343, height: 15, fill: 'white' }),
+      svgNode('text', { x: 1, y: 164.6, 'font-size': 9, 'font-weight': 700, 'font-family': 'system-ui, sans-serif', fill: '#17242b' }, 'Carve D from cached B while A is live'),
+      svgNode('rect', { x: -1, y: 199, width: 343, height: 15, fill: 'white' }),
       intermediateCounts
     );
     const activeFrame = svgNode('rect', { rx: 3, fill: 'none', stroke: '#006395', 'stroke-width': 2.4 });
     const caliper = svgNode('g', {});
-    const caliperRect = svgNode('rect', { y: 147.8, width: (6 * UW).toFixed(2), height: 23.8, rx: 2, fill: 'rgba(203,32,45,0.12)', stroke: '#CB202D', 'stroke-width': 2.2, 'stroke-dasharray': '5 3' });
-    const caliperTag = svgNode('text', { y: 197, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 7.8, 'font-weight': '700', fill: '#CB202D', stroke: '#ffffff', 'stroke-width': 2.6, 'paint-order': 'stroke' }, 'Request intersects live storage');
+    const caliperRect = svgNode('rect', { y: 169.6, width: (6 * UW).toFixed(2), height: 26.6, rx: 2, fill: 'rgba(203,32,45,0.12)', stroke: '#CB202D', 'stroke-width': 2.2, 'stroke-dasharray': '5 3' });
+    const caliperTag = svgNode('text', { y: 224, 'text-anchor': 'middle', 'font-family': 'system-ui, sans-serif', 'font-size': 8.6, 'font-weight': '700', fill: '#CB202D', stroke: '#ffffff', 'stroke-width': 2.6, 'paint-order': 'stroke' }, 'Request intersects live storage');
     caliper.append(caliperRect, caliperTag);
 
     const focusBox = svgNode('rect', { fill: 'none', stroke: 'none', 'pointer-events': 'none', 'data-mlsys-focus': '' });
@@ -127,8 +127,8 @@
       caliper.setAttribute('visibility', i === 4 ? 'visible' : 'hidden');
       if (i === 4) setCaliperX(X0);
 
-      const fy = i === 0 ? 14.5 : i === 1 ? 81.0 : 147.5;
-      const fh = i === 4 ? 75.5 : 24.4;
+      const fy = i === 0 ? 16.6 : i === 1 ? 92.9 : 169.2;
+      const fh = i === 4 ? 86.8 : 27.4;
       activeFrame.setAttribute('x', '-1.5');
       activeFrame.setAttribute('y', String(fy));
       activeFrame.setAttribute('width', '344');

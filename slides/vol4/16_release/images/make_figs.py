@@ -92,7 +92,7 @@ def oring(k):
     ax.axvline(53.0, color=SLATE, lw=1.6, ls='--', alpha=a3)
     ax.text(53.0 - 1.5, 2.6, 'no flight evidence\nbelow 53 °F', ha='right', va='center', fontsize=10.5, fontweight='bold', color=SLATE, alpha=a3, linespacing=1.1)
     ax.errorbar(28.0, 1.0, xerr=5.0, fmt='D', ms=9, color=RED, ecolor=RED, elinewidth=2, capsize=4, alpha=a3, zorder=6)
-    ax.text(28.0, 1.22, 'Challenger joint, about 28 °F', ha='center', va='bottom', fontsize=10.5, fontweight='bold', color=RED, alpha=a3)
+    ax.text(16.0, 1.22, 'Challenger joint, about 28 °F', ha='left', va='bottom', fontsize=10.5, fontweight='bold', color=RED, alpha=a3)
     ax.text(28.0, 0.75, '(air 36 °F)', ha='center', va='top', fontsize=10, color=RED, alpha=a3)
     ax.set_xlim(15, 85)
     ax.set_ylim(-0.12, 3.05)
@@ -111,7 +111,7 @@ def cae(k):
     b += lines(119, 34, ['Context: envelope'], 19, weight='bold')
     b += lines(119, 60, ['payload ≤ 50 kg', 'floor μ ≥ 0.204', 'person stands still'], 18)
     b.append(box(262, 8, 400, 66, GREEN_F, GREEN, sw=2.6))
-    b += lines(462, 34, ['Claim C1a: the base stops inside 1.10 m'], 20, weight='bold')
+    b += lines(462, 34, ['Claim: the base stops inside 1.10 m'], 20, weight='bold')
     b += lines(462, 60, ['at 1.3 m/s, loaded (d<tspan dy="4" font-size="13">stop</tspan><tspan dy="-4">&#160;&#8804; D</tspan><tspan dy="4" font-size="13">clear</tspan><tspan dy="-4">)</tspan>'], 18, raw=True)
     b.append(line(230, 41, 262, 41, SLATE, 2, dash='5,4'))
     b.append(box(262, 104, 400, 66, 'white', SLATE, sw=2.2))
@@ -127,10 +127,10 @@ def cae(k):
         b.append(arrow(x + 100, 228, 462 + (i - 1.5) * 50, 173, GREEN, 2, marker='ahg'))
     b.append(text(450, 320, 'Evidence: calibrated records with stated uncertainty', 18, GREEN, weight='bold'))
     if k >= 2:
-        b.append(box(8, 134, 222, 56, GRAY_F, GRAY, dash='3,4'))
-        b += lines(119, 156, ['1,000 clean runs'], 18, weight='bold', fill=GRAY)
-        b += lines(119, 178, ['a demonstration'], 17, fill=GRAY)
-        b += lines(10, 207, ['not evidence for', 'new conditions'], 15, RED, 'start', 'bold', gap=16)
+        b.append(box(8, 133, 222, 70, GRAY_F, GRAY, dash='3,4'))
+        b += lines(119, 153, ['1,000 clean runs'], 18, weight='bold', fill=GRAY)
+        b += lines(119, 174, ['a demonstration,'], 17, fill=GRAY)
+        b += lines(119, 194, ['not evidence'], 17, RED, weight='bold')
     if k >= 3:
         b.append(box(704, 100, 188, 74, RED_F, RED, sw=2.4))
         b += lines(798, 128, ['Defeater: clear', 'oil film, μ ≈ 0.05'], 18, RED, weight='bold')
@@ -151,7 +151,7 @@ def legs(k):
     b.append(text(8, 116, 'Ten premises at 0.99 hold together at 0.904,', 17, SLATE, 'start'))
     b.append(text(8, 138, 'below every single premise.', 17, SLATE, 'start'))
     if k >= 2:
-        b.append(text(8, 184, 'Diverse legs: either one suffices', 20, TXT, 'start', 'bold'))
+        b.append(text(8, 184, 'Diverse legs: either argument alone suffices', 20, TXT, 'start', 'bold'))
         b.append(line(20, 260, 70, 260, SLATE, 2))
         b.append(line(70, 222, 70, 298, SLATE, 2))
         for y, lab in ((200, 'Leg A  0.90'), (276, 'Leg B  0.90')):
@@ -187,12 +187,12 @@ def door(k):
     ax.minorticks_off()
     ax.tick_params(labelsize=10)
     save_slot(fig, f'door_step{k}')
-TREE = [('C1a  Base stop', '969.0 of 1,100 mm; braking 2 m/s²', 'ill'), ('C1b  Door latch', '39 N at onset; arm stops in 0.15 mm', 'unk'), ('C1c  Mug handover', '20.7 N free hand; no clamping', 'unk'), ('C2  Permission timing', 'onset ≤ 82 ms; WCET 250 of 400 µs', 'dec'), ('C3  Braking traction', 'floor μ ≥ 0.204 (screen)', 'ill'), ('C4  Observation age', 'dispatch age 51.6 ms', 'ill'), ('C5  Independence', 'placement test report', 'unk'), ('C6  Authority transfer', 'PASS records for A1 to A4', 'unk')]
+TREE = [('C1a  Base stop', '969.0 of 1,100 mm; braking 2 m/s²', 'ill'), ('C1b  Door latch', '39 N at onset; arm stops in 0.15 mm', 'unk'), ('C1c  Mug handover', '20.7 N free hand; no clamping', 'unk'), ('C2  Permission timing', 'onset ≤ 82 ms; WCET 250 of 400 µs', 'dec'), ('C3  Braking traction', 'floor friction μ ≥ 0.204', 'ill'), ('C4  Observation age', 'dispatch age 51.6 ms', 'ill'), ('C5  Independence', 'placement test report missing', 'unk'), ('C6  Authority transfer', 'handover test records missing', 'unk')]
 DASH = {'ill': '8,5', 'dec': '10,4,2,4', 'unk': '2,4'}
 MAT = {'ill': 'illustrative', 'dec': 'declared', 'unk': 'unknown'}
 
 def tree(k):
-    W, H = (966, 376)
+    W, H = (984, 376)
     b = []
     b.append(box(4, 96, 152, 92, GREEN_F, GREEN, sw=2.4))
     b += lines(80, 125, ['C0  Restricted', 'mug delivery', '(all must hold)'], 19, weight='bold', gap=23)
@@ -207,14 +207,14 @@ def tree(k):
         if k >= 3:
             b.append(line(742, y + 19, 758, y + 19, RED, 1.8))
     if k >= 3:
-        b.append(box(758, 8, 80, 353, RED_F, RED, rx=6, sw=2.2))
-        b += lines(798, 156, ['every', 'branch', 'REFUSE'], 19, RED, weight='bold', gap=26)
+        b.append(box(758, 8, 96, 353, RED_F, RED, rx=6, sw=2.2))
+        b += lines(806, 156, ['every', 'claim:', 'REFUSE'], 19, RED, weight='bold', gap=26)
     if k >= 2:
         y3 = 8 + 4 * 45
-        b.append(box(868, y3 - 7, 94, 52, RED_F, RED, sw=2.2))
-        b += lines(915, y3 + 14, ['clear oil', 'film'], 18, RED, weight='bold', gap=21)
-        b.append(arrow(868, y3 + 19, 842 if k >= 3 else 746, y3 + 19, RED, 2.4, marker='ahr'))
-        b.append(text(915, y3 - 15, 'defeater', 18, RED, weight='bold'))
+        b.append(box(886, y3 - 7, 94, 52, RED_F, RED, sw=2.2))
+        b += lines(933, y3 + 14, ['clear oil', 'film'], 18, RED, weight='bold', gap=21)
+        b.append(arrow(886, y3 + 19, 858 if k >= 3 else 746, y3 + 19, RED, 2.4, marker='ahr'))
+        b.append(text(933, y3 - 15, 'defeater', 18, RED, weight='bold'))
         for j, mm in enumerate(('ill', 'dec', 'unk')):
             yy = 216 + j * 34
             b.append(box(6, yy, 36, 24, 'white', SLATE, dash=DASH[mm], sw=2.1, rx=3))
@@ -240,12 +240,12 @@ def waymo(k):
         ax.text(-0.02, i, LABELS[r['outcome']], ha='right', va='center', fontsize=10.5, fontweight='bold', color=TXT, alpha=a, transform=ax.get_yaxis_transform())
         ax.text(1.02, i, f"n = {r['waymo_count']:.0f}", ha='left', va='center', fontsize=10.5, color=col, fontweight='bold', alpha=a, transform=ax.get_yaxis_transform())
         if r['outcome'] == 'Any Fatal':
-            ax.text(lo + 1, i - 0.42, f'{lo:.0f} to {hi:.0f}%', ha='left', va='bottom', fontsize=10, color=AMBER, fontweight='bold', alpha=a)
+            ax.text(lo + 1, i - 0.42, f'{lo:.0f} to {hi:.0f}%', ha='left', va='bottom', fontsize=10, color=AMBER, fontweight='bold', alpha=a, bbox=dict(boxstyle='square,pad=0.1', fc='white', ec='none', alpha=a))
     ax.set_xlim(0, 100)
     ax.set_ylim(len(latest) - 0.4, -0.6)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
-    ax.set_xlabel('Crash-rate reduction against local\nhuman drivers (%, 95% interval)', fontsize=10)
+    ax.set_xlabel('Crash-rate reduction against local\nhuman drivers (%, 95% interval)', fontsize=10, linespacing=1.3)
     ax.tick_params(labelsize=10)
     ax.grid(axis='x', color=C['grid'], lw=0.6)
     ax.set_axisbelow(True)
@@ -277,9 +277,9 @@ def silent(k):
     save_slot(fig, f'silent_step{k}')
 
 def tri():
-    W, H = (900, 210)
+    W, H = (900, 224)
     b = []
-    cols = [('Known-true', GREEN_F, GREEN, ['qualified state set inside', 'the envelope; fresh,', 'verified evidence'], 'permit = 1: track'), ('Unknown', AMBER_F, AMBER, ['sensor dropout, CRC', 'mismatch, or estimator', 'divergence'], 'permit = 0'), ('Known-false', RED_F, RED, ['measured breach, such as', 'tracking error above', 'its 40 mm bound'], 'permit = 0')]
+    cols = [('Known-true', GREEN_F, GREEN, ['qualified state set inside', 'the envelope; fresh,', 'verified evidence'], 'permit on: keep moving'), ('Unknown', AMBER_F, AMBER, ['sensor dropout, CRC', 'mismatch, or estimator', 'divergence'], 'permit off'), ('Known-false', RED_F, RED, ['measured breach, such as', 'tracking error above', 'its 40 mm bound'], 'permit off')]
     for i, (t, f, s, body, out) in enumerate(cols):
         x = 8 + i * 300
         b.append(box(x, 8, 284, 138, f, s, sw=2.6))
@@ -289,7 +289,7 @@ def tri():
     b.append(line(316, 194, 884, 194, SLATE, 2))
     b.append(line(316, 186, 316, 194, SLATE, 2))
     b.append(line(884, 186, 884, 194, SLATE, 2))
-    b.append(text(600, 206, 'same response (assessed stop or hold); causes logged apart', 16, SLATE))
+    b.append(text(600, 216, 'same response, stop or hold; the log records which cause', 18, SLATE))
     svg('tri', W, H, b)
 
 def erosion():

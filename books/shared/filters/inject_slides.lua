@@ -17,7 +17,7 @@
 -- truth; this filter never names a chapter or a URL itself.
 --
 -- HTML-only. shared/html/filters.yml lists it and pdf/ and epub/ do not;
--- as with inject_quizzes.lua, the format check runs inside the Pandoc
+-- as with quizzes.lua, the format check runs inside the Pandoc
 -- handler, not at load time. With no manifest, or a page that is not a
 -- chapter with lectures, the filter returns the document unchanged.
 
@@ -88,7 +88,7 @@ local function materials_line(slides, sheet)
       table.insert(inlines, pandoc.Space())
       sep(inlines, "·")
     end
-    table.insert(inlines, pandoc.Link("Study sheet (PDF)", sheet.url))
+    table.insert(inlines, pandoc.Link(sheet.draft and "Study sheet (draft PDF)" or "Study sheet (PDF)", sheet.url))
   end
   return pandoc.Div({ pandoc.Para(inlines) },
     pandoc.Attr("", { "chapter-slides", "text-muted", "small" }))

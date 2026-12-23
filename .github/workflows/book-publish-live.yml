@@ -155,14 +155,6 @@ on:
           - 'yes'
           - 'no'
         default: 'yes'
-      commit_status_timeout:
-        description: 'Number of status check attempts [180 = 3 hours at 60s intervals]'
-        required: false
-        default: '180'
-      commit_status_interval:
-        description: 'Seconds between status checks [60]'
-        required: false
-        default: '60'
       previous_version:
         description: 'Previous version override (vol1-vX.Y.Z or vol2-vX.Y.Z). Only used when deploy_target is vol1 OR vol2 (single-volume). Ignored if deploy_target=all. Leave blank to auto-detect from latest matching tag.'
         required: false
@@ -210,14 +202,6 @@ on:
         type: string
         required: false
         default: 'yes'
-      commit_status_timeout:
-        type: string
-        required: false
-        default: '180'
-      commit_status_interval:
-        type: string
-        required: false
-        default: '60'
       previous_version:
         type: string
         required: false
@@ -256,7 +240,7 @@ jobs:
   debug-log:
     name: '📋 Debug & Audit Log'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20  # longest successful run 1.8 min over 39 runs (measured 2026-12-05)
     if: always()
 
     steps:
@@ -289,8 +273,6 @@ jobs:
           echo "Dev Commit: '${{ inputs.dev_commit }}'"
           echo "Confirmation: '${{ inputs.confirm }}'"
           echo "AI Generated Notes: '${{ inputs.ai_generated_notes }}'"
-          echo "Status Check Timeout: '${{ inputs.commit_status_timeout }}' attempts"
-          echo "Status Check Interval: '${{ inputs.commit_status_interval }}' seconds"
           echo ""
 
           echo "### 📝 User Inputs:" >> $GITHUB_STEP_SUMMARY
@@ -299,8 +281,6 @@ jobs:
           echo "- **Dev Commit:** ${{ inputs.dev_commit }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Confirmation:** ${{ inputs.confirm }}" >> $GITHUB_STEP_SUMMARY
           echo "- **AI Generated Notes:** ${{ inputs.ai_generated_notes }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Timeout:** ${{ inputs.commit_status_timeout }} attempts" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Interval:** ${{ inputs.commit_status_interval }} seconds" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
       - name: 🔍 Log Git & Environment Context
@@ -612,7 +592,7 @@ jobs:
           # rewrite the doi to the lower version.
           #
           # Concrete failure modes this guard prevents:
-          #   - vol2: index-vol2.qmd doi="v0.5.1", no vol2-v* tag exists,
+          #   - vol2: vol2/index.qmd doi="v0.5.1", no vol2-v* tag exists,
           #           release_type=patch → workflow computes vol2-v0.0.1
           #           → sed rewrites doi to "v0.0.1" → the public welcome
           #           page silently regresses from v0.5.1 to v0.0.1.
@@ -621,11 +601,11 @@ jobs:
           #           older tag.
           #
           # The guard refuses to proceed if the bare planned version is
-          # not >= the bare doi already in EITHER per-volume index.qmd.
+          # not >= the bare doi already in the per-volume index.qmd.
           # Equality is allowed (no-op write); strictly less is blocked.
           #
           # Fix when this trips:
-          #   - If the doi in index-vol{N}.qmd is correct, request the
+          #   - If the doi in vol{N}/index.qmd is correct, request the
           #     matching version: re-run with previous_version pointing
           #     at the right tag (or seed a tag at the displayed version
           #     and re-run).
@@ -657,7 +637,7 @@ jobs:
             [ -z "$new_tag" ] && return 0   # not in scope this run
             prefix="${new_tag%%-*}"        # vol1 or vol2
             bare="${new_tag#${prefix}-v}"  # X.Y.Z
-            f="books/index-${prefix}.qmd"
+            f="books/${prefix}/index.qmd"
 
             if [ ! -f "$f" ]; then
               echo "⚠️ $f missing — skipping guard for $prefix (PR-6 not deployed?)."
@@ -666,7 +646,7 @@ jobs:
 
             doi_bare=$(read_doi "$f")
             doi_raw="v${doi_bare}"
-            echo "📂 $prefix source-of-truth (${f##*/}): $doi_raw"
+            echo "📂 $prefix source-of-truth (${f#books/}): $doi_raw"
             echo "🎯 $prefix planned new version:        v$bare"
 
             if [ -z "$doi_bare" ]; then
@@ -677,9 +657,9 @@ jobs:
             if semver_lt "$bare" "$doi_bare"; then
               echo ""
               echo "❌ DOWNGRADE BLOCKED for $prefix"
-              echo "   ${f##*/} doi is v$doi_bare but this run would write v$bare."
+              echo "   ${f#books/} doi is v$doi_bare but this run would write v$bare."
               echo ""
-              echo "   This usually means index-${prefix}.qmd was edited past"
+              echo "   This usually means ${prefix}/index.qmd was edited past"
               echo "   the latest ${prefix}-v* tag, or no ${prefix}-v* tag"
               echo "   exists yet and the auto-seeded baseline is lower than"
               echo "   what readers currently see."
@@ -687,7 +667,7 @@ jobs:
               echo "   To proceed, either:"
               echo "     1. Run with previous_version=${prefix}-v$doi_bare so the"
               echo "        next bump starts from the displayed version, or"
-              echo "     2. Edit index-${prefix}.qmd doi down to match the"
+              echo "     2. Edit ${prefix}/index.qmd doi down to match the"
               echo "        latest ${prefix}-v* tag and re-run."
               return 1
             fi
@@ -762,8 +742,8 @@ jobs:
             "config/_quarto-pdf-vol1.yml"
             "config/_quarto-html-vol2.yml"
             "config/_quarto-pdf-vol2.yml"
-            "index-vol1.qmd"
-            "index-vol2.qmd"
+            "vol1/index.qmd"
+            "vol2/index.qmd"
           )
           for file in "${REQUIRED_FILES[@]}"; do
             if [ ! -f "$file" ]; then
@@ -867,16 +847,9 @@ jobs:
 
       - name: 📝 Update per-volume version in index.qmd
         run: |
-          # The volume version display lives in TWO places per volume:
-          #   index-vol{N}.qmd                 (project-root, renders /vol{N}/index.html)
-          #   vol{N}/index.qmd        (deep, renders /vol{N}/vol{N}/index.html)
-          # Both have a `doi: "vX.Y.Z"` line that surfaces in the title block,
-          # and version-link.js picks up the v\d+\.\d+\.\d+ string to hyperlink
-          # it to the releases page. The deep file remains the canonical
-          # sidebar "Volume home"; the root file is what the public URL hits.
-          #
-          # We MUST update both — otherwise the publicly-rendered welcome page
-          # at /vol{N}/ would display a stale version after the publish.
+          # Each volume's homepage, books/vol{N}/index.qmd, renders /vol{N}/ and has a
+          # `doi: "vX.Y.Z"` line that surfaces in the title block. version-link.js
+          # picks up the v\d+\.\d+\.\d+ string to hyperlink it to the releases page.
           # The bare "vX.Y.Z" form (no `vol{N}-` prefix) is what readers see;
           # the per-volume git tag itself uses the vol{N}-v prefix.
 
@@ -908,14 +881,12 @@ jobs:
           if [ -n "$NEW_VOL1" ]; then
             BARE="${NEW_VOL1#vol1-}"   # strip "vol1-" → "vX.Y.Z"
             bump_volume_doi "$BARE" \
-              "books/index-vol1.qmd" \
               "books/vol1/index.qmd"
           fi
 
           if [ -n "$NEW_VOL2" ]; then
             BARE="${NEW_VOL2#vol2-}"
             bump_volume_doi "$BARE" \
-              "books/index-vol2.qmd" \
               "books/vol2/index.qmd"
           fi
 
@@ -940,7 +911,7 @@ jobs:
   merge-to-main:
     name: '🔄 Merge to Main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30  # longest successful run 13.6 min over 23 runs (measured 2026-12-05)
     needs: [validate-inputs, pre-flight-checks, update-version]
     if: |
       always()
@@ -1077,7 +1048,7 @@ jobs:
   trigger-production-build:
     name: '🚀 Trigger Production Build'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25  # longest successful run 9.1 min over 22 runs (measured 2026-12-05)
     needs: merge-to-main
     # always() guards against the skip cascade that happens when update-version
     # is skipped (site_only=true) and merge-to-main runs under its own
@@ -1517,6 +1488,18 @@ jobs:
             bash .github/scripts/flatten-vol-urls.sh vol4-site vol4
           fi
 
+      - name: ↪️ Write redirect pages for legacy chapter URLs
+        # Retired URLs listed in shared/config/cloudflare-redirects.json (for
+        # example /vol1/ml_systems.html) get a static meta-refresh page, so they
+        # work from GitHub Pages alone, whatever the Cloudflare rules do. Never
+        # overwrites a page the build produced. Runs after flattening.
+        run: |
+          for vol in vol1 vol2 vol3 vol4; do
+            if [ -d "${vol}-site" ]; then
+              python3 .github/scripts/write-redirect-stubs.py "${vol}-site" "$vol"
+            fi
+          done
+
       - name: 🎧 Copy audio overviews next to volume pages
         # Audio files are GitHub Release assets (tag audio-overviews), not git files.
         # This copies each file listed in books/shared/media/audio-overviews.json into
@@ -1606,23 +1589,6 @@ jobs:
             emit_manifest "vol4-site" "vol4" "vol4-v0.0.0-draft" || true
           fi
 
-      - name: 🔧 Setup Quarto (for landing page)
-        if: inputs.deploy_target == 'all'
-        uses: quarto-dev/quarto-actions/setup@v2
-
-      - name: 🏠 Build Landing Page
-        if: inputs.deploy_target == 'all'
-        run: |
-          if [ -d "site/landing" ] && [ -f "site/landing/index.qmd" ]; then
-            echo "🏗️ Rendering landing page with Quarto..."
-            cd site/landing
-            quarto render
-            echo "✅ Landing page rendered"
-            ls -la _build/
-          else
-            echo "⚠️ Landing page source not found — will use redirect fallback"
-          fi
-
       - name: 🚀 Deploy Combined Site to GitHub Pages (Production)
         run: |
           echo "🚀 Deploying to GitHub Pages..."
@@ -1675,7 +1641,7 @@ jobs:
           # This workflow's job is /vol1/ and /vol2/ — anything else at root is
           # owned by another publish workflow and must be preserved here.
           echo "🧹 Removing stale root-level files (pre-subdir-migration only)..."
-          rm -rf contents/ tools/
+          rm -rf tools/
           rm -f _redirects netlify.toml
 
           # Remove development artifacts and symlinks that break GitHub Pages
@@ -1691,6 +1657,7 @@ jobs:
           if [[ "$DEPLOY_TARGET" == "vol1" || "$DEPLOY_TARGET" == "all" ]]; then
             if [ -d "../vol1-site" ]; then
               echo "📦 Deploying Volume I to /$VOL1_PATH/..."
+              python3 ../socratiq/scripts/preserve_component.py "$VOL1_PATH" ../vol1-site
               rm -rf "$VOL1_PATH/"
               mkdir -p "$VOL1_PATH"
               cp -r ../vol1-site/* "$VOL1_PATH/"
@@ -1706,6 +1673,7 @@ jobs:
           if [[ "$DEPLOY_TARGET" == "vol2" || "$DEPLOY_TARGET" == "all" ]]; then
             if [ -d "../vol2-site" ]; then
               echo "📦 Deploying Volume II to /$VOL2_PATH/..."
+              python3 ../socratiq/scripts/preserve_component.py "$VOL2_PATH" ../vol2-site
               rm -rf "$VOL2_PATH/"
               mkdir -p "$VOL2_PATH"
               cp -r ../vol2-site/* "$VOL2_PATH/"
@@ -1720,6 +1688,7 @@ jobs:
           # =================================================================
           if [ -d "../vol3-site" ] && [ -n "$(ls -A ../vol3-site 2>/dev/null)" ]; then
             echo "📦 Deploying Volume III to /vol3/..."
+            python3 ../socratiq/scripts/preserve_component.py vol3 ../vol3-site
             rm -rf vol3/
             mkdir -p vol3
             cp -r ../vol3-site/* vol3/
@@ -1731,6 +1700,7 @@ jobs:
           # =================================================================
           if [ -d "../vol4-site" ] && [ -n "$(ls -A ../vol4-site 2>/dev/null)" ]; then
             echo "📦 Deploying Volume IV to /vol4/..."
+            python3 ../socratiq/scripts/preserve_component.py vol4 ../vol4-site
             rm -rf vol4/
             mkdir -p vol4
             cp -r ../vol4-site/* vol4/
@@ -1959,6 +1929,9 @@ jobs:
         uses: actions/checkout@v6
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+          # Full history and tags: the notes are a git log since the previous
+          # release tag. A depth-1 clone has neither, so the log was one commit.
+          fetch-depth: 0
 
       - name: 📄 Download release assets from previous job
         uses: actions/download-artifact@v8
@@ -1988,6 +1961,25 @@ jobs:
           echo "" >> git_changes.md
           echo "## Changes since $PREVIOUS_VERSION" >> git_changes.md
           echo "" >> git_changes.md
+
+          # For deploy_target=all, previous_version is the summary string
+          # "vol1-vX+vol2-vY", which is not a tag. Start the log at the older
+          # of the per-volume tags so it covers every change in this release.
+          if [[ "$PREVIOUS_VERSION" == *"+"* ]]; then
+            OLDEST=""; OLDEST_TS=""
+            IFS='+' read -ra PREV_TAGS <<< "$PREVIOUS_VERSION"
+            for t in "${PREV_TAGS[@]}"; do
+              if ts=$(git log -1 --format=%ct "$t" 2>/dev/null); then
+                if [ -z "$OLDEST_TS" ] || [ "$ts" -lt "$OLDEST_TS" ]; then
+                  OLDEST="$t"; OLDEST_TS="$ts"
+                fi
+              fi
+            done
+            if [ -n "$OLDEST" ]; then
+              echo "📌 Combined release: logging from the older tag, $OLDEST"
+              PREVIOUS_VERSION="$OLDEST"
+            fi
+          fi
 
           # Get commit log with details
           if git rev-parse "$PREVIOUS_VERSION" >/dev/null 2>&1; then
@@ -2131,7 +2123,7 @@ jobs:
                 echo "- 📖 **Online Version**: [mlsysbook.ai](https://mlsysbook.ai)"
                 echo "- 📄 **PDF Download**: Available from release assets"
                 echo "- 📚 **EPUB Version**: Available from release assets"
-                echo "- 🧪 **Labs & Exercises**: Hands-on learning materials"
+                echo "- 📝 **Study Sheets**: [mlsysbook.ai/studysheets](https://mlsysbook.ai/studysheets/), one per chapter"
                 echo ""
                 echo "## 📞 Community & Contributions"
                 echo "This release incorporates feedback from educators, students, and practitioners. We welcome continued engagement through our [GitHub repository](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY})."
@@ -2527,8 +2519,6 @@ jobs:
           echo "- **Dev Commit:** ${{ inputs.dev_commit }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Confirmation:** ${{ inputs.confirm }}" >> $GITHUB_STEP_SUMMARY
           echo "- **AI Generated Notes:** ${{ inputs.ai_generated_notes }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Timeout:** ${{ inputs.commit_status_timeout }} attempts" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Interval:** ${{ inputs.commit_status_interval }} seconds" >> $GITHUB_STEP_SUMMARY
           echo "- **Triggered by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Branch:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
@@ -2658,8 +2648,6 @@ jobs:
           echo "- **Dev Commit:** ${{ inputs.dev_commit }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Confirmation:** ${{ inputs.confirm }}" >> $GITHUB_STEP_SUMMARY
           echo "- **AI Generated Notes:** ${{ inputs.ai_generated_notes }}" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Timeout:** ${{ inputs.commit_status_timeout }} attempts" >> $GITHUB_STEP_SUMMARY
-          echo "- **Status Check Interval:** ${{ inputs.commit_status_interval }} seconds" >> $GITHUB_STEP_SUMMARY
           echo "- **Triggered by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Branch:** ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY

@@ -17,7 +17,7 @@ input listed here. "Ch." is the rendered chapter (Volume II, Chapter 16).
     (Buolamwini and Gebru 2018, Table 4; Raji and Buolamwini 2019, Table 1).
   - Monitoring scenario: Ch. 16.5.5 (calcs.py).
   - Overheads: Ch. table 5 (scenario ranges, not measurements).
-  - SHAP subsets: Ch. 16.7.2; 1 us per subset from the Ch. 16.7 self-check.
+  - SHAP subsets: Ch. 16.7.2 (2^n model evaluations).
   - DP-SGD accuracy: Abadi et al., CCS 2016, Sec. 5.2 (MNIST) and Fig. 6
     (CIFAR-10), delta = 1e-5.
   - Unlearning: Ch. Napkin Math 16.6 (calcs.py).
@@ -138,7 +138,7 @@ def ofqual_candidates():
     """Ofqual Table 2 as bars: candidates by the number of A levels lowered."""
     n = [78470.0, 95580.0, 55730.0, 16100.0, 220.0]
     pct = [100 * v / 246110.0 for v in n]
-    fig, ax = plt.subplots(figsize=(4.1, 1.85))
+    fig, ax = plt.subplots(figsize=(4.1, 2.6))
     for k, p in enumerate(pct):
         ax.bar(k, p, width=0.7, color=GRAY if k == 0 else RED)
         ax.text(k, p + 1.5, f'{p:.0f}%' if p >= 0.5 else '<0.5%', ha='center', va='bottom', fontsize=13.0, color=GRAY if k == 0 else RED, fontweight='bold')
@@ -187,7 +187,7 @@ def assurance():
 
 def lifecycle():
     stages = ['Context', 'Risk', 'Controls', 'Evaluate', 'Launch', 'Operate', 'Change', 'Retire']
-    w, gap, x0, y = (100, 12, 6, 30)
+    w, gap, x0, y = (100, 12, 6, 62)
     xm = x0 + 6 * (w + gap) + w / 2
     xr = x0 + 1 * (w + gap) + w / 2
     lx = x0 + 4 * (w + gap) + w / 2
@@ -200,13 +200,14 @@ def lifecycle():
             b += box(x, y, w, 60, fill, st, [s], size=19, sw=3 if i in (4, 6, 7) else 2)
             if i < 7:
                 b += path_arrow(f'M{x + w},{y + 30} L{x + w + gap - 1},{y + 30}', 'gray', w=2)
-        b += text(lx, y + 195, 'Launch: who may authorize, and who may stop it?', 21, VIOLET, weight='bold')
+        b += text(lx, 24, 'Launch: who may authorize, and who may stop it?', 21, VIOLET, weight='bold')
+        b += f'<line x1="{lx}" y1="34" x2="{lx}" y2="{y - 4}" stroke="{VIOLET}" stroke-width="2"/>\n'
         if k >= 2:
             b += path_arrow(f'M{xm},{y + 60} C{xm},{y + 125} {xr},{y + 125} {xr},{y + 64}', 'red', dash='8,5')
             b += text((xm + xr) / 2, y + 150, 'new model, data, corpus, region, or use: re-open the risk review', 21, RED)
-            b += text(rx - 26, y + 242, 'Retire: an appeal owner remains after shutdown', 21, GREEN, anchor='end', weight='bold')
-            b += path_arrow(f'M{rx - 20},{y + 236} C{rx + 4},{y + 230} {rx},{y + 150} {rx},{y + 64}', 'green', w=2)
-        write(f'lifecycle_step{k}.svg', b, 900, 290)
+            b += text(rx - 26, y + 205, 'Retire: an appeal owner remains after shutdown', 21, GREEN, anchor='end', weight='bold')
+            b += path_arrow(f'M{rx - 20},{y + 199} C{rx + 4},{y + 193} {rx},{y + 130} {rx},{y + 64}', 'green', w=2)
+        write(f'lifecycle_step{k}.svg', b, 900, 280)
 
 def loan_metrics():
     import numpy as np
@@ -214,13 +215,13 @@ def loan_metrics():
     keys = ['approval', 'tpr', 'fpr', 'ppv']
     a = [0.7, 0.8888888889, 0.5454545455, 0.5714285714]
     bb = [0.4, 0.6, 0.2, 0.75]
-    fig, ax = plt.subplots(figsize=(4.2, 2.7))
+    fig, ax = plt.subplots(figsize=(4.8, 2.9))
     x = np.arange(4)
     ax.bar(x - 0.2, a, 0.38, color=ETH)
     ax.bar(x + 0.2, bb, 0.38, color=AMBER)
     for i in range(4):
-        ax.text(x[i] - 0.2, a[i] + 0.03, f'{a[i]:.2f}', ha='center', fontsize=12.5, color=ETH, fontweight='bold')
-        ax.text(x[i] + 0.2, bb[i] + 0.03, f'{bb[i]:.2f}', ha='center', fontsize=12.5, color=AMBER, fontweight='bold')
+        ax.text(x[i] - 0.02, a[i] + 0.03, f'{a[i]:.2f}', ha='right', fontsize=12.5, color=ETH, fontweight='bold')
+        ax.text(x[i] + 0.03, bb[i] + 0.03, f'{bb[i]:.2f}', ha='left', fontsize=12.5, color=AMBER, fontweight='bold')
     ax.set_xticks(x)
     ax.set_xticklabels(names, fontsize=13)
     ax.set_ylim(0, 1.25)
@@ -283,8 +284,11 @@ def dual_thresholds():
         if k == 2:
             same = 0.6
             b += text(X(same), 370, 'Two applicants at 0.60: A denied, B approved', 24, RED, weight='bold')
-            b += path_arrow(f'M{X(same) - 150},350 C{X(same) - 200},300 {X(same) - 40},140 {X(same) - 6},96', 'red', w=2.2)
-            b += path_arrow(f'M{X(same) + 30},350 L{X(same) + 4},{182 + 46}', 'red', w=2.2)
+            ya, yb = 36 + 32, 182 + 32
+            for y1, y2 in ((ya + 19, yb - 19), (yb + 19, 346)):
+                b += f'<line x1="{X(same)}" y1="{y1}" x2="{X(same)}" y2="{y2}" stroke="{RED}" stroke-width="2.2"/>\n'
+            for yc in (ya, yb):
+                b += f'<circle cx="{X(same)}" cy="{yc}" r="19" fill="none" stroke="{RED}" stroke-width="2.5"/>\n'
         write(f'dual_step{k}.svg', b, 900, 385)
     frame(1)
     frame(2)
@@ -331,7 +335,7 @@ def gender_dumbbell():
     comps = ['IBM', 'Face++', 'Microsoft', 'Amazon', 'Kairos']
     df = {r['company']: r for r in rows if r['subgroup'] == 'darker female'}
     for k in (1, 2):
-        fig, ax = plt.subplots(figsize=(4.2, 2.9))
+        fig, ax = plt.subplots(figsize=(4.0, 3.0))
         for i, co in enumerate(comps):
             y = len(comps) - 1 - i
             a = df[co]['error_may2017_pct']
@@ -345,17 +349,17 @@ def gender_dumbbell():
             if k == 2:
                 ax.plot([bb], [y], 'o', ms=11, color=ETH, zorder=3)
                 if a:
-                    ax.text(bb, y - 0.45, f'{bb:.1f}', color=ETH, fontsize=13, fontweight='bold', ha='center', va='center')
+                    ax.text(bb + 1.3, y + 0.36, f'{bb:.1f}', color=ETH, fontsize=13, fontweight='bold', ha='left', va='center')
                 else:
                     ax.text(bb + 1.4, y, f'{bb:.1f}', color=ETH, fontsize=13, fontweight='bold', va='center')
             ax.text(-1.5, y, co, ha='right', va='center', fontsize=13.5, fontweight='bold')
-        ax.set_ylim(-0.8, len(comps) + 0.7)
+        ax.set_ylim(-0.8, len(comps) + 1.0)
         ax.set_xlim(0, 42)
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
         ax.set_xlabel('Error on darker-skinned women (%)')
-        ax.text(41, 5.25, '2017 audit', color=RED, fontsize=13, fontweight='bold', ha='right')
-        ax.text(41, 4.7, '2018 re-audit', color=ETH, fontsize=13, fontweight='bold', ha='right', alpha=1.0 if k == 2 else 0.0)
+        ax.text(41, 5.5, '2017 audit', color=RED, fontsize=13, fontweight='bold', ha='right')
+        ax.text(41, 4.8, '2018 re-audit', color=ETH, fontsize=13, fontweight='bold', ha='right', alpha=1.0 if k == 2 else 0.0)
         ax.grid(axis='x', color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
         sp.save(fig, out(f'gs_step{k}.svg'))
@@ -382,11 +386,11 @@ def architecture():
             b += text(10, 440, 'Governance tier (asynchronous)', 22, VIOLET, anchor='start', weight='bold')
             b += box(10, 320, 200, 90, VIOLET_L, VIOLET, ['Parity', 'updates now'], size=22)
             b += box(230, 320, 240, 90, VIOLET_L, VIOLET, ['Error rates', 'when labels land'], size=22)
-            b += box(490, 320, 230, 90, 'white', RED, ['Thin group', 'insufficient, not 0'], size=22, color=RED, dash='6,4')
-            b += box(745, 320, 150, 90, VIOLET_L, VIOLET, ['Release', 'sign-off: owner'], size=19)
+            b += box(490, 320, 212, 90, 'white', RED, ['Thin group', 'insufficient, not 0'], size=22, color=RED, dash='6,4')
+            b += box(726, 320, 170, 90, VIOLET_L, VIOLET, ['Release', 'sign-off: owner'], size=22)
             b += path_arrow('M365,198 L110,318', 'purple', w=2)
             b += path_arrow('M380,240 L330,318', 'purple', w=2)
-            b += path_arrow('M720,365 L743,365', 'purple', w=2)
+            b += path_arrow('M702,365 L724,365', 'purple', w=2)
             b += path_arrow('M820,318 L820,128 L560,128 L560,108', 'purple', w=2, dash='8,5')
             b += text(812, 162, 'approved update', 19, VIOLET, anchor='end')
         write(f'arch_step{k}.svg', b, 900, 452)
@@ -396,8 +400,8 @@ def architecture():
 def alerts():
     n = int(150.0)
     exp = 7.5
-    fig, ax = plt.subplots(figsize=(4.6, 1.9))
-    cols, rows_ = (25, 6)
+    fig, ax = plt.subplots(figsize=(4.6, 3.1))
+    cols, rows_ = (15, 10)
     red = int(exp)
     for i in range(n):
         r, c = divmod(i, cols)
@@ -423,23 +427,18 @@ def overhead():
         ax.set_ylim(-0.6, 5.7)
         ax.set_yticks([])
         ax.spines['left'].set_visible(False)
-        ax.set_xticks([10, 100, 1000, 10000, 100000])
-        ax.set_xticklabels(['+10%', '+100%', '+1,000%', '+10⁴%', '+10⁵%'])
-        ax.text(300000.0, 5.3, 'training path', color=AMBER, fontsize=13, fontweight='bold', ha='right')
-        ax.text(300000.0, 1.3, 'serving path', color=ETH, fontsize=13, fontweight='bold', ha='right', alpha=1.0 if k >= 2 else 0.0)
+        ax.set_xticks([10, 1000, 100000])
+        ax.set_xticklabels(['+10%', '+1,000%', '+100,000%'])
+        ax.text(300000.0, 5.3, 'training path', color=AMBER, fontsize=13, bbox=dict(facecolor='white', edgecolor='none', pad=1.5), fontweight='bold', ha='right')
+        ax.text(300000.0, 1.3, 'serving path', color=ETH, fontsize=13, bbox=dict(facecolor='white', edgecolor='none', pad=1.5), fontweight='bold', ha='right', alpha=1.0 if k >= 2 else 0.0)
         ax.set_xlabel('Extra work over the unprotected path (log)')
         ax.grid(axis='x', color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)
         sp.save(fig, out(f'overhead_step{k}.svg'))
 
 def shap_ladder():
-    rows = []
-    for f, ck in zip([3, 10, 20], ('data', 'compute', 'danger')):
-        ms = {3: 0.008, 10: 1.024, 20: 1048.576}[f]
-        sub = {3: 8, 10: 1024, 20: 1048576}[f]
-        lab = f'{ms:.3f} ms' if ms < 0.1 else f'{ms:.2f} ms' if ms < 1000 else f'{ms / 1000:.2f} s'
-        rows.append((f'{f} features: {sub:,.0f}', ms, ck, lab))
-    sp.hbars(out('shap.svg'), rows, 'ms', log=True, size=(5.0, 1.8), xlabel='Exact SHAP time at 1 µs per subset (ms, log)', vlines=[(100.0, '100 ms budget', 'danger')])
+    rows = [(f'{f} features', 2 ** f, ck, f'{2 ** f:,}') for f, ck in zip([3, 10, 20], ('data', 'compute', 'danger'))]
+    sp.hbars(out('shap.svg'), rows, 'runs', log=True, size=(5.0, 1.8), xlabel='Model runs to explain one decision (log)')
 
 def dp_accuracy():
     fig, ax = plt.subplots(figsize=(4.4, 2.6))
@@ -449,10 +448,10 @@ def dp_accuracy():
     ax.plot(ce, ca, 'o-', color=AMBER, lw=3, ms=9)
     ax.axhline(98.3, color=ETH, lw=1.5, ls='--')
     ax.axhline(80.0, color=AMBER, lw=1.5, ls='--')
-    ax.text(0.37, 99.3, 'MNIST, no privacy: 98.3%', color=ETH, fontsize=12.5, ha='right')
-    ax.text(0.37, 81.3, 'CIFAR-10, no privacy: about 80%', color=AMBER, fontsize=12.5, ha='right')
+    ax.text(0.37, 100.0, 'MNIST, no privacy: 98.3%', color=ETH, fontsize=12.5, ha='right')
+    ax.text(0.37, 81.9, 'CIFAR-10, no privacy: about 80%', color=AMBER, fontsize=12.5, ha='right')
     for e, a in zip(me, ma):
-        ax.text(e, a - 5.0, f'{a:.0f}%', color=ETH, fontsize=13, ha='center', fontweight='bold')
+        ax.text(e, a + 2.0 if a < 95 else a - 5.4, f'{a:.0f}%', color=ETH, fontsize=13, ha='center', fontweight='bold')
     for e, a in zip(ce, ca):
         ax.text(e, a + 2.0, f'{a:.0f}%', color=AMBER, fontsize=13, ha='center', fontweight='bold')
     ax.set_xscale('log')
@@ -460,7 +459,7 @@ def dp_accuracy():
     ax.set_xticks([8, 4, 2, 1, 0.5])
     ax.set_xticklabels(['8', '4', '2', '1', '0.5'])
     ax.minorticks_off()
-    ax.set_ylim(60, 104)
+    ax.set_ylim(60, 105)
     ax.set_xlabel('Privacy budget $\\varepsilon$ (smaller is stronger)')
     ax.set_ylabel('Test accuracy (%)')
     ax.grid(color=C['grid'], lw=0.6)
@@ -520,13 +519,13 @@ def contest():
             y = 10 + i * 108
             if k == 1 and i > 0:
                 continue
-            b += box(100, y, 390, 84, f, s, [t1, t2], size=24)
+            b += box(140, y, 390, 84, f, s, [t1, t2], size=24)
             if i < 3 and k == 2:
-                b += path_arrow(f'M295,{y + 84} L295,{y + 106}', 'gray', w=2)
+                b += path_arrow(f'M335,{y + 84} L335,{y + 106}', 'gray', w=2)
         if k == 2:
-            b += path_arrow('M100,376 C50,376 50,52 96,52', 'green', dash='8,5')
-            b += f'<text x="22" y="214" text-anchor="middle" font-size="22" font-weight="bold" fill="{GREEN}" transform="rotate(-90 22 214)">retrain</text>\n'
-        write(f'contest_step{k}.svg', b, 500, 440)
+            b += path_arrow('M140,376 C90,376 90,52 136,52', 'green', dash='8,5')
+            b += text(48, 221, 'retrain', 22, GREEN, weight='bold')
+        write(f'contest_step{k}.svg', b, 540, 440)
     frame(1)
     frame(2)
 
@@ -545,12 +544,12 @@ def loop():
         b += text(450, 195, 'retrain on', 22, GRAY, italic=True)
         b += text(450, 222, 'its own outcomes', 22, GRAY, italic=True)
         if k == 2:
-            for x, y in ((196, 84), (702, 86), (702, 316)):
+            for x, y in ((196, 84), (702, 86), (702, 311)):
                 b += f'<circle cx="{x}" cy="{y}" r="12" fill="{GREEN}"/>\n'
             b += box(10, 10, 250, 46, GREEN_L, GREEN, ['Preprocess: reweight'], size=22, bold_first=False)
             b += box(615, 10, 280, 46, GREEN_L, GREEN, ['In-process: constraints'], size=22, bold_first=False)
-            b += box(615, 340, 280, 46, GREEN_L, GREEN, ['Post-process: thresholds'], size=22, bold_first=False)
-        write(f'loop_step{k}.svg', b, 900, 395)
+            b += box(615, 364, 280, 46, GREEN_L, GREEN, ['Post-process: thresholds'], size=22, bold_first=False)
+        write(f'loop_step{k}.svg', b, 900, 415)
     frame(1)
     frame(2)
 

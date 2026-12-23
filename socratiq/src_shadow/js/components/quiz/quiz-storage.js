@@ -1,12 +1,11 @@
-// quiz-storage.js
+// Saves graded quizzes in IndexedDB and reads them back for stats, reports and
+// chapter progress. A submission is written in one transaction, or not at all.
+
+import { validQuiz } from './validation.js';
 import { showPopover } from "../../libs/utils/utils.js";
 import { getDBInstance } from "../../libs/utils/indexDb.js";
 
-/**
- * Normalize URL for cumulative quiz tracking by removing query parameters and fragments
- * @param {string} url - The URL to normalize
- * @returns {string} - The normalized URL
- */
+// Page identity for quiz records: no query, fragment or trailing slash.
 function normalizeUrlForCumulativeQuiz(url) {
     const urlObj = new URL(url, window.location.href);
     return `${urlObj.origin}${urlObj.pathname}`.replace(/\/$/, '');
@@ -35,6 +34,7 @@ function displayHighScore(record) {
     };
 }
 
+// Counts consecutive perfect scores for the badge, not days.
 async function updateQuizStreak(score) {
     const isPerfectScore = score.correct === score.total;
     const currentStreak = parseInt(localStorage.getItem('quizStreak') || '0');
@@ -102,7 +102,9 @@ function quizRequest(request) {
     });
 }
 
-async function persistQuizSubmission(incorrectQuestions, score, title, quizType, pageUrl, sourcePageUrls, quizData, selectedAnswers) {
+// Writes every record that applies to this submission in one transaction. Rejects, with nothing saved, if any
+// write fails.
+async function persistQuizSubmission(incorrectQuestions, score, title, quizType, pageUrl, sourcePageUrls, quizData, answers) {
     const manager = await initDB();
     const transaction = manager.db.transaction([
         'quizHighScores', 'quizHistory', 'quizStats', 'quizAttempts',
@@ -118,7 +120,7 @@ async function persistQuizSubmission(incorrectQuestions, score, title, quizType,
         await Promise.all([
             saveQuizResult(incorrectQuestions, score, title, quizType, pageUrl, sourcePageUrls, storage),
             updateQuizAttempts(storage),
-            saveQuizHistory(title, quizData, selectedAnswers, pageUrl, sourcePageUrls, storage)
+            saveQuizHistory(title, quizData, answers, score, pageUrl, sourcePageUrls, storage)
         ]);
         await committed;
     } catch (error) {
@@ -138,6 +140,7 @@ async function getHighScore(quizTitle, pageUrl = window.location.href) {
     }
 }
 
+// Keeps the stored score unless the new one is a higher percentage.
 async function updateHighScore(quizTitle, newScore, metadata, storage = null) {
     if (!quizTitle) {
         throw new Error('Quiz title is required for updating high score');
@@ -176,13 +179,12 @@ async function saveToIndexDB(storeName, data, storage = null) {
     try {
         const dbManager = storage?.manager || await initDB();
         
-        // Add required ID fields based on store configuration
         const dataWithId = {
             ...data,
-            id: data.id || `${Date.now()}-${Math.random().toString(36).substr(2, 9)}` // Generate unique ID if not provided
+            id: data.id || `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
         };
         
-        // For quizStats store, ensure we have the required fields
+        // These are key and index fields of the quizStats store.
         if (storeName === 'quizStats') {
             dataWithId.id = dataWithId.id || `quiz-${Date.now()}`;
             dataWithId.date = dataWithId.date || new Date().toISOString().split('T')[0];
@@ -233,6 +235,8 @@ async function updateIncorrectQuestions(newIncorrectQuestions, metadata, quizTit
     }
 }
 
+// storage carries the shared transaction of a submission. Without it, each write
+// opens its own transaction.
 async function saveQuizResult(incorrectQuestions, score, title, quizType = 'section', pageUrl = window.location.href, sourcePageUrls = [], storage = null) {
     if (!title) {
         console.error('Quiz title is required');
@@ -260,18 +264,17 @@ async function saveQuizResult(incorrectQuestions, score, title, quizType = 'sect
                 title,
                 score,
                 percentageScore: (score.correct / score.total * 100).toFixed(2),
-                quizType: isCumulative ? 'cumulative' : 'section', // Track quiz type
-                isCumulative: isCumulative // Boolean flag for easy filtering
+                quizType: isCumulative ? 'cumulative' : 'section',
+                isCumulative: isCumulative
             }, storage)
         ]);
         
-        // Update enhanced table for both quiz types
         // Only page-scoped quizzes can change chapter completion. Preserve a
         // selected multi-page scope in the attempt without crediting the host page.
         const isPageScoped = metadata.pageUrl && metadata.sourcePageUrls.every(url => url === metadata.pageUrl);
         if (isPageScoped) await updateQuizScoreInEnhancedTable(title, score, metadata.pageUrl, isCumulative ? 'cumulative' : 'section', storage);
         
-        // If it's a cumulative quiz, also update the old page completion system for backward compatibility
+        // Older progress records come from pageCompletions, so keep it up to date.
         if (isCumulative && isPageScoped) {
             await updatePageCompletionFromCumulativeQuiz(title, score, metadata.pageUrl, storage);
         }
@@ -281,6 +284,63 @@ async function saveQuizResult(incorrectQuestions, score, title, quizType = 'sect
     }
 }
 
+// Snapshot all grading inputs synchronously, including restored form state.
+// No DOM nodes are consulted by the transaction or its history writer.
+function captureAttempt(form) {
+    const rows = [...form.querySelectorAll('div.mb-8')];
+    let original;
+    if (form.hasAttribute('data-quiz')) {
+        try { original = JSON.parse(form.dataset.quiz); } catch { return null; }
+        if (!validQuiz(original) || original.length !== rows.length) return null;
+    }
+    const quizData = [];
+    const answers = [];
+    const incorrectQuestions = [];
+    for (const [index, row] of rows.entries()) {
+        const heading = row.querySelector('h4')?.cloneNode(true);
+        heading?.querySelector('.reference-number')?.remove();
+        const radios = [...row.querySelectorAll('input[type="radio"]')];
+        const choices = radios.map(input => ({
+            text: input.nextElementSibling?.textContent,
+            correct: input.dataset.correct === 'true' ? true : input.dataset.correct === 'false' ? false : null,
+            explanation: input.closest('li')?.querySelector('.explanation')?.textContent || ''
+        }));
+        const item = {question: heading?.textContent, answers: choices};
+        if (!validQuiz([item])) return null;
+        const saved = original?.[index];
+        // Restored markup and its original questions must describe the same
+        // attempt. A changed label can invert a score without changing a key.
+        if (saved && (saved.question !== item.question || saved.answers.length !== choices.length ||
+            choices.some((choice, i) => saved.answers[i].correct !== choice.correct ||
+                saved.answers[i].text !== choice.text ||
+                (saved.answers[i].explanation ?? '') !== choice.explanation))) return null;
+        const selected = radios.findIndex(input => input.checked);
+        if (selected < 0) return {unanswered: radios[0]};
+        if (radios.filter(input => input.checked).length !== 1) return null;
+        const choice = choices[selected];
+        quizData.push(item);
+        if (!choice.correct) incorrectQuestions.push(item);
+        answers.push({
+            question: item.question,
+            selectedAnswerText: choice.text,
+            selectedAnswerIndex: selected,
+            wasCorrect: choice.correct,
+            correctAnswer: choices.find(answer => answer.correct).text,
+            explanation: choice.explanation
+        });
+    }
+    if (!quizData.length) return null;
+    const score = {
+        correct: quizData.length - incorrectQuestions.length,
+        total: quizData.length,
+        timestamp: new Date().toISOString()
+    };
+    return {quizData, answers, incorrectQuestions, score};
+}
+
+// Wraps a quiz's submit handler. It grades and saves the attempt, then calls the
+// original handler with it. The wrapper returns false, and the learner can submit
+// again, if the quiz is invalid, has unanswered questions, or could not be saved.
 export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
     return async function enhancedHandleQuizSubmit(event) {
         event.preventDefault();
@@ -307,90 +367,26 @@ export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
             sourcePageUrls = [];
         }
 
-        const selectedAnswers = quizForm.querySelectorAll('input[type="radio"]:checked');
-        const totalQuestions = quizForm.querySelectorAll('div.mb-8').length;
-        let correctCount = 0;
-        let incorrectQuestions = [];
+        const captured = captureAttempt(quizForm);
+        if (!captured) {
+            showPopover(quizForm, 'This quiz is incomplete or invalid. Generate a new quiz.', 'error');
+            return false;
+        }
+        if (captured.unanswered) {
+            showPopover(quizForm, 'Choose an answer for every question before submitting.', 'error');
+            captured.unanswered.focus();
+            return false;
+        }
+        const {incorrectQuestions, score, quizData, answers} = captured;
+        const radios = quizForm.querySelectorAll('input[type="radio"]');
+        radios.forEach(input => { input.disabled = true; });
 
-        // Collect quiz data and answers
-        const quizData = Array.from(quizForm.querySelectorAll('div.mb-8')).map(questionDiv => {
-            const questionElement = questionDiv.querySelector('h4');
-            if (!questionElement) {
-                console.warn('Question element not found in div:', questionDiv);
-                return null;
-            }
-            
-            return {
-                question: questionElement.textContent,
-                answers: Array.from(questionDiv.querySelectorAll('input[type="radio"]')).map(input => {
-                    const nextElement = input.nextElementSibling;
-                    const explanationElement = input.closest('li')?.querySelector('.explanation');
-                    
-                    if (!nextElement || !explanationElement) {
-                        console.warn('Missing elements for input:', {
-                            nextElement: !!nextElement,
-                            explanationElement: !!explanationElement
-                        });
-                        return null;
-                    }
-                    
-                    return {
-                        text: nextElement.textContent,
-                        correct: input.dataset.correct === 'true',
-                        explanation: explanationElement.textContent
-                    };
-                }).filter(answer => answer !== null)
-            };
-        }).filter(question => question !== null);
-
-        selectedAnswers.forEach((answer) => {
-            const correct = answer.dataset.correct === 'true';
-            const questionDiv = answer.closest('.mb-8');
-            
-            if (correct) {
-                correctCount++;
-            } else {
-                const questionElement = questionDiv.querySelector('h4');
-                if (questionElement) {
-                    incorrectQuestions.push({
-                        question: questionElement.textContent,
-                        answers: Array.from(questionDiv.querySelectorAll('input[type="radio"]')).map(input => {
-                            const nextElement = input.nextElementSibling;
-                            const explanationElement = input.closest('li')?.querySelector('.explanation');
-                            
-                            if (!nextElement || !explanationElement) {
-                                console.warn('Missing elements for incorrect answer input:', {
-                                    nextElement: !!nextElement,
-                                    explanationElement: !!explanationElement
-                                });
-                                return null;
-                            }
-                            
-                            return {
-                                text: nextElement.textContent,
-                                correct: input.dataset.correct === 'true',
-                                explanation: explanationElement.textContent
-                            };
-                        }).filter(answer => answer !== null)
-                    });
-                } else {
-                    console.warn('Question element not found for incorrect answer:', questionDiv);
-                }
-            }
-        });
-
-        const score = {
-            correct: correctCount,
-            total: totalQuestions,
-            timestamp: new Date().toISOString()
-        };
-
-        // Determine quiz type based on title
         const quizType = quizTitle.toLowerCase().includes('cumulative') ? 'cumulative' : 'section';
         
         try {
-            await persistQuizSubmission(incorrectQuestions, score, quizTitle, quizType, pageUrl, sourcePageUrls, quizData, selectedAnswers);
+            await persistQuizSubmission(incorrectQuestions, score, quizTitle, quizType, pageUrl, sourcePageUrls, quizData, answers);
         } catch (error) {
+            radios.forEach(input => { input.disabled = false; });
             console.error('Error saving quiz results:', error);
             showPopover(quizForm, 'Error saving quiz results', 'error');
             return false;
@@ -404,7 +400,7 @@ export function enhanceQuizSubmit(originalHandleQuizSubmit, quizForm, title) {
         } catch (error) {
             console.warn('Unable to update quiz counters:', error);
         }
-        originalHandleQuizSubmit.call(this, event);
+        originalHandleQuizSubmit.call(this, event, captured);
         return true;
     };
 }
@@ -413,10 +409,10 @@ export async function getQuizStats() {
     try {
         const dbManager = await initDB();
         const stats = await dbManager.getAll('quizStats');
-        const attempts = await dbManager.getAll('quizAttempts');
         
         return {
-            attempts: attempts.length,
+            // quizAttempts groups by day. quizStats stores each submitted quiz.
+            attempts: stats.length,
             totalCorrect: stats.reduce((sum, stat) => sum + stat.score.correct, 0),
             totalQuestions: stats.reduce((sum, stat) => sum + stat.score.total, 0),
             recentScores: stats.slice(-5),
@@ -431,7 +427,7 @@ export async function getQuizStats() {
 export async function getIncorrectQuestions() {
     try {
         const dbManager = await initDB();
-        const incorrectQuestions = await dbManager.getByKey('ongoingIncorrectQuestions', 'current'); // Match store name from db_configs_one.js and writer in updateIncorrectQuestions()
+        const incorrectQuestions = await dbManager.getByKey('ongoingIncorrectQuestions', 'current');
         
         return incorrectQuestions ? incorrectQuestions.questions : [];
     } catch (error) {
@@ -442,7 +438,6 @@ export async function getIncorrectQuestions() {
 
 export async function getChapterProgress() {
     try {
-        // Import the new chapterMap service
         const { getChapterProgress } = await import('./chapterMapService.js');
         return await getChapterProgress();
     } catch (error) {
@@ -451,7 +446,7 @@ export async function getChapterProgress() {
     }
 }
 
-async function saveQuizHistory(quizTitle, quizData, selectedAnswers, pageUrl = window.location.href, sourcePageUrls = [], storage = null) {
+async function saveQuizHistory(quizTitle, quizData, answers, score, pageUrl, sourcePageUrls, storage) {
     try {
         const dbManager = storage?.manager || await initDB();
         
@@ -463,47 +458,12 @@ async function saveQuizHistory(quizTitle, quizData, selectedAnswers, pageUrl = w
             attempts: []
         };
 
-        // Create new attempt entry
         const newAttempt = {
             ...metadata,
-            date: new Date().toISOString(),
-            answers: Array.from(selectedAnswers).map(answer => {
-                const questionDiv = answer.closest('.mb-8');
-                if (!questionDiv) {
-                    console.warn('Question div not found for answer:', answer);
-                    return null;
-                }
-                
-                const questionElement = questionDiv.querySelector('h4');
-                const nextElement = answer.nextElementSibling;
-                const correctInput = Array.from(questionDiv.querySelectorAll('input[type="radio"]'))
-                    .find(input => input.dataset.correct === 'true');
-                const explanationElement = answer.closest('li')?.querySelector('.explanation');
-                
-                if (!questionElement || !nextElement || !correctInput || !explanationElement) {
-                    console.warn('Missing DOM elements for answer:', {
-                        questionElement: !!questionElement,
-                        nextElement: !!nextElement,
-                        correctInput: !!correctInput,
-                        explanationElement: !!explanationElement
-                    });
-                    return null;
-                }
-                
-                return {
-                    question: questionElement.textContent,
-                    selectedAnswerText: nextElement.textContent,
-                    selectedAnswerIndex: parseInt(answer.value),
-                    wasCorrect: answer.dataset.correct === 'true',
-                    correctAnswer: correctInput.nextElementSibling?.textContent || 'Unknown',
-                    explanation: explanationElement.textContent
-                };
-            }).filter(answer => answer !== null),
-            score: {
-                correct: Array.from(selectedAnswers).filter(a => a.dataset.correct === 'true').length,
-                total: quizData.length
-            },
-            quizData: quizData
+            date: score.timestamp,
+            answers,
+            score: {correct: score.correct, total: score.total},
+            quizData
         };
 
         await updateQuizRecord(dbManager, 'quizHistory', metadata.quizId, existing => ({
@@ -533,33 +493,8 @@ async function getQuizHistory(quizTitle, pageUrl = window.location.href) {
     }
 }
 
-export async function getQuizHistoryStats() {
-    try {
-        const dbManager = await initDB();
-        const allHistory = await dbManager.getAll('quizHistory');
-        
-        return allHistory.map(history => ({
-            quizTitle: history.quizTitle,
-            quizId: history.quizId || history.id,
-            pageUrl: history.pageUrl || null,
-            totalAttempts: history.attempts.length,
-            averageScore: history.attempts.reduce((sum, attempt) => 
-                sum + (attempt.score.correct / attempt.score.total), 0) / history.attempts.length,
-            lastAttempt: history.attempts[history.attempts.length - 1]
-        }));
-    } catch (error) {
-        console.error('Error getting quiz history stats:', error);
-        throw error;
-    }
-}
-
-/**
- * Update quiz scores in enhanced table (handles both section and cumulative quizzes)
- * @param {string} quizTitle - The quiz title
- * @param {Object} score - The quiz score
- * @param {string} pageUrl - The current page URL
- * @param {string} quizType - The quiz type ('section' or 'cumulative')
- */
+// Records the result in cumulativeQuizScores. Despite the name, that store holds
+// the section and cumulative quiz history of each page.
 async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizType, storage = null) {
     try {
         const dbManager = storage?.manager || await initDB();
@@ -568,15 +503,11 @@ async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizTyp
         const passed = percentage >= 60;
         const isCumulative = quizType === 'cumulative';
         
-        // Get existing record for this URL
         await updateQuizRecord(dbManager, 'cumulativeQuizScores', normalizedUrl, existingRecord => {
-
             let quizRecord;
             if (existingRecord) {
-                // Update existing record
                 quizRecord = {
                     ...existingRecord,
-                    // Update with latest quiz data
                     lastQuizTitle: quizTitle,
                     lastQuizType: quizType,
                     lastQuizScore: {
@@ -586,14 +517,11 @@ async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizTyp
                         passed: passed
                     },
                     lastUpdated: new Date().toISOString(),
-                    // Track quiz history
                     quizHistory: existingRecord.quizHistory || [],
-                    // Update completion status
                     completedByCumulativeQuiz: Boolean(existingRecord.completedByCumulativeQuiz || (isCumulative && passed)),
                     cumulativeQuizTitle: isCumulative ? quizTitle : existingRecord.cumulativeQuizTitle
                 };
 
-                // Add to quiz history
                 quizRecord.quizHistory.push({
                     quizTitle: quizTitle,
                     quizType: quizType,
@@ -607,13 +535,11 @@ async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizTyp
                 });
 
             } else {
-                // Create new record
                 quizRecord = {
                     normalizedUrl: normalizedUrl,
                     originalUrl: pageUrl,
                     pageTitle: document.title || 'Untitled',
                     domain: new URL(pageUrl).hostname,
-                    // Current quiz data
                     lastQuizTitle: quizTitle,
                     lastQuizType: quizType,
                     lastQuizScore: {
@@ -622,10 +548,8 @@ async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizTyp
                         percentage: percentage,
                         passed: passed
                     },
-                    // Completion tracking
                     completedByCumulativeQuiz: isCumulative && passed,
                     cumulativeQuizTitle: isCumulative ? quizTitle : null,
-                    // Quiz history
                     quizHistory: [{
                         quizTitle: quizTitle,
                         quizType: quizType,
@@ -637,7 +561,6 @@ async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizTyp
                         },
                         completedAt: new Date().toISOString()
                     }],
-                    // Metadata
                     firstQuizAt: new Date().toISOString(),
                     lastUpdated: new Date().toISOString()
                 };
@@ -645,7 +568,6 @@ async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizTyp
 
             return quizRecord;
         }, storage?.transaction);
-        console.log(`✅ Quiz score recorded for: ${normalizedUrl} (${quizType}, ${percentage}%)`);
         
     } catch (error) {
         console.error('Error updating quiz score in enhanced table:', error);
@@ -653,18 +575,14 @@ async function updateQuizScoreInEnhancedTable(quizTitle, score, pageUrl, quizTyp
     }
 }
 
-/**
- * Update page completion status when a cumulative quiz is passed
- * @param {string} quizTitle - The cumulative quiz title
- * @param {Object} score - The quiz score
- */
+// Marks a page complete when its cumulative quiz is passed. The page must already
+// be in chapterMap.
 async function updatePageCompletionFromCumulativeQuiz(quizTitle, score, pageUrl, storage = null) {
     try {
         const dbManager = storage?.manager || await initDB();
         const passed = parseFloat((score.correct / score.total * 100).toFixed(2)) >= 60;
         
         if (!passed) {
-            console.log('Cumulative quiz not passed, no page completion update');
             return;
         }
         
@@ -674,7 +592,6 @@ async function updatePageCompletionFromCumulativeQuiz(quizTitle, score, pageUrl,
             : await dbManager.getByKey('chapterMap', normalizedUrl);
 
         if (matchingPage) {
-            // Create or update page completion record
             const completionData = {
                 id: `completion-${normalizedUrl}`,
                 pageUrl: normalizedUrl,
@@ -687,9 +604,8 @@ async function updatePageCompletionFromCumulativeQuiz(quizTitle, score, pageUrl,
             
             if (storage) await quizRequest(storage.transaction.objectStore('pageCompletions').put(completionData));
             else await dbManager.update('pageCompletions', completionData);
-            console.log(`✅ Page completion recorded for: ${matchingPage.title}`);
         } else {
-            console.warn(`⚠️ No matching page found for cumulative quiz: ${quizTitle}`);
+            console.warn(`No matching page found for cumulative quiz: ${quizTitle}`);
         }
         
     } catch (error) {
@@ -698,11 +614,7 @@ async function updatePageCompletionFromCumulativeQuiz(quizTitle, score, pageUrl,
     }
 }
 
-/**
- * Check if a page is completed by cumulative quiz
- * @param {string} pageUrl - The page URL to check
- * @returns {Promise<boolean>} - True if page is completed by cumulative quiz
- */
+// Returns undefined if the page has no quiz record, and false on a database error.
 export async function isPageCompletedByCumulativeQuiz(pageUrl) {
     try {
         const dbManager = await initDB();
@@ -715,91 +627,8 @@ export async function isPageCompletedByCumulativeQuiz(pageUrl) {
     }
 }
 
-/**
- * Get all pages completed by cumulative quizzes
- * @returns {Promise<Array>} - Array of completed pages
- */
-export async function getCompletedPagesByCumulativeQuiz() {
-    try {
-        const dbManager = await initDB();
-        const allRecords = await dbManager.getAll('cumulativeQuizScores');
-        return allRecords.filter(record => record.completedByCumulativeQuiz);
-    } catch (error) {
-        console.error('Error getting completed pages by cumulative quiz:', error);
-        return [];
-    }
-}
-
-/**
- * Get enhanced quiz statistics (both section and cumulative)
- * @returns {Promise<Object>} - Statistics about all quizzes
- */
-export async function getEnhancedQuizStats() {
-    try {
-        const dbManager = await initDB();
-        const allRecords = await dbManager.getAll('cumulativeQuizScores');
-        
-        // Calculate stats from quiz history
-        let totalAttempts = 0;
-        let cumulativeAttempts = 0;
-        let sectionAttempts = 0;
-        let cumulativePassed = 0;
-        let sectionPassed = 0;
-        let totalScore = 0;
-        
-        allRecords.forEach(record => {
-            if (record.quizHistory) {
-                record.quizHistory.forEach(quiz => {
-                    totalAttempts++;
-                    totalScore += quiz.score.percentage;
-                    
-                    if (quiz.quizType === 'cumulative') {
-                        cumulativeAttempts++;
-                        if (quiz.score.passed) cumulativePassed++;
-                    } else {
-                        sectionAttempts++;
-                        if (quiz.score.passed) sectionPassed++;
-                    }
-                });
-            }
-        });
-        
-        const stats = {
-            totalPages: allRecords.length,
-            totalAttempts: totalAttempts,
-            cumulativeAttempts: cumulativeAttempts,
-            sectionAttempts: sectionAttempts,
-            cumulativePassed: cumulativePassed,
-            sectionPassed: sectionPassed,
-            averageScore: totalAttempts > 0 ? totalScore / totalAttempts : 0,
-            completedPagesByCumulative: allRecords.filter(r => r.completedByCumulativeQuiz).length,
-            pagesWithSectionQuizzes: allRecords.filter(r => 
-                r.quizHistory && r.quizHistory.some(q => q.quizType === 'section')
-            ).length
-        };
-        
-        return stats;
-    } catch (error) {
-        console.error('Error getting enhanced quiz stats:', error);
-        return {
-            totalPages: 0,
-            totalAttempts: 0,
-            cumulativeAttempts: 0,
-            sectionAttempts: 0,
-            cumulativePassed: 0,
-            sectionPassed: 0,
-            averageScore: 0,
-            completedPagesByCumulative: 0,
-            pagesWithSectionQuizzes: 0
-        };
-    }
-}
-
-/**
- * Get cumulative quiz record for a specific page
- * @param {string} pageUrl - The page URL
- * @returns {Promise<Object|null>} - The cumulative quiz record or null
- */
+// Returns the page's quiz history record, undefined if there is none, or null on a
+// database error.
 export async function getCumulativeQuizRecord(pageUrl) {
     try {
         const dbManager = await initDB();
@@ -811,4 +640,4 @@ export async function getCumulativeQuizRecord(pageUrl) {
     }
 }
 
-export { getHighScore, getAllHighScores, saveQuizHistory, getQuizHistory };
+export { getHighScore, getAllHighScores, getQuizHistory };

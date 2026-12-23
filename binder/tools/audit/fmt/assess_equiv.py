@@ -5,7 +5,7 @@ assess_equiv.py — Before/after EQUIVALENCE diff for the fmt migration.
 This is the migration's value-equivalence gate. It does NOT reimplement cell
 execution — it reuses the existing audit stack:
 
-  * ``cell_exec.py``      — headless shared-namespace exec (matplotlib-safe)
+  * ``cell_exec``         — headless shared-namespace exec (matplotlib-safe)
   * ``audit_prose.py``    — exec cells + substitute ``{python}`` refs into prose
                             (the *composite* "value-in-prose" preview)
 
@@ -51,12 +51,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-# reuse the canonical exec + ref machinery (which uses cell_exec.py)
-from audit_prose import (  # noqa: E402
-    _exec_python_cells, _resolve_ref, INLINE_PY, CELL_START, CELL_END,
-)
-from visible_text import to_visible  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+from binder.cli.core.cell_exec import INLINE_PY, evaluate_qmd, qmd_blocks  # noqa: E402
+from binder.cli.core.visible_text import to_visible  # noqa: E402
 
 
 def collect_value_exports(ns: dict) -> dict:
@@ -74,7 +71,7 @@ def collect_value_exports(ns: dict) -> dict:
     return out
 
 
-def collect_prose_previews(lines: list[str], ns: dict) -> dict:
+def collect_prose_previews(lines: list[str], displays: dict) -> dict:
     """{ '<sorted refs>' -> visible composite } for every inline-ref prose line.
 
     Keyed by the *set of refs* (not line number) so the diff is stable under
@@ -83,22 +80,13 @@ def collect_prose_previews(lines: list[str], ns: dict) -> dict:
     (string ``6×`` → ``6`` + prose ``$\\times$``) compares equal.
     """
     out: dict[str, str] = {}
-    in_cell = False
-    for line in lines:
-        if CELL_START.match(line):
-            in_cell = True
-            continue
-        if in_cell and CELL_END.match(line):
-            in_cell = False
-            continue
-        if in_cell:
+    for kind, n, line in qmd_blocks(lines):
+        if kind != "prose":
             continue
         refs = INLINE_PY.findall(line)
         if not refs:
             continue
-        preview = line
-        for ref in refs:
-            preview = preview.replace(f"`{{python}} {ref}`", _resolve_ref(ref, ns))
+        preview = INLINE_PY.sub(lambda m: displays[n, m.start()], line)
         key = "+".join(sorted(refs))
         # multiple lines can share a ref-set; keep them distinct by appending
         base = key
@@ -119,11 +107,11 @@ def snapshot_file(qmd: Path) -> tuple[dict, dict, list]:
     """
     lines =qmd.read_text(encoding="utf-8").splitlines()
     try:
-        ns = _exec_python_cells(lines)
+        ns, displays = evaluate_qmd(lines)
     except RuntimeError as exc:
         return {}, {}, [str(exc)]
     values = collect_value_exports(ns)
-    prose = collect_prose_previews(lines, ns)
+    prose = collect_prose_previews(lines, displays)
     return values, prose, []
 
 

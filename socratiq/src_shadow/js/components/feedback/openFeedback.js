@@ -1,20 +1,11 @@
-// Remove the HTML import
-// import feedbackHtml from './feedback_modal.html'
-
-// Add the feedback modal HTML as a template literal
+// Feedback dialog of the Study tools. It shows a Google Form in an iframe that is
+// created when the dialog opens and removed when it closes.
 const feedbackHtml = `
 <!-- Modal Structure -->
 <div id="myModal" class="hidden fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center p-4">
   <div class="bg-white rounded-lg overflow-hidden shadow-xl transform transition-all sm:max-w-lg sm:w-full" style="background-color: var(--socratiq-bg, #ffffff); color: var(--socratiq-text, #1f2328);">
     <div class="px-4 pt-2 pb-1 sm:p-6 sm:pb-4" style="max-height: 500px;">
-      <iframe 
-        id="feedback-iframe" 
-        src="" 
-        width="100%" 
-        height="584" 
-        frameborder="0" 
-        marginheight="0" 
-        marginwidth="0">Loading…</iframe>
+      <div id="feedback-form"></div>
     </div>
     <div class="px-4 py-1 sm:px-6 sm:flex sm:flex-row-reverse">
       <button 
@@ -45,9 +36,9 @@ export function openFeedback(shadowRoot) {
     const openModalButton = shadowRoot.querySelector('#openModal-feedback');
     const closeModalButton = shadowRoot.querySelector('#closeModal');
     const modal = shadowRoot.querySelector('#myModal');
-    const iframe = shadowRoot.querySelector('#feedback-iframe');
+    const form = shadowRoot.querySelector('#feedback-form');
 
-    if (!openModalButton || !modal) return;
+    if (!openModalButton || !modal || !form) return;
 
     const handleKeydown = (e) => {
         if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
@@ -55,29 +46,34 @@ export function openFeedback(shadowRoot) {
         }
     };
 
-    // Function to close modal
     const closeModal = () => {
         modal.classList.add('hidden');
+        form.replaceChildren();
+        openModalButton.focus();
         document.removeEventListener('keydown', handleKeydown);
     };
 
-    // Open modal
     openModalButton.addEventListener('click', (e) => {
         e.preventDefault();
-        if (iframe && !iframe.getAttribute('src')) {
+        if (!form.firstChild) {
+            const iframe = document.createElement('iframe');
+            iframe.id = 'feedback-iframe';
+            iframe.title = 'SocratiQ feedback on Google Forms';
+            iframe.referrerPolicy = 'no-referrer';
+            iframe.style.cssText = 'width:100%;height:min(60dvh,450px);border:0';
             iframe.src = "https://docs.google.com/forms/d/e/1FAIpQLSeK8RXgc6kbT1IbWVLjyUhwowp3x1ySbAjUQQqztdDs5ccmmQ/viewform?embedded=true";
+            form.append(iframe);
         }
         modal.classList.remove('hidden');
         document.removeEventListener('keydown', handleKeydown);
         document.addEventListener('keydown', handleKeydown);
     });
 
-    // Close with close button
     if (closeModalButton) {
         closeModalButton.addEventListener('click', closeModal);
     }
 
-    // Close when clicking outside modal
+    // A click on the backdrop closes the dialog.
     modal.addEventListener('click', (e) => {
         if (e.target === modal) {
             closeModal();

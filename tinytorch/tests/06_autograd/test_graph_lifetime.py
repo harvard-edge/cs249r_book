@@ -44,3 +44,12 @@ def test_scalar_seed_and_recomputed_graph_remain_supported():
     (x * 2).backward(3.0)
     (x * 4).backward()
     np.testing.assert_array_equal(x.grad, 10.0)
+
+
+def test_leaving_an_inner_no_grad_keeps_the_outer_one_active():
+    x = Tensor(np.array([1.0, 2.0]), requires_grad=True)
+    with tinytorch.core.autograd.no_grad():
+        with tinytorch.core.autograd.no_grad():
+            pass
+        y = x * 3
+    assert not y.requires_grad

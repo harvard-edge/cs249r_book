@@ -225,13 +225,38 @@ body.quarto-dark .slide-summary-note { color: #a0a0a0; }
 </div>
 </details>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<!-- 2026-12-18: PDF.js comes from cdnjs, so the browser checks both files
+     against these SRI hashes (cdnjs's published values, matched by hashing
+     the files locally) and refuses altered bytes. The worker is fetched with
+     the same check and started from a blob URL, because a Worker URL cannot
+     carry an integrity attribute. Upgrading PDF.js means updating all four. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
+        integrity="sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="
+        crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script>
 (function() {
   if (window.slideViewersInitialized) return;
   window.slideViewersInitialized = true;
 
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  // Fetched once, when the first deck opens; a stalled download is cut off so
+  // the viewer falls back to its download link instead of loading forever.
+  var WORKER_TIMEOUT_MS = 30000;
+  var workerReady = null;
+  function loadWorker() {
+    if (workerReady) return workerReady;
+    var controller = new AbortController();
+    var timer = setTimeout(function() { controller.abort(); }, WORKER_TIMEOUT_MS);
+    workerReady = fetch('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js', {
+      integrity: 'sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw==',
+      mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal
+    }).then(function(response) {
+      if (!response.ok) throw new Error('PDF.js worker: HTTP ' + response.status);
+      return response.blob();
+    }).then(function(blob) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+    }).finally(function() { clearTimeout(timer); });
+    return workerReady;
+  }
 
   window.slideViewers = {};
 
@@ -242,32 +267,41 @@ body.quarto-dark .slide-summary-note { color: #a0a0a0; }
     const canvas = document.getElementById('slide-canvas-' + id);
     const ctx = canvas.getContext('2d');
 
+    function showFailure() {
+      viewer.rendering = false;
+      canvas.style.display = 'none';
+      var el = document.getElementById('slide-loading-' + id);
+      el.style.display = '';
+      el.classList.add('slide-loading-failed');
+      el.innerHTML = 'The slide viewer could not load the deck. <a href="' + pdfUrl + '" style="color:#f97316;">Download the slides (PDF)</a>';
+    }
+
     function render(num) {
       viewer.rendering = true;
       viewer.pdf.getPage(num).then(function(page) {
         const viewport = page.getViewport({scale: viewer.scale});
         canvas.height = viewport.height;
         canvas.width = viewport.width;
-        page.render({canvasContext: ctx, viewport: viewport}).promise.then(function() {
-          viewer.rendering = false;
-          if (viewer.pending !== null) { render(viewer.pending); viewer.pending = null; }
-        });
-      });
+        return page.render({canvasContext: ctx, viewport: viewport}).promise;
+      }).then(function() {
+        viewer.rendering = false;
+        if (viewer.pending !== null) { const next = viewer.pending; viewer.pending = null; render(next); }
+      }).catch(showFailure);
       document.getElementById('slide-num-' + id).textContent = num;
       document.getElementById('slide-progress-' + id).style.width = (num / viewer.pdf.numPages * 100) + '%';
     }
 
     function queue(num) { if (viewer.rendering) viewer.pending = num; else render(num); }
 
-    pdfjsLib.getDocument(pdfUrl).promise.then(function(pdf) {
+    loadWorker().then(function() {
+      return pdfjsLib.getDocument(pdfUrl).promise;
+    }).then(function(pdf) {
       viewer.pdf = pdf;
       document.getElementById('slide-count-' + id).textContent = pdf.numPages;
       document.getElementById('slide-loading-' + id).style.display = 'none';
       canvas.style.display = 'block';
       render(1);
-    }).catch(function() {
-      var el = document.getElementById('slide-loading-' + id); el.classList.add('slide-loading-failed'); el.innerHTML = 'The slide viewer could not load the deck. <a href="' + pdfUrl + '" style="color:#f97316;">Download the slides (PDF)</a>';
-    });
+    }).catch(showFailure);
 
     viewer.queue = queue;
   };
@@ -281,7 +315,7 @@ body.quarto-dark .slide-summary-note { color: #a0a0a0; }
 
   window.slideZoom = function(id, delta) {
     const v = window.slideViewers[id];
-    if (!v) return;
+    if (!v || !v.pdf) return;
     v.scale = Math.max(0.5, Math.min(3, v.scale + delta));
     v.queue(v.page);
   };

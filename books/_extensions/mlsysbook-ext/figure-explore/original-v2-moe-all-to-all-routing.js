@@ -19,6 +19,9 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
   art.setAttribute('role', 'img');
   art.setAttribute('aria-label', 'How does each expert result find its original token? Original chapter diagram with live token routing.');
   const overlay = el('g', { 'data-v2c-overlay': '' });
+  const dispatchRoute = art.querySelector('path[d="M180,89 H190 L295,269 H305"]');
+  const returnRoute = art.querySelector('path[d="M455,269 H465 L570,89 H580"]');
+  if (!dispatchRoute || !returnRoute) throw Error('Expert route geometry changed');
   const moving = el('g', { 'aria-hidden': 'true' });
   const focusGuard = el('rect', { x: 28, y: 26, width: 704, height: 388, fill: 'none', stroke: 'none', 'data-mlsys-focus': '' });
   art.append(overlay, moving, focusGuard);
@@ -53,7 +56,7 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
   status.setAttribute('aria-live', 'polite');
   const note = document.createElement('p');
   note.className = 'v2c-reading';
-  note.textContent = 'Amber highlights token a on the verified chapter diagram while all 16 tokens conserve their origin metadata across Dispatch and Return AllToAll.';
+  note.textContent = 'Amber follows token a. The saved source rank and slot identify where each expert output belongs.';
   let mounted = false, stageNode = null;
   function camera(x) {
     if (!stageNode || stageNode.clientWidth >= 540) { if (stageNode) stageNode.scrollLeft = 0; return; }
@@ -62,11 +65,11 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
   }
 
   const steps = [
-    { label: 'Tokens at their owners', description: 'In column 1 (Tokens / top-1 gate), each of the 4 ranks holds 4 sequence tokens (16 tokens a–p total). Each rank’s top-1 gate selects 1 destination expert per token and records its routing metadata: on Rank 0, amber-highlighted token a in slot 0 selects Expert 2.' },
+    { label: 'Tokens at their owners', description: 'Token a starts in the first slot on rank 0. The gate selects expert 2 for it, and the router records the source rank and slot for the return trip.' },
     { label: 'Dispatch to expert ranks', description: `Dispatch groups tokens by their selected expert. Of the ${labels.length} tokens, ${remoteCount} change ranks. The ${localLabels.length} tokens ${localLabels.join(', ')} stay on their own rank. Token a crosses from rank 0 to expert 2, where it joins h, j, and o.` },
-    { label: 'Expert computation', description: 'In the center column (Expert FFNs), each of the 4 experts runs its feed-forward network locally on its 4 dispatched tokens (a–p → a′–p′). At Expert 2, input token a is transformed into expert activation a′ while retaining its origin metadata (Rank 0, slot a).' },
+    { label: 'Expert computation', description: 'Expert 2 runs its feed-forward network on its local batch. The amber tile changes from a to a′. Its value has changed, but its recorded destination for the return trip is still the first slot on rank 0.' },
     { label: 'Inverse return', description: `The return exchange restores each output to its original sequence slot. The ${remoteCount} remote outputs cross back, including a′ from expert 2 to rank 0. The ${localLabels.length} outputs whose experts are local stay on their original ranks.` },
-    { label: 'Combine at origin', description: 'In the right column (Combine / gate-weighted sum), each of the 4 ranks multiplies its 4 returned expert outputs by their saved gating weights (on Rank 0, y_a = gate₂(a) × a′), restoring original sequence order after 2 AllToAll collectives.' }
+    { label: 'Combine at origin', description: 'The outputs are already in their original slots. In this top-1 example, rank 0 multiplies a′ by the gate weight for expert 2 to produce the first output, yₐ.' }
   ];
 
   const controller = window.MLSysOriginalPlayer.create({
@@ -104,14 +107,8 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
       }
       if (index >= 3) overlay.append(el('rect', { x: 26, y: 68, width: 434, height: 352, fill: '#ffffff', 'fill-opacity': '0.45' }));
 
-      // Highlight token a's route across the AllToAll bands
-      const a0 = origin(0), a1 = expert(0), a2 = returned(0);
-      if (index >= 1) {
-        overlay.append(el('line', { x1: 180, y1: a0[1], x2: 305, y2: a1[1], stroke: '#d97706', 'stroke-width': 2.5 }));
-      }
-      if (index >= 3) {
-        overlay.append(el('line', { x1: 455, y1: a1[1], x2: 580, y2: a2[1], stroke: '#d97706', 'stroke-width': 2.5 }));
-      }
+      dispatchRoute.style.opacity = index >= 1 && index <= 2 ? '1' : '.24';
+      returnRoute.style.opacity = index >= 3 ? '1' : '.24';
 
       // Render live 16 tokens in their exact verified SVG slots
       labels.forEach((lbl, i) => {
@@ -130,7 +127,7 @@ window.MLSysFigureLessons['original-v2-moe-all-to-all-routing'] = async (root, c
       const colX = index === 0 ? 28 : index <= 2 ? 303 : 578;
       overlay.append(el('rect', { x: colX, y: 72, width: 154, height: 346, rx: 5, fill: 'none', stroke: index === 4 ? '#16a34a' : '#d97706', 'stroke-width': 2.2 }));
 
-      status.textContent = `Token a · ${index === 0 ? 'Rank 0, slot a → gate selects Expert 2' : index === 1 ? 'dispatched to Expert 2' : index === 2 ? 'a′ = Expert 2(a), retaining origin Rank 0 / slot a' : index === 3 ? 'a′ returned to Rank 0 / slot a' : 'Rank 0 combines y_a = gate₂(a) × a′'}. All ${labels.length} token identities conserved.`;
+      status.textContent = `Token a · ${index === 0 ? 'Rank 0, slot 0 → gate selects Expert 2' : index === 1 ? 'dispatched to Expert 2' : index === 2 ? 'a′ = Expert 2(a), retaining origin Rank 0 / slot 0' : index === 3 ? 'a′ returned to Rank 0 / slot 0' : 'Rank 0 combines y_a = gate₂(a) × a′'}. All ${labels.length} token identities conserved.`;
       camera(index === 0 ? 105 : index <= 2 ? 380 : 655);
     },
     transition({ from, to, onFrame }) {

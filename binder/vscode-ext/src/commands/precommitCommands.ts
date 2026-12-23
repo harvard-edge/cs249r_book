@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { PRECOMMIT_QMD_FILE_FIXERS } from '../constants';
+import { loadPrecommitConfig } from '../utils/precommitConfig';
 import { getRepoRoot } from '../utils/workspace';
 import { runBookCommand } from '../utils/terminal';
 import type { PrecommitStatusManager } from '../validation/precommitStatusManager';
@@ -9,9 +10,9 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-/** Extract hook id from pre-commit command, e.g. "pre-commit run codespell --all-files" -> "codespell" */
+/** Extract hook id from pre-commit command, including optional ``--hook-stage <stage>``. */
 function parseHookIdFromCommand(command: string): string | null {
-  const match = command.match(/pre-commit run ([a-zA-Z0-9_-]+)/);
+  const match = command.match(/pre-commit run (?:--hook-stage \S+\s+)?([a-zA-Z0-9_-]+)/);
   return match?.[1] ?? null;
 }
 
@@ -81,7 +82,11 @@ export function registerPrecommitCommands(
     }),
 
     vscode.commands.registerCommand('mlsysbook.precommitRunFixersCurrentFile', async () => {
-      for (const fixer of PRECOMMIT_QMD_FILE_FIXERS) {
+      const dynamicFixers = loadPrecommitConfig(root)?.qmdFileFixers;
+      const fixers = dynamicFixers && dynamicFixers.length > 0
+        ? dynamicFixers
+        : PRECOMMIT_QMD_FILE_FIXERS;
+      for (const fixer of fixers) {
         await runHookCurrentFile(fixer.hookId, `Current-file fixer: ${fixer.label}`);
       }
     }),

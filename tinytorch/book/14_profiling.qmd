@@ -24,7 +24,7 @@ with profile(activities=[ProfilerActivity.CPU], record_shapes=True) as prof:
 print(prof.key_averages().table(sort_by="cpu_time_total", row_limit=5))
 ```
 
-Underneath that profiling report, the systems profiler tracks the fundamental physical reality of computation:
+Three kinds of accounting help explain why an operation takes as long as it does:
 
 1. **Operator runtime attribution:** The profiler hooks into dispatcher call-sites to measure the wall-clock execution time and kernel launch overheads of individual layers and functions.
 2. **Memory traffic accounting:** The engine tracks buffer allocations, peak memory residency, and memory deallocations, distinguishing persistent parameter storage from transient activation buffers.
@@ -109,7 +109,7 @@ For a large weight matrix and a small number of rows, the weight reads can domin
 *The Roofline model: operational intensity separates the memory-bound bandwidth slope from the compute-bound peak ceiling.*
 :::
 
-In production performance analysis, tools like NVIDIA Nsight Compute and Intel Advisor evaluate kernel efficiency by plotting operations onto the **Roofline model**. By comparing floating-point work against the memory traffic required by an operator, this diagnostic framework reveals whether execution is bottlenecked by the memory bus or by compute pipelines. Their ratio summarizes the balance between these costs. **Arithmetic intensity** is the FLOPs an operation performs per byte it moves:
+In production performance analysis, tools like NVIDIA Nsight Compute and Intel Advisor evaluate kernel efficiency by plotting operations onto the **Roofline model**. By comparing floating-point work against the memory traffic required by an operator, this diagnostic framework reveals whether execution is bottlenecked by the memory bus or by compute pipelines. The $4096 \times 4096$ weight from The Problem shows the balance between the two. One row needs $33.6$ million FLOPs and reads $67.1$ million bytes of weights, half a FLOP for each byte. Sixteen rows need $537$ million FLOPs and read the same weights, eight FLOPs for each byte. **Arithmetic intensity** is the FLOPs an operation performs per byte it moves:
 
 $$I = \frac{F}{Q} \quad \text{(FLOPs per byte)}$$
 
@@ -144,7 +144,7 @@ Consider the reference `TinyGPT` configuration ($d_{\text{model}}=128$, $n_{\tex
 
 Per block, the projection weights total $12 d^2 = 196{,}608$ floats, or about $786\text{ KB}$ in FP32; across $L=4$ blocks, $12 L d^2 = 786{,}432$ floats, or about $3.15\text{ MB}$. Per block, these weights dominate activation traffic when batch size is 1:
 
-- **Autoregressive Decode ($S=1$)**: A single new token processes each weight matrix once. Per block, arithmetic is $2 \times 1 \times 196,608 \approx 3.93 \times 10^5$ FLOPs, and memory traffic is dominated by reading that block's $786\text{ KB}$ of weights.
+- **Autoregressive Decode ($S=1$)**: A single new token passes through each weight matrix once. In cached decoding, attention would also read the earlier keys and values, which this count leaves out. Per block, arithmetic is $2 \times 1 \times 196,608 \approx 3.93 \times 10^5$ FLOPs, and memory traffic is dominated by reading that block's $786\text{ KB}$ of weights.
   $$I_{\text{decode}} \approx \frac{3.93 \times 10^5\text{ FLOPs}}{7.86 \times 10^5\text{ Bytes}} \approx 0.50\text{ FLOP/B}$$
   At $0.50\text{ FLOP/B}$, execution sits deeply in the memory-bound slope of the roofline.
 
@@ -227,7 +227,7 @@ Read the ownership rule first. The method starts `tracemalloc` only if no caller
 
 The activation estimate uses the actual input and output array sizes. If the output shares the input buffer, `np.shares_memory` prevents counting that buffer twice. The traced peak minus the baseline estimates newly allocated bytes. Existing parameter storage is then added, because those weights remain live during the pass. Subtracting the baseline first also avoids counting already-traced parameters twice when a caller started tracing earlier.
 
-For example, 16 MB of existing parameters and a new 4 MB output require at least 20 MB of live storage, even if the input is tiny. Taking the larger of 16 and 4 would miss their simultaneous lifetime. The method instead adds existing parameters to new allocations, then uses `max` to keep the result at least as large as the known parameters plus boundary activations. All these MB values use the profiler's binary scaling.
+For example, 16 MB of existing parameters and a new 4 MB output require at least 20 MB of live storage, even if the input is tiny. Taking the larger of 16 and 4 would miss their simultaneous lifetime. The method instead adds existing parameters to new allocations, then uses `max` to keep the result at least as large as the known parameters plus boundary activations. All these MB values use the profiler's decimal scaling, $10^6$ bytes per MB.
 
 The `finally` block stops only a tracing session this call started, including when `forward` raises. A caller's earlier allocation peak can still inflate the result because the method preserves that session's history. The report is an estimate of model-related live storage, not total process memory or a count of bytes transferred from main memory. `memory_efficiency` divides the estimated useful storage by that peak; it is not hardware utilization.
 
@@ -237,13 +237,13 @@ The entry point must keep the origins of its numbers visible. FLOPs come from sh
 
 {{< include _listings/14_profiling/compute_derived_metrics.qmd >}}
 
+The first rate divides estimated batch FLOPs by measured batch time, reporting computational throughput in GFLOP/s. The second divides reported peak resident storage by that time and labels the result `memory_bandwidth_mbs`. Despite its name, that rate does not measure physical DRAM bus traffic. Physical hardware bus traffic (captured via hardware performance monitoring units like Linux `perf` or NVIDIA Nsight) tracks actual 64-byte cache lines crossing between processor caches and physical DRAM pins. If an operation reuses data residing entirely inside L1/L2 caches, physical DRAM traffic is virtually zero despite high memory operations. Conversely, if successive unfused operators flush and re-read arrays from DRAM, physical bus traffic can far exceed resident peak footprint. The helper also divides achieved GFLOP/s by an assumed nominal ceiling of 100 GFLOP/s, clamping the result to one. That `computational_efficiency` field provides an illustrative baseline rather than a measured percentage of a specific machine's hardware capacity.
+
 ::: {.column-margin}
 ![](assets/images/diagrams/14_profiling-margin-traffic-vs-footprint.svg){width="100%" fig-alt="Margin card contrasting resident memory footprint against cumulative DRAM bus traffic."}
 
 *Capacity vs. Traffic: Resident footprint dictates peak memory residency and out-of-memory limits, while memory bus traffic governs transfer latency along the roofline slope.*
 :::
-
-The first rate divides estimated batch FLOPs by measured batch time, reporting computational throughput in GFLOP/s. The second divides reported peak resident storage by that time and labels the result `memory_bandwidth_mbs`. Here we must dissect a critical systems distinction: this metric measures **resident allocation velocity**, not physical DRAM memory bus traffic. Physical hardware bus traffic (captured via hardware performance monitoring units like Linux `perf` or NVIDIA Nsight) tracks actual 64-byte cache lines crossing between processor caches and physical DRAM pins. If an operation reuses data residing entirely inside L1/L2 caches, physical DRAM traffic is virtually zero despite high memory operations. Conversely, if successive unfused operators flush and re-read arrays from DRAM, physical bus traffic can far exceed resident peak footprint. The helper also divides achieved GFLOP/s by an assumed nominal ceiling of 100 GFLOP/s, clamping the result to one. That `computational_efficiency` field provides an illustrative baseline rather than a measured percentage of a specific machine's hardware capacity.
 
 {{< include _listings/14_profiling/analyze_bottleneck.qmd >}}
 
@@ -299,7 +299,7 @@ Take the `TinyGPT` that [Synthesis II](synthesis_02.qmd#sec-milestone-2) trained
 
 : Parameter count of a four-block TinyGPT with $D = 128$, a 1,000-token vocabulary, and a 256-position table, counted as @sec-transformers builds it, with a learned position table, biases on the four projections, and none on the head. {#tbl-tinygpt-params tbl-colwidths="[34,44,22]"}
 
-At four bytes per parameter that is 4,328,448 bytes, which the profiler reports as 4.13 MB. This is storage, not $Q$: a lookup need not read its whole table, while temporary activations can be read and written several times.
+At four bytes per parameter that is 4,328,448 bytes, which the profiler reports as 4.33 MB. This is storage, not $Q$: a lookup need not read its whole table, while temporary activations can be read and written several times.
 
 FLOPs depend on the row count. Each block has six Linear layers whose in-times-out products sum to $4 \times 128^2 + 2 \times 128 \times 512 = 196{,}608$, so one row through one block costs $2 \times 196{,}608 = 393{,}216$ FLOPs in Linear layers, plus the attention products. One row through the head costs $2 \times 128 \times 1000 = 256{,}000$. Compare a one-token input ($B = 1$, $S = 1$) with a 64-token prompt ($B = 1$, $S = 64$). Both are ordinary uncached forward passes.
 
@@ -314,7 +314,7 @@ FLOPs depend on the row count. Each block has six Linear layers whose in-times-o
 
 : FLOP counts and boundary-storage accounting for TinyGPT at two sequence lengths. The last row is a footprint ratio, not measured arithmetic intensity. {#tbl-tinygpt-intensity tbl-colwidths="[46,27,27]"}
 
-The longer input increases counted arithmetic by about 68.5 times, while this storage total increases by about 5.8 percent. The table deliberately excludes intermediate activations. Its last row checks the ratio of two known counts; it cannot place the model on a main-memory roofline. That would require a traffic estimate accounting for lookup rows, intermediate arrays, and reuse. The arithmetic in the listing below verifies the table without executing a forward pass. In line 1, dimensions `D, V, L, P = 128, 1000, 4, 256` define the TinyGPT configuration. Lines 2 to 6 express the analytical parameter formulas, verified by `assert params == 1_082_112` in line 7. The loop in lines 9 to 14 evaluates total FLOPs and storage footprint across prompt lengths $S=1$ and $S=64$, printing the ratios $0.42$ and $27.42$ matching @tbl-tinygpt-intensity.
+The longer input increases counted arithmetic by about 68.5 times, while this storage total increases by about 5.8 percent. The table deliberately excludes intermediate activations. Its last row checks the ratio of two known counts; it cannot place the model on a main-memory roofline. That would require a traffic estimate accounting for lookup rows, intermediate arrays, and reuse. The arithmetic in the listing below verifies the table without executing a forward pass. In line 1, dimensions `D, V, L, P = 128, 1000, 4, 256` define the TinyGPT configuration. Lines 2 to 6 express the analytical parameter formulas, verified by `assert params == 1_082_112` in line 7. The loop in lines 9 to 14 evaluates total FLOPs and storage footprint across prompt lengths $S=1$ and $S=64$, printing the ratios $0.42$ and $27.36$ matching @tbl-tinygpt-intensity.
 
 The same counts say when attention's quadratic term takes over. Per block, the two attention products cost $4S^2D$ FLOPs, the four projections $8SD^2$, and the MLP $16SD^2$. The products overtake the projections when $S > 2D$, the MLP when $S > 4D$, and all six Linear layers together when $S > 6D$. For TinyGPT's $D = 128$, those thresholds are 256, 512, and 768 tokens, and its 256-position table stops the model at the first one, so Linear layers dominate every configuration it can run. At $S = 64$ the attention products are under 8 percent of the block arithmetic in @tbl-tinygpt-intensity. A model with $D = 4096$ reaches the all-Linear threshold at 24,576 tokens, so whether attention dominates depends on the context the model actually runs at, not on the architecture alone.
 

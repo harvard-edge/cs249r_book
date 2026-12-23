@@ -8,7 +8,7 @@
 These are the SAME network architectures you built in earlier milestones:
 - Perceptron: Milestone 01 (1958 Rosenblatt)
 - DigitMLP: Milestone 03 (1986 Rumelhart)
-- SimpleCNN: Milestone 04 (1998 LeCun)
+- SimpleCNN: a small two-layer CNN in the style of Milestone 04 (1998 LeCun)
 - MinimalTransformer: Milestone 05 (2017 Vaswani)
 - TinyGPT: Milestone 05 (2017/2018 Decoder-only Transformer)
 
@@ -121,7 +121,7 @@ class DigitMLP:
 
 class SimpleCNN:
     """
-    Simple CNN for digit classification from Milestone 04.
+    Small two-layer CNN for digit classification, in the style of Milestone 04.
 
     Architecture: Conv(1→4) → ReLU → MaxPool → Conv(4→8) → ReLU → MaxPool → Linear → 10
 

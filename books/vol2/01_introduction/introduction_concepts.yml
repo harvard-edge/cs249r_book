@@ -18,6 +18,7 @@ concept_map:
     - Governance as the fleet control plane
     - CAP choice under partition
     - Warehouse-scale computer
+    - Displacement of overhead
   claims:
     Scale moment: 'Leaving one machine is a discontinuity, not an extrapolation: the binding constraint moves from
       the local memory wall to the network and then the energy wall while component failure becomes routine, so
@@ -25,21 +26,20 @@ concept_map:
     Synchronous tight coupling: Synchronous training advances one shared model state through a barrier every step,
       so a persistent slowdown on one critical-path worker becomes a step penalty for all, and recovery must restore
       mutually consistent state across every participant rather than re-execute one task.
-    Scaling laws as the demand curve: Loss falls as a power law toward an irreducible floor, so each equal quality
-      gain multiplies the resource by a fixed factor, a predictable but sublinear return that keeps organizations
-      buying each further order of magnitude of fleet.
-    Reliability gap: A job that needs all N components at once has availability a^N, so 99.9 percent nodes give
-      37 percent all-up at 1,000 nodes, and one more nine only postpones the collapse, which makes resilience rather
-      than prevention the objective.
-    Communication intensity: 'Bytes moved across the network per local operation is the fleet analog of arithmetic
-      intensity: below the fabric balance point scaling is easy, above it bisection bandwidth binds, and byte-reducing
-      methods change it while overlap only hides exposed time.'
+    Scaling laws as the demand curve: Under a fitted power law, each equal fractional reduction in loss above the irreducible floor requires
+      multiplying the resource by the same factor, which grows as the scaling exponent shrinks.
+    Reliability gap: A job that needs all N independent components at once has availability a^N when each has availability
+      a, so 1,000 nodes at 99.9 percent availability give about 37 percent all-up availability and make
+      recovery essential.
+    Communication intensity: When network bytes per local operation exceed the per-worker fabric balance point, transfers take
+      longer than local compute and can saturate the bisection if traffic crosses it, while overlap hides
+      time without reducing bytes.
     C3 taxonomy: Distributed execution time divides into Compute, Communication, and Coordination, each leaving
       different evidence (utilization and memory counters, link and collective timing, barrier waits and recovery
       records), and relieving one moves the bottleneck to another.
-    Fleet Law: Distributed step time is T_compute/N + T_comm(N) + T_sync(N) - T_overlap, so adding devices shrinks
-      only the compute term while communication and synchronization persist, and scaling efficiency T_1/(N T_N)
-      shows which term binds.
+    Fleet Law: Distributed step time is T_compute/N + T_comm(N) + T_sync(N) - T_overlap, so scaling efficiency
+      T_1/(N T_N) measures how closely the fleet approaches ideal scaling and the time breakdown identifies
+      which term binds.
     Fleet stack: The fleet is eight rows in four bands (infrastructure, distribution, serving, governance) in which
       capabilities fixed lower constrain choices above, so the stack locates where a decision belongs while C3 says
       what it costs in time.
@@ -56,13 +56,15 @@ concept_map:
     Governance as the fleet control plane: At billions of users governance is the control plane that decides what
       the fleet may optimize and deploy, built from security, lineage-based auditability, and responsible-AI requirements
       held as operational invariants with owners and evidence.
-    CAP choice under partition: When a worker becomes unreachable, a distributed training system must either wait
-      for it and keep one current shared state (synchronous training halts) or proceed without it on stale or
-      divergent state (asynchronous and federated training), the training analog of the consistency-availability
-      choice that the CAP theorem forces under a network partition.
+    CAP choice under partition: In a training analogy to CAP, synchronous updates pause until an unreachable required worker returns
+      or is replaced, while asynchronous and federated training can continue with stale or temporarily
+      divergent state.
     Warehouse-scale computer: A tightly coupled data-center fleet is one computer, in which the network fabric acts as
       the system bus, distributed storage as the local disk, and the orchestrator as the operating system, so power,
       cooling, and bisection bandwidth become first-order design constraints.
+    Displacement of overhead: Reducing one C3 overhead can relocate cost to another, as asynchronous training trades
+      barrier time for gradient staleness and pipeline parallelism trades communication exposure for bubble time,
+      so an optimization is judged by the whole step decomposition rather than by the term it targets.
   previews:
     - concept: Per-request compute budget
       owner: 10_inference
@@ -162,11 +164,9 @@ concept_map:
     - Data Poisoning
   formulas:
     - \mathcal{L}(N) = A N^{-\alpha} + B
-    - \text{MTBF}_{\text{system}} = \frac{\text{MTTF}_{\text{component}}}{N}
     - A_{\text{job}} = (A_{\text{component}})^N
     - \text{CI} = \frac{\text{Bytes Transferred (Network)}}{\text{FLOPs Executed (Local)}}
     - C \approx 6 N D
-    - \text{Ring AllReduce traffic} \approx \frac{2(N-1)}{N} \times \text{gradient tensor size}
     - T_{\text{step}}(N) = \frac{T_{\text{compute}}}{N} + T_{\text{comm}}(N) + T_{\text{sync}}(N) - T_{\text{overlap}}
     - f_{\text{compute}} = \frac{T_{\text{compute}}/N}{T_{\text{step}}(N)}
     - \rho_{\text{energy}} = \frac{O_{\text{useful}}}{E_{\text{compute}} + E_{\text{cooling}} + E_{\text{network}}}
@@ -221,9 +221,8 @@ concept_map:
       evidence:
       - chapter: 01_introduction
         concept: Scaling laws as the demand curve
-        quote: Loss falls as a power law toward an irreducible floor, so each equal quality gain multiplies the
-          resource by a fixed factor, a predictable but sublinear return that keeps organizations buying each
-          further order of magnitude of fleet.
+        quote: Under a fitted power law, each equal fractional reduction in loss above the irreducible floor
+          requires multiplying the resource by the same factor, which grows as the scaling exponent shrinks.
       - chapter: 01_introduction
         concept: Scale moment
         quote: 'Leaving one machine is a discontinuity, not an extrapolation: the binding constraint moves from
@@ -270,6 +269,13 @@ concept_map:
 
   learner_graph:
     schema_version: 1
+    field_example:
+      question: 'Why can adding workers yield little speedup when the global batch stays fixed?'
+      links:
+        - relationship: rel.communication-intensity.parallel-efficiency
+          section: sec-vol2-introduction-ci-ratio
+          quote: 'Past that balance point, network transfers take longer than the local computation they accompany.'
+          context: 'Each replica processes fewer examples but still exchanges gradients for the same model, leaving less computation to hide the transfer.'
     concepts:
     - id: vol2.fleet.step-time
       label: Distributed step time
@@ -283,7 +289,7 @@ concept_map:
       summary: Network bytes transferred per unit of local computation for a specified distributed workload.
       section: sec-vol2-introduction-ci-ratio
     - id: vol2.fleet.scaling-laws
-      label: Empirical scaling laws
+      label_from: mlsys.scaling-laws
       teaches: Scaling laws as the demand curve
       summary: Empirical relationships between model loss and training resources within a fitted regime.
       section: sec-vol2-intro-ai-scaling-laws-a043

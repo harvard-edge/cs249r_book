@@ -24,12 +24,12 @@ OUT = Path(__file__).parent
 
 # (pdf, page, dpi, box as page fractions, output name)
 CROPS = [
-    ("nhtsa_pe16007.pdf", 12, 200, (0.215, 0.06, 0.77, 0.326), "nhtsa_fig11.png"),
+    ("nhtsa_pe16007.pdf", 12, 300, (0.2265, 0.0745, 0.7635, 0.342), "nhtsa_fig11.png"),
     ("simpler.pdf", 1, 200, (0.08, 0.26, 0.92, 0.512), "simpler_fig1.png"),
-    ("tri_lbm.pdf", 11, 200, (0.08, 0.075, 0.92, 0.225), "tri_initial_overlay.png"),
-    ("tri_lbm.pdf", 14, 200, (0.08, 0.19, 0.92, 0.40), "tri_platform.png"),
-    ("tri_lbm.pdf", 14, 200, (0.522, 0.19, 0.89, 0.40), "tri_settings.png"),
-    ("mandlekar.pdf", 30, 250, (0.17, 0.55, 0.485, 0.635), "mandlekar_g1.png"),
+    ("tri_lbm.pdf", 11, 300, (0.1172, 0.0985, 0.8828, 0.2315), "tri_initial_overlay.png"),
+    ("tri_lbm.pdf", 14, 300, (0.1945, 0.19, 0.5287, 0.40), "tri_platform.png"),
+    ("tri_lbm.pdf", 14, 300, (0.5297, 0.19, 0.8045, 0.40), "tri_settings.png"),
+    ("mandlekar.pdf", 30, 400, (0.17, 0.5555, 0.485, 0.635), "mandlekar_g1.png"),
 ]
 
 

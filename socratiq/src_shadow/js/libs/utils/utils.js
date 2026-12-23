@@ -1,4 +1,6 @@
-import { openDB } from "idb"; // Ensure you have `idb` library installed or included
+// Shared helpers for the chat: notices, scrolling, element ids, message buttons and
+// chart placement.
+
 import { copy_download } from "../../components/settings/copy_download.js";
 
 const copy_buttons = `
@@ -14,7 +16,7 @@ const copy_buttons = `
               </svg>
             </button>
 
-                <button id='sr-send-btn' class="w-4 h-4 mr-2 flex items-center justify-center hover:text-blue-700 st-send-btn">
+                <button id='sr-send-btn' type="button" aria-label="Send to flashcards" class="w-4 h-4 mr-2 flex items-center justify-center hover:text-blue-700 st-send-btn">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="icons">
   <path stroke-linecap="round" stroke-linejoin="round" d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0 1 11.186 0Z" />
 </svg>
@@ -33,10 +35,6 @@ const copy_buttons = `
 </button>
 </div>`;
 
-// const button_util_container = `
-// <div class="flex justify-between"> </div>
-// `
-
 export function debounce(func, wait) {
   let timeout;
   return function (...args) {
@@ -46,55 +44,42 @@ export function debounce(func, wait) {
   };
 }
 
+// Picks the learner's question out of longer text, for a heading or a search.
+// Returns the text up to the first question mark, or all of it if there is none.
 export function extractQuestion(text) {
-  // Remove leading/trailing whitespace
   text = text.trim();
   
-  // Remove "Use this question:" and variants
   text = text.replace(/^(Use this question:?\s*)/i, '');
   
-  // Case 1: Text between * and ?
+  // Drop a leading asterisk left over from a Markdown list or emphasis.
   if (text.startsWith('*')) {
       const match = text.match(/\*(.*?)\?/);
       if (match) return match[1].trim() + '?';
   }
   
-  // Case 2: Text up to first ?
   const questionMatch = text.match(/(.*?)\?/);
   if (questionMatch) return questionMatch[0].trim();
   
-  // Case 3: Return full text if no ? found
   return text;
 }
 
 export function generateUniqueId() {
-  // Get current timestamp in milliseconds
   const timestamp = new Date().getTime();
 
-  // Generate a random number and convert to base 36 (includes letters)
   const randomPart = Math.random().toString(36).substring(2, 10);
 
-  // Get performance timing if available for more precision
   const performance =
     window.performance && window.performance.now
       ? window.performance.now().toString(36).replace(".", "")
       : "";
 
-  // Combine all parts
   return `id-${timestamp}-${performance}-${randomPart}`;
 }
 
-// We can also add a simpler version if needed
-export function generateSimpleId() {
-  return `${new Date().getTime()}-${Math.random()
-    .toString(36)
-    .substring(2, 15)}`;
-}
+export const ANSWER_IN_PROGRESS = 'Wait for this answer to finish, then try again.';
 
-export function truncateToLastChars(text, maxChars) {
-  if (text.length <= maxChars) return text;
-  return text.substr(text.length - maxChars);
-}
+// Shows a small notice at the bottom left for 2 seconds. Every type except
+// "success" is shown as an error.
 export function alert(shadowElem, text, type) {
   const token = "none";
   try {
@@ -102,7 +87,6 @@ export function alert(shadowElem, text, type) {
     if (type === "success") {
       noticeElement = shadowElem.querySelector("#success-notice");
       if (!noticeElement) {
-        // Create the success notice element
         noticeElement = document.createElement("div");
         noticeElement.id = "success-notice";
         noticeElement.style.display = "none";
@@ -119,7 +103,6 @@ export function alert(shadowElem, text, type) {
       noticeElement.textContent = text;
       noticeElement.style.display = "block";
 
-      // Hide the success notice after 3 seconds
       setTimeout(() => {
         noticeElement.style.display = "none";
       }, 2000);
@@ -127,7 +110,6 @@ export function alert(shadowElem, text, type) {
     } else {
       noticeElement = shadowElem.querySelector("#error-notice");
       if (!noticeElement) {
-        // Create the error notice element
         noticeElement = document.createElement("div");
         noticeElement.id = "error-notice";
         noticeElement.style.display = "none";
@@ -142,8 +124,6 @@ export function alert(shadowElem, text, type) {
       }
       noticeElement.textContent = text;
       noticeElement.style.display = "block";
-
-      // Hide the error notice after 3 seconds
       setTimeout(() => {
         noticeElement.style.display = "none";
       }, 2000);
@@ -153,42 +133,11 @@ export function alert(shadowElem, text, type) {
   }
 }
 
-export async function saveToken(token) {
-  let db;
-  try {
-    db = await openDB("tinyML_token", 1, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains("tokens")) {
-          db.createObjectStore("tokens", { keyPath: "id" });
-        }
-      },
-    });
-    const tx = db.transaction("tokens", "readwrite");
-    const store = tx.objectStore("tokens");
-    await store.put({ id: "token_avaya", value: token });
-    await tx.done; // Ensures the transaction completes successfully
-  } catch (error) {
-    console.error("Failed to save token:", error);
-    // Handle the error (e.g., by retrying, logging, or notifying the user)
-  } finally {
-    if (db) db.close(); // Close the database connection to prevent leaks
-  }
-}
-
-export async function getToken() {
-  const db = await openDB("tinyML_token", 1);
-  const tx = db.transaction("tokens", "readonly");
-  const store = tx.objectStore("tokens");
-  const tokenObject = await store.get("token_avaya");
-  await tx.done;
-  return tokenObject ? tokenObject.value : null;
-}
-
 export function scrollToBottom(shadowRoot) {
   const iframeContainer = shadowRoot.querySelector("#message-container");
 
   if (iframeContainer) {
-    // Wait for the next 'paint' after the browser has had a chance to layout content
+    // Wait for the next frame, when the new content has been laid out.
     requestAnimationFrame(() => {
       iframeContainer.scrollTop = iframeContainer.scrollHeight;
     });
@@ -202,118 +151,53 @@ export function scrollToBottomSmooth(shadowRoot) {
   if (iframeContainer && scrollTarget) {
     scrollTarget.scrollIntoView({ behavior: "smooth" });
   } else if (iframeContainer && !scrollTarget) {
-    // Create a new element with the ID 'scroll-target'
     scrollTarget = document.createElement("div");
     scrollTarget.id = "scroll-target";
-    // Append the new element to the iframeContainer
     iframeContainer.appendChild(scrollTarget);
-    // Now scroll into view
     scrollTarget.scrollIntoView({ behavior: "smooth" });
   }
 }
 
+// Scrolls to the latest AI message, found by its difficulty menu.
 export function scrollToTopSmooth(shadowRoot) {
   const iframeContainer = shadowRoot.querySelector("#message-container");
-  console.log("we gonna SMOOTH scroll down");
   
-  // Get ALL difficulty-dropdown elements and select the last one
   const difficultyDropdowns = iframeContainer.querySelectorAll(".difficulty-dropdown");
   const lastDifficultyDropdown = difficultyDropdowns[difficultyDropdowns.length - 1];
   
-  // Scroll the last difficultyDropdown into view if it exists
   if (lastDifficultyDropdown) {
     lastDifficultyDropdown.scrollIntoView({ behavior: "smooth", block: 'start' });
-    console.log("Scrolling to last difficulty dropdown:", lastDifficultyDropdown);
-  } else {
-    console.log("No difficulty dropdowns found");
   }
 }
 
-export function cloneElementById(
-  shadowEle,
-  originalElementId,
-  newId = "",
-  targetContainerId = ""
-) {
-
-  const originalElement = shadowEle.querySelector(`#${originalElementId}`);
-  if (!originalElement) {
+function cloneInto(shadowEle, originalElementId, newId, targetContainerId, beforeScrollTarget) {
+  const source = shadowEle.querySelector(`#${originalElementId}`);
+  if (!source) {
     console.error("Element with ID " + originalElementId + " not found.");
     return null;
   }
 
-  // Clone the original element
-  const clone = originalElement.cloneNode(true);
+  const clone = source.cloneNode(true);
+  if (newId !== "") clone.id = newId;
+  else clone.removeAttribute("id");
 
-  // Assign a new ID to the clone if provided
-  if (newId !== "") {
-    clone.id = newId;
-  } else {
-    clone.removeAttribute("id"); // Remove ID attribute if no new ID provided
-  }
-
-  // If a target container ID is provided, append the clone to this container
   if (targetContainerId !== "") {
-    const targetContainer = shadowEle.querySelector(`#${targetContainerId}`);
-
-    if (targetContainer) {
-      if (targetContainerId === "message-container") {
-        const scrollTarget = shadowEle.querySelector("#scroll-target");
-
-        // Insert the new message just before the scroll-target
-        targetContainer.insertBefore(clone, scrollTarget);
-      } else {
-        // if (targetContainer) {
-        targetContainer.appendChild(clone);
-      }
+    const target = shadowEle.querySelector(`#${targetContainerId}`);
+    if (!target) {
+      console.error("Target container with ID " + targetContainerId + " not found.");
+    } else if (beforeScrollTarget && targetContainerId === "message-container") {
+      target.insertBefore(clone, shadowEle.querySelector("#scroll-target"));
     } else {
-      console.error(
-        "Target container with ID " + targetContainerId + " not found."
-      );
+      target.appendChild(clone);
     }
   }
-
-  // Return the cloned element
   return clone;
 }
 
-export function cloneElementById_OLD_DELETE(
-  shadowEle,
-  originalElementId,
-  newId = "",
-  targetContainerId = ""
-) {
-  // Assuming shadowEle is a shadow root or document
-  const originalElement = shadowEle.querySelector(`#${originalElementId}`);
-  if (!originalElement) {
-    console.error("Element with ID " + originalElementId + " not found.");
-    return null;
-  }
-
-  // Clone the original element
-  const clone = originalElement.cloneNode(true);
-
-  // Assign a new ID to the clone if provided
-  if (newId !== "") {
-    clone.id = newId;
-  } else {
-    clone.removeAttribute("id"); // Remove ID attribute if no new ID provided
-  }
-
-  // If a target container ID is provided, append the clone to this container
-  if (targetContainerId !== "") {
-    const targetContainer = shadowEle.querySelector(`#${targetContainerId}`);
-    if (targetContainer) {
-      targetContainer.appendChild(clone);
-    } else {
-      console.error(
-        "Target container with ID " + targetContainerId + " not found."
-      );
-    }
-  }
-
-  // Return the cloned element
-  return clone;
+// Clones a hidden template. An empty newId removes the id from the clone. Returns
+// null if the template is missing.
+export function cloneElementById(shadowEle, originalElementId, newId = "", targetContainerId = "") {
+  return cloneInto(shadowEle, originalElementId, newId, targetContainerId, true);
 }
 
 export function generateHighPrecisionUniqueId() {
@@ -323,18 +207,16 @@ export function generateHighPrecisionUniqueId() {
 }
 
 export function assignUniqueIdsToElementAndChildren(element) {
-  // Assign a unique ID to the root element
   element.id = generateHighPrecisionUniqueId();
 
-  // Iterate over all child elements and recursively assign unique IDs
   element.querySelectorAll("*").forEach(assignUniqueIdsToElementAndChildren);
 }
 
+// Gives the element and all its children new ids. Returns the new ids of the
+// elements listed in idsToTrack, in that order, with null for any not found.
 export function assignAndTrackUniqueIds(element, idsToTrack = []) {
-  // Initialize array to store new IDs in same order as idsToTrack
   const trackedNewIds = new Array(idsToTrack.length).fill(null);
   
-  // Check if root element's original ID was in tracking list before overwriting
   const rootIndex = idsToTrack.indexOf(element.id);
   const rootId = generateHighPrecisionUniqueId();
   element.id = rootId;
@@ -342,13 +224,11 @@ export function assignAndTrackUniqueIds(element, idsToTrack = []) {
     trackedNewIds[rootIndex] = rootId;
   }
 
-  // Process all child elements
   element.querySelectorAll("*").forEach(child => {
     const originalId = child.id;
     const newId = generateHighPrecisionUniqueId();
     child.id = newId;
     
-    // If this child's original ID was in our tracking list, store the new ID
     const trackIndex = idsToTrack.indexOf(originalId);
     if (trackIndex !== -1) {
       trackedNewIds[trackIndex] = newId;
@@ -358,38 +238,6 @@ export function assignAndTrackUniqueIds(element, idsToTrack = []) {
   return trackedNewIds;
 }
 
-// Add this new function to encode messages for URL
-export function encodeMessageForURL(text) {
-  try {
-    // If text is an HTML element, get its outerHTML
-    const htmlContent = typeof text === "string" ? text : text.outerHTML;
-    return encodeURIComponent(htmlContent).replace(/%20/g, "+");
-  } catch (error) {
-    console.error("Error encoding message for URL:", error);
-    return "";
-  }
-}
-
-// Add this new function to decode messages from URL
-export function decodeMessageFromURL(text) {
-  try {
-    // First decode the URI component
-    const decodedText = decodeURIComponent(text.replace(/\+/g, " "));
-
-    // Parse the HTML string into actual DOM elements
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(decodedText, "text/html");
-
-    // Return the first element from the body
-    // This will preserve the entire HTML structure
-    return doc.body.firstElementChild;
-  } catch (error) {
-    console.error("Error decoding message from URL:", error);
-    return null;
-  }
-}
-
-// Add new popover function
 export function showPopover(shadowEle, message, type = "info", duration = 3000) {
     const popover = document.createElement('div');
     popover.style.cssText = `
@@ -407,35 +255,32 @@ export function showPopover(shadowEle, message, type = "info", duration = 3000) 
     `;
     popover.classList.add('popover-socratiq');
 
-    // Set style based on type
     switch(type) {
         case "info":
-            popover.style.backgroundColor = 'rgba(142, 21, 55, 0.9)'; // Crimson
+            popover.style.backgroundColor = 'rgba(142, 21, 55, 0.9)';
             popover.style.color = 'white';
             break;
         case "error":
-            popover.style.backgroundColor = 'rgba(239, 68, 68, 0.9)'; // Red
+            popover.style.backgroundColor = 'rgba(239, 68, 68, 0.9)';
             popover.style.color = 'white';
             break;
         case "success":
-            popover.style.backgroundColor = 'rgba(34, 197, 94, 0.9)'; // Green
+            popover.style.backgroundColor = 'rgba(34, 197, 94, 0.9)';
             popover.style.color = 'white';
             break;
         default:
-            popover.style.backgroundColor = 'rgba(142, 21, 55, 0.9)'; // Default crimson
+            popover.style.backgroundColor = 'rgba(142, 21, 55, 0.9)';
             popover.style.color = 'white';
     }
 
     popover.textContent = message;
     shadowEle.appendChild(popover);
 
-    // Trigger animation
     setTimeout(() => {
         popover.style.opacity = "1";
         popover.style.transform = "translateY(0)";
     }, 10);
 
-    // Remove after duration
     setTimeout(() => {
         popover.style.opacity = "0";
         popover.style.transform = "translateY(-20px)";
@@ -443,14 +288,14 @@ export function showPopover(shadowEle, message, type = "info", duration = 3000) 
     }, duration);
 }
 
-// Update share button code
+// Adds the button row to a message. accumulatedResponse is the Markdown that the copy,
+// download and flashcard buttons use.
 export function add_copy_paste_share_buttons(
   shadowEle,
   clone,
   ref_buttons_element,
   accumulatedResponse = ""
 ) {
-  // Store the markdown content as a data attribute
   if (accumulatedResponse) {
     clone.setAttribute("data-markdown", accumulatedResponse);
   }
@@ -458,7 +303,6 @@ export function add_copy_paste_share_buttons(
   const container = document.createElement("div");
   container.setAttribute("class", "flex justify-between");
   container.classList.add("copy-paste-share-btn-container");
-
 
   const refButtonsContainer = document.createElement("div");
   refButtonsContainer.setAttribute("class", "flex items-center");
@@ -473,7 +317,6 @@ export function add_copy_paste_share_buttons(
   container.appendChild(refButtonsContainer);
   container.appendChild(copyButtonsContainer);
 
-
   clone.appendChild(container);
 
   copy_download(shadowEle, clone);
@@ -481,60 +324,46 @@ export function add_copy_paste_share_buttons(
   return clone;
 }
 
-/**
- * Sets the target attribute of all <a> tags inside <td> elements to '_blank' and adds rel='noopener noreferrer'.
- *
- * @param {HTMLElement} clone - The element to clone and search for <a> tags
- */
+// Opens every link in the message in a new tab.
 export function make_links_load_new_page(clone) {
-  // Query all <a> tags inside <td> elements
   const links = clone.querySelectorAll("a");
 
-  // Set the target attribute of each link to '_blank'
   links.forEach((link) => {
     link.setAttribute("target", "_blank");
-    // Optional: Add rel="noopener noreferrer" for security reasons
     link.setAttribute("rel", "noopener noreferrer");
   });
 }
 
-
+// Stores the request on the message so the difficulty menu can repeat it.
 export function updateCloneAttributes(clone, prompt, type, title='') {
-  // Ensure the clone is a valid DOM element
   if (!(clone instanceof HTMLElement)) {
     throw new Error("Invalid clone element provided.");
   }
-
 
   clone.setAttribute('data-prompt', prompt);
   clone.setAttribute('data-type', type);
   clone.setAttribute('data-title', title);
 }
 
-
 export function removeSkeletonLoaders(clone) {
-  // Remove all skeleton loader elements
   const skeletonLoaders = clone.querySelectorAll('.skeleton-loader');
   skeletonLoaders.forEach(loader => loader.remove());
   
-  // Also remove any elements with loader class
   const loaderElements = clone.querySelectorAll('.loader');
   loaderElements.forEach(loader => loader.remove());
 
   return clone;
 }
 
-
+// Adds the diagram before the "Related" questions, or at the end if there are none.
+// messageContent is inserted as HTML, so it must already be safe.
 export function insertDiagramElements(messageContent, clone) {
-  // Find all strong elements
   const strongElements = clone.querySelectorAll('strong');
   
-  // Find the one containing "Related" text
   const relatedElement = Array.from(strongElements).find(el => 
     el.textContent.toLowerCase().includes('related')
   );
 
-  // Create new div for diagram
   const diagramDiv = document.createElement('div');
   diagramDiv.className = 'generated-diagram';
   diagramDiv.style.cssText = `
@@ -551,13 +380,11 @@ export function insertDiagramElements(messageContent, clone) {
   `;
           
   if (relatedElement) {
-    // Insert before the parent element containing "related"
     relatedElement.parentElement.parentElement.insertBefore(
       diagramDiv, 
       relatedElement.parentElement
     );
   } else {
-    // If no "Related" section found, append to the end of clone
     clone.appendChild(diagramDiv);
   }
 }
@@ -568,7 +395,6 @@ export function findClosestAIMessage(element) {
     return null;
   }
   
-  // Try to find the closest parent with any of these selectors
   const selectors = [
     '.ai-message-chat',
     '.message-container[data-type="ai"]',
@@ -579,45 +405,27 @@ export function findClosestAIMessage(element) {
   for (const selector of selectors) {
     const match = element.closest(selector);
     if (match) {
-      // For debugging
-      console.log(`Found AI message container with selector: ${selector}`);
       return match;
     }
   }
   
-  // If no match is found, log the element for debugging
   console.warn('Could not find parent AI message element. Element:', element);
   return null;
 }
 
+// Places two charts about one third and two thirds of the way through a report.
 export function insertAtProportionalPoints(parentElement, firstComponent, secondComponent) {
     try {
-        // Log initial state
-        console.log('Inserting charts - Initial container state:', {
-            parentElement,
-            childCount: parentElement.children.length,
-            firstComponent,
-            secondComponent
-        });
 
-        // Get all child nodes that aren't charts (to avoid counting previously inserted charts)
+        // Leave out charts that were already inserted.
         const children = Array.from(parentElement.children).filter(child => 
             !child.classList.contains('chart-wrapper')
         );
         const totalChildren = children.length;
 
-        console.log('Filtered children count:', totalChildren);
-
-        // Calculate insertion points (rounded to nearest integer)
         const oneThirdIndex = Math.round(totalChildren / 3);
         const twoThirdsIndex = Math.round((totalChildren * 2) / 3);
 
-        console.log('Calculated insertion points:', {
-            oneThirdIndex,
-            twoThirdsIndex
-        });
-
-        // Create wrapper divs for the charts
         const firstWrapper = document.createElement('div');
         firstWrapper.className = 'chart-wrapper xy-chart-container';
         firstWrapper.style.cssText = `
@@ -640,25 +448,15 @@ export function insertAtProportionalPoints(parentElement, firstComponent, second
         `;
         secondWrapper.appendChild(secondComponent);
 
-        // Store references to elements at insertion points
         const firstInsertionPoint = children[oneThirdIndex];
-        const secondInsertionPoint = children[twoThirdsIndex];
 
-        console.log('Insertion points found:', {
-            firstInsertionPoint,
-            secondInsertionPoint
-        });
-
-        // Insert components at calculated positions
         if (firstInsertionPoint) {
             firstInsertionPoint.parentNode.insertBefore(firstWrapper, firstInsertionPoint);
-            console.log('Inserted first chart before:', firstInsertionPoint);
         } else {
             parentElement.appendChild(firstWrapper);
-            console.log('Appended first chart to end (no insertion point found)');
         }
 
-        // Recalculate children after first insertion to maintain proper spacing
+        // The children do not include the first chart, so the index is still right.
         const updatedChildren = Array.from(parentElement.children).filter(child => 
             !child.classList.contains('chart-wrapper')
         );
@@ -666,16 +464,9 @@ export function insertAtProportionalPoints(parentElement, firstComponent, second
 
         if (newSecondInsertionPoint) {
             newSecondInsertionPoint.parentNode.insertBefore(secondWrapper, newSecondInsertionPoint);
-            console.log('Inserted second chart before:', newSecondInsertionPoint);
         } else {
             parentElement.appendChild(secondWrapper);
-            console.log('Appended second chart to end (no insertion point found)');
         }
-
-        console.log('Final container state:', {
-            childCount: parentElement.children.length,
-            chartWrappers: parentElement.querySelectorAll('.chart-wrapper').length
-        });
 
         return true;
     } catch (error) {
@@ -688,7 +479,6 @@ export function injectOfflineWarning(clone) {
   const markdownContainer = clone.querySelector('.markdown-preview-container');
   if (!markdownContainer) return;
 
-  // Create warning element
   const warningDiv = document.createElement('div');
   warningDiv.className = 'offline-warning';
   warningDiv.style.cssText = `
@@ -702,7 +492,6 @@ export function injectOfflineWarning(clone) {
     color: #856404;
   `;
 
-  // Create warning content
   warningDiv.innerHTML = `
     <div style="
       display: flex;
@@ -718,11 +507,9 @@ export function injectOfflineWarning(clone) {
     </div>
   `;
 
-  // Insert at the beginning of the markdown container
   markdownContainer.insertBefore(warningDiv, markdownContainer.firstChild);
 }
 
-// Add this new function
 export function cleanupPopovers(shadowEle) {
     const popovers = shadowEle.querySelectorAll('.popover-socratiq');
     popovers.forEach(popover => popover.remove());

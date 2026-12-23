@@ -1,12 +1,30 @@
+import {themeVolume} from '../src_shared/volume.mjs';
 const MOBILE_QUERY = '(max-width: 800px)';
 
 /** Own page appearance and visual viewport listeners for one reader mount. */
 export function createReaderEnvironment({ host, shell }) {
   const launcher = shell.querySelector('.reader-launcher');
-  let controlObserver = null;
-  const launcherResize = typeof ResizeObserver === 'function' ? new ResizeObserver(watchPlayerControls) : null;
+  // A narrow opening viewport can place the chapter overview directly under
+  // the launcher. Offer the same action beside My progress while they overlap.
+  const headline = document.querySelector('.sq-overview .sq-headline');
+  const inline = document.createElement('button');
+  inline.type = 'button';
+  inline.className = 'sq-action';
+  inline.dataset.sqUi = '';
+  inline.dataset.socratiqIgnore = '';
+  inline.textContent = 'Ask SocratiQ';
+  inline.style.cssText = 'padding-inline:8px;font-size:13px';
+  inline.onclick = () => launcher.click();
+  function dockLauncher(docked) {
+    launcher.toggleAttribute('data-docked', docked);
+    if (docked) {
+      if (!inline.isConnected) headline.append(inline);
+    } else inline.remove();
+  }
+  let playerObserver = null;
+  const launcherResize = typeof ResizeObserver === 'function' ? new ResizeObserver(watchPlayerContent) : null;
   if (launcher) launcherResize?.observe(launcher);
-  document.addEventListener('mlsys-view-change', watchPlayerControls, true);
+  document.addEventListener('mlsys-view-change', watchPlayerContent, true);
   updateViewportVars();
   updateTheme();
   window.addEventListener('resize', updateViewportVars, { passive: true });
@@ -49,16 +67,18 @@ export function createReaderEnvironment({ host, shell }) {
     }
   }
 
-  // The floating launcher yields its pointer target only while an inline player
-  // control occupies the same pixels. Scrolling or changing the view restores it.
-  function watchPlayerControls() {
-    controlObserver?.disconnect();
-    controlObserver = null;
+  // Yield the floating launcher when it would cover a reading or figure control.
+  function watchPlayerContent() {
+    playerObserver?.disconnect();
+    playerObserver = null;
     if (!launcher || typeof IntersectionObserver !== 'function') return;
-    const controls = document.querySelectorAll(
-      'figure[data-figure-view="explore"] .mlsys-explore-panel :is(.mlsys-original-controls, .mlsys-original-popover, .mlsys-original-view-controls, input, select, button, summary)'
+    const targets = document.querySelectorAll(
+      '.sq-track, .sq-recall, details.callout-quiz-question, ' +
+      'figure[data-figure-view="explore"] > figcaption, ' +
+      'figure[data-figure-view="explore"] .mlsys-explore-panel :is(.mlsys-original-controls, .mlsys-original-popover, .mlsys-original-view-controls, [data-mlsys-keep], .mlsys-original-narration, .mlsys-original-details-body, input, select, button, summary)'
     );
-    if (!controls.length || launcher.hidden) {
+    if (!targets.length || launcher.hidden) {
+      dockLauncher(false);
       launcher.removeAttribute('data-over-player');
       return;
     }
@@ -66,15 +86,16 @@ export function createReaderEnvironment({ host, shell }) {
     const viewport = document.documentElement;
     const margin = [-rect.top, rect.right - viewport.clientWidth, rect.bottom - viewport.clientHeight, -rect.left];
     const overlapping = new Set();
-    controlObserver = new IntersectionObserver((entries, observer) => {
-      if (observer !== controlObserver) return;
+    playerObserver = new IntersectionObserver((entries, observer) => {
+      if (observer !== playerObserver) return;
       for (const entry of entries) {
         if (entry.isIntersecting) overlapping.add(entry.target);
         else overlapping.delete(entry.target);
       }
       launcher.toggleAttribute('data-over-player', overlapping.size > 0);
+      dockLauncher(Boolean(headline && shell.dataset.mobile === 'true' && overlapping.has(headline.closest('.sq-overview'))));
     }, { rootMargin: margin.map(px => `${px}px`).join(' ') });
-    controls.forEach(control => controlObserver.observe(control));
+    targets.forEach(target => playerObserver.observe(target));
   }
 
   function updateViewportVars() {
@@ -92,7 +113,7 @@ export function createReaderEnvironment({ host, shell }) {
     host.style.setProperty('--reader-bottom-clearance', `${bottomClearance}px`);
     shell.dataset.mobile = String(mobile);
     shell.dataset.compact = String(compact);
-    watchPlayerControls();
+    watchPlayerContent();
   }
 
   function detectTheme() {
@@ -120,29 +141,9 @@ export function createReaderEnvironment({ host, shell }) {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   }
 
-  function detectVolume() {
-    const normalize = value => {
-      const text = String(value || '').trim().toLowerCase();
-      return /^vol[1-4]$/.test(text) ? text : '';
-    };
-    const explicit = normalize(window.SocratiqWidgetVolume) ||
-      normalize(document.documentElement?.dataset?.socratiqVolume) ||
-      normalize(document.body?.dataset?.socratiqVolume) ||
-      normalize(document.querySelector('script[data-volume]')?.dataset?.volume);
-    if (explicit) return explicit;
-    const themeColor = document.querySelector('meta[name="theme-color"]')?.content?.trim().toLowerCase();
-    if (themeColor === '#1f407a') return 'vol2';
-    if (themeColor === '#581c87') return 'vol3';
-    if (themeColor === '#065f46') return 'vol4';
-    if (themeColor === '#a51c30' || themeColor === '#8e1537') return 'vol1';
-    const pathMatch = location.pathname.match(/\/(vol[1-4])(\/|$)/i);
-    if (pathMatch) return pathMatch[1].toLowerCase();
-    return 'vol1';
-  }
-
   function updateTheme() {
     shell.dataset.theme = detectTheme();
-    shell.dataset.volume = detectVolume();
+    shell.dataset.volume = themeVolume();
   }
 
   function installThemeTracking() {
@@ -155,11 +156,15 @@ export function createReaderEnvironment({ host, shell }) {
 
   return {
     updateViewport: updateViewportVars,
+    focusLauncher() {
+      (inline.isConnected ? inline : launcher).focus({preventScroll: true});
+    },
     positionSelectionAction,
     destroy() {
-      controlObserver?.disconnect();
+      inline.remove();
+      playerObserver?.disconnect();
       launcherResize?.disconnect();
-      document.removeEventListener('mlsys-view-change', watchPlayerControls, true);
+      document.removeEventListener('mlsys-view-change', watchPlayerContent, true);
       document.removeEventListener('socratiqThemeChanged', updateTheme);
       window.removeEventListener('resize', updateViewportVars);
       window.visualViewport?.removeEventListener('resize', updateViewportVars);

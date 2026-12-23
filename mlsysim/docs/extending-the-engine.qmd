@@ -55,8 +55,8 @@ class PowerEfficiencyModel(ForwardModel):
     produces = PowerEfficiencyResult
 
     def solve(self, hardware: HardwareNode) -> PowerEfficiencyResult:
-        if hardware.tdp is None:
-            raise ValueError(f"{hardware.name} has no TDP specified.")
+        if hardware.tdp is None or hardware.tdp.m_as("W") <= 0:
+            raise ValueError(f"{hardware.name} needs a positive TDP.")
 
         fpw = hardware.compute.peak_flops / hardware.tdp
 
@@ -161,6 +161,7 @@ class CheapestHardwareOptimizer(BaseOptimizer):
 MLSys·im does not evaluate models only in isolation. It uses a **Composable Pipeline** architecture, in which custom solvers snap into a pipeline and execute sequentially, with outputs from earlier stages passing automatically to later stages.
 
 ```python
+from mlsysim import Models, Systems
 from mlsysim.engine.pipeline import Pipeline
 from mlsysim.solvers import DistributedModel, EconomicsModel
 
@@ -171,27 +172,31 @@ my_pipeline = Pipeline([
     EconomicsModel()
 ])
 
-# Run the pipeline
+# Assign one sequence to each accelerator in this data-parallel run.
+fleet = Systems.Clusters.Research_256
 results = my_pipeline.run(
-    model=mlsysim.Models.Language.Llama3_8B,
-    fleet=mlsysim.Systems.Clusters.Frontier_8K,
+    model=Models.Language.Llama3_8B,
+    fleet=fleet,
+    hardware=fleet.node.accelerator,
+    batch_size=fleet.total_accelerators,
+    zero_stage=1,  # Shard optimizer state across data-parallel replicas.
     duration_days=30
 )
 
-# Access individual stage results
+# Check the training state before interpreting the stage results.
+assert results["DistributedModel"].node_profile.feasible, "Training state exceeds accelerator memory."
 print(results["PowerEfficiencyModel"].flops_per_watt)
 ```
 
 ### Callbacks (Middleware)
-A callback intercepts pipeline execution to log metrics to MLOps platforms like Weights & Biases or Datadog.
+A callback can inspect each result. Register this logger before the next pipeline run to print the completion of each stage.
 
 ```python
-class WandbLogger:
+class StageLogger:
     def on_stage_end(self, stage_name: str, result: SolverResult):
-        # Example pseudo-code
-        wandb.log({f"{stage_name}/{k}": v for k, v in result.dict().items()})
+        print(f"{stage_name} returned {type(result).__name__}")
 
-my_pipeline.register_callback(WandbLogger())
+my_pipeline.register_callback(StageLogger())
 ```
 
 ---
@@ -232,8 +237,7 @@ def test_power_efficiency_h100():
     model = PowerEfficiencyModel()
     result = model.solve(hardware=Hardware.Cloud.H100)
 
-    assert result.flops_per_watt.units == "TFLOPs/s/W"
-    assert result.flops_per_watt.magnitude > 0
+    assert result.flops_per_watt.m_as("TFLOPs/s/W") > 0
     assert isinstance(result.is_efficient, bool)
 
 def test_power_efficiency_no_tdp():
@@ -248,7 +252,7 @@ def test_power_efficiency_no_tdp():
         memory=MemoryHierarchy(capacity=Q_("80 GB"), bandwidth=Q_("2 TB/s")),
         tdp=None,
     )
-    with pytest.raises(ValueError, match="has no TDP"):
+    with pytest.raises(ValueError, match="positive TDP"):
         PowerEfficiencyModel().solve(hardware=hw)
 ```
 

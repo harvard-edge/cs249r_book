@@ -384,24 +384,35 @@ def fmt_arithmetic_intensity(
     quantity,
     *,
     unit=None,
+    operation="FLOP",
     precision=None,
     commas=False,
     approx=False,
     lower_bound=False,
     upper_bound=False,
 ):
-    """Format arithmetic intensity quantities as FLOP/byte."""
+    """Label arithmetic intensity with the operation counted in the model.
+
+    Use the default FLOP for floating-point arithmetic. For integer arithmetic
+    and comparisons, use OP. The registry stores these counts in the same
+    base unit, so the precision of the modeled work determines the label.
+    """
+    if operation not in ("FLOP", "OP"):
+        raise ValueError("operation must be FLOP or OP")
     if not isinstance(quantity, ureg.Quantity):
         raise TypeError("fmt_arithmetic_intensity() requires a Pint Quantity.")
     from ..core.units import byte, flop
 
     display_unit = _coerce_unit(unit) if unit is not None else flop / byte
+    if operation == "OP" and display_unit != flop / byte:
+        raise ValueError("OP intensity must be displayed per byte")
     q = quantity.to(display_unit)
     auto_precision = precision is None
     p = _resolve_display_precision(q.magnitude, precision)
     return fmt_qty(
         q,
         display_unit,
+        unit_label="OP/byte" if operation == "OP" else None,
         precision=p,
         commas=commas,
         approx=approx,

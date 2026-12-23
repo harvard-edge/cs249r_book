@@ -9,6 +9,7 @@ from pathlib import Path
 from mlsysim import Hardware, Models
 from mlsysim.core.units import BYTES_FP16, BYTES_INT8
 from mlsysim.engine.scenarios import Scenarios
+from mlsysim.engine.serving_profile import resnet50_h100_profile
 
 
 def c(x):
@@ -47,7 +48,7 @@ def numbers() -> dict:
     assert abs(roof.point_intensity.to("flop/byte").magnitude - inten) < 1e-9
     n.update(gparams=f"{params / 1e9:.1f}", gweightgb=f"{wbytes / 1e9:.1f}", gops=f"{ops / 1e9:.1f}",
              gintensity=f"{inten:.1f}", gattain=f"{attain / 1e12:.2f}", gshare=f"{attain / peak16 * 100:.2f}",
-             gfloorms=f"{floor_s * 1e3:.2f}", gtokens=c(round(1 / floor_s, -2)))
+             gfloorms=f"{floor_s * 1e3:.2f}")
 
     # ---- Your turn: same decode, INT8 weights on the INT8 path
     wbytes8 = gpt2.size_in_bytes(BYTES_INT8).to("byte").magnitude
@@ -61,6 +62,7 @@ def numbers() -> dict:
     bw_nvl = h100.nvlink.bandwidth.to("GB/s").magnitude / 2       # registry is bidirectional total; per direction
     assert h100.nvlink.direction == "bidirectional_total"
     bw_pcie = h100.interconnect.bandwidth.to("GB/s").magnitude    # PCIe Gen5 x16, per direction
+    # ASSUMED drive rate: the chapter says only "single-digit gigabytes per second" for flash
     bw_nvme = h100.storage.bandwidth.to("GB/s").magnitude
     n.update(lhbm=c(bw_hbm), lnvlink=c(bw_nvl), lpcie=c(bw_pcie), lnvme=c(bw_nvme))
     # Mistake 3: weights offloaded to host memory cross PCIe every token (printed GB, printed GB/s)
@@ -68,28 +70,25 @@ def numbers() -> dict:
     t_pcie = wgb / round(bw_pcie) * 1e3
     n.update(offms=c(t_pcie), offratio=c(round(bw_hbm) / round(bw_pcie)))
 
-    # ---- Mistake 1: stage-3 3x3 conv, batch 32 (chapter: ResNet50Int8Crossing)
-    s3 = Scenarios.ResNet50Stage3ConvBatch32
-    s3w = Scenarios.ResNet50Stage3ConvBatch32Int8Weights
-    s3all = Scenarios.ResNet50Stage3ConvBatch32Int8
-    act_mb = (s3.batch_input_bytes + s3.batch_output_bytes).to("MB").magnitude
-    n.update(convsixteen=f"{s3.traffic_intensity:.0f}", convmixed=f"{s3w.traffic_intensity:.0f}",
-             convall=c(s3all.traffic_intensity), convact=f"{act_mb:.2f}",
-             convweight=f"{s3.weight_bytes.to('MB').magnitude:.2f}")
-    # the INT8-weights intensity reproduces from the printed FP16 intensity and printed MB (work fixed, weight bytes halved)
-    pa, pw = float(n["convact"]), float(n["convweight"])
-    assert round(round(s3.traffic_intensity) * (pa + pw) / (pa + pw / 2)) == round(s3w.traffic_intensity)
+    # ---- Mistake 1: modeled batch-one ResNet-50 on the H100, compiled FP16 pass against peak-rate arithmetic
+    # (chapter: CompilerSpeedupCalc, ResnetArithmeticFloor)
+    floors = {"fp16": Scenarios.ResNet50Batch1H100Fp16PeakRate, "int8": Scenarios.ResNet50Batch1H100Int8PeakRate}
+    us16 = resnet50_h100_profile().tensorrt("fp16", batch=1).to("microsecond").magnitude
+    math_us = {q: f.result.latency_compute.to("microsecond").magnitude for q, f in floors.items()}
+    assert math_us["fp16"] < 0.1 * us16   # prose: arithmetic is a small part, so halving it barely changes the total
+    n.update(ronesixteen=c(us16), rmathsixteen=c(math_us["fp16"]), rmatheight=c(math_us["int8"]))
 
     # ---- Mistake 2: batch-one 2048 x 2048 dense layer, A100 vs T4 (chapter: FpSmallBatchCalc)
     bw_a, bw_t = a100.memory.bandwidth.to("GB/s").magnitude, t4.memory.bandwidth.to("GB/s").magnitude
     pk_a, pk_t = a100.compute.peak_flops.to("TFLOP/s").magnitude, t4.compute.peak_flops.to("TFLOP/s").magnitude
     cost_a, cost_t = a100.unit_cost.to("USD").magnitude, t4.unit_cost.to("USD").magnitude
-    n.update(abw=c(bw_a), tbw=c(bw_t), apeak=c(pk_a), tpeak=c(pk_t), bwratio=f"{bw_a / bw_t:.1f}",
+    n.update(bwratio=f"{bw_a / bw_t:.1f}",
              peakratio=f"{pk_a / pk_t:.1f}", costratio=f"{cost_a / cost_t:.1f}")
 
     # ---- Q1: ASSUMED 80% of baseline time accelerated, 40x path gain
     p, gain = 0.8, 40
-    n.update(qonefrac=c(p * 100), qoneserialfrac=f"{1 - p:.1f}", qonegain=c(gain), qoneserial=c((1 - p) * 100), qonepg=f"{p / gain:.2f}",
+    n.update(qonetotal=c(1.0),   # the original step time, normalized
+             qonefrac=c(p * 100), qoneserialfrac=f"{1 - p:.1f}", qonegain=c(gain), qoneserial=c((1 - p) * 100), qonepg=f"{p / gain:.2f}",
              qonespeed=f"{1 / ((1 - p) + p / gain):.1f}", qoneceiling=f"{1 / (1 - p):.0f}")
 
     # ---- Q2: the chapter's DRAM-streaming MAC model (Scenarios.SystolicArrayReuseEnergy: 4 accesses per MAC,
@@ -102,15 +101,15 @@ def numbers() -> dict:
     e_naive = naive_acc * e_access + e_mac
     e_sys = edge / width * e_access + e_mac
     n.update(qtwowidth=c(width), qtwonaiveacc=c(naive_acc), qtwosysacc=c(edge), qtwomac=f"{e_mac:g}",
-             qtwonaive=c(e_naive), qtwodram=f"{edge / width * e_access:.0f}", qtwosys=f"{e_sys:.0f}",
+             qtwonaive=c(e_naive), qtwosys=f"{e_sys:.0f}",
              qtworatio=f"{e_naive / e_sys:.0f}")
 
-    # ---- Q3: three kernels on the H100 FP16 roofline (chapter scenarios)
+    # ---- Q3 and the front plot: three kernels on the H100 FP16 roofline (chapter scenarios)
     ln = Scenarios.Gpt2XlLayerNormH100Roofline
     head = Scenarios.ResNet50ClassifierHeadH100Roofline
     i_ln = ln.point_intensity.to("flop/byte").magnitude
     i_head = head.point_intensity.to("flop/byte").magnitude
-    i_conv = s3.traffic_intensity
+    i_conv = Scenarios.ResNet50Stage3ConvBatch32.traffic_intensity
     n.update(qthreeln=f"{i_ln:.1f}", qthreehead=f"{i_head:.1f}", qthreeconv=f"{i_conv:.0f}",
              qthreelnrate=f"{bw * i_ln / 1e12:.1f}", qthreeheadrate=c(bw * i_head / 1e12),
              qthreeconvrate=c(min(peak16, bw * i_conv) / 1e12),

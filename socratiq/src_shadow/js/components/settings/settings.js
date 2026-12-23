@@ -1,19 +1,26 @@
-import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_reader/preferences.js';
+// Settings dialog of the Study tools: difficulty, checkboxes, learner preferences
+// and the learner's own AI service. Settings are stored in localStorage under
+// userSettings. API keys go through src_shared/byok-provider.js.
+
+import {bookVolume} from '../../../../src_shared/volume.mjs';
+import {readLearnerPreferences, saveLearnerPreferences, clearLearnerPreferences, hasSavedLearnerPreferences} from '../../../../src_shared/preferences.js';
 import { formatChapterTaxonomyPrompt } from '../../../../src_shared/taxonomy-map.js';
-import { BYOK_PROVIDERS, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, completeOpenRouterPKCE, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { BYOK_PERSISTED_KEY, BYOK_PROVIDERS, byokNeedsKey, keepsStoredKey, readActiveByokConfig, saveByokConfig, clearByokConfig, startOpenRouterPKCE, migrateSavedModel, normalizeProviderId, validateByokKeyFormat } from '../../../../src_shared/byok-provider.js';
+import { CustomAPIAdapter } from '../../libs/agents/custom-api-adapter.js';
 import {  showPopover } from "../../libs/utils/utils";
-import { DIFFICULTY_LEVELS } from "../../../configs/client.config.js";
 import { DropdownHandler } from './dropdown-handler.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
 
+// The first character is an icon. Most labels drop it before display.
+const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
 
 export class SettingsManager {
+  // With isNoSlider set, init() only connects the difficulty menus on messages.
   constructor(shadowEle, isNoSlider=false) {
     this.allShadow = shadowEle;
     this.isNoSlider = isNoSlider;
     this.isInitializing = true;
 
-    // Only initialize full settings if isNoSlider is false
     if (!isNoSlider) {
       this.shadowEle = shadowEle.querySelector("#modal1");
       this.settings = {
@@ -37,11 +44,11 @@ export class SettingsManager {
     this.isInitializing = false;
   }
 
-  // Initialize settings from the UI components
+  // Connects the controls to the stored settings, then sends the current system
+  // prompt and settings to index.js. Call it once.
   init() {
     this.isInitializing = true;
     if (!this.isNoSlider) {
-      // Set up the slider
       const slider = this.shadowEle.querySelector("#understanding-slider");
       if (slider) {
         slider.addEventListener("input", (event) => {
@@ -50,12 +57,13 @@ export class SettingsManager {
         this.updateSlider(slider.value);
       }
 
-      // Set up checkboxes
       const checkboxes = this.shadowEle.querySelectorAll(
         'input[type="checkbox"]'
       );
 
       checkboxes.forEach((checkbox) => {
+        // The personal AI form applies its own two boxes.
+        if (["custom-api-toggle", "save-locally"].includes(checkbox.id)) return;
         checkbox.addEventListener("change", (event) => {
           this.updateCheckbox(checkbox.id, event.target.checked);
         });
@@ -65,20 +73,16 @@ export class SettingsManager {
         this.updateCheckbox(checkbox.id, checkbox.checked);
       });
 
-      // Initialize difficulty dropdowns
       this.initializeDifficultyDropdown();
 
-      // Initialize difficulty dropdown toggle
       this.initializeDifficultyDropdownToggle();
 
-      // Initialize custom API settings
       this.initializeCustomAPISettings();
       this.initializeLearnerPreferences();
 
       this.dispatchAndUpdate("init", true);
       this.dispatchAndUpdate_settings("init", true);
     } else {
-      // When isNoSlider is true, only initialize dropdowns
       const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
       difficultyDropdowns.forEach(dropdown => {
         this.initializeSingleDropdown(dropdown, true);
@@ -129,31 +133,20 @@ export class SettingsManager {
     });
   }
 
-  // Dispatch highlight-menu event
-  dispatchHighlightMenuEvent(isEnabled) {
-    const event = new CustomEvent("highlight-menu-starts", {
-      detail: { enabled: isEnabled },
-    });
-    window.dispatchEvent(event);
-  }
-
-  // Helper function to dispatch custom events and call alert
+  // Sends the system prompt to index.js. The arguments are not used.
   dispatchAndUpdate(key, value) {
-    // Dispatch custom event
     const event = new CustomEvent("aiActionCompleted", {
       detail: { type: "system_prompt", text: this.generateSystemPrompt() },
     });
     window.dispatchEvent(event);
-    // if (key !== "init")
-    //   alert(this.shadowEle, "Option " + key + " with value " + value + " is updated", "success");
   }
 
+  // Sends the settings to index.js and confirms the change to the reader.
   dispatchAndUpdate_settings(key, value) {
-    // Dispatch custom event
     const event = new CustomEvent("aiActionCompleted", {
       detail: {
-        settings: this.generateSettings(), // the original query object used for the request
-        type: "settings", // the type of AI action
+        settings: this.generateSettings(),
+        type: "settings",
       },
     });
     window.dispatchEvent(event);
@@ -171,7 +164,6 @@ export class SettingsManager {
     }
   }
 
-  // Update slider value in the settings
   updateSlider(value) {
     this.settings.sliderValue = parseInt(value, 10);
     this.saveSettings();
@@ -186,7 +178,6 @@ export class SettingsManager {
     
     window.current_difficulty = this.settings.sliderValue;
     
-    // Only dispatch if not initializing
     if (!this.isInitializing) {
       const event = new CustomEvent("aiActionCompleted", {
         detail: { 
@@ -197,14 +188,15 @@ export class SettingsManager {
       window.dispatchEvent(event);
     }
 
-    // Update all difficulty dropdowns
-    const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
     const currentLevelElements = this.allShadow.querySelectorAll('.current-difficulty-level');
     currentLevelElements.forEach(element => {
       element.textContent = difficultyLevels[value];
     });
 
-    // Update the visual highlighting (existing code)
+    this.highlightDifficulty();
+  }
+
+  highlightDifficulty() {
     const difficultyLevelElements = this.shadowEle.querySelectorAll('.difficulty-level');
     difficultyLevelElements.forEach((level, index) => {
       if (index === this.settings.sliderValue) {
@@ -215,20 +207,9 @@ export class SettingsManager {
     });
   }
 
-  // Update dropdown value in the settings
-  updateDropdown(value) {
-    this.settings.selectedDropdownValue = value;
-    // this.saveSettings(); // Save settings to local storage
-    // this.dispatchAndUpdate_settings(
-    //   "selectedDropdownValue",
-    //   this.settings.selectedDropdownValue
-    // );
-  }
-
-  // Update checkbox status in the settings
   updateCheckbox(id, isChecked) {
     this.settings.checkboxes[id] = isChecked;
-    this.saveSettings(); // Save settings to local storage
+    this.saveSettings();
 
     if (id === "show-answers") {
       this.dispatchAndUpdate(id, isChecked);
@@ -242,27 +223,17 @@ export class SettingsManager {
       "Beginner: Focus on foundational concepts, definitions, and straightforward applications in machine learning systems, suitable for learners with little to no prior knowledge.",
       "Intermediate: Emphasize problem-solving, system design, and practical implementations, targeting learners with a basic understanding of machine learning principles.",
       "Advanced: Challenge learners to analyze, innovate, and optimize complex machine learning systems, requiring deep expertise and a holistic grasp of advanced techniques.",
-      "requesting Bloom's Taxonomy: You are an expert ML teacher using Bloom's Taxonomy: Create responses that progress through Bloom's levels: remember, understand, apply, analyze, evaluate, and create." //Bloom's Taxonomy: Bloom's Taxonomy is an educational framework ranking cognitive skills from basic recall to complex evaluation. https://en.wikipedia.org/wiki/Bloom%27s_taxonomy"
+      "requesting Bloom's Taxonomy: You are an expert ML teacher using Bloom's Taxonomy: Create responses that progress through Bloom's levels: remember, understand, apply, analyze, evaluate, and create."
     ];
 
     const understanding = understandingLevels[this.settings.sliderValue] || "unknown level";
     
-    const difficultyLevels = this.shadowEle.querySelectorAll('.difficulty-level');
-    difficultyLevels.forEach((level, index) => {
-      if (index === this.settings.sliderValue) {
-        level.classList.add('bg-blue-50', 'dark:bg-zinc-700', 'p-2', 'rounded');
-      } else {
-        level.classList.remove('bg-blue-50', 'dark:bg-zinc-700');
-      }
-    });
+    this.highlightDifficulty();
 
-    const showAnswers = this.settings.checkboxes["show-answers"];
     const useBlooms = this.settings.checkboxes["Apply-blooms-taxonomy"];
 
-    const answersDescription = '';
-    // Prompt generation also runs during startup and sync; it has no UI side effects.
-    
-    const volumeMatch = typeof window !== 'undefined' ? window.location?.pathname?.match(/(?:^|\/)(vol[1-4])(?:\/|$)/)?.[1] : '';
+    // This also runs during startup and sync, so it must not show messages.
+    const volumeMatch = bookVolume();
     const volumeScope = {
       vol1: 'Ground explanations in Volume I (single-machine ML systems, the D·A·M Data-Algorithm-Machine taxonomy, and the iron law).',
       vol2: 'Ground explanations in Volume II (distributed fleet ML systems, the C³ Computation-Communication-Coordination taxonomy, and the fleet law).',
@@ -272,14 +243,12 @@ export class SettingsManager {
 
     const taxonomyGrounding = formatChapterTaxonomyPrompt(typeof window !== 'undefined' ? (window.location?.href || '') : '');
 
-    return `Tailor your response for a: ${understanding}. ${volumeScope} ${taxonomyGrounding} ${answersDescription} ${useBlooms ? 'Apply Bloom\'s Taxonomy in your response structure.' : ''}`.replace(/\s+/g, ' ').trim();
+    return `Tailor your response for a: ${understanding}. ${volumeScope} ${taxonomyGrounding} ${useBlooms ? 'Apply Bloom\'s Taxonomy in your response structure.' : ''}`.replace(/\s+/g, ' ').trim();
   }
 
   generateSettings() {
-    // Prepare the dropdown value description
     const llm_model = this.settings.selectedDropdownValue;
 
-    // Check the checkbox for showing answers
     const show_progress = this.settings.checkboxes["show-chain-of-thought"];
 
     return { 
@@ -289,13 +258,15 @@ export class SettingsManager {
     };
   }
 
-  // Save settings to local storage
-  saveSettings() {
+  // Save settings to local storage. Only a personal AI change passes customAPI;
+  // any other save keeps the stored record, which another tab may have cleared.
+  saveSettings(customAPI) {
     // Initialization must not overwrite a damaged backup or partial legacy settings.
     if (this.isInitializing) return;
     try {
-      const snapshot = {...this.settings, customAPI: {...this.settings.customAPI}};
       const isGithubIo = typeof window !== "undefined" && String(window.location?.hostname || "").toLowerCase().endsWith(".github.io");
+      // Read the stored record last, just before the write. saveByokConfig stores a remembered key.
+      const snapshot = {...this.settings, customAPI: customAPI ? {...customAPI, apiKey: '', modelChecked: true} : this.storedCustomAPI()};
       if (snapshot.customAPI.saveLocally !== true || isGithubIo) snapshot.customAPI.apiKey = '';
       localStorage.setItem("userSettings", JSON.stringify(snapshot));
     } catch (error) {
@@ -303,7 +274,17 @@ export class SettingsManager {
     }
   }
 
-  // Load settings from local storage
+  storedCustomAPI() {
+    try {
+      const { customAPI } = JSON.parse(localStorage.getItem("userSettings"));
+      if (customAPI && typeof customAPI === "object" && !Array.isArray(customAPI)) return customAPI;
+    } catch { /* Nothing readable is stored yet. */ }
+    return {...this.settings.customAPI, apiKey: "", modelChecked: true};
+  }
+
+  // Checks the type of each known field and uses its default if it is wrong. Damaged
+  // settings stay in storage unchanged. A saved learner level and an active AI
+  // service take priority.
   loadSettings() {
     try {
       const savedSettings = localStorage.getItem("userSettings");
@@ -338,6 +319,7 @@ export class SettingsManager {
               this.settings.customAPI[key] = value;
             }
           }
+          if (!saved.customAPI.modelChecked) this.settings.customAPI = migrateSavedModel(this.settings.customAPI);
         }
       }
     } catch (error) {
@@ -348,7 +330,7 @@ export class SettingsManager {
     if (this.settings.customAPI.saveLocally !== true || isGithubIo) this.settings.customAPI.apiKey = '';
     if (typeof readActiveByokConfig === "function") {
       const byok = readActiveByokConfig();
-      if (byok?.enabled && (byok.apiKey || byok.provider === "ollama")) {
+      if (byok?.enabled) {
         this.settings.customAPI = {
           provider: byok.provider === "openrouter" ? "open-router" : byok.provider,
           endpoint: byok.endpoint,
@@ -367,52 +349,35 @@ export class SettingsManager {
     const slider = this.shadowEle.querySelector("#understanding-slider");
     if (slider) {
       slider.value = this.settings.sliderValue;
-      // Remove the dispatch from here since updateSlider will handle it
-      
-      // Update the visual highlighting for initial load
-      const difficultyLevels = this.shadowEle.querySelectorAll('.difficulty-level');
-      difficultyLevels.forEach((level, index) => {
-        if (index === this.settings.sliderValue) {
-          level.classList.add('bg-blue-50', 'dark:bg-zinc-700', 'p-2', 'rounded');
-        } else {
-          level.classList.remove('bg-blue-50', 'dark:bg-zinc-700');
-        }
-      });
+      this.highlightDifficulty();
     }
   }
 
-  // Add these methods to your SettingsManager class
   initializeDifficultyDropdown() {
     const difficultyDropdowns = this.allShadow.querySelectorAll('.difficulty-dropdown');
     difficultyDropdowns.forEach(dropdown => {
     });
-    // const dropdownHandler = new DropdownHandler(this.allShadow);
     
     difficultyDropdowns.forEach(dropdown => {
       if (!dropdown.dataset.initialized) {
-        // Set initial difficulty level
         const currentLevel = dropdown.querySelector('.current-difficulty-level');
-        const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
         if (currentLevel) {
-          // Remove emoji for display
+          // Drop the leading icon.
           currentLevel.textContent = difficultyLevels[this.settings.sliderValue].slice(2).trim();
         }
 
-        // Add click handler for the dropdown button
         const button = dropdown.querySelector('button');
         const options = dropdown.querySelector('.difficulty-options');
 
         if (button) {
           button.addEventListener('click', (e) => {
             e.stopPropagation();
-            options.classList.toggle('hidden'); // Toggle visibility
+            options.classList.toggle('hidden');
           });
         }
 
-        // Mark this dropdown as initialized
         dropdown.dataset.initialized = true;
 
-        // Close dropdown when clicking outside
         document.addEventListener('click', () => {
           options.classList.add('hidden');
         });
@@ -420,14 +385,13 @@ export class SettingsManager {
     });
   }
 
+  // Connects the difficulty menu of one message. Choosing a level repeats the answer.
   initializeSingleDropdown(dropdown, isRedo=false) {
     const dropdownHandler = new DropdownHandler(this.allShadow);
-    // enableTooltip(dropdown, "Select a difficulty level to redo the AI response", this.allShadow);
 
     const currentLevel = dropdown.querySelector('.current-difficulty-level');
-    const difficultyLevels = ['🚲 Beginner', '🚗 Intermediate', '🚁 Advanced', '🛸 Bloom\'s Taxonomy'];
     
-    // Only set initial text if not in noSlider mode
+    // On a redo, or without the slider, the message keeps its own level.
     if (currentLevel && !isRedo && !this.isNoSlider) {
       currentLevel.textContent = difficultyLevels[this.settings.sliderValue].slice(2).trim();
     }
@@ -439,32 +403,25 @@ export class SettingsManager {
     if (button) {
       button.addEventListener('click', (e) => {
         e.stopPropagation();
-        options.classList.toggle('hidden'); // Toggle visibility
+        options.classList.toggle('hidden');
       });
     }
 
     const optionElements = dropdown.querySelectorAll('.difficulty-option');
     optionElements.forEach((option, index) => {
       option.addEventListener('click', () => {
-        // this.updateSlider(index);
         currentLevel.textContent = difficultyLevels[index].slice(2).trim();
-        options.classList.add('hidden'); // Hide options after selection
-        // Get the parent ai-message element
+        options.classList.add('hidden');
         const aiMessageComponent = dropdown.closest('.ai-message-chat');
-
-
 
         if (!aiMessageComponent) {
           console.error('Could not find parent AI message component');
           return;
         }
 
-
-        // Create and inject progress element
         const progressElement = document.createElement('div');
         progressElement.id = 'progress';
         
-        // Find the content container within aiMessageComponent
         const contentContainer = aiMessageComponent.querySelector('.markdown-preview-container');
 
         const shareButtonContainer = aiMessageComponent.querySelector('.copy-paste-share-btn-container');
@@ -472,21 +429,14 @@ export class SettingsManager {
           shareButtonContainer.remove();
         }
 
-
-
         if (contentContainer) {
-          // Insert progress element before the content container
           contentContainer.parentNode.insertBefore(progressElement, contentContainer);
           
-          // Find markdown preview container and add id
-         
           contentContainer.id = 'markdown-preview';
         } else {
           console.error('Could not find content container in AI message');
           return;
         }
-
-
 
         dropdownHandler.handleDifficultySelection(dropdown, index, aiMessageComponent);
       });
@@ -496,17 +446,15 @@ export class SettingsManager {
 
     document.addEventListener('click', (e) => {
       if (!dropdown.contains(e.target)) {
-        options.classList.add('hidden'); // Hide options when clicking outside
+        options.classList.add('hidden');
       }
     });
   }
 
-  // Add this method to handle the push content toggle
   updatePushContent(isPushed) {
     this.settings.pushContent = isPushed;
     this.saveSettings();
     
-    // If menu is currently open, update the margin immediately
     const menu = this.allShadow.querySelector('#text-selection-menu');
     const isMenuOpen = menu && menu.classList.contains('translate-x-0');
     
@@ -522,10 +470,7 @@ export class SettingsManager {
     }
   }
 
-  // Add as a class method
   initializeMenuBehavior() {
-    const body = document.querySelector('#mybody');
-    const menu = this.allShadow.querySelector('#text-selection-menu');
     const toggle = this.shadowEle.querySelector('#push-content-toggle');
     
     if (!toggle) {
@@ -533,28 +478,23 @@ export class SettingsManager {
       return;
     }
     
-    // Load initial state from settings
     const isPushEnabled = this.settings.pushContent || false;
     
-    // Set initial states
     toggle.checked = isPushEnabled;
     document.body.classList.toggle('push-content-enabled', isPushEnabled);
     document.body.classList.toggle('push-content-disabled', !isPushEnabled);
     
-    // Handle toggle changes
     toggle.addEventListener('change', (e) => {
       const isPushed = e.target.checked;
       this.updatePushContent(isPushed);
     });
     
-    // Listen for menu display mode changes
     window.addEventListener('menuDisplayModeChanged', (e) => {
       const isPushed = e.detail.pushContent;
       document.body.classList.toggle('push-content-enabled', isPushed);
       document.body.classList.toggle('push-content-disabled', !isPushed);
     });
     
-    // Update classes when menu opens/closes
     const menuToggle = this.allShadow.querySelector('#menu-toggle');
     if (menuToggle) {
       menuToggle.addEventListener('change', (e) => {
@@ -563,7 +503,6 @@ export class SettingsManager {
     }
   }
 
-  // Initialize difficulty dropdown toggle
   initializeDifficultyDropdownToggle() {
     const dropdownToggle = this.shadowEle.querySelector('#difficulty-dropdown-toggle');
     const difficultyContent = this.shadowEle.querySelector('#difficulty-content');
@@ -573,21 +512,17 @@ export class SettingsManager {
       return;
     }
     
-    // Set initial state - collapsed by default
     difficultyContent.classList.add('difficulty-content-collapsed');
     difficultyContent.classList.remove('difficulty-content-expanded');
     
-    // Handle toggle click
     dropdownToggle.addEventListener('click', () => {
       const isCollapsed = difficultyContent.classList.contains('difficulty-content-collapsed');
       
       if (isCollapsed) {
-        // Expand
         difficultyContent.classList.remove('difficulty-content-collapsed');
         difficultyContent.classList.add('difficulty-content-expanded');
         dropdownToggle.classList.add('rotated');
       } else {
-        // Collapse
         difficultyContent.classList.remove('difficulty-content-expanded');
         difficultyContent.classList.add('difficulty-content-collapsed');
         dropdownToggle.classList.remove('rotated');
@@ -595,7 +530,6 @@ export class SettingsManager {
     });
   }
 
-  // Initialize custom API settings
   initializeCustomAPISettings() {
     const customApiToggle = this.shadowEle.querySelector("#custom-api-toggle");
     const customApiConfig = this.shadowEle.querySelector("#custom-api-config");
@@ -614,83 +548,149 @@ export class SettingsManager {
       return;
     }
 
-    const updatePortalAndFooter = (providerVal, enabledVal, modelVal) => {
-      const normalized = providerVal === "open-router" ? "openrouter" : (providerVal || "google-gemini");
-      const spec = typeof BYOK_PROVIDERS === "object" ? (BYOK_PROVIDERS[normalized] || BYOK_PROVIDERS["google-gemini"]) : null;
-      if (portalLink && spec) {
-        if (spec.portalUrl) {
-          portalLink.href = spec.portalUrl;
-          portalLink.textContent = spec.portalLabel || "Get API key ↗";
-          portalLink.style.display = "";
-        } else {
-          portalLink.style.display = "none";
+    // The form can hold an unfinished change. this.settings.customAPI is what requests use.
+    const readForm = () => ({
+      provider: providerSelect.value,
+      endpoint: endpointInput.value.trim(),
+      model: modelInput.value,
+      apiKey: apiKeyInput.value.trim(),
+      saveLocally: saveLocallyCheckbox.checked,
+      enabled: customApiToggle.checked,
+    });
+    const serviceOf = ({ provider, endpoint }) => {
+      try {
+        const { protocol, host } = new URL(endpoint);
+        return { provider, origin: `${protocol}//${host}` };
+      } catch { return { provider, origin: "" }; }
+    };
+    const sameService = (a, b) => a.provider === b.provider && a.origin === b.origin;
+    let keyService = { provider: "", origin: "" };
+
+    const refreshLabels = () => {
+      const specOf = provider => BYOK_PROVIDERS[normalizeProviderId(provider)] || BYOK_PROVIDERS["google-gemini"];
+      if (portalLink) {
+        const { portalUrl, portalLabel } = specOf(providerSelect.value);
+        if (portalUrl) {
+          portalLink.href = portalUrl;
+          portalLink.textContent = portalLabel || "Get API key ↗";
         }
+        portalLink.style.display = portalUrl ? "" : "none";
       }
+      const { enabled, provider, model } = this.settings.customAPI;
       const statusNode = this.allShadow?.querySelector?.("#study-model-status");
       const connectBtn = this.allShadow?.querySelector?.("#open-byok-settings");
       if (statusNode) {
-        statusNode.textContent = enabledVal && providerVal
-          ? `Connected: ${spec?.shortLabel || providerVal}${modelVal ? ` (${modelVal})` : ""}`
-          : "Free shared model";
+        const { shortLabel } = specOf(provider);
+        if (!enabled || !provider) statusNode.textContent = "Free shared model";
+        else if (byokNeedsKey(this.settings.customAPI)) statusNode.textContent = `${shortLabel} needs its API key`;
+        else statusNode.textContent = `Connected: ${shortLabel}${model ? ` (${model})` : ""}`;
       }
       if (connectBtn) {
-        connectBtn.textContent = enabledVal && providerVal
-          ? "Manage model"
-          : "Connect your own Gemini / Claude";
+        connectBtn.textContent = enabled && provider ? "Manage model" : "Connect your own Gemini / Claude";
       }
     };
-    
-    // Load existing values
-    if (this.settings.customAPI) {
-      customApiToggle.checked = this.settings.customAPI.enabled || false;
-      providerSelect.value = this.settings.customAPI.provider || "";
-      modelInput.value = this.settings.customAPI.model || "";
-      endpointInput.value = this.settings.customAPI.endpoint || "";
-      apiKeyInput.value = this.settings.customAPI.apiKey || "";
-      saveLocallyCheckbox.checked = this.settings.customAPI.saveLocally || false;
-      updatePortalAndFooter(providerSelect.value, customApiToggle.checked, modelInput.value);
-    }
-    
-    // Update UI based on toggle state
-    this.updateCustomAPIUI(customApiToggle.checked, customApiConfig, defaultApiInfo);
-    
-    // Add change listeners
+
+    const showActive = () => {
+      const active = this.settings.customAPI;
+      customApiToggle.checked = Boolean(active.enabled);
+      providerSelect.value = active.provider || "";
+      modelInput.value = active.model || "";
+      endpointInput.value = active.endpoint || "";
+      apiKeyInput.value = active.apiKey || "";
+      saveLocallyCheckbox.checked = Boolean(active.saveLocally);
+      keyService = serviceOf(readForm());
+      this.updateCustomAPIUI(customApiToggle.checked, customApiConfig, defaultApiInfo);
+      refreshLabels();
+    };
+    showActive();
+
+    // A key belongs to one provider at one address, so it never follows a change of
+    // either. A key entered before both were chosen goes to the first one chosen.
+    const matchKeyToService = () => {
+      const service = serviceOf(readForm());
+      if (sameService(service, keyService)) return;
+      const providerMoved = service.provider !== keyService.provider && (keyService.provider || keyService.origin);
+      if (providerMoved || (keyService.origin && service.origin !== keyService.origin)) {
+        apiKeyInput.value = "";
+        saveLocallyCheckbox.checked = false;
+      }
+      keyService = service;
+      const active = this.settings.customAPI;
+      if (active.enabled && !apiKeyInput.value && sameService(service, serviceOf(active))) {
+        apiKeyInput.value = active.apiKey;
+        saveLocallyCheckbox.checked = active.saveLocally;
+      }
+    };
+
+    const missingFrom = form => {
+      if (!form.provider) return "Choose an AI provider to finish this change.";
+      try { CustomAPIAdapter._getEndpointForProvider(form); } catch (error) { return error.message; }
+      return byokNeedsKey(form) ? "Enter an API key to finish this change." : "";
+    };
+
+    // Apply the form in one step once the service has what it needs. Until then
+    // requests, storage and the reader panel keep the current settings.
+    const applyForm = ({ closing } = {}) => {
+      matchKeyToService();
+      const form = readForm();
+      const active = this.settings.customAPI;
+      if (Object.keys(form).every(key => form[key] === active[key])) return;
+      // An empty field for the service in use means the reader erased its key.
+      const erased = form.enabled && !form.apiKey && active.enabled && active.apiKey && sameService(serviceOf(form), serviceOf(active));
+      if (erased) {
+        form.saveLocally = false;
+      } else if (form.enabled) {
+        const missing = missingFrom(form);
+        if (missing) {
+          if (!closing) showPopover(this.shadowEle, `${missing} Your current settings stay active until then.`, "info");
+          return;
+        }
+      } else {
+        // Turning the personal model off removes its key.
+        form.apiKey = apiKeyInput.value = "";
+        form.saveLocally = false;
+      }
+      if (!this.updateCustomAPI(form.provider, form.endpoint, form.model, form.apiKey, form.saveLocally, form.enabled)) return;
+      saveLocallyCheckbox.checked = this.settings.customAPI.saveLocally;
+      refreshLabels();
+    };
+
     customApiToggle.addEventListener("change", (e) => {
       this.updateCustomAPIUI(e.target.checked, customApiConfig, defaultApiInfo);
       if (e.target.checked && !providerSelect.value) {
         providerSelect.value = "google-gemini";
         this.handleProviderChange("google-gemini", modelInput, endpointInput);
       }
-      updatePortalAndFooter(providerSelect.value, e.target.checked, modelInput.value);
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, modelInput.value, apiKeyInput.value, saveLocallyCheckbox.checked, e.target.checked);
+      refreshLabels();
+      applyForm();
     });
     
     providerSelect.addEventListener("change", (e) => {
+      const active = this.settings.customAPI;
+      if (active.enabled && e.target.value === active.provider) {
+        showActive();
+        return;
+      }
       this.handleProviderChange(e.target.value, modelInput, endpointInput);
-      updatePortalAndFooter(e.target.value, customApiToggle.checked, modelInput.value);
-      this.updateCustomAPI(e.target.value, endpointInput.value, modelInput.value, apiKeyInput.value, saveLocallyCheckbox.checked, customApiToggle.checked);
+      refreshLabels();
+      applyForm();
     });
     
-    modelInput.addEventListener("input", (e) => {
-      updatePortalAndFooter(providerSelect.value, customApiToggle.checked, e.target.value);
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, e.target.value, apiKeyInput.value, saveLocallyCheckbox.checked, customApiToggle.checked);
+    modelInput.addEventListener("input", applyForm);
+    // Wait for the whole address or key: a half-typed one is not the reader's choice.
+    endpointInput.addEventListener("change", applyForm);
+    apiKeyInput.addEventListener("change", applyForm);
+    saveLocallyCheckbox.addEventListener("change", applyForm);
+
+    // Closing keeps a finished change and drops an unfinished one.
+    this.shadowEle.addEventListener("socratiq:settings-closed", () => {
+      applyForm({ closing: true });
+      showActive();
     });
     
-    endpointInput.addEventListener("input", (e) => {
-      this.updateCustomAPI(providerSelect.value, e.target.value, modelInput.value, apiKeyInput.value, saveLocallyCheckbox.checked, customApiToggle.checked);
-    });
-    
-    apiKeyInput.addEventListener("input", (e) => {
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, modelInput.value, e.target.value, saveLocallyCheckbox.checked, customApiToggle.checked);
-    });
-    
-    saveLocallyCheckbox.addEventListener("change", (e) => {
-      this.updateCustomAPI(providerSelect.value, endpointInput.value, modelInput.value, apiKeyInput.value, e.target.checked, customApiToggle.checked);
-    });
-    
-    resetButton.addEventListener("click", (e) => {
-      this.resetCustomAPISettings(providerSelect, modelInput, endpointInput, apiKeyInput, saveLocallyCheckbox, customApiToggle);
-      updatePortalAndFooter("", false, "");
+    resetButton.addEventListener("click", () => {
+      this.resetCustomAPISettings();
+      showActive();
     });
 
     openRouterSsoButton?.addEventListener("click", () => {
@@ -702,67 +702,46 @@ export class SettingsManager {
     });
 
     if (typeof window !== "undefined") {
-      window.addEventListener("socratiq:byok-changed", () => {
-        if (this.isSyncingByok || typeof readActiveByokConfig !== "function") return;
+      const loadActive = () => {
         const cfg = readActiveByokConfig();
-        const mappedProvider = cfg.provider === "openrouter" ? "open-router" : cfg.provider;
-        customApiToggle.checked = Boolean(cfg.enabled);
-        providerSelect.value = cfg.enabled ? mappedProvider : "";
-        modelInput.value = cfg.enabled ? cfg.model : "";
-        endpointInput.value = cfg.enabled ? cfg.endpoint : "";
-        apiKeyInput.value = cfg.enabled ? cfg.apiKey : "";
-        saveLocallyCheckbox.checked = Boolean(cfg.saveLocally);
-        this.updateCustomAPIUI(customApiToggle.checked, customApiConfig, defaultApiInfo);
-        updatePortalAndFooter(providerSelect.value, customApiToggle.checked, modelInput.value);
+        const next = {
+          provider: cfg.enabled ? (cfg.provider === "openrouter" ? "open-router" : cfg.provider) : "",
+          endpoint: cfg.enabled ? cfg.endpoint : "",
+          model: cfg.enabled ? cfg.model : "",
+          apiKey: cfg.enabled ? cfg.apiKey : "",
+          saveLocally: Boolean(cfg.enabled && cfg.saveLocally),
+          enabled: Boolean(cfg.enabled),
+        };
+        const active = this.settings.customAPI;
+        // Nothing changed for this tab, so an unfinished form stays.
+        if (!next.enabled && !active.enabled && !active.apiKey) return;
+        if (Object.keys(next).every(key => next[key] === active[key])) return;
+        this.settings.customAPI = next;
+        showActive();
+        this.dispatchAndUpdate_settings("init", true);
+      };
+      window.addEventListener("socratiq:byok-changed", () => {
+        if (!this.isSyncingByok) loadActive();
+      });
+      // Another tab connected, changed or removed the personal model. A tab with its own session key keeps it.
+      window.addEventListener("storage", ({ key }) => {
+        if ([null, BYOK_PERSISTED_KEY, "userSettings"].includes(key)) loadActive();
       });
     }
   }
 
-  // Handle provider change and auto-fill endpoint and model
   handleProviderChange(provider, modelInput, endpointInput) {
-    const providerDefaults = {
-      'google-gemini': {
-        endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-        model: 'gemini-2.5-flash'
-      },
-      'ollama': {
-        endpoint: 'http://localhost:11434/api/generate',
-        model: 'gemma3:270m'
-      },
-      'openai': {
-        endpoint: 'https://api.openai.com/v1/chat/completions',
-        model: 'gpt-4.1-mini'
-      },
-      'open-router': {
-        endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-        model: 'google/gemini-2.5-flash'
-      },
-      'groq': {
-        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-        model: 'openai/gpt-oss-120b'
-      },
-      'anthropic': {
-        endpoint: 'https://api.anthropic.com/v1/messages',
-        model: 'claude-sonnet-4-20250514'
-      }
-    };
-
-    if (provider && providerDefaults[provider]) {
-      const defaults = providerDefaults[provider];
-      
-      // Always auto-fill when provider changes
-      endpointInput.value = defaults.endpoint;
-      modelInput.value = defaults.model;
-      
-      console.log(`[AUTO_FILL] Provider changed to ${provider}:`, defaults);
+    const defaults = BYOK_PROVIDERS[normalizeProviderId(provider)];
+    if (defaults) {
+      // Study Tools speaks Ollama's native API.
+      endpointInput.value = provider === 'ollama' ? 'http://localhost:11434/api/generate' : defaults.endpoint;
+      modelInput.value = defaults.defaultModel;
     } else if (provider === '') {
-      // Clear fields when no provider is selected
       endpointInput.value = '';
       modelInput.value = '';
     }
   }
 
-  // Update custom API UI based on toggle state
   updateCustomAPIUI(enabled, customApiConfig, defaultApiInfo) {
     if (enabled) {
       customApiConfig.classList.remove('hidden');
@@ -773,17 +752,7 @@ export class SettingsManager {
     }
   }
 
-  // Reset custom API settings to defaults
-  resetCustomAPISettings(providerSelect, modelInput, endpointInput, apiKeyInput, saveLocallyCheckbox, customApiToggle) {
-    // Reset all fields to empty/default values
-    providerSelect.value = "";
-    modelInput.value = "";
-    endpointInput.value = "";
-    apiKeyInput.value = "";
-    saveLocallyCheckbox.checked = false;
-    customApiToggle.checked = false;
-    
-    // Update settings
+  resetCustomAPISettings() {
     this.settings.customAPI = {
       provider: "",
       endpoint: "",
@@ -793,28 +762,27 @@ export class SettingsManager {
       enabled: false
     };
     
-    this.saveSettings();
+    this.saveSettings(this.settings.customAPI);
     if (typeof clearByokConfig === "function") {
       this.isSyncingByok = true;
       try { clearByokConfig(); } finally { this.isSyncingByok = false; }
     }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
     
-    // Update UI
-    this.updateCustomAPIUI(false, this.shadowEle.querySelector("#custom-api-config"), this.shadowEle.querySelector("#default-api-info"));
-    
     showPopover(this.shadowEle, "Custom API settings reset to defaults", "success");
   }
 
-  // Update custom API configuration
+  // Applies and stores the service, then tells the reader panel. Returns false,
+  // with nothing changed, if the key does not fit the provider's format.
   updateCustomAPI(provider, endpoint, model, apiKey, saveLocally, enabled) {
     if (enabled && apiKey && typeof validateByokKeyFormat === "function") {
       const check = validateByokKeyFormat(provider || "google-gemini", apiKey);
       if (!check.valid) {
         showPopover(this.shadowEle, check.reason, "error");
-        return;
+        return false;
       }
     }
+    const previous = this.settings.customAPI;
     this.settings.customAPI = {
       provider: provider || "",
       endpoint: endpoint || "",
@@ -824,7 +792,10 @@ export class SettingsManager {
       enabled: enabled || false
     };
     
-    this.saveSettings();
+    // A key that another tab stored since stays, and this tab keeps its own for the session.
+    const keepStored = typeof keepsStoredKey === "function" && keepsStoredKey(previous, this.settings.customAPI);
+    if (keepStored) this.settings.customAPI.saveLocally = false;
+    this.saveSettings(keepStored ? undefined : this.settings.customAPI);
     if (typeof saveByokConfig === "function") {
       this.isSyncingByok = true;
       try {
@@ -834,30 +805,36 @@ export class SettingsManager {
           endpoint: endpoint || "",
           model: model || "",
           apiKey: apiKey || "",
-          saveLocally: Boolean(saveLocally),
-        });
+          saveLocally: this.settings.customAPI.saveLocally,
+        }, { keepStored });
       } finally {
         this.isSyncingByok = false;
       }
     }
     this.dispatchAndUpdate_settings("customAPI", this.settings.customAPI);
+    // With this tab's key erased, use the service that another tab remembered.
+    if (keepStored && !apiKey) window.dispatchEvent(new Event("socratiq:byok-changed"));
     
-    // Show success message
-    if (enabled && provider && endpoint) {
-      showPopover(this.shadowEle, `Custom API configured: ${provider}`, "success");
+    if (enabled && previous.apiKey && typeof byokNeedsKey === "function" && byokNeedsKey(this.settings.customAPI)) {
+      showPopover(this.shadowEle, "API key removed. Enter a new key, or turn off Custom API to use the shared service.", "info");
+    } else if (enabled && provider && endpoint) {
+      showPopover(this.shadowEle, `Custom API configured: ${this.settings.customAPI.provider}`, "success");
     } else if (!enabled) {
       showPopover(this.shadowEle, "Using SocratiQ default AI providers", "success");
     }
+    return true;
   }
 }
 
+// Connects the settings dialog and its page overlay. Returns a function that
+// removes the overlay.
 export function setupModal(shadowEle) {
   const modal = shadowEle.querySelector("#modal1");
   const settingsBtn = shadowEle.querySelector("#settings-btn");
   enableTooltip(settingsBtn, "Open settings", shadowEle);
   const closeBtn = modal.querySelector("#close-btn");
 
-  // Create overlay inside the shadow DOM instead of document body
+  // The overlay belongs in the shadow root so the dialog can stack above it.
   const overlay = document.createElement("div");
   overlay.classList.add("settings-modal-overlay");
   overlay.style.cssText = `
@@ -874,7 +851,6 @@ export function setupModal(shadowEle) {
     pointer-events: auto; /* Ensure clicks are captured */
   `;
 
-  // Style the modal to appear above the overlay
   modal.style.cssText = `
     position: fixed;
     top: 50%;
@@ -891,31 +867,27 @@ export function setupModal(shadowEle) {
     pointer-events: auto;
   `;
 
-  // Append overlay to shadow root instead of document body
   shadowEle.appendChild(overlay);
 
   const toggleModal = () => {
-    const isDisplayed = modal.style.display === "block";
-    modal.style.display = isDisplayed ? "none" : "block";
-    overlay.style.display = isDisplayed ? "none" : "block";
-    
-    if (!isDisplayed) {
-      document.body.style.overflow = "hidden";
-      // Ensure the overlay is above all shadow DOM content
-      overlay.style.position = "fixed";
-      overlay.style.zIndex = "99999";
-    } else {
-      document.body.style.overflow = "";
+    if (modal.style.display === "block") {
+      closeModal();
+      return;
     }
+    modal.style.display = "block";
+    overlay.style.display = "block";
+    document.body.style.overflow = "hidden";
+    overlay.style.position = "fixed";
+    overlay.style.zIndex = "99999";
   };
 
   const closeModal = () => {
+    modal.dispatchEvent(new Event("socratiq:settings-closed"));
     modal.style.display = "none";
     overlay.style.display = "none";
-    document.body.style.overflow = ""; // Restore body scrolling
+    document.body.style.overflow = "";
   };
 
-  // Event listeners
   settingsBtn.addEventListener("click", toggleModal);
   const openByokBtn = shadowEle.querySelector("#open-byok-settings");
   openByokBtn?.addEventListener("click", () => {
@@ -931,19 +903,16 @@ export function setupModal(shadowEle) {
   closeBtn.addEventListener("click", closeModal);
   overlay.addEventListener("click", closeModal);
   
-  // Prevent modal from closing when clicking inside it
   modal.addEventListener("click", (event) => {
     event.stopPropagation();
   });
 
-  // Close modal with Escape key
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && modal.style.display === "block") {
       closeModal();
     }
   });
 
-  // Clean up function to remove overlay when needed
   return () => {
     if (overlay && overlay.parentNode) {
       overlay.parentNode.removeChild(overlay);

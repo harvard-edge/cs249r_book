@@ -15,6 +15,7 @@ Two block profiles:
   comment wrapping. Use only before visual layout approval.
 """
 
+import argparse
 import ast
 import re
 import sys
@@ -169,11 +170,48 @@ EXEC_LINE_LENGTH = 150
 _QMD_OPT_SENTINEL = "#!__QMD_OPT__"
 
 
-def run_black(code: str, line_length: int, skip_string_normalization: bool = False) -> str:
-    """Run Black on a code string via a temp file; return formatted code.
+_BLACK_MODULE = None
+_BLACK_IMPORT_ATTEMPTED = False
+_BLACK_MODES: dict[tuple[int, bool], object] = {}
 
+
+def _get_black():
+    """Import Black lazily once per process; return None if unavailable."""
+    global _BLACK_MODULE, _BLACK_IMPORT_ATTEMPTED
+    if not _BLACK_IMPORT_ATTEMPTED:
+        _BLACK_IMPORT_ATTEMPTED = True
+        try:
+            import black as _black  # noqa: PLC0415
+
+            _BLACK_MODULE = _black
+        except ImportError:
+            _BLACK_MODULE = None
+    return _BLACK_MODULE
+
+
+def run_black(code: str, line_length: int, skip_string_normalization: bool = False) -> str:
+    """Format a Python code string with Black (in-process when importable).
+
+    Falls back to the ``black`` CLI subprocess only if ``import black`` fails.
     Raises subprocess.CalledProcessError / FileNotFoundError on failure.
     """
+    black_mod = _get_black()
+    if black_mod is not None:
+        mode_key = (line_length, skip_string_normalization)
+        mode = _BLACK_MODES.get(mode_key)
+        if mode is None:
+            mode = black_mod.Mode(
+                line_length=line_length,
+                string_normalization=not skip_string_normalization,
+            )
+            _BLACK_MODES[mode_key] = mode
+        try:
+            return black_mod.format_str(code, mode=mode).rstrip()
+        except black_mod.NothingChanged:
+            return code.rstrip()
+        except (black_mod.InvalidInput, IndentationError, SyntaxError, ValueError) as exc:
+            raise subprocess.CalledProcessError(123, ["black"]) from exc
+
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".py", delete=False
     ) as f:
@@ -274,7 +312,7 @@ def format_python_blocks(
 
     for line in lines:
         # Detect start of Python block
-        if re.match(r"^```(\{\.)?python", line) or re.match(r"^```\{python\}", line):
+        if not in_python_block and (re.match(r"^```(\{\.)?python", line) or re.match(r"^```\{python\}", line)):
             in_python_block = True
             is_exec_cell = bool(re.match(r"^```\{python\}", line))
             result.append(line)
@@ -324,11 +362,14 @@ def format_python_blocks(
         else:
             result.append(line)
 
+    if in_python_block:
+        # Never discard an unfinished cell while its author is editing it.
+        result.extend(python_lines)
     return "\n".join(result)
 
 
 def main(
-    files: List[str], line_length: int = 70, include_display: bool = False
+    files: List[str], line_length: int = 70, include_display: bool = False, *, check: bool = False
 ) -> int:
     """Format executable Python blocks and optionally displayed blocks."""
     changed = 0
@@ -342,8 +383,11 @@ def main(
                 )
 
                 if formatted != content:
-                    path.write_text(formatted, encoding="utf-8")
-                    print(f"Formatted: {filepath}")
+                    if check:
+                        print(f"Would format: {filepath}")
+                    else:
+                        path.write_text(formatted, encoding="utf-8")
+                        print(f"Formatted: {filepath}")
                     changed += 1
             except Exception as e:
                 print(f"Error processing {filepath}: {e}", file=sys.stderr)
@@ -353,7 +397,9 @@ def main(
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    include_display = "--include-display" in args
-    files = [arg for arg in args if arg != "--include-display"]
-    sys.exit(main(files, include_display=include_display))
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="Report changes without writing files")
+    parser.add_argument("--include-display", action="store_true", help="Also format displayed examples")
+    parser.add_argument("files", nargs="+")
+    args = parser.parse_args()
+    sys.exit(main(args.files, include_display=args.include_display, check=args.check))

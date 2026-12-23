@@ -1215,7 +1215,7 @@ class TwoLinkJointRateResult(SolverResult):
     sigma_min: Quantity
     joint_rate_norm: Quantity  # exact inverse in the weakest direction, v / sigma_min
     joint_rate_one_joint: Quantity  # some joint reaches at least the norm / sqrt(2)
-    exceeds_joint_limit: bool  # joint_rate_one_joint > the joint velocity limit
+    exceeds_joint_limit: bool  # largest exact joint component exceeds the per-joint velocity limit
     damped_joint_rate: Quantity  # damped least squares in the weakest direction
     realized_fraction: float  # share of the requested tool motion damping delivers
     damped_ceiling: Quantity  # v / (2 lambda), at any configuration
@@ -1263,8 +1263,8 @@ class JerkLimitedStopResult(SolverResult):
     braking_travel: Quantity  # v^2 / (2 a), constant deceleration
     braking_time: Quantity  # v / a
     jerk_ramp_travel: Quantity  # S-curve travel - braking travel (v a / (2 j) above the plateau speed)
-    ramp_time: Quantity  # a / j, one jerk ramp
-    ramp_delay: Quantity  # a / (2 j): the jerk ramps as extra delay at speed
+    ramp_time: Quantity  # one ramp, half the stop time for a triangular profile
+    ramp_delay: Quantity  # extra travel divided by speed, a / (2 j) on the plateau
     scurve_travel: Quantity  # the S-curve stop alone, braking + jerk-ramp travel
     stop_time: Quantity  # the S-curve stop's duration
     polynomial_distance: Quantity  # reference C2 polynomial with the same peak deceleration
@@ -1413,8 +1413,8 @@ class TakeoverBudgetResult(SolverResult):
     time_left_after_admission: Quantity  # the same after the allocation
     spare_after_takeover: Quantity  # partial spare - takeover travel
     spare_after_admission: Quantity  # less the dispatch-to-admission travel
-    takeover_over_spare: float  # takeover travel / partial spare
-    takeover_over_spare_after_admission: float  # takeover travel / complete spare
+    takeover_over_spare: Optional[float]  # takeover travel / partial spare, undefined at zero spare
+    takeover_over_spare_after_admission: Optional[float]  # same ratio using complete spare
     lease_extension: Optional[Quantity] = None  # manual lease - chunk lease, once the operator holds the channel
     lease_extension_travel: Optional[Quantity] = None  # v x lease extension
     spare_after_lease: Optional[Quantity] = None  # spare after admission, less the lease extension travel

@@ -158,7 +158,7 @@ class CheckpointTraceModel(ForwardModel):
 
     A policy checkpoints at every multiple of its stride (and at the final
     turn). A crash after turn ``c`` restores the last checkpoint and rebuilds
-    the ``c mod stride`` turns since it from the log; the policy's total is
+    only the turns since that checkpoint. The policy's total is
     its checkpoint pauses plus the restores plus the rebuilt turns. The
     balance stride ``sqrt(2 pause / (rate * cost))`` uses the trace's crash
     rate, once with the cost of rebuilding a logged turn and once with the
@@ -202,7 +202,8 @@ class CheckpointTraceModel(ForwardModel):
 
         Notes
         -----
-        Equation: Lost turns at crash c for stride k = c mod k. Total time equals
+        Equation: A crash after the final checkpoint loses no turns. At each
+        earlier crash c, lost turns for stride k = c mod k. Total time equals
         ``checkpoint_count*pause`` + ``crash_count*restore`` + ``lost_turns*rebuild``.
         Continuous balance stride = ``sqrt(2*pause/(crash_rate*turn_cost))``.
 
@@ -235,7 +236,7 @@ class CheckpointTraceModel(ForwardModel):
         for k in strides:
             marks = set(range(k, turns + 1, k)) | {turns}
             checkpoints[k] = len(marks)
-            lost[k] = tuple(c % k for c in crashes)
+            lost[k] = tuple(0 if c == turns else c % k for c in crashes)
             capture[k] = (len(marks) * pause).to("second")
             recovery[k] = (len(crashes) * restore + sum(lost[k]) * rebuild_per_turn).to("second")
             total[k] = (capture[k] + recovery[k]).to("second")

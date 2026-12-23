@@ -32,7 +32,7 @@ window.MLSysFigureLessons['original-v4-two-link-singularity']=async(root,context
   'At the 90° elbow posture, mapping a unit joint-rate circle (‖q̇‖ = 1 rad/s) through the Jacobian J(q) forms the teal velocity ellipse with smallest singular value σ_min = 0.2042 m/rad, so a 1.0 m/s tool command along the orange weakest direction requires ‖q̇‖ = 1.0 / 0.2042 ≈ 4.9 rad/s.',
   'Opening the elbow to 60° stretches the arm toward the 0.70 m reach boundary and shrinks the teal ellipse short axis to σ_min = 0.1496 m/rad, raising the joint-rate norm required for a 1.0 m/s tool speed from 4.9 to 6.7 rad/s.',
   'Opening the elbow further to 30° narrows σ_min to 0.0784 m/rad, driving the required joint-rate norm for the same 1.0 m/s tool speed up to 12.8 rad/s.',
-  'Near full extension at the 10° elbow posture, the teal manipulability ellipse collapses toward a line segment with σ_min = 0.0265 m/rad, so holding a 1.0 m/s radial tool speed demands a 37.8 rad/s joint-rate norm.',
+  'Near full extension at the 10° elbow posture, the teal manipulability ellipse collapses toward a line segment with σ_min = 0.0265 m/rad, so maintaining a 1.0 m/s tool speed along the orange short-axis arrow demands a 37.8 rad/s joint-rate norm.',
   'At the 10° posture, decomposing the 37.8 rad/s demand exposes individual joint rates q̇₁ = 18.19 rad/s and q̇₂ = -33.09 rad/s—over 15× the ±2.175 rad/s drive limit on Joint 2, which caps feasible tool speed along the weakest direction to 0.066 m/s.'
  ];
  const steps=labels.map((label,i)=>({label,description:descriptions[i]}));

@@ -114,12 +114,15 @@ def test_partial_export_exception_does_not_replace_existing_package(curriculum, 
 
 
 def test_timed_out_notebook_cannot_complete_or_replace_export(curriculum, monkeypatch):
+    """Notebook tests use the configurable TEST budget (TITO_TIMEOUT_TEST), not a fixed 300 s."""
     import subprocess
+    from tito.core import timeouts
     command, notebook, target = curriculum
     write_notebook(notebook)
     before = target.read_bytes()
+    monkeypatch.setattr(timeouts, "TEST", 1234)  # what TITO_TIMEOUT_TEST=1234 sets at startup
     def timeout_runner(args, **kwargs):
-        assert kwargs["timeout"] == 300
+        assert kwargs["timeout"] == 1234
         raise subprocess.TimeoutExpired(args, kwargs["timeout"])
     monkeypatch.setattr('tito.commands.module.workflow.subprocess.run', timeout_runner)
     assert command._complete_module_quiet('01', '01_demo', False, False) == 1
@@ -127,7 +130,31 @@ def test_timed_out_notebook_cannot_complete_or_replace_export(curriculum, monkey
     assert command.get_progress_data()['completed_modules'] == []
     result = command._run_inline_unit_tests('01_demo', False)
     assert result['failed'] == 1
-    assert 'timed out after 300 seconds' in str(result)
+    assert '1234s' in str(result) and 'TITO_TIMEOUT_TEST' in str(result)
+
+
+def test_timed_out_integration_tests_cannot_complete(curriculum, monkeypatch):
+    """A student's infinite loop under pytest is stopped, reported, and never recorded."""
+    import subprocess
+    from tito.core import timeouts
+    command, notebook, target = curriculum
+    write_notebook(notebook)
+    tests_dir = Path('tests/01_demo')
+    tests_dir.mkdir(parents=True)
+    (tests_dir / 'test_01_demo_progressive.py').write_text('def test_x():\n    pass\n', encoding='utf-8')
+    real_run = subprocess.run
+
+    def run(args, **kwargs):
+        if 'pytest' in args:  # the integration run; the notebook runner runs for real
+            assert kwargs['timeout'] == timeouts.TEST
+            raise subprocess.TimeoutExpired(args, kwargs['timeout'])
+        return real_run(args, **kwargs)
+    monkeypatch.setattr('tito.commands.module.workflow.subprocess.run', run)
+    assert command._complete_module_quiet('01', '01_demo', False, False) == 1
+    assert command.get_progress_data()['completed_modules'] == []
+    out = command.console.file.getvalue()
+    assert 'Integration tests failed' in out
+    assert 'TITO_TIMEOUT_TEST' in out
 
 
 def test_stop_jupyter_on_module_completion(curriculum, monkeypatch):

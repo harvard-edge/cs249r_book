@@ -249,7 +249,7 @@ Common types: `bug`, `code`, `doc`, `design`, `ideas`, `review`, `test`, `tool`,
 
 Project configs (path = on-disk directory, project key in parens):
 ├── .all-contributorsrc              # Root config (legacy / aggregate)
-├── binder/.all-contributorsrc       # book
+├── books/.all-contributorsrc        # book
 ├── tinytorch/.all-contributorsrc    # tinytorch
 ├── kits/.all-contributorsrc         # kits
 ├── labs/.all-contributorsrc         # labs

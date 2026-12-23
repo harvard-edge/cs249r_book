@@ -20,12 +20,14 @@ window.MLSysFigureLessons["original-v1-preprocessing-fitted-state"]=async(root,c
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
  const steps=[{"label": "Isolate the training split", "description": "Only training records x = [10, 20, 30] enter the fitting boundary; held-out validation, test, and live serving inputs stay excluded so future statistics never leak into learned parameters."}, {"label": "Fit statistics once", "description": "The Fit operation computes μ = 20.0 and σ = 8.165 once on the training split and writes those frozen parameters alongside the vocabulary."}, {"label": "Seal the shared artifact", "description": "Versioned transformation code and frozen state (μ = 20.0, σ = 8.165) are packaged into a single immutable release artifact carried with the model weights."}, {"label": "Fan out to 3 apply paths", "description": "All 3 downstream paths—training records, validation/test splits, and live serving requests—load the exact same frozen artifact without re-estimating statistics."}, {"label": "Verify raw-record parity", "description": "Feeding raw query x = 50.0 through the shared artifact produces z = (50.0 − 20.0) / 8.165 = +3.67 on every path, so the transformed features agree."}, {"label": "Contrast independent refit skew", "description": "Refitting on a shifted batch [50, 70, 90] (μ = 70.0, σ = 16.33) maps the exact same x = 50.0 to z = -1.22 instead of +3.67. The standardized feature changes by 4.90. Feeding the model this different input can change its prediction."}];
 
- const boxes=[[4,0.4,89,31.1,'#008f45'],[111.4,0.4,77.7,31.1,'#e67817'],[232.8,0.4,106,31.1,'#006395'],[4,48.4,337.6,36.7,'#006395'],[1.2,102.1,94.7,31.1,'#e67817'],[125.5,102.1,94.7,31.1,'#e67817'],[249.8,102.1,94.7,31.1,'#e67817'],[2,146,342,49,'#008f45']];
+ // Box positions in the drawing; the wider view leaves room for the outlines at its edges.
+ svg.setAttribute('viewBox',`${vb.x-3} ${vb.y-3} ${W+6} ${H+6}`);
+ const boxes=[[0.6,0.4,107.5,36.8,'#008f45'],[164.7,0.4,107.5,36.8,'#e67817'],[328.8,0.4,107.5,36.8,'#006395'],[0.6,60.9,435.7,36.8,'#006395'],[0.6,122,107.5,36.8,'#e67817'],[164.7,122,107.5,36.8,'#e67817'],[328.8,122,107.5,36.8,'#e67817'],[0.6,176,435.7,37.6,'#008f45']];
  const hi=boxes.map(([x,y,w,h,c])=>add('rect',{x:x-1.5,y:y-1.5,width:w+3,height:h+3,rx:3,fill:c,'fill-opacity':'.10',stroke:c,'stroke-width':1.8,visibility:'hidden'}));
  const tokA=add('circle',{r:4.2,fill:'#006395',stroke:'#fff','stroke-width':1.3,'data-motion-object':'true'});
  const tokB=add('circle',{r:4.2,fill:'#006395',stroke:'#fff','stroke-width':1.3,'data-motion-object':'true',visibility:'hidden'});
  const tokC=add('circle',{r:4.2,fill:'#006395',stroke:'#fff','stroke-width':1.3,'data-motion-object':'true',visibility:'hidden'});
- const badge=add('text',{x:173,y:44.5,'text-anchor':'middle','font-size':8.0,'font-weight':'700',fill:'#006395',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
+ const badge=add('text',{x:218.5,y:52.5,'text-anchor':'middle','font-size':10,'font-weight':'700',fill:'#006395',stroke:'#fff','stroke-width':3.2,'paint-order':'stroke'},'');
  const readouts=[
   'Split boundary: train [10, 20, 30] admitted to Fit · validation/test/serving excluded from Fit',
   'Fitted once on train: μ_train = 20.0, σ_train = 8.165 → frozen state locked',
@@ -41,17 +43,17 @@ window.MLSysFigureLessons["original-v1-preprocessing-fitted-state"]=async(root,c
   tokA.setAttribute('visibility',moving?'visible':'hidden');
   tokB.setAttribute('visibility','hidden');tokC.setAttribute('visibility','hidden');
   tokA.setAttribute('fill',idx===5?'#b91c1c':idx===0?'#008f45':'#006395');
-  if(from===0&&to===1){const [x,y]=routePt([[48.5,16],[150.2,16],[285.8,16]],p);tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);}
-  else if(from===1&&to===2){const [x,y]=routePt([[285.8,16],[285.8,66.8],[172.8,66.8]],p);tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);}
+  if(from===0&&to===1){const [x,y]=routePt([[54.4,18.8],[218.5,18.8],[382.6,18.8]],p);tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);}
+  else if(from===1&&to===2){const [x,y]=routePt([[382.6,18.8],[382.6,79.3],[218.5,79.3]],p);tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);}
   else if(from===2&&to===3){
    tokB.setAttribute('visibility',moving?'visible':'hidden');tokC.setAttribute('visibility',moving?'visible':'hidden');
-   const p1=routePt([[48.5,85],[48.5,117.6]],p),p2=routePt([[172.8,85],[172.8,117.6]],p),p3=routePt([[297.1,85],[297.1,117.6]],p);
+   const p1=routePt([[54.4,97.7],[54.4,140.4]],p),p2=routePt([[218.5,97.7],[218.5,140.4]],p),p3=routePt([[382.6,97.7],[382.6,140.4]],p);
    tokA.setAttribute('cx',p1[0]);tokA.setAttribute('cy',p1[1]);tokB.setAttribute('cx',p2[0]);tokB.setAttribute('cy',p2[1]);tokC.setAttribute('cx',p3[0]);tokC.setAttribute('cy',p3[1]);
   }else{
-   const anchors=[[48.5,16],[285.8,16],[172.8,66.8],[172.8,117.6],[172.8,164],[297.1,164]];
+   const anchors=[[54.4,18.8],[382.6,18.8],[218.5,79.3],[218.5,140.4],[218.5,194],[382.6,194]];
    const [x,y]=routePt([anchors[from],anchors[to]],p);tokA.setAttribute('cx',x);tokA.setAttribute('cy',y);
   }
-  badge.setAttribute('fill',idx===5?'#b91c1c':idx>=4?'#008f45':'#006395');
+  badge.style.setProperty('fill',idx===5?'#b91c1c':idx>=4?'#008f45':'#006395','important');
   badge.textContent=['fit input: train only','frozen: μ=20.0, σ=8.165','artifact sealed with weights','identical state → 3 paths','x=50 → z=+3.67 (parity OK)','refit: z=−1.22 (|Δz|=4.90)'][idx];
   readout.textContent=readouts[idx];
   invariant.textContent='Rule: fit(D_train) → θ_prep once; apply transform(x; θ_prep) unchanged across train, val/test, and serving.';

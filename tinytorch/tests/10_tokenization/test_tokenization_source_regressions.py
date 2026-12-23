@@ -68,3 +68,17 @@ def test_invalid_bpe_target_fails_before_training(tokenization_source, target):
 
 def test_source_module_integration(tokenization_source):
     tokenization_source["test_module"]()
+
+
+@pytest.mark.parametrize("name", ["int64", "uint8"])
+def test_numpy_integer_limits(tokenization_source, name):
+    integer = getattr(tokenization_source["np"], name)
+    tokenizer = tokenization_source["BPETokenizer"](vocab_size=integer(20))
+    assert type(tokenizer.target_vocab_size) is int
+    tokenizer.train(["ab"], vocab_size=integer(30))
+    assert tokenizer.target_vocab_size == 30
+    assert type(tokenizer.target_vocab_size) is int
+
+    tokens = tokenization_source["tokenize_dataset"](["abab"], tokenizer, max_length=integer(1))
+
+    assert [len(row) for row in tokens] == [1]

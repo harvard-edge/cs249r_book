@@ -5,7 +5,6 @@ and written as \\setnum{key}{value} to system_paradigms_studysheet_numbers.tex n
 Inputs the sheet chooses for its own questions are marked ASSUMED. Results that the sheet
 works through by hand are computed from the rounded inputs it prints, so they reproduce.
 """
-import math
 from pathlib import Path
 
 from mlsysim import Platforms
@@ -34,16 +33,12 @@ def numbers() -> dict:
     arm = SC.RoboticArmRegionalCloud
     arm_km, arm_budget = arm.distance.to("km").magnitude, arm.budget.to("ms").magnitude
     arm_rtt = 2 * arm_km / v_fiber * 1e3
-    n.update(armkm=c(arm_km), armbudget=g(arm_budget), armrtt=g(arm_rtt), armover=g(arm_rtt - arm_budget))
+    n.update(armkm=c(arm_km), armbudget=g(arm_budget), armrtt=g(arm_rtt))
     assert abs(arm_rtt - arm.round_trip.to("ms").magnitude) < 1e-9
 
-    # ---- Mobile thermal envelope and the thermal wall (chapter: DeploymentOverviewTable, ThermalQuantCalc)
+    # ---- Mobile thermal envelope (chapter: DeploymentOverviewTable)
     tdp_lo, tdp_hi = (int(v) for v in Platforms.Mobile.tdp_range_w.split("-"))
     n.update(tdp=f"{tdp_lo}--{tdp_hi}")
-    th = SC.UnoptimizedVisionModelPhone
-    p0, k, ceil = th.power.to("W").magnitude, round(th.reduction_factor), th.sustained_limit.to("W").magnitude
-    n.update(thermw=g(p0), thk=g(k), thnew=g(p0 / k), thceil=g(ceil), thtrip=g(th.trip_time.to("s").magnitude),
-             thfps0=g(th.burst_rate), thfps1=g(th.throttled_rate))
 
     # ---- Worked example: drone offload (chapter scenario Scenarios.Drone4KObstacleOffload)
     dr = SC.Drone4KObstacleOffload
@@ -56,35 +51,34 @@ def numbers() -> dict:
     n.update(drmb=g(mb), drmbit=g(mbit), drnet=g(dr.network_latency.to("ms").magnitude),
              drcmp=g(dr.remote_compute_time.to("ms").magnitude), drresp=g(resp), drdl=g(dl),
              drfps=g(dr.frame_rate.to("Hz").magnitude), drtx=f"{tx_s:.2f}", drtot=f"{tot_s:.2f}",
-             drx=f"{round(tot_s, 2) * 1e3 / dl:.0f}", drrespx=f"{resp / dl:.1f}")
+             drx=f"{round(tot_s, 2) * 1e3 / dl:.0f}")
 
     # ---- Your turn, ASSUMED: same uplink and remote response, a 2 MB photo, a 500 ms deadline
     ymb, ydl = 2.0, 500.0
     ytx = ymb * BITS / mbit * 1e3
     ytot = ytx + resp
     ycross = (ydl - resp) * 1e-3 * mbit / BITS                                # MB that use up the deadline
-    n.update(ymb=g(ymb), ydl=g(ydl), ytx=g(ytx), ytot=g(ytot), yslack=g(ydl - ytot),
-             ycross=f"{math.floor(ycross * 100) / 100:.2f}",                 # rounded down: the largest that passes
-             yleft=g(ydl - resp), ydrfit=f"{ycross / mb * 100:.0f}")
+    n.update(ymb=g(ymb), ydl=g(ydl), ytx=g(ytx), ytot=g(ytot),
+             ycross=g(ycross, 4),                                              # exact at 4 digits: 4.875 MB
+             yleft=g(ydl - resp), ylefts=g((ydl - resp) / 1e3))
 
     # ---- Energy of transmission (chapter scenario Scenarios.RadioUploadVsMobileNetV2)
     radio = SC.RadioUploadVsMobileNetV2.transmit_energy_per_byte.to("mJ/MB").magnitude
     n["radio"] = g(radio)
 
-    # ---- Mistake 3: edge TCO pitfall, USD per month. A copy of the scenario inputs typed in the
+    # ---- Mistake 2: edge TCO pitfall, USD per month. A copy of the scenario inputs typed in the
     # chapter's TcoPitfallCalc LEGO cell (no mlsysim scenario holds them); keep in step with that cell.
     cloud, hw, net, maint, rel = 2000, 500, 3000, 500, 2000
     edge = hw + net + maint + rel
     assert round(edge / cloud) == 3                                         # the chapter cell's own check
-    n.update(tcocloud=c(cloud), tcohw=c(hw), tconet=c(net), tcomaint=c(maint), tcorel=c(rel), tcoedge=c(edge),
-             tcox=g(edge / cloud), tcolabor=f"{(net + maint + rel) / edge * 100:.0f}")
+    n.update(tcocloud=c(cloud), tcohw=c(hw), tconet=c(net), tcomaint=c(maint), tcorel=c(rel), tcoedge=c(edge))
 
     # ---- Q1, ASSUMED: one inference moves 50 MB and does 4 GFLOP; 100 GB/s, 20 TFLOP/s achieved, 0.1 ms overhead
     qmb, qbw, qgf, qtf, qL, qk = 50, 100, 4, 20, 0.1, 2                 # qk: ASSUMED faster accelerator
     td, tc = qmb / qbw, qgf / qtf                                          # ms (MB / (GB/s) = ms; GFLOP / (TFLOP/s) = ms)
     n.update(bits=str(BITS), qk=g(qk))                                        # bits per byte; speedup
     n.update(qmb=g(qmb), qbw=g(qbw), qgf=g(qgf), qtf=g(qtf), qL=g(qL), qtd=g(td), qtc=g(tc),
-             qser=g(td + tc + qL), qpipe=g(max(td, tc) + qL), qtc2=g(tc / qk), qser2=g(td + tc / qk + qL),
+             qser=g(td + tc + qL), qpipe=g(max(td, tc) + qL), qser2=g(td + tc / qk + qL),
              qpipe2=g(max(td, tc / qk) + qL))
 
     # ---- Q3, ASSUMED: factory inspection screening
@@ -93,7 +87,7 @@ def numbers() -> dict:
     # ---- Q4, ASSUMED: wearable sends a 0.05 MB raw clip per inference, or runs a 2 mJ local inference
     wmb, wloc = 0.05, 2.0
     wtx = wmb * radio
-    n.update(wmb=g(wmb), wloc=g(wloc), wtx=g(wtx), wx=g(wtx / wloc), wbe=g(wloc / radio * 1e3))   # wbe in KB
+    n.update(wmb=g(wmb), wloc=g(wloc), wtx=g(wtx), wx=g(wtx / wloc))
     return n
 
 

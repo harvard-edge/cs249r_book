@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
+import { randomUUID } from 'node:crypto';
 import { CommandRunRecord } from '../types';
 
-const TERMINAL_NAME = 'MLSysim';
-const STATE_HISTORY_KEY = 'mlsysim.commandHistory';
+const HISTORY_KEY = 'mlsysim.commandHistory';
 const MAX_HISTORY = 30;
 
 let extensionContext: vscode.ExtensionContext | undefined;
@@ -10,106 +10,77 @@ const commandRuns: CommandRunRecord[] = [];
 const commandRunsEmitter = new vscode.EventEmitter<void>();
 export const onCommandRunsChanged = commandRunsEmitter.event;
 
-export function log(msg: string): void {
-  console.log(`[MLSysim] ${msg}`);
+export function log(message: string): void {
+  console.log(`[MLSysim] ${message}`);
 }
 
-function getOrCreateTerminal(cwd: string): vscode.Terminal {
-  let terminal = vscode.window.terminals.find(t => t.name === TERMINAL_NAME);
-  if (!terminal) {
-    terminal = vscode.window.createTerminal({ name: TERMINAL_NAME, cwd });
-  }
-  return terminal;
+function save(): void {
+  void extensionContext?.workspaceState.update(HISTORY_KEY, commandRuns);
+  commandRunsEmitter.fire();
 }
 
-/** Initialize the run manager — call once from activate() */
 export function initializeRunManager(context: vscode.ExtensionContext): void {
   extensionContext = context;
-  const saved = context.workspaceState.get<CommandRunRecord[]>(STATE_HISTORY_KEY, []);
-  if (Array.isArray(saved)) {
-    commandRuns.splice(0, commandRuns.length, ...saved.slice(0, MAX_HISTORY));
-  }
-  context.subscriptions.push(commandRunsEmitter);
-
-  context.subscriptions.push(
-    vscode.window.onDidCloseTerminal(closed => {
-      if (closed.name !== TERMINAL_NAME) { return; }
-      const exitCode = closed.exitStatus?.code;
-      const running = commandRuns.find(r => r.status === 'started');
-      if (running) {
-        running.status = exitCode === 0 ? 'succeeded' : 'failed';
-        persist();
-        commandRunsEmitter.fire();
-      }
-    }),
-  );
-
-  context.subscriptions.push(
-    vscode.window.onDidEndTerminalShellExecution(event => {
-      if (event.terminal.name !== TERMINAL_NAME) { return; }
-      const exitCode = event.exitCode;
-      const running = commandRuns.find(r => r.status === 'started');
-      if (running) {
-        running.status = exitCode === 0 ? 'succeeded' : 'failed';
-        log(`${running.label}: ${running.status} (exit code ${exitCode})`);
-        persist();
-        commandRunsEmitter.fire();
-      }
-    }),
-  );
+  const saved = context.workspaceState.get<CommandRunRecord[]>(HISTORY_KEY, []);
+  if (Array.isArray(saved)) { commandRuns.splice(0, commandRuns.length, ...saved.slice(0, MAX_HISTORY)); }
+  context.subscriptions.push(commandRunsEmitter, vscode.tasks.onDidEndTaskProcess(event => {
+    const task = event.execution.task.definition;
+    if (task.type !== 'mlsysim') { return; }
+    const record = commandRuns.find(run => run.id === task.runId);
+    if (record) {
+      record.status = event.exitCode === 0 ? 'succeeded' : 'failed';
+      save();
+    }
+  }));
 }
 
-function persist(): void {
-  void extensionContext?.workspaceState.update(STATE_HISTORY_KEY, commandRuns);
-}
-
-function recordStart(command: string, cwd: string, label: string): CommandRunRecord {
+/** Keep filenames, registry keys and interpreter paths as individual process arguments. */
+export async function runInTerminal(command: string[] | string, cwd: string, label: string): Promise<void> {
   const record: CommandRunRecord = {
-    id: `cmd-${Date.now()}`,
-    label,
-    command,
-    cwd,
-    timestamp: new Date().toISOString(),
-    status: 'started',
+    id: randomUUID(), label, cwd, timestamp: new Date().toISOString(), status: 'started',
+    command: typeof command === 'string' ? command : command.join(' '),
+    argv: Array.isArray(command) ? command : undefined,
   };
+  // Command history persisted by earlier releases contains shell strings.
+  const execution = typeof command === 'string'
+    ? new vscode.ShellExecution(command, { cwd })
+    : new vscode.ProcessExecution(command[0], command.slice(1), { cwd });
+  const task = new vscode.Task({ type: 'mlsysim', runId: record.id }, vscode.workspace.workspaceFolders?.length ? vscode.TaskScope.Workspace : vscode.TaskScope.Global,
+    label, 'MLSysim', execution);
+  task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Shared };
   commandRuns.unshift(record);
   if (commandRuns.length > MAX_HISTORY) { commandRuns.length = MAX_HISTORY; }
-  persist();
-  commandRunsEmitter.fire();
-  return record;
+  save();
+  try {
+    await vscode.tasks.executeTask(task);
+  } catch (error) {
+    record.status = 'failed';
+    save();
+    void vscode.window.showErrorMessage(`MLSysim: could not start ${label}: ${error}`);
+  }
 }
 
-/** Run a command in the dedicated MLSysim terminal */
-export function runInTerminal(command: string, cwd: string, label: string): void {
-  const terminal = getOrCreateTerminal(cwd);
-  terminal.show(false);
-  terminal.sendText(`cd "${cwd}" && ${command}`);
-  recordStart(command, cwd, label);
-  log(`${label}: $ ${command}`);
-}
-
-/** Get recent command runs for the history view */
 export function getRecentRuns(limit = 20): CommandRunRecord[] {
   return commandRuns.slice(0, limit);
 }
 
-/** Rerun a previously recorded command */
-export function rerunCommand(record: CommandRunRecord): void {
-  runInTerminal(record.command, record.cwd, `${record.label} (rerun)`);
+export function rerunCommand(record: CommandRunRecord): Thenable<void> {
+  return runInTerminal(record.argv ?? record.command, record.cwd, `${record.label} (rerun)`);
 }
 
-/** Rerun the most recent command */
-export function rerunLastCommand(): void {
+export function rerunLastCommand(): Thenable<unknown> {
   const last = commandRuns[0];
-  if (!last) {
-    vscode.window.showWarningMessage('MLSysim: no previous command to rerun.');
-    return;
-  }
-  rerunCommand(last);
+  return last ? rerunCommand(last) : vscode.window.showInformationMessage('MLSysim: no previous command to rerun.');
 }
 
-/** Show the MLSysim terminal */
-export function revealTerminal(cwd: string): void {
-  const terminal = getOrCreateTerminal(cwd);
-  terminal.show(false);
+export function revealTerminal(): void {
+  const terminals = [...vscode.window.terminals].reverse();
+  for (const record of commandRuns) {
+    const terminal = terminals.find(t => t.name === record.label);
+    if (terminal) { terminal.show(); return; }
+  }
+  // Earlier releases used a single named terminal for every action.
+  const terminal = terminals.find(t => t.name === 'MLSysim');
+  if (terminal) { terminal.show(); }
+  else { void vscode.window.showInformationMessage('Run an MLSysim command to open its terminal.'); }
 }

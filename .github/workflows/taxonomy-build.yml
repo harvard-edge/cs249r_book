@@ -1,0 +1,85 @@
+name: '🧭 Taxonomy · 🔨 Build standalone'
+
+# A portable build for anyone using the taxonomy outside the textbook.
+# Keep the checkout limited to the source directory to detect repo dependencies.
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify portable site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: taxonomy
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /taxonomy/
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: taxonomy/requirements*.txt
+
+      - name: Install and record the build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends graphviz fontconfig fonts-liberation
+          python3 -m pip install -r requirements.txt
+          python3 --version
+          python3 -m pip freeze
+          dot -V
+          fc-match 'Helvetica Neue'
+
+      - name: Prepare a renamed source copy without the book adapter
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          shutil.copytree(Path.cwd(), Path("../field edition"),
+                          ignore=shutil.ignore_patterns("book", "__pycache__", "_build"))
+          PY
+          test ! -e "../field edition/src/book"
+      - name: Check the field vocabulary without Binder or books
+        working-directory: field edition
+        run: |
+          python3 -m mlsys_taxonomy check
+          python3 -m pytest tests -q
+
+      - name: Rebuild and compare the site and archive
+        working-directory: field edition
+        run: |
+          python3 -m mlsys_taxonomy build
+          python3 -m mlsys_taxonomy build --check
+          cd _build
+          sha256sum -c standalone-site.zip.sha256
+          unzip -q standalone-site.zip -d "$RUNNER_TEMP/extracted"
+          test -s "$RUNNER_TEMP/extracted/index.html"
+          diff -qr site "$RUNNER_TEMP/extracted"
+
+      - name: Open the extracted explorer without a web server
+        run: |
+          python3 -m pip install playwright==1.58.0
+          python3 -m playwright install --with-deps chromium webkit
+          python3 tests/check_offline.py "$RUNNER_TEMP/extracted"
+          python3 tests/check_offline.py "$RUNNER_TEMP/extracted" --browser webkit
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: taxonomy-standalone-${{ github.sha }}
+          path: |
+            field edition/_build/standalone-site.zip
+            field edition/_build/standalone-site.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

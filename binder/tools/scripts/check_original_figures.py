@@ -64,9 +64,9 @@ def main():
       for width,theme in [(1440,'light'),(390,'light'),(1440,'dark'),(390,'dark')]:
        page=b.new_page(viewport={'width':width,'height':1100},color_scheme=theme,reduced_motion='reduce');errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
        page.goto(url);outer=page.locator('#'+entry['figure_id']);outer.scroll_into_view_if_needed();page.wait_for_function('(id)=>document.getElementById(id).dataset.mlsysExploreState==="ready"',arg=entry['figure_id'])
-       comp=outer.locator('.mlsys-original-player,.life-panel');assert comp.is_visible();assert outer.get_attribute('data-mlsys-movement-ms')==str(timing['movement-ms']);assert outer.get_attribute('data-mlsys-reading-pause-ms')==str(timing['reading-pause-ms'])
-       menu=comp.locator('.mlsys-original-sequence select,.life-sequence select');values=menu.locator('option').evaluate_all('(xs)=>xs.map(x=>x.value)')
-       assert comp.get_attribute('data-playing') in [None,'false'];assert comp.get_attribute('data-running') in [None,'false']
+       comp=outer.locator('.mlsys-original-player');assert comp.is_visible();assert outer.get_attribute('data-mlsys-movement-ms')==str(timing['movement-ms']);assert outer.get_attribute('data-mlsys-reading-pause-ms')==str(timing['reading-pause-ms'])
+       menu=comp.locator('.mlsys-original-sequence select');values=menu.locator('option').evaluate_all('(xs)=>xs.map(x=>x.value)')
+       assert comp.get_attribute('data-playing')=='false'
        for value in values:
         menu.select_option(value)
         missing=comp.locator('svg').evaluate_all(r'''svgs=>svgs.flatMap(svg=>{const ids=new Set([...svg.querySelectorAll('[id]')].map(x=>x.id));return [...svg.querySelectorAll('*')].flatMap(e=>[...e.attributes].flatMap(a=>[...a.value.matchAll(/url\(["']?#([^\s)'"%]+)["']?\)/g)].map(m=>m[1]).filter(id=>!ids.has(id))));})''')
@@ -81,7 +81,7 @@ def main():
        before=int(comp.get_attribute('data-step'));comp.focus();page.keyboard.press('p')
        assert int(comp.get_attribute('data-step'))==max(0,before-1),(key,'back')
        page.keyboard.press('n')
-       page.wait_for_function('([id,step])=>document.getElementById(id).querySelector(".mlsys-original-player,.life-panel").dataset.step===step',arg=[entry['figure_id'],str(before)])
+       page.wait_for_function('([id,step])=>document.getElementById(id).querySelector(".mlsys-original-player").dataset.step===step',arg=[entry['figure_id'],str(before)])
        page.emulate_media(media='print');assert not comp.is_visible();assert outer.locator('.mlsys-diagram-panel').is_visible()
        assert not errors,(key,errors)
        report.append({'key':key,'width':width,'theme':theme,'states':len(values),'paint_references':'local','keys':'passed','print':'static'})

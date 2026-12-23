@@ -842,6 +842,7 @@ def calc_double_binary_tree_allreduce_time(
         return Q_("0 second")
 
     msg = _ensure_unit(message_bytes, ureg.byte, "message_bytes")
+    validate_nonnegative(msg, "message_bytes")
     bw = _ensure_unit(
         bandwidth_bytes_s, ureg.byte / ureg.second, "bandwidth_bytes_s"
     )
@@ -1023,9 +1024,11 @@ def calc_hierarchical_allreduce_time(
     """
     validate_at_least(gpus_per_node, 1, "gpus_per_node")
     msg = _ensure_unit(message_bytes, ureg.byte, "message_bytes")
+    validate_nonnegative(msg, "message_bytes")
     intra_bw = _ensure_unit(intra_node_bw, ureg.byte / ureg.second, "intra_node_bw")
     validate_positive(intra_bw, "intra_node_bw")
     intra_lat = _ensure_unit(intra_node_lat, ureg.second, "intra_node_lat")
+    validate_nonnegative(intra_lat, "intra_node_lat")
     g = gpus_per_node
 
     # Phase 1 — intra-node Reduce-Scatter: each of the g ranks ends up owning a

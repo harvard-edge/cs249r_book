@@ -10,47 +10,48 @@
 % ===================================================================== FRONT: LEARN
 \frontside
 \begin{bigidea}
-Long trajectories outlive their workers. The runtime keeps an \hl{append-only log} on storage that
-survives a declared failure, writes each \hl{intent before dispatch}, and rebuilds state by folding
-it, never by asking the model.
+A long agent run (a trajectory) can outlast the worker process running it. The runtime therefore keeps an
+\hl{append-only log} on storage that survives a declared failure, saves each \hl{intent before dispatch} (before
+the request is sent), and rebuilds its state from the log without asking the model again.
 \end{bigidea}
 
 \begin{leftcol}
 \sheetsec{Key ideas}
 \begin{ideas}
-\idea{Durable against a named failure.}{An acknowledgment survives only the faults its storage
-  survives: declare the failure domain first.}
-\idea{The log is the record; state is a fold.}{A reducer replays typed events into the control record,
-  calling no model or tool; the context is a view.}
-\idea{Intent before dispatch.}{An admitted operation's grant and reservation are durable before the
-  request leaves, or a crash leaves a phantom effect.}
-\idea{Resume is authorization, not restart.}{Prove the prefix; take a new epoch the log, gate and resources check;
-  restore and reconcile before admitting new work.}
-\idea{In doubt is settled by evidence.}{Reconcile by operation identity; repeat only under an idempotency contract.}
-\idea{Replay, not rerun; keep what the promise needs.}{A rerun samples a new trajectory. Retention
-  follows the recovery promise; a digest keeps no bytes.}
+\idea{Durability is relative to a failure.}{A saved record survives only the faults its storage survives.
+  Declare those faults (failure domain) first.}
+\idea{The log is the lasting record.}{A reducer applies logged events in order (a fold) to rebuild the control state,
+  calling no model or tool. A prompt holds only some events.}
+\idea{Save intent before dispatch.}{The request, permission and budget reservation must be durable first.
+  Otherwise a crash can leave a phantom (unrecorded) effect.}
+\idea{Resuming needs permission to act.}{The new worker takes ownership, confirms the log is complete, restores state,
+  and reconciles before it admits new work.}
+\idea{Evidence settles an operation in doubt.}{To reconcile, ask the endpoint (outside service) what happened, using the operation identity.
+  Repeat only if its contract makes that safe (idempotency).}
+\idea{Replay uses the recording.}{A rerun samples a new trajectory. Keep the bytes that recovery and replay
+  need; a digest (hash) cannot restore them.}
 \end{ideas}
 
 \vspace{8pt}
 \sheetsec{Three uses of a recording}
-\begin{sheettable}{@{}l L@{}}
-\thead{Mode} & \thead{What runs; what it supports}\\ \midrule
-Time-travel & reducer folds events: the state held\\
-Harness regression & harness on recorded inputs, effects off: how it responds\\
-Counterfactual & changed condition, new observations: this experiment only\\
+\begin{sheettable}{@{}p{57pt} L@{}}
+\thead{Use} & \thead{What runs, and what it shows}\\ \midrule
+Time travel & The reducer folds recorded events. This shows the recorded state.\\
+Harness\newline regression & The agent's code (harness) runs on recorded inputs, live effects off. This shows how it responds.\\
+Counterfactual & One condition changes and new results are collected. This shows what that experiment did.\\
 \end{sheettable}
 \vspace{3pt}
-{\fontsize{8.6}{11}\selectfont\color{muted}Divergence: from a verified checkpoint, the first mismatched step
-boundary localizes; it does not prove cause.\par}
+{\fontsize{8.6}{11}\selectfont\color{muted}To compare two runs, step forward from a verified checkpoint. The first
+mismatch shows where they diverge, but does not prove why.\par}
 
 \vspace{8pt}
 \fcard{Resume budget}%
   {\ResumeTime = \OwnershipAcquisitionTime + \CheckpointSuffixReadTime + \SuffixFoldTime
    + \WorkspaceRestoreTime + \OperationReconciliationTime + \PrefillTime}%
-  {Ownership, checkpoint and suffix read, fold, workspace restore, reconciliation, prefill; overlapping stages count
-   by critical path.}%
-  {With no cached prefix, prefill adds a floor of about \val{coldprefill}~s for
-   \val{coldtokens} tokens; folding calls no model.}{}
+  {The stages, run in sequence, take ownership, read the checkpoint and later events,
+   fold them, restore the workspace, reconcile, and prefill the context.}%
+  {The new owner gets a higher epoch (ownership number). Once the log, dispatch gateway and participating resources
+   have it, they reject the old one. Prefill processes any uncached context.}{}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Where the crash falls}
@@ -60,72 +61,74 @@ boundary localizes; it does not prove cause.\par}
     \node[\sty, minimum width=38pt, minimum height=15pt] at (\x,60) {\lab};}
   \foreach \a/\b in {40/48, 86/94, 132/140, 178/186}{\draw[arr] (\a,60) -- (\b,60);}
   \draw[dim, dashed] (136,76) -- (136,22);
-  \node[note] at (136,82) {durability barrier: the request may leave};
+  \node[note] at (136,82) {durability barrier: only now may the request leave};
   \draw[dim] (113,51) -- (113,38); \draw[dim] (205,51) -- (205,38);
   \node[nbox, fill=rulegray!40, minimum width=111pt, minimum height=14pt] at (55.5,30) {not dispatched};
   \node[hotbox, minimum width=88pt, minimum height=14pt] at (159,30) {in doubt};
   \node[accbox, minimum width=43pt, minimum height=14pt] at (228.5,30) {established};
   \node[note, anchor=north] at (55.5,20) {intent may still be durable};
-  \node[note, anchor=north] at (159,20) {reconcile; hold dependents};
-  \node[note, anchor=north] at (228.5,20) {per endpoint};
+  \node[note, anchor=north, align=center] at (159,20) {reconcile; hold\\dependent work};
+  \node[note, anchor=north] at (228.5,20) {per contract};
 \end{tikzpicture}\par}
 \vspace{4pt}
-{\fontsize{8.6}{11}\selectfont A found intent cannot show whether the request left. A missing one
-proves non-dispatch only in a \hl{complete authoritative prefix}, never a lagging replica.\par}
+{\fontsize{8.6}{11}\selectfont The ack (acknowledgment) means the intent is saved. A saved intent does not show whether the request left.
+Only durable evidence that meets the endpoint's contract establishes the outcome; a timeout
+or pending result does not. A missing intent proves that nothing was sent only in the \hl{complete authoritative prefix}
+(full committed log), never in a lagging replica.\par}
 
 \vspace{8pt}
 \sheetsec{What each acknowledgment survives}
 \begin{sheettable}{@{}l L@{}}
-\thead{Failure} & \thead{Acknowledgment that survives}\\ \midrule
-Process crash & returned \texttt{write()} (page cache)\\
-Power or host loss & \texttt{fdatasync()}, drive cache flushed\\
-Volume loss & quorum of replicas off that volume\\
+\thead{Failure} & \thead{Acknowledgment that survives it}\\ \midrule
+Process crash & \texttt{write()} returns; data is in OS memory\\
+Power loss, host crash & \texttt{fdatasync()} returns; data is on the disk\\
+Storage volume lost & a quorum (majority) off that volume saved it\\
 \end{sheettable}
 
 \vspace{8pt}
-\fcard{Checkpoint stride}%
+\fcard{Checkpoint stride (turns between checkpoints)}%
   {\begin{gathered}\CheckpointRecoveryOverheadTime = \StrideCheckpointCount\,\CheckpointWriteTime
    + \TraceCrashCount\,\CheckpointRestoreTime + \TurnReconstructionTime \cdot \text{lost turns}\\
    \CheckpointStride^* = \sqrt{2\,\CheckpointWriteTime/(\TurnFailureRate\,\TurnReconstructionTime)}\end{gathered}}%
-  {Every $\CheckpointStride$ turns: $\StrideCheckpointCount$ pauses of $\CheckpointWriteTime$. Each of
-   $\TraceCrashCount$ crashes restores ($\CheckpointRestoreTime$), then rebuilds each turn past the last checkpoint ($\TurnReconstructionTime$ each). $\TurnFailureRate$: crashes $\div$ turns.}%
-  {Unlogged turns cost re-execution $\TurnReexecutionTime$, so logging lengthens the stride by
-   $\sqrt{\TurnReexecutionTime/\TurnReconstructionTime}$. At steady growth, full snapshots write $(\StrideCheckpointCount+1)/2$
-   times delta bytes; deltas pay in replay.}{}
+  {A checkpoint saves the control state, workspace and needed artifacts at one committed log position. It is usable
+   once its bytes, then its manifest (contents list), are durable.\par\vspace{2pt}
+   Overhead is $\StrideCheckpointCount$ checkpoint pauses of $\CheckpointWriteTime$, $\TraceCrashCount$ crash restores of
+   $\CheckpointRestoreTime$, and $\TurnReconstructionTime$ to rebuild each turn lost since the last checkpoint. $\TurnFailureRate$ is crashes per turn. $\CheckpointStride^*$ is the best stride if a crash loses half a stride on average.}%
+  {Without a log, a lost turn costs re-execution, $\TurnReexecutionTime$. Logging makes the best stride
+   $\sqrt{\TurnReexecutionTime/\TurnReconstructionTime}$ times as long.}{}
 
 \fcard{Group commit}%
   {\text{wait} = \text{gather} + \text{flush}}%
-  {A timer gathers $\CommitBatchRecordCount$ intents into one quorum flush. The first arrival waits
-   timer plus flush; the last, as the timer fires, the flush.}%
-  {Batching divides storage work (flush$/\CommitBatchRecordCount$ per intent), not latency.}{}
+  {A timer gathers $\CommitBatchRecordCount$ intents; one flush then saves them to a quorum. The first intent waits for timer plus
+   flush. One that arrives as the timer ends waits only for the flush.}%
+  {Storage work is flush$/\CommitBatchRecordCount$ per intent, but the wait is not divided.}{}
 \end{rightcol}
 
 % ===================================================================== BACK: PRACTICE
 \backside
 \begin{answers}
-\ans{Finish}{\val{slowcapquarter} + \val{recoveryquarter} = \val{slowtotalquarter}~s; \val{slowcaphalf} +
-  \val{recoveryhalf} = \val{slowtotalhalf}~s; \val{stridequarter} still wins, narrowly. $\CheckpointStride^* =
-  \sqrt{\val{slowinside}} \approx$ \val{kslow}: a \val{pausefactor}$\times$ pause doubles it (stride card).}
-\ans{Group commit}{(a) First \val{qtimer} + \val{qflush} = \val{qfirst}~ms; last \val{qlast}~ms; work
-  \val{qflush} $\div$ \val{qbatch} = \val{qwork}~ms per intent. (b) The gather term: first waits
-  \val{qtimertwo} + \val{qflush} = \val{qfirsttwo}~ms; work unchanged. (c) A process crash
-  only; power loss can erase an intent whose request left (table).}
-\ans{Crash positions}{(a) Not dispatched; a found intent looks like (b), so it is held in doubt.
-  (b) In doubt: keep the reservation; reconcile. (c) Still in doubt. (d) No: a replica is not a complete prefix (picture).}
+\ans{Finish}{Stride \val{stridequarter}: \val{slowcapquarter} + \val{recoveryquarter} = \val{slowtotalquarter}~s. Stride \val{stridehalf}: \val{slowcaphalf} +
+  \val{recoveryhalf} = \val{slowtotalhalf}~s. \val{stridequarter} is still best. $\CheckpointStride^* =
+  \sqrt{\val{slowinside}} \approx$ \val{kslow} turns: \val{pausefactor} times the pause gives $\sqrt{\val{pausefactor}} = \val{strideratio}$ times the stride. The formula describes the average case, so one trace can differ.}
+\ans{1}{(a) First \val{qtimer} + \val{qflush} = \val{qfirst}~ms; last \val{qlast}~ms; work
+  \val{qflush} $\div$ \val{qbatch} = \val{qwork}~ms each. (b) Only a process crash. A power loss can
+  erase the intent after its request has left (What each acknowledgment survives).}
+\ans{2}{(a) No, dispatch waits for the ack. But the log looks as in (b), so treat it as in doubt.
+  (b) Treat it as in doubt: hold dependent work and reconcile. (c) No. The timeout shows only that the wait ended.
+  (d) No. A replica may lag, so a missing intent proves nothing (Where the crash falls).}
 \columnbreak
-\ans{Resume}{(a) The new epoch: log, gate and resource reject the old one (lease expiry alone
-  cannot). (b) No: reconcile by operation identity first (resume idea). (c) Prefill, a floor of about \val{coldprefill}~s for
-  \val{coldtokens} tokens; folding calls no model. Prefix-aware placement weighs that against queueing.}
-\ans{Divergence}{(a) Harness regression; context assembly.
-  (b) That the omission caused the claim. (c) A counterfactual branch restoring the note (table).}
+\ans{3}{(a) The new epoch. The log, dispatch gateway and participating resources reject the old one (Resume budget).
+  (b) No. Reconcile by operation identity first (Key ideas). (c) Prefill.}
+\ans{4}{(a) Harness regression. The mismatch comes before the call, where the harness assembles the context.
+  (b) That the missing note caused the claim. (c) Run a counterfactual from the saved state, putting only the note back (Three uses of a recording).}
 \end{answers}
 
 \begin{leftcol}
 \sheetsec{Worked example}
 \begin{practicebox}\boxtitle{Which checkpoint stride on this crash trace?}
-A \val{turns}-turn repair crashes after turns \val{crashA} and \val{crashB}. A checkpoint pauses
-\val{pause}~s (also taken at the last turn); a crash costs \val{restore}~s plus \val{rebuild}~s per lost turn.
-Stride \val{strideten}, \val{stridequarter} or \val{stridehalf}?
+A repair takes \val{turns} turns, and its worker crashes after turns \val{crashA} and \val{crashB}. Each checkpoint pauses work for
+\val{pause}~s; the last one falls at turn \val{turns}. Each crash costs \val{restore}~s to restore the latest checkpoint (one exists at the start) plus \val{rebuild}~s per lost turn.
+Which stride costs least: \val{strideten}, \val{stridequarter} or \val{stridehalf} turns?
 \par\vspace{5pt}
 {\centering
 \begin{tikzpicture}[sheet]
@@ -143,50 +146,46 @@ Stride \val{strideten}, \val{stridequarter} or \val{stridehalf}?
 \begin{steps}
 \item Capture: \val{countten}, \val{countquarter}, \val{counthalf} checkpoints $\times$ \val{pause}~s =
   \val{captureten}, \val{capturequarter}, \val{capturehalf}~s.
-\item Recovery: \val{ncrash} $\times$ \val{restore}~s + \val{rebuild}~s $\times$ (\val{lostAten}+\val{lostBten},
-  \val{lostAquarter}+\val{lostBquarter}, \val{lostAhalf}+\val{lostBhalf}) = \val{recoveryten}, \val{recoveryquarter}, \val{recoveryhalf}~s.
-\item Totals \val{totalten}, \val{totalquarter}, \val{totalhalf}~s: \res{\val{best} turns wins}.
-\item {\raggedright Balance: $\TurnFailureRate = \val{ncrash}/\val{turns} = \val{rate}$, so
+\item Recovery: \val{ncrash} crashes $\times$ \val{restore}~s + \val{rebuild}~s $\times$ lost turns (\val{lostAten}+\val{lostBten},
+  \val{lostAquarter}+\val{lostBquarter}, \val{lostAhalf}+\val{lostBhalf}) = \val{recoveryten}, \val{recoveryquarter} and \val{recoveryhalf}~s.
+\item Totals: \val{totalten}, \val{totalquarter} and \val{totalhalf}~s. \res{\val{best} turns is best} on this trace.
+\item {\raggedright Compare the formula. $\TurnFailureRate = \val{ncrash}/\val{turns} = \val{rate}$, so
   $\CheckpointStride^* = \sqrt{2 \times \val{pause} / (\val{rate} \times \val{rebuild})} = \sqrt{\val{balanceinside}}
-  \approx$ \res{\val{klog} turns}. Unlogged (\val{reexec}~s per turn): $\sqrt{2 \times \val{pause} / (\val{rate} \times \val{reexec})} =
-  \sqrt{\val{execinside}} \approx$ \val{kexec}.\par}
+  \approx$ \res{\val{klog} turns}. Without a log, each lost turn is re-executed at \val{reexec}~s: $\sqrt{2 \times \val{pause} / (\val{rate} \times \val{reexec})} =
+  \sqrt{\val{execinside}} \approx$ \val{kexec} turns.\par}
 \end{steps}
-\takeaway{A logged crash costs reconstruction, not re-execution: the stride grows \val{gain}$\times$.}
+\takeaway{A logged turn is cheaper to rebuild than to re-execute, so the stride can be about \val{gain} times as long.}
 \end{practicebox}
 
 \vspace{10pt}
 \sheetsec{Your turn: finish it}
 \begin{practicebox}\boxtitle{The same trace with a slower capture}
-\assumed{} each checkpoint now pauses \val{slowpause}~s.\par\vspace{4pt}
+\assumed{} each checkpoint pauses for \val{slowpause}~s. Nothing else changes.\par\vspace{4pt}
 \textbf{Given:} stride \val{strideten}: \val{countten} $\times$ \val{slowpause} + \val{recoveryten} = \val{slowtotalten}~s.\par
-\textbf{You:} totals at \val{stridequarter} and \val{stridehalf}, the winner, the new balance stride.\par\vspace{30pt}
+\textbf{You:} find the totals for strides \val{stridequarter} and \val{stridehalf}, the best stride and the new $\CheckpointStride^*$.
 \end{practicebox}
 \end{leftcol}%
 \begin{rightcol}
 \sheetsec{Common mistakes}
 \mistake{``To reproduce the failure, rerun it at temperature zero.''}%
-  {Serving is not numerically deterministic. At \val{rerunq}\% per call, a \val{rerunh}-turn run matches
-   $\val{rerunqfrac}^{\val{rerunh}}$ = \val{rerunall}\% of the time. Replay the log.}{}
+  {Temperature zero stops random sampling, but model serving is not numerically deterministic. If each call independently matches its recording \val{rerunq}\% of the time,
+   all \val{rerunh} calls in a run match $\val{rerunqfrac}^{\val{rerunh}} \approx$ \val{rerunall}\% of the time. Replay the log.}{}
 \mistake{``Checkpoint after every turn to be safe.''}%
-  {Logging makes a crash cheap: \val{everyturn}~s against \val{totalquarter}~s
-   at \val{best} turns on the worked trace.}{}
-\mistake{``Prune the log to save storage.''}%
-  {Keeping every recovery input \val{retmonths} months costs \val{retcents} cents, \val{retshare}\% of a
-   \$\val{retattempt} attempt. Pruning those bytes forfeits recovery.}{}
+  {Recovery is already cheap when every turn's events and file changes are logged. On the worked trace, this policy
+   costs \val{everyturn}~s; every \val{best} turns costs \val{totalquarter}~s.}{}
 
 \vspace{2pt}
 \sheetsec{Check yourself}
 \begin{qs}
-\item \assumed{} \val{qtimer}~ms timer, \val{qflush}~ms flush, \val{qbatch}-intent batches.
-  (a) First and last waits; work per intent? (b) Timer doubled, batch fixed: what grows? (c) Ack from the
-  page cache: survives which failures?
-\item Recovery states: a crash (a) after the intent append, before its ack: what happened; what does recovery conclude on finding the intent?
-  (b) after it, before any result; (c) after a durable timeout. (d) A replica lacks the intent: re-dispatch?
-\item A replacement owns the repair; its test is in doubt. The old worker, only partitioned,
-  appends again. (a) What stops it? (b) May the new owner re-dispatch the test? (c) On an
-  idle worker with no cached prefix, which term must it add?
-\item After a harness change, replay shows the next model input dropping
-  ``regression suite skipped''; the model then claims success. (a) Which mode; what is localized? (b) What is unproven? (c) How to test the cause?
+\item \assumed{} a \val{qtimer}~ms timer, a \val{qflush}~ms flush, \val{qbatch} intents per batch. The last intent arrives as the timer ends.
+  (a) Find the first and last waits and storage work per intent.
+  (b) Which failures does an intent survive after \texttt{write()} alone?
+\item (a) A worker saves an intent and crashes before it gets the ack. Did the request leave? What must recovery assume if it finds the intent?
+  (b) It crashes after the ack, before any result. What should recovery do? (c) A timeout is durably recorded. Is the outcome known? (d) A replica lacks the intent. May recovery resend?
+\item A new worker takes over a repair with one test in doubt. The old worker was only disconnected and tries to append to the log.
+  (a) What stops it? (b) May the new worker resend the test at once? (c) If none of the context is cached, which resume term is added?
+\item You replay a recording through a changed harness. It matches until one model input no longer says
+  ``regression suite skipped.'' In a separate run, a live model given that input claims success. (a) Which use of a recording is the replay? Is the first mismatch before or after the model call? (b) What does the mismatch not prove about the claim? (c) How would you test that?
 \end{qs}
 \end{rightcol}
 \end{document}

@@ -87,6 +87,26 @@ echo ""
 echo "▶ Step 2: Verifying tito CLI..."
 tito --version
 
+# Step 2b: The first commands the install message and docs tell a new student
+# to run. Issue #2229 (2026-12-15): `tito system health` called every fresh
+# install "corrupted" and exited 1, and this stage never ran it.
+echo ""
+echo "▶ Step 2b: tito setup, then health and status on a fresh install..."
+tito setup --skip-profile
+HEALTH_OUT=$(tito system health 2>&1) || {
+    echo "$HEALTH_OUT"
+    echo "✗ tito system health exited non-zero on a fresh install"
+    exit 1
+}
+if echo "$HEALTH_OUT" | grep -qi "corrupt"; then
+    echo "$HEALTH_OUT"
+    echo "✗ tito system health called a fresh install corrupted"
+    exit 1
+fi
+echo "✓ tito system health is clean on a fresh install"
+tito module status || { echo "✗ tito module status failed on a fresh install"; exit 1; }
+echo "✓ tito module status works on a fresh install"
+
 # Step 3: Verify datasets are real files (not LFS pointers)
 echo ""
 echo "▶ Step 3: Checking dataset files..."

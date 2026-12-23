@@ -249,3 +249,41 @@ def test_milestone_test_exits_nonzero_when_requirements_missing(project):
     (project / ".tito" / "progress.json").write_text(json.dumps({"completed_modules": []}))
     cmd, _ = _cmd(project)
     assert cmd._handle_test_command(Namespace(milestone_id="01")) != 0
+
+
+def test_pass_that_cannot_be_saved_is_reported_as_not_recorded(project, monkeypatch):
+    """The script passed but milestones.json could not be written: no celebration,
+    no "(recorded)", and a non-zero exit so the student knows progress did not move."""
+    from tito.core import milestone_tracker
+
+    def no_space(*a, **k):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(milestone_tracker, "atomic_write_json", no_space)
+    rc, out = run(project, "01")
+    assert rc == 1
+    assert "NOT recorded" in out
+    assert "MILESTONE ACHIEVED" not in out
+    assert "(recorded)" not in out
+    assert completed(project) == []
+
+
+def test_mixed_saves_name_only_the_unrecorded_parts(project, monkeypatch):
+    """Part 1 saves, Part 2 does not: don't claim progress is unchanged."""
+    from tito.core import milestone_tracker
+    real_write = milestone_tracker.atomic_write_json
+    writes = []
+
+    def second_write_fails(path, data):
+        writes.append(path)
+        if len(writes) == 2:
+            raise OSError("No space left on device")
+        return real_write(path, data)
+    monkeypatch.setattr(milestone_tracker, "atomic_write_json", second_write_fails)
+    rc, out = run(project, "03")
+    assert rc == 1
+    assert "The parts listed above were not recorded." in out
+    assert "Your progress did not change" not in out
+    assert "Part 2" in out and "NOT recorded" in out
+    assert ledger(project)["part_results"]["03"]["1"]["status"] == "passed"
+    assert "2" not in ledger(project)["part_results"]["03"]
+    assert "03" not in completed(project)

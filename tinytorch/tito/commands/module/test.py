@@ -35,6 +35,8 @@ from rich.console import Console, Group
 from rich.rule import Rule
 
 from ..base import BaseCommand
+from ..export_utils import module_export_file
+from ...core import timeouts
 from ...core.modules import get_module_mapping, normalize_module_number
 
 
@@ -101,6 +103,13 @@ class ModuleTestCommand(BaseCommand):
             env["TINYTORCH_EXPORT_CHECK_THROUGH"] = str(int(module_number))
         return env
 
+    def _report_timeout(self, what: str) -> str:
+        """Print why a test phase was stopped (the phase summary alone doesn't say) and return it."""
+        message = (f"{what} did not finish within {timeouts.TEST}s and were stopped. "
+                   "Check your code for an infinite loop, or raise the limit with TITO_TIMEOUT_TEST.")
+        self.console.print(f"[red]{message}[/red]")
+        return message
+
     def run_inline_tests(
         self, module_name: str, module_number: str, verbose: bool = False
     ) -> Tuple[bool, str]:
@@ -120,8 +129,6 @@ class ModuleTestCommand(BaseCommand):
         workflow.console = self.console
         try:
             result = workflow._run_inline_unit_tests(module_name, verbose)
-        except subprocess.TimeoutExpired:
-            return False, "Test timeout (>5 minutes)"
         except Exception as error:
             return False, f"Test execution failed: {error}"
         output = "\n".join(
@@ -166,7 +173,7 @@ class ModuleTestCommand(BaseCommand):
                 errors="replace",
                 cwd=self.config.project_root,
                 env=self._scoped_test_env(module_number),
-                timeout=300,
+                timeout=timeouts.TEST,
             )
 
             # Always show pytest output for educational value
@@ -181,7 +188,7 @@ class ModuleTestCommand(BaseCommand):
                 return False, result.stderr or result.stdout
 
         except subprocess.TimeoutExpired:
-            return False, "Pytest timeout (>5 minutes)"
+            return False, self._report_timeout("Module tests")
         except Exception as e:
             return False, f"Pytest execution failed: {str(e)}"
 
@@ -271,7 +278,7 @@ class ModuleTestCommand(BaseCommand):
                 errors="replace",
                 cwd=self.config.project_root,
                 env=self._scoped_test_env(module_number),
-                timeout=600,  # 10 minute timeout for integration tests
+                timeout=timeouts.TEST,
             )
 
             if result.stdout:
@@ -285,9 +292,23 @@ class ModuleTestCommand(BaseCommand):
                 return False, result.stderr or result.stdout
 
         except subprocess.TimeoutExpired:
-            return False, "Integration tests timeout (>10 minutes)"
+            return False, self._report_timeout("Integration tests")
         except Exception as e:
             return False, f"Integration tests failed: {str(e)}"
+
+    def _is_exported(self, module_name: str) -> bool:
+        """True unless the module's generated package file is known to be missing."""
+        export_file = module_export_file(module_name, self.config.project_root / "tinytorch")
+        return export_file is None or export_file.exists()
+
+    def _was_exported(self, module_number: str) -> bool:
+        """True when tito has recorded an export or a completion for this module."""
+        from .workflow import load_export_records
+        from ...core.progress import read_progress
+
+        root = self.config.project_root
+        return (module_number in load_export_records(root)
+                or module_number in read_progress(root)[0].get("completed_modules", []))
 
     def test_module(
         self, module_name: str, module_number: str, verbose: bool = False,
@@ -341,6 +362,28 @@ class ModuleTestCommand(BaseCommand):
         if unit_only:
             return all_passed, "\n".join(all_output)
 
+        # Phases 2 and 3 import the exported package. Before a module's first
+        # `tito module complete` that file does not exist, so running them would
+        # report a missing export as if the student's code were wrong.
+        if not self._is_exported(module_name):
+            if self._was_exported(module_number):
+                message = (
+                    f"The exported file for Module {module_number} is missing. "
+                    f"Run tito module complete {module_number} to create it again."
+                )
+                console.print(f"[red]{message}[/red]")
+                console.print()
+                return False, "\n".join([*all_output, message])
+            console.print(
+                "[yellow]Phases 2 and 3 were not run: they test the exported package, "
+                "and this module has not been exported yet.[/yellow]"
+            )
+            console.print(
+                f"[dim]When your notebook tests pass, run: tito module complete {module_number}[/dim]"
+            )
+            console.print()
+            return all_passed, "\n".join(all_output)
+
         # ─────────────────────────────────────────────────────────────
         # Phase 2: Module Pytest Tests
         # ─────────────────────────────────────────────────────────────
@@ -381,7 +424,8 @@ class ModuleTestCommand(BaseCommand):
         return all_passed, "\n".join(all_output)
 
     def test_all_modules(
-        self, verbose: bool = False, stop_on_fail: bool = False
+        self, verbose: bool = False, stop_on_fail: bool = False,
+        unit_only: bool = False, no_integration: bool = False,
     ) -> int:
         """Test all modules sequentially."""
         console = self.console
@@ -416,7 +460,9 @@ class ModuleTestCommand(BaseCommand):
 
             for module_num, module_name in sorted(module_mapping.items()):
                 progress.update(task, description=f"[cyan]Testing Module {module_num}: {module_name}...")
-                success, output = self.test_module(module_name, module_num, verbose)
+                success, output = self.test_module(
+                    module_name, module_num, verbose,
+                    unit_only=unit_only, no_integration=no_integration)
                 progress.advance(task)
 
                 if success:
@@ -455,6 +501,10 @@ class ModuleTestCommand(BaseCommand):
         for module_num, module_name in sorted(module_mapping.items()):
             if (module_num, module_name) in passed:
                 status = "[green]✓ PASS[/green]"
+                if unit_only or not self._is_exported(module_name):
+                    status += " [yellow](notebook only)[/yellow]"
+                elif no_integration:
+                    status += " [yellow](no integration)[/yellow]"
             elif (module_num, module_name) in failed:
                 status = "[red]✗ FAIL[/red]"
             else:
@@ -471,12 +521,14 @@ class ModuleTestCommand(BaseCommand):
         fail_count = len(failed)
         skip_count = total - pass_count - fail_count
 
+        if total == 0:  # outside a checkout: nothing was tested, which is not a pass
+            console.print("[red]❌ No TinyTorch modules found (no src/ folder here).[/red]")
+            return 1
         if fail_count == 0:
             console.print(
                 Panel(
-                    f"[bold green]✅ ALL TESTS PASSED![/bold green]\n\n"
-                    f"[green]Passed: {pass_count}/{total} modules[/green]\n\n"
-                    f"[bold]All TinyTorch modules are working correctly![/bold]",
+                    f"[bold green]✅ Every test that ran passed[/bold green]\n\n"
+                    f"[green]Passed: {pass_count}/{total} modules[/green]",
                     title="🎉 Success",
                     border_style="green",
                 )
@@ -515,7 +567,9 @@ class ModuleTestCommand(BaseCommand):
         # Handle --all (test all modules)
         if getattr(args, "all", False):
             return self.test_all_modules(
-                verbose=args.verbose, stop_on_fail=args.stop_on_fail
+                verbose=args.verbose, stop_on_fail=args.stop_on_fail,
+                unit_only=getattr(args, "unit_only", False),
+                no_integration=getattr(args, "no_integration", False),
             )
 
         # Require module number for single module test
@@ -553,6 +607,28 @@ class ModuleTestCommand(BaseCommand):
             no_integration=getattr(args, "no_integration", False),
         )
 
+        if success and (getattr(args, "unit_only", False) or not self._is_exported(module_name)):
+            # Only Phase 1 ran, so claim only what it checked.
+            console.print(
+                Panel(
+                    f"[bold green]✅ Module {normalized} - Notebook Tests Passed[/bold green]\n\n"
+                    f"[green]Next, export your code and test it with the earlier modules:[/green]\n"
+                    f"[cyan]tito module complete {normalized}[/cyan]",
+                    title=f"✓ {module_name}",
+                    border_style="green",
+                )
+            )
+            return 0
+        if success and getattr(args, "no_integration", False):
+            console.print(
+                Panel(
+                    f"[bold green]✅ Module {normalized} - Notebook and Package Tests Passed[/bold green]\n\n"
+                    f"[green]The integration tests were skipped (--no-integration).[/green]",
+                    title=f"✓ {module_name}",
+                    border_style="green",
+                )
+            )
+            return 0
         if success:
             console.print(
                 Panel(

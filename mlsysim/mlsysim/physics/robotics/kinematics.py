@@ -53,6 +53,12 @@ def calc_two_link_singular_values(upper_arm, forearm, elbow_angle):
     >>> bool(largest > smallest and smallest == 0 * ureg.meter)
     True
     """
+    s_max, s_min, _ = _two_link_spectrum(upper_arm, forearm, elbow_angle)
+    return s_max, s_min
+
+
+def _two_link_spectrum(upper_arm, forearm, elbow_angle):
+    """Singular values and largest joint component of a weakest unit direction."""
     validate_positive(upper_arm, "upper_arm")
     validate_positive(forearm, "forearm")
     l1 = upper_arm.to(ureg.meter).magnitude
@@ -66,7 +72,18 @@ def calc_two_link_singular_values(upper_arm, forearm, elbow_angle):
     abs_det = abs(l1 * l2 * math.sin(q2))
     s_max = 0.5 * (math.sqrt(tr + 2.0 * abs_det) + math.sqrt(max(tr - 2.0 * abs_det, 0.0)))
     s_min = (abs_det / s_max) if s_max > 0.0 else 0.0
-    return s_max * ureg.meter, s_min * ureg.meter
+    # For the symmetric J.T @ J, tan(2 theta) = 2 B / (A - D).
+    # The weak and strong axes are perpendicular, so their largest absolute
+    # components coincide. At isotropy any direction is weak; use the worst.
+    c = math.cos(q2)
+    diagonal_difference = l1 * (l1 + 2 * l2 * c)
+    twice_off_diagonal = 2 * l2 * (l2 + l1 * c)
+    if math.hypot(diagonal_difference, twice_off_diagonal) <= math.ulp(tr):
+        component = 1.0
+    else:
+        theta = 0.5 * math.atan2(twice_off_diagonal, diagonal_difference)
+        component = max(abs(math.cos(theta)), abs(math.sin(theta)))
+    return s_max * ureg.meter, s_min * ureg.meter, component
 
 
 def calc_dls_joint_rate(tool_speed, singular_value, damping):

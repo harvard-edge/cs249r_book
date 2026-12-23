@@ -29,6 +29,7 @@ from ...core.types import Quantity
 from ...core.units import HOURS_PER_DAY, Q_
 from ...physics.quantities import memory_from_params
 from .base import ForwardModel
+from .utils import _time_fraction_seconds
 
 
 def _ratio(a, b) -> float:
@@ -116,7 +117,7 @@ class StorageFootprintModel(ForwardModel):
         >>> assert r.checkpoint_bytes_written == r.checkpoint_bytes * r.saves
         """
         ckpt = memory_from_params(parameters, bytes_per_param)
-        saves = int(_ratio(run_duration, save_interval))
+        saves = _time_fraction_seconds(run_duration) // _time_fraction_seconds(save_interval)
         written = ckpt * saves
         archived = saves // archive_every + int(saves % archive_every != 0)
         return StorageFootprintResult(
@@ -451,10 +452,12 @@ class PrefetchDepthModel(ForwardModel):
         ...     Q_(10, "MB"), 3, 2)
         >>> assert r.buffer_per_node == r.buffer_per_consumer * 2
         """
-        spans = {k: _ratio(t, compute_time) for k, t in tail_latencies.items()}
+        window = _time_fraction_seconds(compute_time)
+        spans = {k: _time_fraction_seconds(t) / window for k, t in tail_latencies.items()}
         per = safety_depth * batch_bytes
         return PrefetchDepthResult(
-            spans=spans, depths={k: math.ceil(s) for k, s in spans.items()},
+            spans={k: float(s) for k, s in spans.items()},
+            depths={k: math.ceil(s) for k, s in spans.items()},
             buffer_per_consumer=per, buffer_per_node=per * consumers_per_node,
         )
 

@@ -13,29 +13,29 @@ taxonomy_concepts:
   - mlsys.arithmetic-intensity
   - mlsys.bound-regime
 title: Roofline Analysis for CNN Inference on Jetson Orin Nano
-scenario: You deploy ResNet-50 on Jetson Orin Nano (70 TOPS INT8, LPDDR5 at 68 GB/s). The first conv layer has 3x224x224 input, 64 filters of 7x7. You measure 18 TOPS throughput.
+scenario: You deploy ResNet-50 on Jetson Orin Nano (20 TOPS dense INT8, 40 TOPS sparse INT8, LPDDR5 at 68 GB/s). The first conv layer has 3x224x224 input, 64 filters of 7x7. You measure 18 TOPS throughput.
 question: Where does ResNet-50 conv1 land on the Orin roofline, and is compute or memory bandwidth limiting the 18 TOPS result?
 details:
   realistic_solution: |
-    Conv1 FLOPs = 2*64*3*7*7*112*112 \approx 236M FLOPs. Memory = (3*224*224 + 64*3*7*7 + 64*112*112)*1 byte \approx 150KB + 9KB + 803KB = 962KB. AI = 236M FLOPs / 962KB \approx 245 FLOPs/byte. Ridge = 70e12/68e9 \approx 1029 FLOPs/byte. This layer is memory-bound; theoretical max = 68 GB/s * 245 FLOPs/byte \approx 16.7 TOPS. Achieved 18 TOPS suggests some on-chip cache reuse is happening, slightly exceeding the naive memory bandwidth ceiling.
+    Conv1 ops = 2*64*3*7*7*112*112 = 236,027,904 (~236M ops). Cold memory traffic (INT8, 1 byte/element) = (3*224*224 + 64*3*7*7 + 64*112*112)*1 byte = 150,528 + 9,408 + 802,816 = 962,752 bytes (~963 KB). AI = 236,027,904 / 962,752 ≈ 245.2 ops/byte. Dense INT8 ridge point = 20e12 / 68e9 ≈ 294.12 ops/byte (sparse INT8 ridge = 40e12 / 68e9 ≈ 588.24 ops/byte). Because 245.2 < 294.12, this layer is memory-bound under cold DRAM traffic; theoretical cold-traffic ceiling = 68 GB/s * 245.2 ops/byte ≈ 16.7 TOPS. Achieving 18 TOPS (between the 16.7 TOPS cold-DRAM ceiling and the 20 TOPS dense INT8 peak) suggests on-chip cache reuse is reducing off-chip memory traffic below the naive estimate.
   common_mistake: |
     **The Pitfall:** Using peak TOPS without accounting for memory bandwidth limits.
     **The Rationale:** Ignoring the Roofline model for early convolutional layers.
     **The Consequence:** Setting unrealistic latency targets that are physically impossible due to low channel counts and memory saturation.
   napkin_math: |
     **Assumptions & Constraints:**
-    - Jetson Orin Nano: 70 TOPS, LPDDR5 at 68 GB/s.
-    - Conv1 FLOPs: 236M FLOPs.
-    - Conv1 Memory: 963 KB.
+    - Jetson Orin Nano: 20 TOPS dense INT8 (40 TOPS sparse INT8), LPDDR5 at 68 GB/s.
+    - Conv1 ops (INT8): 236,027,904 (~236M ops).
+    - Conv1 cold memory traffic (INT8): 962,752 B (~963 KB).
 
     **Calculations:**
-    - Ridge Point: 70 TOPS / 68 GB/s ≈ 1029 FLOPs/byte.
-    - Conv1 AI: 236M FLOPs / 963 KB ≈ 245 FLOPs/byte.
-    - Theoretical Ceiling: 68 GB/s * 245 FLOPs/byte ≈ 16.7 TOPS.
-    - Observed: 18 TOPS.
+    - Dense INT8 Ridge Point: 20 TOPS / 68 GB/s ≈ 294.12 ops/byte (sparse INT8 ridge: 40 TOPS / 68 GB/s ≈ 588.24 ops/byte).
+    - Conv1 AI: 236,027,904 ops / 962,752 B ≈ 245.2 ops/byte.
+    - Theoretical Cold-Traffic Ceiling: 68 GB/s * 245.2 ops/byte ≈ 16.7 TOPS.
+    - Observed: 18 TOPS (above the 16.7 TOPS cold-DRAM ceiling and below the 20 TOPS dense INT8 peak).
 
     **Conclusion & Interpretation:**
-    - **Result: 16.7 TOPS Ceiling (Memory-Bound AI)**. The layer's AI of 245 is well below the 1029 ridge point. Achieving 18 TOPS suggests slight on-chip cache reuse exceeding the naive 16.7 TOPS memory bandwidth ceiling.
+    - **Result: 16.7 TOPS Cold-Traffic Ceiling (Memory-Bound AI)**. The layer's AI of ~245.2 ops/byte sits below the 294.12 ops/byte dense INT8 ridge point, so it remains memory-bound under cold DRAM traffic. Achieving 18 TOPS (still under the 20 TOPS dense peak) suggests on-chip cache reuse is reducing off-chip traffic below the naive 16.7 TOPS memory bandwidth ceiling.
 status: published
 provenance: imported
 requires_explanation: false

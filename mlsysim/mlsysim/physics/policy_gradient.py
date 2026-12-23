@@ -61,6 +61,11 @@ def calc_group_relative_coefficients(rewards, stabilizer: float = 0.0, bessel: b
     values = [float(r) for r in rewards]
     group = len(values)
     validate_at_least(group, 2 if bessel else 1, "rollouts in the group")
+    # Averaging identical decimal rewards can round the mean away from every reward.
+    if all(r == values[0] for r in values):
+        if stabilizer == 0:
+            raise ZeroDivisionError("tied rewards require a positive stabilizer")
+        return values[0], 0.0, [0.0] * group
     mean = sum(values) / group
     divisor = group - 1 if bessel else group
     std = math.sqrt(sum((r - mean) ** 2 for r in values) / divisor)

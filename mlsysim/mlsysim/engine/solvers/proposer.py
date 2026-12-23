@@ -59,11 +59,13 @@ class VlaEvaluationModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Decoder geometry with parameter count in param, layer count, and hidden
-            width. The supplied model represents the language/action backbone.
+            Dense decoder geometry with parameter count in param, layer count,
+            and a shared projected width for keys and values. The supplied
+            model represents the language/action backbone.
         processor : HardwareNode
             Processor with positive FP16 compute throughput and memory bandwidth.
-            An explicit fp16 override takes precedence over canonical peak_flops.
+            The hardware registry resolves the FP16 rate, including dense 16-bit
+            specifications and the generic fallback.
         weight_bytes_per_param : Quantity
             Positive stored bytes per parameter, in byte/param. Weight quantization
             changes traffic while arithmetic still uses the processor's fp16 rate.
@@ -124,14 +126,21 @@ class VlaEvaluationModel(ForwardModel):
         >>> result.decode_steps == 0 and result.t_total == result.t_prefill
         True
         """
+        if getattr(model, "kv_lora_rank", None) is not None or model.effective_compute_parameters != model.parameters:
+            raise ValueError("VlaEvaluationModel requires a dense backbone with expanded key/value heads.")
+        projected_width = model.hidden_dim
+        if getattr(model, "heads", None) is not None:
+            if getattr(model, "qk_head_dim", None) not in (None, model.head_width):
+                raise ValueError("VlaEvaluationModel requires equal query/key and value head widths.")
+            projected_width = model.heads * model.head_width
         n = model.parameters
         weights = (n * weight_bytes_per_param).to(ureg.GB)
-        peak = processor.compute.precision_flops.get("fp16", processor.compute.peak_flops)
+        peak = processor.peak_for_precision("fp16")
         bw = processor.memory.bandwidth
         r = calc_vla_inference_latency(
             n, weights, input_tokens, action_tokens, peak, bw,
             bus_efficiency=bus_efficiency, compute_utilization=compute_utilization,
-            parallel_decode=parallel_decode, n_layers=model.layers, hidden_dim=model.hidden_dim,
+            parallel_decode=parallel_decode, n_layers=model.layers, hidden_dim=projected_width,
         )
         linear = calc_transformer_prefill_flops(n, r["prefill_tokens"]).to(ureg.flop)
         decode_flops = (2 * n.to(ureg.count).magnitude) * ureg.flop
@@ -190,7 +199,8 @@ class DecoderFamiliesModel(ForwardModel):
             Backbone with parameter count in param, layer count, and hidden width.
         processor : HardwareNode
             Device with positive FP16 compute throughput and memory bandwidth.
-            An explicit fp16 override takes precedence over canonical peak_flops.
+            The hardware registry resolves the FP16 rate, including dense 16-bit
+            specifications and the generic fallback.
         weight_bytes_per_param : Quantity
             Positive backbone storage per parameter, in byte/param.
         input_tokens : int
@@ -280,7 +290,7 @@ class DecoderFamiliesModel(ForwardModel):
         ).to(ureg.MB)
         prefix_kv = (kv_per_token * input_tokens).to(ureg.MB)
         step_bw = ((expert_weights + prefix_kv) / binned.sustained_bandwidth).to(ms)
-        rate = processor.compute.precision_flops.get("fp16", processor.compute.peak_flops) * compute_utilization
+        rate = processor.peak_for_precision("fp16") * compute_utilization
         step_compute = (2 * expert_params.to(ureg.param).magnitude * horizon * ureg.flop / rate).to(ms)
         step = max(step_bw, step_compute)
         expert = (prefill + expert_steps * step).to(ms)
@@ -310,10 +320,10 @@ class ProposerTrafficModel(ForwardModel):
     spread over a chunk of H setpoints it is ``t / H`` per setpoint
     (``calc_action_chunk_streaming_amortization``). One sweep per setpoint at
     the setpoint rate would demand ``f_setpoint M``; one per chunk divides that
-    by H. In operation the deployed intent model sweeps its weights once per
-    action token per evaluation (``D M_deployed f_intent``) and the chunk
-    policy once per renewal (``M_chunk f_chunk``); their sum against the
-    sustained bandwidth is the proposers' share of the bus (weight traffic only).
+    by H. The deployed intent model sweeps its weights once during prefill
+    and once per subsequent decode step. A parallel head emits all tokens
+    during prefill. The chunk policy sweeps once per renewal. Their combined
+    weight traffic divided by sustained bandwidth gives their share of the bus.
     """
     requires = ("machine",)
     produces = ProposerTrafficResult
@@ -348,11 +358,11 @@ class ProposerTrafficModel(ForwardModel):
         -----
         Equation: sustained_bandwidth = peak_bandwidth * dram_efficiency;
             sweep_time = weights / sustained_bandwidth. Intent traffic is
-            action_dim * deployed_intent_weights * intent_rate, and chunk traffic
+            (1 + decode_steps) * deployed_intent_weights * intent_rate, and chunk traffic
             is chunk_weights * chunk_rate. Their sum divided by sustained_bandwidth
             is proposer_share. The single-sweep chunk comparison divides reference
             weight traffic at the setpoint rate by chunk_horizon.
-        Assumptions: a full intent-model weight sweep per action dimension and a
+        Assumptions: a full intent-model weight sweep per backbone pass and a
             full chunk-model sweep per renewal. The machine supplies deployed weight
             precision and latency assumptions independently of the FP16 comparison.
         Excludes: KV/activation traffic, vision encoding, other bus clients, cache
@@ -390,7 +400,8 @@ class ProposerTrafficModel(ForwardModel):
         setpoint_rate = (1 / machine.chunk_step).to(hz)
         demand = (setpoint_rate * w16).to(gbs)
         chunked = (demand / H).to(gbs)
-        sweeps = machine.intent_model.action_dim
+        latency = machine.intent_latency_breakdown
+        sweeps = 1 + latency["decode_steps"]
         intent_traffic = (sweeps * w_dep * machine.intent_rate).to(gbs)
         chunk_traffic = (w_chunk * machine.chunk_rate).to(gbs)
         total = (intent_traffic + chunk_traffic).to(gbs)
@@ -413,13 +424,13 @@ class ProposerTrafficModel(ForwardModel):
             single_step_overload=_ratio(demand, sus),
             chunked_demand=chunked,
             chunked_share=_ratio(chunked, sus),
-            renewal_gap=_pure(machine.intent_inference_latency * machine.chunk_rate),
+            renewal_gap=_pure(latency["t_total"] * machine.chunk_rate),
             sweeps_per_evaluation=sweeps,
             intent_traffic=intent_traffic,
             chunk_traffic=chunk_traffic,
             proposer_traffic=total,
             proposer_share=_ratio(total, sus),
-            decode_duty=_pure(machine.intent_latency_breakdown["t_decode"] * machine.intent_rate),
+            decode_duty=_pure(latency["t_decode"] * machine.intent_rate),
         )
 
 

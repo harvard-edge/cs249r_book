@@ -66,7 +66,7 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
         The total operating lifespan to cost out (NOT annualized — full CapEx
         is charged up front, no straight-line amortization). Bare floats are
         years of 365 days (8,760 hours, the convention every book LEGO cell
-        uses).
+        uses). A Pint duration retains its physical length in any time unit.
     kwh_price : Quantity
         The local cost of electricity (e.g., $/kWh).
 
@@ -79,7 +79,8 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
     -----
     Equation: TCO = N * unit_cost + N * power * duration * electricity_price.
 
-    Assumptions: All devices draw the supplied average power throughout the duration; a year has 365 days.
+    Assumptions: All devices draw the supplied average power throughout the duration.
+    A bare planning year has 365 days. A Pint year uses the unit registry's definition.
 
     Excludes: PUE, cooling, maintenance, discounting, and amortization. Use EconomicsModel for facility accounting.
 
@@ -97,7 +98,7 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
     validate_nonnegative(p_w, "power_w")
     validate_nonnegative(quantity, "quantity")
     price = _ensure_unit(kwh_price, ureg.dollar / ureg.kilowatt_hour, "kwh_price")
-    if isinstance(years, ureg.Quantity) and years.units != ureg.year:
+    if isinstance(years, ureg.Quantity):
         hours = _ensure_unit(years, ureg.hour, "years")
         validate_nonnegative(hours, "years")
     else:

@@ -10,8 +10,8 @@ CNNs preserve spatial hierarchies through local connectivity and weight sharing,
 enabling recognition of complex patterns in natural images.
 
 🎯 WHAT YOU'RE BUILDING:
-Using YOUR Tiny🔥Torch implementations, you'll build a CNN that achieves 65%+ accuracy
-on CIFAR-10 natural images - proving YOUR spatial modules can extract hierarchical
+Using YOUR Tiny🔥Torch implementations, you'll build a CNN that learns to classify
+CIFAR-10 natural images - proving YOUR spatial modules can extract hierarchical
 features from real-world photographs!
 
 ✅ REQUIRED MODULES (Run after Module 09):
@@ -31,7 +31,7 @@ features from real-world photographs!
     ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐
     │ Input Image │  │   Conv2d    │  │ BatchNorm2d │  │   MaxPool   │  │   Conv2d    │  │ BatchNorm2d │  │   MaxPool   │  │   Linear    │  │   Linear    │
     │ 32×32×3 RGB │─▶│    3→32     │─▶│  Normalize  │─▶│     2×2     │─▶│    32→64    │─▶│  Normalize  │─▶│     2×2     │─▶│  2304→256   │─▶│   256→10    │
-    │   Pixels    │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M4   │  │   YOUR M4   │
+    │   Pixels    │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M9   │  │   YOUR M3   │  │   YOUR M3   │
     └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘
                       Edge Detection   Stabilize Train     Downsample      Shape Detect.   Stabilize Train    Downsample      Hidden Layer    Classification
                            ↓                                                                                                                       ↓
@@ -70,11 +70,11 @@ CIFAR-10 contains 60,000 32×32 color images in 10 classes:
 
 📊 EXPECTED PERFORMANCE:
 - Dataset: 50,000 training images, 10,000 test images
-- Training time: 3-5 minutes (demonstration mode)
-- Expected accuracy: 70%+ (with YOUR CNN + BatchNorm + Augmentation!) after
-  full training. The default demo run (3 epochs of at most 100 batches) is
+- Training time: about 1.5 hours with --quick-test, several hours by default (laptop CPU)
+- Accuracy: 37% in one recorded --quick-test run (chance is 10%). Full training has not
+  been measured. The default demo run (3 epochs of at most 100 batches) is
   graded against a much lower floor: see MIN_TEST_ACCURACY below.
-- Parameters: ~600K (mostly in conv layers)
+- Parameters: ~612K (97% in the fully connected layers)
 - 🆕 BatchNorm: Stabilizes training, faster convergence
 - 🆕 Augmentation: Reduces overfitting, better generalization
 """
@@ -123,8 +123,8 @@ from data_manager import DatasetManager
 # │ Module 03: Linear   │ Classification head            │ Maps 2304 spatial features  │
 # │                     │ (2304→256→10)                  │ to 10 class probabilities   │
 # │                     │                                │                             │
-# │ Module 05: DataLoader│ Batches 50,000 images into    │ Memory: 0.2MB/batch vs      │
-# │ ★ SHOWCASED HERE ★  │ digestible chunks + shuffle    │ 150MB loading all at once   │
+# │ Module 05: DataLoader│ Batches 50,000 images into    │ Memory: 0.4MB/batch vs      │
+# │ ★ SHOWCASED HERE ★  │ digestible chunks + shuffle    │ 614MB loading all at once   │
 # │                     │                                │                             │
 # │ Module 06: Autograd │ .backward() computes all       │ Chain rule through conv,    │
 # │                     │ gradients automatically        │ pool, linear layers         │
@@ -630,7 +630,7 @@ EXIT_DATASET_UNAVAILABLE = 2
 # first principles, not from measured runs:
 #   * Chance on CIFAR-10 is 10% (ten balanced classes). A network whose conv
 #     or backward pass is broken sits at 10-15%.
-#   * The default run is a demo, not the 70%+ figure in the docstring: 3
+#   * The default run is a demo, not full training: 3
 #     epochs capped at 100 batches of 32, so 300 Adam steps over 9,600
 #     images, scored on the first 2,000 test images. That budget sits far
 #     from the 70%+ a fully trained LeNet reaches, so the floor has to sit
@@ -848,7 +848,7 @@ def main():
     print("   • YOUR complete ML system works end-to-end!")
 
     print("\n🚀 Next Steps:")
-    print("   • Continue to TinyGPT after Module 14 (Transformers)")
+    print("   • Continue to TinyGPT after Module 13 (Transformers)")
     print("   • YOUR spatial understanding scales to segmentation, detection, etc.")
     print(f"   • With {accuracy:.1f}% accuracy, YOUR computer vision works!")
     return 0

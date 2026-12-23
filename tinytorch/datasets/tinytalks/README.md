@@ -3,7 +3,7 @@
 **A carefully curated question-answering dataset designed for learning transformer architectures**
 
 [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
-[![Size: ~50KB](https://img.shields.io/badge/Size-~50KB-blue.svg)]()
+[![Size: ~18KB](https://img.shields.io/badge/Size-~18KB-blue.svg)]()
 [![Version: 1.0.0](https://img.shields.io/badge/Version-1.0.0-green.svg)]()
 
 ---
@@ -14,7 +14,6 @@
 
 ### Why TinyTalks?
 
-✅ **Fast Training** - Trains in 3-5 minutes on a laptop
 ✅ **Verifiable Learning** - Clear success metrics (correct vs. incorrect answers)
 ✅ **Progressive Difficulty** - 5 levels from greetings to reasoning
 ✅ **Educational Focus** - Designed for "aha!" moments, not benchmarks
@@ -35,35 +34,35 @@
   <tbody>
     <tr>
       <td><b>Total Q&A Pairs</b></td>
-      <td>350</td>
+      <td>301</td>
     </tr>
     <tr>
       <td><b>File Size</b></td>
-      <td>~40 KB</td>
+      <td>~18 KB</td>
     </tr>
     <tr>
       <td><b>Vocabulary Size</b></td>
-      <td>~1,500 unique tokens (character-level)</td>
+      <td>68 unique characters</td>
     </tr>
     <tr>
       <td><b>Avg Question Length</b></td>
-      <td>8 words</td>
+      <td>5 words</td>
     </tr>
     <tr>
       <td><b>Avg Answer Length</b></td>
-      <td>10 words</td>
+      <td>6 words</td>
     </tr>
     <tr>
       <td><b>Training Split</b></td>
-      <td>245 pairs (70%)</td>
+      <td>210 pairs (70%)</td>
     </tr>
     <tr>
       <td><b>Validation Split</b></td>
-      <td>53 pairs (15%)</td>
+      <td>45 pairs (15%)</td>
     </tr>
     <tr>
       <td><b>Test Split</b></td>
-      <td>52 pairs (15%)</td>
+      <td>46 pairs (15%)</td>
     </tr>
   </tbody>
 </table>
@@ -74,7 +73,7 @@
 
 TinyTalks is organized into **5 progressive difficulty levels**:
 
-### **Level 1: Greetings & Identity (50 pairs)**
+### **Level 1: Greetings & Identity (47 pairs)**
 Basic conversational patterns and self-identification.
 
 ```
@@ -89,7 +88,7 @@ A: I am TinyBot, a simple AI assistant.
 
 ---
 
-### **Level 2: Simple Facts (100 pairs)**
+### **Level 2: Simple Facts (82 pairs)**
 Factual knowledge about the world (colors, animals, objects).
 
 ```
@@ -104,7 +103,7 @@ A: A dog has four legs.
 
 ---
 
-### **Level 3: Basic Math (50 pairs)**
+### **Level 3: Basic Math (45 pairs)**
 Simple arithmetic operations (single-digit addition, subtraction).
 
 ```
@@ -119,7 +118,7 @@ A: 7 minus 4 equals 3.
 
 ---
 
-### **Level 4: Common Sense Reasoning (100 pairs)**
+### **Level 4: Common Sense Reasoning (87 pairs)**
 Purpose, usage, and logical relationships.
 
 ```
@@ -134,7 +133,7 @@ A: Fish live in water.
 
 ---
 
-### **Level 5: Multi-turn Context (50 pairs)**
+### **Level 5: Multi-turn Context (40 pairs)**
 Simple context tracking across exchanges.
 
 ```
@@ -180,35 +179,11 @@ with open('datasets/tinytalks/splits/train.txt', 'r') as f:
 
 ### Training a Transformer
 
-```python
-# See milestones/05_2017_transformer/tinybot_demo.py for full example
-from tinytorch.models.transformer import GPT
-from tinytorch.text.tokenization import CharTokenizer
+Milestone 05 Part 4 trains TinyGPT on the TinyTorch pairs:
 
-# Initialize model
-tokenizer = CharTokenizer()
-tokenizer.fit(train_text)
-
-model = GPT(
-    vocab_size=len(tokenizer),
-    embed_dim=128,
-    num_layers=4,
-    num_heads=4,
-    max_seq_len=64
-)
-
-# Train for 5 minutes → See meaningful results!
+```bash
+python3 milestones/05_2017_transformer/04_tinygpt_chat.py
 ```
-
-### Expected Performance
-
-After training for **10-20 epochs** (~3-5 minutes):
-- ✅ Correctly answers Level 1-2 questions (~80% accuracy)
-- ✅ Maintains grammatical structure
-- ✅ Generates coherent (if not always correct) responses
-- ⚠️ Level 3-5 show partial understanding
-
-This demonstrates the transformer has **learned patterns**, not just memorized.
 
 ---
 
@@ -291,7 +266,7 @@ Output:
 
 TinyTalks is designed as the **canonical dataset** for TinyTorch's Transformer milestone:
 
-- **milestones/05_2017_transformer/tinybot_demo.py** - Main training demo
+- **milestones/05_2017_transformer/04_tinygpt_chat.py** - Main training demo
 - Students see their first transformer learn in < 5 minutes
 - Clear success metric: Can it answer questions?
 - "Wow, I built this!" moment
@@ -346,7 +321,7 @@ TinyTorch Contributors. (2025). TinyTalks: A Conversational Q&A Dataset for Educ
 ## 🔄 Versioning
 
 **Version 1.0.0** (Current)
-- Initial release: 350 Q&A pairs across 5 levels
+- Initial release: 301 Q&A pairs across 5 levels
 - Character-level format
 - 70/15/15 train/val/test split
 

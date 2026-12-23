@@ -30,7 +30,7 @@ python paper/scripts/build_measured_gpu_energy.py          # write
 python paper/scripts/build_measured_gpu_energy.py --check  # also in make publication-check
 ```
 
-`tests/test_measured_energy.py` checks that the committed table equals what
+`tests/paper/test_measured_energy.py` checks that the committed table equals what
 the script builds.
 
 ## Files

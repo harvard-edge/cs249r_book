@@ -49,7 +49,7 @@ def context_windows():
         col = C['danger'] if y > 2048.0 else C['memory']
         ax.plot([x], [y], 'o', ms=10, color=col, mec='white', mew=1.5, zorder=5)
         ax.annotate(label, (x, y), xytext=off, textcoords='offset points', ha=ha, va=va, fontsize=10.5, fontweight='bold', color=col)
-    ax.text(2021.75, 8000.0, 'GPT-3 to Gemini 1.5:\nabout 500× in four years', color=C['text'], fontsize=11.5, fontweight='bold', ha='center')
+    ax.text(2023.1, 2600.0, 'GPT-3 to Gemini 1.5:\nabout 500× in four years', color=C['text'], fontsize=11.5, fontweight='bold', ha='center')
     ax.set_yscale('log')
     ax.set_xlim(2018.3, 2024.5)
     ax.set_ylim(100, 4000000.0)
@@ -166,7 +166,7 @@ def quadratic():
 def decode_ridge():
     ridge = 295.2238806
     fig, ax = plt.subplots(figsize=(3.4, 1.1))
-    rows = [('Decode,\nbatch 1', 1.0, 'memory', '1 FLOP/byte'), ('H100\nridge', ridge, 'compute', '295 FLOP/byte')]
+    rows = [('Decode,\nbatch 1', 1.0, 'memory', '1 FLOP/byte'), ('H100 ridge', ridge, 'compute', '295 FLOP/byte')]
     for i, (label, v, ck, txt) in enumerate(rows):
         y = 1 - i
         ax.barh(y, v - 0.3, left=0.3, color=C[ck], height=0.6)
@@ -204,7 +204,7 @@ def context_memory(step):
         ax.plot(s, 5e-08 * s ** 2, color=C['danger'], lw=3.2, ls='--')
         x = 41448.60575
         ax.plot([x], [dev], 'o', ms=9, color=C['danger'], mec='white', zorder=5)
-        ax.text(x / 1.9, dev * 2.2, "One layer's scores\nfill it near 40K", color=C['danger'], fontsize=11, fontweight='bold', ha='right')
+        ax.text(x / 1.9, dev * 2.2, "One layer's scores\nfill 80 GB near 41K", color=C['danger'], fontsize=11, fontweight='bold', ha='right')
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(512, 131072)
@@ -220,7 +220,7 @@ def context_memory(step):
     save(fig, out / f'context_memory_step{step}.svg', dict(left=0.14, right=0.86, bottom=0.21, top=0.96))
 
 def kv_per_token(step):
-    rows = [('GPT-2 XL (1.5B)', 307.2, 'neutral', '307 KB: 25 own heads', None), ('Llama 2 7B', 524.288, 'danger', '524 KB: 32 own heads', None), ('Llama 3.1 8B', 131.072, 'memory', '131 KB: 8 shared (GQA)', None), ('Llama 2 70B', 327.68, 'memory', '328 KB (GQA)', 2621.44), ('PaLM 540B', 120.832, 'memory', '121 KB: 1 shared (MQA)', None)]
+    rows = [('GPT-2 XL (1.5B)', 307.2, 'neutral', '307 KB: 25 own heads', None), ('Llama 2 7B', 524.288, 'danger', '524 KB: 32 own heads', None), ('Llama 3.1 8B', 131.072, 'memory', '131 KB: 8 shared (GQA)', None), ('Llama 2 70B', 327.68, 'memory', '328 KB (GQA)', 2621.44), ('PaLM 540B', 120.832, 'memory', '121 KB: 1 shared by all', None)]
     fig, ax = plt.subplots(figsize=(5.8, 2.45))
     n = len(rows)
     for i, (label, v, ck, txt, ghost) in enumerate(rows):
@@ -271,7 +271,7 @@ def recsys_rate():
 
 def capacity():
     fig, ax = plt.subplots(figsize=(3.6, 1.85))
-    dev = 80.0
+    dev = 85.89934592  # 80 GiB, sold as 80 GB, in the decimal GB of the axis
     rows = [('One table', 51.2, 'memory', '51.2 GB'), ('Two tables', 102.4, 'danger', '102.4 GB')]
     for i, (label, v, ck, txt) in enumerate(rows):
         y = 1 - i

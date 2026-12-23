@@ -3,7 +3,8 @@ lecture: 8
 title: "Model Training, Part 1"
 subtitle: "The time and memory cost of training"
 minutes: 75
-notes_minutes: 70.5
+notes_minutes: 69.5
+core_minutes: 56
 target_ideas: 30
 layer: training
 thesis: "Training costs orders of magnitude more than inference, and memory usually decides what fits before arithmetic does."
@@ -14,6 +15,12 @@ hook:
   payoff: "Each rewind replays steps the cluster already paid for, which shows up as lower utilization in the training-time law. The rewind needs the full training state, 14 bytes per parameter in a checkpoint (about 7.6 TB for PaLM), and the state held during training is 16 bytes per parameter (about 8.6 TB, the memory of about 100 H100s) before any activation. The synthesis returns to the TPU board with those numbers."
   sources: ["chapter War Story 8.1 (Chowdhery et al. 2022)", "chapter §8.4.5 (14 B/param checkpoint)", "chapter §8.3.2 (16 B/param static state)", "photo: Jouppi et al., TPU v4, CC BY 4.0, Wikimedia Commons (shared library)"]
 driving_question: "Why does training a model cost so much more than running it, and what decides whether a training step fits on one accelerator?"
+
+goals:
+  - "Estimate how long a training run takes and what it costs."
+  - "Count the memory that one training step holds."
+  - "Explain how the scope of fine-tuning, meaning which weights train, decides what fits."
+  - "Read a profile and find where the time went."
 recall: "Lecture 7: reverse-mode autodiff keeps the forward values its backward rules read, so training memory is set by what the tape stores, not by the weights alone."
 running_example: "GPT-2 XL (1.5B parameters, 48 layers, hidden 1,600) at batch 32 of 1,024-token sequences on one H100 (80 GB HBM, 3.35 TB/s, 989 TFLOP/s dense 16-bit). Its run needs about 1.5e21 FLOPs, about 35 days at 50 percent utilization; its batch-32 step needs 598 GB in FP32 (311 GB in mixed precision), which Lecture 8b fits on one H100. ResNet-50 carries the input pipeline; Llama 3 8B carries fine-tuning."
 
@@ -22,19 +29,19 @@ segments:
     divider_question: "How long does a training run take, and what does it cost?"
     read: "§8.1.1, §8.2"
     concept_questions: [3, 4]
-    minutes: 12.5
+    minutes: 14
     land: "Run time is 6PD FLOPs over peak rate times utilization, so every point of utilization recovered removes time, energy, and dollars in the same proportion."
   - name: Memory
     divider_question: "What does a training step have to hold in memory?"
     read: "§8.3.2, §8.3.3"
     concept_questions: [6, 7, 8, 9]
-    minutes: 25
+    minutes: 19
     land: "Mixed-precision Adam holds 16 bytes per parameter before any activation, and activations grow with batch and sequence length until they decide what fits. In FP32 the batch-32 step is 598 GB; Lecture 8b fits it."
   - name: Lost Time
     divider_question: "Where does a run lose its time?"
     read: "§8.4.5, §8.5, §8.6.1"
     concept_questions: [5, 10, 11]
-    minutes: 15.5
+    minutes: 19
     land: "Busy time bounds MFU, idle gaps and rewinds are lost utilization, and a profile identifies the limiting term."
 
 concept_questions:
@@ -101,7 +108,7 @@ concept_questions:
   - id: 11
     q: "What sets a training pipeline's throughput?"
     picture: "Three-stage pipeline diagram with throughput = min(prepare, transfer, compute); ResNet-50 supply against demand"
-    numbers: "ResNet-50: 24.6 GFLOP per image; H100 demand about 10,100 images/s; 14 workers x 375 = 5,250 images/s; busy about 52 percent; A100 demand 3,200 images/s was fed (§8.4.2)"
+    numbers: "ResNet-50: 24.6 GFLOP per image; H100 demand about 10,144 images/s; 28 workers needed; 14 workers x 375 = 5,250 images/s; busy about 52 percent; A100 demand 3,200 images/s was fed (§8.4.2)"
     example: "ResNet-50 moving from A100 to H100"
     read: "§8.4.2"
   - id: 12
@@ -166,8 +173,8 @@ active_learning:
     answer: "Both fit. Accumulation: 66.8 GB, same arithmetic per update. Checkpointing: 35.5 GB, about 33 percent more arithmetic (47 days instead of 35). The walkthrough takes accumulation."
   - at_minute: 63
     type: concept_question
-    prompt: "True or false: mixed precision halves Adam's training state; a GPU at 100 percent busy is efficient; a faster accelerator always shortens training."
-    answer: "All false: 16 B/param either way; busy time is an upper bound on MFU; ResNet-50 on H100 is busy about 52 percent."
+    prompt: "True or false: mixed precision halves Adam's training state; a GPU 95 percent busy can run at 20 percent MFU; a faster accelerator always shortens training."
+    answer: "False: 16 B/param either way. True: stalled kernels count as busy, so busy time is only an upper bound on MFU. False: ResNet-50 on H100 is busy about 52 percent."
 
 open_questions:
   - "PaLM's spikes had no identified cause. Should a team spend compute finding the cause, or on cheaper rewinds?"

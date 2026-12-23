@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-const source = await readFile(new URL('../src_reader/preferences.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../src_shared/preferences.js', import.meta.url), 'utf8');
 const moduleForTest = () => import(`data:text/javascript;base64,${Buffer.from(source + `\n// ${Math.random()}`).toString('base64')}`);
 const storage = initial => {
   const values = new Map(Object.entries(initial || {}));
@@ -64,9 +64,16 @@ test('custom API opt-out retains session credential but removes it from every se
     assert.equal(manager.settings.customAPI.apiKey, 'constructed-session-key');
     assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, '');
     manager.updateCustomAPI('openai', 'https://example.test/v1', 'constructed-model', 'constructed-session-key', true, true);
-    assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, 'constructed-session-key');
+    assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, '');
     manager.updateCustomAPI('openai', 'https://example.test/v1', 'constructed-model', 'constructed-session-key', false, true);
     assert.equal(manager.settings.customAPI.apiKey, 'constructed-session-key');
+    // Another tab clears a remembered key while this tab saves an unrelated setting.
+    const record = customAPI => local.setItem('userSettings', JSON.stringify({customAPI}));
+    record({provider: 'openai', apiKey: 'constructed-cleared-key', saveLocally: true, enabled: true});
+    globalThis.window = {get location() {record({apiKey: '', saveLocally: false, enabled: false}); return {hostname: ''};}};
+    try {manager.saveSettings();} finally {delete globalThis.window;}
+    assert.deepEqual(JSON.parse(local.getItem('userSettings')).customAPI, {apiKey: '', saveLocally: false, enabled: false});
+    manager.updateCustomAPI('openai', 'https://example.test/v1', 'constructed-model', 'constructed-session-key', false, true);
     manager.saveSettings();
     assert.equal(JSON.parse(local.getItem('userSettings')).customAPI.apiKey, '');
     assert.equal(JSON.parse(local.getItem('userSettings')).unrelated, 'preserved');

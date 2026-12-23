@@ -13,29 +13,30 @@ taxonomy_concepts:
   - mlsys.precision
   - mlsys.compute-throughput
 title: Facial Mesh Target FLOPS Budget
-scenario: A Snapdragon 8 Gen 3 processes an AR facial mesh model at 120 FPS, executing 25 MFLOPs per frame in INT8. The thermal budget for the AR application is 1.5W sustained. At full INT8 NPU clock, the model draws 800 mW. If the GPU is concurrently running display composition (~600 mW), the chip enters a mixed-precision fallback mode where 30% of layers downgrade to FP16, costing 1.4x extra MFLOPs/frame.
-question: What GFLOPs/s are required for nominal INT8 and mixed-precision fallback, and does fallback still hit 120 FPS?
+scenario: A Snapdragon 8 Gen 3 processes an AR facial mesh model at 120 FPS, executing 25 M operations per frame in INT8. The thermal budget for the AR application is 1.5W sustained. At full INT8 NPU clock, the model draws 800 mW. If the GPU is concurrently running display composition (~600 mW), the chip enters a mixed-precision fallback mode where 30% of layers downgrade to FP16, making those layers' work 1.4x larger per frame.
+question: What operation rates (INT8 GOPS, FP16 GFLOP/s) are required for nominal INT8 and mixed-precision fallback, and what do the numbers say about whether fallback still hits 120 FPS?
 details:
   realistic_solution: |
-    Nominal INT8 mode. Per-second compute = 25 MFLOPs * 120 FPS = 3.0 GFLOPs/s = 3 GOPS. Hexagon NPU peak is 45 TOPS INT8, so utilisation = 3 / 45000 = 0.007% - the workload is laughably easy on raw compute. Power: 800 mW for the NPU + 600 mW for the GPU compositor = 1.4 W < 1.5 W thermal budget; nominal mode passes. Mixed-precision fallback. The 30% layer downgrade to FP16 multiplies per-frame work by 1.4x for the affected portion: effective MFLOPs/frame = 0.7 * 25 + 0.3 * 25 * 1.4 = 17.5 + 10.5 = 28 MFLOPs (a 12% increase over INT8). Per-second work = 28 * 120 = 3.36 GFLOPs/s. FP16 throughput on Hexagon is half of INT8 (~22.5 TFLOPS), so the FP16-portion utilisation = (10.5 * 120) / 22500 = 0.0056% - still trivially under-provisioned. The 120 FPS deadline is met in both nominal and fallback modes by a 4-order-of- magnitude margin; throughput is not the constraint. The thermal envelope is the actual constraint - at 1.4 W during nominal mode the system is 93% of budget, leaving only 100 mW of headroom for any other workload.
+    Nominal INT8 mode. Per-second work = 25 M ops * 120 FPS = 3.0 GOPS of integer work. Hexagon NPU peak is an estimated 45 TOPS INT8, so utilization = 3 / 45,000 = 0.007% - the workload is laughably easy on raw compute. Power: the NPU alone draws 800 mW, leaving 700 mW of the 1.5 W budget; nominal mode passes. In the scenario, display composition on the GPU (~600 mW) is what triggers fallback, so the fallback case starts from 800 + 600 = 1.4 W before any change in NPU power. Mixed-precision fallback. Assume the 30% of layers that downgrade carry 30% of the baseline operations (the scenario gives a layer share, not a work share; if those layers carried 60% of the work, the frame would grow to 31 M instead of 28 M). Under that assumption each frame keeps 0.7 * 25 = 17.5 M integer ops and runs 0.3 * 25 * 1.4 = 10.5 MFLOPs in FP16, 28 M operations in all (a 12% increase). Per second that is 17.5 * 120 = 2.1 GOPS of integer work plus 10.5 * 120 = 1.26 GFLOP/s of FP16 work; the two are different operations and share one budget only as an estimate. MLSysIM records no FP16 rate for the Hexagon NPU, so take a hypothetical FP16 ceiling of half the INT8 rate (~22.5 TFLOP/s): 1.26 / 22,500 = 0.0056% of that ceiling, still trivially under-utilized. Ideal compute headroom is about four orders of magnitude in both modes, so raw arithmetic throughput is not the constraint; this ignores memory traffic, scheduling and delegate overheads, so it is not an end-to-end guarantee that each frame meets its 8.3 ms deadline. What the numbers do expose is thin thermal headroom in fallback: NPU plus compositor already draw 1.4 W, 93% of the 1.5 W budget, leaving 100 mW before the FP16 layers change the NPU's draw. That is a margin, not evidence that throttling limits the frame rate. The scenario gives no NPU power for fallback mode, so whether fallback stays inside the budget, and whether each frame meets 8.3 ms end to end, stays open until fallback power and per-frame latency are measured.
   common_mistake: |
     **The Pitfall:** Reporting only the nominal compute figure and failing to evaluate the thermal envelope.
-    **The Rationale:** Candidates focus on raw TOPS and ignore that the true constraint on sustained mobile performance is thermal dissipation.
+    **The Rationale:** Candidates focus on raw TOPS and ignore that sustained mobile performance is often limited by thermal dissipation.
     **The Consequence:** Incorrectly concluding the system has ample headroom based on compute, missing the fact that the thermal budget is almost saturated.
   napkin_math: |
     **Assumptions & Constraints:**
-    - 120 FPS target.
-    - Nominal compute: 25 MFLOPs/frame (INT8).
-    - Power: 800 mW (NPU) + 600 mW (GPU) = 1.4W. Thermal budget = 1.5W.
+    - 120 FPS target (8.3 ms per frame).
+    - Nominal work: 25 M INT8 ops/frame.
+    - Fallback: the 30% of layers that move to FP16 carry an assumed 30% of the baseline work, at 1.4x the operations.
+    - Power: NPU at full INT8 clock = 800 mW (nominal). GPU composition (~600 mW) triggers fallback. Thermal budget = 1.5W. Fallback NPU power: not given.
 
     **Calculations:**
-    - Nominal compute per second: 25 MFLOPs x 120 FPS = 3.0 GFLOPs/s.
-    - Fallback compute per frame: (0.7 x 25) + (0.3 x 25 x 1.4) = 28 MFLOPs.
-    - Fallback compute per second: 28 MFLOPs x 120 FPS = 3.36 GFLOPs/s (both << 45 TOPS).
-    - Total Power: 800 mW + 600 mW = 1.4W.
+    - Nominal work per second: 25 M ops x 120 FPS = 3.0 GOPS (INT8).
+    - Fallback per frame: (0.7 x 25 = 17.5 M INT8 ops) + (0.3 x 25 x 1.4 = 10.5 MFLOPs FP16) = 28 M operations in total.
+    - Fallback per second: (17.5 M x 120 = 2.1 GOPS INT8) and (10.5 M x 120 = 1.26 GFLOP/s FP16), both far below an estimated 45 TOPS INT8 or a hypothetical ~22.5 TFLOP/s FP16.
+    - Power: nominal 800 mW (700 mW headroom); fallback baseline 800 mW + 600 mW = 1.4W (100 mW headroom) before the FP16 layers' NPU power change.
 
     **Conclusion & Interpretation:**
-    - **Result: 1.4W (Thermal-Bound)**. The 1.4W draw consumes 93% of the 1.5W thermal budget, making thermals the binding constraint, not compute.
+    - **Result: nominal 800 mW (700 mW headroom); fallback starts at 1.4W (100 mW headroom)**. Ideal compute is not the constraint in either mode; the fallback baseline uses 93% of the 1.5W budget, a thin margin rather than an active limit. Fallback's power and its end-to-end frame time are not given, so whether fallback sustains 120 FPS stays open.
 status: published
 provenance: llm-draft
 requires_explanation: true

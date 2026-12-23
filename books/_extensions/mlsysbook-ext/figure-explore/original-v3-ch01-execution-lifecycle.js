@@ -18,26 +18,57 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Assemble bounded context and invoke model", "description": "In phases 1 and 2, the runtime compiles state and budgets into a prompt and invokes the model, which emits an untrusted action proposal carrying zero execution authority."}, {"label": "Authorize and execute the tool", "description": "In phase 3, the runtime validates schema, policy, and grants before dispatching phase 4 tool execution; phase 5 records the external outcome (marking timed-out calls unknown, never assumed)."}, {"label": "Bypass phase 4 on rejected proposals", "description": "When phase 3 denies an out-of-policy proposal, the red dashed arc routes structured error feedback directly into phase 5 observation history without touching any external tool."}, {"label": "Pause in Wait without exiting", "description": "Proposals requiring human approval in phase 3 or pending background jobs in phase 6 enter the dashed Wait state and resume cleanly once settled rather than terminating."}, {"label": "Case A: Accept a verified repair", "description": "In this case the required regression test passes. Phase 5 records the result, and phase 6 accepts the repair because that evidence meets the completion contract."}, {"label": "Case B: Stop with the repair unresolved", "description": "Consider the same repair with a different test outcome. The test runner times out and the remaining budget expires before the runtime can obtain a result. Phase 6 stops with the repair unresolved."}];
+ const steps=[
+  {
+    "label": "Assemble bounded context and invoke model",
+    "description": "In phases 1 and 2, the runtime compiles state and budgets into a prompt and invokes the model, which emits an untrusted action proposal carrying zero execution authority."
+  },
+  {
+    "label": "Authorize and execute the tool",
+    "description": "The runtime checks the proposed call against the schema, policy, and grants. Only an authorized call reaches the tool. Phase 5 records what the runtime observes. A timeout leaves the external outcome unknown."
+  },
+  {
+    "label": "Bypass phase 4 on rejected proposals",
+    "description": "Consider a different proposal that names an out-of-scope file. Phase 3 rejects it. The red dashed arrow carries the error directly to phase 5, and the file stays untouched."
+  },
+  {
+    "label": "Use the error on the next turn",
+    "description": "The repair is incomplete and budget remains. Phase 6 takes the next-turn arrow back to phase 1. The runtime includes the rejection in the new context so the model can propose an in-scope edit."
+  },
+  {
+    "label": "Pause in Wait without exiting",
+    "description": "If the revised edit needs human approval, phase 3 pauses before dispatch. Phase 6 can also wait for a background job. In either case the runtime resumes when the decision or result arrives."
+  },
+  {
+    "label": "Case A: Accept a verified repair",
+    "description": "In this case the required regression test passes. Phase 5 records the result, and phase 6 accepts the repair because that evidence meets the completion contract."
+  },
+  {
+    "label": "Case B: Stop with the repair unresolved",
+    "description": "Consider the same repair with a different test outcome. The test runner times out and the remaining budget expires before the runtime can obtain a result. Phase 6 stops with the repair unresolved."
+  }
+];
 
  const phases=[[30,30,220,64,'#7C3AED'],[320,30,220,64,'#0284C7'],[610,30,220,64,'#7C3AED'],[610,250,220,64,'#D97706'],[320,250,220,64,'#7C3AED'],[30,250,220,64,'#7C3AED'],[170,126,220,48,'#64748b'],[30,370,190,54,'#16A34A'],[270,370,250,54,'#DC2626']];
  const hi=phases.map(([x,y,w,h,c])=>add('rect',{x:x-2.5,y:y-2.5,width:w+5,height:h+5,rx:6,fill:c,'fill-opacity':'.11',stroke:c,'stroke-width':2.2,visibility:'hidden'}));
  const tok=add('circle',{r:7,fill:'#7C3AED',stroke:'#fff','stroke-width':2,'data-motion-object':'true'});
  const tag=add('text',{x:700,y:402,'text-anchor':'middle','font-size':11,'font-weight':'700',fill:'#7C3AED',stroke:'#fff','stroke-width':3.5,'paint-order':'stroke'},'');
- const activeSet=[[0,1],[2,3,4],[2,4],[2,6,5],[4,5,7],[5,8]];
+ const activeSet=[[0,1],[2,3,4],[2,4],[4,5,0],[2,6,5],[4,5,7],[5,8]];
  const segs=[
   [[140,62],[430,62]],
-  [[430,62],[720,62],[720,282],[430,282]],
-  [[720,62],[575,180],[430,282]],
-  [[720,62],[280,150]],
-  [[430,282],[140,282],[125,397]],
-  [[140,282],[395,397]]
+  [[540,62],[610,62],[740,62],[740,282],[540,282]],
+  [[660,94],[660,200],[500,200],[500,250]],
+  [[320,282],[250,282],[60,282],[60,94]],
+  [[630,94],[630,150],[390,150]],
+  [[320,282],[250,282],[125,282],[125,370]],
+  [[235,314],[235,397],[270,397]]
  ];
- const cols=['#0284C7','#D97706','#DC2626','#64748b','#16A34A','#DC2626'];
+ const cols=['#0284C7','#D97706','#DC2626','#7C3AED','#64748b','#16A34A','#DC2626'];
  const readouts=[
   'Phases 1 → 2: Runtime builds context → Model emits untrusted proposal (0 side effects)',
   'Phases 3 → 4 → 5: Runtime authorizes → Tool executes → Runtime logs outcome (timeout = unknown)',
   'Phase 3 → 5 exception: Rejected proposal skips Phase 4 completely; error recorded as observation',
+  'Phases 5 → 6 → 1: Rejection recorded → repair still open → feedback included in next context',
   'Wait detour: Needs approval / async job pauses turn in Wait (resumes; not a terminal exit)',
   'Case A · Required test passed → completion contract met → accept repair',
   'Case B · Test result unknown + budget exhausted → stop with repair unresolved'
@@ -49,7 +80,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   tok.setAttribute('visibility',moving?'visible':'hidden');
   tok.setAttribute('cx',x);tok.setAttribute('cy',y);tok.setAttribute('fill',cols[moving?to:idx]);
   tag.setAttribute('fill',cols[idx]);
-  tag.textContent=['Proposal ≠ execution','Authorized → Phase 4 → Phase 5','Rejected: Phase 4 untouched','Paused in Wait (resumable)','Case A · Repair accepted','Case B · Repair unresolved'][idx];
+  tag.textContent=['Proposal ≠ execution','Authorized → Phase 4 → Phase 5','Rejected: Phase 4 untouched','Next turn · Rejection in context','Paused in Wait (resumable)','Case A · Repair accepted','Case B · Repair unresolved'][idx];
   readout.textContent=readouts[idx];
   invariant.textContent='Responsibility boundary: only Phase 3 authorizes Phase 4 side effects, and only Phase 5 external evidence can justify Phase 6 acceptance.';
   root.dataset.values=JSON.stringify({step:idx,phase_count:6,tool_touched:idx===1});

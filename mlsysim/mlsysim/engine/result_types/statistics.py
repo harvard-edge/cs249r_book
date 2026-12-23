@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Dict, Tuple
+from pydantic import Field
 from ...core.types import Quantity
 from .base import SolverResult
 
@@ -53,7 +54,10 @@ class PairedComparisonResult(SolverResult):
     exact_p: float  # McNemar, two-sided
     lower_width: float  # difference - lower
     clear_width: float  # difference + tolerance, the half-width the gate needs
-    pairs_if_gain_holds: int  # pairs that center the expected lower limit on the margin
+    pairs_if_gain_holds: int | None = Field(description=(
+        "Projected pairs to center the lower confidence limit on the margin. "
+        "Null when the observed difference is at or below the noninferiority margin."
+    ))
     pairs_if_no_gain: int  # pairs that fit the lower half-width inside the tolerance
     discordant_fraction: float
     paired_variance: float  # per pair, d - delta^2

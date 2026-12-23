@@ -14,9 +14,9 @@ symbols:
   definition: share of a settled cohort of initiated tasks that ends accepted
   kind: scalar
   unit: dimensionless
-  notes: $\AcceptanceFraction = \AcceptedTasks/\InitiatedTasks$. It counts tasks, whereas $\AcceptanceProbability$
-    counts attempts; the two coincide only when every task gets exactly one attempt. Bare $\alpha$ always
-    means this fraction; the significance level is $\StatisticalSignificanceLevel$.
+  notes: $\AcceptanceFraction = \AcceptedTasks/\InitiatedTasks$. With one attempt per task
+    under a common protocol, this observed fraction estimates the per-attempt probability
+    $\AcceptanceProbability$. The significance level is $\StatisticalSignificanceLevel$.
 - macro: \AcceptanceIntervalLowerLimit
   latex: L
   definition: lower limit of a confidence interval for an acceptance probability, such as the Wilson score
@@ -75,6 +75,13 @@ symbols:
   kind: count
   notes: 'Retries never inflate it: a task accepted after three attempts counts once. Numerator of $\AcceptanceFraction$
     and denominator of $\CostPerAcceptedTask$.'
+- macro: \AcceptedTrialCount
+  latex: N_{\text{acc}}
+  definition: number of assigned evaluation trials that pass the full verification standard within their
+    resource budgets
+  kind: count
+  notes: Numerator of \EstimatedAcceptanceProbability over \EvaluationTrialCount; distinct from \AcceptedTasks,
+    which counts distinct accepted tasks in a cohort without inflation from retries or repeated runs.
 - macro: \AcceptingStateSet
   latex: F
   definition: set of accepting states of an output-constraint automaton, those at which a complete permitted
@@ -293,9 +300,9 @@ symbols:
   kind: scalar
   unit: dimensionless
   notes: Written with its level as an index, $\AuthorityExposureLevel_{0}$ (read access), $\AuthorityExposureLevel_{1}$
-    (mutation confined to a discardable sandbox), $\AuthorityExposureLevel_{2}$ (retry-safe or compensable
-    external action), $\AuthorityExposureLevel_{3}$ (irreversible external action). An ordinal label,
-    not a number.
+    (mutation confined to a discardable sandbox), $\AuthorityExposureLevel_{2}$ (compensable
+    external action with safe retries), $\AuthorityExposureLevel_{3}$ (irreversible external action).
+    The levels are ordinal.
   aliases:
   - \AuthorityLevels
 - macro: \AutomatonStateSet
@@ -413,12 +420,6 @@ symbols:
   unit: USD/task
   notes: Equals $k(g+v)/q_k$ for independent candidates and an exact checker. A case of \CostPerAcceptedTask
     under a stated selection policy.
-- macro: \BatchRolloutCount
-  latex: N_{\text{batch}}
-  definition: number of rollouts in one training batch, across all of its tasks and groups
-  kind: count
-  notes: Group size times task count when every task gets a full group. Not \GroupSize, the rollouts per
-    task.
 - macro: \BeamWidth
   latex: W
   definition: largest number of partial candidates a beam search retains for the next step
@@ -780,8 +781,8 @@ symbols:
   definition: number of candidates generated for one decision in best-of-N sampling, or the breadth of
     concurrent candidate streams
   kind: count
-  notes: Sample counts in pass@$k$ use lowercase $k$. A search tree visit count $N(s,a)$ is local to its
-    derivation.
+  notes: Sample counts in pass@$k$ use lowercase $k$. The visit count for an edge in a search tree
+    is $\TreeSearchVisitCount(s,a)$.
 - macro: \CandidateRoutingPolicy
   latex: Y
   definition: alternative routing policy compared with a baseline policy by a router
@@ -862,7 +863,7 @@ symbols:
   kind: record
   notes: A tuple, $\CapabilityGrant = (\mathcal{R}_\Gamma, \mathcal{O}_\Gamma, \phi_\Gamma, \GrantExpiryTime)$.
     Derived grants carry a subscript, as in $\CapabilityGrant_{\text{child}} \sqsubseteq \CapabilityGrant_{\text{parent}}$.
-    Not $C$, which is always a cost.
+    The grant symbol distinguishes authority from cost.
 - macro: \CascadeGateCost
   latex: g
   definition: mean monetary cost of the acceptance gate at one tier of a model cascade
@@ -1269,7 +1270,7 @@ symbols:
   kind: function
   unit: dimensionless
   notes: Written $\ConstraintRetentionFraction(\CompactionBoundaryCount)$. The chapter's subscript is
-    the macro \TaskContract, which renders \mathcal{C}; the whole decorated form becomes this entry.
+    the macro \CriticalConstraintSet, which renders \mathcal{C}; the whole decorated form becomes this entry.
 - macro: \ContentionCoefficient
   latex: \sigma_{\text{cont}}
   definition: universal scalability law's share of work that serializes across workers
@@ -1394,6 +1395,13 @@ symbols:
     or a limit on a permitted action
   kind: record
   notes: Element of the constraint set summed over in $\ConstraintRetentionFraction$.
+- macro: \CriticalConstraintSet
+  latex: \mathcal{C}
+  definition: set of critical constraints drawn from the task contract that compaction must preserve across
+    boundaries
+  kind: set
+  notes: Local to context-engineering retention; distinct from the five-part task contract tuple \TaskContract,
+    which shares the glyph.
 - macro: \CriticalPathDuration
   latex: T_{\text{crit}}
   definition: duration of the longest source-to-sink path through a dependency graph, summing the durations
@@ -1429,13 +1437,6 @@ symbols:
   kind: record
   notes: The unindexed form of the environment state. A policy is viewed as a map from these states to actions.
     A record, not a number.
-- macro: \DecisionStepIndex
-  latex: k
-  definition: position of one decision step in a finite-horizon episode, counted from zero to one less
-    than the horizon
-  kind: index
-  notes: Indexes the interaction history, action and reward of the learning chapters ($h_k$, $a_k$, $r_k$).
-    The trajectory chapters count turns with \TurnIndex.
 - macro: \DecodeInterval
   latex: T_{\text{decode}}
   definition: time a call spends generating its whole output
@@ -1901,8 +1902,9 @@ symbols:
     it, treated as a random variable over the candidate population
   kind: scalar
   unit: dimensionless
-  notes: 'Shared difficulty: reviewers are independent given $Q$, correlated across candidates. Majority
-    false approval tends to $\Pr(Q>1/2)$ as reviewers are added.'
+  notes: Given $Q$, reviewers decide independently. Variation in $Q$ across candidates correlates
+    decisions on the same candidate. With no probability mass at $1/2$, majority false approval
+    tends to $\Pr(Q>1/2)$ as the number of reviewers grows.
 - macro: \FalseApprovalPropensityLevel
   latex: q
   definition: a particular level of a candidate's false-approval propensity, the variable integrated over
@@ -1935,11 +1937,12 @@ symbols:
   kind: index
   notes: Paired with $\SecondAdjacentCheckIndex$ in the exchange argument for cascade order.
 - macro: \FirstAdjacentCheckPassProbability
-  latex: p_{a}
+  latex: p^{\text{chk}}_{a}
   definition: pass probability of the first of two adjacent independent admission predicates
   kind: scalar
   unit: dimensionless
-  notes: The pass probability $p_i$ of predicate $\text{chk}_a$; $1-p_a$ is its rejection probability.
+  notes: The pass probability $\CheckPassProbability_i$ of predicate $\text{chk}_a$; $1-\FirstAdjacentCheckPassProbability$
+    is its rejection probability.
 - macro: \FirstAdjacentCheckSlotTime
   latex: T_{a}
   definition: expected verifier slot time of the first of two adjacent independent admission predicates
@@ -2090,8 +2093,9 @@ symbols:
     and at least one failure, so its reward contrast is nonzero
   kind: scalar
   unit: dimensionless
-  notes: Written with its arguments, $p_{\text{contrast}}(\GroupSize,\AttemptPassProbability)$; rollouts
-    per informative group are $\GroupSize/p_{\text{contrast}}$.
+  notes: Written with its arguments, $\GroupContrastProbability(\GroupSize,\AttemptPassProbability)$ or
+    $\GroupContrastProbability(\IndependentAttemptCount,\AttemptPassProbability)$; rollouts per informative
+    group are $\GroupSize/p_{\text{contrast}}$.
 - macro: \GroupMeanReward
   latex: \mu_{R}
   definition: mean terminal reward over the rollouts of one task group, the GRPO baseline
@@ -2222,14 +2226,6 @@ symbols:
   definition: index naming one of the two hypotheses of a test, zero for the null and one for the alternative
   kind: index
   notes: Not the interaction history.
-- macro: \HypothesizedAcceptanceProbability
-  latex: p
-  definition: acceptance probability a sequential probability ratio test specifies under one of its two
-    simple hypotheses, indexed 0 for the baseline and 1 for the degraded alternative
-  kind: scalar
-  unit: dimensionless
-  notes: Written $p_0$ and $p_1$ with $0<p_1<p_0<1$; both are design inputs. Not \AttemptPassProbability,
-    the per-attempt pass probability, nor \BaselineConversionRate.
 - macro: \ImmediateTaskCostScore
   latex: C
   definition: normalized cost, between zero and one, of taking one action in one state of a delegated
@@ -2255,8 +2251,9 @@ symbols:
   definition: number of independent attempts or runs at one task, such as the attempts a retry budget
     allows or the runs pass@k and pass^k score
   kind: count
-  notes: At least one of $\IndependentAttemptCount$ independent attempts is accepted with probability
-    $1-(1-\AcceptanceProbability)^{\IndependentAttemptCount}$; the same $k$ appears in pass@$k$ and pass$^k$.
+  notes: With independent attempts and a common probability $\AcceptanceProbability$, at least
+    one acceptance occurs with probability $1-(1-\AcceptanceProbability)^{\IndependentAttemptCount}$.
+    The same $k$ appears in pass@$k$ and pass$^k$.
 - macro: \IndexGraphNodeSet
   latex: V
   definition: set of nodes, one per stored record, of a vector index graph such as HNSW
@@ -2275,14 +2272,6 @@ symbols:
   kind: scalar
   unit: bytes
   notes: Subtracted, with growth over $\ControllerReactionDelay$, from the store to size the high watermark.
-- macro: \InformativeTaskFraction
-  latex: p_{\text{inform}}
-  definition: probability that a fixed number of independent attempts on one task contains at least one
-    success and at least one failure, the informative-task fraction
-  kind: function
-  unit: dimensionless
-  notes: Written with its arguments, $\InformativeTaskFraction(\AttemptPassProbability,\IndependentAttemptCount)=1-(1-\AttemptPassProbability)^{\IndependentAttemptCount}-\AttemptPassProbability^{\IndependentAttemptCount}$.
-    Groups outside it carry no within-group contrast for preference or group-relative objectives.
 - macro: \InitiatedTasks
   latex: N
   definition: number of tasks in a settled cohort, whatever their outcome
@@ -2415,11 +2404,6 @@ symbols:
     a covariance
   kind: index
   notes: Paired with $\RolloutTurnIndex$ with $k<j$; exempt as a subscript, needs this entry in an exponent.
-- macro: \LaterStepIndex
-  latex: j
-  definition: position of a later decision step summed over in a return, from the current step to the
-    end of the episode
-  kind: index
 - macro: \LearnedRemainingReturnEstimate
   latex: \widehat{V}
   definition: learned value function that approximates the policy's expected remaining return at an interaction
@@ -2628,6 +2612,11 @@ symbols:
   kind: scalar
   unit: s
   notes: Caps the span of individual delay intervals, not the number of attempts.
+- macro: \MdpComparisonState
+  latex: s_{\text{rl}}
+  definition: reinforcement learning environment state in comparisons between optimal control and reinforcement learning
+  kind: record
+  notes: Avoids collision with \LaplaceVariable (s).
 - macro: \MeanAttemptCost
   latex: c
   definition: expected all-inclusive monetary cost of one attempt at a task, the same for every attempt
@@ -2843,18 +2832,6 @@ symbols:
   notes: A head-and-tail policy splits it as $\ObservationByteBudget = \HeadByteAllocation + \NoticeByteAllocation
     + \TailByteAllocation$. Set in bytes for memory safety; the staged observation is then admitted in
     tokens against $\ObservationTokenCount$.
-- macro: \ObservationIntervalEnd
-  latex: t_{b}
-  definition: time at which an observation interval closes, its excluded end
-  kind: scalar
-  unit: s
-  notes: Pairs with \ObservationIntervalStart.
-- macro: \ObservationIntervalStart
-  latex: t_{a}
-  definition: time at which an observation interval opens, its included start
-  kind: scalar
-  unit: s
-  notes: With \ObservationIntervalEnd it bounds $[t_a,t_b)$, whose length is \ObservationIntervalLength.
 - macro: \ObservationTokenCount
   latex: S_{\text{obs}}
   definition: number of tokens one call devotes to immediate tool observations and user steering, the
@@ -2914,11 +2891,11 @@ symbols:
   notes: 'The period-two case of $\LaggedStateDigest$: equality with $\CurrentStateDigest$ marks an agent
     toggling between two candidate patches.'
 - macro: \OutcomeCheckPassProbability
-  latex: p_{\text{out}}
+  latex: p^{\text{chk}}_{\text{out}}
   definition: probability that a candidate passes the outcome-verification predicate of an admission route
   kind: scalar
   unit: dimensionless
-  notes: The pass probability $p_i$ of $\text{chk}_{\text{out}}$.
+  notes: The pass probability $\CheckPassProbability_i$ of $\text{chk}_{\text{out}}$.
 - macro: \OutcomeCheckSlotTime
   latex: T_{\text{out}}
   definition: expected verifier slot time of the outcome-verification predicate for a record that reaches
@@ -3010,13 +2987,6 @@ symbols:
   kind: scalar
   unit: dimensionless
   notes: Pairs with \PairedDifferenceLowerLimit; appendix_math gives its Newcombe method-10 formula.
-- macro: \PairedOutcomeCellCount
-  latex: n
-  definition: number of paired tasks in one cell of the baseline-by-candidate outcome table, indexed by
-    the baseline outcome then the candidate outcome, 1 for accepted and 0 for rejected
-  kind: count
-  notes: Written $n_{11}$ (both accepted) and $n_{00}$ (both rejected); the discordant cells have their
-    own names, \BaselineOnlyAcceptedTaskCount and \CandidateOnlyAcceptedTaskCount.
 - macro: \PairedVerdictCorrelation
   latex: \hat{\phi}
   definition: estimated correlation (phi coefficient) between the baseline and candidate verdicts on the
@@ -3035,7 +3005,7 @@ symbols:
     the universal scalability law.
 - macro: \ParallelFraction
   latex: f_{\text{parallel}}
-  definition: share of the work that divides among workers
+  definition: share of the work that can be parallelized across workers or accelerated by faster hardware
   kind: scalar
   unit: dimensionless
   notes: 'Amdahl''s law: $\text{Speedup} \le 1/((1-\ParallelFraction) + \ParallelFraction/\WorkerCount)$,
@@ -3166,12 +3136,12 @@ symbols:
   kind: set
   notes: Third element of the task contract $\TaskContract$; least privilege stated per task.
 - macro: \PermittedUsePassProbability
-  latex: p_{\text{use}}
+  latex: p^{\text{chk}}_{\text{use}}
   definition: probability that a candidate passes the permitted-use predicate (provenance, licensing,
     access rights, split compatibility)
   kind: scalar
   unit: dimensionless
-  notes: The pass probability $p_i$ of $\text{chk}_{\text{use}}$.
+  notes: The pass probability $\CheckPassProbability_i$ of $\text{chk}_{\text{use}}$.
 - macro: \PersonalizationVector
   latex: \mathbf{p}
   definition: nonnegative vector over the symbols of a repository graph, summing to one, toward which
@@ -3193,6 +3163,14 @@ symbols:
   kind: function
   notes: A stochastic policy gives a distribution over actions, $\Policy(a \mid s)$. A local derivation
     that writes a fixed policy as bare $\pi$ says so.
+- macro: \PolicyAcceptanceIndicator
+  latex: \text{Acc}_{\pi}
+  definition: binary indicator equal to 1 when a trial under policy pi satisfies the declared acceptance
+    criteria and 0 otherwise
+  kind: scalar
+  unit: dimensionless
+  notes: Pairs with \BudgetedAcceptanceProbability ($q_{\pi}$) in matched-budget comparison; distinct from
+    \GraderAcceptanceEvent ($\text{Acc}$, an automated grader event).
 - macro: \PolicyAction
   latex: a
   definition: action a policy chooses given the state it observes
@@ -3455,12 +3433,12 @@ symbols:
   unit: s
   notes: The slot time $T_i$ of $\text{chk}_{\text{proc}}$.
 - macro: \ProcessConditionPassProbability
-  latex: p_{\text{proc}}
+  latex: p^{\text{chk}}_{\text{proc}}
   definition: probability that a candidate passes the process-conditions predicate, the audit of its execution
     history against operational constraints and tool policies
   kind: scalar
   unit: dimensionless
-  notes: The pass probability $p_i$ of $\text{chk}_{\text{proc}}$.
+  notes: The pass probability $\CheckPassProbability_i$ of $\text{chk}_{\text{proc}}$.
 - macro: \ProductFactorIndex
   latex: j
   definition: position of one factor in a product or sum that runs from zero to one less than the claim
@@ -3638,12 +3616,12 @@ symbols:
     \ToolTargetState_0), \text{compensate}(\MutatingToolAction) \rangle$. The subscript a is the action
     the interface serves and is part of the glyph as the chapter writes it.
 - macro: \RecordAdequacyPassProbability
-  latex: p_{\text{record}}
+  latex: p^{\text{chk}}_{\text{record}}
   definition: probability that a candidate passes the record-adequacy and fidelity predicate of an admission
     route
   kind: scalar
   unit: dimensionless
-  notes: The pass probability $p_i$ of $\text{chk}_{\text{record}}$.
+  notes: The pass probability $\CheckPassProbability_i$ of $\text{chk}_{\text{record}}$.
 - macro: \RecordSizeCeiling
   latex: s_{\max}
   definition: largest size in bytes one trajectory record may reach, against which staging reservations
@@ -3779,9 +3757,9 @@ symbols:
   definition: sum of the rewards a rollout receives from one turn to the end of its horizon, the reward-to-go
   kind: scalar
   unit: dimensionless
-  notes: The turn index $k$ is part of the symbol. Equals the terminal reward $\TrajectoryReward$ at every
-    turn when only the final check scores the rollout. With discounting each later reward is weighted
-    by $\DiscountFactor$.
+  notes: The turn index $k$ is part of the symbol. With only a terminal score and no discounting,
+    every turn has return $\TrajectoryReward$. Discounting applies one factor of $\DiscountFactor$
+    per turn of delay.
 - macro: \RepairAttemptCost
   latex: C_{\text{repair}}
   definition: cost of one bounded repair attempt toward a declared readiness endpoint
@@ -4070,13 +4048,6 @@ symbols:
   unit: s
   notes: Paid once per trajectory in $\EnvironmentCycleTime$; distinct from one repeated verification
     trial, $\VerificationTrialTime$, and from the cascade expectation $\ExpectedCheckingTime$.
-- macro: \RolloutDuration
-  latex: T_{\text{rollout}}
-  definition: wall-clock time one rollout has run since its first prompt token was sampled
-  kind: scalar
-  unit: s
-  notes: Written $\RolloutDuration(\Trajectory_i)$ at the group barrier; its finite change up to admission,
-    $\FiniteChange\RolloutDuration$, is the rollout's age when admitted, which sets its version lag.
 - macro: \RolloutPolicyTokenCount
   latex: N
   definition: number of tokens the policy sampled in one rollout, excluding prompt, tool-output and environment
@@ -4097,7 +4068,7 @@ symbols:
   definition: position of an agent-environment turn within a reinforcement-learning rollout, counted from
     zero
   kind: index
-  notes: Runs from 0 to $\TurnHorizon-1$ and indexes $\InteractionHistory_k$, $\RolloutAction_k$ and $\RolloutEnvironmentState$.
+  notes: Runs from 0 to $\TurnHorizon-1$ and indexes $\InteractionHistory_k$ and $\RolloutAction_k$.
     The reinforcement-learning chapter uses $k$ for turns because $t$ is the token index $\TokenIndex$;
     elsewhere the turn index is $\TurnIndex$ ($t$).
 - macro: \RunIndexSubset
@@ -4268,11 +4239,11 @@ symbols:
   notes: Paired with $\FirstAdjacentCheckIndex$. Not $\SignatureBandCount$, which renders the same letter
     in the Split Design section.
 - macro: \SecondAdjacentCheckPassProbability
-  latex: p_{b}
+  latex: p^{\text{chk}}_{b}
   definition: pass probability of the second of two adjacent independent admission predicates
   kind: scalar
   unit: dimensionless
-  notes: The pass probability $p_i$ of predicate $\text{chk}_b$; see $\FirstAdjacentCheckPassProbability$.
+  notes: The pass probability $\CheckPassProbability_i$ of predicate $\text{chk}_b$; see $\FirstAdjacentCheckPassProbability$.
 - macro: \SecondAdjacentCheckSlotTime
   latex: T_{b}
   definition: expected verifier slot time of the second of two adjacent independent admission predicates
@@ -4332,18 +4303,6 @@ symbols:
   kind: record
   notes: Indexed by position, $x_t$, from $x_1$ to $x_{\SequenceLength}$. Its prefix before position $t$
     is $\TokenPrefix$. Not an input feature vector or an adversarial example $x_{\text{adv}}$.
-- macro: \SequentialAttemptIndex
-  latex: j
-  definition: position of one attempt in a sequential retry sequence, counted from zero, so attempt j
-    runs only after j rejections
-  kind: index
-- macro: \SequentialCandidateCount
-  latex: M
-  definition: number of candidates sequential generation starts on one task before the first one passes
-    or the cap is reached, indexed by the cap
-  kind: count
-  notes: Its expectation with independent candidates is $\mathbb{E}[\SequentialCandidateCount_k]=q_k/p$,
-    never more than the cap $k$.
 - macro: \SequentialCostPerAcceptedTask
   latex: C_{\text{eff,seq}}
   definition: expected cost per accepted task when candidates are generated and checked one at a time
@@ -4489,6 +4448,12 @@ symbols:
   unit: nats
   notes: Wald's approximation $b_{\text{low}}=\ln(\beta/(1-\alpha_{\text{sig}}))$, negative. Counterpart
     of \SprtLowerBoundary in the physical domain.
+- macro: \SprtMeanLogIncrement
+  latex: \mu_{\Lambda}
+  definition: expected per-trial log-likelihood ratio increment in Wald's sequential probability ratio test
+  kind: scalar
+  unit: nats
+  notes: Subscripted form used in place of bare-m \SprtExpectedLogIncrement in sections where m already denotes trial count.
 - macro: \SprtStoppingSampleCount
   latex: N_{\text{stop}}
   definition: random number of labeled observations a sequential probability ratio test takes before its
@@ -4666,9 +4631,9 @@ symbols:
     release test compares at two hypothesized values
   kind: scalar
   unit: dimensionless
-  notes: 'Hypothesized values are indexed: $\StreamAcceptanceProbability_0$ for the baseline, $\StreamAcceptanceProbability_1$
-    for the specified degradation. Same quantity as \AcceptanceProbability ($p_{\text{acc}}$) but rendered
-    bare as the release chapter does.'
+  notes: $\StreamAcceptanceProbability_0$ denotes the baseline hypothesis and
+    $\StreamAcceptanceProbability_1$ the degraded alternative (used in 14_agent_operations and appendix_math).
+    The observations are task outcomes; $\AcceptanceProbability$ instead describes one attempt.
 - macro: \StrideCheckpointCount
   latex: N
   definition: number of checkpoints a policy takes over a trace, written with its stride as subscript
@@ -4844,8 +4809,8 @@ symbols:
   unit: bytes
 - macro: \TemporalDifferenceResidual
   latex: \delta
-  definition: 'sampled one-step temporal-difference residual: the turn reward plus the next history''s
-    value minus the current history''s value'
+  definition: turn reward plus the discounted value of the next history minus the value of the
+    current history
   kind: scalar
   unit: dimensionless
   notes: Indexed by turn, $\TemporalDifferenceResidual_k$. Its conditional expectation is the advantage
@@ -5036,8 +5001,8 @@ symbols:
   definition: action the agent takes at one turn of a trajectory or decision process, an element of its
     action set
   kind: record
-  notes: Indexed by turn, $\TrajectoryAction_0$. $\TrajectoryAction$ is the same action with the index
-    $t$ built in; nothing happens until the runtime admits it. A record, not a number.
+  notes: $\TrajectoryAction_t$ denotes the proposed action at turn $t$. The runtime decides
+    whether to admit it.
   aliases:
   - \ActionProposal
 - macro: \TrajectoryAdmissionRate
@@ -5105,11 +5070,10 @@ symbols:
   notes: Reward a verifier assigns to a whole trajectory.
 - macro: \TrajectoryState
   latex: s
-  definition: context state the model saw at one turn of a trajectory, written with an explicit turn index
+  definition: recorded state of the trajectory at one turn
   kind: record
-  notes: 'Indexed by turn: $\TrajectoryState_0$ is the initial state and $\TrajectoryState_{\TurnHorizon}$
-    the state after the final turn. $\TrajectoryState$ is the same state with the index $t$ built in.
-    A record, not a number.'
+  notes: $\TrajectoryState_0$ is the initial state and $\TrajectoryState_{\TurnHorizon}$ the final
+    state. The recorded state $\TrajectoryState_t$ may include information hidden from the policy.
   aliases:
   - \StateAtTurn
 - macro: \TrajectoryTimeLimit
@@ -5184,8 +5148,8 @@ symbols:
   definition: probability that a fixed candidate passes one verification trial under a specified protocol
   kind: scalar
   unit: dimensionless
-  notes: Varies run to run only through flakiness; repeated trials of an under-specified suite pass an
-    incorrect candidate every time.
+  notes: The probability is fixed for a given candidate and protocol. Trial outcomes may vary.
+    A test suite that misses a defect can pass an incorrect candidate on every trial.
 - macro: \TurnAppendLength
   latex: \Delta S_{\text{turn}}
   definition: number of tokens one turn adds to the next prompt
@@ -5246,9 +5210,8 @@ symbols:
   definition: expected number of work-losing crashes per completed turn of a trajectory
   kind: scalar
   unit: dimensionless
-  notes: A per-turn share (crashes per completed turn), not a per-second rate; the per-time counterpart
-    is the reciprocal of \MeanTimeBetweenFailures. Not the arrival rate \ArrivalRate or the component
-    failure rate \ComponentFailureRate.
+  notes: Count work-losing crashes per completed turn. Multiple crashes can occur before one
+    turn completes. A rate per unit time uses elapsed time as the denominator.
 - macro: \TurnGeneratedTokenCount
   latex: n_{\text{gen}}
   definition: number of output tokens each turn of a trajectory generates, taken as constant across turns
@@ -5482,13 +5445,6 @@ symbols:
   unit: dimensionless
   notes: Equals one minus $\VerifierFalseRejectionRate$. With $\ValidCandidateRate$ and $\VerifierFalseAcceptanceRate$
     it sets the false-accept share $(1-p)q/(pu+(1-p)q)$.
-- macro: \VerifierVerdict
-  latex: V
-  definition: verdict of the training verifier on a rollout, written with a plus superscript for the event
-    that it accepts
-  kind: record
-  notes: $V^+$ is acceptance, the event 13_evaluation writes $\text{Acc}$. The superscript stays in the
-    chapter. Not \ExpectedRemainingReturn, which shares the glyph in the same chapter.
 - macro: \VertexSlotTime
   latex: d
   definition: time one vertex of a task-precedence graph occupies a worker slot, including model inference

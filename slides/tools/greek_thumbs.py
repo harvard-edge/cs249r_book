@@ -100,7 +100,8 @@ def greek(src):
         for k, r in enumerate(new):
             p.insert(idx + k, r)
     out = src.with_name(f"thumb_{src.stem}.svg")
-    tree.write(out, encoding="utf-8", xml_declaration=True)
+    svg = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    out.write_bytes(b"\n".join(line.rstrip() for line in svg.splitlines()) + b"\n")
     return out
 
 

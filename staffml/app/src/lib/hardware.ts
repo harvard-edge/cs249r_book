@@ -10,8 +10,12 @@ export interface HardwareSpec {
   tier: 'cloud' | 'edge' | 'mobile' | 'tinyml';
   compute_tflops: number;
   compute_unit: string; // "FP16" or "INT8" etc
+  int8_tops: number | null; // registered INT8 rate (TOPS), or null when MLSysIM has none
+  compute_basis: 'listed' | 'estimate' | 'assumed format'; // provenance of compute_tflops
   bandwidth_tbs: number; // TB/s
-  memory_gb: number;
+  memory_gb: number; // vendor label: the GiB magnitude ("80 GB" HBM is 80 GiB)
+  memory_bytes: number; // exact capacity; use for arithmetic against decimal GB
+  intra_node_link: string | null; // name of this device's own NVLink entry, if any
   memory_type: string;
   tdp_w: number;
   year: number;
@@ -22,12 +26,27 @@ export const HARDWARE_SPECS = mlsysim.hardware as HardwareSpec[];
 
 export interface InterconnectSpec {
   name: string;
-  bandwidth_gbs: number; // GB/s, as MLSysIM records the link
+  bandwidth_gbs: number; // GB/s one way: the rate a ring collective's per-rank transfer sees
+  quoted_gbs: number; // GB/s as MLSysIM records the link
+  quoted_as: string; // "per_direction" or "bidirectional_total"
   latency_us: number;
   mlsysim: string;
 }
 
 export const INTERCONNECTS: InterconnectSpec[] = mlsysim.interconnects;
+
+/** The NVLink entry exported for this device, or undefined if it has none. */
+export function intraNodeLinkFor(hw: HardwareSpec): InterconnectSpec | undefined {
+  return hw.intra_node_link ? INTERCONNECTS.find(i => i.name === hw.intra_node_link) : undefined;
+}
+
+// Reliability and checkpoint-storage inputs for the simulator (MLSysIM).
+export const GPU_MTBF_HOURS: number = mlsysim.reliability.gpu_mtbf_hours;
+export const CHECKPOINT_STORAGE = mlsysim.checkpoint_storage as {
+  local_stage_per_node_gbs: number;
+  durable_write_gbs: number;
+  mlsysim: string;
+};
 
 export interface LatencyRef {
   operation: string;
@@ -68,8 +87,9 @@ export const FORMULAS = {
   training_time_days: (flops: number, gpu_tflops: number, num_gpus: number, mfu: number) =>
     flops / (gpu_tflops * 1e12 * num_gpus * mfu * 86400),
 
-  kv_cache_mb: (layers: number, heads: number, head_dim: number, seq_len: number, batch: number, bytes: number) =>
-    (2 * layers * heads * head_dim * seq_len * batch * bytes) / 1e6,
+  // kv_heads, not query heads: grouped-query attention stores K and V once per KV head.
+  kv_cache_mb: (layers: number, kv_heads: number, head_dim: number, seq_len: number, batch: number, bytes: number) =>
+    (2 * layers * kv_heads * head_dim * seq_len * batch * bytes) / 1e6,
 
   allreduce_time_ms: (message_gb: number, bandwidth_gbs: number, num_gpus: number) =>
     (2 * (num_gpus - 1) / num_gpus) * (message_gb / bandwidth_gbs) * 1000,
@@ -98,6 +118,7 @@ export interface ModelConfig {
   layers: number;
   hidden_dim: number;
   heads: number;
+  kv_heads: number; // key/value heads (fewer than heads under grouped-query attention)
   flops_per_token: number; // training FLOPs per token, 6 x parameters (forward + backward)
   mlsysim: string;
 }

@@ -8,14 +8,14 @@ Volume III agentic-stack palette (rules/volumes/vol3/palette.md); data plots
 use the shared slideplot helper. The slides Makefile converts SVG to PDF.
 
 Redrawn from the chapter (slide variants, larger type, split into steps):
-  loop        Introduction, figure 1 (a person or a runtime closes the loop)
-  stochastic  Introduction, figure 2 (the stochastic computer map)
-  hsa         Introduction, figure 3 (the H·S·A exposure space)
+  loop        Introduction, figure 2 (a person or a runtime closes the loop)
+  stochastic  Introduction, figure 3 (the stochastic computer map)
+  hsa         Introduction, figure 4 (the H·S·A exposure space)
   faults      Introduction, section 1.5.1 margin figure (three fault models)
-  sixphase    Introduction, figure 5 (the six-phase turn)
+  sixphase    Introduction, figure 7 (the six-phase turn)
 New: cleanup (Example 1.1), traj (trajectory strip with a real run),
 authority (side-effect classes), ladder (closure evidence levels), workflow
-(section 1.6.1), and the data plots calls, cmds, claimed, metr, horizon,
+(section 1.6.1), closure (section 1.5.2, bounds below and evidence above), and the data plots calls, cmds, claimed, metr, horizon,
 costbars, realcost.
 
 Run from this folder: python3 make_figs.py
@@ -150,33 +150,33 @@ def stochastic():
         s = Svg(640, 470)
         s.box(6, 6, 628, 330, NEUTRAL, rx=8, sw=1.5)
         s.text(20, 32, 'Live loop: one trajectory', 21, 'bold', GRAY)
-        role_box(s, 20, 44, 270, 74, 'Model', '≈ processor', MODEL, sub_size=20)
-        role_box(s, 350, 44, 270, 74, 'Agent memory', '≈ memory hierarchy', MEMORY, sub_size=20)
-        role_box(s, 20, 156, 600, 66, 'Agent runtime', '≈ operating system', RUNTIME, sub_size=20)
-        role_box(s, 20, 258, 270, 70, 'Tool use', '≈ input and output', TOOLS, sub_size=20)
-        s.box(350, 258, 270, 70, NEUTRAL, dash='6 5')
-        s.text(485, 288, 'Environment', 21, 'bold', INK, 'middle')
-        s.text(485, 312, 'repositories, services', 20, color=GRAY, anchor='middle')
-        s.line(110, 118, 110, 154, GRAY)
-        s.text(118, 142, 'proposal', 20, color=GRAY)
-        s.line(220, 156, 220, 120, GRAY)
-        s.text(228, 142, 'context', 20, color=GRAY)
-        s.line(450, 118, 450, 154, GRAY)
-        s.line(540, 156, 540, 120, GRAY)
-        s.line(110, 222, 110, 256, GRAY)
-        s.line(220, 258, 220, 224, GRAY)
-        s.text(118, 246, 'call', 20, color=GRAY)
-        s.text(228, 246, 'result', 20, color=GRAY)
-        s.line(290, 284, 348, 284, GRAY)
-        s.line(348, 306, 292, 306, GRAY)
+        role_box(s, 20, 44, 270, 64, 'Model', '≈ processor', MODEL, sub_size=20)
+        role_box(s, 350, 44, 270, 64, 'Agent memory', '≈ memory hierarchy', MEMORY, sub_size=20)
+        role_box(s, 20, 158, 600, 62, 'Agent runtime', '≈ operating system', RUNTIME, sub_size=20)
+        role_box(s, 20, 268, 270, 62, 'Tool use', '≈ input and output', TOOLS, sub_size=20)
+        s.box(350, 268, 270, 62, NEUTRAL, dash='6 5')
+        s.text(485, 294, 'Environment', 21, 'bold', INK, 'middle')
+        s.text(485, 319, 'repositories, services', 20, color=GRAY, anchor='middle')
+        s.line(110, 112, 110, 152, GRAY)
+        s.text(122, 139, 'proposal', 20, color=GRAY)
+        s.line(230, 154, 230, 114, GRAY)
+        s.text(242, 139, 'context', 20, color=GRAY)
+        s.line(450, 108, 450, 152, GRAY)
+        s.line(540, 154, 540, 110, GRAY)
+        s.line(110, 224, 110, 266, GRAY)
+        s.line(230, 268, 230, 226, GRAY)
+        s.text(122, 252, 'call', 20, color=GRAY)
+        s.text(242, 252, 'result', 20, color=GRAY)
+        s.line(290, 290, 348, 290, GRAY)
+        s.line(350, 310, 292, 310, GRAY)
         s.box(6, 356, 628, 108, NEUTRAL, rx=8, sw=1.5, dash='6 5')
         s.text(20, 380, 'Across tasks', 21, 'bold', GRAY)
         role_box(s, 20, 388, 290, 66, 'Learning', '≈ recompiling', MODEL, size=21, sub_size=20)
         role_box(s, 330, 388, 290, 66, 'Agents at scale', '≈ scale-out', NEUTRAL, size=21, sub_size=20)
         if k == 2:
-            for x, y, w, h in ((14, 38, 282, 86),):
+            for x, y, w, h in ((15, 39, 280, 74),):
                 s.box(x, y, w, h, ('none', FAULT[1], ''), rx=8, sw=4)
-            s.box(14, 150, 612, 78, ('none', FAULT[1], ''), rx=8, sw=4)
+            s.box(15, 153, 610, 72, ('none', FAULT[1], ''), rx=8, sw=4)
             pass
         s.save(f'stochastic_step{k}')
 TRAJ = [('11', 'python reproduce_issue.py', '✗ mask * constant: unsupported\n  operand type(s) for |', True), ('13', "sed -i '521a\\  elif operand ...'", '(no output)  returncode 0', False), ('14', 'python reproduce_issue.py', 'IndentationError: expected an\nindented block  returncode 1', True), ('16', 'git checkout .../ndarithmetic.py', 'Updated 1 path from the index', False)]
@@ -206,13 +206,18 @@ def calls_hist():
     edges = list(range(0, 130, 10))
     ok = [int(x['model_calls']) for x in rows if x['resolved']]
     bad = [int(x['model_calls']) for x in rows if not x['resolved']]
-    fig, ax = plt.subplots(figsize=(5.8, 2.35))
+    fig, ax = plt.subplots(figsize=(7.2, 2.35))
     ax.hist([ok, bad], bins=edges, stacked=True, color=[C['data'], C['danger']], edgecolor='white', linewidth=0.8)
     med = 33.0
     ax.axvline(med, color=C['text'], lw=1.5, ls='--')
     ax.text(med + 2, ax.get_ylim()[1] * 0.92, 'median 33 calls', fontsize=12, fontweight='bold', va='top')
     ax.text(70, ax.get_ylim()[1] * 0.62, 'accepted (324)', color=C['data'], fontsize=12, fontweight='bold')
     ax.text(70, ax.get_ylim()[1] * 0.42, 'rejected (176)', color=C['danger'], fontsize=12, fontweight='bold')
+    # The end bars are too short to see, so arrows mark the shortest and longest runs.
+    lo, hi = min(ok + bad), max(ok + bad)
+    for x, word, y in ((lo, 'shortest', 72), (hi, 'longest', 34)):
+        ax.annotate(f'{word}\n{x}', (x, 3), xytext=(x, y), ha='center', va='bottom', fontsize=11, fontweight='bold', linespacing=1.05,
+                    arrowprops=dict(arrowstyle='-|>', color=C['text'], lw=1.3, shrinkA=1, shrinkB=0))
     ax.set_xlabel("Model calls in one task's trajectory")
     ax.set_ylabel('Tasks')
     ax.set_xlim(0, 125)
@@ -241,7 +246,6 @@ def authority():
         s.text(26, y + 37, lab, 23, 'bold', role[2])
         s.text(270, y + 37, ex, 20, color=INK)
     s.text(450, 312, 'Same delete: A₁ in a sandbox clone, A₃ on the only copy of the edits', 21, 'bold', FAULT[2], 'middle')
-    s.text(450, 346, 'The level follows the consequence in this environment.', 19, color=GRAY, anchor='middle', italic=True)
     s.save('authority')
 
 def hsa():
@@ -282,10 +286,10 @@ def hsa():
                 tx, ty = (px - 14 * st, py + 12 * st)
                 s.add(f'<line x1="{tx}" y1="{ty}" x2="{px}" y2="{py}" stroke="{col}" stroke-width="2"/>')
                 s.add(f'<circle cx="{px}" cy="{py}" r="9" fill="{col}"/>')
-                right = name in ('Support agent', 'Remediation agent')
-                dy = -14 if name == 'Research agent' else 0
-                s.text(px + (14 if right else -24), py - 4 + dy, name, 23, 'bold', col, 'start' if right else 'end')
-                s.text(px + (14 if right else -24), py + 20 + dy, coord, 20, color=GRAY, anchor='start' if right else 'end')
+                right = name != 'Research agent'
+                dy = 0 if right else -6
+                s.text(px + (14 if right else -36), py - 4 + dy, name, 23, 'bold', col, 'start' if right else 'end')
+                s.text(px + (14 if right else -36), py + 20 + dy, coord, 20, color=GRAY, anchor='start' if right else 'end')
         s.save(f'hsa_step{k}')
 
 def claimed():
@@ -334,12 +338,37 @@ def ladder():
         s.text(880, 16, 'stronger by default', 19, color=GRAY, anchor='end', italic=True)
         s.save(f'ladder_step{k}')
 
+def closure():
+    """Where the two halves of invariant closure sit (CH sections 1.2, 1.5.2).
+    Step 1: the bound below the model; step 2 adds the evidence above it."""
+    for k in (1, 2):
+        s = Svg(900, 400)
+        s.box(60, 166, 360, 68, MODEL)
+        s.text(240, 208, 'Model: only proposes', 25, 'bold', INK, 'middle')
+        s.line(240, 234, 240, 262, MODEL[1], sw=3)
+        s.box(20, 264, 560, 68, RUNTIME)
+        s.text(40, 306, 'Bound', 25, 'bold', RUNTIME[2])
+        s.text(140, 306, 'container, path check: may it run?', 23, color=INK)
+        s.line(240, 332, 240, 356, RUNTIME[1], sw=3)
+        s.box(20, 358, 860, 40, TOOLS)
+        s.text(450, 386, 'Environment: files, tools, services', 23, 'bold', INK, 'middle')
+        if k == 2:
+            s.line(740, 358, 740, 142, GRAY, sw=3)
+            s.text(726, 206, 'finished result', 23, color=GRAY, anchor='end')
+            s.box(20, 72, 860, 68, RUNTIME)
+            s.text(40, 114, 'Evidence', 25, 'bold', RUNTIME[2])
+            s.text(170, 114, 'sealed tests, human review: does it meet the contract?', 23, color=INK)
+            s.line(740, 72, 740, 46, OK[1], sw=3)
+            s.box(600, 2, 280, 42, OK)
+            s.text(740, 31, 'Accepted task', 25, 'bold', OK[2], 'middle')
+        s.save(f'closure_step{k}')
+
 def metr():
     import matplotlib.dates as mdates
     import numpy as np
     rows = ({'model_key': 'gpt2', 'release_date': '2019-02-14', 'is_sota': True, 'p50_min': 0.053778, 'p50_ci_low': 0.009994, 'p50_ci_high': 0.141825, 'p80_min': 0.0128, 'p80_ci_low': 0.001589, 'p80_ci_high': 0.068612}, {'model_key': 'davinci_002', 'release_date': '2020-05-28', 'is_sota': True, 'p50_min': 0.144057, 'p50_ci_low': 0.093319, 'p50_ci_high': 0.221209, 'p80_min': 0.056238, 'p80_ci_low': 0.034813, 'p80_ci_high': 0.105813}, {'model_key': 'gpt_3_5_turbo_instruct', 'release_date': '2022-03-15', 'is_sota': True, 'p50_min': 0.599247, 'p50_ci_low': 0.255148, 'p50_ci_high': 1.115905, 'p80_min': 0.25538, 'p80_ci_low': 0.141649, 'p80_ci_high': 0.492933}, {'model_key': 'gpt_4', 'release_date': '2023-03-14', 'is_sota': True, 'p50_min': 3.987428, 'p50_ci_low': 1.93292, 'p50_ci_high': 7.995283, 'p80_min': 0.889561, 'p80_ci_low': 0.342984, 'p80_ci_high': 2.523746}, {'model_key': 'gpt_4_1106_inspect', 'release_date': '2023-11-06', 'is_sota': True, 'p50_min': 4.044959, 'p50_ci_low': 1.866859, 'p50_ci_high': 8.443226, 'p80_min': 0.783032, 'p80_ci_low': 0.276599, 'p80_ci_high': 2.358414}, {'model_key': 'claude_3_opus_inspect', 'release_date': '2024-03-04', 'is_sota': False, 'p50_min': 3.952262, 'p50_ci_low': 1.706313, 'p50_ci_high': 8.76484, 'p80_min': 0.638973, 'p80_ci_low': 0.190491, 'p80_ci_high': 2.118276}, {'model_key': 'gpt_4_turbo_inspect', 'release_date': '2024-04-09', 'is_sota': False, 'p50_min': 3.732787, 'p50_ci_low': 1.980046, 'p50_ci_high': 6.736613, 'p80_min': 0.927933, 'p80_ci_low': 0.428277, 'p80_ci_high': 2.196806}, {'model_key': 'gpt_4o_inspect', 'release_date': '2024-05-13', 'is_sota': True, 'p50_min': 6.991195, 'p50_ci_low': 4.001482, 'p50_ci_high': 12.905741, 'p80_min': 1.267009, 'p80_ci_low': 0.562997, 'p80_ci_high': 3.01517}, {'model_key': 'claude_3_5_sonnet_20240620_inspect', 'release_date': '2024-06-20', 'is_sota': True, 'p50_min': 11.395377, 'p50_ci_low': 5.489734, 'p50_ci_high': 22.384214, 'p80_min': 1.671757, 'p80_ci_low': 0.57927, 'p80_ci_high': 4.573519}, {'model_key': 'o1_preview', 'release_date': '2024-09-12', 'is_sota': True, 'p50_min': 20.326586, 'p50_ci_low': 11.716193, 'p50_ci_high': 33.379877, 'p80_min': 4.420545, 'p80_ci_low': 2.012646, 'p80_ci_high': 8.912444}, {'model_key': 'claude_3_5_sonnet_20241022_inspect', 'release_date': '2024-10-22', 'is_sota': True, 'p50_min': 20.522872, 'p50_ci_low': 10.144026, 'p50_ci_high': 40.82028, 'p80_min': 2.595677, 'p80_ci_low': 0.89379, 'p80_ci_high': 7.363864}, {'model_key': 'o1_inspect', 'release_date': '2024-12-05', 'is_sota': True, 'p50_min': 38.831588, 'p50_ci_low': 21.164512, 'p50_ci_high': 64.95249, 'p80_min': 7.090121, 'p80_ci_low': 3.036033, 'p80_ci_high': 16.640636}, {'model_key': 'claude_3_7_sonnet_inspect', 'release_date': '2025-02-24', 'is_sota': True, 'p50_min': 60.388937, 'p50_ci_low': 33.006168, 'p50_ci_high': 104.226017, 'p80_min': 12.09179, 'p80_ci_low': 4.575608, 'p80_ci_high': 28.889879}, {'model_key': 'o3_inspect', 'release_date': '2025-04-16', 'is_sota': True, 'p50_min': 119.732634, 'p50_ci_low': 74.615398, 'p50_ci_high': 190.943818, 'p80_min': 29.981603, 'p80_ci_low': 15.127348, 'p80_ci_high': 57.823511}, {'model_key': 'claude_4_opus_inspect', 'release_date': '2025-05-22', 'is_sota': False, 'p50_min': 100.366123, 'p50_ci_low': 59.994073, 'p50_ci_high': 163.454074, 'p80_min': 20.429752, 'p80_ci_low': 8.483125, 'p80_ci_high': 41.937268}, {'model_key': 'claude_4_1_opus_inspect', 'release_date': '2025-08-05', 'is_sota': False, 'p50_min': 100.472004, 'p50_ci_low': 59.272391, 'p50_ci_high': 159.451918, 'p80_min': 23.455761, 'p80_ci_low': 10.538456, 'p80_ci_high': 47.785951}, {'model_key': 'gpt_5_2025_08_07_inspect', 'release_date': '2025-08-07', 'is_sota': True, 'p50_min': 203.012577, 'p50_ci_low': 112.641357, 'p50_ci_high': 405.551565, 'p80_min': 38.312431, 'p80_ci_low': 19.184874, 'p80_ci_high': 70.093125}, {'model_key': 'gemini_3_pro', 'release_date': '2025-11-18', 'is_sota': True, 'p50_min': 224.325884, 'p50_ci_low': 139.565157, 'p50_ci_high': 379.235434, 'p80_min': 54.142849, 'p80_ci_low': 25.650451, 'p80_ci_high': 103.295501}, {'model_key': 'gpt_5_1_codex_max_inspect', 'release_date': '2025-11-19', 'is_sota': False, 'p50_min': 223.714694, 'p50_ci_low': 134.31077, 'p50_ci_high': 396.206723, 'p80_min': 50.632499, 'p80_ci_low': 27.30204, 'p80_ci_high': 88.365435}, {'model_key': 'claude_opus_4_5_inspect', 'release_date': '2025-11-24', 'is_sota': True, 'p50_min': 292.994594, 'p50_ci_low': 161.717714, 'p50_ci_high': 623.704698, 'p80_min': 49.430584, 'p80_ci_low': 20.660485, 'p80_ci_high': 104.641318}, {'model_key': 'gpt_5_2', 'release_date': '2025-12-11', 'is_sota': True, 'p50_min': 352.249302, 'p50_ci_low': 198.067494, 'p50_ci_high': 815.177445, 'p80_min': 66.002649, 'p80_ci_low': 31.665111, 'p80_ci_high': 131.730719}, {'model_key': 'claude_opus_4_6_inspect', 'release_date': '2026-02-05', 'is_sota': True, 'p50_min': 718.80683, 'p50_ci_low': 316.685725, 'p50_ci_high': 3633.786163, 'p80_min': 69.874587, 'p80_ci_low': 27.026521, 'p80_ci_high': 170.437873}, {'model_key': 'gpt_5_3_codex', 'release_date': '2026-02-05', 'is_sota': False, 'p50_min': 349.530732, 'p50_ci_low': 194.913134, 'p50_ci_high': 816.351994, 'p80_min': 54.739407, 'p80_ci_low': 22.361504, 'p80_ci_high': 122.058963}, {'model_key': 'gemini_3_1_pro', 'release_date': '2026-02-19', 'is_sota': False, 'p50_min': 384.147435, 'p50_ci_low': 233.50073, 'p50_ci_high': 694.750898, 'p80_min': 89.801503, 'p80_ci_low': 52.025934, 'p80_ci_high': 158.618017}, {'model_key': 'gpt_5_4', 'release_date': '2026-03-05', 'is_sota': False, 'p50_min': 341.735276, 'p50_ci_low': 186.581591, 'p50_ci_high': 768.779526, 'p80_min': 53.877851, 'p80_ci_low': 23.957027, 'p80_ci_high': 108.679232}, {'model_key': 'claude_mythos_preview_early_inspect', 'release_date': '2026-04-07', 'is_sota': True, 'p50_min': 1044.780145, 'p50_ci_low': 508.876789, 'p50_ci_high': 3304.261235, 'p80_min': 185.911829, 'p80_ci_low': 97.30292, 'p80_ci_high': 398.514614})
     date = lambda r: dt.datetime.fromisoformat(r['release_date'])
-    fig, ax = plt.subplots(figsize=(5.8, 2.55))
+    fig, ax = plt.subplots(figsize=(7.4, 2.55))
     for front in (False, True):
         pts = [r for r in rows if bool(r['is_sota']) == front]
         x = [date(r) for r in pts]
@@ -357,11 +386,11 @@ def metr():
     ax.set_yticklabels(list(ticks))
     ax.minorticks_off()
     ax.set_ylim(1 / 90, 6000)
-    ax.set_ylabel('Task length done\nhalf the time')
+    ax.set_ylabel('Expert time of task\n(50% success)')
     first = rows[0]
     last = [r for r in rows if r['is_sota']][-1]
     ax.annotate('3 s', (date(first), first['p50_min']), xytext=(8, -2), textcoords='offset points', fontsize=12, fontweight='bold', color=C['memory'])
-    ax.annotate('17 hr', (date(last), last['p50_min']), xytext=(-10, 6), textcoords='offset points', fontsize=12, fontweight='bold', color=C['memory'], ha='right')
+    ax.annotate('17 hr', (date(last), last['p50_min']), xytext=(-22, 4), textcoords='offset points', fontsize=12, fontweight='bold', color=C['memory'], ha='right')
     ax.text(dt.datetime(2018, 12, 1), 200, 'Frontier horizon doubles every\n4.2 months since 2023', fontsize=12, fontweight='bold', color=C['text'])
     ax.set_xlabel('Model release date (filled: frontier at release)')
     sp.save(fig, OUT / 'metr.svg')
@@ -372,13 +401,13 @@ def horizon_curve():
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.45))
         ax.plot(H, 0.99 ** H, color=C['danger'], lw=3)
-        ax.text(1.3, 0.2, '99% per step,\nno checks', color=C['danger'], fontsize=12, fontweight='bold')
+        ax.text(1.3, 0.36, '1% error per step,\nno checks', color=C['danger'], fontsize=12, fontweight='bold')
         for hh, key, dx, dy in ((10, 'p_short_pct', -48, -24), (100, 'p_long_pct', 6, 6)):
             ax.plot([hh], [{'p_short_pct': 0.904382075, 'p_long_pct': 0.3660323413}[key]], 'o', color=C['danger'], ms=8, zorder=5)
             ax.annotate(f"{ {'p_short_pct': '90.4', 'p_long_pct': '36.6'}[key]}%", (hh, {'p_short_pct': 0.904382075, 'p_long_pct': 0.3660323413}[key]), xytext=(dx, dy), textcoords='offset points', fontsize=13, fontweight='bold', color=C['danger'])
         if k >= 2:
             ax.plot(H, (1 - 0.00105305031) ** H, color=C['data'], lw=3)
-            ax.text(1.3, 0.52, '0.11% per step: 90% at 100 turns', ha='left', fontsize=12, fontweight='bold', color=C['data'])
+            ax.text(300, 1.05, '0.11% error per step: 90% at 100 turns', ha='right', fontsize=12, fontweight='bold', color=C['data'])
         if k >= 3:
             hx = 200
             ax.plot([hx], [0.1339796749], 'o', color=C['danger'], ms=8, zorder=5)
@@ -387,7 +416,8 @@ def horizon_curve():
         ax.set_xticks([1, 10, 100, 300])
         ax.set_xticklabels(['1', '10', '100', '300'])
         ax.minorticks_off()
-        ax.set_ylim(0, 1.05)
+        ax.set_ylim(0, 1.2)
+        ax.spines['left'].set_bounds(0, 1.0)
         ax.set_yticks([0, 0.5, 1.0])
         ax.set_yticklabels(['0%', '50%', '100%'])
         ax.set_xlabel('Horizon H (turns)')
@@ -474,7 +504,7 @@ def sixphase():
             s.text(145, 383, 'evidence meets contract', 19, color=INK, anchor='middle')
             s.box(290, 330, 280, 62, FAULT)
             s.text(430, 357, 'Stop without acceptance', 20, 'bold', FAULT[2], 'middle')
-            s.text(430, 383, 'unresolved or escalated', 19, color=INK, anchor='middle')
+            s.text(430, 383, 'failed, unresolved, escalated', 19, color=INK, anchor='middle')
             s.line(110, 286, 110, 328, OK[1])
             s.line(220, 286, 330, 328, FAULT[1])
             s.box(600, 330, 290, 62, NEUTRAL, dash='6 5')
@@ -493,6 +523,7 @@ if __name__ == '__main__':
     claimed()
     faults()
     ladder()
+    closure()
     metr()
     horizon_curve()
     cost_bars()

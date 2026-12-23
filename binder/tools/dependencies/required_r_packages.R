@@ -2,7 +2,7 @@
 required_packages <- c(
   "downlit",    # Required for code linking in Quarto
   "ggplot2",    # Visualization package
-  "ggrepel",    # Visualization package (pinned below for R < 4.5)
+  "ggrepel",    # Visualization package
   "knitr",      # Needed for Quarto rendering
   "png",        # PNG support
   "rmarkdown",  # Markdown rendering in R

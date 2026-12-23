@@ -7,13 +7,18 @@ nbdev, and protecting generated files.
 """
 
 import json
+import os
 import re
 import shutil
 import stat
 import subprocess
+from ..core import timeouts
 import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
+
+# The tinytorch checkout this file lives in (tinytorch/tito/commands/export_utils.py).
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 # Mapping from generated package paths back to source files
 # Keys are (subpackage, module) tuples matching default_exp directives
@@ -42,9 +47,16 @@ SOURCE_MAPPINGS = {
 
 
 def get_export_target(module_path: Path) -> str:
-    """Read export target from #| default_exp in the source file."""
+    """Read the dotted export target (e.g. "core.tensor") from `#| default_exp`.
+
+    module_path is either src/NN_name or a student's modules/NN_name; the
+    latter is mapped to its src/ sibling. Absolute and relative paths both work.
+    """
     module_name = module_path.name
-    source_path = Path("src") / module_name if "modules" in str(module_path) else module_path
+    if module_path.parent.name == "modules":
+        source_path = module_path.parent.parent / "src" / module_name
+    else:
+        source_path = module_path
     dev_file = source_path / f"{module_name}.py"
     if not dev_file.exists():
         return "unknown"
@@ -58,6 +70,34 @@ def get_export_target(module_path: Path) -> str:
         return "unknown"
 
     return "unknown"
+
+
+def export_file_path(export_target: str, package_dir: Path = Path("tinytorch")) -> Path:
+    """The package file nbdev writes for a dotted target: core.tensor → tinytorch/core/tensor.py."""
+    return package_dir.joinpath(*export_target.split(".")).with_suffix(".py")
+
+
+def module_export_file(module_name: str, package_dir: Path = Path("tinytorch")) -> Optional[Path]:
+    """The file a module's export becomes (01_tensor → tinytorch/core/tensor.py), or None.
+
+    Read from SOURCE_MAPPINGS, so it needs no src/ folder.
+    """
+    for parts, source in SOURCE_MAPPINGS.items():
+        if Path(source).parent.name == module_name:
+            return export_file_path(".".join(parts), package_dir)
+    return None
+
+
+def generated_export_files(project_root: Path) -> List[Path]:
+    """The generated package files that exist now: the only ones safe to delete.
+
+    SOURCE_MAPPINGS is the fixed list of files the exporter writes (a test keeps
+    it in step with src/). Everything else under tinytorch/ (__init__.py,
+    extensions/, models/) is hand-written and tracked in git.
+    """
+    package_dir = project_root / "tinytorch"
+    files = [export_file_path(".".join(parts), package_dir) for parts in SOURCE_MAPPINGS]
+    return [path for path in files if path.is_file()]
 
 
 def discover_modules(source_dir: Path = Path("src")) -> List[str]:
@@ -182,8 +222,129 @@ def convert_py_to_notebook(
     student: bool = False,
     release_tier: Optional[str] = None,
     project_root: Optional[Path] = None,
+    caller_backup: Optional[Path] = None,
+) -> bool:
+    """Convert src/<module>.py to modules/<module>.ipynb without losing the notebook it replaces.
+
+    The notebook in modules/ may hold a student's work, and every command that
+    rebuilds it (dev export, dev test, module start, module reset) comes through
+    here, so:
+
+    - An existing notebook is copied aside first; if that copy fails, nothing
+      is converted. A caller that took its own copy passes it as
+      ``caller_backup`` (module reset, module start --exercise), so there is
+      never a second one.
+    - The new notebook is written to a temporary file beside the old one and
+      moved into place (one atomic rename, keeping the old file's permissions)
+      only if the notebook still holds the backup's bytes. A save made in
+      Jupyter meanwhile is left as it is, and the command fails asking for a
+      rerun. What remains is the instant between that last read and the rename.
+    - When the old and new notebooks hold the same authored content (see
+      NotebookSnapshot.authored_fingerprint), our copy has nothing the new
+      notebook lacks and is removed, so repeated developer exports leave no
+      clutter. A caller's own copy is never removed.
+
+    See _convert_py_to_notebook for the conversion itself.
+    """
+    from ..core.modules import (
+        announce_backup,
+        back_up_student_notebook,
+        student_notebook_path,
+    )
+
+    project_root = Path(project_root) if project_root is not None else _PROJECT_ROOT
+    module_name = Path(module_path).name
+    notebook = student_notebook_path(project_root, module_name)
+    try:
+        backup = None  # our own copy, if we take one (a caller's copy is the caller's)
+        if caller_backup is None:
+            backed_up, backup = back_up_student_notebook(
+                project_root, module_name, console,
+                unchanged="the notebook was not recreated", announce=False,
+            )
+            if not backed_up:
+                return False
+        # The notebook is replaced only if it still holds exactly what the
+        # backup holds. Taking those bytes from the backup itself, not from a
+        # separate read, means any save since (even one undone again) is kept.
+        kept = caller_backup or backup
+        expected = kept.read_bytes() if kept is not None else None
+        notebook.parent.mkdir(parents=True, exist_ok=True)
+        # Beside the notebook, so the final rename is atomic; not *.ipynb, so
+        # nothing takes it for a notebook. An exclusive create (not mkstemp's
+        # 0600) gives it, and so the notebook, the usual permissions.
+        staged = notebook.with_name(f".{notebook.name}.{os.urandom(6).hex()}.tito-new")
+        staged.touch(exist_ok=False)
+    except OSError as error:
+        console.print(f"[red]❌ Could not prepare {notebook.name} ({error}); the notebook was not recreated.[/red]")
+        return False
+
+    try:
+        converted = _convert_py_to_notebook(
+            module_path, venv_path, console,
+            student=student, release_tier=release_tier, project_root=project_root,
+            destination=staged,
+        )
+        if converted and _bytes_or_none(notebook) != expected:
+            console.print(f"[red]❌ {notebook.name} was saved while it was being rebuilt, so it was "
+                          "left as you saved it. Run the command again.[/red]")
+            converted = False
+        if converted:
+            if expected is not None:  # keep the notebook's permissions (a private or read-only file stays so)
+                shutil.copymode(notebook, staged)
+            os.replace(staged, notebook)
+    except OSError as error:
+        console.print(f"[red]❌ Could not replace {notebook.name} ({error}); it was left as it was.[/red]")
+        converted = False
+    finally:
+        try:
+            staged.unlink(missing_ok=True)
+        except OSError:
+            leftover = staged.relative_to(project_root).as_posix()
+            console.print(f"[yellow]⚠️  A temporary file was left at {leftover}; you can delete it.[/yellow]")
+
+    if backup is not None:
+        if converted and _same_authored_content(backup, notebook):
+            try:
+                backup.unlink()
+                return converted
+            except OSError:
+                pass  # then it stays, and the student is told where
+        announce_backup(project_root, backup, console)
+    return converted
+
+
+def _bytes_or_none(path: Path) -> Optional[bytes]:
+    """The file's bytes, or None when it doesn't exist (other read errors are raised)."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _same_authored_content(old: Path, new: Path) -> bool:
+    """True when both are readable notebooks holding the same authored content."""
+    from ..core.notebook_snapshot import NotebookSnapshot
+
+    old_snapshot, new_snapshot = NotebookSnapshot.read(old), NotebookSnapshot.read(new)
+    return bool(old_snapshot and new_snapshot
+                and old_snapshot.authored_fingerprint == new_snapshot.authored_fingerprint)
+
+
+def _convert_py_to_notebook(
+    module_path: Path,
+    venv_path: Path,
+    console,
+    *,
+    student: bool = False,
+    release_tier: Optional[str] = None,
+    project_root: Optional[Path] = None,
+    destination: Optional[Path] = None,
 ) -> bool:
     """Convert src/<module>.py to modules/<module>.ipynb using jupytext.
+
+    ``destination`` is where the notebook is written instead (the caller moves
+    it into modules/).
 
     ``student=False`` and ``release_tier=None`` (``tito dev export``) keeps the full
     reference, solution markers included, so the package build matches the source of truth.
@@ -197,7 +358,7 @@ def convert_py_to_notebook(
 
     ``project_root`` defaults to the tinytorch checkout this module lives in.
     """
-    project_root = Path(project_root) if project_root is not None else Path(__file__).resolve().parents[2]
+    project_root = Path(project_root) if project_root is not None else _PROJECT_ROOT
     module_path = module_path if module_path.is_absolute() else project_root / module_path
     module_name = module_path.name
     dev_file = module_path / f"{module_name}.py"
@@ -209,6 +370,7 @@ def convert_py_to_notebook(
     modules_dir = project_root / "modules" / module_name
     modules_dir.mkdir(parents=True, exist_ok=True)
     notebook_file = modules_dir / f"{short_name}.ipynb"
+    destination = Path(destination) if destination is not None else notebook_file
 
     # Copy static diagram assets (SVGs, PNGs) from source to modules directory
     for asset in dev_file.parent.glob("*"):
@@ -227,8 +389,17 @@ def convert_py_to_notebook(
         venv_jupytext = resolve_venv_tool("jupytext", venv_path)
 
         if venv_jupytext != "jupytext":
-            test_result = subprocess.run([venv_jupytext, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if test_result.returncode == 0:
+            # A venv jupytext that hangs on --version is as unusable as one that
+            # errors: fall back to the system copy in both cases, rather than
+            # letting the conversion's timeout handler below report it.
+            try:
+                probe_ok = subprocess.run(
+                    [venv_jupytext, "--version"], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=timeouts.QUICK,
+                ).returncode == 0
+            except subprocess.TimeoutExpired:
+                probe_ok = False
+            if probe_ok:
                 jupytext_path = venv_jupytext
                 console.print(f"[dim]🔧 Using venv jupytext: {venv_jupytext}[/dim]")
             else:
@@ -241,15 +412,16 @@ def convert_py_to_notebook(
         apply_tier = tier is not None
 
         with tempfile.TemporaryDirectory(prefix="tito-notebook-") as tmp:
-            # If applying a release tier, convert beside the target first so
-            # raw un-processed files never sit in modules/.
-            output_file = Path(tmp) / notebook_file.name if apply_tier else notebook_file
+            # Convert in a temporary folder first, so raw un-processed files never
+            # sit in modules/ and nothing is written there until it is complete.
+            output_file = Path(tmp) / notebook_file.name
             console.print(f"[dim]⚙️  Running: {jupytext_path} --to ipynb {dev_file.name} --output {output_file}[/dim]")
             result = subprocess.run(
                 [jupytext_path, "--to", "ipynb", str(dev_file), "--output", str(output_file)],
                 capture_output=True,
                 text=True, encoding="utf-8", errors="replace",
                 cwd=project_root,
+                timeout=timeouts.CONVERT,
             )
 
             if result.returncode != 0:
@@ -258,10 +430,12 @@ def convert_py_to_notebook(
                     console.print(f"[red]Error: {result.stderr.strip()}[/red]")
                 return False
 
-            if apply_tier and not _write_student_notebook(output_file, notebook_file, console, release_tier=tier):
+            if not apply_tier:
+                shutil.copyfile(output_file, destination)
+            elif not _write_student_notebook(output_file, destination, console, release_tier=tier):
                 return False
 
-        validation = validate_notebook_integrity(notebook_file)
+        validation = validate_notebook_integrity(destination)
         if not validation["valid"]:
             console.print("[red]❌ Generated notebook has integrity issues:[/red]")
             for issue in validation["issues"]:
@@ -280,10 +454,14 @@ def convert_py_to_notebook(
         )
         return True
 
+    except subprocess.TimeoutExpired:
+        console.print(f"[red]❌ Jupytext did not finish within {timeouts.CONVERT}s and was stopped.[/red]")
+        console.print("[dim]Try again, or raise the limit: TITO_TIMEOUT_CONVERT=600[/dim]")
+        return False
     except FileNotFoundError:
         console.print(
             f"[red]❌ Jupytext not found at '{jupytext_path}' and not on PATH.[/red]\n"
-            f"[dim]It may still be installed inside your venv ({venv_bin_dir}) — "
+            f"[dim]It may still be installed inside your venv ({venv_path}) — "
             f"activate your virtual environment, or run: tito setup[/dim]"
         )
         return False
@@ -314,16 +492,20 @@ def find_source_file_for_export(exported_file: Path) -> str:
     return "src/[unknown]/[unknown].py"
 
 
-def add_autogenerated_warnings(console) -> None:
-    """Inject DO NOT EDIT headers into generated package files."""
+def add_autogenerated_warnings(console, files: Optional[List[Path]] = None) -> None:
+    """Inject DO NOT EDIT headers into generated package files.
+
+    ``files`` (paths under tinytorch/) limits this to the files just exported;
+    by default every package file is stamped.
+    """
     console.print("[yellow]🔧 Adding DO NOT EDIT warnings to all exported files...[/yellow]")
     tinytorch_path = Path("tinytorch")
     if not tinytorch_path.exists():
         return
 
     files_updated = 0
-    for py_file in tinytorch_path.rglob("*.py"):
-        if py_file.name == "__init__.py":
+    for py_file in tinytorch_path.rglob("*.py") if files is None else files:
+        if py_file.name == "__init__.py" or not py_file.is_file():
             continue
         # tinytorch/extensions/ and tinytorch/models/ are hand-written and
         # tracked in git, not exported from src/; stamping them "DO NOT EDIT"
@@ -380,7 +562,7 @@ def ensure_writable_target(export_target: str) -> None:
     """Ensure target file is writable before export."""
     if export_target == "unknown":
         return
-    target_file = Path("tinytorch") / (export_target.replace(".", "/") + ".py")
+    target_file = export_file_path(export_target)
     if target_file.exists():
         try:
             target_file.chmod(target_file.stat().st_mode | stat.S_IWUSR)

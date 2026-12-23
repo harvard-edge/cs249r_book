@@ -11,12 +11,14 @@ The volume's accent color is read from the book itself, `books/volN/tex/theme-co
     python3 books/shared/studysheet/build.py                  # every sheet
     python3 books/shared/studysheet/build.py vol1             # one volume
     python3 books/shared/studysheet/build.py path/to/x_studysheet.tex
-PDFs go to books/_build/studysheets/volN/.
+    python3 books/shared/studysheet/build.py --release 0.2.0 vol1   # print the release version
+PDFs go to books/_build/studysheets/volN/. Without --release, a sheet says "development copy".
 
 Publishing (the studysheets-*.yml workflows; no LaTeX needed for --manifest or --live-volumes):
 
     build.py --stage DIR [volN ...]   # after a build: flat volN_<stem>_studysheet.pdf files plus one
-                                      # MLSysBook-StudySheets-VolN.pdf per volume, in book order
+                                      # MLSysBook-StudySheets-VolN.pdf per volume, in book order;
+                                      # with --release, fails unless every page prints that version
     build.py --manifest PATH          # the book's chapter -> sheet URL map (HTML pre-render)
     build.py --live-volumes           # print LIVE_VOLUMES for the workflows
 
@@ -30,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -38,11 +41,12 @@ BOOKS = ROOT / "books"
 INCLUDES = BOOKS / "shared" / "_includes"
 OUT = BOOKS / "_build" / "studysheets"
 MIN_FREE_PT = 24.0            # every column ends with at least this much free space (studysheet.md)
-MAX_IDEA_LINES = 3           # each key idea at most 3 printed lines (studysheet.md)
+MAX_IDEA_LINES = 4           # each key idea at most 4 printed lines (studysheet.md)
 
 # Volumes whose sheets are published live. Matches LIVE_VOLUMES in slides-publish-live.yml and the
 # release gate in shared/config/site-head.html (Volumes III and IV staging-only, 2026-10-23).
 # To release a volume, add it here; the workflows read this list through --live-volumes.
+# A volume not listed is a draft: its sheets and their links are marked DRAFT.
 LIVE_VOLUMES = ("vol1", "vol2")
 VOLUMES = ("vol1", "vol2", "vol3", "vol4")
 RELEASES = "https://github.com/harvard-edge/cs249r_book/releases/download"
@@ -80,8 +84,13 @@ def numbers(tex: Path) -> None:
 
 
 def ensure_macros() -> None:
-    if not (INCLUDES / "_macros.tex").exists():
-        subprocess.run([sys.executable, str(ROOT / "tools" / "build_notation.py")], cwd=ROOT, check=True)
+    macros = INCLUDES / "_macros.tex"
+    builder = ROOT / "tools" / "build_notation.py"
+    yaml_dir = ROOT / "mlsysim" / "mlsysim" / "notation" / "data"
+    inputs = [builder, *yaml_dir.glob("*.yaml")]
+    stale = (not macros.exists()) or any(p.exists() and p.stat().st_mtime > macros.stat().st_mtime for p in inputs)
+    if stale:
+        subprocess.run([sys.executable, str(builder)], cwd=ROOT, check=True)
 
 
 def chapter_url(tex: Path) -> str:
@@ -96,10 +105,26 @@ def chapter_url(tex: Path) -> str:
     return f"{base.rstrip('/')}/{chapter}/{chapter}.html"
 
 
-def compile_tex(tex: Path, out: Path, volume: int) -> dict:
+def is_draft(volume: int) -> bool:
+    """A sheet of an unreleased volume is a draft; studysheet.cls marks both of its pages."""
+    return f"vol{volume}" not in LIVE_VOLUMES
+
+
+def release_version(text: str) -> str:
+    """Accept a bare X.Y.Z (or X.Y.Z-suffix), the form _release-prepare.yml computes."""
+    if not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", text):
+        raise argparse.ArgumentTypeError(f"{text!r} is not a version such as 0.2.0")
+    return text
+
+
+def compile_tex(tex: Path, out: Path, volume: int, release: str | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "TEXINPUTS": f"{tex.parent}//:{HERE}//:{INCLUDES}//:"}
-    first_line = rf"\def\SheetAccent{{{accent(volume)}}}\def\SheetURL{{{chapter_url(tex)}}}\input{{{tex.name}}}"
+    draft = r"\def\SheetDraft{}" if is_draft(volume) else ""
+    version = (rf"\def\SheetRelease{{{release}}}\def\SheetReleaseDate{{{datetime.now(timezone.utc):%B %Y}}}"
+               if release else "")
+    first_line = (rf"\def\SheetAccent{{{accent(volume)}}}\def\SheetURL{{{chapter_url(tex)}}}"
+                  rf"{draft}{version}\input{{{tex.name}}}")
     subprocess.run(["lualatex", "-interaction=nonstopmode", "-halt-on-error", f"-jobname={tex.stem}",
                     f"-output-directory={out}", first_line], cwd=tex.parent, capture_output=True, text=True, env=env)
     logf = out / f"{tex.stem}.log"
@@ -129,11 +154,11 @@ def problems(rep: dict) -> list[str]:
     return out + [f"overfull box {x:.1f} pt" for x in rep["overfull"] if x > 1.0]
 
 
-def build(tex: Path) -> dict:
+def build(tex: Path, release: str | None = None) -> dict:
     volume = volume_of(tex)
     numbers(tex)
     ensure_macros()
-    return compile_tex(tex, OUT / f"vol{volume}", volume)
+    return compile_tex(tex, OUT / f"vol{volume}", volume, release)
 
 
 def asset_name(tex: Path) -> str:
@@ -194,14 +219,15 @@ def volume_url(vol: str) -> str:
 
 
 def write_manifest(path: Path) -> None:
-    """Per volume: chapter folder -> {"url"} (the line under each chapter title), and "_volume": the
+    """Per volume: chapter folder -> {"url", "draft"} (the line under each chapter title), and "_volume": the
     combined PDF plus every sheet in book order with its title and part (the Study Sheets page)."""
     import json
     manifest = {}
     for vol in VOLUMES:
         order, parts = book_order(vol), book_parts(vol)
-        entry = {t.parent.name: {"url": sheet_url(t)} for t in order}
-        entry["_volume"] = {"url": volume_url(vol), "count": len(order), "pages": 2 * len(order),
+        draft = is_draft(int(vol[3:]))
+        entry = {t.parent.name: {"url": sheet_url(t), "draft": draft} for t in order}
+        entry["_volume"] = {"url": volume_url(vol), "draft": draft, "count": len(order), "pages": 2 * len(order),
                             "sheets": [{"chapter": t.parent.name, "title": chapter_title(t),
                                         "part": parts.get(t.parent.name, ""), "url": sheet_url(t)}
                                        for t in order]}
@@ -211,8 +237,16 @@ def write_manifest(path: Path) -> None:
     print(f"build.py: {sum(e['_volume']['count'] for e in manifest.values())} study sheets -> {path}")
 
 
-def stage(dest: Path, vols: list[str]) -> None:
-    """Copy built PDFs to flat release names and combine each volume in book order."""
+def pages_without(pdf: Path, version: str) -> list[int]:
+    """Page numbers of *pdf* that do not print *version* in the footer."""
+    text = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True, capture_output=True, text=True).stdout
+    return [n for n, page in enumerate(text.split("\f")[:-1], 1) if f"Study Sheets v{version} " not in page]
+
+
+def stage(dest: Path, vols: list[str], release: str | None = None) -> None:
+    """Copy built PDFs to flat release names and combine each volume in book order.
+
+    For a release, every page must print its version, so an old build is never published under it."""
     import shutil
     dest.mkdir(parents=True, exist_ok=True)
     for vol in vols:
@@ -226,6 +260,11 @@ def stage(dest: Path, vols: list[str]) -> None:
         combined = dest / f"MLSysBook-StudySheets-Vol{vol[3:]}.pdf"
         subprocess.run(["pdfunite", *map(str, pdfs), str(combined)], check=True)
         print(f"{vol}: {len(pdfs)} sheets -> {rel(combined)}")
+    if release:
+        wrong = {p.name: n for p in sorted(dest.glob("*.pdf")) if (n := pages_without(p, release))}
+        if wrong:
+            raise SystemExit(f"pages without v{release}: {wrong}\nbuild with --release {release} first")
+        print(f"every page prints v{release}")
 
 
 if __name__ == "__main__":
@@ -234,17 +273,19 @@ if __name__ == "__main__":
     ap.add_argument("--manifest", type=Path, help="write the book's chapter -> sheet URL manifest and exit")
     ap.add_argument("--stage", type=Path, help="stage built PDFs for a release into this folder and exit")
     ap.add_argument("--live-volumes", action="store_true", help="print the live volumes and exit")
+    ap.add_argument("--release", type=release_version, metavar="X.Y.Z",
+                    help="the release version to print on every sheet; with --stage, the version to check for")
     args = ap.parse_args()
     if args.live_volumes:
         raise SystemExit(print(" ".join(LIVE_VOLUMES)))
     if args.manifest:
         raise SystemExit(write_manifest(args.manifest))
     if args.stage:
-        raise SystemExit(stage(args.stage, args.scope or list(VOLUMES)))
+        raise SystemExit(stage(args.stage, args.scope or list(VOLUMES), args.release))
     bad = 0
     targets = [t for s in (args.scope or [None]) for t in sheets(s)]
     for tex in targets:
-        rep = build(tex)
+        rep = build(tex, args.release)
         probs = problems(rep)
         bad += bool(probs)
         print(f"{'✗' if probs else '✓'} {rel(tex)} -> {rel(rep['pdf'])}  free {rep['free']}")

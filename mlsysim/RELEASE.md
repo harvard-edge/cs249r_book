@@ -23,6 +23,12 @@ an import, registry lookup, solver call, and `mlsysim --help`. This catches
 missing packaged data and imports hidden by editable installation. Test the
 source distribution too when changing packaging rules.
 
+The source distribution includes the runnable Python examples and package tests.
+Extract the archive, install `.[dev,viz,labs,opt]`, and run `python -m pytest tests`
+from the extracted project. Tests that read the book, slides, or browser lab
+sources report a repository requirement. Run the full suite from the MLSysBook
+checkout to exercise those integrations.
+
 Before tagging, run the downstream checks in CONTRIBUTING.md. Examine changed
 scenario outputs and identify affected textbook or paper claims. Prose and
 figure corrections require their own review; a passing package suite does not
@@ -81,8 +87,8 @@ been given, tag the reviewed commit and push only that tag. For example, for
 the candidate prepared here:
 
 ```bash
-git tag -a mlsysim-v0.3.1 <reviewed-dev-commit> -m "MLSys·im 0.3.1"
-git push origin mlsysim-v0.3.1
+git tag -a mlsysim-v0.3.3 <reviewed-dev-commit> -m "MLSys·im 0.3.3"
+git push origin mlsysim-v0.3.3
 ```
 
 Pushing the tag publishes externally. Do not use it as a packaging test.
@@ -168,6 +174,11 @@ python -c "import mlsysim; print('OK', mlsysim.__version__)"
 mlsysim eval Llama3_8B H100 --batch-size 32
 deactivate
 ```
+
+For a coordinated package and website release, publish the package tag
+first. Once the PyPI verification job succeeds, run the MLSysIM live site
+workflow from that revision with `site_only` enabled. That setting reuses
+the existing release tag for the website manifest.
 
 Open <https://mlsysbook.ai/mlsysim/> in an incognito window; confirm:
 

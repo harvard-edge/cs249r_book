@@ -234,10 +234,11 @@ class Node(BaseModel):
     host_storage: Optional[Any] = None
     # Physical composition (added 2026-09-28; optional because only some node
     # datasheets publish them): NVSwitch chips on the baseboard, NVLink links
-    # per accelerator, and chassis mass.
+    # per accelerator, chassis mass, and height in rack units.
     nvswitch_count: Optional[int] = None
     nvlink_links_per_accelerator: Optional[int] = None
     mass: Optional[Quantity] = None
+    rack_units: Optional[int] = None
     metadata: Metadata = Field(default_factory=Metadata)
 
     @field_validator("mass", mode="after")

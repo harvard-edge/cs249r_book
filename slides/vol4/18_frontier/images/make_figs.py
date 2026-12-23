@@ -58,15 +58,15 @@ def closed_loop(step):
         arrow(ax, 4.6, 2.29, 3.95, 2.29, PETROL)
         arrow(ax, 4.6, 3.29, 3.95, 3.29, PETROL)
         ax.text(4.68, 2.29, 'fresh\nstate', fontsize=15, color=PETROL, va='center')
-        ax.text(4.68, 3.29, 'obser-\nvations', fontsize=15, color=PETROL, va='center')
+        ax.text(4.68, 3.29, 'sensor\ndata', fontsize=15, color=PETROL, va='center')
         ax.text(4.68, 0.49, 'only what\nsensors\ncapture', fontsize=15, color=RED, va='center', fontweight='bold')
     sp.save(fig, out(f'closed_loop_step{step}.svg'))
 
 def cell_schematic():
-    fig = plt.figure(figsize=(5.6, 3.0))
+    fig = plt.figure(figsize=(5.4, 2.5))
     ax = fig.add_axes([0, 0, 1, 1])
-    ax.set_xlim(0, 5.6)
-    ax.set_ylim(0, 3.0)
+    ax.set_xlim(-0.1, 5.3)
+    ax.set_ylim(0.1, 2.6)
     ax.axis('off')
     ax.plot([0.9, 5.2], [1.0, 1.0], color=PLANT, lw=4)
     ax.add_patch(Rectangle((0.15, 0.75), 0.75, 0.62, fc='#F8FAFC', ec=PLANT, lw=1.6))
@@ -77,8 +77,8 @@ def cell_schematic():
     ax.text(2.55, 1.61, 'carton', fontsize=12, ha='center', va='center', color=PLANT)
     ax.add_patch(Rectangle((2.3, 2.15), 0.5, 0.3, fc='white', ec=PLANT, lw=1.4))
     arrow(ax, 2.55, 2.15, 2.55, 1.8, PLANT)
-    arrow(ax, 3.15, 1.24, 3.75, 1.24, PLANT)
-    ax.text(3.45, 1.32, '1.50 m/s', fontsize=12, ha='center', color=PLANT)
+    arrow(ax, 3.2, 1.24, 4.1, 1.24, PLANT)
+    ax.text(3.65, 1.36, '1.50 m/s', fontsize=12, ha='center', color=PLANT)
     ax.add_patch(Rectangle((4.7, 1.05), 0.12, 0.6, fc='white', ec=PLANT, lw=1.4))
     ax.plot([4.6, 4.6], [0.55, 2.0], color=RED, lw=2, ls='--')
     ax.text(4.85, 1.85, 'gate', fontsize=14, color=PLANT, fontweight='bold')
@@ -145,7 +145,7 @@ def cell_ceilings():
         ax.barh(y, v, color=col, height=0.6)
         ax.text(0.03, y, f'{v:.2f} m/s', va='center', fontsize=15, fontweight='bold', color='white')
         ax.text(-0.02, y, lab, va='center', ha='right', fontsize=14, color=TEXT, fontweight='bold', linespacing=1.0)
-    ax.axvline(0.5, color=PINE, lw=2, ls='--')
+    ax.plot([0.5, 0.5], [-0.5, 3.45], color=PINE, lw=2, ls='--')
     ax.text(0.5, 3.55, '0.50 m/s mode', color=PINE, fontsize=14, ha='center', va='bottom', fontweight='bold', bbox=dict(fc='white', ec='none', pad=1))
     ax.set_xlim(0, 1.15)
     ax.set_ylim(-0.5, 3.9)
@@ -158,10 +158,11 @@ def cell_ceilings():
 
 def derate_gap():
     fig, ax = plt.subplots(figsize=(5.4, 3.0))
-    v = np.linspace(0, 2.0, 400)
+    v = np.linspace(0, 2.0, 2001)
     v_nom, v_ceil = (1.5, 0.5471828024)
     ev = np.exp(-0.5 * ((v - v_nom) / 0.12) ** 2)
-    rt = np.exp(-0.5 * ((v - 0.45) / 0.06) ** 2)
+    # Peak at the 0.50 m/s mode speed; the narrow right side keeps the tail under the ceiling.
+    rt = np.exp(-0.5 * ((v - 0.50) / np.where(v < 0.50, 0.06, 0.015)) ** 2)
     ax.fill_between(v, 0, ev, color=NAVY, alpha=0.25)
     ax.plot(v, ev, color=NAVY, lw=2.5)
     ax.fill_between(v, 0, rt, color=RED, alpha=0.2)
@@ -202,7 +203,7 @@ def friction_knee():
 
 def trl_friction():
     mu_min = 0.2039432426
-    rows = [('Concrete, dry, skid cars', 0.85), ('Concrete, wet, smooth tire', 0.52), ('Concrete, diesel, skid cars', 0.44), ('Concrete, diesel, smooth tire', 0.24), ('Asphalt, engine oil, skid cars', 0.41), ('Asphalt, engine oil, smooth tire', 0.01)]
+    rows = [('Concrete, dry, treaded tire', 0.85), ('Concrete, wet, smooth tire', 0.52), ('Concrete, diesel, treaded tire', 0.44), ('Concrete, diesel, smooth tire', 0.24), ('Asphalt, engine oil, treaded tire', 0.41), ('Asphalt, engine oil, smooth tire', 0.01)]
     fig, ax = plt.subplots(figsize=(5.8, 2.6))
     for i, (lab, mu) in enumerate(rows):
         y = len(rows) - 1 - i
@@ -238,10 +239,11 @@ def film_terms(step):
         ax.text(max(x, 1100.0) + 30, y, total, va='center', fontsize=12, fontweight='bold', color=RED if x > 1100.0 else PLANT, alpha=a)
     ax.plot([1100.0, 1100.0], [-0.42, 1.48], color=RED, lw=2, ls='--')
     ax.text(1100.0 + 15, 1.5, 'clear distance 1,100 mm', color=RED, fontsize=11, fontweight='bold', va='bottom')
-    legend = 'delay 173.7   ramp 182.8 (dry) / 44.8 (film)   overheads 190 mm'
-    ax.text(1300, -0.72, legend, color=PLANT, fontsize=10.5, fontweight='bold', ha='center', va='top')
+    for x, col, lab in ((0, AMBER, 'delay 173.7'), (590, PLANT, 'braking'), (1020, GRAY, 'jerk ramp'), (1530, '#64748B', 'fixed overheads 190')):
+        ax.add_patch(Rectangle((x, -0.98), 55, 0.22, fc=col, ec='none'))
+        ax.text(x + 80, -0.87, lab, color=TEXT, fontsize=11, ha='left', va='center')
     ax.set_xlim(0, 2600)
-    ax.set_ylim(-1.05, 1.85)
+    ax.set_ylim(-1.3, 1.85)
     ax.set_yticks([])
     ax.set_xticks([0, 500, 1000, 1500, 2000, 2500])
     ax.set_xticklabels(['0', '500', '1,000', '1,500', '2,000', '2,500 mm'])
@@ -270,8 +272,7 @@ def indist():
             ax.axvline(td, color=TEXT, lw=1.8, ls='--')
             ax.text(td + 0.15, 1.95, 'deadline: last moment a\nstop still ends in time', fontsize=11, color=TEXT, va='top')
         if step >= 3:
-            ax.text(8.1, 0.05, 'differs too late', fontsize=11, color=RED, ha='center', fontweight='bold')
-            ax.text(8.1, 0.96, 'no classifier beats\nidentical inputs', fontsize=10.5, color=RED, ha='center', va='center', fontweight='bold', bbox=dict(boxstyle='round,pad=0.25', fc='#FEE2E2', ec=RED, lw=1.2))
+            ax.text(8.1, 0.62, 'differs too late', fontsize=12, color=RED, ha='center', fontweight='bold')
         ax.set_xlim(0, 10)
         ax.set_ylim(-0.05, 2.0)
         ax.set_xticks([])
@@ -286,26 +287,26 @@ def overreserve():
     ax.barh(2, t_eq, color=PLANT, height=0.55)
     ax.barh(2, t_stop - t_eq, left=t_eq, color=RED, height=0.55)
     ax.text(t_eq / 2, 2, '465.6', color='white', ha='center', va='center', fontsize=12, fontweight='bold')
-    ax.text(t_eq + (t_stop - t_eq) / 2, 2, '+465.6 over', color='white', ha='center', va='center', fontsize=12, fontweight='bold')
+    ax.text(t_eq + (t_stop - t_eq) / 2, 2, '+465.6 too much', color='white', ha='center', va='center', fontsize=12, fontweight='bold')
     ax.barh(1, t_eq, color=PLANT, height=0.55)
     ax.text(t_eq + 10, 1, '465.6 ms', va='center', fontsize=12, fontweight='bold', color=PLANT)
     ax.barh(0, spare_ms, color=GRAY, height=0.55)
     ax.text(spare_ms + 10, 0, '100.8 ms', va='center', fontsize=12, fontweight='bold', color=PLANT)
-    for y, lab in ((2, 'stop time 931.2 ms'), (1, 'distance / speed'), (0, 'the whole spare')):
+    for y, lab in ((2, 'full stop time'), (1, 'distance / speed'), (0, 'time to spare')):
         ax.text(-10, y, lab, ha='right', va='center', fontsize=12, fontweight='bold', color=TEXT)
     ax.set_xlim(0, 1000)
     ax.set_ylim(-0.5, 2.5)
     ax.set_yticks([])
     ax.spines['left'].set_visible(False)
     ax.tick_params(labelsize=10)
-    ax.set_xlabel('ms at 1.3 m/s', fontsize=11)
+    ax.set_xlabel('Time at 1.3 m/s, ms', fontsize=11)
     sp.save(fig, out('overreserve.svg'))
 
 def responses(step):
-    fig = plt.figure(figsize=(5.8, 3.0))
+    fig = plt.figure(figsize=(5.8, 2.75))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 5.8)
-    ax.set_ylim(0, 3.0)
+    ax.set_ylim(0.2, 2.95)
     ax.axis('off')
     box(ax, 0.05, 1.95, 1.9, 0.95, '#FEF3C7', AMBER)
     ax.text(1.0, 2.42, 'Can an admissible\nprobe separate the\nstates in time?', fontsize=12.5, ha='center', va='center', color=TEXT, fontweight='bold', linespacing=1.1)
@@ -350,25 +351,6 @@ def latch_bars():
     ax.set_xlabel('Peak latch force, torque removed at 15 N', fontsize=13)
     sp.save(fig, out('latch_bars.svg'))
 
-def thumb_register():
-    fig, ax = plt.subplots(figsize=(2.0, 1.0))
-    for i in range(3):
-        for j, col in enumerate((RED, AMBER, NERVE, NAVY)):
-            ax.add_patch(Rectangle((j * 1.05, 2 - i), 0.95, 0.8, fc=col, alpha=0.25 + 0.15 * j, ec='none'))
-    ax.set_xlim(-0.05, 4.2)
-    ax.set_ylim(-0.1, 2.9)
-    ax.axis('off')
-    sp.save(fig, out('thumb_register.svg'))
-
-def thumb_gaps():
-    fig, ax = plt.subplots(figsize=(2.0, 1.0))
-    for (x, y), col in zip(((0, 1), (1.1, 1), (0, 0), (1.1, 0)), (RED, AMBER, NAVY, PLANT)):
-        ax.add_patch(FancyBboxPatch((x, y), 1.0, 0.85, boxstyle='round,pad=0,rounding_size=0.08', fc='white', ec=col, lw=2.5))
-    ax.set_xlim(-0.1, 2.2)
-    ax.set_ylim(-0.1, 1.95)
-    ax.axis('off')
-    sp.save(fig, out('thumb_gaps.svg'))
-
 def main():
     for k in (1, 2):
         closed_loop(k)
@@ -388,7 +370,5 @@ def main():
     for k in (1, 2):
         responses(k)
     latch_bars()
-    thumb_register()
-    thumb_gaps()
 if __name__ == '__main__':
     main()

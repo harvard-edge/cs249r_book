@@ -228,7 +228,8 @@
       \begin{minipage}{#1}
         \centering
         {\small\textcolor{lightgray}{\MakeUppercase{\mlsysvolume{} \textbar{} \mlsyschapter}}}\\[0.4cm]
-        {\fontsize{30}{36}\selectfont\bfseries\textcolor{mlsysaccent}{\insertsectionhead}}\\[0.5cm]
+        % The \par keeps the 36 pt line spacing when a title needs two lines.
+        {\fontsize{30}{36}\selectfont\bfseries\color{mlsysaccent}\insertsectionhead\par}\vspace{0.5cm}
         {\color{mlsysaccent}\rule{3cm}{1.2pt}}%
         \ifx\mlsys@divq\@empty\else\\[0.45cm]{\large\textcolor{darktext}{\mlsys@divq}}\fi
         \ifx\mlsys@divread\@empty\else\\[0.35cm]{\small\textcolor{midgray}{Read: \mlsys@divread}}\fi
@@ -360,6 +361,19 @@
 \newcommand{\Rpeak}{R_{\text{peak}}}
 \newcommand{\Llat}{L_{\text{lat}}}
 \newcommand{\Ttotal}{T_{\text{total}}}
+
+% --- Release version ---
+% `make stamp VERSION=X.Y.Z` writes assets/release.tex (not committed), which
+% defines \mlsysrelease and \mlsysreleasedate. The publish workflow runs it, so
+% the file properties of every released deck, notes PDF, and PowerPoint file say
+% which release it came from. Without that file the properties say "development
+% copy". Nothing is printed on the slides or the notes.
+\InputIfFileExists{../../assets/release.tex}{}{}
+\ifdefined\mlsysrelease
+  \subject{Machine Learning Systems lecture slides, v\mlsysrelease{} (\mlsysreleasedate)}
+\else
+  \subject{Machine Learning Systems lecture slides, development copy}
+\fi
 
 % --- Title slide (numbered) ---
 \newcommand{\mlsystitle}[3]{%
@@ -521,6 +535,38 @@
         \centering\footnotesize\textcolor{midgray}{[Missing image]}}}}}}
 \AtBeginDocument{\providecommand{\safeimg}{\mlsys@safeimg}}
 
+% --- Alternative text for pictures -------------------------------------------
+%     \mlsysalt{name}{text} describes the picture file <name> (no extension) for
+%     students who use a screen reader. A deck keeps its descriptions in
+%     images/alt.tex; the shared photos and kit figures keep theirs beside them.
+%     Every \includegraphics of a described file, in any macro, carries its text
+%     in the PDF, and scripts/pdf2pptx.py copies it into the PowerPoint file.
+\newcommand{\mlsysalt}[2]{\expandafter\xdef\csname mlsysalt@\detokenize{#1}\endcsname{\detokenize{#2}}}
+\AtBeginDocument{%
+  \InputIfFileExists{\mlsysphotos/alt.tex}{}{}%
+  \InputIfFileExists{\mlsyskit/alt.tex}{}{}%
+  \InputIfFileExists{images/alt.tex}{}{}}
+\ExplSyntaxOn
+\str_new:N \l__mlsys_alt_str
+\cs_new_protected:Npn \mlsys_alt_begin:n #1
+  { \str_set_convert:Nenn \l__mlsys_alt_str {#1} { utf8 } { utf16be/hex }
+    \pdfliteral page { /Span~<</Alt~<FEFF \l__mlsys_alt_str >>>~BDC } }
+\cs_generate_variant:Nn \str_set_convert:Nnnn { Ne }
+\cs_new_protected:Npn \mlsys_alt_end: { \pdfliteral page { EMC } }
+\cs_set_eq:NN \mlsysaltbegin \mlsys_alt_begin:n
+\cs_set_eq:NN \mlsysaltend \mlsys_alt_end:
+\ExplSyntaxOff
+\let\mlsys@Ginclude\Ginclude@graphics
+\newcommand{\mlsys@altkey}{}
+\renewcommand{\Ginclude@graphics}[1]{%
+  \begingroup\filename@parse{#1}\xdef\mlsys@altkey{\detokenize\expandafter{\filename@base}}\endgroup
+  \ifcsname mlsysalt@\mlsys@altkey\endcsname
+    \leavevmode\mlsysaltbegin{\csname mlsysalt@\mlsys@altkey\endcsname}%
+    \mlsys@Ginclude{#1}\mlsysaltend
+  \else
+    \wlog{mlsys: no description for picture \mlsys@altkey}%
+    \mlsys@Ginclude{#1}\fi}
+
 % --- Image credit: small gray line at the bottom left, above the footer ---
 \newcommand{\mlsyscredit}[1]{%
   \begin{tikzpicture}[remember picture, overlay]
@@ -578,19 +624,8 @@
   \par\vspace{0.22cm}%
 }
 % Quiet italic margin cue inside \note{...}: \notecue{Check}{...}, \notecue{Watch for}{...}, \notecue{Next}{...}
-% \notecue{Teach}{...} holds instructor-only classroom mechanics (votes, pair
-% timing, what to say when the slide is skipped). The student notes build
-% (\def\mlsysstudentnotes{}) drops it; every other build shows it in gray.
-\def\mlsys@teachcue{Teach}
 \newcommand{\notecue}[2]{%
-  \def\mlsys@cuename{#1}%
-  \ifx\mlsys@cuename\mlsys@teachcue
-    \ifdefined\mlsysstudentnotes\else
-      \par\vspace{0.14cm}\noindent{\color{midgray}\textit{\textbf{In class:}}~#2}%
-    \fi
-  \else
-    \par\vspace{0.14cm}\noindent{\textit{\textbf{\textcolor{mlsysaccentdark}{#1:}}}}~#2%
-  \fi
+  \par\vspace{0.14cm}\noindent{\textit{\textbf{\textcolor{mlsysaccentdark}{#1:}}}}~#2%
 }
 
 % --- Study & Presenter Notes build (make notes): Portrait US Letter, slide on top, notes below ---
@@ -654,6 +689,53 @@
       {\MakeUppercase{#1}\ \textperiodcentered\ #2};
   \end{tikzpicture}%
 }
+
+% --- The activity labels. Seven are used in every deck, and each volume's first
+%     lecture explains them once with \mlsysactivitykey.
+\newcommand{\mlsys@keyrow}[2]{%
+  \parbox[c]{2.35cm}{\raggedleft\tikz[baseline=(k.base)]\node[fill=mlsysaccent, text=white,
+    rounded corners=6pt, inner xsep=7pt, inner ysep=3pt, font=\scriptsize\bfseries] (k)
+    {\MakeUppercase{#1}};}\hspace{0.45cm}%
+  \parbox[c]{11cm}{\raggedright\normalsize #2}\par\vspace{0.1cm}}
+\newcommand{\mlsysactivitykey}{%
+  \mlsys@keyrow{Predict}{Commit to an answer before you see the result.}%
+  \mlsys@keyrow{Estimate}{Work out a rough number by hand.}%
+  \mlsys@keyrow{Vote}{Choose an answer, then compare reasons with a neighbor.}%
+  \mlsys@keyrow{Diagnose}{Find the cause that explains the evidence.}%
+  \mlsys@keyrow{Discuss}{Argue a question that has no single right answer.}%
+  \mlsys@keyrow{Recall}{Answer from memory, without looking back.}%
+  \mlsys@keyrow{Your turn}{Work a short problem on your own.}}
+
+% --- Takeaways slide: one simple picture, the topic, and one plain sentence
+%     per point, so students can connect each point to its part of the lecture.
+%     Two layouts take the same arguments, so changing the environment name
+%     changes the look. The number is how many points there are.
+%       \begin{takerows}{5}  \take{Memory}{One plain sentence.}{picture} ... \end{takerows}
+%       \begin{takecards}{4} \take{Memory}{One plain sentence.}{picture} ... \end{takecards}
+%     Rows suit five points or longer sentences; cards suit three or four short ones.
+%     The picture is \takepic{TikZ commands}, drawn on a canvas 2.6 wide and 1.0
+%     high (cm), or \takephoto{file}.
+\newcommand{\takepic}[1]{\begin{tikzpicture}[x=1cm, y=1cm, font=\scriptsize]
+  \path[use as bounding box] (0,0) rectangle (2.6,1.0); #1\end{tikzpicture}}
+\newcommand{\takephoto}[1]{\safeimg[width=2.6cm,height=1.0cm,keepaspectratio]{#1}}
+\newlength{\mlsys@takew}\newlength{\mlsys@takegap}
+\newenvironment{takerows}[1]{%
+  \setlength{\mlsys@takegap}{\ifcase#1 0cm\or 0.6cm\or 0.6cm\or 0.55cm\or 0.36cm\else 0.17cm\fi}%
+  \newcommand{\take}[3]{\noindent\hspace*{0.15cm}%
+    \parbox[c][1.02cm][c]{2.6cm}{\centering ##3}\hspace{0.5cm}%
+    \parbox[c][1.02cm][c]{2.35cm}{\raggedright\small\bfseries\textcolor{mlsysaccent}{##1}}\hspace{0.2cm}%
+    \parbox[c][1.02cm][c]{8.9cm}{\raggedright\small ##2}\par\vspace{\mlsys@takegap}}%
+  \setlength{\parskip}{0pt}}{\vspace{-\mlsys@takegap}}
+\newenvironment{takecards}[1]{%
+  \setlength{\mlsys@takew}{\dimexpr(\textwidth-0.05cm-0.45cm*(#1-1))/#1\relax}%
+  \newcommand{\mlsys@takesep}{}%
+  \newcommand{\take}[3]{\mlsys@takesep\renewcommand{\mlsys@takesep}{\hspace{0.45cm}}%
+    \begin{minipage}[t]{\mlsys@takew}\centering
+      \parbox[c][1.5cm][c]{\linewidth}{\centering\scalebox{1.25}{##3}}\\[0.25cm]
+      {\normalsize\bfseries\textcolor{mlsysaccent}{##1}}\\[0.2cm]
+      \parbox[t]{\linewidth}{\centering\small ##2}%
+    \end{minipage}\ignorespaces}%
+  \setlength{\parskip}{0pt}\noindent\ignorespaces}{\par}
 
 % --- Course-thread strip (Volume I goals slide): the dual mandate's two
 %     halves and the iron law's three factors; 1 fills a part this lecture

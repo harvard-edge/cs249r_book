@@ -1,17 +1,15 @@
 """Persistent accept-list for editorially reviewed scanner exceptions.
 
-Pass 16 — Item A (the highest-leverage Pass 16 change).
-
 Context
 -------
-The mechanism was introduced because the Pass 15 h3_titlecase scanner's
+The mechanism was introduced because the h3_titlecase scanner's
 multi-cap-token heuristic over-flags any
 heading that contains two or more capitalized tokens, even when the capitals
 are proper nouns, acronyms, named principles (Amdahl's Law), legislation
 (EU AI Act), D·A·M / C³ taxonomy axis labels, or the first word after a
-colon (CMS 8.158). Pass 15 manually walked all 626 vol1 + 747 vol2 hits,
-fixed the real violations, and left behind 22 vol1 + 53 vol2 entries that
-are editorially correct per book-prose-merged.md §10.9. Without a durable
+colon (CMS 8.158). A review of all 626 vol1 + 747 vol2 hits
+fixed the real violations and left behind 22 vol1 + 53 vol2 entries that
+are editorially correct per MIT Press style §10.9. Without a durable
 mechanism, those 75 known-good hits re-appear as "open" in every future
 scan, drowning the signal from any new category the scanner gains.
 
@@ -61,21 +59,17 @@ See `accepted_fps.json`. Top-level is a JSON object:
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from audit.ledger import Issue, Ledger, STATUS_ACCEPTED
+from audit._project_config import REPO_ROOT, resolve_baseline_path
+from audit.ledger import Ledger, STATUS_ACCEPTED
 
 SCHEMA_VERSION = 1
 
-# Default accept-list path — next to scan.py in binder/tools/audit/.
-DEFAULT_ACCEPT_LIST = Path(__file__).resolve().parent / "accepted_fps.json"
-# Notation-specific accept-list (kept separate to avoid mixing categories).
-DEFAULT_NOTATION_ACCEPT_LIST = (
-    Path(__file__).resolve().parent / "accepted_fps_notation.json"
-)
+# Default accept-list path under books/config/binder/baselines/.
+DEFAULT_ACCEPT_LIST = resolve_baseline_path(REPO_ROOT, "accepted_fps.json")
 
 
 @dataclass(frozen=True)
@@ -127,7 +121,7 @@ def load_accept_list(path: Path) -> list[AcceptEntry]:
     """Load and validate an accept-list JSON file.
 
     Missing file is NOT an error — an empty list is returned and the
-    scanner behaves exactly as it did before Pass 16. A corrupt file IS
+    scanner behaves exactly as it did without one. A corrupt file IS
     an error and raises; we do not silently silence-failed editorial
     policy.
     """
@@ -303,7 +297,7 @@ def format_stale_warnings(result: ApplyResult, max_show: int = 10) -> list[str]:
     if len(result.stale) > max_show:
         lines.append(f"  ... and {len(result.stale) - max_show} more")
     lines.append(
-        "Remove stale entries from binder/tools/audit/accepted_fps.json "
+        "Remove stale entries from books/config/binder/baselines/accepted_fps.json "
         "if the corresponding source lines have been intentionally edited."
     )
     return lines

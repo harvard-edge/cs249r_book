@@ -539,3 +539,20 @@ test('initial dark selected deck titles retain readable phone and tablet contras
     assert.deepEqual(errors, []);
   });
 });
+
+test('a reader kept open across a release refuses mismatched Study and explains recovery', async () => {
+  await fixture(async ({page, origin}) => {
+    await page.goto(origin + '/preview/vol2/chapter/');
+    await page.getByRole('button', {name: 'Ask SocratiQ', exact: true}).click();
+    await page.route('**/study.js', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: "window.SocratiqStudy = {version:'0.0.0',open(){window.openedOldStudy = true}};",
+    }));
+    await page.getByRole('button', {name: 'Study tools', exact: true}).click();
+    const warning = page.getByText(/different versions. Reload the page/);
+    await expect(warning).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Study tools', exact: true})).toBeDisabled();
+    assert.equal(await page.evaluate(() => window.openedOldStudy), undefined);
+    await expect(page.getByRole('button', {name: 'Choose a paragraph', exact: true})).toBeEnabled();
+  });
+});

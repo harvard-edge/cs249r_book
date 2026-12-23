@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import date
 from typing import Any, Iterable
@@ -66,6 +67,15 @@ def _registry_nodes(registry_cls: type) -> Iterable[Any]:
     if not hasattr(registry_cls, "list"):
         return []
     return registry_cls.list()
+
+
+def _scalar_entries(registry_cls: type) -> Iterable[tuple[str, Any]]:
+    """Include bare registry values even when they have no display name or provenance."""
+    for key in dir(registry_cls):
+        if not key.startswith("_"):
+            value = getattr(registry_cls, key)
+            if not callable(value):
+                yield key, value
 
 
 def _validate_provenance_record(path: str, prov: Provenance | None) -> list[str]:
@@ -284,9 +294,8 @@ def audit_infra_pricing() -> list[str]:
 
 def audit_infra_capacity() -> list[str]:
     issues: list[str] = []
-    for val in _registry_nodes(Capacity):
-        if isinstance(val, Sourced):
-            issues.extend(_validate_provenance_record("Infrastructure.Capacity", val.provenance))
+    for key, val in _scalar_entries(Capacity):
+        issues.extend(_check_node(f"Infrastructure.Capacity.{key}", val))
     return issues
 
 
@@ -299,9 +308,10 @@ def audit_literature_sourced() -> list[str]:
         if hasattr(obj, "provenance"):
             issues.extend(_validate_provenance_record(f"Literature.{attr}", obj.provenance))
         elif hasattr(obj, "list"):
-            for item in _registry_nodes(obj):
-                if isinstance(item, Sourced):
-                    issues.extend(_validate_provenance_record(f"Literature.{attr}", item.provenance))
+            for key, item in _scalar_entries(obj):
+                issues.extend(_check_node(f"Literature.{attr}.{key}", item))
+        else:
+            issues.extend(_check_node(f"Literature.{attr}", obj))
     return issues
 
 
@@ -344,26 +354,17 @@ def audit_calibration_sourced() -> list[str]:
 
 
 def audit_systems_reliability() -> list[str]:
-    from mlsysim.systems.reliability import Reliability
+    from mlsysim.systems.reliability import RecoveryProfile, Reliability, ReliabilityComponent
 
     issues: list[str] = []
-    for comp in _registry_nodes(Reliability):
-        if hasattr(comp, "name"):
-            issues.extend(_check_node(f"Systems.Reliability.{comp.name}", comp))
-    recovery = Reliability.Recovery
-    for field in (
-        "heartbeat_timeout_s",
-        "reschedule_time_s",
-        "detection_time_s",
-        "restart_time_s",
-        "warmup_time_s",
-        "checkpoint_write_bw_gbs",
-    ):
-        val = getattr(recovery, field)
-        if isinstance(val, Sourced):
-            issues.extend(
-                _validate_provenance_record(f"Systems.Reliability.Recovery.{field}", val.provenance)
-            )
+    for key, entry in _scalar_entries(Reliability):
+        path = f"Systems.Reliability.{key}"
+        if isinstance(entry, (ReliabilityComponent, RecoveryProfile)):
+            for field, value in entry:
+                if value is not None and not isinstance(value, str):
+                    issues.extend(_check_node(f"{path}.{field}", value))
+        else:
+            issues.extend(_check_node(path, entry))
     return issues
 
 
@@ -377,28 +378,30 @@ def audit_tier2_book_series() -> list[str]:
     if not books_dir.is_dir():
         return []
 
-    import json
-
     valid_epistemic = {"measured", "modeled", "assumed", "constructed"}
     valid_methods = {"transcribed", "digitized", "scripted", "derived"}
     manifest_by_path: dict[str, dict] = {}
     manifest_path = books_dir / "datapackage.json"
+    issues: list[str] = []
     if manifest_path.is_file():
         try:
             pkg = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest_by_path = {
-                r["path"]: r
-                for r in pkg.get("resources", [])
-                if isinstance(r, dict) and isinstance(r.get("path"), str)
-            }
-        except Exception as exc:
-            issues_init = [f"books/datapackage.json: invalid JSON ({exc})"]
-        else:
-            issues_init = []
+            resources = pkg.get("resources") if isinstance(pkg, dict) else None
+            if not isinstance(resources, list):
+                raise ValueError("'resources' must be an array")
+            for index, resource in enumerate(resources):
+                path = resource.get("path") if isinstance(resource, dict) else None
+                if not isinstance(path, str) or not path:
+                    issues.append(f"books/datapackage.json: resource {index} lacks a path")
+                elif path in manifest_by_path:
+                    issues.append(f"books/datapackage.json: duplicate resource path {path}")
+                else:
+                    manifest_by_path[path] = resource
+        except (OSError, ValueError) as exc:
+            issues.append(f"books/datapackage.json: invalid manifest ({exc})")
     else:
-        issues_init = ["books/datapackage.json: missing Frictionless manifest"]
+        issues.append("books/datapackage.json: missing Frictionless manifest")
 
-    issues: list[str] = list(issues_init)
     for csv_path in sorted(books_dir.rglob("data/*.csv")):
         rel_parts = csv_path.relative_to(books_dir).parts
         if not rel_parts or not rel_parts[0].startswith("vol"):
@@ -448,14 +451,17 @@ def audit_tier2_book_series() -> list[str]:
         if tuple(c.name for c in series.column_schema) != series.columns:
             issues.append(f"{label}: '# Columns:' schema does not match CSV header {list(series.columns)}")
         rel_books = csv_path.relative_to(books_dir).as_posix()
-        sealed = manifest_by_path.get(rel_books)
-        if manifest_by_path and sealed is None:
+        sealed = manifest_by_path.pop(rel_books, None)
+        if sealed is None:
             issues.append(f"{label}: unsealed in books/datapackage.json")
-        elif sealed is not None:
+        else:
             if sealed.get("hash") != f"sha256:{series.file_sha256}":
                 issues.append(f"{label}: SHA-256 drifted from books/datapackage.json")
-            if (sealed.get("custom") or {}).get("data_sha256") != series.data_sha256:
+            custom = sealed.get("custom")
+            if not isinstance(custom, dict) or custom.get("data_sha256") != series.data_sha256:
                 issues.append(f"{label}: data_sha256 drifted from books/datapackage.json")
+    for path in sorted(manifest_by_path):
+        issues.append(f"books/datapackage.json: no matching book CSV for {path}")
     return issues
 
 

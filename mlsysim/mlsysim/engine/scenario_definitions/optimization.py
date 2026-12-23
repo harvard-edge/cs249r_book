@@ -176,7 +176,7 @@ class ClusterTrainingTimeScenario(BaseScenario):
     (compute-bound).
 
     Optional (added 2026-10-20): ``tokens_per_step`` turns the run into steps
-    (a step costs 6P FLOPs per token); ``hourly_price`` is the rental price of
+    (a step costs six FLOPs per active parameter per token); ``hourly_price`` is the rental price of
     one device for an hour. Energy is every device at its TDP for the whole run.
 
     Notes
@@ -256,23 +256,23 @@ class ClusterTrainingTimeScenario(BaseScenario):
     @property
     def training_tokens(self) -> Quantity:
         """Parameter-dominated token count implied by total training work. Equation: total FLOPs
-        divided by ``calc_transformer_training_flops(parameters, 1)``. Units: count; this
+        divided by ``calc_transformer_training_flops(effective_compute_parameters, 1)``. Units: count; this
         inverts the helper's accounting approximation.
         """
         from ...physics.transformer import calc_transformer_training_flops
 
-        per_token = calc_transformer_training_flops(self.workload.parameters, 1)
+        per_token = calc_transformer_training_flops(self.workload.effective_compute_parameters, 1)
         return Q_((self.workload.training_ops / per_token).to("").magnitude, "count")
 
     @property
     def step_operations(self) -> Quantity:
         """Parameter-dominated work for the stated tokens per step. Equation:
-        ``mlsysim.physics.transformer.calc_transformer_training_flops(parameters,
+        ``mlsysim.physics.transformer.calc_transformer_training_flops(effective_compute_parameters,
         tokens_per_step)``. Units: TFLOPs; attention-over-context is excluded by the helper.
         """
         from ...physics.transformer import calc_transformer_training_flops
 
-        return calc_transformer_training_flops(self.workload.parameters, self.tokens_per_step).to("TFLOP")
+        return calc_transformer_training_flops(self.workload.effective_compute_parameters, self.tokens_per_step).to("TFLOP")
 
     @property
     def step_time(self) -> Quantity:
@@ -513,6 +513,7 @@ class SingleNodeInferenceScenario(BaseScenario):
     batch_size: int = 1
     precision: Optional[str] = None  # None: the solver's default
     efficiency: Optional[float] = None
+    rate_substitution: Optional[str] = None  # format whose registered rate stands in for `precision`; see HardwareNode.substituted_rate
 
     @property
     def result(self):
@@ -528,7 +529,8 @@ class SingleNodeInferenceScenario(BaseScenario):
             kw["precision"] = self.precision
         if self.efficiency is not None:
             kw["efficiency"] = self.efficiency
-        return SingleNodeModel().solve(self.workload, self.hardware, batch_size=self.batch_size, **kw)
+        with self.hardware.substituted_rate(self.precision, self.rate_substitution):
+            return SingleNodeModel().solve(self.workload, self.hardware, batch_size=self.batch_size, **kw)
 
     @property
     def traffic(self) -> Quantity:
@@ -549,9 +551,9 @@ class SingleNodeInferenceScenario(BaseScenario):
 
     @property
     def ridge(self) -> Quantity:
-        """Peak compute-to-bandwidth ratio of the evaluated device profile. Equation:
-        ``result.peak_flops_actual / result.peak_bw_actual``. Units: FLOPs/byte; this is the
-        peak ridge, not an efficiency-adjusted ridge.
+        """Effective compute-to-bandwidth ratio of the evaluated device profile. Equation:
+        ``result.peak_flops_actual / result.peak_bw_actual``. Units: FLOPs/byte.
+        The evaluated compute rate includes the assumed efficiency.
         """
         p = self.result
         return (p.peak_flops_actual / p.peak_bw_actual).to("flop/byte")

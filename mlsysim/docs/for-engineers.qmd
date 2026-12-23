@@ -3,25 +3,14 @@ title: "For Engineers & Researchers"
 subtitle: "Back-of-envelope estimates before provisioning hardware."
 ---
 
-MLSys·im produces quick, type-safe analytical estimates for capacity planning, hardware selection, cost modeling, and sustainability analysis, in seconds and from specifications alone. Equations are documented and tied to the relevant literature; hardware registry specs come from datasheets where available.
+Start with a workload and a candidate system. The examples below estimate which resource limits a single batch, how much memory each training component occupies, and how much work a serving replica can accept under a stated request mix.
 
----
+## Choosing what to measure
 
-## Why Use Analytical Models
-
-Before running expensive benchmarks or provisioning cloud instances, an engineer needs directional answers:
-
-- **Will this model fit in GPU memory?** Check before renting the GPU
-- **Why does training fail when inference fits?** Separate weights, gradients, optimizer state, and activations
-- **What is the expected TTFT for my LLM?** Estimate before building the serving stack
-- **How many replicas do I need for a P99 target?** Size serving capacity before benchmarking
-- **What is the MoE routing tax?** Sweep expert imbalance before choosing EP topology
-- **How many H100s do I actually need?** Model scaling efficiency before buying the cluster
-- **What will this cost per year?** TCO analysis before signing the contract
-- **How often will my training job crash?** Reliability modeling before committing to a 30-day run
-- **What is the carbon footprint of this deployment?** Quantify before the sustainability review
-
-MLSys·im answers these in microseconds using first-order equations. It does not replace profiling, but it shows *where to start profiling*.
+- **Memory.** Count weights, gradients, and optimizer state. Identify which activation or workspace allocation you still need to measure on the target runtime.
+- **Serving.** Specify prompt length, output length, batch size, and arrival rate. Compare the modeled first-token and inter-token times with separate observations from your engine.
+- **Distributed training.** Vary the parallel layout while holding the model and machine fixed. Compare modeled communication and computation with a step trace.
+- **Cost and emissions.** Carry the estimated duration into a fleet model. State the utilization, power, price, and grid assumptions used for the conversion.
 
 ::: {.callout-tip}
 ## Theory Behind the Tools
@@ -54,21 +43,22 @@ The returned `PerformanceProfile` reports latency, throughput, bottleneck classi
 
 ## LLM Serving Analysis
 
-The `ServingModel` models the two-phase LLM inference lifecycle ([Vol I · Ch 13: Model Serving](https://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_model_serving_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-13)): compute-bound prefill and memory-bound autoregressive decoding on a single device.
+The `ServingModel` models the two-phase LLM inference lifecycle ([Vol I · Ch 13: Model Serving](https://mlsysbook.ai/vol1/13_model_serving/13_model_serving.html) · [Study sheet](https://github.com/harvard-edge/cs249r_book/releases/download/studysheets-latest/vol1_model_serving_studysheet.pdf) · [Slides](https://mlsysbook.ai/slides/vol1.html#ch-13)): prefill and autoregressive decoding on a single device. Either phase can be limited by compute or memory traffic.
 
 ```{python}
 import mlsysim
 from mlsysim.solvers import ServingModel
 
+hardware = mlsysim.Hardware.Cloud.H100
 serving = ServingModel()
 fp16_res = serving.solve(
     model=mlsysim.Models.Language.Llama3_70B,
-    hardware=mlsysim.Hardware.Cloud.H100,
+    hardware=hardware,
     seq_len=4096, batch_size=1, precision="fp16",
 )
 int4_res = serving.solve(
     model=mlsysim.Models.Language.Llama3_70B,
-    hardware=mlsysim.Hardware.Cloud.H100,
+    hardware=hardware,
     seq_len=4096, batch_size=1, precision="int4",
 )
 print(f"FP16 on 1xH100 -> Feasible: {fp16_res.feasible} (Mem util: {fp16_res.memory_utilization:.0%})")
@@ -76,7 +66,7 @@ print(f"INT4 on 1xH100 -> Feasible: {int4_res.feasible} (Mem util: {int4_res.mem
 print(f"INT4 TTFT: {int4_res.ttft.to('ms'):~.1f}, ITL: {int4_res.itl.to('ms'):~.2f}, KV-cache: {int4_res.kv_cache_size.to('GB'):~.2f}")
 ```
 
-`ServingModel` immediately flags that unquantized FP16 `Llama-3.1-70B` exceeds a single 80 GB H100 (`Feasible: False`), whereas INT4 quantization fits comfortably on one H100 (or FP16 can be sharded across a multi-GPU node).
+The FP16 weights alone exceed the H100's modeled `{python} f"{hardware.memory.capacity.to('GiB'):~.0f}"`. At the same context length, the INT4 case fits. Here `precision="int4"` uses four bits for both weights and cached keys and values. A deployment with group scales or a higher-precision cache needs a separate storage estimate.
 
 ---
 
@@ -113,8 +103,10 @@ result = dist.solve(
     model=mlsysim.Models.Language.Llama3_70B,
     fleet=mlsysim.Systems.Clusters.Research_256,
     batch_size=512, precision="fp16",
-    tp_size=8, pp_size=4, microbatch_count=16
+    tp_size=8, pp_size=4, microbatch_count=16,
+    activation_recomputation=True,  # Repeat forward work to reduce stored state.
 )
+assert result.node_profile.feasible, "Training state exceeds accelerator memory."
 print(f"Scaling efficiency:  {result.scaling_efficiency:.1%}")
 print(f"DP all-reduce:       {result.dp_communication_latency.to('ms'):~.1f}")
 print(f"TP overhead:         {result.tp_communication_latency.to('ms'):~.1f}")
@@ -150,21 +142,25 @@ cap = ServingCapacityModel().solve(
     precision="int4",
 )
 
-# Step 2: Pack replicas onto 8-GPU DGX H100 nodes and compute annual TCO
-nodes_needed = math.ceil(cap.required_replicas / mlsysim.Systems.Nodes.DGX_H100.accelerators_per_node)
-serving_fleet = Fleet(
-    name="Serving Pod",
-    node=mlsysim.Systems.Nodes.DGX_H100,
-    count=nodes_needed,
-    fabric=mlsysim.Systems.Fabrics.InfiniBand_NDR,
-)
-cost = EconomicsModel().solve(
-    fleet=serving_fleet,
-    duration_days=365,
-    kwh_price=0.08,
-)
-print(f"Replicas needed: {cap.required_replicas} GPUs ({nodes_needed}x DGX H100 nodes)")
-print(f"Annual TCO:      ${cost.tco_usd:,.0f} (CapEx ${cost.capex_usd:,.0f} + OpEx ${cost.total_opex_usd:,.0f})")
+# Price a deployment only if the planner found one that meets the SLA.
+if not cap.feasible:
+    print(f"No feasible replica count for this configuration. Bottleneck: {cap.bottleneck}.")
+    print(f"Request latency before queueing: {cap.base_request_latency:~.0f}, target: {cap.target_p99_latency:~.0f}")
+else:
+    nodes_needed = math.ceil(cap.required_replicas / mlsysim.Systems.Nodes.DGX_H100.accelerators_per_node)
+    serving_fleet = Fleet(
+        name="Serving Pod",
+        node=mlsysim.Systems.Nodes.DGX_H100,
+        count=nodes_needed,
+        fabric=mlsysim.Systems.Fabrics.InfiniBand_NDR,
+    )
+    cost = EconomicsModel().solve(
+        fleet=serving_fleet,
+        duration_days=365,
+        kwh_price=0.08,
+    )
+    print(f"Replicas needed: {cap.required_replicas} GPUs ({nodes_needed}x DGX H100 nodes)")
+    print(f"Annual TCO:      ${cost.tco_usd:,.0f} (CapEx ${cost.capex_usd:,.0f} + OpEx ${cost.total_opex_usd:,.0f})")
 ```
 
 ### Choosing a training region to minimize carbon
@@ -212,7 +208,7 @@ This solver implements the Young-Daly checkpoint model ([Vol II · Ch 7: Fault T
 
 ## Writing Custom Solvers
 
-Subclass `ForwardModel` and return a frozen Pydantic result model to integrate cleanly with pipelines and differential explainers:
+This `ForwardModel` compares device specifications by dividing the peak compute rate by thermal design power (TDP). Only positive power ratings support that ratio.
 
 ```python
 import pint
@@ -227,7 +223,9 @@ class PowerEfficiencyResult(BaseModel):
 
 class PowerEfficiencyModel(ForwardModel):
     def solve(self, hardware: HardwareNode) -> PowerEfficiencyResult:
-        flops_per_watt = (hardware.compute.peak_flops / hardware.tdp).to("TFLOPs/s/kW")
+        if hardware.tdp is None or hardware.tdp.m_as("W") <= 0:
+            raise ValueError(f"{hardware.name} needs a positive TDP.")
+        flops_per_watt = (hardware.compute.peak_flops / hardware.tdp).to("TFLOPs/s/W")
         return PowerEfficiencyResult(device=hardware.name, flops_per_watt=flops_per_watt)
 ```
 
@@ -237,7 +235,7 @@ See [Writing a Custom Solver](solver-guide.qmd#writing-a-custom-solver) for the 
 
 ## Type Safety
 
-All quantities are `pint.Quantity` objects. Unit conversions are explicit, and dimensional errors are caught at runtime:
+Times, bandwidths, and compute rates use `pint.Quantity`. The following example converts two hardware rates and attempts an incompatible conversion.
 
 ```{python}
 #| echo: true
@@ -269,10 +267,7 @@ for label, attempt in [
         print(f"{label}: {type(err).__name__}")
 ```
 
-Bytes, counts, parameters, and dollars remain dimensionless aliases, so MLSys·im
-additionally enforces **unit-family checks** at every schema boundary
-(`require_unit_family` in `mlsysim.core.types`) to keep those distinct. A
-field declared as memory bandwidth rejects a count rate, and vice versa.
+Bytes, counts, parameters, and dollars are dimensionless in this registry. Plain Pint arithmetic can therefore convert a byte rate to a count rate. MLSys·im adds unit-family checks on typed fields. For example, a device's memory bandwidth rejects a count rate. These checks do not know whether a batch counts samples per replica or across the fleet. Check the [batch convention](choosing-an-api.qmd#which-batch-size-does-the-solver-expect) for each training solver.
 
 ---
 

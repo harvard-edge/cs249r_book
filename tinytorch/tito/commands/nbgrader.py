@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+from ..core import timeouts
 import sys
 from argparse import ArgumentParser, Namespace, SUPPRESS
 from pathlib import Path
@@ -456,7 +457,14 @@ class NBGraderCommand(BaseCommand):
         notebook_up_to_date = (
             notebook_file.exists() and source_file.stat().st_mtime <= notebook_file.stat().st_mtime
         )
-        if notebook_up_to_date:
+
+        # An --exercise notebook has lost its BEGIN SOLUTION markers, so answers
+        # typed into it could not be stripped. Stage it only if every region in
+        # src/ is still marked.
+        def marked_regions(path: Path) -> int:
+            return path.read_text(encoding="utf-8", errors="replace").count(SOLUTION_BEGIN_MARKER)
+
+        if notebook_up_to_date and marked_regions(notebook_file) >= marked_regions(source_file):
             return notebook_file
 
         # Always stage into the private nbgrader cache, never into the student
@@ -538,6 +546,13 @@ class NBGraderCommand(BaseCommand):
 
             nbgrader_cells += 1
             nbgrader["schema_version"] = 3
+
+            # nbgrader scores a cell by whether it raises. The src cell only
+            # defines test_module() (MODULE_ANATOMY section 6), so without this
+            # call every submission, blank ones included, would earn its points.
+            if nbgrader.get("grade") is True and re.search(r"(?m)^def test_module\(", source):
+                source = source.rstrip("\n") + "\n\ntest_module()\n"
+                self._set_cell_source(cell, source)
 
             if has_begin_marker != has_end_marker:
                 errors.append(f"Cell {index} has mismatched BEGIN/END SOLUTION markers")
@@ -644,7 +659,7 @@ class NBGraderCommand(BaseCommand):
 
         if leaked:
             self.console.print(
-                "[red]Refusing to leave these released notebooks in place: they still "
+                "[red]Do not distribute these released notebooks: they still "
                 "contain solution regions.[/red]"
             )
             for path in leaked:
@@ -872,9 +887,14 @@ class NBGraderCommand(BaseCommand):
                 capture_output=capture_output,
                 text=True, encoding="utf-8", errors="replace",
                 env=env,
+                timeout=timeouts.TEST,
             )
         except FileNotFoundError as exc:
             return subprocess.CompletedProcess(exec_cmd, 127, "", str(exc))
+        except subprocess.TimeoutExpired:
+            # 124 is the conventional "timed out" exit code (as in coreutils timeout)
+            return subprocess.CompletedProcess(
+                exec_cmd, 124, "", f"timed out after {timeouts.TEST}s (raise it with TITO_TIMEOUT_TEST)")
 
     def _show_available_modules(self) -> None:
         modules = self._get_module_directories()

@@ -1,15 +1,13 @@
-"""Exercise the source of truth without requiring a package export."""
-from pathlib import Path
-import runpy
-
+"""Pooling regressions, run against the exported package."""
 import numpy as np
 import pytest
 
 
 @pytest.fixture(scope="module")
 def spatial():
-    source = Path(__file__).resolve().parents[2] / "src/09_convolutions/09_convolutions.py"
-    return runpy.run_path(str(source))
+    import tinytorch.core.autograd  # completes every operation with its backward half
+    from tinytorch.core import spatial as module
+    return vars(module)
 
 
 @pytest.mark.parametrize("name,expected", [
@@ -75,3 +73,15 @@ def test_batchnorm_single_image_retains_spatial_variation(spatial):
     expected = (x.data - x.data.mean()) / np.sqrt(x.data.var() + 1e-5)
     np.testing.assert_allclose(output.data, expected, atol=1e-6)
     assert np.ptp(output.data) > 1
+
+
+@pytest.mark.parametrize("integer", [np.int64, np.uint8])
+@pytest.mark.parametrize("name", ["Conv2d", "MaxPool2d", "AvgPool2d"])
+def test_numpy_integer_geometry(spatial, name, integer):
+    channels = (1, 1) if name == "Conv2d" else ()
+    layer = spatial[name](*channels, kernel_size=integer(2), stride=integer(2), padding=integer(1))
+
+    assert layer.kernel_size == layer.stride == (2, 2)
+    values = (*layer.kernel_size, *layer.stride, layer.padding)
+    assert all(type(value) is int for value in values)
+    assert layer(spatial["Tensor"](np.ones((1, 1, 6, 6)))).shape == (1, 1, 4, 4)

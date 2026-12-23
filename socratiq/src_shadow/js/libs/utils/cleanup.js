@@ -1,4 +1,5 @@
-   // Function to replace elements with a specific class name
+// Replaces loading placeholders with a network error notice when a request fails.
+// Also removes elements whose id equals the class name.
    export function replaceElementsWithErrorNotice(className, shadowEle) {
     const elements = shadowEle.querySelectorAll(`.${className}`);
 
@@ -20,7 +21,6 @@
         removeElementByHtmlId(className, shadowEle);
     }
 }
-
 
 export function removeElementByHtmlId(id, shadowEle) {
     const elementsToRemove = shadowEle.querySelectorAll(`#${id}`);

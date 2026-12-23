@@ -1,4 +1,7 @@
 import { escapeSidebarText } from '../utils/sidebar-text.js';
+
+// Sidebar of the flashcard window: the Decks and Tags dropdowns, the action
+// buttons and the progress bar. The modal draws the deck list itself.
 export class SpacedRepetitionUIHandler {
     constructor(modal) {
         this.modal = modal;
@@ -6,7 +9,6 @@ export class SpacedRepetitionUIHandler {
         this.storageHandler = modal.storageHandler;
         this.themeManager = modal.themeManager;
 
-        // Verify required elements exist
         const requiredElements = [
             '#chapterList',
             '#tagList', 
@@ -27,7 +29,6 @@ export class SpacedRepetitionUIHandler {
             throw new Error("Required UI elements not found");
         }
 
-        // Add these style properties to enable independent scrolling
         const sidebar = this.shadowRoot.querySelector('#sr-sidebar');
         if (sidebar) {
             sidebar.style.cssText = `
@@ -38,7 +39,6 @@ export class SpacedRepetitionUIHandler {
             `;
         }
 
-        // Ensure chapter list has proper overflow handling
         const chapterList = this.shadowRoot.querySelector('#chapterList');
         if (chapterList) {
             chapterList.style.cssText = `
@@ -48,7 +48,6 @@ export class SpacedRepetitionUIHandler {
             `;
         }
 
-        // Ensure tag list has proper overflow handling
         const tagList = this.shadowRoot.querySelector('#tagList');
         if (tagList) {
             tagList.style.cssText = `
@@ -64,11 +63,10 @@ export class SpacedRepetitionUIHandler {
 
     async initializeWithRetry(attempts = 0) {
         const maxAttempts = 5;
-        const delay = 200; // 200ms between attempts
+        const delay = 200;
 
         try {
             const chapters = await this.storageHandler.getAllChapters();
-            console.log("Retrieved chapters:", chapters);
             
             if (!chapters || !Array.isArray(chapters)) {
                 if (attempts < maxAttempts) {
@@ -76,8 +74,8 @@ export class SpacedRepetitionUIHandler {
                     return;
                 }
             }
-            // Don't call this.render() as it overrides the modal's renderChapters
-            // The modal will handle rendering
+            // The modal's own renderChapters draws the deck list. This class's render()
+            // would replace it.
         } catch (error) {
             if (attempts < maxAttempts) {
                 setTimeout(() => this.initializeWithRetry(attempts + 1), delay);
@@ -88,13 +86,11 @@ export class SpacedRepetitionUIHandler {
     }
 
     setupEventListeners() {
-        // Setup dropdown toggles
         const decksDropdown = this.shadowRoot.querySelector('[data-dropdown="chapters"]');
         const tagsDropdown = this.shadowRoot.querySelector('[data-dropdown="tags"]');
         const chapterList = this.shadowRoot.querySelector("#chapterList");
         const tagList = this.shadowRoot.querySelector("#tagList");
 
-        // Decks dropdown
         decksDropdown?.closest("button").addEventListener("click", () => {
             chapterList.classList.toggle("hidden");
             decksDropdown.style.transform = chapterList.classList.contains("hidden")
@@ -102,7 +98,6 @@ export class SpacedRepetitionUIHandler {
                 : "rotate(180deg)";
         });
 
-        // Tags dropdown
         tagsDropdown?.closest("button").addEventListener("click", () => {
             tagList.classList.toggle("hidden");
             tagsDropdown.style.transform = tagList.classList.contains("hidden")
@@ -110,7 +105,6 @@ export class SpacedRepetitionUIHandler {
                 : "rotate(180deg)";
         });
 
-        // Action buttons
         this.shadowRoot.querySelector('#showStats')?.addEventListener('click', () => {
             this.modal.showStats();
         });
@@ -126,7 +120,6 @@ export class SpacedRepetitionUIHandler {
             }
         });
 
-        // New card button
         this.shadowRoot.querySelector('#showAddCard')?.addEventListener('click', () => {
             const addCardForm = this.shadowRoot.querySelector('#addCardForm');
             if (addCardForm) {
@@ -152,14 +145,11 @@ export class SpacedRepetitionUIHandler {
 
         const stats = this.storageHandler.getCurrentChapterStats();
         
-        // Update progress bar
         const percentage = stats.percentage;
         progressBar.style.width = `${percentage}%`;
         
-        // Update text (removed the -1)
         progressText.textContent = `${stats.learned}/${stats.total} Cards Learned`;
 
-        // Update progress bar color based on percentage
         if (percentage >= 80) {
             progressBar.classList.add('bg-green-500');
             progressBar.classList.remove('bg-blue-500', 'bg-yellow-500');
@@ -181,7 +171,6 @@ export class SpacedRepetitionUIHandler {
 
         try {
             const chapters = await this.storageHandler.getAllChapters();
-            console.log("Retrieved chapters:", chapters);
             
             if (!Array.isArray(chapters)) {
                 console.warn("Chapters is not an array, initializing empty array");
@@ -211,7 +200,6 @@ export class SpacedRepetitionUIHandler {
                 </button>
             `).join('');
             
-            // Add "New Deck" button as the last element
             chapterList.innerHTML += `
                 <div class="mt-2">
                     <button id="newDeckBtn" class="w-full flex items-center justify-center px-3 py-2 text-sm text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-md transition-colors">
@@ -223,17 +211,16 @@ export class SpacedRepetitionUIHandler {
             console.error("Error getting chapters:", error);
         }
 
-        // Add click handlers for chapter buttons
         chapterList.querySelectorAll('button[data-chapter]').forEach(button => {
             button.addEventListener('click', async () => {
                 const chapterNum = parseInt(button.dataset.chapter);
                 const result = await this.modal.storageHandler.switchActiveChapter(chapterNum);
                 
-                // Sync modal's currentChapter with storage handler's currentChapter
+                // Keep the modal's selection in step with the storage handler.
                 if (result && result.currentChapter) {
                     this.modal.setCurrentChapter(result.currentChapter);
                 } else {
-                    // Fallback: get chapter info and sync
+                    // The storage handler returned no deck, so look it up.
                     const chapters = await this.modal.storageHandler.getAllChapters();
                     const selectedChapter = chapters.find(c => c.chapter === chapterNum);
                     if (selectedChapter) {
@@ -243,17 +230,14 @@ export class SpacedRepetitionUIHandler {
                         });
                     }
                 }
-                // Don't call this.render() as it overrides the modal's renderChapters
-                // The modal will handle re-rendering
+                // The modal redraws the deck list, not this class.
             });
         });
         
-        // Add click handler for "New Deck" button
         const newDeckBtn = chapterList.querySelector("#newDeckBtn");
         if (newDeckBtn) {
             newDeckBtn.addEventListener("click", (e) => {
                 e.preventDefault();
-                console.log("New Deck button clicked!");
                 this.modal.deckCreationHandler.showModal();
             });
         }
@@ -266,11 +250,9 @@ export class SpacedRepetitionUIHandler {
             return;
         }
 
-        // Add defensive checks for tags
         let tags;
         try {
             tags = await this.storageHandler.getAllTags();
-            console.log("Retrieved tags:", tags); // Debug log
             
             if (!Array.isArray(tags)) {
                 console.warn("Tags is not an array, initializing empty array");
@@ -308,15 +290,12 @@ export class SpacedRepetitionUIHandler {
 
         tagList.innerHTML = tagButtons.join('');
 
-        // Add click handlers
         tagList.querySelectorAll('button').forEach(button => {
             button.addEventListener('click', (e) => {
                 e.preventDefault();
                 e.stopPropagation();
                 const tag = button.dataset.tag;
-                console.log(`[UI Handler] Tag clicked: "${tag}"`);
                 if (this.modal) {
-                    console.log(`[UI Handler] Calling modal.switchTag("${tag}")`);
                     this.modal.switchTag(tag);
                 } else {
                     console.error("[UI Handler] Modal reference is missing");
@@ -325,7 +304,6 @@ export class SpacedRepetitionUIHandler {
         });
     }
 
-    // Add helper method to get card count for a tag
     async getTagCount(tag) {
         try {
             const cards = await this.storageHandler.getCardsByTag(tag);
@@ -336,11 +314,10 @@ export class SpacedRepetitionUIHandler {
         }
     }
 
-    // Update theme for all UI elements
+    // Also redraws the deck list with this class's version.
     updateTheme() {
         if (!this.themeManager) return;
         
-        // Re-render chapters and tags with new theme
         this.renderChapters();
         this.renderTags();
     }

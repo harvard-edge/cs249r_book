@@ -8,11 +8,11 @@ After the 1969 XOR crisis killed neural networks, research funding dried up for 
 a decade. Then in 1986, Rumelhart, Hinton, and Williams published the backpropagation
 algorithm for training multi-layer networks - and XOR became trivial!
 
-🎯 MILESTONE 2 PART 2: THE SOLUTION (After Modules 01-08)
+🎯 MILESTONE 2 PART 2: THE SOLUTION (After Modules 01-07)
 Watch a multi-layer network SOLVE the "impossible" XOR problem that stumped AI for
 17 years. The secret? Hidden layers + backpropagation (which YOU just built!).
 
-✅ REQUIRED MODULES (Run after Module 08):
+✅ REQUIRED MODULES (Run after Module 07):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Module 01 (Tensor)        : YOUR data structure with autodiff
   Module 02 (Activations)   : YOUR ReLU and Sigmoid (non-linearity!)
@@ -20,7 +20,6 @@ Watch a multi-layer network SOLVE the "impossible" XOR problem that stumped AI f
   Module 04 (Losses)        : YOUR loss function
   Module 06 (Autograd)      : YOUR backpropagation through hidden layers
   Module 07 (Optimizers)    : YOUR SGD optimizer
-  Module 08 (Training)      : YOUR training loop
   (Module 05 DataLoader skipped: XOR has only 4 points, no batching needed)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 

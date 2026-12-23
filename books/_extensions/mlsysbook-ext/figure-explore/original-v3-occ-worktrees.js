@@ -273,7 +273,7 @@ const spec = {
         "shared": "shared target: h1",
         "interface": "interface revision h1",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h1",
         "worker": "caller commit c2",
         "candidate": "selection pending",
@@ -335,7 +335,7 @@ const spec = {
         "shared": "shared target: h1",
         "interface": "interface revision h1",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h1",
         "worker": "caller commit c2",
         "candidate": "candidate c2",
@@ -397,7 +397,7 @@ const spec = {
         "shared": "shared target: h1",
         "interface": "interface revision h1",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h1",
         "worker": "caller commit c2",
         "candidate": "candidate c2",
@@ -450,12 +450,12 @@ const spec = {
     },
     {
       "label": "Move the target head during review",
-      "description": "While Gate 3 checks on c2 are finishing, a concurrent writer advances the shared target branch from h1 to h2 in Panel (b). Captured head h1 no longer matches the live target head h2.",
+      "description": "While the checks on c2 finish, a concurrent writer advances the shared target from h1 to h2. The checks still describe c2. Gate 4 must compare the captured h1 with the live target.",
       "text": {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h2",
         "worker": "caller commit c2",
         "candidate": "candidate c2",
@@ -513,7 +513,7 @@ const spec = {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h2",
         "worker": "caller commit c2",
         "candidate": "candidate c2",
@@ -571,7 +571,7 @@ const spec = {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h2",
         "worker": "caller commit c2",
         "candidate": "candidate c2",
@@ -637,7 +637,7 @@ const spec = {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h2",
         "worker": "caller commit c2",
         "candidate": "candidate c3",
@@ -695,7 +695,7 @@ const spec = {
         "shared": "shared target: h2",
         "interface": "interface revision h2",
         "caller": "revised caller on h1",
-        "base": "original base h0",
+        "base": "revised base h1",
         "head": "h_head = h2",
         "worker": "caller commit c2",
         "candidate": "candidate c3",
@@ -753,8 +753,8 @@ const spec = {
         "shared": "shared target: c3",
         "interface": "interface revision h2",
         "caller": "revised caller on h1",
-        "base": "original base h0",
-        "head": "h_head = c3",
+        "base": "revised base h1",
+        "head": "merge parent h2",
         "worker": "caller commit c2",
         "candidate": "candidate c3",
         "revalidate": "revalidated h2",
@@ -821,6 +821,31 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
  const node=(tag,a={},text)=>{const n=document.createElementNS(NS,tag);Object.entries(a).forEach(([k,v])=>n.setAttribute(k,String(v)));if(text!==undefined)n.textContent=text;return n;};
  const textNodes=[...svg.querySelectorAll('text')],bindings={};
  for(const [key,b]of Object.entries(spec.slots)){const matches=textNodes.filter(n=>Number(n.getAttribute('x'))===b.x&&Number(n.getAttribute('y'))===b.y);if(matches.length!==1)throw Error('Original slot changed: '+key);bindings[key]={node:matches[0],original:matches[0].innerHTML,font:matches[0].getAttribute('font-size'),fill:matches[0].getAttribute('fill'),weight:matches[0].getAttribute('font-weight')};}
+ // The source graph depicts the first attempt. Its edges must follow the revised
+ // caller once the lesson moves from a stale read to direct selection and merge.
+ const graph = {
+   title: svg.querySelector('text[x="382"][y="28"]'),
+   stale: svg.querySelector('path[d^="M530,146 C"]'),
+   staleLabel: svg.querySelector('text[x="465"][y="145"]'),
+   targetEdge: svg.querySelector('path[d="M414,90 H535"]'),
+   targetChange: svg.querySelector('text[x="475"][y="82"]'),
+   fromHead: svg.querySelector('path[d="M564,90 H660 V145"]'),
+   fromWorker: svg.querySelector('path[d="M544,160 H645"]'),
+   selection: svg.querySelector('text[x="595"][y="151"]')
+ };
+ function updateGraph(index) {
+   const revised = index >= 3;
+   const moved = index >= 6;
+   const merge = index >= 9;
+   const preview = index === 2;
+   graph.title.textContent = revised ? '(b) Revised caller and candidate' : '(b) Clean merge, stale dependency';
+   graph.stale.style.visibility = graph.staleLabel.style.visibility = index === 1 || preview ? 'visible' : 'hidden';
+   graph.targetEdge.style.visibility = graph.targetChange.style.visibility = (index === 1 || preview || moved) ? 'visible' : 'hidden';
+   graph.targetChange.textContent = moved ? 'concurrent update' : 'interface change';
+   graph.fromHead.style.visibility = preview || merge ? 'visible' : 'hidden';
+   graph.fromWorker.style.visibility = graph.selection.style.visibility = preview || index >= 4 ? 'visible' : 'hidden';
+   graph.selection.textContent = preview ? 'merge preview' : merge ? 'staged merge' : 'select c2';
+ }
  const circles=[...svg.querySelectorAll('circle')].map(n=>({n,fill:n.getAttribute('fill'),stroke:n.getAttribute('stroke'),'stroke-width':n.getAttribute('stroke-width')}));
  const baseRects=[...svg.querySelectorAll('rect')].filter(r=>+r.getAttribute('width')<=300&&+r.getAttribute('height')<=90&&+r.getAttribute('height')>=30);
  const overlay=node('g',{class:'v3-original-overlay'});svg.append(overlay);(function(s){const vb=s.getAttribute('viewBox').trim().split(/[\s,]+/).map(Number),bg=[...s.children].find(n=>n.localName==='rect'&&n.getAttribute('fill')==='#ffffff'&&(+n.getAttribute('x')||0)===0&&(+n.getAttribute('y')||0)===0);if(bg){bg.setAttribute('y',String(vb[1]));bg.setAttribute('width',String(vb[2]));bg.setAttribute('height',String(vb[3]));}if(!s.querySelector('[data-mlsys-focus]')){const fg=document.createElementNS('http://www.w3.org/2000/svg','path');fg.setAttribute('d',`M${vb[0]+vb[2]*0.08},${vb[1]+vb[3]*0.08}h${vb[2]*0.84}v${vb[3]*0.84}h${-vb[2]*0.84}z`);fg.setAttribute('fill','none');fg.setAttribute('stroke','none');fg.setAttribute('data-mlsys-focus','');s.insertBefore(fg,s.lastElementChild||null);}})(svg);
@@ -839,7 +864,7 @@ window.MLSysFigureLessons[spec.name]=async(root,context)=>{
  function follow(x,y){active=[x,y];const scale=svg.getBoundingClientRect().width/vb.width;if(canvas.scrollWidth>canvas.clientWidth)canvas.scrollLeft=Math.max(0,x*scale-canvas.clientWidth/2);if(canvas.scrollHeight>canvas.clientHeight)canvas.scrollTop=Math.max(0,y*scale-canvas.clientHeight/2);}
  function render(i,{stage,details}){
   if(!canvas.isConnected){stage.append(canvas);details.append(cue,readout);}
-  const frame=frames()[i];packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
+  const frame=frames()[i];updateGraph(i);packet.setAttribute('visibility','hidden');markerLayer.replaceChildren();
   const prevText=i>0?Object.assign({},spec.defaults,frames()[i-1].text):null,currText=Object.assign({},spec.defaults,frame.text),drawnRects=new Set();
   const frameBox=(px,py,color='#0284c7')=>{const hits=baseRects.filter(r=>{const x=+r.getAttribute('x'),y=+r.getAttribute('y'),w=+r.getAttribute('width'),h=+r.getAttribute('height');return px>=x-6&&px<=x+w+6&&py>=y-6&&py<=y+h+6;}).sort((a,b)=>(+a.getAttribute('width')*+a.getAttribute('height'))-(+b.getAttribute('width')*+b.getAttribute('height')));if(hits[0]&&!drawnRects.has(hits[0])){drawnRects.add(hits[0]);const tr=hits[0].closest('g[transform]')?.getAttribute('transform');markerLayer.append(node('rect',Object.assign({x:hits[0].getAttribute('x'),y:hits[0].getAttribute('y'),width:hits[0].getAttribute('width'),height:hits[0].getAttribute('height'),rx:hits[0].getAttribute('rx')||4,fill:'none',stroke:color,'stroke-width':2.5},tr?{transform:tr}:{})));return true;}return false;};
   for(const [key,b]of Object.entries(bindings)){b.node.innerHTML=b.original;if(b.font)b.node.setAttribute('font-size',b.font);if(b.fill)b.node.setAttribute('fill',b.fill);else b.node.removeAttribute('fill');if(b.weight)b.node.setAttribute('font-weight',b.weight);else b.node.removeAttribute('font-weight');b.node.removeAttribute('opacity');const value=currText[key];if(value!==undefined)b.node.textContent=value;if(spec.slots[key].font)b.node.setAttribute('font-size',spec.slots[key].font);b.node.removeAttribute('textLength');if(spec.slots[key].width&&b.node.getComputedTextLength()>spec.slots[key].width)b.node.setAttribute('textLength',spec.slots[key].width);b.node.setAttribute('lengthAdjust','spacingAndGlyphs');if(prevText&&currText[key]!==prevText[key]){b.node.setAttribute('fill','#0369a1');b.node.setAttribute('font-weight','700');frameBox(spec.slots[key].x,spec.slots[key].y,'#0284c7');}}

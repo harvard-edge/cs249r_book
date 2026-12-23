@@ -1,11 +1,7 @@
 """Read the ML Systems Taxonomy that question tags refer to.
 
-The canonical single source of truth lives at ``taxonomy/taxonomy.yml``
-(governed by ``taxonomy/schema/mlsys-taxonomy.linkml.yml``), two levels above
-``staffml/vault``. When ``binder/cli`` is present in the repository checkout,
-this module delegates directly to ``binder.cli.core.field_graph.load_unified_taxonomy``
-and ``binder.cli.core.taxonomy_release.staffml_labels_payload`` so StaffML and Binder
-share a single loader, validator, and exporter implementation.
+Use the field compiler directly when the checkout includes the taxonomy
+package. The data-only fallback supports older standalone vault exports.
 """
 
 from __future__ import annotations
@@ -80,20 +76,17 @@ class Taxonomy:
         return {c: rid for rid, (row, _) in self.subjects.items() for c in row.get("concepts", [])}
 
 
-def _import_binder_core(repo_root: Path):
-    binder_cli = repo_root / "binder" / "cli"
-    if not binder_cli.is_dir():
+def _import_taxonomy_engine(repo_root: Path):
+    source = repo_root / "taxonomy"
+    if not (source / "mlsys_taxonomy.py").is_file():
         return None
-    if str(binder_cli) not in sys.path:
-        sys.path.insert(0, str(binder_cli))
-    try:
-        from core.concept_graph import ConceptGraphError  # type: ignore[import-not-found]
-        from core.field_graph import load_unified_taxonomy  # type: ignore[import-not-found]
-        from core.taxonomy_release import staffml_labels_payload  # type: ignore[import-not-found]
+    if str(source) not in sys.path:
+        sys.path.insert(0, str(source))
+    from mlsys_taxonomy.common import ConceptGraphError
+    from mlsys_taxonomy.field_graph import load_unified_taxonomy
+    from mlsys_taxonomy.vocabulary.exports import staffml_labels_payload
 
-        return load_unified_taxonomy, staffml_labels_payload, ConceptGraphError
-    except ImportError:
-        return None
+    return load_unified_taxonomy, staffml_labels_payload, ConceptGraphError
 
 
 def _validate_fallback_linkml(raw: dict[str, Any], schema_doc: dict[str, Any], unified_path: Path) -> None:
@@ -218,7 +211,7 @@ def _find_cycle(adj: dict[str, list[str]]) -> str | None:
 
 
 def _load_standalone_taxonomy(repo_root: Path, unified_path: Path) -> Taxonomy:
-    """Validate and project `taxonomy/taxonomy.yml` when `binder/cli` is not available."""
+    """Validate and project `taxonomy/taxonomy.yml` in data-only checkouts."""
     text = unified_path.read_text(encoding="utf-8")
     if any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(text, Loader=yaml.SafeLoader)):
         raise ValueError(f"{unified_path.name}: YAML anchors/aliases are not allowed")
@@ -476,9 +469,9 @@ def load_taxonomy(vault_dir: Path) -> Taxonomy | None:
     if not unified_path.exists():
         return None
 
-    binder_core = _import_binder_core(repo_root)
-    if binder_core is not None:
-        load_unified_taxonomy, _, concept_graph_error_cls = binder_core
+    taxonomy_engine = _import_taxonomy_engine(repo_root)
+    if taxonomy_engine is not None:
+        load_unified_taxonomy, _, concept_graph_error_cls = taxonomy_engine
         try:
             bundle = load_unified_taxonomy(repo_root)
         except concept_graph_error_cls as exc:
@@ -491,11 +484,11 @@ def load_taxonomy(vault_dir: Path) -> Taxonomy | None:
 
 
 def build_staffml_labels_payload(vault_dir: Path, taxonomy: Taxonomy) -> dict[str, Any]:
-    """Build the StaffML taxonomy labels payload using the canonical Binder release builder."""
+    """Build the StaffML taxonomy labels payload using the field compiler."""
     repo_root = vault_dir.parent.parent
-    binder_core = _import_binder_core(repo_root)
-    if binder_core is not None:
-        _, staffml_labels_payload, _ = binder_core
+    taxonomy_engine = _import_taxonomy_engine(repo_root)
+    if taxonomy_engine is not None:
+        _, staffml_labels_payload, _ = taxonomy_engine
         return staffml_labels_payload(taxonomy.framework, taxonomy.field)
     home = taxonomy.home
     subjects = {

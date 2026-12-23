@@ -13,11 +13,14 @@ import socket
 import webbrowser
 import uuid
 from pathlib import Path
-from typing import Optional, Dict
+from typing import TYPE_CHECKING, Optional, Dict
 import urllib.parse
 from urllib.parse import urlparse, parse_qs
 
 import certifi
+
+if TYPE_CHECKING:
+    from rich.console import Console
 
 # --- Configuration Constants ---
 API_BASE_URL = "https://tinytorch.netlify.app"

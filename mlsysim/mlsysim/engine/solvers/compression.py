@@ -557,6 +557,14 @@ class CompressionModel(ForwardModel):
     ) -> bool:
         precision_flops = hardware.compute.precision_flops
         if method == "quantization":
+            supported = hardware.compute.supported_precisions
+            if supported is not None:
+                # A device that declares its formats (TPU v1: int8, int16)
+                # supports exactly those (red-team review, 2026-12-10).
+                # Widths of 16 and up are float formats, as in the label.
+                names = {s.lower() for s in supported}
+                kind = "fp" if target_bitwidth >= 16 else "int"
+                return f"{kind}{target_bitwidth}" in names
             if target_bitwidth >= 16:
                 return True
             precision_key = f"int{target_bitwidth}" if target_bitwidth <= 8 else f"fp{target_bitwidth}"

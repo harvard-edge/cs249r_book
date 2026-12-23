@@ -1,9 +1,11 @@
+// Saves, opens and deletes chats in the tinyMLDB_chats store. A chat is stored as the
+// HTML of #message-container, and that HTML is sanitized again when the chat is opened.
+
 import DOMPurify from 'dompurify';
 import { getTopics } from "../agents/key_terms_summary.js"; 
 import { getDBInstance } from './indexDb.js';  
-import { reinitializeButtonListeners } from '../../components/quiz/create_quiz_button_grp.js'; // for previous quizzes
+import { reinitializeButtonListeners } from '../../components/quiz/create_quiz_button_grp.js';
 import { initializeAllMessageButtons } from '../../components/settings/copy_download.js'
-// import { reinitializeEditableInputs } from '../../components/markdown/markdown.js';
 import { reinitializeEditableInputs } from '../../components/markdown/streamdown_markdown.js';
 
 async function openDB(dbName = "socratiqDB", storeName = "tinyMLDB_chats") {
@@ -50,13 +52,11 @@ async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLD
 
 function extractVisibleText(element) {
   let text = '';
-  // Create a TreeWalker to walk through text nodes only
   const walker = document.createTreeWalker(
     element,
     NodeFilter.SHOW_TEXT, 
     {
       acceptNode: function(node) {
-        // Filter to exclude script and style text, and consider trimming whitespace
         if (!node.parentNode.tagName.match(/SCRIPT|STYLE/i) && node.nodeValue.trim() !== '') {
           return NodeFilter.FILTER_ACCEPT;
         }
@@ -66,81 +66,14 @@ function extractVisibleText(element) {
     false
   );
 
-  // Iterate through each text node
   let node;
   while (node = walker.nextNode()) {
-    text += node.textContent + ' '; // Collect text and add a space for separation
+    text += node.textContent + ' ';
   }
-  return text.trim(); // Trim the final string to remove any excess whitespace
+  return text.trim();
 }
 
-
-/**
- * A function that removes all non-letter characters from the input string.
- *
- * @param {string} inputString - The string to be cleaned.
- * @return {string} The cleaned string with only letters and spaces.
- */
-function cleanString(inputString) {
-  // This regular expression matches any character that is not a letter (a-z, A-Z) or space
-  return inputString.replace(/[^a-zA-Z\s]/g, '');
-}
-
-
-export async function newSaveChats(shadowEle) {
-  const element = shadowEle.getElementById("message-container");
-  const htmlContent = element.innerHTML;
-  let textOfChat = extractVisibleText(element);
-  
-  
-  let topics = getTopics(textOfChat);
-
-  topics = topics.length > 3
-  ? [ ...topics ].sort(() => 0.5 - Math.random()).slice(0, 3).join("-")
-  : topics.join("-");
-
-  if (topics.length === 0) {
-    topics = new Date().toString();
-  }
-
-  try {
-    const res = await firstTimeSaveHtmlContent(topics, htmlContent);
-    return res.id; // This returns the ID to the caller of newSaveChats
-  } catch (error) {
-    console.error("Error saving chat:", error);
-    return null; // Indicative of an error situation
-  }
-}
-
-async function getRowByKey(
-  dbName = "socratiqDB",
-  storeName = "tinyMLDB_chats",
-  key
-) {
-  const db = await openDB(dbName);
-  const transaction = db.transaction([storeName], "readonly");
-  const objectStore = transaction.objectStore(storeName);
-  const request = objectStore.get(key);
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = (event) => {
-      resolve(event.target.result); // Return the found entry
-    };
-
-    request.onerror = (event) => {
-      reject("Error in getting row: " + event.target.errorCode);
-    };
-  });
-}
-
-
-/**
- * Retrieves all rows from a specified database and store.
- *
- * @param {string} dbName - The name of the database to retrieve rows from.
- * @param {string} storeName - The name of the store within the database to retrieve rows from.
- * @return {Promise<Array>} A promise that resolves to an array of all rows retrieved from the specified store.
- */
+// Returns every row of a store. The socratiqDB database uses the shared connection.
 export async function listAllRows(dbName, storeName) {
   const db = await openDB(dbName);
   const transaction = db.transaction([storeName], "readonly");
@@ -155,7 +88,7 @@ export async function listAllRows(dbName, storeName) {
         entries.push(cursor.value);
         cursor.continue();
       } else {
-        resolve(entries); // Done iterating
+        resolve(entries);
       }
     };
 
@@ -165,7 +98,59 @@ export async function listAllRows(dbName, storeName) {
   });
 }
 
-// Helper function to validate and convert ID
+// The chat in #message-container. Opening or starting a chat replaces this object,
+// so a save that is still waiting cannot write one chat over another.
+let openChat = { id: null, waiting: 0, saved: null };
+
+// Deletions so far, and the one still running, so that a chat cannot be opened
+// while it is being deleted.
+let deletions = 0;
+let deleting = Promise.resolve();
+
+function saveNow(shadowEle, chat) {
+  // Copy the messages now, because the reader may open another chat meanwhile.
+  const messages = shadowEle.querySelector("#message-container").cloneNode(true);
+  if (chat.id === null && !messages.firstElementChild) return Promise.resolve();
+  const previous = chat.saved;
+  chat.saved = (async () => {
+    // One save at a time, so a new chat is created once and then updated.
+    await previous?.catch(() => {});
+    chat.id = await saveMessages(messages, chat.id);
+    if (chat === openChat) saveRecentIDToLocal(chat.id);
+  })();
+  return chat.saved;
+}
+
+/** Save the open chat after a pause that lets its buttons and diagrams appear. */
+export async function saveOpenChat(shadowEle) {
+  const chat = openChat;
+  chat.waiting += 1;
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  chat.waiting -= 1;
+  // A reader who left this chat meanwhile already had it saved.
+  await (chat === openChat ? saveNow(shadowEle, chat) : chat.saved);
+}
+
+function saveBeforeLeaving(shadowEle) {
+  if (!openChat.waiting) return openChat.saved?.catch(() => {});
+  return saveNow(shadowEle, openChat).catch(error => console.error("Could not save the chat:", error));
+}
+
+/**
+ * Close the open chat without saving it, if it is one the reader is deleting.
+ * It also leaves the screen, or an answer or diagram that finishes late would
+ * save it again. Both happen before any wait, so no other save can start.
+ */
+export async function forgetOpenChat(shadowEle, isDeleted = () => true) {
+  const chat = openChat;
+  if (!isDeleted(chat)) return;
+  openChat = { id: null, waiting: 0, saved: null };
+  shadowEle?.querySelector("#message-container")?.replaceChildren();
+  await chat.saved?.catch(() => {});
+}
+
+// Accepts a number, a numeric string, or an object with an id. Returns null unless the
+// id is a positive whole number.
 function validateAndConvertId(id) {
   if (id === null || id === undefined) {
     return null;
@@ -184,11 +169,10 @@ function validateAndConvertId(id) {
   return numId;
 }
 
-// Update loadChat to use the database instance
+// Saves the open chat, then replaces it with the stored one.
 export async function loadChat(shadowEle, id) {
   try {
     const validId = validateAndConvertId(id);
-    console.log('Attempting to load chat with ID:', validId);
     
     if (validId === null) {
       console.warn("Invalid chat ID:", id);
@@ -207,22 +191,31 @@ export async function loadChat(shadowEle, id) {
       return false;
     }
 
+    // First, so that opening the current chat again shows its latest answer.
+    await saveBeforeLeaving(shadowEle);
+    // Count first: another deletion can start while this one is awaited.
+    const deletionsBefore = deletions;
+    await deleting;
     const data = await dbManager.getByKey('tinyMLDB_chats', validId);
+    if (deletions !== deletionsBefore) return loadChat(shadowEle, validId);
     if (!data || !data.html_content) {
       console.warn(`No data found for chat ID: ${validId}`);
       return false;
     }
 
-    element.innerHTML = DOMPurify.sanitize(data.html_content, {
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style'],
+    // Restored chats keep quiz forms, but nothing that loads remote resources
+    // on restore or submits anywhere (a saved beacon or phishing form).
+    const messages = DOMPurify.sanitize(data.html_content, {
+      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'link', 'meta', 'base', 'video', 'audio', 'source'],
+      FORBID_ATTR: ['action', 'formaction', 'srcset', 'background'],
     });
-    
-    // Reinitialize quiz buttons after loading chat
-    const { reinitializeQuizButtons } = await import('../../components/quiz/load_quiz.js');
-    // reinitializeQuizButtons(shadowEle);
-    
+    saveBeforeLeaving(shadowEle);
+    openChat = { id: validId, waiting: 0, saved: null };
+    element.innerHTML = messages;
     saveRecentIDToLocal(validId);
 
+    const { reinitializeQuizButtons } = await import('../../components/quiz/load_quiz.js');
+    
     initializeAllMessageButtons(shadowEle);
     reinitializeEditableInputs(shadowEle);
     reinitializeButtonListeners(shadowEle);
@@ -235,13 +228,24 @@ export async function loadChat(shadowEle, id) {
   }
 }
 
-export async function deleteChat(key) {
-  try {
+// Close the open chat if it is being deleted, then run `remove` on the database.
+function deleteChats(shadowEle, remove, isDeleted) {
+  deletions += 1;
+  const closed = forgetOpenChat(shadowEle, isDeleted);
+  const previous = deleting;
+  const work = (async () => {
+    await Promise.all([closed, previous]);
     const dbManager = await getDBInstance();
-    if (!dbManager) {
-      throw new Error('Database not initialized');
-    }
-    await dbManager.delete('tinyMLDB_chats', key);
+    if (!dbManager) throw new Error('Database not initialized');
+    await remove(dbManager);
+  })();
+  deleting = work.catch(() => {});
+  return work;
+}
+
+export async function deleteChat(key, shadowEle) {
+  try {
+    await deleteChats(shadowEle, db => db.delete('tinyMLDB_chats', key), chat => chat.id === key);
     return true;
   } catch (error) {
     console.error(`Error deleting chat with key ${key}:`, error);
@@ -249,18 +253,11 @@ export async function deleteChat(key) {
   }
 }
 
-export async function clearAllRows() {
+export async function clearAllRows(shadowEle) {
   try {
-    const dbManager = await getDBInstance();
-    if (!dbManager) {
-      throw new Error('Database not initialized');
-    }
-    
-    // Get all entries and delete them one by one
-    const entries = await dbManager.getAll('tinyMLDB_chats');
-    for (const entry of entries) {
-      await dbManager.delete('tinyMLDB_chats', entry.id);
-    }
+    await deleteChats(shadowEle, async db => {
+      for (const chat of await db.getAll('tinyMLDB_chats')) await db.delete('tinyMLDB_chats', chat.id);
+    });
     return true;
   } catch (error) {
     console.error('Error clearing rows:', error);
@@ -268,24 +265,15 @@ export async function clearAllRows() {
   }
 }
 
-
-/**
- * Load the last saved row from the specified IndexedDB object store into a specified element.
- *
- * @param {Object} shadowEle - The shadow DOM element to append the content to.
- * @param {string} [storeName='tinyMLDB_chats'] - The name of the IndexedDB object store to retrieve the data from.
- * @param {string} [elementId='message-container'] - The ID of the element to load the content into.
- * @return {Promise} A promise that resolves with an object containing the ID and topic of the loaded content, or rejects with an error message.
- */
+// Opens the chat used last, or the newest saved one. Never rejects. Resolves to
+// { id }, where id is null if no chat was opened.
 export async function loadLastSavedRowIntoElement(shadowEle) {
   try {
-    // First check local storage for recent ID
     const recentId = retrieveRecentIDFromLocal();
     if (recentId !== null) {
       if (await loadChat(shadowEle, recentId)) return { id: recentId };
     }
 
-    // If no recent ID, load the last saved chat
     const db = await openDB();
     const transaction = db.transaction(["tinyMLDB_chats"], "readonly");
     const objectStore = transaction.objectStore("tinyMLDB_chats");
@@ -303,24 +291,20 @@ export async function loadLastSavedRowIntoElement(shadowEle) {
   }
 }
 
-
-/**
- * Determine and save chat based on the provided id, handling new chats accordingly.
- *
- * @param {Element} shadowEle - The shadow element containing the chat messages.
- * @param {string} id - The id of the chat.
- * @return {string} The updated or new chat id.
- */
+// Saves the messages as chat id, or as a new chat if id is null or that chat is gone.
+// Returns the id that was used. topic is the title of a new chat.
 export async function determineAndSaveChat(shadowEle, id, topic = null) {
+  return saveMessages(shadowEle.querySelector("#message-container"), id, topic);
+}
+
+async function saveMessages(element, id, topic = null) {
   try {
-    const element = shadowEle.querySelector("#message-container");
     if (!element) {
       throw new Error("Element '#message-container' not found.");
     }
 
     const htmlContent = element.innerHTML;
     
-    // Check database connection first
     const dbManager = await getDBInstance();
     if (!dbManager || !dbManager.db) {
       throw new Error('Database not properly initialized');
@@ -345,12 +329,11 @@ export async function determineAndSaveChat(shadowEle, id, topic = null) {
     return result.id;
   } catch (error) {
     console.error("Error in determineAndSaveChat:", error);
-    throw error; // Rethrow to allow proper error handling upstream
+    throw error;
   }
 }
 
-
-// Update saveChatWithId to use the new database instance
+// Updates a chat only if it still exists, so a deleted chat is not created again here.
 async function saveChatWithId(id, htmlContent) {
   if (id === null) return { success: false, id };
   const manager = await getDBInstance();
@@ -370,11 +353,7 @@ async function saveChatWithId(id, htmlContent) {
   });
 }
 
-
-/**
- * Saves the most recent ID to local storage.
- * @param {number} id - The ID to save.
- */
+// Remembers which chat to open next time, in localStorage under mostRecentID.
 export function saveRecentIDToLocal(id) {
   if (id !== null && id !== undefined) {
     try { localStorage.setItem("mostRecentID", id.toString()); }
@@ -382,74 +361,22 @@ export function saveRecentIDToLocal(id) {
   }
 }
 
-/**
- * Retrieves the most recent ID from local storage.
- * @return {number | null} The most recent ID, or null if not found.
- */
+// Returns null if no id is stored, it is not valid, or storage is blocked.
 export function retrieveRecentIDFromLocal() {
   try { return validateAndConvertId(localStorage.getItem("mostRecentID")); }
   catch { return null; }
 }
 
-
-// Function to clear message container and return null for an ID
+// Start a new, unsaved chat.
 export function clearMessageContainer(shadowEle) {
   const messageContainer = shadowEle.querySelector("#message-container");
   if (messageContainer) {
+    saveBeforeLeaving(shadowEle);
+    openChat = { id: null, waiting: 0, saved: null };
     messageContainer.innerHTML = '';
   } else {
     console.error('Message container not found');
   }
-  return undefined;
 }
 
-
-// SEARCH FEATURES /////////////////////
-////////////////////////////////////////
-
-
-export async function listAllRows_search(dbName, storeName) {
-  const db = await openDB(dbName);
-  const transaction = db.transaction([storeName], "readonly");
-  const objectStore = transaction.objectStore(storeName);
-  const request = objectStore.openCursor();
-  const entries = [];
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = (event) => {
-      const cursor = event.target.result;
-      if (cursor) {
-        entries.push(cursor.value);
-        cursor.continue();
-      } else {
-        resolve(entries); // Done iterating
-      }
-    };
-
-    request.onerror = (event) => {
-      reject("Error in listing rows: " + event.target.errorCode);
-    };
-  });
-}
-
-export async function searchChatsByText(searchText) {
-  try {
-    const dbManager = await getDBInstance();
-    if (!dbManager) {
-      throw new Error('Database not initialized');
-    }
-
-    const allChats = await dbManager.getAll('tinyMLDB_chats');
-    return allChats.filter(chat => 
-      chat.html_content.toLowerCase().includes(searchText.toLowerCase())
-    );
-  } catch (error) {
-    console.error("Error searching chats:", error);
-    return [];
-  }
-}
-
-// Usage:
-// searchChatsByText('tinyMLDB', 'tinyMLDB_chats', 'search this text')
-//   .then(matches => console.log('Found entries:', matches))
-//   .catch(error => console.error(error));
+export {listAllRows as listAllRows_search};

@@ -12,7 +12,7 @@ This is separate from the MIT Press editorial audit loop documented in
 | Layer | What | Tool / code |
 |-------|------|-------------|
 | **Source** | Explicit author intent | `fmt(x, precision=N)`, `fmt_int(x)` in QMD cells |
-| **Runtime** | Fail on bad precision at exec | `mlsysim/mlsysim/fmt.py` `_check_fmt_precision` |
+| **Runtime** | Fail on bad precision at exec | `mlsysim/mlsysim/fmt/` (`core.py` precision guards) |
 | **Static + preview + HTML** | Catch what still slips through | Scripts in this directory |
 
 ## When to use what in QMD
@@ -29,55 +29,51 @@ Run from **repo root**. Set `PYTHONPATH=mlsysim` for any script that execs
 chapter cells.
 
 ```bash
-CH=books/vol1/training/training.qmd   # example
+CH=books/vol1/08_training/08_training.qmd   # example
 
-# 1. Auto-fix fmt() guard failures (traceback line numbers)
-PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/fix_precision.py "$CH"
-
-# 2. Fix assignments that still render as *.0 in prose preview
-PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/fix_spurious_prose.py "$CH"
-
-# 3. Prose preview (fast; no Quarto build)
+# 1. Prose preview (fast; no Quarto build)
 PYTHONPATH=mlsysim python3 binder/tools/audit/fmt/audit_prose.py "$CH" --flagged-only
 
-# 4. Static fmt-family checks (suffix discipline, prefer_fmt_int, etc.)
-python3 binder/tools/audit/audit_math_canonical.py "$CH"
-# or: ./binder/binder check math --scope canonical --path "$CH"
+# 2. Static fmt-family checks (suffix discipline, prefer_fmt_int, etc.)
+./binder/binder check math --scope canonical --path "$CH"
 
-# 5. HTML render + final scan
-./binder/binder build html --vol1 vol1/training --skip-hygiene --skip-validate
+# 3. HTML render + final scan
+./binder/binder build html 08_training --vol1 --skip-hygiene --skip-validate
 python3 binder/tools/audit/fmt/audit_html.py \
-  books/_build/html-vol1/vol1/training/training.html
+  books/_build/html-vol1/chapters/08_training/vol1/08_training/08_training.html
 ```
 
 Exit code **0** = clean; **1** = findings (or exec failure for prose preview).
 
 ## Batch HTML render + audit
 
-Fast single-chapter builds overwrite `_build/html-vol1/`; the render script
-**archives** each chapter HTML before moving to the next:
+Selective chapter builds write to `books/_build/html-<vol>/chapters/<chapter>/`.
+`render_html.sh` discovers chapters dynamically across `vol1`–`vol4`, builds
+each chapter sequentially, archives the rendered page to
+`books/_build/html-audit/<vol>/<chapter>.html`, and audits it with `audit_html.py`:
 
 ```bash
 ./binder/tools/audit/fmt/render_html.sh vol1
-./binder/tools/audit/fmt/render_html.sh vol2   # extend chapter list in script
+./binder/tools/audit/fmt/render_html.sh vol2          # supports vol1–vol4 (discovered dynamically)
+./binder/tools/audit/fmt/render_html.sh vol1 --list   # print discovered chapters without building
 ```
 
 Archived output: `books/_build/html-audit/<vol>/<chapter>.html`
-
-The legacy wrapper `binder/tools/audit/render_html_audit.sh` forwards to
-this script.
 
 ## Tool reference
 
 | Script | Purpose |
 |--------|---------|
-| `fix_precision.py` | Apply fixes when `fmt()` raises `Formatting Precision Error` |
-| `fix_spurious_prose.py` | Rewrite `*_str = fmt(...)` lines whose output ends in `.0` |
+| `assess_equiv.py` | Before/after equivalence diff verifying numeric formatting migrations preserve reader-visible values |
+| `audit_fmt_usage.py` | Ground-truth inventory of every `fmt`-family call site across book chapters |
 | `audit_prose.py` | Exec cells, substitute `{python}` refs, flag spurious `.0` |
-| `audit_math_canonical.py` | Thin CLI wrapper → `cli/checks/math_canonical.py` |
+| `audit_prose_semantics.py` | Check substituted prose values against surrounding wording |
 | `audit_html.py` | Scan rendered HTML narrative for spurious `.0` |
+| `audit_lego_html.py` | Compare computed inline Python values against rendered HTML |
+| `audit_lego_rendered_prose.py` | Verify inline Python displays in rendered HTML prose context (reports under `books/_build/audit/`) |
+| `codemod_fmt.py` | Paired (cell + prose) rewrite codemod for typed-formatter migrations |
 | `spurious_zero.py` | Shared false-positive filters (prose + HTML) |
-| `render_html.sh` | Sequential build, archive, audit all chapters in a volume |
+| `render_html.sh` | Sequential build, archive, and audit of all chapters in a volume (`vol1`–`vol4`) |
 
 ## Shared filters
 
@@ -99,12 +95,33 @@ committed. Use the tools above for repeatable audits.
 
 ## Related
 
-- `mlsysim/mlsysim/fmt.py` — `fmt()`, `fmt_int()`, precision guards
+- `mlsysim/mlsysim/fmt/` — `fmt()`, `fmt_int()`, precision guards
 - [`binder/docs/LEGO_CELLS.md`](../../../docs/LEGO_CELLS.md) — inline `{python}` cell placement and review contract
-- Pre-commit: `book-check-math` (includes `canonical` scope), `book-check-code` (echo, LEGO)
+- Pre-commit: `book-check-all` (includes `math:canonical` and `code` LEGO scopes; run individually via `./binder/binder check math --scope canonical` or `./binder/binder check code`)
 
-## Backward compatibility
+## Scope of the numerical checks
 
-Thin wrappers remain at the old top-level paths (`fix_fmt_precision.py`,
-`audit_prose_preview.py`, etc.) and delegate here. Prefer the `fmt/` paths for
-new scripts and docs.
+`audit_prose.py` and `audit_prose_semantics.py` execute chapter cells and
+substitute inline Python in document order, including figure captions, footnotes, tables,
+and math. Fenced examples stay literal. JSON and text previews both return a
+nonzero exit for unresolved references. The semantic scan also fails when a
+requested source cannot be checked.
+
+`audit_lego_html.py` discovers volume pages that contain inline Python,
+including numbered chapters and front and back matter. It compares their
+computed values with archived HTML, a full-volume build, or Binder's chapter
+build. Missing HTML fails the run. The comparison preserves numeric boundaries,
+unit case, and explicit divisors. Matching text establishes that the value
+appears on the page. Repeated identical values still need a reader to confirm
+their placement. Use `audit_lego_rendered_prose.py` to test each display
+against the words immediately beside its source reference. The report
+distinguishes an absent display, a display in the wrong context, and a
+location the source wording cannot identify. Ambiguous passages and
+specialized rendered math need inspection. Incomplete coverage exits nonzero.
+
+`binder check code --scope lego-equations` checks direct division statements of
+the form `A / B = C` where each operand is a separate inline reference. It
+compares the displayed quantities, converts explicit units with MLSysIM, and
+allows the existing relative tolerance for rounded displays. A dimensional quotient needs a compatible result unit in its formatter or
+immediately after the inline reference. Surrounding verbal claims, compound
+expressions, and equations written entirely in LaTeX require separate review.

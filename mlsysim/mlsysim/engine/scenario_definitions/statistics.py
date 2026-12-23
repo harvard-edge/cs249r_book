@@ -899,12 +899,8 @@ class MeanShiftTestScenario(BaseScenario):
     def p_value(self) -> float:
         """Two-sided standard-normal tail probability at the absolute observed z-score.
 
-        Two-sided normal-tail probability of a move at least this large from noise alone.
-
-        Equation: ``2 * (1 - NormalDist().cdf(abs(z_score)))``."""
-        from statistics import NormalDist
-
-        return 2 * (1 - NormalDist().cdf(abs(self.z_score)))
+        Equation: ``erfc(abs(z_score) / sqrt(2))`` avoids subtracting a CDF near one."""
+        return _math.erfc(abs(self.z_score) / _math.sqrt(2))
 
 
 class GaussianDriftScenario(BaseScenario):
@@ -1798,10 +1794,8 @@ class HazardExposureScenario(BaseScenario):
 
 
 class MissionExposureScenario(BaseScenario):
-    """Failure-free missions of ``mission`` at ``machine``'s drive limit, with ``reset``
-    between
-    them, that bound ``hazard_rate`` at one-sided ``confidence``; and the exposure a relaxed
-    target of one failure per ``relaxed_mtbf`` needs.
+    """Whole failure-free missions needed to bound ``hazard_rate`` at one-sided
+    ``confidence``, with one reset per mission.
 
     Notes
     -----
@@ -1871,17 +1865,20 @@ class MissionExposureScenario(BaseScenario):
         return (self.hazard_rate * self.mission).to("").magnitude
 
     @property
-    def missions_needed(self) -> float:
-        """Failure-free mission count required by ``calc_zero_failure_mission_count``.
+    def missions_needed(self) -> int:
+        """Fewest complete missions that supply the required active exposure.
 
-        Equation: ``calc_zero_failure_mission_count(hazard_rate, mission, confidence)``."""
-        from ...physics.robotics.assurance import calc_zero_failure_mission_count
+        Equation: ``ceil(continuous_exposure / mission)`` under the constant hazard model.
+        The rare-event approximation for a single mission can understate this count.
+        """
+        from ...core._validation import validate_positive
 
-        return calc_zero_failure_mission_count(self.hazard_rate, self.mission, self.confidence)
+        validate_positive(self.mission, "mission")
+        return _math.ceil((self.continuous_exposure / self.mission).m_as(""))
 
     @property
     def calendar_time(self) -> Quantity:
-        """Campaign hours including reset time between the modeled missions.
+        """Campaign hours with one reset per mission, including the last.
 
         Equation: ``(missions_needed * cycle).to('hour')``."""
         return (self.missions_needed * self.cycle).to("hour")

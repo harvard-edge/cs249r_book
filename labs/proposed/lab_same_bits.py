@@ -13,7 +13,7 @@ async def _():
     if sys.platform == "emscripten":
         import micropip
         await micropip.install(["pydantic", "pint", "plotly", "pandas", "numpy"], keep_going=False)
-        await micropip.install("../../wheels/mlsysim-0.3.1-py3-none-any.whl", keep_going=False)
+        await micropip.install("../../wheels/mlsysim-0.3.3-py3-none-any.whl", keep_going=False)
         await micropip.install("../../wheels/mlsysbook_labs-0.1.0-py3-none-any.whl", keep_going=False)
     else:
         labs_dir = Path(__file__).resolve().parents[1]
@@ -341,7 +341,7 @@ def _(
         ]
         devices = []
         for _label, _hw in track_devices.items():
-            _rate = _hw.compute.precision_flops.get("int8")
+            _rate = _hw.peak_for_precision("int8", strict=True)
             devices.append({"Track": _label, "Device": _hw.name, "Listed int8 rate": f"{_rate.m_as('teraflop / second'):g} T ops/s" if _rate is not None else "Not listed"})
         return mo.vstack([intro, e_batch, e_prediction, table(rows), mo.callout(mo.md(f"**Your prediction:** {e_prediction.value}. **Measured:** integer arithmetic changes **{e_result['changed']}** users at batch {e_batch.value}, at any split. The price is agreement with the float model: **{e_quality['token_agreement']:.1%}** of tokens and {e_quality['identical_sequences']} of {e_quality['users']} full sequences match a float32 run."), kind="info"), mo.md("**Integer support on each track's device (MLSys·im registry):**"), table(devices), e_capture, saved("E"), mo.accordion({"Calculation Notes": mo.md("Hidden states are quantized per row and weights per column to int8. int32 accumulation of int8 products is exact at this width, so addition order cannot change the sum. Agreement is measured against an unbatched float32 decode of the same model.")})])
 

@@ -8,6 +8,8 @@ from pathlib import Path
 
 from rich.console import Console
 
+from binder.cli.core.cli_args import parse_exit_ok
+
 console = Console()
 
 
@@ -70,14 +72,29 @@ class AuditCommand:
         try:
             sys.argv = [str(script), *args]
             return mod.main() == 0
+        except SystemExit as exc:
+            return parse_exit_ok(exc)
         finally:
             sys.argv = old_argv
 
     def _print_help(self) -> None:
-        """Print the audit targets and usage examples."""
+        """Print the audit targets, flags, ledger path, and usage examples."""
         console.print("[bold cyan]binder audit[/bold cyan] — per-chapter build audits\n")
-        console.print("  [green]chapter-pdf[/green]  Build + audit one chapter PDF (ledger under artifacts/)")
-        console.print("  [green]chapter-html[/green] Build + audit one chapter HTML (ledger under artifacts/)\n")
+        console.print(
+            "  [green]chapter-pdf[/green]  Build + audit chapter PDFs "
+            "(ledger under books/_build/audit/)"
+        )
+        console.print(
+            "  [green]chapter-html[/green] Build + audit chapter HTML "
+            "(ledger under books/_build/audit/)\n"
+        )
+        console.print("[dim]Options (passed to chapter-pdf / chapter-html):[/dim]")
+        console.print("  [cyan]--vol1..--vol4 [CHAPTER ...][/cyan]  Scope to a volume and optional chapter(s)")
+        console.print("  [cyan]--volume VOL[/cyan]                  Explicit volume selector (vol1..vol4)")
+        console.print("  [cyan]--all[/cyan]                         Audit all chapters in selected volume(s)")
+        console.print("  [cyan]--list[/cyan]                        List auditable chapters")
+        console.print("  [cyan]--report[/cyan]                      Regenerate markdown summary table only")
+        console.print("  [cyan]--skip-build[/cyan]                  Audit archived output without rebuilding\n")
         console.print("[dim]Examples:[/dim]")
         console.print("  ./binder/binder audit chapter-pdf --vol1 training")
         console.print("  ./binder/binder audit chapter-pdf --vol1 --all")

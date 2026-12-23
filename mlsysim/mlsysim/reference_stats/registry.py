@@ -82,7 +82,7 @@ class AnomalyModel(Registry):
         name="Anomaly model latency", description="Inference latency of the TinyML anomaly detector.")
     Auc = sourced(
         0.86, pc.TINYML_ANOMALY_CASE,
-        name="Anomaly model AUC", description="Area under the ROC curve for the TinyML anomaly detector.")
+        name="Anomaly model AUC", description="Area under the ROC curve achieved by the quantized TinyML anomaly detector.")
     Energy = sourced_qty(
         516 * ureg.microjoule, pc.TINYML_ANOMALY_CASE,
         name="Anomaly model energy", description="Per-inference energy of the TinyML anomaly detector.")
@@ -180,16 +180,16 @@ class TrainingScaleProfiles(Registry):
         description="Modeled for the 175B reference job at a fixed GPT-3 batch; tensor-parallel communication is the main loss.",
     )
     Eff1024Gpu = sourced(
-        0.83,
+        0.81,
         pc.SCALING_EFFICIENCY_REFERENCE_JOB_MODELED,
         name="Scaling efficiency (1024 GPUs)",
-        description="Modeled for the 175B reference job; pipeline fill and drain become visible (~6% of step).",
+        description="Modeled for the 175B reference job; pipeline fill and drain include stage-local tensor collectives.",
     )
     Eff8192Gpu = sourced(
-        0.57,
+        0.51,
         pc.SCALING_EFFICIENCY_REFERENCE_JOB_MODELED,
         name="Scaling efficiency (8192 GPUs)",
-        description="Modeled for the 175B reference job at a fixed GPT-3 batch; pipeline bubble dominates (~33% of step). Production runs with larger batches and interleaved pipelines retain more (MegaScale).",
+        description="Modeled for the 175B reference job at a fixed GPT-3 batch; pipeline fill and drain account for the largest loss. Production runs with larger batches and interleaved pipelines retain more (MegaScale).",
     )
     # Added 2026-09-28.
     LocalComputeEfficiency = sourced(
@@ -1103,10 +1103,10 @@ class PhysicalAIRates(Registry):
         name="Current loop frequency low", description="Lower bound on motor field-oriented current control rate.")
     CurrentLoopHi = sourced_qty(25.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
         name="Current loop frequency high", description="Upper bound on motor field-oriented current control rate.")
-    GateSwitchingLo = sourced_qty(50.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
-        name="Inverter PWM switching frequency low", description="Lower bound on power MOSFET switching frequency.")
-    GateSwitchingHi = sourced_qty(200.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
-        name="Inverter PWM switching frequency high", description="Upper bound on power MOSFET switching frequency.")
+    GateSwitchingLo = sourced_qty(20.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
+        name="Inverter PWM switching frequency low", description="Lower bound on PWM switching frequency for low-voltage MOSFET and GaN robot servo drives (high-power IGBT drives run lower, about 4-20 kHz).")
+    GateSwitchingHi = sourced_qty(100.0 * ureg.kHz, pc.PHYSICAL_AI_NUMBERS,
+        name="Inverter PWM switching frequency high", description="Upper bound on PWM switching frequency for low-voltage MOSFET and GaN robot servo drives.")
 
 
 class PhysicalAIKinematics(Registry):

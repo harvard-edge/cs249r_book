@@ -1,3 +1,5 @@
+// Reads the chapter number from the page and holds the section summary store.
+// Used by injectQuizBtn.js to record each section as the quiz buttons are added.
 import { ChapterSummaryStorage } from './chapterSummaries.js'
 
 export class ChapterDataCollector {
@@ -10,40 +12,4 @@ export class ChapterDataCollector {
         return h1ChapterNumber ? h1ChapterNumber.textContent.trim() : null;
     }
 
-    async collectSectionData(section) {
-        const h2 = section.querySelector('h2.anchored');
-        if (!h2 || h2.textContent.trim().includes('Resources')) {
-            return null;
-        }
-
-        const sectionId = section.id;
-        const dataNumber = h2.getAttribute('data-number');
-        const titleText = h2.textContent.trim();
-        const content = section.textContent.trim();
-
-        return {
-            id: sectionId,
-            dataNumber,
-            title: titleText,
-            content
-        };
-    }
-
-    async processCurrentPage() {
-        const chapterNumber = this.getChapterNumber();
-        if (!chapterNumber) return;
-
-        const level2Sections = document.querySelectorAll('section.level2');
-        
-        for (const section of level2Sections) {
-            const sectionData = await this.collectSectionData(section);
-            if (sectionData) {
-                await this.storage.saveSectionSummary(
-                    chapterNumber,
-                    sectionData.id,
-                    sectionData
-                );
-            }
-        }
-    }
 }

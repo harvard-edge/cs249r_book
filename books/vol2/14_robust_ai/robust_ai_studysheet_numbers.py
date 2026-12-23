@@ -40,7 +40,7 @@ def numbers() -> dict:
     n.update(usab=fx(usa_b, 2), usac=fx(usa_c, 2), othb=fx(oth_b, 2), othc=fx(oth_c, 2),
              othdiff=fx(oth_c - oth_b, 2), othlog=fx(math.log(oth_c / oth_b), 3), othterm=fx(t_oth, 3),
              usaterm=fx(t_usa, 3), restterm=fx(t_rest, 3), psitotal=fx(p.psi, 3),
-             othgrowth=fx(oth_c / oth_b, 1), othshare=f"{100 * t_oth / p.psi:.0f}",
+             othshare=f"{100 * t_oth / p.psi:.0f}",
              psiwarn=fx(warn, 2), psicrit=fx(crit, 2))
 
     # ---- KS card + worked example (chapter: ContinuousDriftAnalysis, Scenarios.FraudAmountKs)
@@ -51,8 +51,7 @@ def numbers() -> dict:
     assert k.observed_statistic > k.critical_value
     n.update(ksalpha=fx(k.significance, 2), kscoef=fx(k.coefficient, 2), ksn=f"{k.n_reference:,}",
              ksscale=fx(k.scale, 4), kscrit=fx(k.critical_value, 3), ksd=fx(k.observed_statistic, 3),
-             ksratio=fx(k.observed_statistic / k.critical_value, 1),
-             kscoeffive=fx(float(Ops.Monitoring.KsTestCoefficient), 2))
+             ksratio=fx(k.observed_statistic / k.critical_value, 1))
 
     # Problem to finish, ASSUMED: a daily window of 1,000 against 1,000 with a smaller observed gap
     y = k.variant(name="ASSUMED: daily window", description="study sheet problem",
@@ -62,11 +61,9 @@ def numbers() -> dict:
     n.update(yn=f"{y.n_reference:,}", yd=fx(y.observed_statistic, 3), yscale=fx(y.scale, 4),
              ycrit=fx(y.critical_value, 3))
 
-    # ---- Defense-cost card (chapter: AdversarialPayback, Scenarios.PgdSevenTraining; FGSM listing)
+    # ---- Defense-cost card (chapter: AdversarialPayback, Scenarios.PgdSevenTraining)
     g = SC.PgdSevenTraining
     assert g.passes == g.attack_passes + g.update_passes
-    fgsm_passes = 1 + 2 * g.update_passes        # one attack pass, then one update over a doubled batch
-    n.update(pgdk=f"{g.attack_passes}", pgdpasses=f"{g.passes}", fgsmpasses=f"{fgsm_passes}")
     # Check yourself Q3a, ASSUMED: the team moves to PGD-10 on a run that took 5,000 accelerator-hours
     g10 = g.variant(name="ASSUMED: PGD-10", description="study sheet question", attack_passes=10)
     base_hours = 5000
@@ -82,7 +79,7 @@ def numbers() -> dict:
     assert not s.covers_box and s.radius < s.box_corner_l2
     n.update(rsp=fx(s.top_class_probability, 3), rssigma=fx(s.noise_sd, 1), rsq=fx(s.quantile, 2),
              # radius printed from the printed 0.5 x 3.09, so it reproduces exactly
-             rsr=fx(round(s.noise_sd, 1) * round(s.quantile, 2), 3), rslevels=f"{s.linf_levels}", rspix=f"{s.pixel_levels - 1}",
+             rsr=fx(round(s.noise_sd, 1) * round(s.quantile, 2), 3),
              rseps=fx(s.linf_budget, 4), rsd=f"{s.coordinates:,}", rssqrtd=fx(math.sqrt(s.coordinates), 1),
              rscorner=fx(s.box_corner_l2, 2))
 
@@ -90,10 +87,13 @@ def numbers() -> dict:
     rows = {r["model"]: r for r in load_series("vol2/14_robust_ai/data/imagenet_testbed_shift.csv").entries}
     std_clean = rows["resnet50"]["val"]
     rob_attacked = 50.0                                     # chapter's scenario input (RobustnessTaxAnalysis)
-    # The chapter states no clean-accuracy penalty (it depends on model, data, budget and recipe), so the
-    # sheet prints only the cross-condition pair and the four-cell rule, not a testbed-derived penalty.
+    # Like-for-like penalty: standard clean minus robust clean on the same clean test set, as the chapter prints it.
+    rob_clean = rows["resnet50_linf_eps4_robust"]["val"]
+    clean_penalty = round(std_clean) - round(rob_clean)
+    assert clean_penalty == round(std_clean - rob_clean)
     n.update(stdclean=f"{std_clean:.0f}", robattacked=f"{rob_attacked:.0f}",
-             crossgap=f"{round(std_clean) - round(rob_attacked):.0f}")
+             crossgap=f"{round(std_clean) - round(rob_attacked):.0f}",
+             robclean=f"{rob_clean:.0f}", cleanpenalty=f"{clean_penalty:.0f}")
 
     # ---- Check yourself Q1, ASSUMED: fallback load at two thresholds against fallback capacity
     lam, cov_lo, cov_hi, cap = 2000, 0.95, 0.90, 150    # requests/s, coverages, fallback requests/s

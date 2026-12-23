@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile, mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {testBrowser} from './legacy-test-browser.mjs';
+import {testBrowser} from './study-test-browser.mjs';
 
 // Constructed timer session: no provider requests or inferred health outcomes.
 test('meditation controls remain still during breathing and respect reduced motion', {timeout: 30000}, async () => {

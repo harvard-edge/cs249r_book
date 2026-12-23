@@ -35,13 +35,14 @@ def serialize_quantity(v: Q_) -> str:
     return f"{v.magnitude} {serialize_unit(v.units)}"
 
 
-def require_dimensionality(v: Any, expected_unit, field_name: str):
+def require_dimensionality(v: Any, expected_unit, field_name: str, *, match_root_units: bool = False):
     """Parse a value as a Quantity and validate its physical dimension.
 
     This catches obvious unit errors such as watts in a latency field. Note
     that ``flop`` carries its own ``[flop]`` base dimension, whereas ``byte``,
     ``count``, ``param``, ``token``, and currency units remain dimensionless
-    aliases in Pint and are separated by the unit-family helpers below.
+    aliases in Pint. Set match_root_units to retain the signed powers of
+    dimensionless root units, such as bit or count, in the comparison.
     """
     if v is None:
         return None
@@ -51,6 +52,8 @@ def require_dimensionality(v: Any, expected_unit, field_name: str):
             f"{field_name} must have units compatible with "
             f"{expected_unit.dimensionality}; got {q.units}"
         )
+    if match_root_units and q.to_root_units().units != (1 * expected_unit).to_root_units().units:
+        raise ValueError(f"{field_name} must have units compatible with {expected_unit}; got {q.units}")
     return q
 
 
@@ -98,7 +101,7 @@ def _has_unit_family(q: Q_, family: str) -> bool:
 
 def require_unit_families(v: Any, expected_unit, field_name: str, families: tuple[str, ...]):
     """Validate dimension first, then require explicit semantic unit families."""
-    q = require_dimensionality(v, expected_unit, field_name)
+    q = require_dimensionality(v, expected_unit, field_name, match_root_units=True)
     if q is None:
         return None
     # Step 1: reject bare numbers for fields that should carry units.

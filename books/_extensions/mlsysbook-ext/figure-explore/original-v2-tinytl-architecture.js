@@ -14,6 +14,8 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
   if (context.verifiedArtwork.getAttribute('viewBox') !== '0 0 900 420') throw Error('Source geometry changed; review required');
   root.classList.add('v2c-lesson');
   const art = context.verifiedArtwork.cloneNode(true);
+  // The final state replaces the diagram's two update summaries with live badges.
+  const updateSummaries = art.querySelectorAll('text[y="358"]');
   art.removeAttribute('width');
   art.removeAttribute('height');
   art.setAttribute('role', 'img');
@@ -57,11 +59,11 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
     { label: 'Forward · block 1', description: 'As the forward pass traverses Block 1, Panel A caches full-resolution input tile A1 (needed later for weight gradient ∂L/∂W = (∂L/∂y)xᵀ), while Panel B keeps a smaller input s1 for its lite residual. The neighboring mask still supplies activation state for backward. Each panel has one live input record.' },
     { label: 'Forward · block 2', description: 'Forward execution advances through Block 2: Panel A retains full input tile A2 alongside A1, while Panel B retains small lite-residual inputs s1 and s2. Each panel now has two live input records in addition to any required activation or normalization state.' },
     { label: 'Forward · block 3', description: 'Block 3 executes in both panels, adding full input tile A3 in Panel A versus compact lite-residual input s3 in Panel B. All 3 block-input records (A1–A3 vs s1–s3) remain live in memory awaiting backpropagation.' },
-    { label: 'Classifier forward', description: 'The 1 Classifier stage runs at the bottom of both panels and caches its input tile A4. Peak saved-input occupancy reaches 4 live records per model: wide tiles A1, A2, A3, A4 in Panel A versus compact s1, s2, s3 plus A4 in Panel B.' },
+    { label: 'Classifier forward', description: 'Both classifiers save the same input tile A4. Each panel now holds four input records. The other three are full block inputs A1–A3 in Panel A and compact lite-residual inputs s1–s3 in Panel B.' },
     { label: 'Classifier backward', description: 'Backpropagation starts at the Classifier: both panels consume and release Classifier input tile A4 to compute Classifier gradients and send activation gradient ∂L upward to Block 3 (3 block-input records remain live).' },
     { label: 'Backward · block 3', description: 'Activation gradient ∂L traverses Block 3 in both models. Panel A consumes wide tile A3 to form backbone weight gradients, while Panel B sums incoming gradients over positions that share a bias and consumes s3 for the lite residual. Frozen W stays unchanged. Each panel has two input records left.' },
     { label: 'Backward · block 2', description: 'The dashed backward pass continues through frozen Block 2 so ∂L can reach earlier trainable biases and lite residuals. Panel A consumes and releases A2 while Panel B consumes and releases s2 (1 record remains live).' },
-    { label: 'Backward · block 1', description: 'Activation gradient ∂L reaches Block 1 at the top of the network, consuming and releasing A1 in Panel A and s1 in Panel B (0 live saved-input records remain). Freezing backbone weights shrunk saved inputs without shortening the 3-block backward path.' },
+    { label: 'Backward · block 1', description: 'Activation gradient ∂L reaches Block 1 at the top of the network, consuming and releasing A1 in Panel A and s1 in Panel B (0 live saved-input records remain). Freezing backbone weights reduced the size of saved inputs without shortening the 3-block backward path.' },
     { label: 'Optimizer update', description: 'The optimizer commits parameter updates: Panel A updates every backbone weight W and the Classifier, whereas Panel B leaves frozen backbone weights W unchanged and updates only biases b′, lite residuals, and the Classifier ✓.' }
   ];
 
@@ -85,6 +87,7 @@ window.MLSysFigureLessons['original-v2-tinytl-architecture'] = async (root, cont
       }
       overlay.replaceChildren();
       moving.replaceChildren();
+      updateSummaries.forEach(label => label.style.display = index === 9 ? 'none' : '');
       root.dataset.modelState = String(index);
       const live = saved(index);
       root.dataset.saved = JSON.stringify(live);

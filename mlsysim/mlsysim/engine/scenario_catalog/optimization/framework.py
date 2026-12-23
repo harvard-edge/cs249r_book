@@ -83,6 +83,13 @@ ElementwisePairFusion = _st.KernelFusionScenario(
 )
 
 
+ElementwiseFiveOpFusion = ElementwisePairFusion.variant(
+    name="Five element-wise kernels against one fused kernel",
+    description="Launch overhead and device-memory trips of a five-operation chain, unfused and fused.",
+    chain_length=5,  # scenario assumption
+)
+
+
 ResNet50CompileBreakeven = _st.CompileBreakevenScenario(
     name="ResNet-50 inference, eager against compiled (hypothetical rates)",
     description="Images that repay a compile, and a prototyping run that recompiles on every code change.",

@@ -1,4 +1,6 @@
-// import { generateUniqueId } from '../../libs/utils/utils.js';
+// The menu that opens when a reader types @ in the chat input. It offers the page's
+// sections, subsections and keywords, book topics, and the passage open in the reader.
+
 import {addToCopyContainer} from '../highlight_menu/send_text_highlight.js';
 import {searchTaxonomyItems} from '../../../../src_shared/taxonomy-map.js';
 let currentFilter = null;
@@ -45,14 +47,6 @@ export function setupAtMentions(shadowRoot) {
     visibleItems = [];
   }
 
-  // function addHiddenContent(mentionId, content) {
-  //   const hiddenDiv = document.createElement('div');
-  //   hiddenDiv.id = `mention-${mentionId}`;
-  //   hiddenDiv.className = 'hidden-mention';
-  //   hiddenDiv.textContent = content;
-  //   copyContainer.appendChild(hiddenDiv);
-  // }
-
   function removeHiddenContent(mentionId) {
     const hiddenDiv = copyContainer.querySelector(`#mention-${mentionId}`);
     if (hiddenDiv) {
@@ -79,7 +73,7 @@ export function setupAtMentions(shadowRoot) {
     const results = [];
     const normalizedSearch = String(search || '').toLowerCase();
 
-    // Include active Focused Reader passage if available
+    // The passage open in the focused reader, if there is one.
     const activeSource = typeof window !== 'undefined' ? window.__SOCRATIQ_ACTIVE_SOURCE__ : null;
     const activeQuote = typeof activeSource?.quote === 'string' ? activeSource.quote.trim() : '';
     if (activeQuote) {
@@ -102,7 +96,6 @@ export function setupAtMentions(shadowRoot) {
       }
     }
     
-    // Search subsections
     if (window.subsections) {
       for (const [key, value] of Object.entries(window.subsections)) {
         if (key.toLowerCase().includes(normalizedSearch)) {
@@ -111,7 +104,6 @@ export function setupAtMentions(shadowRoot) {
       }
     }
 
-    // Search keywords
     if (window.keywords) {
       for (const [key, value] of Object.entries(window.keywords)) {
         if (key.toLowerCase().includes(normalizedSearch)) {
@@ -120,7 +112,6 @@ export function setupAtMentions(shadowRoot) {
       }
     }
 
-    // Search section data
     if (window.sectionData) {
       for (const [key, value] of Object.entries(window.sectionData)) {
         if (value.title.toLowerCase().includes(normalizedSearch)) {
@@ -129,7 +120,7 @@ export function setupAtMentions(shadowRoot) {
       }
     }
 
-    // Search ML Systems Taxonomy items (kept after sections, subsections, and keywords in 'all')
+    // Topics from the ML Systems Taxonomy come last when every kind is shown.
     const currentUrl = typeof window !== 'undefined' ? (window.location?.href || '') : '';
     const taxonomyItems = searchTaxonomyItems(normalizedSearch, currentUrl);
     for (const taxItem of taxonomyItems) {
@@ -198,17 +189,13 @@ export function setupAtMentions(shadowRoot) {
     const beforeAt = currentContent.substring(0, atIndex);
     const afterCursor = currentContent.substring(userInput.selectionStart);
     
-    // Add the mention text with padding spaces
     const mention = `@[${key}]   `;
     userInput.value = beforeAt + mention + afterCursor;
     
-    // Set cursor position after mention and spaces
     const newCursorPosition = beforeAt.length + mention.length;
     userInput.setSelectionRange(newCursorPosition, newCursorPosition);
     
-    // Add to copy container with type prefix
     const content = getContentForMention(type, key);
-    const prefix = `[${type.charAt(0).toUpperCase() + type.slice(1)}: ${key}]\n`;
     addToCopyContainer(content, shadowRoot);
     
     hideDropup();
@@ -216,25 +203,22 @@ export function setupAtMentions(shadowRoot) {
   }
 
   function updateSelection() {
-    // Remove previous selection from items
     dropupContainer.querySelectorAll('.at-mention-item').forEach((item, index) => {
       if (index === selectedIndex) {
-        item.classList.add('bg-blue-100', 'shadow-sm'); // More pronounced highlight
+        item.classList.add('bg-blue-100', 'shadow-sm');
       } else {
         item.classList.remove('bg-blue-100', 'shadow-sm');
       }
     });
 
-    // Update folder selection
     dropupContainer.querySelectorAll('.folder-filter').forEach((folder, index) => {
       if (isFolderFocused && index === selectedFolderIndex) {
-        folder.classList.add('bg-blue-200', 'shadow-sm'); // More pronounced highlight for folders
+        folder.classList.add('bg-blue-200', 'shadow-sm');
       } else {
         folder.classList.remove('bg-blue-200', 'shadow-sm');
       }
     });
 
-    // Scroll selected item into view if needed
     if (!isFolderFocused && selectedIndex >= 0) {
       const selectedItem = dropupContainer.querySelector(`.at-mention-item:nth-child(${selectedIndex + 1})`);
       if (selectedItem) {
@@ -335,7 +319,6 @@ export function setupAtMentions(shadowRoot) {
     
     dropupContainer.classList.remove('hidden');
 
-    // Add click handlers for folder filters
     dropupContainer.querySelectorAll('.folder-filter').forEach(filter => {
       filter.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -345,7 +328,6 @@ export function setupAtMentions(shadowRoot) {
       });
     });
 
-    // Reset selection state
     selectedIndex = -1;
     if (selectedFolderIndex === -1) selectedFolderIndex = 0;
     visibleItems = filteredResults;
@@ -353,7 +335,6 @@ export function setupAtMentions(shadowRoot) {
     updateSelection();
   }
 
-  // Event Listeners
   userInput.addEventListener('input', (e) => {
     const value = e.target.value;
     const cursorPosition = e.target.selectionStart;
@@ -377,7 +358,7 @@ export function setupAtMentions(shadowRoot) {
     if (!dropupContainer.classList.contains('hidden')) {
       switch (e.key) {
         case 'Enter':
-          e.preventDefault(); // Prevent enter from triggering send
+          e.preventDefault(); // Enter picks an item here. It must not send the message.
           if (isFolderFocused && selectedFolderIndex >= 0) {
             const filters = ['all', 'section', 'subsection', 'keyword', 'taxonomy'];
             currentFilter = filters[selectedFolderIndex] === 'all' ? null : filters[selectedFolderIndex];

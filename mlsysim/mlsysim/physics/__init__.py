@@ -20,6 +20,7 @@ from .agents import (
     calc_expected_irreversible_loss,
     calc_expected_max_std_normal,
     calc_first_horizon_below,
+    calc_independent_miss,
     calc_independent_success,
     calc_injection_exposure,
     calc_injection_read_budget,
@@ -292,6 +293,7 @@ from .retrieval import (
     calc_records_that_fit,
     calc_vectors_in_budget,
     calc_word_overlap,
+    RRF_RANK_OFFSET,
 )
 from .robotics import (
     calc_alpha_power_gate_delay_stretch,
@@ -781,6 +783,7 @@ __all__ = [
     "calc_binary_mean_se_bound",
     "calc_binomial_tail",
     "calc_blind_retry_duplicate_probability",
+    "RRF_RANK_OFFSET",
     "calc_bm25_idf",
     "calc_bm25_length_normalizer",
     "calc_bm25_term_score",
@@ -805,6 +808,7 @@ __all__ = [
     "calc_full_mesh_deliveries",
     "calc_full_tree_nodes",
     "calc_group_relative_coefficients",
+    "calc_independent_miss",
     "calc_independent_success",
     "calc_injection_exposure",
     "calc_injection_read_budget",

@@ -13,6 +13,7 @@ and a verifier pool. None models a trained network's learning dynamics.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 
 from ..results import (
     CenteredRewardResult,
@@ -29,7 +30,10 @@ from ..results import (
     VerifierPoolResult,
 )
 from .base import ForwardModel
+from .utils import _time_fraction_seconds
+from ...core._validation import validate_positive
 from ...core.types import Quantity
+from ...core.units import Q_
 from ...physics.agents import (
     calc_independent_success,
     calc_mixed_outcome_fraction,
@@ -172,7 +176,7 @@ class ForkValueModel(ForwardModel):
 
     Each fork's sampled mean has standard error at most ``1 / (2 sqrt k)``;
     the difference of two independent means at most ``sqrt 2`` times that. The
-    difference is resolved when it exceeds two difference bounds.
+    difference is resolved when its magnitude is at least twice that bound.
     """
 
     requires = ()
@@ -215,18 +219,18 @@ class ForkValueModel(ForwardModel):
         """
         if not 0 <= passes_before <= continuations or not 0 <= passes_after <= continuations:
             raise ValueError("pass counts must lie between 0 and the continuations per fork")
-        v0, v1 = passes_before / continuations, passes_after / continuations
         se = calc_binary_mean_se_bound(continuations)
-        se_diff = math.sqrt(2) * se
-        threshold = 2 * se_diff
+        se_diff = math.sqrt(1 / (2 * continuations))
+        delta = passes_after - passes_before
+        # Squaring |delta| / k >= sqrt(2 / k) gives an exact comparison of counts.
         return ForkValueResult(
-            value_before=v0,
-            value_after=v1,
-            difference=v1 - v0,
+            value_before=passes_before / continuations,
+            value_after=passes_after / continuations,
+            difference=delta / continuations,
             se_bound=se,
             difference_se_bound=se_diff,
-            resolution_threshold=threshold,
-            resolved=abs(v1 - v0) > threshold,
+            resolution_threshold=2 * se_diff,
+            resolved=delta**2 >= 2 * continuations,
         )
 
 
@@ -750,10 +754,21 @@ class VerifierPoolModel(ForwardModel):
         >>> result.utilization <= 0.8
         True
         """
-        rate = (trajectories / interval).to("1/s")
-        one = float(calc_littles_law_occupancy(rate, trial_time).to("").magnitude)
-        busy = float(calc_littles_law_occupancy(rate, trials * trial_time).to("").magnitude)
-        slots = math.ceil(busy / target_utilization)
+        validate_positive(trajectories, "trajectories")
+        validate_positive(interval, "interval")
+        validate_positive(trials, "trials")
+        validate_positive(trial_time, "trial_time")
+        if not 0 < target_utilization <= 1:
+            raise ValueError("target_utilization must be in (0, 1]")
+        # Preserve decimal inputs through the ceiling so an exact fit costs no extra worker.
+        rate = trajectories / _time_fraction_seconds(interval)
+        one = calc_littles_law_occupancy(rate, _time_fraction_seconds(trial_time))
+        busy = trials * one
+        slots = math.ceil(busy / Fraction(str(target_utilization)))
         return VerifierPoolResult(
-            arrival_rate=rate, one_trial_busy=one, busy=busy, slots=slots, utilization=busy / slots
+            arrival_rate=Q_(float(rate), "1/s"),
+            one_trial_busy=float(one),
+            busy=float(busy),
+            slots=slots,
+            utilization=float(busy / slots),
         )
