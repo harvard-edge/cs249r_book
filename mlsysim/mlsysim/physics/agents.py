@@ -914,6 +914,10 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
     >>> calc_injection_exposure(0.5, 2) == 1 - 0.5 ** 2
     True
     """
+    if not (np.all(np.greater_equal(payload_fraction, 0)) and np.all(np.less_equal(payload_fraction, 1))):
+        raise ValueError(f"payload_fraction must lie in [0, 1], got {payload_fraction}")
+    if not np.all(np.greater_equal(reads, 0)):
+        raise ValueError(f"reads must be nonnegative, got {reads}")
     if np.ndim(payload_fraction) or np.ndim(reads):  # curves
         q, n = np.asarray(payload_fraction, dtype=float), np.asarray(reads, dtype=float)
         with np.errstate(divide="ignore", invalid="ignore"):  # log(0) when every item carries one

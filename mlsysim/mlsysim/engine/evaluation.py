@@ -1,5 +1,9 @@
+import warnings
+
 from pydantic import BaseModel, ConfigDict
 from typing import Optional, Dict, Any
+
+from ..core.units import resolve_precision
 
 class EvaluationLevel(BaseModel):
     """A single tier in the Hierarchy of Constraints."""
@@ -246,6 +250,15 @@ class SystemEvaluator:
         # 1. Evaluate Feasibility & Performance
         if "SingleNodeModel" in results:
             profile = results["SingleNodeModel"]
+            if seq_len and hasattr(model_obj, "get_kv_cache_size"):
+                kv = model_obj.get_kv_cache_size(seq_len, batch_size, resolve_precision(precision)[1])
+                if profile.feasible and profile.memory_footprint + kv > hardware_obj.memory.capacity:
+                    warnings.warn(
+                        f"This scorecard covers one forward pass and leaves out the KV cache. Generating text with "
+                        f"batch {batch_size} and {seq_len} tokens of context needs another {kv.to('GB'):~.1f}, "
+                        f"which does not fit. Use ServingModel or 'mlsysim serve'.",
+                        stacklevel=2,
+                    )
             feasibility = EvaluationLevel(
                 level_name="Memory Feasibility",
                 status="PASS" if profile.feasible else "FAIL",

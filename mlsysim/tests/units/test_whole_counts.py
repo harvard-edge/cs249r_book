@@ -16,6 +16,7 @@ from mlsysim.physics.agents import (
 )
 from mlsysim.physics.robotics.learning import calc_max_decoder_evaluations
 from mlsysim.physics.statistics import (
+    calc_clopper_pearson_interval,
     calc_samples_for_half_width,
     calc_split_conformal_rank,
     calc_wilson_clean_runs,
@@ -93,3 +94,29 @@ def test_a_real_half_unit_is_not_rounding_error():
 def test_small_sampling_probability_and_numpy_ranks():
     assert calc_pass_at_k_unbiased(10**17, 1, 1) == 1e-17
     assert calc_split_conformal_rank(np.int8(127), 0.5) == 64
+
+
+def test_a_difference_keeps_its_whole_count_in_every_unit():
+    # 2 s - 1.999 s leaves exactly one 1 ms slot.
+    for budget in ("2 s", "2000 ms"):
+        assert calc_max_decoder_evaluations(Q_(budget), Q_("1999 ms"), Q_("1 ms")) == 1
+
+
+def test_plans_near_certainty_match_exact_decimals():
+    for k in range(1, 10000, 37):
+        p = Fraction(k, 10000)
+        exact = math.ceil(p * (1 - p) * 10**8)
+        assert calc_samples_for_half_width(k / 10000, 0.0001, 1) == exact, k
+        assert calc_split_conformal_rank(9999, k / 10000) == 10000 - k
+        assert calc_wilson_clean_runs(k / 10000, 1) == math.floor((1 - p) / p) + 1
+
+
+def test_exposure_rejects_impossible_shares():
+    for share, reads in ((-0.1, 2), ([0.1, 1.1], 2), (0.1, [1, -1]), (float("nan"), 1)):
+        with pytest.raises(ValueError):
+            calc_injection_exposure(share, reads)
+
+
+def test_exact_interval_rejects_half_a_success():
+    with pytest.raises(ValueError, match="whole"):
+        calc_clopper_pearson_interval(0.5, 2, 0.9)

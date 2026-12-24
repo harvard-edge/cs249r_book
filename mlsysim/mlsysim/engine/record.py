@@ -18,6 +18,8 @@ from typing import Any, Dict
 
 from pydantic import BaseModel
 
+from ..core.types import serialize_quantity
+
 __all__ = ["record_solve", "replay_record"]
 
 
@@ -43,6 +45,26 @@ def _pack(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
     raise TypeError(f"A record cannot hold a {type(value).__name__}.")
+
+
+def _readable(value: Any) -> Any:
+    """Return a result as plain JSON values, with infinity and NaN as text."""
+    if isinstance(value, BaseModel):
+        kind = type(value)
+        return {name: _readable(getattr(value, name)) for name in (*kind.model_fields, *kind.model_computed_fields)}
+    if isinstance(value, dict):
+        return {str(key): _readable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_readable(item) for item in value]
+    if hasattr(value, "magnitude") and hasattr(value, "units"):
+        return serialize_quantity(value)
+    if hasattr(value, "tolist"):
+        return _readable(value.tolist())
+    if isinstance(value, Enum):
+        return _readable(value.value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value if value is None or isinstance(value, (bool, int, float, str)) else str(value)
 
 
 def _unpack(value: Any) -> Any:
@@ -86,7 +108,8 @@ def record_solve(solver: Any, **inputs: Any) -> Dict[str, Any]:
         A JSON-ready dictionary with ``mlsysim_version``, ``solver``, ``inputs``,
         ``warnings``, and ``result``. Hardware and model entries include their
         specifications and sources. ``warnings`` lists substitutions such as a
-        precision that ran at another format's rate.
+        precision that ran at another format's rate. JSON has no infinity, so
+        ``result`` writes it as the text ``"inf"``, and an undefined value as ``"nan"``.
 
     Examples
     --------
@@ -115,7 +138,7 @@ def record_solve(solver: Any, **inputs: Any) -> Dict[str, Any]:
         "solver": type(solver).__name__,
         "inputs": {name: _pack(value) for name, value in call.arguments.items()},
         "warnings": notes,
-        "result": json.loads(result.model_dump_json()),
+        "result": _readable(result),
     }
 
 

@@ -1,7 +1,7 @@
 import difflib
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
-from typing import Optional, Any, List
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from typing import Annotated, Optional, Any, List
 from pathlib import Path
 from collections.abc import Iterator
 
@@ -148,15 +148,26 @@ def _resolve_model(name_or_path: str) -> Workload:
         raise ValueError(_not_found("Model", name_or_path, Models, Workload))
     return m_obj
 
+def _reject_bool(value: Any) -> Any:
+    """YAML reads yes, no, true, and on as booleans, which Python would count as 1 and 0."""
+    if isinstance(value, bool):
+        raise ValueError("expected a number, got true/false")
+    return value
+
+
+_Count = Annotated[int, BeforeValidator(_reject_bool)]
+_Number = Annotated[float, BeforeValidator(_reject_bool)]
+
+
 class EvalNodeSchema(BaseModel):
     """Schema for evaluating a single node (Gate 1: Schema Validation)."""
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
     
     model_name: str = Field(..., description="The name of the workload (e.g. Llama3_8B) or path to YAML")
     hardware_name: str = Field(..., description="The name of the hardware (e.g. H100) or path to YAML")
-    batch_size: int = Field(default=1, gt=0)
+    batch_size: _Count = Field(default=1, gt=0)
     precision: str = Field(default="fp16")
-    efficiency: float = Field(default=0.5, gt=0.0, le=1.0)
+    efficiency: _Number = Field(default=0.5, gt=0.0, le=1.0)
     
     # Resolved objects are runtime-only and must not appear in public schemas.
     _model_obj: Any = PrivateAttr(default=None)
@@ -187,20 +198,20 @@ class WorkloadConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    batch_size: int = Field(default=1, gt=0)
-    seq_len: int = Field(default=2048, gt=0)
+    batch_size: _Count = Field(default=1, gt=0)
+    seq_len: _Count = Field(default=2048, gt=0)
 
 class HardwareConfig(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     name: str
-    accelerators: Optional[int] = Field(default=None, gt=0)
-    node_count: Optional[int] = Field(default=None, gt=0)
-    accelerators_per_node: Optional[int] = Field(default=None, gt=0)
+    accelerators: Optional[_Count] = Field(default=None, gt=0)
+    node_count: Optional[_Count] = Field(default=None, gt=0)
+    accelerators_per_node: Optional[_Count] = Field(default=None, gt=0)
     intra_node_bw: Optional[Quantity] = None
     fabric_bandwidth: Quantity = Field(default_factory=lambda: Q_("50 GB/s"))
     precision: str = "fp16"
-    efficiency: float = Field(default=0.5, gt=0.0, le=1.0)
+    efficiency: _Number = Field(default=0.5, gt=0.0, le=1.0)
 
     @field_validator("precision", mode="after")
     @classmethod
@@ -238,14 +249,14 @@ class OpsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     region: str = "US_Avg"
-    duration_days: float = Field(default=30.0, ge=0.0, allow_inf_nan=False)
+    duration_days: _Number = Field(default=30.0, ge=0.0, allow_inf_nan=False)
 
 class AssertionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     metric: str
-    max: Optional[float] = None
-    min: Optional[float] = None
+    max: Optional[_Number] = None
+    min: Optional[_Number] = None
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "AssertionConfig":

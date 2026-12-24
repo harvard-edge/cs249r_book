@@ -6,6 +6,7 @@ from typing import Optional
 import yaml
 from mlsysim.cli.context import OUTPUT_FORMAT_HELP, resolve_output_format
 from mlsysim.core.exceptions import SLAViolation
+from mlsysim.core.loader import _UniqueKeyLoader
 from mlsysim.cli.schemas import ConstraintsConfig, MlsysPlanSchema
 from mlsysim.cli.exceptions import ExitCode, exit_with_code, error_shield
 from mlsysim.cli.renderers import print_error, render_optimization
@@ -24,7 +25,7 @@ def _load_plan_schema(config_file: Path) -> MlsysPlanSchema:
         raise ValueError(f"File not found: {config_file}")
 
     with open(config_file, "r") as f:
-        raw_data = yaml.safe_load(f)
+        raw_data = yaml.load(f, Loader=_UniqueKeyLoader)
 
     if not isinstance(raw_data, dict):
         raise ValueError(f"Configuration file must contain a YAML mapping: {config_file}")

@@ -247,16 +247,13 @@ class DSE:
                     val = self._limit_metric(result, metric_path, unit)
                     if val is None:
                         skip = True
-                    elif op == "<" and not (val < threshold):
+                    # 350 ms converts to 0.35000000000000003 s, which still meets "<= 0.35 s".
+                    elif math.isclose(val, threshold, rel_tol=1e-12):
+                        skip = op in ("<", ">")
+                    elif op == "==":
                         skip = True
-                    elif op == ">" and not (val > threshold):
-                        skip = True
-                    elif op == "<=" and not (val <= threshold):
-                        skip = True
-                    elif op == ">=" and not (val >= threshold):
-                        skip = True
-                    elif op == "==" and not (val == threshold):
-                        skip = True
+                    else:
+                        skip = (val > threshold) == op.startswith("<")
                     if skip:
                         break
                 if skip:

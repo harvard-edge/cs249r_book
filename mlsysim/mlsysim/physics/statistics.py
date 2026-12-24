@@ -1366,7 +1366,8 @@ def calc_split_conformal_rank(calibration_count: int, alpha: float) -> int:
     """
     if calibration_count < 1 or not 0.0 < alpha < 1.0:
         raise ValueError("calibration_count must be >= 1 and alpha in (0, 1)")
-    return ceil_count((int(calibration_count) + 1) * (1 - alpha))
+    total = int(calibration_count) + 1
+    return ceil_count(total * (1 - alpha), scale=total)
 
 
 def calc_smoothing_radius(noise_sd, top_class_probability):
@@ -2240,7 +2241,8 @@ def calc_samples_for_half_width(rate, half_width, z_critical):
         raise ValueError(f"rate must be in [0, 1], got {rate}")
     if half_width <= 0 or z_critical <= 0:
         raise ValueError("half_width and z_critical must be positive")
-    return ceil_count(z_critical**2 * rate * (1 - rate) / half_width**2)
+    at_rate_one = z_critical**2 * rate / half_width**2
+    return ceil_count(at_rate_one * (1 - rate), scale=at_rate_one)
 
 
 def calc_within_task_variance(mean_rate, between_task_variance):
@@ -2366,7 +2368,8 @@ def calc_wilson_clean_runs(target_upper: float, z: float) -> int:
     if not 0.0 < target_upper < 1.0:
         raise ValueError("target_upper must be in (0, 1)")
     # Strictly more than z^2 (1 - t) / t runs: an exact integer bound needs one more.
-    return floor_count(z * z * (1 - target_upper) / target_upper) + 1
+    at_zero = z * z / target_upper
+    return floor_count(at_zero * (1 - target_upper), scale=at_zero) + 1
 
 
 def calc_newcombe_paired_difference(both, first_only, second_only, neither, z_critical):
@@ -2722,6 +2725,8 @@ def calc_clopper_pearson_interval(successes: int, trials: int, confidence: float
     beta = import_scipy("stats").beta
 
     k, n = int(successes), int(trials)
+    if k != successes or n != trials:
+        raise ValueError(f"successes and trials must be whole numbers, got {successes} and {trials}")
     if n < 1 or not 0 <= k <= n:
         raise ValueError("need 0 <= successes <= trials and trials >= 1")
     if not 0.0 < confidence < 1.0:

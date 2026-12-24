@@ -136,3 +136,57 @@ def test_a_record_refuses_what_it_cannot_rebuild():
 def test_serve_json_keeps_a_small_token_rate():
     result = json.loads(runner.invoke(app, ["serve", "Llama3_8B", "H100", "-e", "1e-7", "-o", "json"]).stdout)
     assert result["tokens_per_sec"] == pytest.approx(1000 / result["itl_ms"]) and result["tokens_per_sec"] > 0
+
+
+def test_a_record_holds_a_layout_search_and_keeps_infinity():
+    from mlsysim import Systems
+    from mlsysim.solvers import ParallelismOptimizer, TailLatencyModel
+
+    fleet = Systems.Clusters.Research_256.model_copy(update={"count": 1})
+    call = dict(model=Models.Language.OPT_13B, fleet=fleet, batch_size=8)
+    saved = json.loads(json.dumps(record_solve(ParallelismOptimizer(), **call), allow_nan=False))
+    assert replay_record(saved).best_config == saved["result"]["best_config"]
+    # 300 requests per second at 5 ms each overload one server.
+    queue = record_solve(TailLatencyModel(), arrival_rate_qps=300, service_latency_ms=5)
+    assert queue["result"]["slo_headroom_ratio"] == "inf"
+
+
+def test_layout_search_reports_every_layout_it_priced():
+    from mlsysim import Systems
+    from mlsysim.solvers import ParallelismOptimizer
+
+    fleet = Systems.Clusters.Research_256.model_copy(update={"count": 1})
+    call = dict(model=Models.Language.OPT_13B, fleet=fleet, batch_size=8, seq_len=128)
+    everything = ParallelismOptimizer().solve(**call)
+    best = everything.best_mfu
+    only = ParallelismOptimizer().solve(**call, accept=lambda layout: layout["mfu"] >= best)
+    assert only.total_searched == everything.total_searched > len(only.top_candidates)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("max: 1000000.0", "max: 0.0, max: 1000000.0", "duplicate"),
+        ("max: 1000000.0", "max: true", "true/false"),
+        ("batch_size: 128", "batch_size: true", "true/false"),
+    ],
+)
+def test_a_plan_with_a_silent_mistake_is_rejected(tmp_path, old, new, message):
+    text = PLAN % 1e6
+    assert old in text
+    plan = tmp_path / "plan.yaml"
+    plan.write_text(text.replace(old, new, 1))
+    for command in (["eval", str(plan)], ["optimize", "parallelism", str(plan)]):
+        result = runner.invoke(app, command)
+        assert result.exit_code == 1
+        assert message in result.output
+
+
+def test_single_device_plan_warns_when_generation_would_not_fit(tmp_path):
+    plan = tmp_path / "plan.yaml"
+    text = "version: '1.0'\nname: x\nworkload: {name: Llama3_8B, batch_size: 16, seq_len: %d}\nhardware: {name: H100}\n"
+    for length, warned in ((128, False), (131072, True)):
+        plan.write_text(text % length)
+        result = runner.invoke(app, ["eval", str(plan), "-o", "json"])
+        assert result.exit_code == 0, result.output
+        assert any("KV cache" in w for w in json.loads(result.stdout).get("warnings", [])) is warned

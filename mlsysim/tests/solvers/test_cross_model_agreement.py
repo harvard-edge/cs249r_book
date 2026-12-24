@@ -329,3 +329,14 @@ def test_pipeline_warns_about_an_input_that_only_names_an_output():
         Pipeline([FailureIntervalModel()]).run(
             component_mtbf=Q_(100, "h"), n_components=10, run_duration=Q_(20, "h"), expected_failures=9
         )
+
+
+def test_dse_limit_holds_at_the_boundary_in_any_unit():
+    from mlsysim.engine.dse import DSE
+
+    def run(p):
+        return {"t": [Q_("350 ms"), Q_("0.3 s")][p["i"]], "rate": [100, 10][p["i"]]}
+
+    for limit in ("t <= 0.35 s", "t <= 350 ms", "t == 0.35 s"):
+        assert DSE({"i": [0, 1]}, "maximize: rate", [limit]).search(run)["best_objective"] == 100
+    assert DSE({"i": [0, 1]}, "maximize: rate", ["t < 0.35 s"]).search(run)["best_objective"] == 10

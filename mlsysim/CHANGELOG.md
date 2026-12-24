@@ -100,6 +100,10 @@ Release body. Omit any section that has no entries for a given release.
 - JSON output lists the warnings a command raised, such as a precision that ran
   at another format's rate.
 - An unknown model or hardware name suggests near matches and a YAML file.
+- Plan files reject a repeated key and a true or false where a number belongs.
+  Both used to change or drop a limit without a message.
+- `eval` on one device warns when generating text at the plan's context length
+  would need more KV cache than fits; its scorecard covers one forward pass.
 - `serve -o json` no longer rounds `tokens_per_sec` and `memory_utilization`.
 
 ### Bug Fixes
@@ -132,6 +136,10 @@ These corrections change results:
 - Counts that divide exactly no longer round one short or one over. This
   affects thermal off-times, replay-buffer slots, and conformal ranks.
 - `calc_wilson_clean_runs` returns the smallest count that meets its bound.
+- `calc_periodic_burst_peak_rise` stays correct when switching is much faster
+  than the thermal time constant.
+- `calc_clopper_pearson_interval` rejects fractional counts, and
+  `calc_injection_exposure` rejects shares outside 0 to 1.
 - `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
   probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
   `calc_pass_pow_k_unbiased` reject impossible counts.

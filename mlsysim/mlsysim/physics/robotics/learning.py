@@ -267,7 +267,7 @@ def calc_max_decoder_evaluations(budget, encode, per_evaluation):
     validate_nonnegative(encode, "encode")
     validate_positive(per_evaluation, "per_evaluation")
     room = ((budget - encode) / per_evaluation).to("").magnitude
-    return max(0, floor_count(room))
+    return max(0, floor_count(room, scale=(budget / per_evaluation).to("").magnitude))
 
 
 def calc_series_stiffness(stiffness_a, stiffness_b):

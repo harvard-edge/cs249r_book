@@ -3,6 +3,7 @@ from pathlib import Path
 import yaml
 from typing import Any, Optional
 from mlsysim.cli.context import OUTPUT_FORMAT_HELP, resolve_output_format
+from mlsysim.core.loader import _UniqueKeyLoader
 from mlsysim.cli.schemas import EvalNodeSchema, MlsysPlanSchema
 from mlsysim.cli.exceptions import ExitCode, exit_with_code, error_shield
 from mlsysim.cli.renderers import render_scorecard, print_error, print_json, print_warning
@@ -47,7 +48,7 @@ def evaluate_main(
             if not config_file.exists():
                 raise ValueError(f"File not found: {config_file}")
             with open(config_file, "r") as f:
-                loaded = yaml.safe_load(f)
+                loaded = yaml.load(f, Loader=_UniqueKeyLoader)
             if not isinstance(loaded, dict):
                 raise ValueError(f"Configuration file must contain a YAML mapping: {config_file}")
             raw_data = loaded

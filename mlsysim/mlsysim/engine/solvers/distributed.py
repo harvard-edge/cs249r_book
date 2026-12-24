@@ -1113,8 +1113,8 @@ class ParallelismOptimizer(BaseOptimizer):
                 "Enable activation_recomputation, lower batch_size or seq_len, or add accelerators."
             )
 
+        total = len(candidates)
         if accept is not None:
-            total = len(candidates)
             candidates = [candidate for candidate in candidates if accept(candidate)]
             if not candidates:
                 raise SLAViolation(f"None of the {total} layouts that fit in memory meets the limits.")
@@ -1131,8 +1131,8 @@ class ParallelismOptimizer(BaseOptimizer):
             best_mfu=best["mfu"],
             best_throughput=best["throughput"],
             best_step_time=best["step_time"],
-            total_searched=len(candidates),
-            search_space_size=len(candidates),
+            total_searched=total,
+            search_space_size=total,
             top_candidates=top_n
         )
 

@@ -82,3 +82,10 @@ def test_blend_reserve_at_the_end_of_the_window():
 def test_impossible_inputs_raise(impossible):
     with pytest.raises(ValueError):
         impossible()
+
+
+def test_fast_switching_heats_like_the_average_power():
+    # Equal on and off times far below the time constant: 10 W * 2 K/W / 2 = 10 K.
+    for tau in ("1.9e7 s", "1e8 s"):
+        rise = calc_periodic_burst_peak_rise(Q_("10 W"), Q_("2 K/W"), Q_("1 ns"), Q_("2 ns"), Q_(tau))
+        assert rise.m_as("K") == pytest.approx(10)

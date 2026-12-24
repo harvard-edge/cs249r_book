@@ -15,23 +15,28 @@ _ULPS = 16
 _MOST = 1e-3
 
 
-def rounding_error(value: float) -> float:
-    """Largest difference from ``value`` that floating-point rounding explains."""
-    return min(_MOST, _ULPS * sys.float_info.epsilon * max(1.0, abs(value)))
+def rounding_error(value: float, scale: float = 0.0) -> float:
+    """Largest difference from ``value`` that floating-point rounding explains.
+
+    A difference of two numbers carries the rounding error of the larger one:
+    2 s - 1.999 s is off by one part in 10**13, not in 10**16. Pass the size of
+    that larger number, in the units of ``value``, as ``scale``.
+    """
+    return min(_MOST, _ULPS * sys.float_info.epsilon * max(1.0, abs(value), abs(scale)))
 
 
-def _snap(value: float) -> float:
+def _snap(value: float, scale: float) -> float:
     if not math.isfinite(value):
         return value
     nearest = round(value)
-    return nearest if abs(value - nearest) <= rounding_error(value) else value
+    return nearest if abs(value - nearest) <= rounding_error(value, scale) else value
 
 
-def floor_count(value: float) -> int:
+def floor_count(value: float, scale: float = 0.0) -> int:
     """Round down, keeping a value that equals an integer up to rounding error."""
-    return math.floor(_snap(value))
+    return math.floor(_snap(value, scale))
 
 
-def ceil_count(value: float) -> int:
+def ceil_count(value: float, scale: float = 0.0) -> int:
     """Round up, keeping a value that equals an integer up to rounding error."""
-    return math.ceil(_snap(value))
+    return math.ceil(_snap(value, scale))

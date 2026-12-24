@@ -204,7 +204,7 @@ def calc_periodic_burst_peak_rise(power, thermal_resistance, on_time, period, ti
     cyc = (period / time_constant).to("").magnitude
     if not 0 <= on <= cyc or cyc == 0:
         raise ValueError(f"on_time must lie in [0, period], got on_time={on_time}, period={period}")
-    return (power * thermal_resistance * (1 - math.exp(-on)) / (1 - math.exp(-cyc))).to(ureg.kelvin)
+    return (power * thermal_resistance * math.expm1(-on) / math.expm1(-cyc)).to(ureg.kelvin)
 
 
 def calc_voltage_limited_speed(torque, torque_constant, terminal_resistance, supply_voltage, no_load_speed):
