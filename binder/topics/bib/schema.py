@@ -125,6 +125,7 @@ CANONICAL_PUBLISHERS = {
     "Institute for Operations Research and the Management Sciences (INFORMS)",
     "Institute of Mathematical Statistics",
     "Mary Ann Liebert",
+    "Omnipress",
     "Thinking Machines Lab",
     "Vercel",
 }
