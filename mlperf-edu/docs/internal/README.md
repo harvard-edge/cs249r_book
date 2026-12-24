@@ -45,9 +45,6 @@ because correcting one copy left the others wrong.
 - [COURSE_BUDGETS](COURSE_BUDGETS.md) records measured planning ceilings and is
   the source the paper reads for reference-host facts.
 - [RELEASE_CHECKLIST](RELEASE_CHECKLIST.md) tracks release gates.
-- [INDEPENDENT_AUDIT](INDEPENDENT_AUDIT.md) and
-  [USER_JOURNEY_AUDIT](USER_JOURNEY_AUDIT.md) are dated review snapshots. Treat
-  them as an archive pair, not living documents.
 
 ## Maintenance Rule
 

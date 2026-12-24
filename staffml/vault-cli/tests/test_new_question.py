@@ -46,10 +46,45 @@ def test_new_question_is_valid_and_in_its_area_folder(vault, extra, area):
     assert Question.model_validate(yaml.safe_load(path.read_text())).competency_area == area
 
 
-def test_same_title_gets_a_new_id(vault):
+def test_ids_continue_from_the_highest_number_ever_used(vault):
+    (vault / "id-registry.yaml").write_text(
+        "entries:\n"
+        "  - {id: cloud-0041, created_at: x, created_by: y}\n"
+        "  - {id: cloud-202609-c7fe, created_at: x, created_by: y}\n"
+        "  - {id: edge-0900, created_at: x, created_by: y}\n"
+    )
     assert run_new(vault).exit_code == 0
     assert run_new(vault, "--area", "compute").exit_code == 0
-    assert len({p.stem for p in (vault / "questions").rglob("*.yaml")}) == 2
+    ids = {p.stem for p in (vault / "questions").rglob("*.yaml")}
+    assert ids == {"cloud-0042", "cloud-0043"}
+
+
+def renumber(vault: Path, path: Path):
+    return CliRunner().invoke(app, ["renumber", str(path), "--vault-dir", str(vault)])
+
+
+def test_renumber_moves_only_the_given_file(vault):
+    assert run_new(vault).exit_code == 0
+    [mine] = (vault / "questions").rglob("*.yaml")
+    theirs = vault / "questions" / "cloud" / "compute" / mine.name
+    theirs.parent.mkdir()
+    theirs.write_text(mine.read_text())
+
+    result = renumber(vault, mine)
+
+    assert result.exit_code == 0, result.output
+    assert theirs.exists() and not mine.exists()
+    moved = mine.with_name("cloud-0002.yaml")
+    assert yaml.safe_load(moved.read_text())["id"] == "cloud-0002"
+    assert "id: cloud-0002" in (vault / "id-registry.yaml").read_text()
+
+
+def test_renumber_refuses_a_published_question(vault):
+    assert run_new(vault).exit_code == 0
+    [path] = (vault / "questions").rglob("*.yaml")
+    path.write_text(path.read_text().replace("status: draft", "status: published"))
+    assert renumber(vault, path).exit_code == ExitCode.USER_ABORTED
+    assert path.exists()
 
 
 @pytest.mark.parametrize("args", [{"topic": "nope"}, {"extra": ("--area", "nope")}])

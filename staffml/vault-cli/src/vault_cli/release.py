@@ -123,7 +123,7 @@ def _sql_quote(s: Any) -> str:
 # without silent column drift.
 #
 # release_metadata MUST be in this set: without it, the new
-# release_id / release_hash never reach D1 after ``vault ship``, so the worker
+# release_id / release_hash never reach D1 with the migration, so the worker
 # keeps serving the old release forever.
 _MIGRATION_TABLES = {
     "questions":       ("id",),
