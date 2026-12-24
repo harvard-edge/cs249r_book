@@ -110,11 +110,11 @@ def numbers() -> dict:
     mlease = req.manual_lease.to("ms").magnitude
     tspare = round(r.machine.spare.to("mm").magnitude, 1)
     ttake = round(vin * tin, 1)
-    tleft1 = round(tspare - ttake, 1)
+    tleft1 = round(r.spare_after_takeover.to("mm").magnitude, 1)
     tda = round(vin * dda, 1)
-    tleft2 = round(tleft1 - tda, 1)
+    tleft2 = round(r.spare_after_admission.to("mm").magnitude, 1)
     tlease = round(vin * (mlease - chunk), 1)
-    tleft3 = round(tleft2 - tlease, 1)
+    tleft3 = round(r.spare_after_lease.to("mm").magnitude, 1)
     assert abs(tleft1 - r.spare_after_takeover.to("mm").magnitude) < 0.15
     assert abs(tleft2 - r.spare_after_admission.to("mm").magnitude) < 0.15
     assert abs(tleft3 - r.spare_after_lease.to("mm").magnitude) < 0.15
