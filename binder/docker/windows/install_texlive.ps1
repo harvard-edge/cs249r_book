@@ -14,8 +14,25 @@ $mirrors = @(
 Write-Host '=== STARTING TEX LIVE INSTALLATION ==='
 Write-Host '📥 Downloading install-tl...'
 $installTlZip = 'C:\temp\install-tl.zip'
-Invoke-WebRequest -Uri 'https://mirror.ctan.org/systems/texlive/tlnet/install-tl.zip' `
-    -OutFile $installTlZip -UseBasicParsing
+# A mirror can fail or return an error page, so accept only a real zip archive.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$downloaded = $false
+foreach ($mirror in $mirrors) {
+    try {
+        Invoke-WebRequest -Uri "$mirror/install-tl.zip" -OutFile $installTlZip `
+            -UseBasicParsing -ErrorAction Stop
+        [IO.Compression.ZipFile]::OpenRead($installTlZip).Dispose()
+        $downloaded = $true
+        Write-Host "✅ Downloaded install-tl from $mirror"
+        break
+    } catch {
+        Write-Host "⚠️ Download from $mirror failed, trying next..."
+    }
+}
+if (-not $downloaded) {
+    Write-Host '❌ Could not download install-tl from any mirror'
+    exit 1
+}
 Write-Host '📦 Extracting install-tl...'
 Expand-Archive -Path $installTlZip -DestinationPath $TexInstallDir -Force
 Remove-Item $installTlZip -Force
