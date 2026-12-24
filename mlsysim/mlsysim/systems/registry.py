@@ -215,8 +215,8 @@ class Fabrics(Registry):
         name="IB XDR", bandwidth=_INFINIBAND_XDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
         metadata=Metadata(provenance=_FABRIC_PROV["xdr"], description="800 Gb/s InfiniBand XDR fabric (latency assumed equal to NDR; not specified)."),
     )
-    # IBTA names the 1.6 Tb/s generation GDR. InfiniBand_GXDR, its name in 0.3.3,
-    # stays as an alias through 0.3.x.
+    # IBTA names the 1.6 Tb/s generation GDR. InfiniBand_GXDR is its former name here
+    # and stays as an alias through 0.4.x.
     InfiniBand_GDR = NetworkFabric(
         name="IB GDR", bandwidth=_INFINIBAND_GDR_BW, latency=Q_(IB_NDR_LATENCY_US, "us"),
         metadata=Metadata(provenance=_FABRIC_PROV["gdr"], description="1.6 Tb/s InfiniBand GDR fabric (IBTA roadmap; latency assumed equal to NDR; not specified)."),

@@ -33,7 +33,23 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
-## Unreleased
+## v0.4.0 (2026-12-24)
+
+This release corrects calculations across serving, training, networking, and
+robotics, so some answers move. Recompute stored results when upgrading a
+course exercise, experiment, or capacity plan from 0.3.3. **Bug Fixes** lists
+each change that can alter a number.
+
+### Highlights
+
+- Every function, solver, and scenario documents its equation, its assumptions,
+  and what it leaves out, with an example that runs in the tests.
+- New guides start from a question: size a serving deployment, estimate cost per
+  token, choose a training layout, or model your own machine.
+- *How accurate is it?* compares the package with published measurements, and
+  *Assumptions* lists the defaults that move an answer most.
+- Results no longer depend on the unit an input is written in when a budget is
+  met exactly.
 
 ### Hardware Registry
 
@@ -247,7 +263,7 @@ These corrections change results:
 ### Deprecations
 
 - `Systems.Fabrics.InfiniBand_GXDR` is now `InfiniBand_GDR`, the IBTA name for
-  the 1.6 Tb/s generation. The old name stays as an alias through 0.3.x.
+  the 1.6 Tb/s generation. The old name stays as an alias through 0.4.x.
 
 ## v0.3.3 (2026-12-18)
 
