@@ -275,3 +275,11 @@ def test_custom_numbered_blocks_escalates_callout_scopes_end_to_end(
     assert any(i["code"] == "unsupported_callout_type" for i in by_name["callouts"]["issues"])
     assert by_name["callout-ref-form"]["files_checked"] == 1
     assert len(by_name["callout-ref-form"]["issues"]) == 1
+
+
+def test_named_terms_take_their_capitals_in_titles() -> None:
+    fix = heading_case.transform_sentence_case
+    assert fix("Lighthouse models and the iron law") == "Lighthouse models and the Iron Law"
+    assert fix("The Roofline model", is_callout=True) == "The Roofline Model"
+    assert fix("Scheduled ethernet gates") == "Scheduled Ethernet gates"
+    assert fix("The memory wall") == "The memory wall"

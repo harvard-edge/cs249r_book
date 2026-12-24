@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
 
+from binder.cli.core.rule_files import rule_data
 
 # ─── Rule data ───────────────────────────────────────────────────────────────
 
@@ -397,7 +398,7 @@ def transform_sentence_case(text: str, is_callout: bool = False) -> str:
         if is_exempt_callout_title(text):
             return text
         axis = _parenthetical_axis(text)
-        return _fix_sentence_case(text, axis)
+        return _capitalize_names(_fix_sentence_case(text, axis))
 
     if is_exempt_heading(text):
         return text
@@ -405,7 +406,14 @@ def transform_sentence_case(text: str, is_callout: bool = False) -> str:
     axis = _parenthetical_axis(text)
     pre_text = _preprocess_math(text)
     new_text_raw = _fix_sentence_case(pre_text, axis)
-    return _postprocess_math(new_text_raw)
+    return _capitalize_names(_postprocess_math(new_text_raw))
+
+
+def _capitalize_names(text: str) -> str:
+    """Write each of ``named_terms`` as listed: ``The iron law`` becomes ``The Iron Law``."""
+    for name in rule_data("heading_rules.yaml").get("named_terms") or []:
+        text = re.sub(rf"\b{re.escape(name)}\b", name, text, flags=re.IGNORECASE)
+    return text
 
 
 def _strip_ignore(src: str) -> set:
