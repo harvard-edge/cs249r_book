@@ -145,7 +145,10 @@ class CheckpointModel(ForwardModel):
         else:
             raise ValueError(f"CheckpointModel has no checkpoint layout for optimizer '{optimizer}'; use adam, adamw, sgd, or none")
 
-        ckpt_size = calc_checkpoint_size(model.parameters, bytes_per_param=bytes_per_param)
+        values = model.parameters if model.parameters is not None else model.embedding_entries
+        if values is None:
+            raise ValueError(f"CheckpointModel needs a parameter count, and '{model.name}' declares none.")
+        ckpt_size = calc_checkpoint_size(values, bytes_per_param=bytes_per_param)
 
         trace = None
         storage_bw = getattr(hardware.storage, "bandwidth", None)

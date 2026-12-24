@@ -150,6 +150,19 @@ def test_plan_rejects_a_node_size_with_no_count():
             "hardware": {"name": "H100", "accelerators_per_node": 8}})
 
 
+@pytest.mark.parametrize("hardware, message", [
+    ({"accelerators": 1, "accelerators_per_node": 8}, "divisible"),
+    ({"accelerators": 8, "intra_node_bw": "0 GB/s"}, "above zero"),
+    ({"accelerators": 8, "fabric_bandwidth": "0 GB/s"}, "above zero"),
+])
+def test_plan_rejects_hardware_that_cannot_exist(hardware, message):
+    """One accelerator does not fill a node of eight, and a dead link never finishes."""
+    with pytest.raises(ValueError, match=message):
+        MlsysPlanSchema.model_validate({
+            "version": "1.0", "name": "x", "workload": {"name": "Llama3_8B"},
+            "hardware": {"name": "H100", **hardware}})
+
+
 def test_out_of_memory_error_exits_with_the_physics_code():
     """The documented exit code for a memory violation is 2."""
     from mlsysim.cli.exceptions import error_shield

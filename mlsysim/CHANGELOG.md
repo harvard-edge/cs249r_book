@@ -266,8 +266,14 @@ These corrections change results.
   entries, and the trace says when saved activations are not counted.
 - `ParallelismOptimizer` sizes a recommender the same way, so it no longer skips layouts
   that fit.
+- `DistributedModel` charges tensor- and expert-parallel groups the slower fabric when
+  nodes cannot hold whole groups. Groups of 6 on 8-accelerator nodes used to pay only the
+  in-node link, though one group in four spans nodes.
+- `ParallelismOptimizer` breaks ties by step time.
+- `CheckpointModel` sizes a recommender from its table entries. It used to fail.
 - A plan file that gives `accelerators_per_node` without a node or accelerator count is
-  rejected. It used to run as a single device.
+  rejected. It used to run as a single device. So is a zero bandwidth, which used to be
+  replaced by a default, and one accelerator on 8-accelerator nodes.
 - `ComparisonRow` shows a 1.49 times gain as `1.49x`, not `1x`, and calls a multiple of
   zero undefined.
 - In the distributed-training lab, full activation checkpointing now costs a forward

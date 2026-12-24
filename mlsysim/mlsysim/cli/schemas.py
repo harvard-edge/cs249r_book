@@ -221,7 +221,10 @@ class HardwareConfig(BaseModel):
     @field_validator("intra_node_bw", "fabric_bandwidth", mode="after")
     @classmethod
     def _validate_bandwidth_fields(cls, v, info):
-        return require_unit_family(v, ureg.bit / ureg.second, info.field_name, "data")
+        v = require_unit_family(v, ureg.bit / ureg.second, info.field_name, "data")
+        if v is not None and not v.magnitude > 0:
+            raise ValueError(f"hardware.{info.field_name} must be above zero")
+        return v
 
     @property
     def total_accelerators(self) -> int:
@@ -247,6 +250,11 @@ class HardwareConfig(BaseModel):
         explicit_total = self.accelerators
         if derived_total is not None and explicit_total is not None and derived_total != explicit_total:
             raise ValueError("hardware.node_count * hardware.accelerators_per_node must equal hardware.accelerators")
+        if explicit_total is not None and explicit_total % (self.accelerators_per_node or 1):
+            raise ValueError(
+                "hardware total accelerators must be divisible by hardware.accelerators_per_node "
+                f"(got {explicit_total} and {self.accelerators_per_node})"
+            )
         return self
 
 class OpsConfig(BaseModel):

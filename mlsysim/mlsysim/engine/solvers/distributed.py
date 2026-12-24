@@ -240,6 +240,16 @@ def _fabric_links(fleet: Fleet) -> tuple[Quantity, Quantity]:
     return fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio, _inter_node_latency(fleet.fabric)
 
 
+def _groups_per_node(fleet: Fleet, group_size: int) -> int:
+    """How many whole groups each node holds, or zero if some group must span nodes.
+
+    The groups fill every accelerator of the fleet, so none is left over to avoid a split.
+    Three 8-accelerator nodes hold one whole group of 6 each, and the fourth group spans them.
+    """
+    groups, left_over = divmod(fleet.node.accelerators_per_node, group_size)
+    return 0 if left_over else groups
+
+
 def _gradient_sync_time(fleet: Fleet, gradient: Quantity, ranks: int, *, ranks_per_node: int) -> Quantity:
     """Return the time for ``ranks`` copies of a weight to sum their gradients.
 
@@ -374,7 +384,7 @@ class DistributedModel(ForwardModel):
         ep_size : int
             Expert Parallelism degree for MoE models. The replica's tokens
             split evenly across EP ranks. Tokens travel over the node's own links
-            when the TP x EP group fits in one node, and over the fabric otherwise.
+            when nodes hold whole TP x EP groups, and over the fabric otherwise.
         v_stages : int
             Virtual stages split each physical stage into shorter pieces. Interleaving
             requires at least as many microbatches as physical stages. The pipeline
@@ -595,13 +605,13 @@ class DistributedModel(ForwardModel):
                 unsplit = model.sharded_parameter_count(tp_size=tp_size, pp_size=pp_size, ep_size=1)
                 routed = (unsplit - sharded_p) / (ep_size - 1)
                 shared_gradient = gradient_size * (1 - routed / sharded_p).m_as("")
-        experts_share_node = tp_size * ep_size <= fleet.node.accelerators_per_node
+        experts_share_node = _groups_per_node(fleet, tp_size * ep_size) > 0
         t_comm_dp = _gradient_sync_time(
             fleet, gradient_size - shared_gradient, dp_size,
-            ranks_per_node=fleet.node.accelerators_per_node // (tp_size * pp_size * ep_size),
+            ranks_per_node=_groups_per_node(fleet, tp_size * pp_size * ep_size),
         )
         if ep_size > 1:
-            shared_ranks_per_node = fleet.node.accelerators_per_node // (tp_size * pp_size)
+            shared_ranks_per_node = _groups_per_node(fleet, tp_size * pp_size)
             if experts_share_node:
                 shared_ranks_per_node = max(shared_ranks_per_node, ep_size)
             t_comm_dp += _gradient_sync_time(
@@ -626,7 +636,7 @@ class DistributedModel(ForwardModel):
 
         if tp_size > 1:
             # A group spanning nodes runs at the speed of its slower links.
-            tp_in_node = tp_size <= fleet.node.accelerators_per_node
+            tp_in_node = _groups_per_node(fleet, tp_size) > 0
             tp_bw, tp_lat = _node_links(fleet) if tp_in_node else _fabric_links(fleet)
             collectives_per_layer = TP_ALLREDUCES_PER_LAYER_TRAINING
             if activation_recomputation:
@@ -1210,9 +1220,9 @@ class ParallelismOptimizer(BaseOptimizer):
             if not candidates:
                 raise SLAViolation(f"None of the {total} layouts that fit in memory meets the limits.")
 
-        best = max(candidates, key=lambda x: x["mfu"])
-
-        top_n = sorted(candidates, key=lambda x: x["mfu"], reverse=True)[:5]
+        # A model with no FLOP count ties at zero utilization, so the faster step decides.
+        top_n = sorted(candidates, key=lambda x: (-x["mfu"], x["step_time"]))[:5]
+        best = top_n[0]
 
         return ParallelismOptimizerResult(
             objective_value=best["mfu"],

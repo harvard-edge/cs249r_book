@@ -3,7 +3,7 @@
 import pytest
 
 from mlsysim import Engine, Hardware, Models, Systems
-from mlsysim.solvers import DistributedModel, ParallelismOptimizer, ServingModel
+from mlsysim.solvers import CheckpointModel, DistributedModel, ParallelismOptimizer, ServingModel
 
 
 @pytest.mark.parametrize("split", [{"microbatch_count": 16}, {"microbatch_count": 8, "gradient_accumulation_steps": 2}])
@@ -102,3 +102,30 @@ def test_layout_search_keeps_a_recommender_layout_that_fits():
         Models.Recommendation.DLRM, Systems.Clusters.Lab_64_H100, batch_size=64, max_pp=1
     )
     assert best.best_config["tp"] == 8
+
+
+def test_tensor_parallel_groups_that_span_nodes_use_the_fabric():
+    # Three 8-accelerator nodes hold three whole groups of 6. The fourth spans nodes, so its
+    # ring crosses a 200 Gb/s fabric: 4 x 12 AllReduces of 10 rounds, each moving a sixth.
+    fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 3})
+    solve = lambda tp: DistributedModel().solve(  # noqa: E731
+        Models.Language.BERT_Base, fleet, batch_size=32, tp_size=tp, seq_len=512
+    ).tp_communication_latency.m_as("s")
+    payload = 8 * 512 * 768 * 2
+    transfer = 4 * 12 * 10 * payload / 6 / (200e9 / 8)
+    startup = 4 * 12 * 10 * 7e-6
+    assert solve(6) == pytest.approx(transfer + startup, rel=1e-6)
+    assert solve(4) < transfer / 5  # groups of 4 stay in a node
+
+
+def test_layout_search_breaks_ties_by_step_time():
+    result = ParallelismOptimizer().solve(
+        Models.Recommendation.DLRM, Systems.Clusters.Lab_64_H100, batch_size=64, max_pp=4, seq_len=128
+    )
+    steps = [row["step_time"].m_as("ms") for row in result.top_candidates]
+    assert result.best_step_time.m_as("ms") == steps[0] == min(steps)
+
+
+def test_a_recommender_checkpoint_holds_its_table_entries():
+    result = CheckpointModel().solve(Models.Recommendation.DLRM, Hardware.Cloud.H100, optimizer="none")
+    assert result.checkpoint_size.m_as("GB") == pytest.approx(25 * 4)

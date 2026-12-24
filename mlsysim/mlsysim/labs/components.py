@@ -35,7 +35,7 @@ def ComparisonRow(label, current, target, unit=""):
         ratio, ratio_str = 0, "undefined"
     else:
         ratio = val_t / val_c
-        ratio_str = f"{ratio:,.0f}x" if ratio >= 100 else f"{ratio:.3g}x" if ratio >= 1 else f"{ratio:.4f}x"
+        ratio_str = f"{ratio:,.0f}x" if ratio >= 100 else f"{ratio:.3g}x"
 
     return f"""
     <div class="metric-row" style="border-bottom: 1px dashed #eee;">
