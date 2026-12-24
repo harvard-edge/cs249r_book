@@ -19,7 +19,7 @@ Compared with the build of November 24, 2026:
 
 ### Reading progress
 
-- Mark sections as read, return to a bookmark and follow a checklist for each chapter. **My progress** shows the whole volume, the next assignment and what to review.
+- Mark sections as read, return to a bookmark and follow a checklist for each chapter. The chapter's progress bar is one thin row under the title. **My progress** shows the whole volume, the next assignment and what to review.
 - Answer the book's self-checks and see the explanation. Sections without a self-check offer an ungraded recall prompt.
 - Come back to missed questions on a later day. **Review later** saves a reminder without giving credit.
 - Earn points, streaks and badges for reading and practice. Compare weekly points with friends by exchanging codes, without an account.
