@@ -943,7 +943,7 @@ class CarbonPricedPlacementModel(ForwardModel):
         it_energy : Quantity
             IT energy in kWh or compatible units; nonnegative.
         regions : List[str]
-            Nonempty list of registered grid names; unrecognized names are skipped.
+            Nonempty list of registered grid names. An unregistered name raises ``ValueError``.
         carbon_price_per_ton : float
             Nonnegative carbon price in USD per metric ton CO2e.
         mfu : float

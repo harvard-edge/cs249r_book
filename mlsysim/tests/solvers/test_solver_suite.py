@@ -1419,12 +1419,22 @@ class TestTopologyModel:
         result = solver.solve(self._make_fabric(), topology="fat_tree", num_nodes=64)
         assert result.bisection_bw_fraction == pytest.approx(1.0)
 
-    @pytest.mark.parametrize("n", [8, 64, 256])
-    def test_ring_beta_is_2_over_n(self, n):
-        """Ring topology beta should be 2/N (dynamic, decreases with N)."""
-        solver = TopologyModel()
-        result = solver.solve(self._make_fabric(), topology="ring", num_nodes=n)
-        assert result.bisection_bw_fraction == pytest.approx(2.0 / n, rel=0.01)
+    @pytest.mark.parametrize("topology, side, dims", [("ring", 8, 1), ("ring", 64, 1), ("torus_3d", 4, 3), ("torus_3d", 8, 3)])
+    def test_bisection_counts_the_links_an_even_split_cuts(self, topology, side, dims):
+        """Build the network, split it in half, and count the links between the halves."""
+        from itertools import product
+
+        cut = 0
+        for node in product(range(side), repeat=dims):
+            for axis in range(dims):
+                neighbor = list(node)
+                neighbor[axis] = (neighbor[axis] + 1) % side
+                cut += (node[0] < side // 2) != (neighbor[0] < side // 2)
+        fabric, nodes = self._make_fabric(), side**dims
+        result = TopologyModel().solve(fabric, topology=topology, num_nodes=nodes)
+        assert result.bisection_bw.m_as("GB/s") == pytest.approx(cut * fabric.bandwidth.m_as("GB/s"))
+        assert result.bisection_bw_fraction == pytest.approx(cut / (nodes / 2))
+        assert result.effective_bw <= fabric.bandwidth
 
     def test_ring_beta_decreases_with_n(self):
         """Ring bisection bandwidth fraction should decrease as N grows."""
@@ -1433,13 +1443,6 @@ class TestTopologyModel:
         result_small = solver.solve(fabric, topology="ring", num_nodes=16)
         result_large = solver.solve(fabric, topology="ring", num_nodes=256)
         assert result_large.bisection_bw_fraction < result_small.bisection_bw_fraction
-
-    def test_torus_3d_beta(self):
-        """3D torus beta should be 2 * N^(-1/3)."""
-        solver = TopologyModel()
-        result = solver.solve(self._make_fabric(), topology="torus_3d", num_nodes=64)
-        expected_beta = 2.0 * (64 ** (-1.0 / 3.0))
-        assert result.bisection_bw_fraction == pytest.approx(expected_beta, rel=0.01)
 
     @pytest.mark.parametrize("topo", ["fat_tree", "ring", "torus_3d", "dragonfly"])
     def test_effective_bw_positive(self, topo):
@@ -2094,7 +2097,7 @@ class TestBoundaryConditions:
         assert result == pytest.approx(0.0)
 
     def test_ring_beta_decreases_monotonically(self):
-        """Ring topology beta = 2/N should strictly decrease with N."""
+        """Ring topology beta = 4/N should strictly decrease with N."""
         solver = TopologyModel()
         fabric = NetworkFabric(
             name="IB-400G",

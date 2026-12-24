@@ -391,7 +391,7 @@ class CompressionModel(ForwardModel):
 
         return CompressionCandidate(
             label=label or self._candidate_label(
-                normalized_method, target_bitwidth, sparsity, normalized_sparsity_type, group_size
+                normalized_method, target_bitwidth, sparsity, normalized_sparsity_type, group_size, scale_bits
             ),
             method=normalized_method,
             target_bitwidth=target_bitwidth if normalized_method == "quantization" else None,
@@ -589,19 +589,20 @@ class CompressionModel(ForwardModel):
             if sparsity_type == "structured":
                 return True
             if sparsity_type == "n_m":
-                return bool({"int8", "fp8", "tf32"} & set(precision_flops))
+                return any(p in {"int8", "fp8", "tf32"} or p.endswith("_sparse") for p in precision_flops)
             return False
         return True
 
     @staticmethod
     def _candidate_label(
-        method: str, target_bitwidth: int, sparsity: float, sparsity_type: str, group_size: Optional[int] = None
+        method: str, target_bitwidth: int, sparsity: float, sparsity_type: str,
+        group_size: Optional[int] = None, scale_bits: int = 16,
     ) -> str:
         if method == "quantization":
-            if target_bitwidth >= 16:
-                return f"FP{target_bitwidth} quantization"
             groups = f", groups of {group_size}" if group_size else ""
-            return f"INT{target_bitwidth} quantization{groups}"
+            if group_size and scale_bits != 16:
+                groups += f" with {scale_bits}-bit scales"
+            return f"{'FP' if target_bitwidth >= 16 else 'INT'}{target_bitwidth} quantization{groups}"
         if method == "pruning":
             return f"{sparsity_type} pruning {sparsity:.0%}"
         return method.replace("_", " ").title()

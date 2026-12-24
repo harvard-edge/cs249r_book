@@ -8,7 +8,7 @@ import numpy as np
 from mlsysim.core.types import require_dimensionality
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range
-from mlsysim.core._rounding import ceil_count
+from mlsysim.core._rounding import at_most, ceil_count
 
 
 CANFD_DATA_FIELD_SIZES = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
@@ -817,7 +817,7 @@ def calc_response_time_bound(wcet, blocking, interference, deadline=None):
         validate_positive(deadline, "deadline")
         out.update(
             margin=(deadline - r).to(us),
-            meets_deadline=bool(r <= deadline),
+            meets_deadline=at_most(r, deadline),
             blocking_limit=(deadline - wcet - interference).to(us),
         )
     return out

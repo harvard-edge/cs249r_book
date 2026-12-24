@@ -33,6 +33,7 @@ from ...core.types import Quantity
 from ...core.units import ureg, Q_, resolve_precision
 from ...models.types import Workload, TransformerWorkload, SparseTransformerWorkload
 from ...systems.types import Fleet, NetworkFabric
+from ...core._rounding import at_most
 from .base import BaseOptimizer, ForwardModel
 from .training import TrainingMemoryModel
 from .utils import _inter_node_latency, _intra_node_latency
@@ -115,7 +116,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         else:
             memory_footprint = ((graph.weight_bytes * 2) / replica_accelerators).to("GB")
         memory_trace = []
-        feasible = memory_footprint <= accelerator.memory.capacity
+        feasible = at_most(memory_footprint, accelerator.memory.capacity)
 
     # 3. Memory ceiling on one accelerator of the replica.
     if sharded_params is not None:
@@ -901,19 +902,21 @@ class TopologyModel(ForwardModel):
 
         Notes
         -----
-        Equation: effective bandwidth is ``link_bandwidth * beta / oversubscription``;
+        Equation: effective bandwidth is ``link_bandwidth * min(beta, 1) / oversubscription``;
         the reported bisection bandwidth multiplies it by ``num_nodes / 2``.
-        Ring beta is ``2/N``; three-dimensional torus beta is ``2*N**(-1/3)``.
+        Beta is the number of links that an even split cuts, divided by the ``N/2``
+        links of a full fat-tree. A ring's split cuts 2 links, so beta is ``4/N``. A
+        three-dimensional torus's cuts ``2*N**(2/3)``, so beta is ``4*N**(-1/3)``.
+        A small torus can cut more links than the fat-tree (beta above 1), but one
+        node pair still gets at most the link rate.
         Assumptions: positive node count and oversubscription, homogeneous links,
         and an aggregate bisection approximation. Other supported topologies use
         class-level beta and hop conventions; unknown names fall back to beta one.
-        Excludes: routing simulation, packet contention, and physical cut-link counts.
-        The absolute bisection output is normalized to a fat-tree reference cut;
-        for a ring it counts one link-equivalent rather than two physical cut links.
+        Excludes: routing simulation and packet contention.
 
         References
         ----------
-        Derivation: normalize cross-section link capacity by fleet size, then
+        Derivation: count the links across the cut, divide by ``N/2``, then
         apply the declared oversubscription ratio to the shared capacity.
 
         Examples
@@ -921,7 +924,7 @@ class TopologyModel(ForwardModel):
         >>> from mlsysim import Systems
         >>> result = TopologyModel().solve(Systems.Fabrics.InfiniBand_HDR,
         ...     topology="ring", num_nodes=8)
-        >>> result.bisection_bw_fraction == 2 / 8
+        >>> result.bisection_bw_fraction == 4 / 8
         True
         """
         known = sorted({"ring", "torus_3d", *self.TOPOLOGY_BETA})
@@ -929,26 +932,21 @@ class TopologyModel(ForwardModel):
             raise ValueError(f"Unknown topology {topology!r}. Choose one of: {', '.join(known)}.")
 
         # Compute bisection bandwidth fraction β.
-        # Ring: bisection cuts 2 links out of N, so β = 2/N.
-        # 3D torus: bisection cuts 2*N^(2/3) links, so β ≈ 2*N^(-1/3).
-        if topology == "ring":
-            beta = 2.0 / max(num_nodes, 1)
+        # Links across an even split, over the N/2 links of a full fat-tree.
+        # Both rings and tori wrap around, so a split cuts each ring twice.
+        if num_nodes < 2:
+            beta = 1.0  # one node has nothing to split
+        elif topology == "ring":
+            beta = 2 / (num_nodes / 2)
         elif topology == "torus_3d":
-            beta = 2.0 * (num_nodes ** (-1.0 / 3.0))
+            beta = 2 * num_nodes ** (2 / 3) / (num_nodes / 2)
         else:
             beta = self.TOPOLOGY_BETA.get(topology, 1.0)
 
         link_bw = fabric.bandwidth
         oversubscription = fabric.oversubscription_ratio
 
-        effective_bw = (link_bw * beta / oversubscription).to("GB/s")
-        # bisection_bw is reported relative to a non-blocking fat-tree reference
-        # cut of N/2 links (beta=1.0): it is `beta * (N/2)` link-equivalents.
-        # So a ring (beta=2/N) reports 1 link-equivalent here even though its
-        # physical mid-cut severs 2 links, and a 3D torus reports N^(2/3) vs its
-        # 2*N^(2/3) physical cut. The dimensionless `beta` (bisection_bw_fraction)
-        # is the apples-to-apples cross-topology metric; the absolute figure
-        # follows this fat-tree-normalized convention by design.
+        effective_bw = (link_bw * min(beta, 1.0) / oversubscription).to("GB/s")
         bisection_bw = (link_bw * beta * num_nodes / 2 / oversubscription).to("GB/s")
 
         # Average hops

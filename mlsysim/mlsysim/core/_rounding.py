@@ -40,3 +40,15 @@ def floor_count(value: float, scale: float = 0.0) -> int:
 def ceil_count(value: float, scale: float = 0.0) -> int:
     """Round up, keeping a value that equals an integer up to rounding error."""
     return math.ceil(_snap(value, scale))
+
+
+def at_most(value, limit) -> bool:
+    """Whether ``value <= limit``, counting a tie that rounding error hides as a tie.
+
+    0.1 ms + 0.2 ms fits in 0.3 ms, though the floating-point sum is a hair above
+    it. Takes two numbers or two quantities, and gives one verdict in any unit.
+    """
+    if hasattr(limit, "units"):
+        value, limit = value.to(limit.units).magnitude, limit.magnitude
+    slack = _ULPS * sys.float_info.epsilon * max(abs(value), abs(limit)) if math.isfinite(limit) else 0.0
+    return bool(value <= limit + slack)

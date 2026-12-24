@@ -10,6 +10,7 @@ threshold that floors a correlated majority.
 
 from __future__ import annotations
 
+from graphlib import CycleError, TopologicalSorter
 import math
 from numbers import Integral
 from sys import float_info
@@ -178,20 +179,14 @@ def calc_earliest_schedule(durations, predecessors):
     ({'read': 0, 'write': 2}, {'read': 2, 'write': 5})
     """
     start, finish = {}, {}
-
-    def _finish(node, trail=()):
-        if node in trail:
-            raise ValueError(f"dependency graph has a cycle through {node!r}")
-        if node not in finish:
-            ready = 0 * durations[node]
-            for parent in predecessors.get(node, ()):
-                ready = max(ready, _finish(parent, trail + (node,)))
-            start[node] = ready
-            finish[node] = ready + durations[node]
-        return finish[node]
-
-    for node in durations:
-        _finish(node)
+    try:
+        order = list(TopologicalSorter({n: predecessors.get(n, ()) for n in durations}).static_order())
+    except CycleError as error:
+        raise ValueError(f"dependency graph has a cycle through {error.args[1][0]!r}") from None
+    for node in order:
+        ready = max((finish[p] for p in predecessors.get(node, ())), default=0 * durations[node])
+        start[node] = ready
+        finish[node] = ready + durations[node]
     return {n: start[n] for n in durations}, {n: finish[n] for n in durations}
 
 

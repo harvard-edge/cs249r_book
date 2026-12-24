@@ -44,7 +44,7 @@ from ...physics.robotics.stopping import (
     calc_smoothstep_braking_blend,
 )
 from .base import ForwardModel
-from mlsysim.core._rounding import ceil_count
+from mlsysim.core._rounding import at_most, ceil_count
 
 _MS = ureg.millisecond
 _MM = ureg.millimeter
@@ -442,7 +442,7 @@ class JerkLimitedStopModel(ForwardModel):
         if clear_distance is not None:
             spare = (clear_distance - required).to(_MM)
             out.update(clear_distance=clear_distance, spare=spare, spare_time=(spare / speed).to(_MS),
-                       fits=bool(spare.magnitude >= 0),
+                       fits=at_most(required, clear_distance),
                        speed_ceiling=calc_scurve_max_permitted_velocity(
                            clear_distance, tau, a, j, loc, margin).to(m / ureg.second))
         return JerkLimitedStopResult(**out)
@@ -987,7 +987,7 @@ class DynamicWindowModel(ForwardModel):
         v_ok = ((2 * clear_distance * deceleration) ** 0.5).to(ureg.meter / ureg.second)
         return DynamicWindowResult(
             half_width=(max_acceleration * window).to(ureg.meter / ureg.second),
-            admissible_speed=v_ok, admits_drive_limit=bool(v_ok >= drive_limit),
+            admissible_speed=v_ok, admits_drive_limit=at_most(drive_limit, v_ok),
         )
 
 

@@ -27,7 +27,7 @@ from ...physics.robotics import calc_linear_invalidation_horizon, calc_tracked_e
 from ...physics.robotics.stopping import calc_safe_stopping_distance
 from ...physics.statistics import calc_chi_square_quantile, calc_split_conformal_rank
 from .base import ForwardModel
-from mlsysim.core._rounding import ceil_count, rounding_error
+from mlsysim.core._rounding import at_most, ceil_count, rounding_error
 
 _MM, _MS = ureg.millimeter, ureg.millisecond
 
@@ -221,7 +221,7 @@ class DynamicReachModel(ForwardModel):
             reach_tracked=(speed_ceiling * tracked_horizon).to(_MM),
             reach_untracked=(speed_ceiling * untracked_horizon).to(_MM),
             shortfall=(floor - tracked_horizon).to(_MS),
-            fits=floor <= tracked_horizon,
+            fits=at_most(floor, tracked_horizon),
             fresh_captures=ceil_count(_ratio(floor, tracked_horizon)),
         )
 

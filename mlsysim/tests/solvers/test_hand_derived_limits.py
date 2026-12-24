@@ -336,3 +336,76 @@ def test_sparsity_speedup_needs_the_exact_pattern_and_labels_name_the_group():
                                      [dict(target_bitwidth=4, group_size=g) for g in (32, 128)])
     assert sweep.best_candidate_label == "INT4 quantization, groups of 128"
     assert sweep.dominated_labels == ["INT4 quantization, groups of 32"]
+
+
+def test_fixed_replies_bound_the_long_request():
+    """Replies are all 512 tokens and prompts average 8, so Markov bounds the P99 prompt by 800."""
+    from mlsysim import Hardware, Models
+    from mlsysim.solvers import ServingCapacityModel, ServingModel
+
+    model, gpu = Models.Language.Llama3_8B, Hardware.Cloud.H100
+
+    def plan(mean):
+        return ServingCapacityModel().solve(model, gpu, qps=0.001, target_p99_latency_ms=60_000, max_seq_len=8192,
+                                            mean_request_tokens=mean, output_tokens=512, max_batch_size=1)
+
+    def phase(length):
+        return ServingModel().solve(model, gpu, seq_len=length)
+
+    assert plan(520).tail_request_latency <= phase(800).ttft + 511 * phase(800 + 512).itl
+    # With no prompt to vary, every request is alike.
+    alike = plan(512)
+    assert alike.tail_request_latency == alike.base_request_latency
+
+
+@pytest.mark.parametrize("unit, scale", [("ms", 1.0), ("us", 1000.0), ("s", 0.001)])
+def test_a_full_deadline_is_met_in_any_unit(unit, scale):
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import ResponseTimeModel
+
+    def meets(wcet):
+        return ResponseTimeModel().solve(*(Q_(x * scale, unit) for x in (wcet, 0.2, 0.0, 0.3))).meets_deadline
+
+    assert meets(0.1) and not meets(0.1 + 1e-9)
+
+
+def test_rank_and_minimum_count_agree_for_rare_events():
+    from mlsysim.physics.statistics import calc_split_conformal_min_count, calc_split_conformal_rank
+
+    for alpha in (0.1, 1e-3, 1e-9):
+        least = calc_split_conformal_min_count(alpha)
+        assert calc_split_conformal_rank(least, alpha) <= least
+        assert calc_split_conformal_rank(least - 1, alpha) > least - 1
+    assert calc_split_conformal_rank(999_999_000, 1e-9) == 999_999_001
+
+
+def test_long_dependency_chains_schedule_in_any_order():
+    from mlsysim.physics.coordination import calc_earliest_schedule
+
+    parents = {i: [i - 1] for i in range(1, 5000)}
+    for order in (range(5000), reversed(range(5000))):
+        assert calc_earliest_schedule(dict.fromkeys(order, 1), parents)[1][4999] == 5000
+    with pytest.raises(ValueError, match="cycle"):
+        calc_earliest_schedule({"a": 1, "b": 1}, {"a": ["b"], "b": ["a"]})
+
+
+def test_sparse_support_and_scale_width_labels():
+    """The L4 lists fp16_sparse, twice its dense rate."""
+    from mlsysim import Hardware, Models
+    from mlsysim.solvers import CompressionModel
+
+    model, gpu = Models.Language.Llama3_8B, Hardware.Cloud.L4
+    pruned = CompressionModel().candidate(model, gpu, method="pruning", sparsity_type="n_m", sparsity=0.5,
+                                          baseline_precision="fp16", require_hardware_support=True)
+    assert pruned.feasible and pruned.inference_speedup == 2
+    sweep = CompressionModel().sweep(model, gpu, [dict(target_bitwidth=4, group_size=64, scale_bits=b) for b in (8, 16)])
+    assert not set(sweep.frontier_labels) & set(sweep.dominated_labels)
+
+
+def test_rare_requests_keep_requests_and_energy_consistent():
+    from mlsysim.core.units import Q_
+    from mlsysim.labs.experiments.v2_15_experiments import calculate_lifecycle
+
+    x = calculate_lifecycle(horizon=Q_("1 h"), training_it_energy=Q_("0 kWh"), inference_it_energy_per_request=Q_("1 kWh/count"),
+                            requests_per_time=Q_("0.4 count/h"), pue=1.0, carbon_intensity=Q_("1 kg/kWh"))
+    assert x.inference_requests == pytest.approx(x.inference_facility_energy.m_as("kWh"))

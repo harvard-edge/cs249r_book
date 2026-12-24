@@ -187,6 +187,13 @@ These corrections change results:
 - `ServingCapacityModel` sets the P99 by a request at the 99th percentile of length
   when `mean_request_tokens` says that lengths vary. It used the mean length, which
   understated the P99. `tail_request_latency` reports that request's run time.
+- `TopologyModel` counts the links that an even split of a ring or 3D torus cuts. Both
+  bisection figures double: beta is `4/N` for a ring and `4*N**(-1/3)` for a torus. The
+  bandwidth between two nodes never exceeds the link rate.
+- A task that uses its whole deadline, distance, or memory now fits in every unit.
+  0.1 ms + 0.2 ms against 0.3 ms used to miss the deadline, and the same case in
+  microseconds met it.
+- `calc_earliest_schedule` handles long dependency chains given in any order.
 - `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
   sweep labels name the quantization group size.
 - `SequentialCanaryModel` no longer asks for one failure too many when the evidence

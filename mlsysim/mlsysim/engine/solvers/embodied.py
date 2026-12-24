@@ -30,6 +30,7 @@ from ...physics.robotics.stopping import (
 )
 from .base import ForwardModel
 from .utils import _time_fraction_seconds
+from mlsysim.core._rounding import at_most
 
 
 def _ratio(a, b) -> float:
@@ -173,7 +174,7 @@ class StoppingBudgetModel(ForwardModel):
         if clear_distance is not None:
             spare = (clear_distance - required).to(m)
             out.update(clear_distance=clear_distance, spare=spare,
-                       fits=spare.magnitude >= 0, clear_over_stop=_ratio(clear_distance, required))
+                       fits=at_most(required, clear_distance), clear_over_stop=_ratio(clear_distance, required))
         # A recorded endpoint fixes travel along one observed trajectory.
         # Constant-speed inverses solve a different distance equation.
         if clear_distance is not None and speed_at_delay_end is None:
@@ -685,7 +686,7 @@ class ShieldCoverageBillModel(ForwardModel):
         upper_joint = (ln_inv_half / exposure).to(per_hour)
         return ShieldCoverageBillResult(
             exposure=exposure, ln_inv_alpha=ln_inv, proposal_rate_upper=upper, residual_rate=residual,
-            meets_target=residual <= target, required_coverage=required_coverage,
+            meets_target=at_most(residual, target), required_coverage=required_coverage,
             proposal_rate_limit=limit, exposure_needed=needed, days_needed=days,
             days_beyond_cycle=(days - cycle_days).to(ureg.day),
             coverage_trials=calc_zero_failure_sample_size(coverage, confidence=confidence),

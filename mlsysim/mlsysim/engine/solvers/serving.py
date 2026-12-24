@@ -619,12 +619,14 @@ class ServingCapacityModel(ForwardModel):
         99th percentile of length, which equals T when every request is alike. The plan minimizes replicas
         across admitted batch sizes, preferring the larger batch on ties.
 
-        Assumptions: identical replicas, continuous batching, capped exponential request lengths,
+        Assumptions: identical replicas, continuous batching, replies of one length, prompts of
+        capped exponential length,
         Poisson arrivals, and the service-variability approximation in TailLatencyModel.
         Prefill and decode occupy the same replica in sequence. Prefill covers the
         mean length less ``output_tokens``. A long request runs in a batch of long requests,
-        which overstates its time. Decode uses the mean length throughout,
-        which slightly overstates its early steps.
+        which overstates its time. Every decode step is priced at the finished length of
+        its request (the mean one for T, the long one for the P99), which slightly
+        overstates the early steps.
         Excludes: phase overlap, routing overhead, growing contexts, admission transients,
         and runtime workspace. Feasibility is conditional on these assumptions;
         reaching max_replicas without meeting the SLA returns feasible=False.
@@ -680,8 +682,12 @@ class ServingCapacityModel(ForwardModel):
         # Round the mean length down, so the batch priced here is one that was admitted.
         seq_len = max(1, int(batching.mean_request_tokens))
         # One request in a hundred is longer than this. With no mean given, all are max_seq_len.
-        scale = calc_capped_exponential_scale(batching.mean_request_tokens, max_seq_len)
-        tail_len = max(seq_len, output_tokens, math.ceil(min(max_seq_len, scale * math.log(100))))
+        # The reply length is fixed, so only the prompt varies.
+        tail_len, mean_prompt = seq_len, batching.mean_request_tokens - output_tokens
+        if mean_prompt > 0:
+            longest_prompt = max_seq_len - output_tokens
+            scale = calc_capped_exponential_scale(mean_prompt, longest_prompt)
+            tail_len = max(seq_len, output_tokens + math.ceil(min(longest_prompt, scale * math.log(100))))
 
         def price_batch(batch: int) -> tuple[ServingResult, Quantity, Quantity]:
             def phases(length: int) -> ServingResult:
