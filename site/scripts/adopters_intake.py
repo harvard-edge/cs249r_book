@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Self-reported courses, read from the "Add your course" issues.
 
-build_adopters.py gather calls submissions() on the scheduled refresh: every
-issue titled "[Course] ..." whose listing box is ticked becomes a course in
-adopters.json, with no pull request and no commit. Closing an issue as "not
-planned" takes its course off the site; so does listing its domain or link
-under `hidden:` in community/adopters.yml.
+Every issue titled "[Course] ..." whose listing box is ticked is proposed in the
+weekly pull request (course_search.py, through build_adopters.py courses).
+Closing an issue as "not planned" before then turns the course down; so does
+listing its domain or link under `hidden:` in community/adopters.yml.
 
 The issue body is untrusted input. It is parsed as the issue form's markdown,
 every field is length-capped and stripped of newlines, and only the parsed
 fields are published, as JSON, by the site's own renderer (which escapes
-them). No submitted text reaches a shell.
+them) after a person merges them. No submitted text reaches a shell.
 
 Check a submission by hand:
   python3 site/scripts/adopters_intake.py --body-file issue.md
@@ -131,7 +130,7 @@ def submissions(api, repo: str, **ctx) -> tuple[list[dict], list[str]]:
         entry, why = entry_from_form(issue.get("body") or "", **ctx)
         log.append(f"#{issue['number']}: {why}")
         if entry:
-            entries.append(entry)
+            entries.append({**entry, "issue": issue["html_url"]})
     return entries, log
 
 
