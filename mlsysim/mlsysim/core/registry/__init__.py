@@ -1,3 +1,11 @@
+"""How to compare entries from different branches of a registry.
+
+Start with ``Registry.list``. It collects entries from nested classes before
+sorting them, so devices in different groups can appear side by side.
+For entries registered at run time, this module also exposes ``PluginRegistry``
+and the hardware, model, and constants registries.
+"""
+
 from typing import ClassVar, List, Any, Optional
 
 from .plugin_manager import hardware_registry, model_registry, constants_registry
@@ -5,18 +13,19 @@ from .plugin_manager import Registry as PluginRegistry
 
 
 class Registry:
-    """
-    Base class for registries that provides a coherent way to list and sort items.
-    Used by Hardware, Models, and other static registries.
-    """
+    """A tree of named entries that can be read as a single list."""
 
     __registry_list_exclude__: ClassVar[frozenset[str]] = frozenset()
 
     @classmethod
     def list(cls, sort_by: Optional[str] = None, reverse: bool = False) -> List[Any]:
         """
-        Returns a list of all registry items, optionally sorted.
-        Recurses into nested Registry subclasses (e.g. Hardware.Cloud.*).
+        Collect public entries and optionally sort by a dotted attribute path.
+
+        For example, ``memory.bandwidth`` selects the bandwidth inside each memory
+        record. Quantities are compared in base units when conversion succeeds.
+        Missing attributes and ``None`` sort as zero, so check for missing data
+        before treating the first device as the slowest.
         """
         items: List[Any] = []
         for attr_name in dir(cls):
@@ -34,9 +43,7 @@ class Registry:
 
             items.append(attr)
 
-        # Deduplicate alias attributes pointing at the same entry, by object
-        # identity. (No aliases exist today — hard-delete policy — but the
-        # guard keeps list() correct if one is ever reintroduced.)
+        # Names can refer to the same device. Equal specs alone do not imply identity.
         seen_ids = set()
         unique_items = []
         for item in items:

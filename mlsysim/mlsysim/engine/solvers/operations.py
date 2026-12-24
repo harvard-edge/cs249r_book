@@ -1,14 +1,13 @@
-"""Agent-operations solvers: traces, retention, and staged release (added 2026-10-20).
+"""How can operators diagnose a slow task and limit failures during a release?
 
-Domain implementations behind ``mlsysim.solvers``. Each model is arithmetic on
-stated inputs: the elapsed time one trial's spans explain along its critical
-path, and what shortening one span saves; the diagnostic trace bodies head
-sampling and verdict-aware selection keep; and a Wald sequential test run as a
-canary monitor, in labeled tasks, calendar time, and excess failures. None
-models a particular tracing system, collector, or rollout controller.
+Start with SpanCriticalPathModel to read a timing trace. TraceRetentionModel estimates the
+space needed to keep traces for diagnosis. SequentialCanaryModel uses task outcomes to
+estimate how long a trial release exposes users to a regression.
 """
 
 from __future__ import annotations
+
+import math
 
 from typing import Mapping, Sequence
 
@@ -26,14 +25,21 @@ def _ratio(q) -> float:
 
 class SpanCriticalPathModel(ForwardModel):
     """
-    One trial's spans on a shared clock: what they explain, and what one shorter span saves.
+    How much sooner a task finishes when selected operations get faster.
 
-    Each span has an observed interval and the spans it waits for. Summing
-    every span counts overlapping work twice; the critical path
-    (``calc_cleanup_critical_path``) counts the longest dependent chain once.
-    The elapsed segment less that path is time no span explains. For an
-    intervention, every span keeps its observed wait after its predecessors
-    (the unexplained gap stays where it was) and takes its new duration.
+    **The question.** Which operation actually holds up the result?
+
+    A span records the start and end of an operation. Parallel spans share clock time, so
+    adding their lengths can overcount. The longest chain of dependent work gives a lower
+    bound on elapsed time. For each span, keep the observed gap after its last prerequisite
+    finishes. Recompute finish times with the new durations. A different branch may now finish
+    last.
+
+    **A worked case.** The isolated span below shrinks from 2 s to 1 s, saving the full 1 s. A
+    parallel branch could hide that saving.
+
+    The gap can include scheduling delays. If shorter work also frees a busy worker, the gap
+    itself may change.
     """
     requires = ()
     produces = SpanCriticalPathResult
@@ -63,7 +69,7 @@ class SpanCriticalPathModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.agents.calc_cleanup_critical_path : Evaluate the longest dependent span chain.
+        mlsysim.physics.agents.calc_cleanup_critical_path : Find the longest chain.
 
         Notes
         -----
@@ -97,6 +103,7 @@ class SpanCriticalPathModel(ForwardModel):
         elapsed = max(end.values()) - t0
         leaf_sum = sum(dur.values(), 0 * elapsed)
         path = calc_cleanup_critical_path(dur, depends_on)
+        # Preserve the gap after the last dependency, even if a different one finishes last.
         wait = {k: start[k] - max((end[d] for d in depends_on.get(k, ())), default=t0) for k in intervals}
         new_dur = {k: intervention.get(k, dur[k]) for k in intervals}
         finish, via = {}, {}
@@ -123,15 +130,21 @@ class SpanCriticalPathModel(ForwardModel):
 
 class TraceRetentionModel(ForwardModel):
     """
-    Diagnostic trace bodies kept over a window under three selections.
+    Trace storage and diagnostic coverage under different sampling policies.
 
-    Keeping every body stores the whole cohort. Head sampling keeps each trial
-    with one probability, decided before its outcome, so it keeps that share
-    of the failures too. Verdict-aware (tail) selection keeps every failed and
-    unresolved trial and a random control share of the ordinary ones; its
-    volume is a floor set by the failure-plus-unresolved rate plus a term
-    linear in the control share. Classes are disjoint and every body has the
-    same size.
+    **The question.** How many failure traces survive a cut in storage?
+
+    Head sampling decides when a task starts, so it discards the same fraction of failures as
+    ordinary tasks on average. Waiting for the verdict lets the collector keep every failure
+    and unresolved task. Those traces set a storage floor. Each extra ordinary trace provides
+    a control for comparison.
+
+    **A worked case.** With a full cohort of 10 MB and equally sized traces, head sampling in
+    the example keeps 5 traces per cohort on average, including 1 failure. Waiting for
+    verdicts keeps just 3 traces and covers every failure and unresolved task.
+
+    The model assigns every trace the same size. Failures that trigger long retries can raise
+    the storage floor.
     """
     requires = ()
     produces = TraceRetentionResult
@@ -167,6 +180,7 @@ class TraceRetentionModel(ForwardModel):
         TraceRetentionResult
             Expected retained counts, storage volumes in GB, full-to-tail ratio,
             verdict-required storage floor, and volume for control_step.
+            The ratio requires positive tail volume.
 
         Notes
         -----
@@ -207,26 +221,30 @@ class TraceRetentionModel(ForwardModel):
             head_count=head_count, head_failed=failed * head_probability,
             head_unresolved=unresolved * head_probability, tail_control=tail_control,
             tail_count=tail_count, full_volume=full, head_volume=_vol(head_count), tail_volume=tail,
-            full_over_tail=_ratio(full / tail), floor_volume=_vol(failed + unresolved),
+            full_over_tail=_ratio(full / tail) if tail_count else math.inf, floor_volume=_vol(failed + unresolved),
             per_point_volume=_vol(ordinary * control_step))
 
 
 class SequentialCanaryModel(ForwardModel):
     """
-    A Wald SPRT on task acceptance run as a canary monitor.
+    Expected decision time and excess failures for a trial release.
 
-    The log-likelihood ratio favors the degraded acceptance ``p_degraded`` over
-    ``p_base``: a failure adds ``ln((1 - p1)/(1 - p0))`` and a success
-    ``ln(p1/p0)`` (the negated increments of ``calc_sprt_increments`` on the
-    failure probabilities). Wald's boundaries come from the false-hold target
-    ``alpha`` and the missed-degradation target ``beta``
-    (``calc_sprt_boundaries``). Under the degraded hypothesis the walk ends at
-    the upper boundary with probability ``1 - beta``; neglecting overshoot,
-    ``calc_sprt_expected_samples`` gives the expected labeled tasks. Labels
-    arrive ``label_delay`` after admission at ``fraction`` of the eligible
-    ``arrival_rate``, so calendar time scales as ``1/fraction`` while the
-    measured regression's excess failures change only through the tasks
-    admitted while labels are pending.
+    **The question.** How long will it take to detect a drop in acceptance, and how many users
+    will see it?
+
+    Each verdict shifts the evidence toward the release that better predicts it. A failure
+    favors degradation and a success favors the baseline. Wald's sequential test stops when
+    the accumulated log likelihood ratio crosses either boundary. Divide the expected evidence
+    at stopping by the average change per verdict under degradation to estimate the labels
+    needed.
+
+    **A worked case.** At 10 candidate tasks per hour, the test needs about 53.51 labels on
+    average. Admitting those tasks takes 5.35 hours. Waiting for their verdicts brings the
+    estimate to 6.35 hours.
+
+    Sending less traffic slows admission but reduces the number still awaiting labels at a
+    decision. The estimate ignores how far the last verdict crosses a boundary. Large jumps
+    can make the approximation inaccurate.
     """
     requires = ()
     produces = SequentialCanaryResult
@@ -263,13 +281,13 @@ class SequentialCanaryModel(ForwardModel):
         See Also
         --------
         mlsysim.physics.statistics.calc_sprt_boundaries : Set log-likelihood stopping boundaries.
-        mlsysim.physics.statistics.calc_sprt_expected_samples : Estimate stopping samples from evidence drift.
+        mlsysim.physics.statistics.calc_sprt_expected_samples : Estimate labels needed.
 
         Notes
         -----
         Equation: success_step = log(p_degraded/p_base); failure_step =
         log((1-p_degraded)/(1-p_base)); drift is their degraded-probability weighted mean.
-        Expected samples = ``((1-beta)*upper`` + ``beta*lower)/drift``; admission_time =
+        Expected samples = ``((1-beta)*upper + beta*lower)/drift``. Admission time is
         ``expected_samples/(arrival_rate*fraction)``.
 
         Assumptions: Independent Bernoulli verdicts, fixed simple hypotheses, steady task
@@ -293,6 +311,7 @@ class SequentialCanaryModel(ForwardModel):
         True
         """
         success_inc, failure_inc = calc_sprt_increments(1 - p_degraded, 1 - p_base)
+        # Orient the evidence so that failures push the test toward a hold.
         success_step, failure_step = -success_inc, -failure_inc
         upper, lower = calc_sprt_boundaries(alpha, beta)
         # Failure rates near zero lose digits in 1 - p, and the step inherits the loss.

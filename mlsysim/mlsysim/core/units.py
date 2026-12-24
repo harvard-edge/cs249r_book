@@ -1,7 +1,14 @@
-# units.py
-# Measurement infrastructure for the ML Systems simulator.
-# This module owns the pint unit registry and defines all unit aliases.
-# It contains ONLY measurement plumbing — no domain knowledge or tuneable defaults.
+"""How to put sizes, rates, and times on the same scale.
+
+Start with ``ureg``, the shared Pint registry, and ``Q_``, its quantity constructor.
+Dividing bytes by bytes per second gives a time. Using the same registry lets
+Pint account for different prefixes on the size and the rate.
+
+For a tensor, use ``resolve_precision`` to find the storage per element.
+``float_format_width`` counts the bits used in arithmetic, which can be fewer
+than the bits fetched from memory. Use ``labeled_capacity`` only for comparisons
+with a printed label. Check whether the tensor fits using the physical capacity.
+"""
 
 from pathlib import Path
 
@@ -26,9 +33,9 @@ __all__ = [
     "NVLINK5_BANDWIDTH_UNIDIRECTIONAL", "NVLINK5_BANDWIDTH_BIDIRECTIONAL",
     # Bit widths, precision map, encoding/format facts
     "FP32_BITS", "INT8_BITS", "SIMD_REGISTER_BITS", "PRECISION_MAP",
-    "FLOAT_FORMAT_BITS", "INT16_BITS",  # number-format layouts (added 2026-10-20)
-    "FP8_FORMAT_BITS", "INT4_BITS",  # quantization formats (added 2026-10-20)
-    "FP4_FORMAT_BITS", "FLOAT_SIGN_BITS", "float_format_width", "BYTES_FP64",  # (added 2026-12-20)
+    "FLOAT_FORMAT_BITS", "INT16_BITS",  # number-format layouts
+    "FP8_FORMAT_BITS", "INT4_BITS",  # quantization formats
+    "FP4_FORMAT_BITS", "FLOAT_SIGN_BITS", "float_format_width", "BYTES_FP64",
     "normalize_precision", "resolve_precision",
     "COLOR_DEPTH_8BIT", "IMAGE_CHANNELS_RGB", "VIDEO_BYTES_PER_PIXEL_RGB",
     "VIDEO_1080P_WIDTH", "VIDEO_1080P_HEIGHT",
@@ -63,7 +70,7 @@ __all__ = [
     # Electrical and kinematic (Physical AI / Embodied)
     "volt", "V", "millivolt", "mV", "ampere", "A", "milliampere", "mA",
     "ohm", "milliohm", "newton", "N", "radian", "rad", "hertz", "Hz",
-    # Further aliases (2026-10-13 unit sweep)
+    # Further aliases
     "dimensionless", "terawatt_hour", "TWh", "megatonne", "Mt", "month", "picosecond",
     "centimeter", "cm", "nanometer", "pound", "mph", "rpm", "degree", "milliradian",
     "degC", "delta_degC", "kilohertz", "kHz", "megahertz", "MHz", "gigahertz", "GHz",
@@ -72,11 +79,11 @@ __all__ = [
 ]
 
 ureg = pint.UnitRegistry()
-ureg.formatter.default_format = "~P"           # compact Pretty: "312 TFLOP/s" not "312.0 teraFLOPs / second"
+ureg.formatter.default_format = "~P"  # Use compact symbols for display.
 pint.set_application_registry(ureg)  # canonical registry for the whole mlsysim package
 Q_ = ureg.Quantity
 
-# Custom MLSysIM units — single reviewable vocabulary file.
+# Load definitions before binding aliases so every quantity uses the same units.
 ureg.load_definitions(str(Path(__file__).with_name("mlsysim_units.txt")))
 
 # --- Dimensionless Scalars (Helpers) ---
@@ -112,22 +119,20 @@ TB = ureg.TB
 PB = ureg.PB
 
 # Common precision sizes
-BYTES_FP64 = 8 * byte  # IEEE 754 binary64 (added 2026-12-20)
+BYTES_FP64 = 8 * byte  # IEEE 754 binary64
 BYTES_FP32 = 4 * byte
 BYTES_INT32 = 4 * byte
-BYTES_INT64 = 8 * byte  # integer class labels, indices (added 2026-10-20)
-BYTES_INT16 = 2 * byte  # 16-bit sparse-format indices (added 2026-10-20)
+BYTES_INT64 = 8 * byte  # integer class labels, indices
+BYTES_INT16 = 2 * byte  # 16-bit sparse-format indices
 BYTES_FP16 = 2 * byte
 BYTES_INT8 = 1 * byte
 BYTES_INT4 = 0.5 * byte
-# Adam FP32 first + second moments ONLY (4 + 4). EXCLUDES the FP32 master
-# copy of the weights — mixed-precision accountings that keep the master add
-# +4 B/param (engine/calibration.py: TRAINING_OPTIMIZER_BYTES_ADAM = 12,
-# CHECKPOINT_BYTES_PER_PARAM_ADAM = 14 include it). Pick deliberately.
+# The moments track the gradient and its square. Count the master weight separately.
 BYTES_ADAM_STATE = 8 * byte
 BYTES_ADAM_MOMENTS = 8 * byte  # Explicit alias for moments only (4B momentum + 4B variance)
 BYTES_ADAM_TOTAL = 12 * byte   # FP32 master weight (4B) + two FP32 moments (8B)
-BYTES_TRAINING_STATE_MIXED_PRECISION = 16 * byte  # FP16 weights (2B) + FP16 grads (2B) + FP32 master (4B) + FP32 moments (8B)
+# Add FP16 weights and gradients to the FP32 master weight and moments.
+BYTES_TRAINING_STATE_MIXED_PRECISION = 16 * byte
 
 # Interconnect standards (explicit unidirectional link vs bidirectional total)
 NVLINK3_BANDWIDTH_UNIDIRECTIONAL = 300 * GB / second
@@ -146,26 +151,25 @@ INT16_BITS = 16
 # Binary floating-point layouts, (exponent bits, fraction bits): IEEE 754-2019
 # binary32 and binary16, and bfloat16 (FP32's exponent with a 7-bit fraction).
 # physics.numerics.calc_float_range derives each format's range from these.
-# (added 2026-10-20)
 FLOAT_FORMAT_BITS = {
-    "fp64": (11, 52),  # IEEE 754-2019 binary64 (added 2026-12-20)
+    "fp64": (11, 52),  # IEEE 754-2019 binary64
     "fp32": (8, 23),
-    "tf32": (8, 10),   # NVIDIA A100 Tensor Core whitepaper (2020): FP32 range, FP16 precision (added 2026-12-20)
+    "tf32": (8, 10),   # NVIDIA A100 Tensor Core whitepaper (2020): FP32 range, FP16 precision
     "bf16": (8, 7),
     "fp16": (5, 10),
 }
-FLOAT_SIGN_BITS = 1  # one sign bit in every layout above (added 2026-12-20)
+FLOAT_SIGN_BITS = 1  # one sign bit in every layout above
 # FP8 layouts (Micikevicius et al. 2022, Table 1). E5M2 follows IEEE 754
 # conventions; E4M3 keeps its top exponent for normal values (one NaN pattern,
 # no infinities), so its values come from
-# physics.numerics.calc_float_values(4, 3, ieee=False) (added 2026-10-20).
+# physics.numerics.calc_float_values(4, 3, ieee=False).
 FP8_FORMAT_BITS = {
     "e4m3": (4, 3),
     "e5m2": (5, 2),
 }
-INT4_BITS = 4  # (added 2026-10-20)
+INT4_BITS = 4
 # FP4 element layout (OCP Microscaling Formats specification v1.0, 2023, Table 1):
-# E2M1, the MXFP4 element and the NVFP4 element (added 2026-12-20).
+# E2M1, the MXFP4 element and the NVFP4 element.
 FP4_FORMAT_BITS = {
     "e2m1": (2, 1),
 }
@@ -299,16 +303,13 @@ TiB = ureg.TiB
 def labeled_capacity(capacity):
     """The size a vendor label prints for a binary capacity, as a decimal quantity.
 
-    Memory is sold under decimal-looking labels for binary sizes: an "80 GB" H100 holds
-    80 GiB (85.9 GB), and a "512 KB" microcontroller SRAM holds 512 KiB. This returns the
-    label's number in the matching decimal unit (80 GiB -> 80 GB, 512 KiB -> 512 KB), using
-    the largest binary prefix at which the capacity is at least one.
+    Choose the largest supported binary unit in which the magnitude reaches
+    at least one. Keep that magnitude and substitute the decimal prefix.
+    Below a kibibyte, return the capacity in bytes.
 
-    A share or multiple of a labeled device that the prose shows as ``size / "80 GB"``
-    divides by this, so the printed result is the one the reader computes. The physical
-    share divides by the capacity itself; prose that uses it should print the decimal size
-    (85.9 GB) beside the label. Added 2026-11-20 after three Vol I chapters divided decimal
-    sizes by the physical capacity while printing the label.
+    This reproduces a label that uses decimal symbols for binary capacities.
+    It changes the byte count, so using the result in a memory budget can
+    make a tensor that fits appear too large.
     """
     for binary, decimal in ((TiB, TB), (GiB, GB), (MiB, MB), (KiB, KB)):
         magnitude = capacity.to(binary).magnitude
@@ -451,11 +452,8 @@ rad = ureg.radian
 hertz = ureg.hertz
 Hz = ureg.hertz
 
-# --- Further aliases (2026-10-13 unit sweep) ---
-# Every unit the books use gets an exported alias here, so LEGO cells import
-# it instead of writing ureg.<unit> or defining a local `_X = ureg.<unit>`.
-# Single-letter symbols are deliberately not added (W, N, K, ... collide with
-# cell variables); use the full name.
+# --- Further aliases ---
+# Full names avoid collisions with variables in calculations.
 dimensionless = ureg.dimensionless
 terawatt_hour = ureg.terawatt_hour
 TWh = ureg.terawatt_hour

@@ -1,11 +1,15 @@
-"""Real-time solvers: the timed path between a learned proposer and the drives.
+"""How much time a controller can spend between sensing motion and changing a drive command.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The equations live in
-``physics.robotics.control`` (phase lag of a delay, response-time bound,
-CAN FD and EtherCAT serialization, the lease ceiling) and
-``physics.robotics.stopping``; these models compose them for one stated
-situation (added 2026-10-20).
+Start with ``ResponseTimeModel``. A periodic control task has to finish before its deadline.
+Even a task that finishes on time can act too late. ``PhaseLagBudgetModel`` measures the
+delay in fractions of a turn of the signal the controller follows.
+
+Trace delays inside the processor with ``SharedDramReadModel`` and ``ThermalThrottleModel``.
+Follow the command onto the wire with ``CanFdBusModel`` or ``EtherCatCycleModel``.
+
+For a stop, read ``LeaseBudgetModel`` next. It turns time into distance while the drive
+waits for permission to expire. ``CommandAuthenticationModel`` prices the wait for a remote
+stop in the same units.
 """
 
 from __future__ import annotations
@@ -44,14 +48,24 @@ _DEG = ureg.degree
 
 
 class PhaseLagBudgetModel(ForwardModel):
-    """
-    Phase a sampled loop spends on delay at its crossover frequency.
+    """How much phase sampling, computation, and transport cost a control loop.
 
-    The hold costs half a sample period, then the compute and transport
-    delays; a pure delay tau removes ``360 f_c tau`` degrees at crossover
-    (``calc_phase_lag_total``). Against a stated phase allowance the model
-    also gives the largest total delay the allowance absorbs and the highest
-    crossover the delay supports. A budget, not a stability proof.
+    **The question.** How much delay can the loop tolerate at crossover, the frequency where the
+    loop gain has unit magnitude?
+
+    **The tradeoff.** A faster loop tracks quicker changes. But the same wait takes up more of a
+    cycle at a higher frequency. The signal advances through that angle while the drive is still
+    acting on old information.
+
+    **The method.** The drive holds each command until the next sample. At low frequencies this
+    costs about half a sample period. Add computation and transport, then multiply by crossover
+    in cycles per second to get cycles lost. Convert those cycles to degrees.
+
+    **A worked case.** In the example below the hold alone costs 0.5 ms, or 1.8 degrees. The
+    allowance buys 8.33 ms in all, leaving 7.83 ms for computation and transport.
+
+    The hold approximation weakens near the sampling frequency. The plant and controller also
+    shift phase, so this check alone cannot establish stability.
     """
 
     requires = ("crossover", "sample_period")
@@ -132,13 +146,16 @@ class PhaseLagBudgetModel(ForwardModel):
 
 
 class ResponseTimeModel(ForwardModel):
-    """
-    Response-time bound of one periodic task, R = C + B + I, against its deadline.
+    """A periodic task's response time bound and the time left before its deadline.
 
-    ``calc_response_time_bound`` sums the declared WCET, the blocking bound,
-    and the interference bound; the margin and the largest blocking that still
-    meets the deadline follow. With an observed unloaded run, the gap between
-    it and the declared WCET is the claim that timing analysis must justify.
+    **The question.** How long can the task wait for a shared resource and still finish on time?
+
+    **The method.** Start with the worst-case execution time (WCET) on the processor. Add time
+    blocked on resources and time other tasks take the processor away. Subtract the sum from the
+    deadline. A negative margin means the bounds leave room for a miss.
+
+    An unloaded timing tells you how far the declared execution bound lies above that run. It
+    cannot tell you whether a different input or a cold cache will break the bound.
     """
 
     requires = ("wcet", "blocking", "interference", "deadline")
@@ -207,13 +224,20 @@ class ResponseTimeModel(ForwardModel):
 
 
 class CanFdBusModel(ForwardModel):
-    """
-    Serialization occupancy of a cyclic CAN FD exchange: ``frames x t_frame`` against the cycle.
+    """How many axes can exchange CAN FD frames in a control cycle.
+
+    **The question.** Will the last frame finish before the next cycle starts?
+
+    **On the wire.** The bus chooses a sender at the arbitration rate. The payload can travel
+    faster, so adding payload bytes and adding frames cost different amounts of time. Divide
+    each part's bit count by its own rate. Charge every axis for all its frames.
 
     Frame time and bits come from ``calc_canfd_bus_utilization`` (ISO
     11898-1:2015 frame format, worst-case stuffing by default). Occupancy is a
-    necessary check only; blocking and retransmission need a response-time
-    analysis. ``axes_capacity`` is the most axes whose frames fit one cycle.
+    necessary check only.
+
+    Even if the frames fit back to back, a frame already on the wire can delay the first sender.
+    Retransmissions can consume the remaining slack.
     """
 
     requires = ("num_axes",)
@@ -247,7 +271,7 @@ class CanFdBusModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.robotics.control.calc_canfd_bus_utilization : CAN FD frame accounting and serialization.
+        mlsysim.physics.robotics.control.calc_canfd_bus_utilization : CAN FD frame time.
 
         Notes
         -----
@@ -293,11 +317,16 @@ class CanFdBusModel(ForwardModel):
 
 
 class EtherCatCycleModel(ForwardModel):
-    """
-    One EtherCAT summation frame through a chain of drives (``calc_ethercat_cycle_time``).
+    """Time left in a cycle after an EtherCAT frame passes through the drives.
 
-    The frame carries every axis's process data; each node forwards it with a
-    fixed hop delay, so occupancy is serialization plus forwarding.
+    **The question.** What does another drive cost when all axes share a frame?
+
+    The controller sends the header once. Each drive adds bytes to the frame and takes time to
+    forward it. A faster link shortens the time to send the bytes, but each hop still costs the
+    supplied forwarding delay.
+
+    This estimate assumes all the data fit in a single frame. Splitting the exchange repeats the
+    header and the trip through the chain.
     """
 
     requires = ("num_axes",)
@@ -334,7 +363,7 @@ class EtherCatCycleModel(ForwardModel):
 
         Notes
         -----
-        Equation: occupancy = ``8*(header_bytes`` + ``num_axes*bytes_per_axis)/baud_rate`` +
+        Equation: occupancy = ``8*(header_bytes + num_axes*bytes_per_axis)/baud_rate`` +
         ``num_axes*hop_delay``; utilization = occupancy/cycle.
 
         Assumptions: One frame carries all process data and each node adds a fixed
@@ -367,21 +396,27 @@ class EtherCatCycleModel(ForwardModel):
 
 
 class LeaseBudgetModel(ForwardModel):
-    """
-    A chunk lease as a term of the stopping budget, bounded by the lease rule.
+    """The range of command lifetimes that allows renewal and still leaves room to stop.
 
-    After the last admission a stalled proposer's chunk drives on for the
-    lease; the tick that notices expiry and the bus cycle that carries the
-    stop follow, then the brake onset. That interval is travel at ``speed``,
-    added to the braking travel, the localization and margin overhead, and the
-    onset travel (``StoppingBudgetModel``). The lease rule bounds the lease
-    from both sides:
+    **The question.** If the planner falls silent just after a drive accepts a command, how long
+    can the drive keep following it?
 
-        T_renew + T_jitter  <  T_lease  <=  tau_max - T_tick - T_bus - T_onset - age
+    **The tension.** A short lease can expire while a healthy planner prepares the next command.
+    A long lease lets the machine travel farther before it notices a stall. The lease must
+    exceed the renewal period plus jitter.
 
-    where ``tau_max`` is the longest pre-brake delay whose stop fits and
-    ``age`` is the evidence's age when the chunk is admitted. The stall
-    timeline puts the stall after the second renewal completes.
+    **The method.** Set aside braking distance and both distance margins. At the current speed
+    the remaining distance buys a finite wait. Subtract the time to notice expiry, send the
+    stop, and start braking. Subtract the age of the evidence at admission to get the upper
+    limit. Equality is safe under the model at this end of the interval.
+
+    **A worked case.** In the example below the lease must exceed 51 ms and can last up to 1738
+    ms. With a 100 ms lease, braking starts 112 ms after admission. Travel through the stop
+    totals 362 mm.
+
+    The distance calculation starts at admission. Evidence age reduces the allowed lease
+    separately. If an obstacle moves toward the machine, the original clearance can shrink
+    faster than this calculation allows.
     """
 
     requires = ("speed", "deceleration", "clear_distance", "lease")
@@ -438,12 +473,13 @@ class LeaseBudgetModel(ForwardModel):
 
         Notes
         -----
-        Equation: stop distance = ``speed*(lease`` + tick + bus + brake_onset) +
+        Equation: stop distance = ``speed*(lease + tick + bus + brake_onset)`` +
         ``speed**2/(2*deceleration)`` + loc_margin + physical_margin. Subtract fixed delays
         from the distance-derived delay ceiling to obtain the lease ceiling.
 
         Assumptions: Straight-line constant speed before constant-deceleration braking;
-        the constructed stall occurs after the second renewal completes.
+        the last admission occurs one renewal period plus inference time after
+        the initial request.
 
         Excludes: Jerk ramps, changing obstacles, stochastic delays, and proof that a
         deployed watchdog or brake meets these budgets.
@@ -478,6 +514,7 @@ class LeaseBudgetModel(ForwardModel):
         lease_ceiling = (ceiling - tick - bus - brake_onset).to(_MS)
         at_admission = (lease_ceiling - admission_age).to(_MS)
         floor = (renewal_period + renewal_jitter).to(_MS)
+        # The next request starts one renewal period after the first request.
         last = (renewal_period + inference_latency).to(_MS)
         return LeaseBudgetResult(
             lease=lease.to(_MS), lease_path=path, lease_path_travel=(speed * path).to(_MM),
@@ -499,17 +536,21 @@ class LeaseBudgetModel(ForwardModel):
 
 
 class SharedDramReadModel(ForwardModel):
-    """
-    A permission tick's snapshot read behind FIFO backlogs on a shared DRAM controller.
+    """How much queued memory traffic a control task can tolerate before it runs late.
 
-    One backlog (a weight tile, a camera transfer, and a telemetry record, at
-    AXI transaction granularity) waits ``bytes / bandwidth`` plus its row
-    conflicts (``calc_axi_fifo_contention``); the tick's snapshot read follows.
-    Against the sense allowance, the declared WCET, and the execution ceiling
-    (deadline less blocking and interference), each less the compute after
-    sensing, the model counts the most whole backlogs that still fit and the
-    tick's end time at each count. A FIFO controller is optimistic: a
-    row-hit-first controller can keep passing the read.
+    **The question.** Can the task read its sensor snapshot while the camera and accelerator
+    share the memory controller?
+
+    **The queue.** Under first-in, first-out service, the snapshot waits for a weight tile,
+    camera data, and telemetry already in line. Each such group costs its bytes divided by
+    bandwidth plus the time to switch memory rows. The snapshot then takes its own turn.
+
+    **Reading the limits.** Compare the read alone with the sensing allowance. For the execution
+    limits, start with the entire unloaded task, including sensing, and add the read. Reserve
+    the snapshot transfer before counting how many whole groups fit in each budget.
+
+    A controller that favors requests to an open row can let later arrivals pass the snapshot.
+    The queue at arrival then understates the wait.
     """
 
     requires = ("bandwidth", "sense", "compute_after_sense")
@@ -559,7 +600,7 @@ class SharedDramReadModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.robotics.control.calc_axi_fifo_contention : FIFO and bypass transfer accounting.
+        mlsysim.physics.robotics.control.calc_axi_fifo_contention : FIFO and bypass times.
 
         Notes
         -----
@@ -608,6 +649,7 @@ class SharedDramReadModel(ForwardModel):
         ceil_wcet = (wcet - unloaded).to(_US)
         ceil_dead = (execution_ceiling - unloaded).to(_US)
 
+        # Reserve the snapshot transfer even when the queue is empty.
         def count(room):
             return int(floor_count(((room - own) / wait).to("").magnitude))
 
@@ -629,15 +671,21 @@ class SharedDramReadModel(ForwardModel):
 
 
 class ThermalThrottleModel(ForwardModel):
-    """
-    A tick on a governed clock: a thermal trip reduces the clock until the junction clears.
+    """A control task's response time on a hot chip and the wait for full speed to return.
 
-    The tick is sized to its declared WCET at the nominal clock; the throttled
-    clock stretches the same cycles. The junction is a first-order lumped
-    model, ``T(t) = T_inf - (T_inf - T_0) exp(-t / tau)`` with steady state
-    ``T_amb + P theta``; the clock returns only at the clear threshold, so the
-    hysteresis lasts ``tau ln((T_trip - T_quiet) / (T_clear - T_quiet))`` after
-    the load stops (``calc_first_order_time_to_temperature``).
+    **The question.** Can a task that meets its deadline at the normal clock still finish after
+    the chip slows down?
+
+    **The clock.** Convert worst-case execution time to cycles at the normal clock. Run those
+    cycles at the lower rate and add the same blocking and interference time. This stretches the
+    entire execution time, which can overstate the penalty for a task that waits on independent
+    devices.
+
+    **The temperature.** The chip warms toward ambient temperature plus power times thermal
+    resistance. As it approaches that limit, heat escapes almost as fast as the chip produces
+    it. The remaining temperature gap decays exponentially. After the load stops, the clock
+    stays low until the chip cools below the trip point to a separate reset temperature.
+    Recovery depends on how hot the chip got before the load stopped.
     """
 
     requires = ("wcet", "nominal_clock", "throttled_clock", "time_constant")
@@ -688,7 +736,7 @@ class ThermalThrottleModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.motors.calc_first_order_time_to_temperature : First-order thermal threshold crossing.
+        mlsysim.physics.motors.calc_first_order_time_to_temperature : Thermal crossing time.
 
         Notes
         -----
@@ -752,18 +800,18 @@ class ThermalThrottleModel(ForwardModel):
 
 
 class CommandAuthenticationModel(ForwardModel):
-    """
-    Authentication of a remote command as one more pre-brake delay, and a flood of forgeries.
+    """Distance spent checking a remote stop and the queue length that makes it late.
 
-    A supplied cycle count divided by the permission processor's clock gives
-    the time of one signature verification and of a MAC over a frame of
-    ``mac_blocks`` cipher blocks. Verification adds to the delay before a
-    remote stop can act, so each millisecond is travel at ``speed`` against
-    the finished budget's spare; a replay at the edge of the freshness window
-    carries the machine v x tau_fresh. Verified serially, n forged signed
-    packets queued ahead of a valid veto finish it at (n + 1) t_verify; the
-    fewest that push it past the deadline is n = floor(T_latest / t_verify),
-    with sustained verifier saturation at ceil(1 / t_verify) packets per second (added 2026-10-20).
+    **The question.** Can the processor verify a stop before the machine runs out of clearance?
+
+    Divide the cycles for a signature or a message authentication code (MAC) by the clock rate.
+    The machine keeps moving during the check. A separate calculation prices the age of a
+    command accepted at the edge of the freshness window.
+
+    **Waiting in line.** Each invalid signature ahead of the stop occupies the verifier for a
+    full check. Count how many checks fit by the deadline. With that many packets ahead, the
+    stop itself finishes late. This assumes serial service. A filter that drops invalid packets
+    before verification changes the queue.
     """
 
     requires = ("clock", "verify_cycles", "speed", "spare", "deadline")
@@ -837,6 +885,7 @@ class CommandAuthenticationModel(ForwardModel):
         """
         t_sig = (verify_cycles / clock).to(_MS)
         t_mac = (mac_blocks * mac_block_cycles / clock).to(_US)
+        # The veto itself needs a slot after the queued checks use the last full slot.
         n = floor_count((deadline / t_sig).to("").magnitude)
         admit = ((n + 1) * t_sig).to(_MS)
         fresh = (speed * freshness_window).to(_MM)

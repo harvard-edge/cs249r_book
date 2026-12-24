@@ -1,12 +1,15 @@
-"""Retrieval solvers: what a read from long-term memory stages, ranks, streams, and maintains.
+"""How much work it takes to find records, fit them in a prompt, and keep them current.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on stated counts: whole serialized records in a token
-allowance, one BM25 term in two documents, the bandwidth floor of an exact
-vector scan, the resident bytes of approximate indexes, an exact tree's
-neighborhood against an allowance, the write-path cost of keeping an index
-current, and the auxiliary bytes and re-index time of two stores. None models
-a tokenizer, a trained encoder, cache effects, or code-graph cycles.
+Start with ``RetrievalPayloadModel``. The model that generates the answer has a finite window.
+Even a perfect search can return more text than the reader can use.
+
+- ``Bm25PairModel`` compares term matches. ``GraphNeighborhoodModel`` follows links.
+- ``ExactScanFloorModel`` times a full vector read. ``AnnFootprintModel`` sizes alternatives.
+- ``IndexMaintenanceModel`` follows an edit. ``StorageAmplificationModel`` compares storage
+  and rebuild costs across a collection.
+
+Import these models from ``mlsysim.solvers``. Supply counts from the tokenizer or search
+analyzer that will actually process the text.
 """
 
 from __future__ import annotations
@@ -37,14 +40,20 @@ from ...physics.retrieval import (
 
 
 class RetrievalPayloadModel(ForwardModel):
-    """
-    Whole serialized records in the retrieval allowance of one model call.
+    """How many complete records fit in a model call.
 
-    The allowance is what the window leaves after the output reserve and every
-    other input role: ``S_max - K_max - S_other``. The envelope is paid once;
-    each record pays its body and its metadata, so the count is
-    ``floor((allowance - envelope) / (body + metadata))``. A count of bodies
-    alone, ``floor(allowance / body)``, overshoots once serialized.
+    **The question.** How many search results can the caller send without crowding out the answer?
+
+    Reserve room for the answer and other inputs. The remaining allowance pays for a wrapper once
+    and for a body and metadata on every record. Divide what's left after the wrapper by the cost
+    per record and round down.
+
+    **A worked case.** With 70 tokens available, the wrapper takes 5. Each body takes 10 and its
+    metadata takes 5. Sending 4 records uses 65 tokens and leaves 5. Counting bodies alone
+    suggests 7 records, which would use 110 tokens once formatted.
+
+    The estimate assumes equal sizes. For passages of different lengths, count the formatted
+    results in the order you plan to send them.
     """
 
     requires = ()
@@ -86,16 +95,21 @@ class RetrievalPayloadModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.context.calc_observation_budget : Context left after answer and other-input reserves.
-        mlsysim.physics.retrieval.calc_records_that_fit : Whole records admitted after fixed serialization overhead.
+        mlsysim.physics.context.calc_observation_budget : Context left after answer and other-input
+            reserves.
+        mlsysim.physics.retrieval.calc_records_that_fit : Whole records admitted after fixed
+            serialization overhead.
 
         Notes
         -----
-        Equation: allowance = window-output_reserve-other_input; records = floor((allowance-envelope)/(body+metadata)).
+        Equation: allowance = window-output_reserve-other_input; records =
+        floor((allowance-envelope)/(body+metadata)).
 
-        Assumptions: Fixed token counts from a caller-selected tokenizer and identical record sizes. Inputs leave room for the shared envelope.
+        Assumptions: Fixed token counts from a caller-selected tokenizer and identical record sizes.
+        Inputs leave room for the shared envelope.
 
-        Excludes: Tokenization, variable record lengths, relevance ranking, and clamping overcommitted envelopes to zero records.
+        Excludes: Tokenization, variable record lengths, relevance ranking, and clamping
+        overcommitted envelopes to zero records.
 
         References
         ----------
@@ -134,12 +148,16 @@ class RetrievalPayloadModel(ForwardModel):
 
 
 class Bm25PairModel(ForwardModel):
-    """
-    One query term's BM25 score in a short and a long document of one corpus.
+    """How much a query term contributes to each document's BM25 score.
 
-    The same IDF multiplies both; term-frequency saturation (``k1``) and length
-    normalization (``b``) decide the order. Lengths and frequencies are
-    analyzer-term counts, not model tokens.
+    **The question.** Can a short document outrank a longer one that repeats the term more often?
+
+    Both scores use the same weight for rarity in the collection (inverse document frequency).
+    Repetition helps less with each new match because frequency grows in both the numerator and
+    denominator. The parameter ``k1`` controls this saturation. Increasing ``b`` discounts matches
+    in long documents, where the term had more chances to occur.
+
+    Use terms from the search analyzer. Other query terms can reverse the order.
     """
 
     requires = ()
@@ -187,15 +205,19 @@ class Bm25PairModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.retrieval.calc_bm25_term_score : One-term BM25 score under the selected normalizer.
+        mlsysim.physics.retrieval.calc_bm25_term_score : One-term BM25 score under the selected
+            normalizer.
 
         Notes
         -----
-        Equation: score = ``IDF*f*(k1+1)/(f+k1*(1-b+b*length/average_length))``; IDF = log(1+(N-n+0.5)/(n+0.5)).
+        Equation: score = ``IDF*f*(k1+1)/(f+k1*(1-b+b*length/average_length))``; IDF =
+        log(1+(N-n+0.5)/(n+0.5)).
 
-        Assumptions: Both documents use one corpus and analyzer. The nonnegative IDF variant is an implementation convention.
+        Assumptions: Both documents use one corpus and analyzer. The nonnegative IDF variant is an
+        implementation convention.
 
-        Excludes: Multiple query terms, tokenizer differences, learned relevance, and a probability interpretation of scores.
+        Excludes: Multiple query terms, tokenizer differences, learned relevance, and a probability
+        interpretation of scores.
 
         References
         ----------
@@ -220,13 +242,20 @@ class Bm25PairModel(ForwardModel):
 
 
 class ExactScanFloorModel(ForwardModel):
-    """
-    The time floor of an exact scan: every eligible vector streamed once.
+    """Minimum memory and arithmetic times for an exact vector search.
 
-    ``N d b`` bytes cross memory and ``2 N d`` FLOPs score them, so the
-    intensity is ``2 / b`` FLOP per byte at any corpus size. Below the host's
-    ridge point bandwidth sets the floor, ``t >= N d b / B``. A floor, not a
-    forecast: query encoding, record fetches, and caches are left out.
+    **The question.** Can the machine even read all eligible vectors before the deadline?
+
+    Each coordinate costs a read, a multiply and an add. Divide bytes by memory bandwidth and
+    operations by peak arithmetic rate. Even with perfect overlap, the slower step sets a lower
+    bound. A larger collection scales both costs together.
+
+    **A worked case.** On an H100, 1,000,000 vectors with 768 coordinates of 2 bytes each require
+    a 1.536 GB read. Streaming takes at least 0.459 ms at the modeled bandwidth. The arithmetic
+    takes about 0.0016 ms at peak.
+
+    The optional search totals and budget use bandwidth alone. They omit query encoding and
+    fetching matches. A filter saves reads only if it can skip vectors before the scan.
     """
 
     requires = ()
@@ -264,15 +293,19 @@ class ExactScanFloorModel(ForwardModel):
         Returns
         -------
         ExactScanFloorResult
-            Storage bytes, FLOPs, FLOP/byte intensity, separate times in milliseconds, and optional aggregate time in seconds.
+            Storage bytes, FLOPs, FLOP/byte intensity, separate times in milliseconds, and optional
+            aggregate time in seconds.
 
         Notes
         -----
-        Equation: bytes = ``N*d*b``; work = ``2*N*d``; stream_time = bytes/BW; math_time = work/peak.
+        Equation: bytes = ``N*d*b``; work = ``2*N*d``; stream_time = bytes/BW; math_time =
+        work/peak.
 
-        Assumptions: Every eligible dense vector is read once, a dot product uses two FLOPs per value, and peak bandwidth/compute rates apply separately.
+        Assumptions: Every eligible dense vector is read once, a dot product uses two FLOPs per
+        value, and peak bandwidth/compute rates apply separately.
 
-        Excludes: Query encoding, launch overhead, cache reuse, result fetches, and a claim that stream_time alone predicts total latency.
+        Excludes: Query encoding, launch overhead, cache reuse, result fetches, and a claim that
+        stream_time alone predicts total latency.
 
         References
         ----------
@@ -310,12 +343,17 @@ class ExactScanFloorModel(ForwardModel):
 
 
 class AnnFootprintModel(ForwardModel):
-    """
-    Resident bytes of two approximate indexes over the same vectors.
+    """Storage for a graph index and for product quantization.
 
-    A navigable-small-world graph keeps every vector plus ``M`` links per node;
-    product quantization replaces each vector with ``m`` codes of one byte and
-    scores through a lookup table of ``m x centroids`` entries per query.
+    **The question.** How much space can shorter vector descriptions save?
+
+    A graph keeps the vectors and adds links so a search can hop between neighbors. Product
+    quantization splits each vector into pieces and stores a code for the nearest representative
+    of each piece. Multiply the number of pieces by the supplied code width for each vector.
+
+    A query needs a table of scores for each piece and representative. The compression ratio
+    compares raw vectors with codes alone. It excludes that table and the representatives
+    themselves, which can matter for small collections. It says nothing about missed matches.
     """
 
     requires = ()
@@ -359,15 +397,19 @@ class AnnFootprintModel(ForwardModel):
         Returns
         -------
         AnnFootprintResult
-            Raw, graph, and code storage; lookup-table KB; dimensionless compression and integer subspace width.
+            Raw, graph, and code storage; lookup-table KB; dimensionless compression and integer
+            subspace width.
 
         Notes
         -----
-        Equation: raw=``N*d*b``; graph=``N*M*link_bytes``; codes=``N*m*code_bytes``; lookup=``m*centroids*table_entry_bytes``.
+        Equation: raw = ``N*d*b``; graph = ``N*M*link_bytes``; codes = ``N*m*code_bytes``;
+        lookup = ``m*centroids*table_entry_bytes``.
 
-        Assumptions: Fixed-degree graph representation and equal-width product-quantization codes. Subspace width uses integer division.
+        Assumptions: Fixed-degree graph representation and equal-width product-quantization codes.
+        Subspace width uses integer division.
 
-        Excludes: Index headers, graph hierarchy, allocator overhead, codebooks, recall, and query runtime.
+        Excludes: Index headers, graph hierarchy, allocator overhead, codebooks, recall, and query
+        runtime.
 
         References
         ----------
@@ -377,7 +419,8 @@ class AnnFootprintModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim import Q_
-        >>> result = AnnFootprintModel().solve(100, 16, Q_("4 byte"), 4, Q_("4 byte"), 4, 16, Q_("1 byte"), Q_("4 byte"))
+        >>> result = AnnFootprintModel().solve(
+        ...     100, 16, Q_("4 byte"), 4, Q_("4 byte"), 4, 16, Q_("1 byte"), Q_("4 byte"))
         >>> result.graph_total > result.raw > result.codes
         True
         """
@@ -398,13 +441,16 @@ class AnnFootprintModel(ForwardModel):
 
 
 class GraphNeighborhoodModel(ForwardModel):
-    """
-    A typed traversal's neighborhood, as an exact tree, against a token allowance.
+    """How much of a graph neighborhood fits in the prompt.
 
-    Every node has ``c`` children and no node repeats, so depth ``d`` reaches
-    ``(c^(d+1) - 1) / (c - 1)`` nodes; each serializes to a fixed size plus one
-    envelope for edges. Real code graphs have cycles and hubs, so the count
-    bounds distinct nodes from above.
+    **The question.** Can the caller afford another hop from the starting node?
+
+    Count the root, then multiply the previous level's size by the child count for each hop. Sum
+    the levels, charge each node its text and add the edge wrapper once. Compare the last depth
+    with the preceding one. ``fit`` counts available slots even if the tree has fewer nodes.
+
+    Paths can meet in a graph. The tree bounds distinct nodes only if the child count bounds every
+    node's outgoing links. A hub can exceed an average by a wide margin.
     """
 
     requires = ()
@@ -446,15 +492,20 @@ class GraphNeighborhoodModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.retrieval.calc_full_tree_nodes : Geometric count of nodes through a fixed depth.
+        mlsysim.physics.retrieval.calc_full_tree_nodes : Geometric count of nodes through a fixed
+            depth.
 
         Notes
         -----
-        Equation: nodes(d)=sum(children^j for j=0..d); required(d)=``nodes(d)*node_tokens+envelope_tokens``.
+        Equation: nodes(d)=sum(children^j for j=0..d);
+        required(d) = ``nodes(d)*node_tokens+envelope_tokens``.
 
-        Assumptions: No node is revisited and every node has exactly children descendants. A graph upper-bound interpretation additionally requires children to bound out-degree.
+        Assumptions: No node is revisited and each internal node has the stated number of direct
+        children. A graph upper-bound interpretation additionally requires children to bound
+        out-degree.
 
-        Excludes: Cycles, deduplication, variable degree, and an upper-bound claim when children is merely an average.
+        Excludes: Cycles, deduplication, variable degree, and an upper-bound claim when children is
+        merely an average.
 
         References
         ----------
@@ -485,15 +536,18 @@ class GraphNeighborhoodModel(ForwardModel):
 
 
 class IndexMaintenanceModel(ForwardModel):
-    """
-    Who pays to keep an index current after an edit.
+    """Write time and query overhead for keeping stale results out of searches.
 
-    Synchronous re-indexing parses each changed file, updates postings per
-    chunk, and embeds the chunks (in local batches, one remote request per
-    batch, or one remote request per file) before the write returns.
-    Exclusion records one entry per changed file and adds one lookup per
-    candidate at query time. Durable commit and coordination, which both
-    strategies share, are excluded.
+    **The question.** Should a writer rebuild the index before returning or mark edited files so
+    readers can skip them?
+
+    A rebuild parses each file, updates the lists of matches for each chunk and computes new
+    vectors. Even a partly filled batch costs a call. Compare local batches with remote calls per
+    batch or per file.
+
+    Marking files costs a write per file and a check per search candidate. The write time ratio
+    omits those checks. Frequent searches can make them expensive, and readers miss the edited
+    text until a rebuild.
     """
 
     requires = ()
@@ -540,15 +594,19 @@ class IndexMaintenanceModel(ForwardModel):
         Returns
         -------
         IndexMaintenanceResult
-            Integer work counts, milliseconds for batched paths, seconds for per-file remote path, and microseconds for exclusion work.
+            Integer work counts, milliseconds for batched paths, seconds for per-file remote path,
+            and microseconds for exclusion work.
 
         Notes
         -----
-        Equation: chunks=``files*chunks_per_file``; batches=ceil(chunks/batch); reindex=``files*parse+chunks*postings+batches*embed``; exclusion_write=``files*write``.
+        Equation: chunks = ``files*chunks_per_file``; batches=ceil(chunks/batch);
+        reindex = ``files*parse+chunks*postings+batches*embed``; exclusion_write = ``files*write``.
 
-        Assumptions: Costs add serially. A remote per-file request embeds all chunks of that file; a batched request follows the supplied batch limit.
+        Assumptions: Costs add serially. A remote per-file request embeds all chunks of that file; a
+        batched request follows the supplied batch limit.
 
-        Excludes: Durable commit, concurrent workers, request queueing, and retrieval-quality effects of exclusion.
+        Excludes: Durable commit, concurrent workers, request queueing, and retrieval-quality
+        effects of exclusion.
 
         References
         ----------
@@ -582,13 +640,18 @@ class IndexMaintenanceModel(ForwardModel):
 
 
 class StorageAmplificationModel(ForwardModel):
-    """
-    Auxiliary bytes and re-index time of a lexical-plus-graph store and a
-    lexical-plus-dense store over the same files.
+    """Extra storage and reindexing time for links versus passage vectors.
 
-    Both keep postings. The first adds structural edges per file and re-parses
-    edited files; the second chunks the files, stores one vector and one set of
-    graph-index links per chunk, and re-embeds edited chunks.
+    **The question.** What does each search method add to the original files?
+
+    Both stores list where terms occur. One adds links between parts of the source and parses
+    changed files again. The other stores vectors and neighbor links for whole passages and
+    recomputes vectors after edits. Divide each index's bytes by source bytes to get its storage
+    overhead.
+
+    Parsing runs at a rate per file and embedding at a rate per passage. The model pools tokens
+    before counting passages. If each short file gets its own partial passage, the vector store
+    can be larger than this estimate.
     """
 
     requires = ()
@@ -650,15 +713,21 @@ class StorageAmplificationModel(ForwardModel):
         Returns
         -------
         StorageAmplificationResult
-            Storage quantities, integer passage counts, re-indexing milliseconds, and dimensionless storage/time amplification ratios.
+            Storage quantities, integer passage counts, re-indexing milliseconds, and dimensionless
+            storage/time amplification ratios.
 
         Notes
         -----
-        Equation: postings=``files*tokens_per_file*postings_per_token``; chunks=floor(total_tokens/passage_tokens); graph_layout=postings+edges; dense_layout=postings+vectors+links.
+        Equation: postings = ``files*tokens_per_file*postings_per_token``;
+        chunks=floor(total_tokens/passage_tokens); graph_layout=postings+edges;
+        dense_layout=postings+vectors+links.
 
-        Assumptions: Fixed per-file sizes; serial lexical-plus-parse or lexical-plus-embedding work; positive auxiliary-storage and time denominators. Passage counts are taken over aggregate tokens.
+        Assumptions: Fixed per-file sizes; serial lexical-plus-parse or lexical-plus-embedding work;
+        positive auxiliary-storage and time denominators. Passage counts are taken over aggregate
+        tokens.
 
-        Excludes: Per-file boundary padding, overlapping passages, compression, concurrency, and retrieval effectiveness.
+        Excludes: Per-file boundary padding, overlapping passages, compression, concurrency, and
+        retrieval effectiveness.
 
         References
         ----------
@@ -669,7 +738,8 @@ class StorageAmplificationModel(ForwardModel):
         --------
         >>> from mlsysim import Q_
         >>> b = Q_("1 byte")
-        >>> result = StorageAmplificationModel().solve(10, 100, 1000*b, b, 2, 4*b, 50, 16, 4*b, 4, 4*b, 2, 10.0, 5.0, 2.0)
+        >>> result = StorageAmplificationModel().solve(
+        ...     10, 100, 1000*b, b, 2, 4*b, 50, 16, 4*b, 4, 4*b, 2, 10.0, 5.0, 2.0)
         >>> result.chunks == 10 * 100 // 50
         True
         """
@@ -677,6 +747,7 @@ class StorageAmplificationModel(ForwardModel):
         raw = files * bytes_per_file
         postings = tokens * postings_per_token
         graph = files * edges_per_file * edge_bytes
+        # Pool tokens across files and discard the last incomplete passage.
         chunks = tokens // passage_tokens
         vectors = chunks * dimension * bytes_per_value
         links = chunks * links_per_node * link_bytes

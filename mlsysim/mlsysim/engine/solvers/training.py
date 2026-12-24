@@ -1,7 +1,18 @@
-"""Training memory, checkpointing, and scaling-law solvers.
+"""How much work a training run needs, where the bytes go, and how long the fleet stays
+busy.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with TrainingStateModel. A training device keeps a working copy of the weights for
+the forward pass and a more precise copy for updates. It also saves intermediate results
+called activations so it can trace errors backward through the network.
+
+- TrainingMemoryModel adds the activations and communication buffers to the state on
+  each device.
+- ScalingModel splits a compute budget between model size and training tokens.
+- TrainingRunModel turns that work into hours on a fleet.
+- CheckpointModel prices a pause to save enough state to resume training.
+
+Saving activations and saving a checkpoint serve different purposes. The backward pass
+consumes activations within a step. A restart needs state that survives across steps.
 """
 
 from __future__ import annotations
@@ -27,14 +38,22 @@ from ...hardware.types import HardwareNode
 from .base import ForwardModel
 
 class CheckpointModel(ForwardModel):
-    """
-    Analyzes the storage constraints and I/O burst penalties of saving model states.
+    """How much data a checkpoint writes and how long training stops.
 
-    Training massive models requires saving hundreds of gigabytes (Weights +
-    Optimizer States) to persistent storage. This model calculates the time
-    spent blocked on I/O, subtracting from the cluster's Model FLOPs Utilization.
+    **The question.** How often can the cluster save its progress before writes crowd out
+    training?
+
+    **The tradeoff.** Frequent saves leave less work to repeat after a failure. Each save
+    stalls every device while writers send weights and optimizer state to storage. More
+    writers help until their combined rate reaches the filesystem limit.
+
+    **A worked case.** With the defaults, saving Llama 3.1 8B with Adam on an H100 sends
+    112.42 GB through a writer at 7 GB/s. Training pauses for 16.06 s. A system that copies
+    state in the background may hide much of that pause. The model does not price lost work
+    after a failure.
 
     Literature Source:
+
     1. Eisenman et al. (2022), "Check-N-Run: A Checkpointing System for
        Training Large Language Models."
     """
@@ -60,7 +79,7 @@ class CheckpointModel(ForwardModel):
             weight layout; any other name raises ``ValueError``. Gradients are not persisted.
         checkpoint_interval_hours : float, optional
             Hours between checkpoints. A nonpositive interval returns a stall
-            fraction of one; positive intervals use write time divided by interval.
+            fraction of one; positive intervals cap the write-time fraction at one.
         n_writers : int, optional
             Positive number of writers sharing the checkpoint payload.
         filesystem_limit_gbs : float, optional
@@ -82,7 +101,7 @@ class CheckpointModel(ForwardModel):
         -----
         Equation: M = P b; bandwidth = min(n_writers * device_bandwidth,
         filesystem_limit); write_time = M / bandwidth. The penalty is
-        write_time / checkpoint_interval for a positive interval.
+        the smaller of one and write_time / checkpoint_interval for a positive interval.
 
         Assumptions: writers partition one payload without duplicated writes;
         checkpointing synchronously blocks useful training. Byte conventions
@@ -113,12 +132,8 @@ class CheckpointModel(ForwardModel):
         validate_count(n_writers, "n_writers")
         validate_positive(filesystem_limit_gbs, "filesystem_limit_gbs")
 
-        # Calculate size based on optimizer states
-        # Mixed-precision Adam: 14 bytes/param (FP32 master + FP32 momentum + FP32 variance + FP16 weights)
-        # Gradients are ephemeral and not checkpointed.
-        # AdamW stores the same two moments as Adam; any name the shared
-        # optimizer table does not know is an error, not silently SGD
-        # (red-team audit, 2026-12-10: "adamw" and typos sized as SGD).
+        # Adam and AdamW save working weights, master weights and both moments.
+        # The next backward pass supplies fresh gradients.
         from ...physics.memory import optimizer_state_bytes
         optimizer_state_bytes(optimizer)  # raises ValueError on unknown names
         key = optimizer.lower()
@@ -141,9 +156,7 @@ class CheckpointModel(ForwardModel):
             trace = [fallback]
             warnings.warn(fallback, stacklevel=2)
 
-        # Distributed writing: per-writer bandwidth scales linearly until the
-        # shared filesystem's aggregate ceiling binds (FSDP-style sharded writes
-        # do not get to ignore the backend's total ingest limit).
+        # Writers share the same filesystem even when each writes a separate shard.
         fs_limit = Q_(filesystem_limit_gbs, "GB/s")
         effective_write_bw = min(storage_bw * n_writers, fs_limit)
 
@@ -166,31 +179,40 @@ class CheckpointModel(ForwardModel):
             checkpoint_size=ckpt_size.to("GB"),
             write_time_seconds=t_write,
             max_bandwidth_required=storage_bw,
-            storage_bottleneck=t_write.m_as("second") > 60.0, # Flag if checkpoint takes > 1 min
+            storage_bottleneck=t_write.m_as("second") > 60.0,
             mfu_penalty_pct=penalty_pct
         )
 
 class TrainingMemoryModel(ForwardModel):
-    """
-    Decomposes per-accelerator training memory into teachable components.
+    """How much memory each accelerator needs for training and whether the batch fits.
 
-    This model answers a different question than ``SingleNodeModel``. Roofline
-    feasibility asks whether a workload's inference weights fit; training
-    feasibility must also account for gradients, optimizer state, activations,
-    and communication buffers. The accounting follows the common mixed-precision
-    state breakdown used by Megatron-LM and ZeRO.
+    **The question.** If the weights fit, will the device also have room for the backward
+    pass?
+
+    **What stays in memory.** Each device keeps its share of the weights, gradients and
+    optimizer state. Tensor parallelism splits operations across devices. Pipeline
+    parallelism assigns layers to stages. Expert parallelism divides routed experts among
+    devices while shared layers stay replicated across that group.
+
+    Data replicas process different samples. ZeRO lets them share storage too. Successive
+    stages divide optimizer state, then gradients, then weights across replicas.
+
+    **What grows with the batch.** A stage saves activations until the matching backward
+    pass. Several microbatches can be waiting at once, even though the send buffer only has
+    to hold the largest one. Recomputing activations saves space at the cost of extra
+    arithmetic.
+
+    **A worked case.** Train Llama 3.1 8B on an H100 with a single sample and default
+    settings. The weights take 16.06 GB, but Adam state alone takes 96.36 GB. The total
+    reaches 137.61 GB against 85.90 GB available. Even discarding all activations would
+    leave the device short. A close fit also needs room for temporary workspaces the
+    estimate omits.
 
     Literature Source:
+
     1. Shoeybi et al. (2019), "Megatron-LM" (tensor/pipeline parallel state).
     2. Rajbhandari et al. (2020), "ZeRO" (data-parallel state sharding).
     3. Korthikanti et al. (2023), activation recomputation accounting.
-
-    Formula contract:
-    - parameter states are sharded by TP * PP * EP before ZeRO sharding.
-    - ZeRO-1 shards optimizer state, ZeRO-2 also shards gradients, and ZeRO-3
-      also shards weights across DP.
-    - activation memory is based on local microbatch, layers per pipeline stage,
-      hidden dimension, and the actual bytes per element for the precision.
     """
     requires = ("workload", "hardware")
     produces = TrainingMemoryResult
@@ -423,14 +445,21 @@ class TrainingMemoryModel(ForwardModel):
         )
 
 class ScalingModel(ForwardModel):
-    """
-    Analyzes the 'Scaling Physics' of model training (Chinchilla Laws).
+    """How many parameters and training tokens a compute budget buys.
 
-    This model determines the optimal model size (P) and dataset size (D)
-    given a compute budget (C), following the compute-optimal training
-    regime where D ≈ 20P.
+    **The question.** Should extra compute go to a larger network or more examples?
+
+    **The method.** Each token uses the model's parameters, so work grows with the product
+    of the two counts. The Chinchilla rule here keeps tokens proportional to parameters.
+    Substituting that ratio makes work grow with the square of model size. If you supply a
+    size, the solver spends the budget on tokens at that size instead.
+
+    **A worked case.** At 1.2e20 FLOPs the rule gives 1 billion parameters and 20 billion
+    tokens. It treats every token alike. Repeating a small dataset may buy less improvement
+    than that allocation suggests.
 
     Literature Source:
+
     1. Hoffmann et al. (2022), "Training Compute-Optimal Large Language Models."
     2. Kaplan et al. (2020), "Scaling Laws for Neural Language Models."
     3. McCandlish et al. (2018), "An Empirical Model of Large-Batch Training."
@@ -485,15 +514,10 @@ class ScalingModel(ForwardModel):
         >>> result.optimal_tokens.to("count").magnitude > 0
         True
         """
-        # C = 6 * P * D
-        # Chinchilla: D = 20 * P
-        # C = 120 * P^2  => P = sqrt(C / 120)
-
-        # Convert H100-days to FLOPs if necessary (simplified approximation)
+        # A duration represents time on the reference accelerator.
         c_flops = compute_budget
         if compute_budget.dimensionality == ureg.day.dimensionality:
-            # Convert GPU-days to FLOPs using H100 SXM reference, derated by a
-            # sustained-MFU factor — clusters never run at datasheet peak.
+            # Sustained utilization discounts the peak for time spent waiting.
             # Source: NVIDIA H100 datasheet (989 TFLOPs FP16 dense)
             c_flops = (compute_budget * (cal.REFERENCE_HARDWARE_TFLOPS * ureg.TFLOPs / ureg.second) * cal.REFERENCE_MFU_SUSTAINED).to(ureg.flop)
 
@@ -523,16 +547,22 @@ class ScalingModel(ForwardModel):
 
 
 class TrainingRunModel(ForwardModel):
-    """
-    Wall-clock time of a training run, from peak throughput to delivered time.
+    """How long training takes on a fleet, including pauses.
 
-    The chain starts from the ``6PD`` training FLOPs at every device's peak,
-    divides by the local compute efficiency (the compute-only baseline), then
-    by the scaling efficiency (communication and pipeline bubbles), then
-    multiplies by each operational overhead in order (checkpointing, failures
-    and restarts, maintenance), each relative to the subtotal before it.
+    **The question.** How much of the fleet's advertised speed reaches training?
+
+    **The method.** Count work using the parameters active on each token. Divide by fleet
+    peak speed, then allow for time a device loses locally and time devices spend waiting
+    for each other. Each operational overhead adds a fraction of the time accumulated so
+    far.
+
+    **A worked case.** Train Llama 3.1 8B for 100 billion tokens on Research_256. Peak time
+    is 5.29 hours. At 50% local efficiency and 80% scaling efficiency the run takes 13.22
+    hours. Adding 10% for checkpoints brings it to 14.54 hours. Charge only the exposed
+    pause if writing overlaps computation.
 
     Literature Source:
+
     1. Kaplan et al. (2020) and Hoffmann et al. (2022), the 6PD rule.
     2. Narayanan et al. (2021), scaling efficiency at cluster scale.
     """
@@ -577,7 +607,8 @@ class TrainingRunModel(ForwardModel):
 
         Notes
         -----
-        Equation: F = 6 P_active D (P_active = P for dense workloads); T_peak = F / (N peak); T_compute = T_peak / eta;
+        Equation: F = 6 P_active D (P_active = P for dense workloads); T_peak = F / (N peak);
+        T_compute = T_peak / eta;
         T_scaled = T_compute / scaling_efficiency. Each overhead f multiplies
         its preceding subtotal by (1 + f).
 
@@ -623,6 +654,7 @@ class TrainingRunModel(ForwardModel):
         stages = {}
         for name, fraction in overheads.items():
             validate_nonnegative(fraction, f"overheads[{name!r}]")
+            # Each fraction applies to the subtotal, including earlier pauses.
             t = t * (1 + fraction)
             stages[name] = t
         return TrainingRunResult(
@@ -637,17 +669,23 @@ class TrainingRunModel(ForwardModel):
 
 
 class TrainingStateModel(ForwardModel):
-    """
-    Persistent mixed-precision Adam state and how parallelism shards it.
+    """How much Adam state each device holds before and after sharding.
 
-    Per parameter: FP16 weights and gradients (2 B each), FP32 master weights
-    (4 B), and two FP32 Adam moments (4 B each), 16 B in all. Tensor
-    parallelism splits every term across the TP group; ZeRO-style sharding
-    further splits the optimizer moments across the data-parallel replicas.
-    Activations are a stated total, not derived (they depend on sequence
-    length, microbatch, and recomputation).
+    **The question.** Which bytes can data replicas stop duplicating?
+
+    **The copies.** The forward pass reads low precision weights. The optimizer applies
+    gradients to a more precise master copy and tracks two running averages, one of
+    gradients and one of squared gradients. Tensor parallelism splits all these arrays. The
+    additional data parallel split shown here applies only to the averages, also called
+    moments.
+
+    **A worked case.** Llama 3.1 8B has 64.24 GB of moments. Split each tensor across two
+    devices and share moments across four replicas. Each device now holds 8.03 GB of
+    moments. The result for weights plus moments still omits gradients and master weights.
+    Use TrainingMemoryModel to check capacity.
 
     Literature Source:
+
     1. Rajbhandari et al. (2020), "ZeRO" (16 B/param accounting, sharding).
     2. Shoeybi et al. (2019), "Megatron-LM" (tensor parallelism).
     """

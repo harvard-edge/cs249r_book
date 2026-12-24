@@ -1,3 +1,11 @@
+"""Which optimizer to use for a given set of choices.
+
+Start with ``OptimizationRegistry.get_backend``. Choose ``continuous`` for a bounded
+variable, ``discrete`` for integer constraints, or ``exhaustive`` to compare points
+on a grid. Each loader imports its solver on request so a grid search can run
+without SciPy or OR-Tools.
+"""
+
 from .protocol import OptimizerProtocol
 
 
@@ -32,12 +40,7 @@ def _load_exhaustive_backend():
 
 
 class OptimizationRegistry:
-    """
-    Routes the optimization request to the correct mathematical backend.
-    
-    Backends are loaded lazily so the core package doesn't require scipy/ortools
-    at import time. They are only needed when an optimizer is actually invoked.
-    """
+    """A fresh optimizer for the search method the caller selects."""
     _backend_loaders = {
         "continuous": _load_scipy_backend,
         "discrete": _load_ortools_backend,
@@ -47,7 +50,7 @@ class OptimizationRegistry:
     @classmethod
     def get_backend(cls, mathematical_class: str) -> OptimizerProtocol:
         """
-        Retrieves an uninitialized backend based on the mathematical shape of the problem.
+        Return an initialized backend ready for ``compile``.
         
         Args:
             mathematical_class: 'continuous' (for SciPy), 'discrete' (for OR-Tools),

@@ -1,12 +1,11 @@
-"""Trajectory curation solvers: what a recorded corpus may teach, and what collecting it costs.
+"""Which agent runs to keep for training and how much work it takes to check them.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on stated counts, rates, and service times: failures that
-counterfactual probes attribute to the system, and the price of training on
-all of them anyway; how often a random split of runs places one task on both
-sides; the expected checking time of an admission route run in different
-orders; one record class's share of a pool under three denominators; and how
-fast a verifier timeout burst fills reserved staging.
+Start with ``FailureTriageModel`` to separate failures that disappear after a system change.
+Then read ``RunSplitLeakageModel`` before splitting the runs into training and test sets.
+``CorpusDenominatorsModel`` shows which records supply the tokens the model learns to predict.
+
+To size the checking service, use ``AdmissionOrderModel`` for the usual time per record and
+``StagingBurstModel`` for the space needed when checks stall.
 """
 
 from __future__ import annotations
@@ -31,12 +30,15 @@ from mlsysim.core._rounding import floor_count
 
 class FailureTriageModel(ForwardModel):
     """
-    Failures that counterfactual probes remove below the weights, and the price of training on all of them.
+    Training cost for all failed runs and for those that survive system checks.
 
-    ``runs x failure_rate`` failures; each probe removes its share (rounded
-    to whole failures), and the rest survive every probe. Training on every
-    failure for ``epochs`` epochs of ``sequence_tokens`` costs 6PD FLOPs,
-    run on ``devices`` at ``peak_rate x utilization`` and billed per device-hour.
+    Which failures still occur after a change such as repairing the runtime? Each probe accounts
+    for a disjoint share of failures. Round the combined count once and give leftover cases to the
+    largest fractional remainders.
+
+    Each retained run adds a sequence on every training pass. Divide the training work by the
+    sustained rate across devices, then bill each device for that time. A failure that survives
+    the probes may still have a cause outside the model.
     """
 
     requires = ()
@@ -83,21 +85,26 @@ class FailureTriageModel(ForwardModel):
         Returns
         -------
         FailureTriageResult
-            Rounded failure counts; tokens and FLOPs; wall time in hours, device-hours, and costs in USD.
+            Rounded failure counts; tokens and FLOPs; wall time in hours, device-hours, and costs in
+            USD.
 
         See Also
         --------
-        mlsysim.physics.transformer.calc_transformer_training_flops : Parameter-dominated training work per processed token.
+        mlsysim.physics.transformer.calc_transformer_training_flops
+            Parameter-dominated training work per processed token.
 
         Notes
         -----
-        Equation: F = ``round(runs*failure_rate)``; residual = F - ``round(F*sum(probe_shares))``; training work = ``6*parameters*F*sequence_tokens*epochs``; time = ``work/(devices*peak_rate*utilization)``.
+        Equation: F = ``round(runs*failure_rate)``; residual = F - ``round(F*sum(probe_shares))``;
+        training work = ``6*parameters*F*sequence_tokens*epochs``; time =
+        ``work/(devices*peak_rate*utilization)``.
 
         Assumptions: Probe categories are mutually exclusive. Allocate the rounded
         attributed total to categories by largest remainder, with ties resolved
         in input order. The training FLOP convention excludes recomputation.
 
-        Excludes: Overlapping attribution, causal identification of probe effects, communication, memory feasibility, and optimizer overhead.
+        Excludes: Overlapping attribution, causal identification of probe effects, communication,
+        memory feasibility, and optimizer overhead.
 
         References
         ----------
@@ -108,7 +115,9 @@ class FailureTriageModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim import Q_
-        >>> result = FailureTriageModel().solve(100, 0.2, {"runtime": 0.5}, Q_("1000 param"), 10, 1, 1, Q_("1e9 flop/s"), 0.5, Q_("1 USD/hour"))
+        >>> result = FailureTriageModel().solve(
+        ...     100, 0.2, {"runtime": 0.5}, Q_("1000 param"), 10, 1, 1, Q_("1e9 flop/s"), 0.5,
+        ...     Q_("1 USD/hour"))
         >>> result.residual_cost < result.cost
         True
         """
@@ -118,6 +127,7 @@ class FailureTriageModel(ForwardModel):
         if any(not 0 <= share <= 1 for share in probe_shares.values()) or math.fsum(probe_shares.values()) > 1:
             raise ValueError("disjoint probe shares must be nonnegative and sum to at most one")
         quotas = {name: failures * share for name, share in probe_shares.items()}
+        # Round once so the individual counts add up to the number of failures removed.
         system = round(math.fsum(quotas.values()))
         removed = {name: floor_count(quota) for name, quota in quotas.items()}
         remainder_order = sorted(quotas, key=lambda name: quotas[name] - removed[name], reverse=True)
@@ -153,13 +163,12 @@ class FailureTriageModel(ForwardModel):
 
 class RunSplitLeakageModel(ForwardModel):
     """
-    Tasks whose runs a random split of runs places on both sides of the partition.
+    The chance that runs of the same task land in both training and test sets.
 
-    Each run goes to training with probability ``f``. A task with ``k`` runs
-    straddles with probability ``1 - f^k - (1 - f)^k``; a test run has a
-    sibling in training unless all ``k - 1`` siblings also went to test. The
-    majority count is the smallest ``k`` at which more than half the tasks
-    straddle.
+    How often has the model already seen a test task? A task stays together only if every run goes
+    to training or every run goes to test. Subtract those disjoint chances from certainty. For a
+    known test run, only its siblings need to be checked. Grouping by task prevents this overlap
+    but cannot rule out similar tasks under different names.
     """
 
     requires = ()
@@ -179,16 +188,19 @@ class RunSplitLeakageModel(ForwardModel):
         tasks : int, optional
             Nonnegative task count for expected overlap; None omits that output.
         max_attempts : int, optional
-            Positive search cap, default 64; must include a count whose overlap probability exceeds one half.
+            Positive search cap, default 64; must include a count whose overlap probability exceeds
+            one half.
 
         Returns
         -------
         RunSplitLeakageResult
-            Dimensionless overlap probabilities, optional expected task count, and a majority-overlap threshold.
+            Dimensionless overlap probabilities, optional expected task count, and a
+            majority-overlap threshold.
 
         See Also
         --------
-        mlsysim.physics.agents.calc_split_straddle : Probability that repeated runs occupy both partitions.
+        mlsysim.physics.agents.calc_split_straddle
+            Probability that repeated runs occupy both partitions.
 
         Notes
         -----
@@ -196,7 +208,8 @@ class RunSplitLeakageModel(ForwardModel):
 
         Assumptions: Equal run counts per task and independent split assignment for every run.
 
-        Excludes: Task-level grouping, correlated split decisions, and actual semantic leakage detection. The majority search raises StopIteration if the cap is insufficient.
+        Excludes: Task-level grouping, correlated split decisions, and actual semantic leakage
+        detection. The majority search raises StopIteration if the cap is insufficient.
 
         References
         ----------
@@ -225,12 +238,20 @@ class RunSplitLeakageModel(ForwardModel):
 
 class AdmissionOrderModel(ForwardModel):
     """
-    One admission route's independent checks run in different orders, each stopping at its first failure.
+    Time spent checking each submitted and accepted record under different check orders.
 
-    Every order admits the same records (the route yield is the product of the
-    pass rates); the expected slot time per attempted record differs. Time per
-    admitted record divides by the yield. The saving compares the cheapest
-    order with the dearest.
+    **The question.** Which check should run first when a rejection stops the work?
+
+    **The tradeoff.** A quick check saves little if almost everything passes it. Weight each
+    check's time by the chance that all earlier checks pass. Divide the sum by the chance of
+    admission to charge rejected records to the ones kept.
+
+    **A worked case.** In the example below, either order admits 25% of records. Running the fast
+    check first cuts the mean time per submission from 4.5 s to 3 s and the time per admission
+    from 18 s to 12 s. The expensive check sees fewer records.
+
+    This comparison assumes independent checks. If they reject the same records, multiplying their
+    pass rates can understate the yield.
     """
 
     requires = ()
@@ -247,7 +268,8 @@ class AdmissionOrderModel(ForwardModel):
         Parameters
         ----------
         checks : Mapping[str, tuple[float, Quantity]]
-            Named (pass probability, positive service time) pairs; each probability is in (0, 1), times convertible to seconds.
+            Named (pass probability, positive service time) pairs; each probability is in (0, 1),
+            times convertible to seconds.
         orders : Sequence[Sequence[str]]
             Nonempty permutations of the same check names, each used once per order.
         candidates : int, optional
@@ -256,19 +278,24 @@ class AdmissionOrderModel(ForwardModel):
         Returns
         -------
         AdmissionOrderResult
-            Service times in seconds, route yield, expected admissions, best-order index, and fractional saving.
+            Service times in seconds, route yield, expected admissions, best-order index, and
+            fractional saving.
 
         See Also
         --------
-        mlsysim.physics.agents.calc_short_circuit_cost : Expected reach-weighted service cost and route yield.
+        mlsysim.physics.agents.calc_short_circuit_cost
+            Expected reach-weighted service cost and route yield.
 
         Notes
         -----
-        Equation: E[T] = sum_i t_i product_{j<i} p_j; yield = product_i p_i; time per admitted record = E[T]/yield.
+        Equation: E[T] = sum_i t_i product_{j<i} p_j; yield = product_i p_i; time per admitted
+        record = E[T]/yield.
 
-        Assumptions: Check outcomes are independent and unchanged by order. Each route contains exactly the same checks; the implementation uses the first route yield for every order.
+        Assumptions: Check outcomes are independent and unchanged by order. Each route contains
+        exactly the same checks; the implementation uses the first route yield for every order.
 
-        Excludes: Parallel checks, dependent rejection causes, and checking whether input orders are valid permutations.
+        Excludes: Parallel checks, dependent rejection causes, and checking whether input orders are
+        valid permutations.
 
         References
         ----------
@@ -277,7 +304,9 @@ class AdmissionOrderModel(ForwardModel):
 
         Examples
         --------
-        >>> result = AdmissionOrderModel().solve({"fast": (0.5, 1 * second), "slow": (0.5, 4 * second)}, [["fast", "slow"], ["slow", "fast"]])
+        >>> result = AdmissionOrderModel().solve(
+        ...     {"fast": (0.5, 1 * second), "slow": (0.5, 4 * second)}, [["fast", "slow"], ["slow",
+        ...     "fast"]])
         >>> result.best_order == 0 and result.saving > 0
         True
         """
@@ -304,11 +333,13 @@ class AdmissionOrderModel(ForwardModel):
 
 class CorpusDenominatorsModel(ForwardModel):
     """
-    One record class's share of a retained pool counted three ways: records, stored tokens, selected targets.
+    A record class's share of records, stored tokens, and training targets.
 
-    Each class gives (records, stored tokens per record, selected target tokens
-    per record). The admitted-token share counts stored tokens only over the
-    classes the route admits.
+    Does a common class supply most of the training signal? A long prompt consumes storage even
+    when only the short answer contributes targets. Multiply each class count by its length or
+    target count before computing shares. For the admitted storage share, include the focus class
+    in the admitted list. Only the denominator uses that list. Token counts cannot tell how useful
+    a target is.
     """
 
     requires = ()
@@ -322,24 +353,30 @@ class CorpusDenominatorsModel(ForwardModel):
         Parameters
         ----------
         classes : Mapping[str, tuple[int, Quantity, Quantity]]
-            Named (nonnegative record count, stored tokens per record, target tokens per record) entries. Aggregate denominators must be positive.
+            Named (nonnegative record count, stored tokens per record, target tokens per record)
+            entries. Aggregate denominators must be positive.
         focus : str
-            Existing class name whose shares are reported; include it in admitted for an admitted-pool share.
+            Existing class name whose shares are reported; include it in admitted for an
+            admitted-pool share.
         admitted : Sequence[str]
             Existing class names admitted by the route; their stored-token total must be positive.
 
         Returns
         -------
         CorpusDenominatorsResult
-            Record counts and token quantities, dimensionless shares, and context tokens per target token.
+            Record counts and token quantities, dimensionless shares, and context tokens per target
+            token.
 
         Notes
         -----
-        Equation: Stored_i = ``n_i*s_i``; targets_i = ``n_i*u_i``; each reported share divides the focus count by its corresponding pool total.
+        Equation: Stored_i = ``n_i*s_i``; targets_i = ``n_i*u_i``; each reported share divides the
+        focus count by its corresponding pool total.
 
-        Assumptions: Fixed per-class record sizes. Each listed admitted class contributes once to the intended denominator; no deduplication is performed.
+        Assumptions: Fixed per-class record sizes. Each listed admitted class contributes once to
+        the intended denominator; no deduplication is performed.
 
-        Excludes: Learning-quality weighting, stochastic lengths, and automatic validation that the focus belongs to the admitted pool.
+        Excludes: Learning-quality weighting, stochastic lengths, and automatic validation that the
+        focus belongs to the admitted pool.
 
         References
         ----------
@@ -348,7 +385,9 @@ class CorpusDenominatorsModel(ForwardModel):
 
         Examples
         --------
-        >>> result = CorpusDenominatorsModel().solve({"short": (2, 10 * token, 5 * token), "long": (1, 100 * token, 5 * token)}, "short", ["short", "long"])
+        >>> result = CorpusDenominatorsModel().solve(
+        ...     {"short": (2, 10 * token, 5 * token), "long": (1, 100 * token, 5 * token)}, "short",
+        ...     ["short", "long"])
         >>> result.record_share > result.stored_share
         True
         """
@@ -374,14 +413,15 @@ class CorpusDenominatorsModel(ForwardModel):
 
 class StagingBurstModel(ForwardModel):
     """
-    Reserved staging under a verifier timeout burst, with every record charged at its ceiling.
+    How fast queued records fill storage when every verifier waits for a timeout.
 
-    Rollouts finish at ``rollouts / rollout_time``; verifiers serve
-    ``slots / mean_service`` nominally and ``slots / timeout`` once every
-    check runs to its timeout. The difference, times the record ceiling, fills
-    the store. Stopping dispatch leaves the running rollouts and the growth
-    during the controller's reaction delay, so dispatch must stop at or below
-    ``1 - (in flight + reaction growth) / store``.
+    When must the controller stop launching runs? Each verifier holds its slot until timeout.
+    Subtract completions per second from arriving records per second and multiply by the largest
+    record size. If the queue cannot grow at that rate, the fill time is infinite.
+
+    Stopping dispatch still leaves runs in flight. Reserve space for their results plus any growth
+    while the controller reacts. A negative stopping threshold means even an empty store cannot
+    cover that reserve. The calculation assumes steady arrivals throughout the burst.
     """
 
     requires = ()
@@ -422,15 +462,20 @@ class StagingBurstModel(ForwardModel):
         Returns
         -------
         StagingBurstResult
-            Rates in inverse seconds, growth in MB/s, fill time in seconds, reserves in GB, and fractional dispatch watermark.
+            Rates in inverse seconds, growth in MB/s, fill time in seconds, reserves in GB, and
+            fractional dispatch watermark.
 
         Notes
         -----
-        Equation: arrival = rollouts/rollout_time; burst_capacity = slots/timeout; growth = ``(arrival-burst_capacity)*record_ceiling``; watermark = ``1-(in_flight+reaction*growth)/store``.
+        Equation: arrival = rollouts/rollout_time; burst_capacity = slots/timeout; growth =
+        ``(arrival-burst_capacity)*record_ceiling``; watermark =
+        ``1-(in_flight+reaction*max(growth,0))/store``.
 
-        Assumptions: A sustained burst, fixed rollout population, and positive net growth are required for the fill-time interpretation. Every record consumes its ceiling.
+        Assumptions: A sustained burst, fixed rollout population, and positive net growth are
+        required for the fill-time interpretation. Every record consumes its ceiling.
 
-        Excludes: Arrival variability, partial records, spill storage, and automatic clamping of negative watermarks or nonpositive growth.
+        Excludes: Arrival variability, partial records, spill storage, and automatic clamping of
+        negative watermarks or nonpositive growth.
 
         References
         ----------
@@ -439,7 +484,8 @@ class StagingBurstModel(ForwardModel):
 
         Examples
         --------
-        >>> result = StagingBurstModel().solve(4, 1 * second, 1, 0.1 * second, 1 * second, 1 * MB, 1 * GB, 1 * second)
+        >>> result = StagingBurstModel().solve(
+        ...     4, 1 * second, 1, 0.1 * second, 1 * second, 1 * MB, 1 * GB, 1 * second)
         >>> result.growth.magnitude > 0 and result.high_watermark < 1
         True
         """
@@ -454,6 +500,7 @@ class StagingBurstModel(ForwardModel):
             else float("inf") * second
         )
         in_flight = (rollouts * record_ceiling).to(GB)
+        # A draining queue needs no extra space during the delay.
         reaction_growth = (reaction * max(0.0 * (MB / second), growth)).to(GB)
         return StagingBurstResult(
             arrival_rate=arrival,

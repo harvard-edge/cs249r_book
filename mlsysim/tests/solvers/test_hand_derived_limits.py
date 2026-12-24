@@ -551,3 +551,30 @@ def test_whole_counts_and_rates_in_serving_scenarios():
 
     trace = ContinuousBatchingModel().solve(model, gpu, 1024, 130, 1024, fixed_request_tokens=130).constraint_trace[1]
     assert "every request holds 130 tokens" in trace
+
+
+def test_speed_ceiling_uses_its_own_braking_curve():
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import StoppingBudgetModel
+
+    room, delay, a, j = 10.0, 0.1, 2.0, 4.0
+    stop = StoppingBudgetModel().solve(
+        Q_("0.25 m/s"), Q_(delay, "s"), Q_(a, "m/s**2"), Q_(room, "m"), jerk=Q_(j, "m/s**3")
+    )
+    # Above a**2 / j the ramps add a / (2 j) = 0.25 s of travel at full speed.
+    assert stop.ceiling_lead_time.m_as("s") == pytest.approx(0.35)
+    v = stop.speed_ceiling.m_as("m/s")
+    assert v * 0.35 + v**2 / (2 * a) == pytest.approx(room)
+
+
+def test_empty_inputs_give_a_clear_answer():
+    import math
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import ModelCallModel, PrefixLayoutBillModel, TraceRetentionModel
+
+    with pytest.raises(ValueError, match="prompt_tokens"):
+        ModelCallModel().solve(Q_("1 ms"), Q_("1 ms"), 0, 0)
+    with pytest.raises(ValueError, match="input_price"):
+        PrefixLayoutBillModel().solve(3, 20, 10, 5, 0, Q_(0, "USD/token"), 0.5)
+    kept = TraceRetentionModel().solve(0, 0, 7, Q_(1, "day"), Q_(1, "MB"), Q_(1, "day"), 0.5, 0, 0.1)
+    assert kept.full_over_tail == math.inf

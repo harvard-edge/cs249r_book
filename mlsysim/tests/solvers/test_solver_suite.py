@@ -2111,15 +2111,13 @@ class TestBoundaryConditions:
             assert beta < prev_beta, f"Ring beta did not decrease at N={n}"
             prev_beta = beta
 
-    def test_compression_pruning_sparsity_one(self):
-        """Pruning at sparsity=1.0 should yield maximum compression (capped at 100x)."""
-        resnet = Models.Vision.ResNet50
-        a100 = Hardware.Cloud.A100
-        solver = CompressionModel()
-        result = solver.solve(resnet, a100, method="pruning", sparsity=1.0)
-        # sparsity=1.0 => 1/(1-1.0) triggers the guard: capped at 100.0
-        assert result.compression_ratio == pytest.approx(100.0)
-        assert result.compressed_size_gb.magnitude > 0
+    def test_compression_rejects_pruning_every_weight(self):
+        """Sparsity 0.999 gives 1000x. At 1 nothing is left to run."""
+        solve = CompressionModel().solve
+        resnet, a100 = Models.Vision.ResNet50, Hardware.Cloud.A100
+        assert solve(resnet, a100, method="pruning", sparsity=0.999).compression_ratio == pytest.approx(1000)
+        with pytest.raises(ValueError, match="no model"):
+            solve(resnet, a100, method="pruning", sparsity=1.0)
 
 # ======================================================================
 # Phase 3 Feature Tests (v0.1.0 additions)

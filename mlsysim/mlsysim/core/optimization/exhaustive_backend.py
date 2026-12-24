@@ -1,17 +1,32 @@
+"""Which combination of settings costs least on a finite grid.
+
+Read ``ExhaustiveBackend.compile`` for the ranges and spacing. Follow ``solve``
+from the samples along each axis to the cost of each combination.
+"""
+
 import time
 from typing import Any, Callable, List, Tuple
 import numpy as np
 from .protocol import OptimizerProtocol, OptimizationResult
 
 class ExhaustiveBackend(OptimizerProtocol):
-    """
-    A brute-force grid search backend using only NumPy.
+    """The lowest sampled cost and the coordinates that attain it.
 
-    Evaluates the objective at every point on a uniform grid and returns
-    the global minimum.  Best suited for small, highly non-linear, 1D/2D
-    parameter spaces with physical discontinuities (like queueing models
-    hitting infinity) where gradient descent fails.
+    **The question.** Which of the settings we try gives the shortest run time?
+
+    **The method.** Space samples evenly along each axis and try every combination.
+    A jump in cost cannot hide a cheaper sampled point. Each extra axis multiplies
+    both the work and the space for the cost array by ``grid_size``.
+
+    **A worked case.** Let x workers split 16 seconds of work and spend x seconds
+    coordinating. Sample 3 worker counts from 1 through 7. The middle point wins.
+    With 4 workers the job takes 8.00 seconds, split equally between work and
+    coordination.
+
+    A narrow region between points can go unseen. The caller must also assign
+    a high cost to settings that cannot run.
     """
+
     def __init__(self):
         self.objective_fn: Callable = None
         self.ranges: List[Tuple[float, float]] = None
@@ -75,14 +90,15 @@ class ExhaustiveBackend(OptimizerProtocol):
         best = argmin(objective(x) for x in Cartesian_grid).
 
         Compile the backend before solving. Objective values must be ordered
-        numbers. The feasibility flag uses the penalty convention
+        numbers. Feasibility requires a finite cost and the penalty test
         ``objective < 1e10``; it is not a separate constraint check.
 
         The selected point minimizes the sampled grid only. It need not be
         the minimum over the continuous domain, and constraints must be encoded
         in the objective by the caller.
 
-        Ties select the first array index.
+        Ties select the first index. The search skips NaNs. If every cost is NaN,
+        it returns the first point with a NaN cost and marks it infeasible.
 
         Examples
         --------
@@ -95,6 +111,7 @@ class ExhaustiveBackend(OptimizerProtocol):
 
         start_time = time.time()
 
+        # A single axis needs no mesh, but the objective still expects a vector.
         if len(self.ranges) == 1:
             lo, hi = self.ranges[0]
             grid = np.linspace(lo, hi, self.grid_size)

@@ -1,3 +1,11 @@
+"""How solvers preserve time budgets and fill in missing link latencies.
+
+Start with ``_time_fraction_seconds`` when counting whole intervals before a deadline.
+For communication, choose ``_intra_node_latency`` within a machine or ``_inter_node_latency``
+between machines. Each returns the startup time for a hop. The time to transfer the bytes
+is a separate cost.
+"""
+
 from __future__ import annotations
 
 from fractions import Fraction
@@ -21,11 +29,9 @@ def _time_fraction_seconds(duration: Quantity) -> Fraction:
 def _intra_node_latency(node: Node):
     """Resolve the per-hop latency for intra-node (NVLink) communication.
 
-    Implements the instance -> tech-class fallback: prefer the latency on the
-    accelerator's own NVLink spec (instance data); when the spec is absent or
-    carries no latency, fall back to the NVLink technology-class default in
-    ``Hardware.Tech`` (a generation-level constant). Used by the distributed
-    solvers as the alpha term for TP/intra-node collectives.
+    A short message can spend most of its time starting the transfer. Use the accelerator's
+    NVLink latency when available. If the link specification or its latency is missing,
+    use the NVLink default from ``Tech.Interconnect``.
 
     Parameters
     ----------
@@ -47,10 +53,9 @@ def _intra_node_latency(node: Node):
 def _inter_node_latency(fabric: NetworkFabric):
     """Resolve the per-hop latency for inter-node (fabric) communication.
 
-    Prefer the latency on the fabric spec itself; when unset, fall back to
-    the reference InfiniBand NDR fabric in the Systems registry (the
-    package's canonical datacenter fabric). Used by the distributed solvers
-    as the alpha term for DP/EP cross-node collectives.
+    Each dependent hop pays startup before the next hop can begin. Use the fabric's latency
+    when supplied. Otherwise the estimate assumes the reference InfiniBand NDR fabric, which
+    can misprice short messages on a different network.
 
     Parameters
     ----------

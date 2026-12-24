@@ -1,3 +1,9 @@
+"""Where a cost reaches a local minimum as a continuous setting varies.
+
+Start with ``ScipyBackend.compile`` for the shape of the cost function.
+Then read ``solve`` to see how constraints change the search method.
+"""
+
 import math
 import time
 from typing import Any, Callable, Optional, Tuple
@@ -5,12 +11,26 @@ import scipy.optimize
 from .protocol import OptimizerProtocol, OptimizationResult
 
 class ScipyBackend(OptimizerProtocol):
+    """A candidate setting and its cost for a bounded continuous variable.
+
+    **The question.** How much capacity should a job reserve to finish soonest?
+
+    **The tension.** Sharing the work cuts compute time. Coordinating the workers
+    takes longer as the group grows. For a cost with a single minimum,
+    bounded scalar search tries intermediate
+    allocations and narrows the interval around the lower costs.
+
+    **A worked case.** Suppose a job takes 16 seconds of computation on a worker.
+    With x worker equivalents from 1 through 7, allow ``16 / x`` seconds for computation
+    and ``x`` seconds for coordination. The search finds 4.00 worker equivalents
+    and 8.00 seconds in all. Near that point a small increase in capacity saves
+    about as much compute time as it adds in coordination.
+
+    **When to doubt it.** A switch in communication algorithms can make the cost
+    jump. The search can miss a cheaper region beyond the jump. If workers must
+    be whole, compare the allowed counts before choosing an allocation.
     """
-    A continuous optimization backend using SciPy.
-    Best suited for finding optimal continuous system variables
-    (like continuous batch sizes, learning rate schedules, or exact hardware thresholds)
-    by quickly sliding down the analytical physics equations (Roofline model).
-    """
+
     def __init__(self):
         self.objective_fn: Optional[Callable] = None
         self.bounds: Optional[Tuple[float, float]] = None
@@ -23,7 +43,9 @@ class ScipyBackend(OptimizerProtocol):
         Parameters
         ----------
         objective_fn : callable
-            Scalar cost to minimize; accepts a scalar for bounded mode and a one-element array otherwise.
+            Cost to minimize. With ``is_scalar``, the objective and constraint functions
+            receive a float even in constrained mode. Otherwise they receive an array
+            with one element.
         bounds : tuple of float
             Ordered lower and upper bounds in the variable's units.
         constraints : list, optional
@@ -69,7 +91,7 @@ class ScipyBackend(OptimizerProtocol):
         Returns
         -------
         OptimizationResult
-            Candidate variable and objective in caller units, convergence flag, and elapsed milliseconds.
+            Candidate and cost in caller units, feasibility flag, and elapsed milliseconds.
 
         Notes
         -----
@@ -77,8 +99,8 @@ class ScipyBackend(OptimizerProtocol):
         SLSQP when constraints are present or L-BFGS-B otherwise.
 
         Compile the backend before solving. Array-based modes start at the
-        lower bound. The ``feasible`` field mirrors SciPy convergence success;
-        it does not independently check physical capacity.
+        lower bound. The ``feasible`` flag requires both
+        SciPy success and a finite cost. It does not check physical capacity.
 
         General objectives have no global-optimality guarantee. Integer
         constraints are unsupported, and keyword arguments are not forwarded
@@ -110,6 +132,7 @@ class ScipyBackend(OptimizerProtocol):
                 if self.is_scalar
                 else self.objective_fn
             )
+            # Bind each function now so the wrappers do not all call the last one.
             wrapped_constraints = [
                 {
                     **c,

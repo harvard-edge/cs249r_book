@@ -1,8 +1,11 @@
-"""Input validation helpers for mlsysim formulas and solvers.
+"""Which inputs make sense before a solver starts computing.
 
-These guards catch common student mistakes (zero bandwidth, negative efficiency,
-n_gpus=0) before they produce confusing inf/nan results or crash with unhelpful
-error messages.
+Start with ``validate_count`` for discrete choices such as the number of devices.
+For continuous inputs, ``_finite_magnitude`` rejects infinities and NaNs before
+the bounds checks. A NaN can pass both a lower and an upper bound comparison.
+Use ``validate_positive`` for a bandwidth that divides a transfer size and
+``validate_nonnegative`` for a delay that can vanish. Supply bounds in the
+input units unless ``validate_range`` is comparing a percentage to fractions.
 """
 
 import math
@@ -47,6 +50,7 @@ def validate_nonnegative(val, name: str):
 
 def validate_range(val, lo, hi, name: str):
     """Ensure a numeric value is within [lo, hi]."""
+    # A percentage and a fraction can describe the same utilization on different scales.
     units = getattr(val, "units", None)
     if units is not None and "percent" in getattr(units, "_units", {}) and lo >= 0 and hi <= 1.0:
         val = val.to("dimensionless")

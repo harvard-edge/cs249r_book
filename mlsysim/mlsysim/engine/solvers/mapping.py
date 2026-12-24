@@ -1,8 +1,8 @@
-"""Volumetric-map solvers: clearance-query reads, map storage, update traffic, and encoder rate (added 2026-10-20).
+"""Can a robot build its map and check clearance in time?
 
-Domain implementations behind ``mlsysim.solvers``. The equations live in
-``physics/robotics/perception.py``; these models compose them for one stated
-permission controller, workcell, depth stream, or encoder.
+Start with ClearanceQueryModel for the reads a controller can afford. HostMapSizingModel
+compares ways to store the map. RaymarchTrafficModel counts the bytes moved to update it, and
+EncoderRateModel checks the arithmetic needed to process incoming frames.
 """
 
 from __future__ import annotations
@@ -32,15 +32,22 @@ def _ratio(a, b) -> float:
 
 class ClearanceQueryModel(ForwardModel):
     """
-    Reads a sphere-hull clearance query needs per map representation, against the permission tick's read budget.
+    Reads per clearance check and storage at each map resolution.
 
-    The collision allocation divided among the hulls gives the time per
-    query; SRAM bandwidth over that time, in cells, is the read budget. An
-    occupancy scan reads ``calc_sphere_scan_cells`` cells; an octree pays
-    ``calc_octree_depth`` dependent reads for each; an ESDF reads the corners
-    of one trilinear interpolation. A snapshot of ``slab_volume`` stores
-    ``V / r^3`` cells, and a cell's center misplaces a point by up to
-    ``calc_voxel_quantization_error``.
+    **The question.** Can the controller check every sphere that represents the robot before
+    its time runs out?
+
+    Divide the collision budget among the spheres. Multiply each share by memory bandwidth and
+    divide by the width of a distance cell to count reads. An occupancy map scans cells within
+    the sphere plus its safety margin. An octree follows a chain of pointers for each cell. A
+    Euclidean signed distance field (ESDF) stores distance directly, so the controller only
+    interpolates nearby values.
+
+    **A worked case.** Within a 10 ms tick, the controller allows 1 ms per sphere, enough for
+    250,000 reads at the stated bandwidth.
+
+    Finer cells reduce position error but increase storage and scan work. Dependent tree reads
+    can stall even when their byte count fits the budget.
     """
     requires = ("tick_rate", "collision_allocation", "hulls", "sram_bandwidth")
     produces = ClearanceQueryResult
@@ -76,7 +83,7 @@ class ClearanceQueryModel(ForwardModel):
             Positive snapshot volume whose storage is counted, in cubic meters.
         pitches : sequence of Quantity
             Positive voxel widths in meters. Result rows are keyed by rounded
-            centimeters, so pitches must have distinct keys to retain every row.
+            centimeters, so no two pitches may round to the same one.
         trilinear_reads : int
             Nonnegative number of corner-cell reads for one ESDF interpolation.
         wcet : Quantity, optional
@@ -94,7 +101,7 @@ class ClearanceQueryModel(ForwardModel):
         --------
         mlsysim.physics.robotics.perception.calc_sphere_scan_cells : Sphere-grid scan count.
         mlsysim.physics.robotics.perception.calc_octree_depth : Dependent octree levels.
-        mlsysim.physics.robotics.perception.calc_voxel_quantization_error : Cell-center spatial error.
+        mlsysim.physics.robotics.perception.calc_voxel_quantization_error : Cell position error.
 
         Notes
         -----
@@ -129,6 +136,8 @@ class ClearanceQueryModel(ForwardModel):
         >>> result.query_time == Q_(1, 'ms')
         True
         """
+        if len({round(r.to(ureg.centimeter).magnitude) for r in pitches}) < len(pitches):
+            raise ValueError("two pitches round to the same centimeter; results are keyed by whole centimeters")
         tick = (1 / tick_rate).to(ureg.microsecond)
         t_query = (collision_allocation / hulls).to(ureg.microsecond)
         budget = _ratio(t_query * sram_bandwidth, esdf_cell_bytes)
@@ -153,11 +162,18 @@ class ClearanceQueryModel(ForwardModel):
 
 class HostMapSizingModel(ForwardModel):
     """
-    A dense voxel grid of a workcell against a hashed narrow band around its surfaces.
+    Storage for a full voxel grid and for blocks near surfaces.
 
-    Dense storage is ``V / r^3`` voxels; the band of half-width ``delta``
-    around surface area ``A`` has volume ``2 delta A`` and fills
-    ``V_band / (B r)^3`` blocks of ``B^3`` voxels each.
+    **The question.** How much memory goes to empty space in a dense map?
+
+    A dense grid covers the whole workspace. A sparse map keeps a band on both sides of each
+    surface. Multiply its full thickness by surface area, then divide by the volume of a block
+    to estimate how many blocks hold the band.
+
+    **A worked case.** The grid below needs 4,000 bytes. The ideal band needs 400 bytes.
+
+    The estimate allows fractional blocks. A thin surface that touches many nearly empty
+    blocks can use much more memory, even before the hash table.
     """
     requires = ("extent", "pitch", "voxel_bytes", "surface_area", "band_half_width", "block_edge")
     produces = HostMapSizingResult
@@ -192,7 +208,7 @@ class HostMapSizingModel(ForwardModel):
         -----
         Equation: V = extent[0] * extent[1] * extent[2]; N_dense = V / ``pitch**3``;
             V_band = 2 * band_half_width * surface_area. N_blocks =
-            V_band / (block_edge * ``pitch)**3`` and each block stores
+            ``V_band / (block_edge * pitch)**3`` and each block stores
             ``block_edge**3`` * voxel_bytes.
         Assumptions: flat locally independent surface bands, identical voxel payloads,
             and continuously divisible block occupancy.
@@ -232,7 +248,21 @@ class HostMapSizingModel(ForwardModel):
 
 
 class RaymarchTrafficModel(ForwardModel):
-    """Naive ray-marching map-update traffic ``f N_rays (d / r) S`` against a memory bandwidth."""
+    """
+    Memory traffic from tracing depth pixels through a voxel grid.
+
+    **The question.** Can memory keep up as the camera sends new frames?
+
+    Each pixel starts a ray. Dividing its length by the cell width gives the steps along it. A
+    finer grid adds steps even when the image stays the same size. Multiply steps by rays,
+    bytes per step and frames per second.
+
+    **A worked case.** The example below traces 4 rays with 10 steps each and moves 160 bytes
+    per second.
+
+    Neighboring rays may touch the same cell. A cache can spare memory some of those
+    transfers.
+    """
     requires = ("width_px", "height_px", "frame_rate", "ray_length", "pitch", "bytes_per_step", "bandwidth")
     produces = RaymarchTrafficResult
 
@@ -298,7 +328,19 @@ class RaymarchTrafficModel(ForwardModel):
 
 
 class EncoderRateModel(ForwardModel):
-    """A per-frame encoder of ``flop_per_frame`` run at ``frame_rate``, against a ``peak`` rate."""
+    """
+    Arithmetic rate needed to encode a stream of frames.
+
+    **The question.** Can the encoder process frames as fast as they arrive?
+
+    Multiply the work per frame by the frame rate. The field called ``shortfall`` divides that
+    demand by peak throughput. A ratio above unity means even peak throughput falls short.
+
+    **A worked case.** When frame demand exactly matches the peak of 20 FLOP/s, the encoder
+    has no headroom. The reported ratio is 1.
+
+    Memory stalls can still cause a missed deadline at that rate.
+    """
     requires = ("flop_per_frame", "frame_rate", "peak")
     produces = EncoderRateResult
 

@@ -1,10 +1,8 @@
-"""Durable-execution solvers: what a runtime pays to survive a crash (added 2026-10-20).
+"""What does it cost to resume an interrupted task?
 
-Domain implementations behind ``mlsysim.solvers``. Each model is arithmetic on
-stated inputs: one group commit's work and waits, the bytes full snapshots
-and deltas write, checkpoint strides priced on a fixed crash trace with
-Young's balance in turns, and the cost of keeping a trajectory's recovery and
-replay data. None models a particular storage engine or workflow runtime.
+Start with GroupCommitModel to see when a record becomes durable. SnapshotVolumeModel counts
+checkpoint bytes. CheckpointTraceModel compares pauses with recovery time on the same crashes.
+RetentionCostModel prices the data left in storage.
 """
 
 from __future__ import annotations
@@ -28,12 +26,18 @@ from ...physics.reliability import (
 
 class GroupCommitModel(ForwardModel):
     """
-    Storage work per record against the wait each record sees in one group commit.
+    Flush work per record and the waits at either end of a batch.
 
-    One flush acknowledges ``batch_size`` records; the work charged to each
-    falls as ``flush / batch_size``, but every record still waits the whole
-    flush, and the first arrival also waits the batch timer. Amortization
-    raises throughput; it never shortens one record's wait.
+    **The question.** Does sharing a flush also shorten the wait for confirmation?
+
+    The device writes a group together, so each record accounts for only a fraction of the
+    flush work. Every writer still waits for the flush to finish. The first writer also waits
+    while the group fills.
+
+    **A worked case.** With a 1 ms collection timer and a 2 ms flush, the device spends 0.5 ms
+    per record on average. The first writer waits 3 ms and the last waits 2 ms.
+
+    A busy device can queue a group behind earlier writes. Neither wait includes that delay.
     """
     requires = ()
     produces = GroupCommitResult
@@ -91,10 +95,19 @@ class GroupCommitModel(ForwardModel):
 
 class SnapshotVolumeModel(ForwardModel):
     """
-    Bytes written by full snapshots and by deltas over one monotonically growing trajectory.
+    Bytes written by full snapshots and incremental checkpoints.
 
-    ``turns // stride`` checkpoints; full snapshots grow with the square of
-    the checkpoint count, deltas linearly, so the ratio is ``(n + 1) / 2``.
+    **The question.** How often does the storage device write the same state again?
+
+    A full snapshot includes every earlier change. With steady growth, successive snapshots
+    form an arithmetic sequence. A delta writes only the changes since the last save, so each
+    delta has the same size.
+
+    **A worked case.** Across 2 checkpoints below, full copies write 6 MB and deltas write 4
+    MB.
+
+    Only complete intervals count. A final partial interval needs a separate save if the last
+    turn must survive. Deltas may also take longer to replay.
     """
     requires = ()
     produces = SnapshotVolumeResult
@@ -154,15 +167,20 @@ class SnapshotVolumeModel(ForwardModel):
 
 class CheckpointTraceModel(ForwardModel):
     """
-    Checkpoint strides priced on one fixed crash trace, against Young's balance in turns.
+    Which checkpoint interval costs the least time on a given crash trace.
 
-    A policy checkpoints at every multiple of its stride (and at the final
-    turn). A crash after turn ``c`` restores the last checkpoint and rebuilds
-    only the turns since that checkpoint. The policy's total is
-    its checkpoint pauses plus the restores plus the rebuilt turns. The
-    balance stride ``sqrt(2 pause / (rate * cost))`` uses the trace's crash
-    rate, once with the cost of rebuilding a logged turn and once with the
-    cost of re-executing an unlogged one.
+    **The question.** How much recovery work is worth avoiding with another pause?
+
+    Try each interval on the same crashes. Pause at every scheduled save and at the end. Each
+    crash costs a restore plus the work to rebuild turns since the last save. Add these costs
+    to rank the intervals.
+
+    **A worked case.** Over 8 turns, saving every turn costs 9 s. A stride of 2 costs 6 s
+    because fewer pauses more than offset the cost of rebuilding 1 turn.
+
+    Crash timing can favor a particular schedule. Young's approximation uses the average crash
+    rate instead. It balances pauses against lost work for both logged replay and full
+    reexecution.
     """
     requires = ()
     produces = CheckpointTraceResult
@@ -234,6 +252,7 @@ class CheckpointTraceModel(ForwardModel):
         """
         checkpoints, lost, capture, recovery, total = {}, {}, {}, {}, {}
         for k in strides:
+            # A final save also covers an incomplete stride. Count it only once.
             marks = set(range(k, turns + 1, k)) | {turns}
             checkpoints[k] = len(marks)
             lost[k] = tuple(0 if c == turns else c % k for c in crashes)
@@ -254,11 +273,18 @@ class CheckpointTraceModel(ForwardModel):
 
 class RetentionCostModel(ForwardModel):
     """
-    What keeping one trajectory's recovery and replay data costs, against one attempt.
+    Storage cost of keeping a task log and a workspace snapshot.
 
-    The log is ``turns * (envelope + payload)``; one workspace snapshot is
-    added; the total is priced at an object-storage rate for the retention
-    period and compared with the cost of one attempt.
+    **The question.** How much does recovery data add to the price of an attempt?
+
+    Each turn adds a record header and its contents. The workspace snapshot enters the bill
+    only once. Multiply their combined size by the storage rate and retention time, then
+    compare the bill with the attempt cost.
+
+    **A worked case.** The small example below stores 6 bytes of log data and 9 bytes in all.
+
+    Retrieval charges can matter if operators replay tasks often. Only storage over the full
+    period enters this bill.
     """
     requires = ()
     produces = RetentionCostResult

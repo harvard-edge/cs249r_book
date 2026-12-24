@@ -1,7 +1,8 @@
-"""Facility solvers: power transients, coolant flow, and outage cost.
+"""What a room full of accelerators demands from its power and cooling systems.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with PowerTransientModel at the instant a training step begins. CoolantFlowModel
+looks at the heat the room must carry away under steady load. If part of the room loses
+power, OutageCostModel prices the interruption to a job that spans it.
 """
 
 from __future__ import annotations
@@ -28,15 +29,23 @@ _COOLANTS = {
 
 
 class PowerTransientModel(ForwardModel):
-    """
-    One accelerator's load step and the ramp a synchronized cluster produces.
+    """Voltage drop on one accelerator and the power ramp across a synchronized fleet.
 
-    When a collective barrier releases every device from communication into
-    dense arithmetic, each one steps from its communication-phase power toward
-    its design power at once. On one device's core rail the step is a current
-    change ``dP / V``, and the board loop's inductance turns a fast edge into a
-    voltage droop ``L dI/dt``. Across the cluster the same step, aligned by the
-    barrier, is a power ramp the facility supplies must follow.
+    **The question.** When all devices finish exchanging data and start computing together,
+    how far does the supply voltage dip and how fast must the facility add power?
+
+    **Two time scales.** Divide the power increase by the rail voltage to get the extra
+    current. The supply loop resists a rapid change in current. A shorter rise time
+    therefore gives a larger voltage drop for the same step. The facility sees the sum of
+    the power steps over its own ramp window.
+
+    **A worked case.** A rise from 100 to 200 W on a 1 V rail adds 100 A. With 1 nH of
+    inductance and a rise time of 1 microsecond, the drop is 100 mV. Across 1,000 devices
+    the load rises by 100 kW.
+
+    **What it leaves out.** Local capacitors can supply current while the regulator
+    responds. The inductive drop alone cannot tell you whether the chip stays within its
+    voltage limits.
     """
     requires = ("high_power", "low_power", "rail_voltage", "loop_inductance", "rise_times", "n_devices", "ramp_window")
     produces = PowerTransientResult
@@ -112,12 +121,18 @@ class PowerTransientModel(ForwardModel):
 
 
 class CoolantFlowModel(ForwardModel):
-    """
-    Coolant flow that carries a heat load at a stated temperature rise.
+    """How much air or water must pass through a cooler each second.
 
-    ``m_dot = Q / (c_p dT)``, then volume flow from the coolant's density.
-    Water's specific heat is about four times air's and its density about
-    830 times, so it carries the same heat in thousands of times less volume.
+    **The question.** How much coolant must flow if the outlet can be only so much warmer
+    than the inlet?
+
+    Each kilogram carries away its specific heat times the temperature rise. Allow a larger
+    rise and fewer kilograms need to pass each second. Water also packs much more mass into
+    each liter than air does.
+
+    **A worked case.** To carry away 1 kW with a 10 K rise takes 82.9 L/s of air or 0.024
+    L/s of water. Choosing a fan or pump also requires the pressure drop along the flow
+    path, which the heat balance leaves out.
     """
     requires = ("heat_load",)
     produces = CoolantFlowResult
@@ -172,12 +187,20 @@ class CoolantFlowModel(ForwardModel):
 
 
 class OutageCostModel(ForwardModel):
-    """
-    Idle cost of a failure domain going down during a synchronous job.
+    """What an outage costs the failed devices and the job waiting for them.
 
-    The direct cost counts only the devices in the failed domain. A
-    synchronous job that cannot continue idles every device, and rolling back
-    to the last checkpoint adds the lost work to the repair window.
+    **The question.** If a rack goes down, how much paid time does the rest of the job lose?
+
+    A synchronous job needs every participant to finish a step. Price the repair interval
+    first for the failed devices and then for every reserved device. If the job restarts
+    from a checkpoint, charge the whole job for repeating the work since that save.
+
+    **A worked case.** If 1 of 4 devices fails for 2 hours at $3 per device-hour, the failed
+    device costs $6 and the whole job costs $24 including that device. Repeating 1 hour of
+    work brings the total to $36.
+
+    The whole-job estimate runs high if spare devices let training resume before repairs
+    finish.
     """
     requires = ("failed_devices", "job_devices", "repair_time", "device_hour_rate")
     produces = OutageCostResult

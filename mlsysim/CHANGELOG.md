@@ -207,6 +207,11 @@ These corrections change results:
   give the same answer at an exact tie in any unit.
 - Scenarios find a device's rate under any name the registry uses for the format, so
   `KvDecodeBatchScenario` works on H200, L4 and V100.
+- `CompressionModel` rejects pruning every weight. It reported 100x at sparsity 1 and
+  1000x at 0.999.
+- `StoppingBudgetModel.ceiling_lead_time` uses the braking curve at the speed ceiling.
+- Zero tokens, a zero token price, and voxel sizes that share a result key now raise a
+  clear error in the solvers that divide by them or index by them.
 - `KingmanQueueModel` accepts a queue without variability, `PrunedSearchTreeModel`
   rejects a depth of zero with a clear message, `calc_membership_tpr_ceiling` accepts
   any privacy budget, and a design-space search raises when a metric has a unit for

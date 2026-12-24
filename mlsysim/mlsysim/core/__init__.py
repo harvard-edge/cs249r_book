@@ -1,13 +1,15 @@
-# mlsysim.core — Primitives
-#
-# Units, types, provenance (+ catalog), the registry/plugin infrastructure,
-# validation helpers, and exceptions. Primitives only: nothing here imports an
-# engine module. The simulator (solvers, engine, evaluation, scenarios, …)
-# lives in mlsysim.engine.
-#
-# Sibling registry re-exports are intentionally omitted to avoid circular
-# imports on Python <3.12. Access via mlsysim.Hardware etc. (from __init__.py)
-# or import directly: from mlsysim.hardware.registry import Hardware.
+"""The units and inputs that simulations share.
+
+Start with ``Q_`` in ``units``. It pairs a number with a unit from the shared
+registry ``ureg``. Dividing memory capacity by bandwidth then gives a time,
+even when the capacity and the transfer rate use different byte units.
+
+Read ``types`` for model inputs and ``provenance`` for where values come from.
+The simulation itself lives in ``mlsysim.engine``.
+
+Import ``Hardware`` from ``mlsysim`` or ``mlsysim.hardware.registry``. Importing
+it here risks a circular import while Python sets up the core package.
+"""
 
 from . import units
 from .units import ureg, Q_

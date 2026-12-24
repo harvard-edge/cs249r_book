@@ -1,6 +1,8 @@
-"""Neural computation solvers: a dense network's counts, and one training epoch's time.
+"""How do layer widths turn into time spent training a dense network?
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20).
+Read DenseNetworkModel first. It counts work and bytes for a batch. EpochOverheadModel uses
+those counts to estimate how long the devices work and how long they spend starting
+operations. Supply a single-example run as the baseline for batching.
 """
 
 from __future__ import annotations
@@ -27,18 +29,25 @@ from ...physics.neural import (
 
 class DenseNetworkModel(ForwardModel):
     """
-    Parameters, operations, bytes moved, and memory of a dense network at one batch size.
+    Parameters, arithmetic, data movement and memory for a dense network.
 
-    The network is its layer widths. Forward work counts each layer's matrix
-    multiply (2 B n_in n_out) and its bias add and activation (2 B n_out).
-    Traffic assumes each layer runs as its own kernel: the weights are read
-    once, the input and output cross memory once, and each hidden activation is
-    written and read back. Training keeps every layer's output for the backward
-    pass and holds a gradient per parameter plus the optimizer's state;
-    inference keeps only the weights and the largest adjacent pair of
-    activation buffers.
+    **The question.** What changes when more examples share a set of weights?
+
+    Each input connects to each output through a weight. Each output also has a bias. The
+    batch shares a read of those parameters, but every example needs its own products, bias
+    additions and activations. Separate layers write hidden values to memory and read them
+    back.
+
+    **A worked case.** With layer widths 2, 3 and 1, the network has 9 weights and 4 biases,
+    or 13 parameters. For a batch of 2, matrix products take 36 FLOPs and elementwise work
+    takes 16, for 52 forward FLOPs.
+
+    Training saves the input and layer outputs for the backward pass, plus gradients and
+    optimizer state. Inference keeps only the largest neighboring pair of activation buffers
+    alongside the parameters. Fusing layers can eliminate some transfers.
 
     Literature Source:
+
     1. Williams, Waterman, and Patterson (2009), "Roofline" (operations per byte moved).
     2. Rumelhart, Hinton, and Williams (1986), backpropagation (two products per layer).
     """
@@ -120,6 +129,8 @@ class DenseNetworkModel(ForwardModel):
         weights_b, grads_b, opt_b = weights_b.to("byte"), grads_b.to("byte"), opt_b.to("byte")
         traffic = (weights_b + traffic_values * bytes_per_value).to("byte")
         wgrad, igrad = calc_dense_backward_flops(widths, b)
+        # The training estimate counts matrix products only. Forward intensity also
+        # includes the bias and activation work.
         step = sum(mm) + wgrad + igrad
         saved = calc_dense_saved_activations(widths, b)
         inf_vals = calc_dense_inference_activations(widths, b)
@@ -155,16 +166,23 @@ class DenseNetworkModel(ForwardModel):
 
 class EpochOverheadModel(ForwardModel):
     """
-    One training epoch of a small network: arithmetic and data movement against fixed per-operation overhead.
+    Training time spent doing work and starting operations on each device.
 
-    Work: steps x FLOPs per step at the attainable rate, the roofline's
-    min(peak, bandwidth x intensity) at the network's batch intensity.
-    Overhead: steps x operations launched per step x a fixed cost per
-    operation, the framework's dispatch on the host and dispatch plus a kernel
-    launch on the accelerator. Energy: DRAM energy for the bytes behind one
-    FLOP, against the energy of that FLOP.
+    **The question.** Can a faster accelerator lose to the host on a small network?
+
+    Each byte fetched supports some number of arithmetic operations. Multiply that intensity
+    by bandwidth to get the rate memory can support. Use the lower of this rate and peak
+    compute to time the training products. Each operation also pays for dispatch, and the
+    accelerator pays a launch cost too.
+
+    **A worked case.** The example below dispatches 8 operations per step. Host dispatch alone
+    takes 0.008 ms for the step, regardless of how quickly the products finish.
+
+    The estimate uses forward intensity for training and adds every launch in series. Backward
+    transfers and overlap between launches and kernels can change the comparison.
 
     Literature Source:
+
     1. Williams, Waterman, and Patterson (2009), "Roofline".
     2. Horowitz (2014), "Computing's energy problem" (per-op and per-byte energy).
     """
@@ -213,9 +231,10 @@ class EpochOverheadModel(ForwardModel):
 
         Notes
         -----
-        Equation: rate = min(precision_peak, ``bandwidth*intensity)``;
-        work_time = ``steps*training_step_flops/rate``; overhead_time = ``steps*ops_per_step``
-        * per_operation_time. Host per-operation time is dispatch; accelerator time
+        Equation: rate = ``min(precision_peak, bandwidth*intensity)``;
+        work_time = ``steps*training_step_flops/rate``.
+        overhead_time = ``steps*ops_per_step*per_operation_time``.
+        Host per-operation time is dispatch. Accelerator time
         is dispatch + launch. Movement/arithmetic energy = energy_per_byte /
         ``(intensity*energy_per_flop)``.
 

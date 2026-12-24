@@ -1,15 +1,33 @@
+"""Which whole numbers of resources can satisfy a set of constraints.
+
+Start with the builder passed to ``ORToolsDiscreteBackend.compile``. It describes
+the choices and their limits. Read ``solve`` to distinguish a solution from a
+proof that the solution is best.
+"""
+
 import time
 from typing import Any, Callable, Dict
 from ortools.sat.python import cp_model
 from .protocol import OptimizerProtocol, OptimizationResult
 
 class ORToolsDiscreteBackend(OptimizerProtocol):
+    """An integer assignment, its objective value, and the status of the search.
+
+    **The question.** How few workers can hold all the data?
+
+    **The method.** Give each variable a range of integers. When a constraint
+    rules out part of a range, CP-SAT can skip every combination that uses
+    those values. It can then branch on the remaining choices.
+
+    **A worked case.** Each worker has room for 4 shards. To place 16 shards,
+    require ``4 * workers >= 16`` and minimize the worker count. CP-SAT proves
+    that 4 workers suffice and that fewer cannot hold the shards.
+
+    **The limit.** This count assumes interchangeable slots. If shards differ
+    in size, describe which ones share a worker and bound their combined bytes.
+    A time limit can leave a feasible solution without a proof of optimality.
     """
-    A discrete optimization backend using Google OR-Tools CP-SAT.
-    Best suited for finding optimal integer configurations (e.g., TP/PP/DP splits)
-    by leveraging advanced constraint satisfaction heuristics to instantly
-    eliminate invalid configurations without brute-force evaluating them.
-    """
+
     def __init__(self):
         self.model = cp_model.CpModel()
         self.solver = cp_model.CpSolver()
@@ -22,7 +40,8 @@ class ORToolsDiscreteBackend(OptimizerProtocol):
         Parameters
         ----------
         builder_fn : callable
-            Receives this instance's CpModel, adds constraints/objective, and returns a nonempty name-to-IntVar mapping.
+            Adds constraints and an optional objective to this instance's ``CpModel``.
+            Returns a nonempty mapping from names to integer variables.
 
         Returns
         -------
@@ -64,7 +83,7 @@ class ORToolsDiscreteBackend(OptimizerProtocol):
         Returns
         -------
         OptimizationResult
-            Integer assignments, caller-defined objective units, solver status, and elapsed milliseconds.
+            Integer assignments, cost in caller units, status, and elapsed milliseconds.
 
         Notes
         -----
@@ -84,7 +103,9 @@ class ORToolsDiscreteBackend(OptimizerProtocol):
         --------
         These examples require the optional ``opt`` installation extra.
 
-        >>> backend = ORToolsDiscreteBackend().compile(lambda model: {"x": model.NewIntVar(0, 0, "x")})
+        >>> backend = ORToolsDiscreteBackend().compile(
+        ...     lambda model: {"x": model.NewIntVar(0, 0, "x")}
+        ... )
         >>> backend.solve().best_configuration["x"]
         0
         """
@@ -113,7 +134,6 @@ class ORToolsDiscreteBackend(OptimizerProtocol):
             except Exception:
                 optimal_value = 0.0
 
-        # Map OR-Tools status to a readable string
         status_str = "UNKNOWN"
         if self.status == cp_model.OPTIMAL: status_str = "OPTIMAL"
         elif self.status == cp_model.FEASIBLE: status_str = "FEASIBLE"

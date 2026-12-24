@@ -1,11 +1,17 @@
-"""Sensor-perception solvers: capture timing, observation age, and measured error scales (added 2026-10-20).
+"""How old a sensor reading is when it reaches the controller, and how far off it can be.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The equations live in
-``physics/robotics/sensing.py``, ``physics/robotics/control.py``, and
-``physics/statistics.py``; these models compose them for one stated camera,
-lidar, stereo rig, or loop, so a chapter, a slide deck, and a lab read the
-same arithmetic.
+Start with ``ObservationAgeModel``. A camera records light before the computer receives the
+image. The machine moves in between. ``RollingShutterSkewModel`` and ``LidarSweepAgeModel``
+look inside a single image or scan, where different measurements have different capture
+times.
+
+Follow the timestamp across clocks with ``ClockConversionModel``. Use
+``TimingAttitudeErrorModel`` to express a timing error as a position error, or
+``DelayPhaseMarginModel`` to express delay as lost phase in a feedback loop.
+
+For range, read ``StereoDepthErrorModel`` alongside ``ThermalExpansionModel`` to see why a
+change in camera spacing matters. ``VisibilityRangeModel`` treats contrast loss in fog.
+``ConformalInsetModel`` gives the rank to select from a separate set of calibration errors.
 """
 
 from __future__ import annotations
@@ -50,16 +56,23 @@ def _ratio(a, b) -> float:
 
 
 class ObservationAgeModel(ForwardModel):
-    """
-    A camera observation's age, stage by stage, from the exposure midpoint to dispatch.
+    """A camera frame's age at dispatch and the distance traveled since capture.
 
-    The capture epoch is the exposure midpoint, so the age starts at half the
-    exposure, then adds readout, link transport, DMA and queueing, the image
-    signal processor, the vision backbone, and dispatch. A stamp taken at DMA
-    completion (arrival) misdates the frame by the age up to that stage; a
-    trigger stamp at exposure start misdates it by half the exposure. Batching
-    ``batch_frames`` successive frames holds the oldest ``n - 1`` frame
-    periods. Every interval is also priced as travel at ``speed``.
+    **The question.** How far has the machine moved since it saw the scene the controller is
+    about to act on?
+
+    **Where the clock starts.** Light arrives throughout the exposure. Use its midpoint as the
+    capture time. Half the exposure remains, followed by readout, transfer, image processing,
+    inference, and dispatch. A trigger timestamp is early by half the exposure. A timestamp
+    taken when the frame reaches host memory is late by all the time through that transfer.
+
+    **A worked case.** In the example below the image is already 7 ms old when it reaches
+    memory. It reaches dispatch at 13 ms. Waiting for the next frame to fill a batch adds
+    100 ms, so the oldest frame is 113 ms old even though inference takes exactly as long.
+
+    The calculation adds serial delays. If processing starts while rows are still arriving, some
+    of those intervals overlap. Travel describes the camera's motion alone. A moving target can
+    close the gap faster.
     """
     requires = ("exposure", "readout", "frame_rate", "speed")
     produces = ObservationAgeResult
@@ -136,6 +149,7 @@ class ObservationAgeModel(ForwardModel):
         for name, t in steps:
             age = (age + t).to(_MS)
             stages.append((name, t.to(_MS), age))
+        # A host timestamp misses everything through the DMA transfer.
         arrival = stages[3][2]
         top = stages[1][2]
         middle = (exposure / 2 + readout / 2).to(_MS)
@@ -162,13 +176,17 @@ class ObservationAgeModel(ForwardModel):
 
 
 class RollingShutterSkewModel(ForwardModel):
-    """
-    Row timing and skew of a rolling-shutter camera on a moving base.
+    """Motion across a rolling-shutter image and during each row's exposure.
 
-    Rows are read one after another over the readout time, so the last row
-    sees the scene from ``v t_readout`` farther along, and a turn at
-    ``omega`` shifts a target at range ``d`` sideways by ``d omega t_readout``.
-    Each row also blurs over its own exposure, ``v t_exp``.
+    **The question.** Will a shorter exposure remove the distortion in a moving camera's image?
+
+    A shorter exposure reduces motion within a row. It leaves the time between rows unchanged if
+    the readout rate stays the same. Divide readout time by row count for the spacing. Use the
+    full readout as an estimate of the span across the image.
+
+    Multiply that span by speed for forward travel. For a small turn, multiply the angle swept
+    in radians by target range for sideways displacement. Neither distance predicts blur in
+    pixels without camera geometry.
     """
     requires = ("rows", "readout", "exposure", "speed")
     produces = RollingShutterSkewResult
@@ -224,7 +242,8 @@ class RollingShutterSkewModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = RollingShutterSkewModel().solve(100, Q_("10 ms"), Q_("2 ms"), Q_("1 m/s"), Q_("0 rad/s"), Q_("2 m"), Q_("20 mm"), Q_("20 mm"))
+        >>> r = RollingShutterSkewModel().solve(100, Q_("10 ms"), Q_("2 ms"), Q_("1 m/s"),
+        ...     Q_("0 rad/s"), Q_("2 m"), Q_("20 mm"), Q_("20 mm"))
         >>> r.skew == Q_("10 mm") and r.lateral_skew == Q_("0 mm")
         True
         """
@@ -240,13 +259,17 @@ class RollingShutterSkewModel(ForwardModel):
 
 
 class TimingAttitudeErrorModel(ForwardModel):
-    """
-    Position errors from a timing error and an angle error, for a target at ``distance``.
+    """Position errors from a mistimed observation and an error in pointing direction.
 
-    A timestamp off by ``dt`` places the target ``v dt`` along the travel and,
-    while turning at ``omega``, misorients the view by ``omega dt``, which at
-    range is ``d omega dt`` sideways. An angle error ``theta`` moves the target
-    ``d theta`` sideways (``calc_lever_arm_error``, small angle).
+    **The question.** Why can the same clock error matter more for a distant target?
+
+    During the timestamp error the camera moves forward and turns. Forward travel depends only
+    on speed and time. The turn sweeps a longer arc at greater range. Multiply range by the
+    small angle in radians to estimate the sideways error. An independent pointing error acts
+    through the same geometry.
+
+    The result keeps these contributions separate. Adding their magnitudes can overstate the
+    displacement when they point in opposite directions.
     """
     requires = ("distance",)
     produces = TimingAttitudeErrorResult
@@ -283,9 +306,9 @@ class TimingAttitudeErrorModel(ForwardModel):
 
         Notes
         -----
-        Equation: translation = ``speed*timing_error``; misorientation = yaw_rate*
-        timing_error; timing lateral error = ``distance*misorientation``; independent
-        angle error produces ``distance*angle_error``.
+        Equation: translation = ``speed*timing_error``; misorientation = ``yaw_rate*timing_error``.
+        Timing lateral error = ``distance*misorientation``. An independent angle error
+        produces ``distance*angle_error``.
 
         Assumptions: Translation and yaw remain constant over the timestamp offset.
         Angular errors are small; signs of supplied errors are retained.
@@ -301,7 +324,8 @@ class TimingAttitudeErrorModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = TimingAttitudeErrorModel().solve(Q_("1 m/s"), Q_("0 rad/s"), Q_("2 m"), Q_("10 ms"), Q_("0 rad"))
+        >>> r = TimingAttitudeErrorModel().solve(Q_("1 m/s"), Q_("0 rad/s"), Q_("2 m"),
+        ...     Q_("10 ms"), Q_("0 rad"))
         >>> r.timing_travel == Q_("10 mm") and r.angle_lateral == Q_("0 mm")
         True
         """
@@ -317,14 +341,17 @@ class TimingAttitudeErrorModel(ForwardModel):
 
 
 class LidarSweepAgeModel(ForwardModel):
-    """
-    One spinning-lidar sweep's motion distortion, and a forward sector's age.
+    """How much sooner a forward lidar sector is available than a complete sweep.
 
-    A sweep lasts one rotation, during which the base travels ``v T`` and
-    turns ``omega T``. A sector of width ``w`` at distance ``d`` is swept in
-    ``T phi / 360 deg``; streaming it as it arrives ages it by that sector time
-    plus the sensor's data latency and its time-sync bound, waiting for the
-    full sweep by the whole rotation plus the same two terms.
+    **The question.** How old is the first return when the controller can use the road ahead?
+
+    A spinning lidar visits directions in order. The width and distance of the road segment
+    determine the angle between its edges. At constant rotation speed that angle takes the same
+    fraction of a revolution in time as it does in space.
+
+    For streaming, charge the time to cross the sector. For a full scan, charge a whole
+    revolution. Add data latency and the clock uncertainty bound to both. A sensor that buffers
+    the full scan cannot deliver the streaming estimate.
     """
     requires = ("scan_rate",)
     produces = LidarSweepAgeResult
@@ -385,7 +412,8 @@ class LidarSweepAgeModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = LidarSweepAgeModel().solve(Q_("10 Hz"), Q_("1 ms"), Q_("1 ms"), Q_("1 m"), Q_("5 m"), Q_("1 m/s"), Q_("0 rad/s"), Q_("20 ms"))
+        >>> r = LidarSweepAgeModel().solve(Q_("10 Hz"), Q_("1 ms"), Q_("1 ms"), Q_("1 m"),
+        ...     Q_("5 m"), Q_("1 m/s"), Q_("0 rad/s"), Q_("20 ms"))
         >>> r.age_streamed < r.age_full and r.sweep_period == Q_("100 ms")
         True
         """
@@ -406,13 +434,22 @@ class LidarSweepAgeModel(ForwardModel):
 
 
 class StereoDepthErrorModel(ForwardModel):
-    """
-    One-sigma stereo depth error against range, and where it spends each clearance.
+    """Stereo depth uncertainty at each range and the range where it equals a clearance.
 
-    ``sigma_z = z^2 sigma_d / (f b)`` grows with squared range; the range at
-    which one sigma equals a clearance C is ``sqrt(C f b / sigma_d)``. Adding
-    one sigma to a clearance kept along the viewing ray is the shortcut inset;
-    an unmodeled baseline change ``db`` biases depth by ``z db / b``.
+    **The question.** How far out can the cameras resolve depth to within the available space?
+
+    **The geometry.** A point appears at different horizontal positions in the two images. That
+    difference, called disparity, shrinks as the point recedes. Depth varies inversely with
+    disparity. The same small matching error in pixels therefore produces a depth error that
+    grows with the square of range.
+
+    **A worked case.** Doubling range in the example below takes the standard deviation from 10
+    mm to 40 mm. Adding that deviation to the clearance along the viewing ray moves the required
+    inset from 11 mm to 41 mm.
+
+    Wider camera spacing helps only if the system knows the spacing. A change since calibration
+    biases the depth estimate. A standard deviation describes scatter and cannot bound that bias
+    or a bad match.
     """
     requires = ("baseline", "focal_length_px", "disparity_sigma_px")
     produces = StereoDepthErrorResult
@@ -482,7 +519,8 @@ class StereoDepthErrorModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = StereoDepthErrorModel().solve(Q_("0.1 m"), 1000, 1, Q_("1 m"), Q_("2 m"), Q_("1 m"), Q_("1 mm"), Q_("10 mm"), Q_("20 mm"), Q_("0 mm"), Q_("1 m"))
+        >>> r = StereoDepthErrorModel().solve(Q_("0.1 m"), 1000, 1, Q_("1 m"), Q_("2 m"),
+        ...     Q_("1 m"), Q_("1 mm"), Q_("10 mm"), Q_("20 mm"), Q_("0 mm"), Q_("1 m"))
         >>> r.sigma_far == 4 * r.sigma_near and r.baseline_bias == Q_("0 mm")
         True
         """
@@ -501,11 +539,18 @@ class StereoDepthErrorModel(ForwardModel):
 
 
 class DelayPhaseMarginModel(ForwardModel):
-    """
-    The delay a loop's phase margin can absorb, and the share a stated delay spends.
+    """How much of a feedback loop's phase margin a delay consumes.
 
-    A pure delay removes ``omega_c tau`` of phase at crossover, so the margin
-    is gone at ``tau_max = PM / omega_c`` (``calc_delay_phase_margin_ceiling``).
+    **The question.** How long can the feedback signal arrive late before the phase margin runs
+    out?
+
+    At crossover the loop gain has unit magnitude. Each second of delay costs the angular
+    frequency in radians of phase. Divide the available phase in radians by that rate to get the
+    delay ceiling. Use angular frequency here, since cycles per second would give a different
+    ceiling.
+
+    This calculation holds crossover constant. Recompute it if a change to the controller also
+    changes the gain.
     """
     requires = ("phase_margin", "crossover", "delay")
     produces = DelayPhaseMarginResult
@@ -566,11 +611,19 @@ class DelayPhaseMarginModel(ForwardModel):
 
 
 class ConformalInsetModel(ForwardModel):
-    """
-    The calibration rank behind a split-conformal bound on residuals.
+    """Which sorted calibration error to use for a split-conformal bound.
 
-    The bound is the ``ceil((n + 1)(1 - alpha))``-th smallest of ``n``
-    residuals, which exists only from ``n = ceil((1 - alpha) / alpha)``.
+    **The question.** Are there enough calibration errors to select a finite bound at the
+    requested coverage?
+
+    Imagine inserting the next error into the sorted calibration set. Its possible positions
+    include a slot beyond the largest observed error. Multiply the number of positions by the
+    desired coverage and round up. If the rank falls beyond the sample, no observed error
+    reaches it.
+
+    The result tells you where to look. You still need the sorted errors. Coverage relies on the
+    new case being exchangeable with the calibration cases, which can fail when driving
+    conditions change.
     """
     requires = ("alpha", "calibration_count")
     produces = ConformalInsetResult
@@ -631,12 +684,17 @@ class ConformalInsetModel(ForwardModel):
 
 
 class ClockConversionModel(ForwardModel):
-    """
-    A free-running clock's drift between syncs, and the dispatch limit a conversion bound sets.
+    """Clock drift between synchronizations and the age limit for dispatch.
 
-    Drift accumulates as ``rate x interval``; a producer refuses to dispatch
-    an observation older than its budgeted age plus the conversion bound,
-    whose own uncertainty is travel at ``speed``.
+    **The question.** How much uncertainty does translating a sensor timestamp into the
+    controller's clock add?
+
+    Multiply the rate at which the clocks separate by the interval between synchronizations. The
+    conversion bound is a separate input. Add it to the observation age for the dispatch limit
+    and multiply it by speed for the corresponding distance.
+
+    The calculation reports the limit. The caller must check timestamps against it and justify
+    the bound if clock rates vary with temperature.
     """
     requires = ("drift_rate", "sync_interval", "conversion_bound")
     produces = ClockConversionResult
@@ -685,7 +743,8 @@ class ClockConversionModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = ClockConversionModel().solve(Q_("10 us/s"), Q_("2 s"), Q_("1 ms"), Q_("5 ms"), Q_("1 m/s"))
+        >>> r = ClockConversionModel().solve(Q_("10 us/s"), Q_("2 s"), Q_("1 ms"), Q_("5 ms"),
+        ...     Q_("1 m/s"))
         >>> r.drift_per_interval == Q_("20 us") and r.bound_travel == Q_("1 mm")
         True
         """
@@ -697,7 +756,14 @@ class ClockConversionModel(ForwardModel):
 
 
 class VisibilityRangeModel(ForwardModel):
-    """Range at which fog with extinction ``beta`` drops a black target's contrast to the threshold (Koschmieder)."""
+    """How far a black target remains above a contrast threshold in fog (Koschmieder).
+
+    **The question.** At what distance does fog reduce contrast to the detector's threshold?
+
+    Each equal length of uniform fog removes the same fraction of the remaining contrast.
+    Contrast therefore falls exponentially. Taking the logarithm recovers the distance from the
+    threshold. A small target may cover too few pixels to detect even inside that range.
+    """
     requires = ("extinction",)
     produces = VisibilityRangeResult
 
@@ -750,7 +816,15 @@ class VisibilityRangeModel(ForwardModel):
 
 
 class ThermalExpansionModel(ForwardModel):
-    """Length change of a uniformly heated member, ``alpha L dT``."""
+    """The change in a member's length as its temperature rises.
+
+    **The question.** How much can heating change the distance between sensor mounts?
+
+    Each section of a freely expanding bar stretches by the same fraction under uniform heating.
+    Multiply the expansion coefficient by the temperature rise for that fraction, then by the
+    original length. A constrained mount can develop stress instead, and uneven heating can bend
+    the bar.
+    """
     requires = ("coefficient", "length", "temperature_rise")
     produces = ThermalExpansionResult
 

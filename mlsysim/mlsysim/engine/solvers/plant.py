@@ -1,12 +1,17 @@
-"""Physical-plant solvers: the stopping, actuation, heat, and power budgets of an
-embodied machine (added 2026-10-20).
+"""How far a machine moves while its controller thinks and its brakes take hold.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). Each model takes stated inputs and
-returns every intermediate a budget quotes, so a chapter, a slide deck, and a
-lab read the same arithmetic. The equations themselves live in ``physics/``
-(``robotics/stopping.py``, ``drivetrain.py``, ``motors.py``); these models only
-compose them into the budgets of one machine.
+Start with ``SpeedStepModel``. Before braking begins, each moment costs distance at the
+current speed. Afterward the wheels must shed the energy of motion. A faster processor
+can shorten only the first part.
+
+``FreshnessProfileModel`` and ``ThrottledStageModel`` turn delays into position errors.
+``BrakingCeilingsModel`` checks whether the wheels can deliver the assumed stop. The
+gearbox and motor models follow torque back to current and heat. ``DriveBusModel``
+follows energy back to the supply.
+
+A machine can pass those checks and still fail in use. Start with ``ZeroFailureModel`` to
+see what successful tests establish. The other statistical models cover rare events and
+faults that escape detection.
 """
 
 from __future__ import annotations
@@ -72,17 +77,23 @@ def _ratio(a, b) -> float:
 
 
 class SpeedStepModel(ForwardModel):
-    """
-    Braking travel added by raising the speed setpoint, and the delay that costs the same distance.
+    """Extra braking distance at a higher speed and the delay that costs as much travel.
 
-    Braking travel grows as v^2; the added travel divided by the base speed is
-    the pre-brake delay that would cost the same distance at the base speed.
+    **The question.** How much controller delay costs as much distance as raising the speed?
+
+    At constant deceleration a faster machine takes longer to stop and travels faster during
+    that time. Braking distance grows with speed squared. Divide the extra distance by the
+    original speed to express it as time.
+
+    **A worked case.** Raising speed from 1 to 1.2 m/s at 2 m/s² adds 110 mm of braking
+    travel. That costs as much distance as 110 ms at the original speed. Travel before
+    braking at the higher speed is extra.
     """
     requires = ()
     produces = SpeedStepResult
 
     def solve(self, base_speed: Quantity, raised_speed: Quantity, deceleration: Quantity) -> SpeedStepResult:
-        """Braking travel added by raising the speed setpoint, and the delay that costs the same distance.
+        """Extra braking distance at a higher speed and the delay that costs as much travel.
 
         Parameters
         ----------
@@ -96,11 +107,13 @@ class SpeedStepModel(ForwardModel):
         Returns
         -------
         SpeedStepResult
-            Added braking distance in mm and equivalent delay in ms; fractional growth is dimensionless.
+            Added braking distance in mm and equivalent delay in ms; fractional growth is
+            dimensionless.
 
         Notes
         -----
-        Equation: For speeds v0 and v1 and positive deceleration a, d0 = v0^2/(2a), d1 = v1^2/(2a), added = d1-d0, growth = d1/d0-1, and equivalent delay = added/v0.
+        Equation: For speeds v0 and v1 and positive deceleration a, d0 = v0^2/(2a), d1 =
+        v1^2/(2a), added = d1-d0, growth = d1/d0-1, and equivalent delay = added/v0.
 
         Assumptions: Fixed deceleration at both speeds.
 
@@ -124,13 +137,17 @@ class SpeedStepModel(ForwardModel):
 
 
 class FreshnessProfileModel(ForwardModel):
-    """
-    A moving target's freshness deadline against a capture-to-onset age profile.
+    """How old a position estimate can be when the machine acts.
 
-    The deadline is the tolerance left after the initial error, divided by the
-    target speed: Delta t_fresh = (r_tol - e_0) / v. Stage percentiles are
-    summed per percentile; the target's travel at the median chain and at the
-    system tail age is compared with the allowed error.
+    **The question.** Will the target still be within tolerance when the command takes
+    effect?
+
+    The sensor may already be off center. Subtract that error from the tolerance and divide
+    the distance left by target speed. Compare travel during the sum of typical stage times
+    with travel during the supplied tail delay.
+
+    A slow frame need not coincide with a slow inference. Summing stage percentiles gives a
+    comparison point. Use the whole path's delay in ``tail_age`` for the tail check.
     """
     requires = ()
     produces = FreshnessProfileResult
@@ -138,7 +155,7 @@ class FreshnessProfileModel(ForwardModel):
     def solve(self, target_speed: Quantity, tolerance: Quantity, initial_error: Quantity,
               stages: Sequence[Tuple[str, Quantity, Quantity, Quantity]], focus_stage: str,
               tail_age: Quantity) -> FreshnessProfileResult:
-        """A moving target's freshness deadline against a capture-to-onset age profile.
+        """How old a position estimate can be when the machine acts.
 
         Parameters
         ----------
@@ -162,9 +179,12 @@ class FreshnessProfileModel(ForwardModel):
 
         Notes
         -----
-        Equation: Remaining position allowance r = tolerance-initial_error gives deadline r/target_speed. Each stage column is summed separately. Travel at age t is ``target_speed*t``; slack is r-travel.
+        Equation: Remaining position allowance r = tolerance-initial_error gives deadline
+        r/target_speed. Each stage column is summed separately. Travel at age t is
+        ``target_speed*t``; slack is r-travel.
 
-        Assumptions: Constant target speed; stage quantiles are added as a budgeting convention, not as a probabilistic convolution.
+        Assumptions: Constant target speed; stage quantiles are added as a budgeting convention,
+        not as a probabilistic convolution.
 
         Excludes: Correlation modeling and a guarantee that summed p99 values equal end-to-end p99.
 
@@ -175,7 +195,9 @@ class FreshnessProfileModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_ as Q
-        >>> FreshnessProfileModel().solve(Q("1 m/s"), Q("1 m"), Q("0.1 m"), [("sensor", Q("0.01 s"), Q("0.02 s"), Q("0.03 s"))], "sensor", Q("0.04 s")).deadline.magnitude > 0
+        >>> FreshnessProfileModel().solve(
+        ...     Q("1 m/s"), Q("1 m"), Q("0.1 m"), [("sensor", Q("0.01 s"), Q("0.02 s"),
+        ...     Q("0.03 s"))], "sensor", Q("0.04 s")).deadline.magnitude > 0
         True
         """
         allowed = (tolerance - initial_error).to(_MM)
@@ -195,13 +217,17 @@ class FreshnessProfileModel(ForwardModel):
 
 
 class BrakingCeilingsModel(ForwardModel):
-    """
-    The three ceilings on a credible deceleration (traction, tip-over, drive torque) and back-EMF headroom.
+    """How hard a base can brake before it slips, tips, or runs out of torque.
 
-    Composes ``calc_braking_limits`` for a wheeled base driven by direct-drive
-    hub motors at a configured current limit, adds the rated-current torque
-    ceiling and the inspected-floor traction ceiling (all weight on the driven
-    wheels), and checks the terminal voltage braking and driving need at speed.
+    **The question.** Can the wheels deliver the assumed deceleration?
+
+    More current buys torque until the tires slip or the rear wheels lift. Divide torque by
+    wheel radius to get force. Slowing the rotating parts takes torque too, so the drive sees
+    extra effective mass. Compare this limit with tire grip and, given the geometry, the
+    point where the braking moment balances the restoring moment of gravity.
+
+    ``passes`` covers the dry mechanical checks. Check voltage separately at speed. The
+    inspected floor comparison puts all weight on driven wheels, which can overstate grip.
     """
     requires = ()
     produces = BrakingCeilingsResult
@@ -210,7 +236,7 @@ class BrakingCeilingsModel(ForwardModel):
               current_limit: Quantity, drive_load_share: float, mu_dry: float, mu_inspected: float,
               bus_low: Quantity, cg_height: Optional[Quantity] = None,
               tip_arm: Optional[Quantity] = None) -> BrakingCeilingsResult:
-        """The three ceilings on a credible deceleration (traction, tip-over, drive torque) and back-EMF headroom.
+        """How hard a base can brake before it slips, tips, or runs out of torque.
 
         Parameters
         ----------
@@ -221,7 +247,8 @@ class BrakingCeilingsModel(ForwardModel):
         speed : Quantity
             Forward speed (m/s).
         hub : object
-            Motor specification with wheel radius, torque constant, rotating mass bound, rated torque, back-EMF constant, and line resistance.
+            Motor specification with wheel radius, torque constant, rotating mass bound, rated
+            torque, back-EMF constant, and line resistance.
         n_wheels : int
             Positive driven wheel count.
         current_limit : Quantity
@@ -246,7 +273,11 @@ class BrakingCeilingsModel(ForwardModel):
 
         Notes
         -----
-        Equation: Per-wheel torque is ``Kt*current_limit``. Effective mass is ``mass+n_wheels*rotating_mass_bound``; torque-limited deceleration is ``n_wheels*torque/(radius*effective_mass)``. The dry traction limit uses ``mu*g*drive_load_share``; the inspected-floor limit puts all weight on the driven wheels. Tip-over and voltage checks compose calc_braking_limits and calc_drive_voltage_headroom.
+        Equation: Per-wheel torque is ``Kt*current_limit``. Effective mass is
+        ``mass+n_wheels*rotating_mass_bound``; torque-limited deceleration is
+        ``n_wheels*torque/(radius*effective_mass)``. The dry traction limit uses
+        ``mu*g*drive_load_share``; the inspected-floor limit puts all weight on the driven wheels.
+        Tip-over and voltage checks compose calc_braking_limits and calc_drive_voltage_headroom.
 
         Assumptions: Quasistatic traction and rigid-body torque limits; identical wheel drives.
 
@@ -261,7 +292,9 @@ class BrakingCeilingsModel(ForwardModel):
         >>> from mlsysim.core.units import Q_ as Q
         >>> from types import SimpleNamespace
         >>> hub = SimpleNamespace(wheel_radius=Q("0.1 m"), torque_constant=Q("1 N*m/A"), rotating_mass_bound=Q("1 kg"), rated_torque=Q("1 N*m"), peak_torque=Q("2 N*m"), back_emf_constant=Q("1 V*s/rad"), line_resistance=Q("1 ohm"), line_inductance=Q("0.001 H"), peak_current=Q("20 A"), pole_pairs=10)
-        >>> BrakingCeilingsModel().solve(Q("100 kg"), Q("1 m/s^2"), Q("1 m/s"), hub, 2, Q("10 A"), 1.0, 0.8, 0.6, Q("48 V")).force.magnitude > 0
+        >>> BrakingCeilingsModel().solve(
+        ...     Q("100 kg"), Q("1 m/s^2"), Q("1 m/s"), hub, 2, Q("10 A"), 1.0, 0.8, 0.6,
+        ...     Q("48 V")).force.magnitude > 0
         True
         """
         r = hub.wheel_radius
@@ -288,21 +321,23 @@ class BrakingCeilingsModel(ForwardModel):
 
 
 class HubDriveElectricalModel(ForwardModel):
-    """
-    Electrical time constant, voltage-limited current ramp, and phase-short braking peak of a hub drive.
+    """How quickly hub current can rise and where shorted windings brake hardest.
 
-    tau_e = L / R (line quantities, the same ratio as per phase for a star
-    winding); at stall the back-EMF is zero, so the full bus voltage ramps the
-    current at V / L: t = L I / V. Shorted windings brake hardest where the
-    winding reactance equals its resistance: omega_e = R / L, which is
-    omega_e / p at the wheel for p pole pairs. The same R / L, divided by
-    2 pi, is the winding's current pole in hertz.
+    **The question.** Can winding inductance explain the delay before braking starts?
+
+    Inductance opposes changes in current. At rest the initial slope is voltage divided by
+    inductance. Extending that slope gives an optimistic ramp time because resistance takes
+    more voltage as current rises.
+
+    Shorted windings generate more voltage at higher speed but current must reverse more
+    often. Braking peaks when inductive reactance equals resistance. Divide electrical speed
+    by the pole pair count to get wheel speed. Controller delays are separate.
     """
     requires = ()
     produces = HubDriveElectricalResult
 
     def solve(self, hub, current_limit: Quantity, bus_voltage: Quantity, brake_onset: Quantity) -> HubDriveElectricalResult:
-        """Electrical time constant, voltage-limited current ramp, and phase-short braking peak of a hub drive.
+        """How quickly hub current can rise and where shorted windings brake hardest.
 
         Parameters
         ----------
@@ -318,13 +353,18 @@ class HubDriveElectricalModel(ForwardModel):
         Returns
         -------
         HubDriveElectricalResult
-            Electrical times in ms, currents in A, electrical speed in rad/s, wheel speed in rpm, and pole frequency in Hz.
+            Electrical times in ms, currents in A, electrical speed in rad/s, wheel speed in rpm,
+            and pole frequency in Hz.
 
         Notes
         -----
-        Equation: Electrical time constant is L/R; initial ramp time is ``L*current_limit/bus_voltage``. Full-step current is bus_voltage/R. The short-braking peak electrical speed is R/L, wheel speed is (R/L)/pole_pairs, and pole frequency is ``R/(2*pi*L)``.
+        Equation: Electrical time constant is L/R; initial ramp time is
+        ``L*current_limit/bus_voltage``. Full-step current is bus_voltage/R. The short-braking
+        peak electrical speed is R/L, wheel speed is (R/L)/pole_pairs, and pole frequency is
+        ``R/(2*pi*L)``.
 
-        Assumptions: Linear winding inductance/resistance; zero back-EMF during current-ramp calculation.
+        Assumptions: Linear winding inductance/resistance; zero back-EMF during current-ramp
+        calculation.
 
         Excludes: PWM switching, magnetic saturation, and inverter dynamics.
 
@@ -337,7 +377,8 @@ class HubDriveElectricalModel(ForwardModel):
         >>> from mlsysim.core.units import Q_ as Q
         >>> from types import SimpleNamespace
         >>> hub = SimpleNamespace(wheel_radius=Q("0.1 m"), torque_constant=Q("1 N*m/A"), rotating_mass_bound=Q("1 kg"), rated_torque=Q("1 N*m"), peak_torque=Q("2 N*m"), back_emf_constant=Q("1 V*s/rad"), line_resistance=Q("1 ohm"), line_inductance=Q("0.001 H"), peak_current=Q("20 A"), pole_pairs=10)
-        >>> HubDriveElectricalModel().solve(hub, Q("10 A"), Q("48 V"), Q("0.01 s")).time_constant.magnitude > 0
+        >>> HubDriveElectricalModel().solve(
+        ...     hub, Q("10 A"), Q("48 V"), Q("0.01 s")).time_constant.magnitude > 0
         True
         """
         l_, r_ = hub.line_inductance, hub.line_resistance
@@ -353,19 +394,23 @@ class HubDriveElectricalModel(ForwardModel):
 
 
 class GearedRotorModel(ForwardModel):
-    """
-    Reflected rotor inertia N^2 J_rotor, sized as a solid flywheel, and the inertia match.
+    """The inertia a joint feels through a gearbox and the ratio for fastest acceleration.
 
-    A solid disk of radius r has J = m r^2 / 2, so m = 2 J / r^2. Joint
-    acceleration for a fixed motor torque peaks at N* = sqrt(J_load / J_rotor);
-    at N it is 2x / (1 + x^2) of that peak, x = N / N*.
+    **The question.** When does more reduction slow the joint?
+
+    Reduction multiplies torque but makes the rotor spin faster. Its kinetic energy grows
+    with the square of the ratio. A disk on the output shaft with the same energy illustrates
+    the inertia the joint feels.
+
+    Acceleration peaks when reflected inertia equals load inertia. Motor torque stays
+    constant here. A motor limited by voltage at speed may favor less reduction.
     """
     requires = ()
     produces = GearedRotorResult
 
     def solve(self, gear_ratio: float, rotor_mass: Quantity, rotor_inertia: Quantity,
               flywheel_radius: Quantity, load_inertia: Quantity) -> GearedRotorResult:
-        """Reflected rotor inertia N^2 J_rotor, sized as a solid flywheel, and the inertia match.
+        """The inertia a joint feels through a gearbox and the ratio for fastest acceleration.
 
         Parameters
         ----------
@@ -383,11 +428,15 @@ class GearedRotorModel(ForwardModel):
         Returns
         -------
         GearedRotorResult
-            Reflected inertia in kg*m^2, equivalent mass in kg, radius in mm, and dimensionless response share.
+            Reflected inertia in kg*m^2, equivalent mass in kg, radius in mm, and dimensionless
+            response share.
 
         Notes
         -----
-        Equation: Reflected inertia is ``gear_ratio^2*rotor_inertia``. Equivalent disk mass is ``2*reflected_inertia/flywheel_radius^2``. Matched ratio Nstar = sqrt(load_inertia/rotor_inertia); normalized acceleration is ``2*x/(1+x^2)``, x = gear_ratio/Nstar.
+        Equation: Reflected inertia is ``gear_ratio^2*rotor_inertia``. Equivalent disk mass is
+        ``2*reflected_inertia/flywheel_radius^2``. Matched ratio Nstar =
+        sqrt(load_inertia/rotor_inertia); normalized acceleration is ``2*x/(1+x^2)``, x =
+        gear_ratio/Nstar.
 
         Assumptions: Ideal rigid transmission and solid-disk equivalent flywheel.
 
@@ -400,7 +449,9 @@ class GearedRotorModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_ as Q
-        >>> GearedRotorModel().solve(10, Q("1 kg"), Q("0.01 kg*m^2"), Q("0.1 m"), Q("1 kg*m^2")).reflected_inertia.magnitude > 0
+        >>> GearedRotorModel().solve(
+        ...     10, Q("1 kg"), Q("0.01 kg*m^2"), Q("0.1 m"),
+        ...     Q("1 kg*m^2")).reflected_inertia.magnitude > 0
         True
         """
         j_ref = calc_reflected_inertia(gear_ratio, rotor_inertia).to(ureg.kg * ureg.meter ** 2)
@@ -413,19 +464,21 @@ class GearedRotorModel(ForwardModel):
 
 
 class GearRatioCostModel(ForwardModel):
-    """
-    Holding heat and reflected inertia of one motor holding one joint torque, per gear ratio.
+    """Winding heat and joint inertia at each gear ratio.
 
-    Motor torque tau_m = tau_out / (eta N); copper loss (tau_m / K_m)^2 with
-    K_m = K_t / sqrt(R_loss); reflected inertia N^2 J_in. Their product is
-    tau_out^2 J_in / (eta^2 K_m^2), independent of N.
+    **The question.** What does a cooler hold cost when the joint starts moving?
+
+    More reduction cuts motor current in proportion to the ratio. Copper loss falls with
+    current squared while reflected inertia rises with the square of the ratio. Their product
+    stays constant for unchanged efficiency and input inertia. Passing the peak torque check
+    alone cannot establish how long the motor can hold.
     """
     requires = ()
     produces = GearRatioCostResult
 
     def solve(self, motor, loss_resistance: Quantity, input_inertia: Quantity, output_torque: Quantity,
               gear_efficiency: float, ratios: Iterable[int]) -> GearRatioCostResult:
-        """Holding heat and reflected inertia of one motor holding one joint torque, per gear ratio.
+        """Winding heat and joint inertia at each gear ratio.
 
         Parameters
         ----------
@@ -449,7 +502,9 @@ class GearRatioCostModel(ForwardModel):
 
         Notes
         -----
-        Equation: For reduction N, motor torque is ``output_torque/(gear_efficiency*N)``, motor constant Km = torque_constant/sqrt(loss_resistance), copper loss = (motor_torque/Km)^2, and reflected inertia = ``N^2*input_inertia``.
+        Equation: For reduction N, motor torque is ``output_torque/(gear_efficiency*N)``, motor
+        constant Km = torque_constant/sqrt(loss_resistance), copper loss = (motor_torque/Km)^2,
+        and reflected inertia = ``N^2*input_inertia``.
 
         Assumptions: Constant torque constant, loss resistance, and efficiency across ratios.
 
@@ -464,7 +519,9 @@ class GearRatioCostModel(ForwardModel):
         >>> from mlsysim.core.units import Q_ as Q
         >>> from types import SimpleNamespace
         >>> hub = SimpleNamespace(wheel_radius=Q("0.1 m"), torque_constant=Q("1 N*m/A"), rotating_mass_bound=Q("1 kg"), rated_torque=Q("1 N*m"), peak_torque=Q("2 N*m"), back_emf_constant=Q("1 V*s/rad"), line_resistance=Q("1 ohm"), line_inductance=Q("0.001 H"), peak_current=Q("20 A"), pole_pairs=10)
-        >>> GearRatioCostModel().solve(hub, Q("1 ohm"), Q("0.01 kg*m^2"), Q("10 N*m"), 0.9, [10, 20]).copper_loss[10].magnitude > 0
+        >>> GearRatioCostModel().solve(
+        ...     hub, Q("1 ohm"), Q("0.01 kg*m^2"), Q("10 N*m"), 0.9, [10,
+        ...     20]).copper_loss[10].magnitude > 0
         True
         """
         k_m = (motor.torque_constant / loss_resistance ** 0.5).to(ureg.newton * ureg.meter / ureg.watt ** 0.5)
@@ -481,13 +538,21 @@ class GearRatioCostModel(ForwardModel):
 
 
 class ThermalBurstModel(ForwardModel):
-    """
-    Burst horizons from a cold and a heat-soaked start, the average-power duty screen, and the periodic peak.
+    """How long a winding can sustain a burst and how hot repeated bursts get.
 
-    First-order lumped winding at fixed resistance: tau = theta C; the burst
-    drives the winding toward T_amb + P theta; the duty screen holds the average
-    loss to (T_ceiling - T_amb) / theta; the off-time is rounded up to 0.1 s and
-    the resulting schedule's periodic peak is checked against the ceiling.
+    **The question.** Can a motor repeat a burst that it survives from cold?
+
+    The winding stores heat while the housing carries it away. Warming slows as heat loss
+    catches up with input power. Time the climb to ``limit`` from ambient and again from
+    equilibrium at rated current.
+
+    For repeated bursts choose rest time from the average power allowed by ``ceiling``. Round
+    it up and find the peak when the heating and cooling cycle repeats.
+
+    **A worked case.** A 1 ohm winding rated at 2 A has thermal capacitance 10 J/K and
+    thermal resistance 5 K/W. At 300 K ambient, alternating 5 s at 4 A with 5 s off meets the
+    average budget for 340 K. Yet the peak reaches 342 K. Resistance stays constant here. Hot
+    copper can generate more heat at the same current.
     """
     requires = ()
     produces = ThermalBurstResult
@@ -495,7 +560,7 @@ class ThermalBurstModel(ForwardModel):
     def solve(self, rated_current: Quantity, loss_resistance: Quantity, thermal_capacitance: Quantity,
               thermal_resistance: Quantity, ambient: Quantity, limit: Quantity, ceiling: Quantity,
               burst_factor: float, burst_on: Quantity) -> ThermalBurstResult:
-        """Burst horizons from a cold and a heat-soaked start, the average-power duty screen, and the periodic peak.
+        """How long a winding can sustain a burst and how hot repeated bursts get.
 
         Parameters
         ----------
@@ -521,15 +586,22 @@ class ThermalBurstModel(ForwardModel):
         Returns
         -------
         ThermalBurstResult
-            Thermal horizons in s, temperatures in K, losses in W, burst current in A, and dimensionless duty.
+            Thermal horizons in s, temperatures in K, losses in W, burst current in A, and
+            dimensionless duty.
 
         Notes
         -----
-        Equation: Thermal time constant is ``thermal_resistance*thermal_capacitance``. Burst loss is ``(burst_factor*rated_current)^2*loss_resistance``; asymptotic temperature is ``ambient+burst_loss*thermal_resistance``. Duty = ``(ceiling-ambient)/(thermal_resistance*burst_loss)``; off-time is ``burst_on*(1-duty)/duty``, rounded upward to tenths of a second for the periodic check.
+        Equation: Thermal time constant is ``thermal_resistance*thermal_capacitance``. Burst loss
+        is ``(burst_factor*rated_current)^2*loss_resistance``; asymptotic temperature is
+        ``ambient+burst_loss*thermal_resistance``. Duty =
+        ``(ceiling-ambient)/(thermal_resistance*burst_loss)``; off-time is
+        ``burst_on*(1-duty)/duty``, rounded upward to tenths of a second for the periodic check.
 
-        Assumptions: Single thermal pole and fixed resistance; choose limits below the burst asymptote for finite heating horizons.
+        Assumptions: Single thermal pole and fixed resistance; choose limits below the burst
+        asymptote for finite heating horizons.
 
-        Excludes: Temperature-dependent resistance, spatial hot spots, and thermal protection certification.
+        Excludes: Temperature-dependent resistance, spatial hot spots, and thermal protection
+        certification.
 
         References
         ----------
@@ -538,7 +610,9 @@ class ThermalBurstModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_ as Q
-        >>> ThermalBurstModel().solve(Q("1 A"), Q("1 ohm"), Q("10 J/K"), Q("1 K/W"), Q("300 K"), Q("303 K"), Q("302 K"), 2, Q("1 s")).burst_loss.magnitude > 0
+        >>> ThermalBurstModel().solve(
+        ...     Q("1 A"), Q("1 ohm"), Q("10 J/K"), Q("1 K/W"), Q("300 K"), Q("303 K"), Q("302 K"),
+        ...     2, Q("1 s")).burst_loss.magnitude > 0
         True
         """
         tau = (thermal_resistance * thermal_capacitance).to(ureg.second)
@@ -578,13 +652,16 @@ class ThermalBurstModel(ForwardModel):
 
 
 class StallDeratingModel(ForwardModel):
-    """
-    Steady stall temperature with copper's resistance feedback, and the hold the winding can sustain.
+    """Steady winding temperature at stall and the torque a joint can hold continuously.
 
-    Steady state: dT = I^2 R_0 [1 + alpha (T_amb - T_0 + dT)] theta, linear in
-    dT, so dT = c / (1 - g) with loop gain g = I^2 R_0 theta alpha (runaway if
-    g >= 1). The sustainable loss at the limit is (T_limit - T_amb) / theta at
-    the hot resistance R(T_limit).
+    **The question.** Can a stationary joint overheat even though it does no mechanical work?
+
+    Holding torque takes current. Warm copper has higher resistance, so the same current
+    produces more heat. If each degree of warming produces enough extra heat for another
+    degree, no finite equilibrium exists in this model.
+
+    For the sustainable hold use resistance at the limit and the heat the housing can remove
+    there. This steady calculation cannot time a short overload.
     """
     requires = ()
     produces = StallDeratingResult
@@ -592,7 +669,7 @@ class StallDeratingModel(ForwardModel):
     def solve(self, hold_torque: Quantity, gear_ratio: float, gear_efficiency: float, torque_constant: Quantity,
               loss_resistance: Quantity, thermal_resistance: Quantity, ambient: Quantity,
               limit: Quantity) -> StallDeratingResult:
-        """Steady stall temperature with copper's resistance feedback, and the hold the winding can sustain.
+        """Steady winding temperature at stall and the torque a joint can hold continuously.
 
         Parameters
         ----------
@@ -616,15 +693,22 @@ class StallDeratingModel(ForwardModel):
         Returns
         -------
         StallDeratingResult
-            Steady thermal rise in K, current in A, resistance in ohm, loss in W, and sustainable torque in N*m.
+            Steady thermal rise in K, current in A, resistance in ohm, loss in W, and sustainable
+            torque in N*m.
 
         Notes
         -----
-        Equation: Motor current I = ``hold_torque/(gear_efficiency*gear_ratio*torque_constant)``. With copper coefficient alpha, cold resistance R0, and thermal resistance theta, feedback gain g = ``I^2*R0*theta*alpha``. Steady rise is ``I^2*R0*theta*(1+alpha*(ambient-T0))/(1-g)``. Sustainable current is ``sqrt((limit-ambient)/(theta*R(limit)))``.
+        Equation: Motor current I = ``hold_torque/(gear_efficiency*gear_ratio*torque_constant)``.
+        With copper coefficient alpha, cold resistance R0, and thermal resistance theta, feedback
+        gain g = ``I^2*R0*theta*alpha``. Steady rise is
+        ``I^2*R0*theta*(1+alpha*(ambient-T0))/(1-g)``. Sustainable current is
+        ``sqrt((limit-ambient)/(theta*R(limit)))``.
 
-        Assumptions: Linear copper resistance feedback; finite stable equilibrium requires feedback_gain < 1.
+        Assumptions: Linear copper resistance feedback; finite stable equilibrium requires
+        feedback_gain < 1.
 
-        Excludes: Nonlinear heat transfer and runaway transient dynamics; algebraic output above unit gain is not a stable equilibrium.
+        Excludes: Nonlinear heat transfer and runaway transient dynamics; algebraic output above
+        unit gain is not a stable equilibrium.
 
         References
         ----------
@@ -633,7 +717,9 @@ class StallDeratingModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_ as Q
-        >>> StallDeratingModel().solve(Q("1 N*m"), 10, 0.9, Q("1 N*m/A"), Q("1 ohm"), Q("1 K/W"), Q("300 K"), Q("350 K")).sustainable_current.magnitude > 0
+        >>> StallDeratingModel().solve(
+        ...     Q("1 N*m"), 10, 0.9, Q("1 N*m/A"), Q("1 ohm"), Q("1 K/W"), Q("300 K"),
+        ...     Q("350 K")).sustainable_current.magnitude > 0
         True
         """
         alpha, t0 = COPPER_TEMPERATURE_COEFFICIENT, COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
@@ -661,18 +747,21 @@ class StallDeratingModel(ForwardModel):
 
 
 class ContinuousDeratingModel(ForwardModel):
-    """
-    Installed continuous torque relative to the catalog rating.
+    """The fraction of catalog torque available after installation.
 
-    Continuous torque scales as sqrt((T_max - T_amb) / theta): a hotter
-    ambient and a larger installed thermal resistance each cut it.
+    **The question.** How much continuous torque remains inside a hotter enclosure?
+
+    Warmer air leaves less room for temperature rise. A poorer heat path also reduces the
+    power that can escape. Torque follows current and heating follows current squared, so
+    take the square root of the remaining power fraction. Peak torque during a short move can
+    differ.
     """
     requires = ()
     produces = ContinuousDeratingResult
 
     def solve(self, ceiling: Quantity, catalog_ambient: Quantity, installed_ambient: Quantity,
               thermal_resistance_factor: float) -> ContinuousDeratingResult:
-        """Installed continuous torque relative to the catalog rating.
+        """The fraction of catalog torque available after installation.
 
         Parameters
         ----------
@@ -688,11 +777,14 @@ class ContinuousDeratingModel(ForwardModel):
         Returns
         -------
         ContinuousDeratingResult
-            Dimensionless installed/catalog torque shares for ambient alone and combined thermal effects.
+            Dimensionless installed/catalog torque shares for ambient alone and combined thermal
+            effects.
 
         Notes
         -----
-        Equation: Ambient-only torque share is sqrt((ceiling-installed_ambient)/(ceiling-catalog_ambient)); combined share divides this by sqrt(thermal_resistance_factor).
+        Equation: Ambient-only torque share is
+        sqrt((ceiling-installed_ambient)/(ceiling-catalog_ambient)); combined share divides this
+        by sqrt(thermal_resistance_factor).
 
         Assumptions: Torque proportional to current and copper loss proportional to current squared.
 
@@ -705,7 +797,8 @@ class ContinuousDeratingModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_ as Q
-        >>> ContinuousDeratingModel().solve(Q("350 K"), Q("300 K"), Q("320 K"), 2).combined_share < 1
+        >>> ContinuousDeratingModel().solve(
+        ...     Q("350 K"), Q("300 K"), Q("320 K"), 2).combined_share < 1
         True
         """
         amb = _ratio(ceiling.to(_K) - installed_ambient.to(_K), ceiling.to(_K) - catalog_ambient.to(_K)) ** 0.5
@@ -713,15 +806,17 @@ class ContinuousDeratingModel(ForwardModel):
 
 
 class DriveBusModel(ForwardModel):
-    """
-    A shared drive bus: sustained sag under a coincident load step, and the regenerative surge of a stop.
+    """Supply voltage under load and the surge when the drives return energy.
 
-    Sag Delta V = Delta I R_bus against the converter lockout; the step current
-    that would spend the depleted pack's headroom is (V_low - V_uvlo) / R_bus.
-    A stop from speed v returns a share of (1/2) m v^2; into the bus capacitance
-    alone, V_final = sqrt(V_full^2 + 2 E / C). Speed falls linearly at constant
-    deceleration, so regenerated power falls linearly from 2 E / t_stop, and a
-    chopper resistor at the clamp must satisfy R <= V_clamp^2 / P_peak.
+    **The question.** Can a shared supply handle both acceleration and braking?
+
+    When drives and computer draw current together, resistance drops the supply voltage.
+    Compare the depleted battery voltage after that drop with the converter shutdown
+    threshold.
+
+    Braking reverses the flow. Add recovered energy to the energy already in the capacitor at
+    full charge. A switched resistor can absorb power at the clamp voltage. The resistance
+    bound covers peak power. Repeated stops also need a thermal check.
     """
     requires = ()
     produces = DriveBusResult
@@ -730,7 +825,7 @@ class DriveBusModel(ForwardModel):
               bus_resistance: Quantity, full: Quantity, nominal: Quantity, depleted: Quantity, lockout: Quantity,
               compute_power: Quantity, converter_efficiency: float, capacitance: Quantity, clamp: Quantity,
               regen_fraction: float) -> DriveBusResult:
-        """A shared drive bus: sustained sag under a coincident load step, and the regenerative surge of a stop.
+        """Supply voltage under load and the surge when the drives return energy.
 
         Parameters
         ----------
@@ -766,13 +861,19 @@ class DriveBusModel(ForwardModel):
         Returns
         -------
         DriveBusResult
-            Bus voltages in V, currents in A, energies in J, stop time in ms, peak power in W, and resistor bound in ohm.
+            Bus voltages in V, currents in A, energies in J, stop time in ms, peak power in W, and
+            resistor bound in ohm.
 
         Notes
         -----
-        Equation: Compute current = ``compute_power/(converter_efficiency*nominal)``; sag = ``step_current*bus_resistance``. Recovered energy E = ``regen_fraction*mass*speed^2/2`` gives capacitor-only endpoint ``sqrt(full^2+2*E/capacitance)``. Stop duration = speed/deceleration, peak regenerative power = ``2*E/stop_duration``, and resistor ceiling = clamp^2/peak_power.
+        Equation: Compute current = ``compute_power/(converter_efficiency*nominal)``; sag =
+        ``step_current*bus_resistance``. Recovered energy E = ``regen_fraction*mass*speed^2/2``
+        gives capacitor-only endpoint ``sqrt(full^2+2*E/capacitance)``. Stop duration =
+        speed/deceleration, peak regenerative power = ``2*E/stop_duration``, and resistor ceiling
+        = clamp^2/peak_power.
 
-        Assumptions: Constant deceleration, resistive sustained sag, and stated energy-recovery fraction.
+        Assumptions: Constant deceleration, resistive sustained sag, and stated energy-recovery
+        fraction.
 
         Excludes: Inductive transients, battery absorption, and chopper switching dynamics.
 
@@ -783,7 +884,10 @@ class DriveBusModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_ as Q
-        >>> DriveBusModel().solve(Q("100 kg"), Q("1 m/s"), Q("1 m/s^2"), Q("10 A"), Q("0.1 ohm"), Q("48 V"), Q("44 V"), Q("40 V"), Q("36 V"), Q("100 W"), 0.9, Q("1 F"), Q("50 V"), 0.5).regenerated.magnitude > 0
+        >>> DriveBusModel().solve(
+        ...     Q("100 kg"), Q("1 m/s"), Q("1 m/s^2"), Q("10 A"), Q("0.1 ohm"), Q("48 V"),
+        ...     Q("44 V"), Q("40 V"), Q("36 V"), Q("100 W"), 0.9, Q("1 F"), Q("50 V"),
+        ...     0.5).regenerated.magnitude > 0
         True
         """
         i_compute = (compute_power / (converter_efficiency * nominal)).to(ureg.ampere)
@@ -791,6 +895,7 @@ class DriveBusModel(ForwardModel):
         e_k = calc_kinetic_energy(mass, speed).to(ureg.joule)
         e_regen = (regen_fraction * e_k).to(ureg.joule)
         t_stop = (speed / deceleration).to(_MS)
+        # Power falls with speed. The area under the triangle is the recovered energy.
         p_peak = (2 * e_regen / t_stop).to(ureg.watt)
         return DriveBusResult(
             compute_current=i_compute, drive_current=(step_current - i_compute).to(ureg.ampere), sag=sag,
@@ -806,22 +911,23 @@ class DriveBusModel(ForwardModel):
 
 
 class ZeroFailureModel(ForwardModel):
-    """
-    Upper bound on the per-trial failure rate after a failure-free campaign.
+    """An upper bound on failure probability after a run with no failures.
 
-        Poisson (rule of three):  p_upper = -ln(1 - C) / n
-        exact binomial:           p_upper = 1 - (1 - C)^(1/n)
+    **The question.** How large a failure rate could still plausibly produce this record?
 
-    With ``target_rate``, also the clean trials that bound the rate at the
-    target: ceil(ln(1 - C) / ln(1 - target)), and its rule-of-three estimate
-    -ln(1 - C) / target (exact form and target added 2026-10-20).
+    Multiply the success probability across independent trials at the same risk. Find the
+    rate that makes such a run just as unlikely as the confidence level allows.
+
+    **A worked case.** With 1,000 successes and no failures, the exact upper bound at 95%
+    confidence is 0.2991% per trial. Repeating an easy route cannot establish that bound for
+    a different mix of routes.
     """
     requires = ()
     produces = ZeroFailureResult
 
     def solve(self, trials: int, confidence: float,
               target_rate: Optional[float] = None) -> ZeroFailureResult:
-        """Upper bound on the per-trial failure rate after a failure-free campaign.
+        """An upper bound on failure probability after a run with no failures.
 
         Parameters
         ----------
@@ -835,13 +941,17 @@ class ZeroFailureModel(ForwardModel):
         Returns
         -------
         ZeroFailureResult
-            Dimensionless approximate/exact failure bounds and trial counts; optional target counts are None when no target is supplied.
+            Dimensionless approximate/exact failure bounds and trial counts; optional target
+            counts are None when no target is supplied.
 
         Notes
         -----
-        Equation: For n trials and confidence C, approximate upper failure probability is -ln(1-C)/n; exact upper probability is 1-(1-C)^(1/n). A target p requires ceil(ln(1-C)/ln(1-p)) failure-free trials.
+        Equation: For n trials and confidence C, approximate upper failure probability is
+        -ln(1-C)/n; exact upper probability is 1-(1-C)^(1/n). A target p requires
+        ceil(ln(1-C)/ln(1-p)) failure-free trials.
 
-        Assumptions: Independent identically distributed Bernoulli trials; approximate rate uses the zero-event Poisson bound.
+        Assumptions: Independent identically distributed Bernoulli trials; approximate rate uses
+        the zero-event Poisson bound.
 
         Excludes: Nonstationarity, correlated failures, and proof of absence of failures.
 
@@ -869,24 +979,25 @@ class ZeroFailureModel(ForwardModel):
 
 
 class ExponentialRareEventModel(ForwardModel):
-    """
-    One rare exponential tail estimated by plain Monte Carlo, a zero-failure
-    campaign, and cross-entropy importance sampling (added 2026-10-20).
+    """How many trials different sampling methods need for a rare exponential tail.
 
-    The operational variable is exponential with ``mean``; failure is a draw
-    past ``threshold``, so p = exp(-threshold / mean). Plain Monte Carlo needs
-    (1 - p) / (p r^2) runs for relative error r; a zero-failure campaign needs
-    ceil(ln(1 - C) / ln(1 - p)) clean runs to bound p. The cross-entropy method
-    with ``elite_share`` reaches the threshold in a few levels; its exponential
-    proposal gives the per-draw relative variance, the weighted runs for r,
-    the share of proposal draws that fail, and the effective sample size.
+    **The question.** How can a test estimate the chance of crossing a threshold it seldom
+    reaches?
+
+    Ordinary sampling spends most draws below the threshold. Cross-entropy sampling uses the
+    highest draws to choose a distribution with a larger mean. Each crossing counts according
+    to how likely that draw was under ordinary conditions relative to the new distribution.
+
+    The solver compares draw counts at equal relative error and separately counts successful
+    trials for a confidence bound. The speedup excludes the cost of learning a distribution
+    from data.
     """
     requires = ()
     produces = ExponentialRareEventResult
 
     def solve(self, threshold: Quantity, mean: Quantity, elite_share: float, relative_error: float,
               confidence: float) -> ExponentialRareEventResult:
-        """One rare exponential tail estimated by plain Monte Carlo, a zero-failure campaign, and cross-entropy importance sampling (added 2026-10-20).
+        """How many trials different sampling methods need for a rare exponential tail.
 
         Parameters
         ----------
@@ -904,11 +1015,15 @@ class ExponentialRareEventModel(ForwardModel):
         Returns
         -------
         ExponentialRareEventResult
-            Analytic failure probabilities, dimensionless variances, effective counts, and proposal mean in the input units.
+            Analytic failure probabilities, dimensionless variances, effective counts, and
+            proposal mean in the input units.
 
         Notes
         -----
-        Equation: Failure probability p = exp(-threshold/mean). Plain Monte Carlo requires ``(1-p)/(p*relative_error^2)`` draws; importance sampling requires relative_variance/relative_error^2. Proposal means and variances come from the analytic exponential cross-entropy and importance-sampling helpers.
+        Equation: Failure probability p = exp(-threshold/mean). Plain Monte Carlo requires
+        ``(1-p)/(p*relative_error^2)`` draws; importance sampling requires
+        relative_variance/relative_error^2. Proposal means and variances come from the analytic
+        exponential cross-entropy and importance-sampling helpers.
 
         Assumptions: Exponential operational and proposal families with analytic importance weights.
         The cross-entropy levels must reach the threshold at the specified elite share.
@@ -923,7 +1038,8 @@ class ExponentialRareEventModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_ as Q
-        >>> ExponentialRareEventModel().solve(Q("5 s"), Q("1 s"), 0.1, 0.1, 0.95).failure_probability < 1
+        >>> ExponentialRareEventModel().solve(
+        ...     Q("5 s"), Q("1 s"), 0.1, 0.1, 0.95).failure_probability < 1
         True
         """
         ce = calc_cross_entropy_exponential_proposal(threshold, mean, elite_share)
@@ -946,23 +1062,23 @@ class ExponentialRareEventModel(ForwardModel):
 
 
 class DiagnosticCoverageModel(ForwardModel):
-    """
-    Diagnostic coverage that leaves at most ``target`` of a raw fault rate
-    unmitigated, and the zero-miss injection campaign that demonstrates it
-    (added 2026-10-20).
+    """The fraction of faults a diagnostic must catch and the tests needed to show it.
 
-    Rates are in FIT (faults per 10^9 hours). The raw rate is the sum of the
-    strata; coverage C_diag = 1 - target / raw. Each injection misses with
-    probability 1 - C_diag, so n zero-miss injections bound it at confidence
-    C when n >= ln(1 - C) / ln(C_diag); the rule of three approximates n by
-    3 / (1 - C_diag). Drawn in proportion to the rates, each stratum receives
-    its share of the n injections.
+    **The question.** How often can detection fail before the residual rate exceeds the
+    target?
+
+    Add the fault rates and divide the target by that sum to get the allowed miss fraction.
+    Find how many independent injections must all be caught to bound that fraction. Allocate
+    tests in proportion to each source's rate.
+
+    Allocations are expected counts and may be fractional. The pooled bound can hide poor
+    detection of a rare fault.
     """
     requires = ()
     produces = DiagnosticCoverageResult
 
     def solve(self, strata: Dict[str, float], target: float, confidence: float) -> DiagnosticCoverageResult:
-        """Diagnostic coverage that leaves at most ``target`` of a raw fault rate unmitigated, and the zero-miss injection campaign that demonstrates it (added 2026-10-20).
+        """The fraction of faults a diagnostic must catch and the tests needed to show it.
 
         Parameters
         ----------
@@ -980,11 +1096,15 @@ class DiagnosticCoverageModel(ForwardModel):
 
         Notes
         -----
-        Equation: Raw rate is sum(strata.values()); required coverage = 1-target/raw_rate. The exact real-valued trial threshold is ln(1-confidence)/ln(coverage), rounded upward for injections. Stratum share = stratum_rate/raw_rate; allocation = ``injections*share``.
+        Equation: Raw rate is sum(strata.values()); required coverage = 1-target/raw_rate. The
+        exact real-valued trial threshold is ln(1-confidence)/ln(coverage), rounded upward for
+        injections. Stratum share = stratum_rate/raw_rate; allocation = ``injections*share``.
 
-        Assumptions: Independent representative injection trials and proportional stratum allocation.
+        Assumptions: Independent representative injection trials and proportional stratum
+        allocation.
 
-        Excludes: Unequal detection probability by stratum, common-cause dependencies, and certification.
+        Excludes: Unequal detection probability by stratum, common-cause dependencies, and
+        certification.
 
         References
         ----------
@@ -1009,13 +1129,20 @@ class DiagnosticCoverageModel(ForwardModel):
 
 
 class ThrottledStageModel(ForwardModel):
-    """A compute-bound stage at a fraction of full clock: its time scales by the inverse clock ratio,
-    and the added age is paid as travel at the stated speed."""
+    """Extra delay and travel when a processor slows down.
+
+    **The question.** How much farther does the machine move while a throttled stage
+    finishes?
+
+    The work takes the same number of cycles. Divide duration by the fraction of clock speed
+    left and charge only the added time to travel. A stage waiting on external memory may
+    slow down less.
+    """
     requires = ()
     produces = ThrottledStageResult
 
     def solve(self, stage_time: Quantity, clock_ratio: float, speed: Quantity) -> ThrottledStageResult:
-        """A compute-bound stage at a fraction of full clock: its time scales by the inverse clock ratio, and the added age is paid as travel at the stated speed.
+        """Extra delay and travel when a processor slows down.
 
         Parameters
         ----------
@@ -1033,7 +1160,8 @@ class ThrottledStageModel(ForwardModel):
 
         Notes
         -----
-        Equation: Throttled duration = stage_time/clock_ratio; added age = throttled duration-stage_time; added travel = ``speed*added`` age.
+        Equation: Throttled duration = stage_time/clock_ratio; added age = throttled
+        duration-stage_time; added travel = ``speed * added_age``.
 
         Assumptions: Entire stage is compute bound and scales inversely with clock.
 

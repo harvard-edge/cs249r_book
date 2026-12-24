@@ -1,10 +1,13 @@
-"""Model-call solvers: what one call admits, samples, and costs, and what a trajectory resends.
+"""What fits in a model call, what it can return, and how long it takes.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each model
-is arithmetic on stated token counts and per-token floors: admission against a
-context window, temperature and top-p on a fixed logit vector, Bayes' rule for
-a fallible check, and prefill plus decode time at the weight-transfer floors.
-None models queueing, batching, attention, or serving overhead.
+Start with ``ContextAdmissionModel`` to reserve room for the answer. Follow a token through
+``SamplingModel`` and a completed answer through ``CheckerPosteriorModel``. The first assigns
+probabilities to possible next tokens. The second estimates how often an accepted answer is
+wrong.
+
+For timing, read ``ModelCallModel`` before ``TrajectoryResendModel``. A prompt costs time to
+read even when the caller sent most of it on the last turn. A server that kept the earlier
+computation can skip that work.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from ..results import (
     SamplingResult,
     TrajectoryResendResult,
 )
-from ...core._validation import validate_nonnegative, validate_range
+from ...core._validation import validate_nonnegative, validate_positive, validate_range
 from ...core.types import Quantity
 from ...physics.agents import (
     _scaled_logit_gap,
@@ -39,10 +42,12 @@ def _ratio(a, b) -> float:
 
 class ContextAdmissionModel(ForwardModel):
     """
-    Token-measured admission: a request fits when ``S <= S_max - K_max``.
+    How much prompt fits after reserving space for the reply.
 
-    The serialized prompt (text plus any image charge) must fit in the context
-    window with ``output_reserve`` tokens held back for the reply.
+    Will the server admit the request? Subtract the reply allowance from the context window and
+    compare the remaining space with the text and image tokens together. A short actual reply
+    cannot rescue a request rejected at admission. This test says nothing about free device
+    memory.
     """
 
     requires = ()
@@ -114,11 +119,15 @@ class ContextAdmissionModel(ForwardModel):
 
 class SamplingModel(ForwardModel):
     """
-    Temperature and top-p on one fixed logit vector.
+    Next-token probabilities at different temperatures and after a top-p cutoff.
 
-    Softmax at the base and the sharpened temperature, the probability left to
-    every non-top token (the tail), and the top-p nucleus at the base
-    temperature, renormalized.
+    How much probability remains outside the leading token? Dividing the model's scores, or
+    logits, by a lower temperature widens their gaps before softmax converts them to
+    probabilities. A lower-scoring token loses ground relative to the leader.
+
+    Top-p can remove it altogether. Starting from the base distribution, keep the most likely
+    tokens until their combined probability reaches the cutoff. Divide by the retained mass so the
+    probabilities sum to one. The next step can have different scores.
     """
 
     requires = ()
@@ -223,11 +232,11 @@ class SamplingModel(ForwardModel):
 
 class CheckerPosteriorModel(ForwardModel):
     """
-    Defects that survive a fallible check, by Bayes' rule.
+    The fraction of accepted answers that still contain a defect.
 
-    ``false_accept_rate`` is P(PASS | defective) and ``valid_accept_rate`` is
-    P(PASS | valid). Rerunning the same check is not modeled: its errors are
-    correlated with the first pass.
+    How much can a pass tell us? Divide the share of answers that are defective and pass by the
+    share that pass at all. When defects are rare, valid answers can dominate the passes even if
+    the checker misses many defects. Running it again may repeat the same mistakes.
     """
 
     requires = ()
@@ -254,7 +263,7 @@ class CheckerPosteriorModel(ForwardModel):
         Notes
         -----
         Equation: P(defect|pass) = ``defect_rate*false_accept_rate`` /
-        ``(defect_rate*false_accept_rate`` + ``(1-defect_rate)*valid_accept_rate)``.
+        ``(defect_rate*false_accept_rate + (1-defect_rate)*valid_accept_rate)``.
 
         Assumptions: The prior and conditional pass rates describe the same
         population; total pass probability must be positive.
@@ -287,13 +296,19 @@ class CheckerPosteriorModel(ForwardModel):
 
 class ModelCallModel(ForwardModel):
     """
-    One model call at per-token floors: ``S * tau_prefill + K * tau_decode``.
+    Time to read a prompt and generate a reply, with fresh input time shown separately.
 
-    ``prefill_per_token`` is the compute floor ``2P / R_peak`` and
-    ``decode_per_token`` the weight-transfer floor ``P b / BW`` (see
-    ``DecodeBoundModel``). A shared prefix reused from cache leaves only the
-    remaining prompt for fresh prefill. Optional: a deadline, and the success
-    rates of the stages a reply must clear to be accepted.
+    **The question.** How much work can a cached prompt save?
+
+    **The method.** Prefill processes the prompt. Decode produces the reply one token at a time.
+    Multiply each token count by its supplied time per token and add the times for a cold call. A
+    cached prefix saves prefill work only. The deadline ratio still uses the cold time.
+
+    **A worked case.** In the example below, prefill takes 10 ms and decode takes 4 ms. Reusing
+    the prefix cuts fresh prefill to 5 ms. The reported total stays at 14 ms.
+
+    **What it leaves out.** The rates stay constant. With long contexts, reading more cached keys
+    and values at each decode step can slow the reply.
     """
 
     requires = ()
@@ -362,6 +377,7 @@ class ModelCallModel(ForwardModel):
         """
         validate_nonnegative(prompt_tokens, "prompt_tokens")
         validate_nonnegative(output_tokens, "output_tokens")
+        validate_positive(prompt_tokens + output_tokens, "prompt_tokens + output_tokens")
         validate_range(shared_prefix_tokens, 0, prompt_tokens, "shared_prefix_tokens")
         for stage, p in (stage_success or {}).items():
             validate_range(p, 0, 1, f"stage_success[{stage!r}]")
@@ -390,12 +406,14 @@ class ModelCallModel(ForwardModel):
 
 class TrajectoryResendModel(ForwardModel):
     """
-    Input a trajectory resends when every call carries the whole history.
+    How much input an agent resends as its conversation grows.
 
-    Turn ``t`` sends the first prompt ``S0`` plus ``t - 1`` appended blocks of
-    ``D`` tokens (model output plus tool observation). Without reuse the total
-    is ``H S0 + D H (H - 1) / 2``; reusing each earlier prompt prefix leaves
-    ``S0 + (H - 1) D`` of fresh prefill. Times are at the stated floors.
+    Why can a sequence of short replies take so long? Each turn sends the opening prompt again,
+    followed by every earlier reply and tool result. The earliest additions travel the most times.
+    Summing the growing prompt lengths gives a quadratic cost in turns.
+
+    If the server retains each prompt, it processes only the opening prompt and each new block
+    once. Decode work stays the same. Eviction can force it to read an old block again.
     """
 
     requires = ()

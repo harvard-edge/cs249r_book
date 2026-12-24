@@ -1,9 +1,12 @@
 """Whole counts from computed ratios.
 
 Seven slots at 200 Hz cover 0.035 s exactly, but ``0.035 * 200`` evaluates to
-7.000000000000001 and ``math.ceil`` returns 8. These helpers treat a value within
-a few rounding errors of an integer as that integer. A wider allowance would be
-unsafe: it would admit work that misses a deadline by a small but real margin.
+7.000000000000001 and ``math.ceil`` returns 8. Start with ``ceil_count``, which returns 7.
+It moves a count to the nearest integer only within a narrow tolerance.
+A wider tolerance could make a job that overruns its slot appear to fit.
+
+Use ``floor_count`` for the number of complete slots available. Use
+``at_most`` to compare a duration directly with a deadline.
 """
 
 import math
@@ -16,11 +19,12 @@ _MOST = 1e-3
 
 
 def rounding_error(value: float, scale: float = 0.0) -> float:
-    """Largest difference from ``value`` that floating-point rounding explains.
+    """Tolerance for treating a computed count as an integer.
 
-    A difference of two numbers carries the rounding error of the larger one:
-    2 s - 1.999 s is off by one part in 10**13, not in 10**16. Pass the size of
-    that larger number, in the units of ``value``, as ``scale``.
+    Subtracting nearly equal times leaves a short interval. The rounding
+    error in each time can be large compared with that interval. Pass the
+    larger magnitude as ``scale``, converted to the same units as ``value``.
+    The cap keeps the tolerance below a whole slot even for large counts.
     """
     return min(_MOST, _ULPS * sys.float_info.epsilon * max(1.0, abs(value), abs(scale)))
 
@@ -46,7 +50,9 @@ def at_most(value, limit) -> bool:
     """Whether ``value <= limit``, counting a tie that rounding error hides as a tie.
 
     0.1 ms + 0.2 ms fits in 0.3 ms, though the floating-point sum is a hair above
-    it. Takes two numbers or two quantities, and gives one verdict in any unit.
+    it. For quantities, the comparison uses the units of the limit. The
+    allowance scales with the magnitudes being compared. A minimum allowance
+    like the one for counts would change its physical size with the unit.
     """
     if hasattr(limit, "units"):
         value, limit = value.to(limit.units).magnitude, limit.magnitude

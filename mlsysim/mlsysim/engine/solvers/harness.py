@@ -1,10 +1,11 @@
-"""Agent-harness solvers: what the runtime holds, shares, and admits (added 2026-10-20).
+"""What an agent runtime keeps in memory, how it shares calls, and when it can afford another.
 
-Domain implementations behind ``mlsysim.solvers``. Each model is arithmetic on
-stated inputs: approval escrow sized by Little's law, weighted deficit
-round-robin between request classes, bounded-liability admission of the next
-model call, and one trajectory metered against its budget vector. None models
-a particular serving engine, provider quota, or queueing burst.
+Start with ``TrajectoryBudgetMeterModel`` to follow the bill across a sequence of calls.
+``BoundedLiabilityAdmissionModel`` looks ahead to the largest bill the next call could add.
+
+When several agents want service, ``DeficitRoundRobinModel`` divides token credit among
+them. Even an agent making no calls can occupy memory. ``ApprovalEscrowModel`` counts the
+workspaces that wait for a human decision.
 """
 
 from __future__ import annotations
@@ -41,14 +42,18 @@ def _count(q: Quantity) -> float:
 
 
 class ApprovalEscrowModel(ForwardModel):
-    """
-    What approval escrow holds for a long-running workload and an urgent one.
+    """Memory held by repairs awaiting approval and time spent waiting during remediation.
 
-    Little's law gives the trajectories waiting for a decision, ``L = lambda W``.
-    For the repair workload each keeps its workspace lease, so escrow binds on
-    retained memory; for the remediation workload fewer than one waits, and
-    the decision binds on time to mitigate, ``T = diagnose + decide + apply``.
-    Means only: bursts and batch review hold more for as long as they last.
+    **The question.** What does a slow approval cost while the agent is idle?
+
+    **The method.** A repair keeps its workspace until the reviewer decides. Multiply the
+    arrival rate by the mean wait to get the average number waiting, then multiply by memory per
+    workspace. For urgent remediation, compare the wait with the full time to diagnose, approve,
+    apply, and verify a change.
+
+    **A worked case.** The example below averages 2 waiting repairs and 6 GiB of retained
+    memory. Remediation takes 4 minutes, half of it waiting for approval. These averages cannot
+    size memory for a burst of repairs just before reviewers go offline.
     """
 
     requires = ()
@@ -124,14 +129,22 @@ class ApprovalEscrowModel(ForwardModel):
 
 
 class DeficitRoundRobinModel(ForwardModel):
-    """
-    Weighted deficit round-robin between backlogged request classes.
+    """How weighted token credit divides completed calls among busy request classes.
 
-    Each round a class earns ``w q`` charge units and spends ``c`` per call
-    (input tokens plus the full output allowance), carrying unspent credit
-    forward. Weights fix the token-charge shares, ``w / sum(w)``; the call
-    shares follow ``w q / c`` and so depend on call size. A direct simulation
-    of ``rounds`` rounds checks the long-run formula.
+    **The question.** If classes receive equal token budgets, will they finish equal numbers of
+    calls?
+
+    Each round adds credit in proportion to weight. A class pays the supplied input and output
+    charges for each whole call it can afford. Leftover credit carries forward, so even a call
+    that costs more than a round's credit eventually runs.
+
+    **A worked case.** Both classes below earn 10 units per round. A short call costs 10 and a
+    long call costs 20. The long class skips the first round and spends its saved credit in the
+    next. Over 4 rounds the classes spend equal amounts, but the short class completes twice as
+    many calls.
+
+    The long-run rates assume the queues never empty and each class pays a constant charge per
+    call. The rounds have no duration, so the shares cannot predict latency.
     """
 
     requires = ()
@@ -204,7 +217,6 @@ class DeficitRoundRobinModel(ForwardModel):
             credit = Decimal(0)
             calls[k] = 0
             for _ in range(rounds):
-                # Serve whole calls and carry the remainder to the next round.
                 served, credit = divmod(credit + earned, cost)
                 calls[k] += int(served)
         spent = {k: calls[k] * charge[k] for k in classes}
@@ -226,15 +238,20 @@ class DeficitRoundRobinModel(ForwardModel):
 
 
 class BoundedLiabilityAdmissionModel(ForwardModel):
-    """
-    Bounded-liability admission of the next model call, against a check of settled spend.
+    """Whether the next call fits after reserving money for outstanding work and completion.
 
-    A spend check admits when the call's liability fits ``allowance - settled``.
-    The reservation test admits only when settled spend, outstanding
-    reservations, the call's liability, and the protected finalization reserve
-    together fit the allowance. Liability prices every input token at the
-    undiscounted rate and the whole output allowance (``calc_bounded_liability``).
-    Dollars throughout.
+    **The question.** Can the agent afford the longest allowed answer and still finish its work?
+
+    A bill arrives after a call runs. Checking settled bills alone lets concurrent calls claim
+    the same dollars. Subtract outstanding reservations and the protected closing budget too.
+    Compare what remains with the full prompt charge plus the maximum output charge.
+
+    **A worked case.** Settled bills leave $8 in the example below. After reservations only $4
+    is free. The next call can cost up to $2, so it fits. The signed shortfall is negative
+    because money remains after the call.
+
+    The result assumes the output cap holds. Tool fees need their own reservation if they draw
+    on the same budget.
     """
 
     requires = ()
@@ -329,15 +346,21 @@ class BoundedLiabilityAdmissionModel(ForwardModel):
 
 
 class TrajectoryBudgetMeterModel(ForwardModel):
-    """
-    One append-only trajectory metered against a budget vector of turns, tokens, time, and dollars.
+    """Which limit a sequence of calls has used most, with and without prompt reuse.
 
-    With prefix reuse every turn's earlier prompt is billed at the cached rate
-    and only the newly appended tokens (and the whole first prompt) at the
-    input rate; without reuse every input token is billed uncached. The token
-    meter counts cached input in full, so only the dollar meter sees a cache
-    miss. Each used fraction is ``used / allowance``; the leading meter is the
-    largest.
+    **The question.** Will a discount on repeated input change which budget runs out first if
+    usage continues in the same proportions?
+
+    **The meters.** Divide turns, total tokens, elapsed time, and dollars by their respective
+    limits. Compare those fractions. Price the supplied uncached input at the regular rate and
+    the rest at the cache rate. For comparison, charge all input at the regular rate. Both token
+    counts include every repeated token.
+
+    **A worked case.** In the example below the bill falls from $2.20 to $1.70. Dollars lead
+    before reuse and turns lead afterward. The token meter counts 120 tokens either way.
+
+    The model holds elapsed time constant. If reuse also speeds up inference, supply a separate
+    timing estimate to compare time budgets.
     """
 
     requires = ()

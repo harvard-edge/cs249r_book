@@ -1,9 +1,16 @@
-"""Embodied solvers: how far a machine travels before it stops, and what the floor allows.
+"""How far a moving machine travels before it stops and how long its controls need power.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The equations live in
-``physics.robotics.stopping`` and ``physics.drivetrain``; these models compose
-them for one stated situation (added 2026-10-20).
+Start with ``StoppingBudgetModel``. A machine keeps moving while its controller decides to
+brake. The brakes then need distance to bring it to rest.
+
+- ``TractionLossModel`` checks whether the floor can supply the assumed braking force.
+- ``TakeoverBudgetModel`` spends part of the remaining distance waiting for an operator.
+- ``OnsetTrialModel`` compares a trial with time and distance limits.
+- ``RailHoldUpModel`` checks whether power lasts until the holding brake engages.
+- ``ShieldCoverageBillModel`` estimates the testing needed to support a hazard rate claim.
+
+Import the models from ``mlsysim.solvers``. These calculations test stated assumptions. They
+cannot certify a machine.
 """
 
 from __future__ import annotations
@@ -12,7 +19,7 @@ import math
 from typing import Optional
 
 from ..results import StoppingBudgetResult, TakeoverBudgetResult, TractionLossResult
-from ..results import ShieldCoverageBillResult  # added 2026-10-20
+from ..results import ShieldCoverageBillResult
 from ..results import OnsetTrialResult, RailHoldUpResult
 from ...core._validation import validate_nonnegative, validate_positive
 from ...core.types import Quantity, require_dimensionality
@@ -38,35 +45,32 @@ def _ratio(a, b) -> float:
 
 
 class StoppingBudgetModel(ForwardModel):
-    """
-    The elementary stopping budget: travel during the pre-brake delay plus braking travel.
+    """Stopping distance and the speed or delay that fits the available clearance.
 
-    ``d_stop = travel(delay) + v^2 / (2 a) <= D_clear``. The delay travel is
-    ``v * tau`` at constant speed, or the trapezoid between ``speed`` and
-    ``speed_at_delay_end`` when two speeds were recorded. Braking travel and
-    braking time are from ``speed``, the speed when the hazard appears, as the
-    elementary budget assumes. The crossover speed ``2 a tau`` is where the
-    two terms are equal; the speed ceiling is the fastest speed whose stop
-    fits ``clear_distance``. A localization bound and a protective margin, when
-    stated, add to the required distance and lower the ceiling
-    (``calc_safe_stopping_distance``). ``added_delay`` prices one more
-    delay step as travel at ``speed``. The delay ceiling is the longest
-    constant-speed pre-brake delay whose stop, with the overhead, still fits
-    (``calc_watchdog_lease_bound``): ``(D_clear - overhead - v^2/2a) / v``.
+    **The question.** When a hazard appears, is there enough room to stop?
 
-    The finished budget (added 2026-10-20) takes three optional terms. A
-    ``jerk`` bound replaces constant-deceleration braking with the resident
-    S-curve stop (``calc_scurve_stop_distance``); its extra travel over
-    ``v^2/2a`` is the jerk-ramp travel, and above ``a^2/j`` it equals
-    ``v a / (2 j)``, a delay of ``a / (2 j)``. A ``tracking_bound`` (the
-    tracking inset) joins the required distance after the two allowances. An
-    ``approach_speed`` charges a person who keeps closing the gap for the
-    whole delay and stop (``v_h (tau + T_stop)``). With a jerk bound the
-    speed ceiling is the S-curve root (``calc_scurve_max_permitted_velocity``)
-    and the delay ceiling is ``(D_clear - overhead - inset - d_S(v)) / v``.
-    The same case reports the weakest deceleration whose S-curve stop still
-    fits the braking room, jerk fixed, and its shortfall from the stated one
-    (added 2026-10-20).
+    **The tension.** At constant speed, travel before braking grows in proportion to speed.
+    Braking distance grows with its square because the brakes must remove the machine's kinetic
+    energy. The crossover speed marks equal distances for constant deceleration.
+
+    **The method.** Multiply delay by the average of the entry and final delay speeds. Both
+    braking profiles start from the entry speed. Constant deceleration gives ``v^2 / (2 a)``. A
+    limit on jerk, the rate at which acceleration changes, forces braking to build up and taper
+    off. The resulting S-curve takes extra distance.
+
+    **A worked case.** At 2 m/s the machine travels 0.5 m during a 0.25 s delay. Braking at 2 m/s²
+    takes 1 m if it starts at full strength. Limiting jerk to 4 m/s³ adds 0.5 m, bringing the stop
+    to 2 m.
+
+    **Clearance.** Add localization, protective and tracking margins. An approaching person also
+    closes distance throughout the delay and stop. ``added_delay`` reports extra travel
+    separately.
+
+    With a recorded endpoint the model skips the inverse calculations. Otherwise, for a stationary
+    obstacle, subtract margins and braking distance from clearance and divide by speed to find the
+    delay ceiling. A negative result means immediate braking already needs too much room. The
+    speed ceiling assumes the stated braking force is available. Check that premise with
+    ``TractionLossModel``.
     """
     requires = ("speed", "delay", "deceleration")
     produces = StoppingBudgetResult
@@ -118,21 +122,24 @@ class StoppingBudgetModel(ForwardModel):
         -----
         Equation: d_required = (v + v_end) tau / 2 + d_brake + margins + v_approach (tau + t_stop).
 
-        Assumptions: The constant-deceleration branch brakes from entry speed, even when the delay endpoint differs. Optional jerk selects the S-curve branch.
+        Assumptions: The constant-deceleration branch brakes from entry speed, even when the delay
+        endpoint differs. Optional jerk selects the S-curve branch.
 
-        Excludes: Terrain changes, controller transients outside the stated delay, and safety certification.
+        Excludes: Terrain changes, controller transients outside the stated delay, and safety
+        certification.
 
         References
         ----------
-        Derivation: Distances are integrated over the stated delay and braking profile; inverse budgets solve the same distance inequality.
+        Derivation: Distances are integrated over the stated delay and braking profile; inverse
+        budgets solve the same distance inequality.
 
         Examples
         --------
         >>> from mlsysim.engine.solvers.embodied import StoppingBudgetModel
         >>> from mlsysim.core.units import ureg
         >>> r = StoppingBudgetModel().solve(ureg('1 m/s'), ureg('0.1 s'), ureg('1 m/s**2'))
->>> round(r.stop_distance.m_as('m'), 2)
-0.6
+        >>> round(r.stop_distance.m_as('m'), 2)
+        0.6
         """
         m = ureg.meter
         end = speed if speed_at_delay_end is None else speed_at_delay_end
@@ -194,7 +201,7 @@ class StoppingBudgetModel(ForwardModel):
                 # Above a^2/j the S-curve root solves v^2/(2a) + b v - room = 0 with
                 # b = delay + a/(2j): v = a (sqrt(b^2 + 2 room / a) - b).
                 if out["speed_ceiling"] >= out["jerk_plateau_speed"]:
-                    lead = (delay + out["ramp_delay"]).to(ureg.second)
+                    lead = (delay + deceleration / (2 * jerk)).to(ureg.second)
                     out.update(ceiling_lead_time=lead,
                                ceiling_root=((lead ** 2 + 2 * room / deceleration) ** 0.5).to(ureg.second))
             if jerk is not None and approach_speed is None:
@@ -229,14 +236,17 @@ class StoppingBudgetModel(ForwardModel):
 
 
 class TractionLossModel(ForwardModel):
-    """
-    A drop in floor friction against the deceleration a machine's budget assumes.
+    """The braking limit after a change in floor friction.
 
-    At the traction limit the deceleration is ``mu g phi``, so braking distance
-    ``v^2 / (2 mu g phi)`` scales as ``1 / mu`` and the ratio of the two
-    braking distances is ``mu_before / mu_after``. The stated deceleration
-    holds only while the lower friction still supplies it
-    (``calc_required_friction``).
+    **The question.** Can the wheels still deliver the deceleration used to plan the stop?
+
+    Only the load on the driven wheels contributes to the modeled grip. Multiply that load
+    fraction by gravity and the new friction coefficient to get the deceleration ceiling. Compare
+    the friction needed for the planned stop with what remains.
+
+    At the grip limit, braking distance grows in inverse proportion to friction. The distance
+    ratio applies at that limit on both surfaces. A gentler commanded stop can stay unchanged. The
+    calculation leaves out slopes and wheel slip dynamics.
     """
     requires = ("mu_before", "mu_after", "deceleration")
     produces = TractionLossResult
@@ -272,15 +282,16 @@ class TractionLossModel(ForwardModel):
 
         References
         ----------
-        Derivation: The constant-deceleration distance ``v**2/(2`` a) is inversely proportional to friction-limited acceleration.
+        Derivation: The constant-deceleration distance ``v**2/(2 a)`` is inversely proportional to
+        friction-limited acceleration.
 
         Examples
         --------
         >>> from mlsysim.engine.solvers.embodied import TractionLossModel
         >>> from mlsysim.core.units import ureg
         >>> r = TractionLossModel().solve(0.8, 0.4, ureg('1 m/s**2'))
->>> r.braking_distance_ratio
-2.0
+        >>> r.braking_distance_ratio
+        2.0
         """
         required = calc_required_friction(deceleration, drive_load_share)
         return TractionLossResult(
@@ -292,25 +303,22 @@ class TractionLossModel(ForwardModel):
 
 
 class TakeoverBudgetModel(ForwardModel):
-    """
-    A request for a person to take over, priced against the finished stopping budget.
+    """How long a machine can wait for an operator before starting its own stop.
 
-    The takeover T_Sigma (the human response plus the console transport) adds
-    to the machine's pre-brake delay tau: until the person commits, the
-    machine keeps moving at the request speed. Four finished budgets
-    (``StoppingBudgetModel`` with the S-curve jerk bound and the tracking
-    inset) are solved at that speed: the machine alone, the machine with the
-    dispatch-to-admission allocation Delta_da charged, and each with the
-    takeover waited out before braking. The fallback deadline T_latest is the
-    machine-alone delay spare: the longest wait after the request before the
-    machine's own stop must begin,
+    **The question.** Can the operator respond before the machine uses up its spare clearance?
 
-        T_latest = (D_clear - delta - d_S(v)) / v - tau.
+    The machine keeps moving while the console carries the request and the person responds.
+    ``StoppingBudgetModel`` first reserves the machine's own delay, braking distance and margins.
+    Divide spare distance by speed to get the latest fallback time. Repeat with the delay from
+    dispatch to admission, then compare both stops with and without the operator wait.
 
-    Configured timeouts are clipped to it, T = max(0, min(T_cfg, T_latest)),
-    and dispatched on the last whole permission tick. Once the operator holds
-    the channel, a manual lease longer than the chunk lease adds its excess to
-    the delay as travel at the request speed (added 2026-10-20).
+    Limit the configured timeout to the available wait and round down to whole permission ticks. A
+    zero timeout cannot recover a negative margin. A manual command can also remain valid longer
+    or shorter than the reference command. The signed difference changes the remaining distance at
+    the same speed.
+
+    The response time is an input. A typical response cannot establish that slower operators will
+    finish in time.
     """
     requires = ("speed", "delay", "deceleration", "clear_distance", "takeover")
     produces = TakeoverBudgetResult
@@ -365,23 +373,27 @@ class TakeoverBudgetModel(ForwardModel):
 
         Notes
         -----
-        Equation: T_latest = (D_clear - overhead - d_brake) / v - tau; timeout = max(0, min(T_configured, T_latest)).
+        Equation: T_latest = (D_clear - overhead - tracking_bound - d_brake) / v - tau; timeout =
+        max(0, min(T_configured, T_latest)).
 
-        Assumptions: The same speed, braking profile, and margins apply to all four compared budgets. Inputs must leave an available delay_spare on the underlying stopping result.
+        Assumptions: The same speed, braking profile, and margins apply to all four compared
+        budgets. Inputs must leave an available delay_spare on the underlying stopping result.
 
         Excludes: Human-response distributions, changing approach speed, and safety certification.
 
         References
         ----------
-        Derivation: Subtract the common stopping budget from clearance and convert remaining travel into waiting time at entry speed.
+        Derivation: Subtract the common stopping budget from clearance and convert remaining travel
+        into waiting time at entry speed.
 
         Examples
         --------
         >>> from mlsysim.engine.solvers.embodied import TakeoverBudgetModel
         >>> from mlsysim.core.units import ureg
-        >>> r = TakeoverBudgetModel().solve(ureg('1 m/s'), ureg('0.1 s'), ureg('1 m/s**2'), ureg('2 m'), ureg('0.2 s'))
->>> round(r.takeover_travel.m_as('m'), 2)
-0.2
+        >>> r = TakeoverBudgetModel().solve(
+        ...     ureg('1 m/s'), ureg('0.1 s'), ureg('1 m/s**2'), ureg('2 m'), ureg('0.2 s'))
+        >>> round(r.takeover_travel.m_as('m'), 2)
+        0.2
         """
         ms, mm = ureg.millisecond, ureg.millimeter
         da = 0 * ms if dispatch_to_admission is None else dispatch_to_admission.to(ms)
@@ -448,16 +460,16 @@ class TakeoverBudgetModel(ForwardModel):
 
 
 class OnsetTrialModel(ForwardModel):
-    """
-    One stopping trace scored against a precommitted oracle (added 2026-10-20).
+    """Time and distance margins for a single braking trial.
 
-    The oracle bounds powered-deceleration onset at ``onset_bound`` after the
-    reference event and travel to rest at ``travel_bound`` (onset-bound travel,
-    the resident stop, and the tracking inset). A trace that begins braking
-    at ``onset`` travels ``speed * onset`` plus the same resident stop. Each
-    predicate keeps its own signed margin; a combined score needs scales fixed
-    in advance, here the bounds themselves. The trace passes only when both
-    margins are non-negative.
+    **The question.** Did braking begin on time and did the machine stop within the travel limit?
+
+    Multiply the observed delay by speed and add the supplied braking distance. Subtract onset and
+    total travel from their respective limits. Divide each margin by its own limit to compare them
+    without mixing seconds and meters. Both tests must pass.
+
+    The braking distance stays the same as onset changes. If a late start also changes speed,
+    supply a braking profile appropriate to the trial. One pass gives no failure rate.
     """
     requires = ("onset",)
     produces = OnsetTrialResult
@@ -489,23 +501,28 @@ class OnsetTrialModel(ForwardModel):
 
         Notes
         -----
-        Equation: travel = speed onset + resident_stop; passes = (onset <= onset_bound) and (travel <= travel_bound).
+        Equation: travel = speed onset + resident_stop; passes = (onset <= onset_bound) and (travel
+        <= travel_bound).
 
-        Assumptions: The observed and reference cases share the resident braking profile; the two bounds are fixed externally.
+        Assumptions: The observed and reference cases share the resident braking profile; the two
+        bounds are fixed externally.
 
         Excludes: Statistical confidence across trials and any inference of certified safety.
 
         References
         ----------
-        Derivation: Each signed margin subtracts the observed quantity from its precommitted bound; normalized margins divide by that same bound.
+        Derivation: Each signed margin subtracts the observed quantity from its precommitted bound;
+        normalized margins divide by that same bound.
 
         Examples
         --------
         >>> from mlsysim.engine.solvers.embodied import OnsetTrialModel
         >>> from mlsysim.core.units import ureg
-        >>> r = OnsetTrialModel().solve(ureg('0.2 s'), ureg('0.1 s'), ureg('1 m/s'), ureg('0.5 m'), ureg('1 m'), ureg('1 s'))
->>> r.passes
-True
+        >>> r = OnsetTrialModel().solve(
+        ...     ureg('0.2 s'), ureg('0.1 s'), ureg('1 m/s'), ureg('0.5 m'),
+        ...     ureg('1 m'), ureg('1 s'))
+        >>> r.passes
+        True
         """
         ms, mm = ureg.millisecond, ureg.millimeter
         onset_margin = (onset_bound - onset).to(ms)
@@ -523,14 +540,19 @@ True
 
 
 class RailHoldUpModel(ForwardModel):
-    """
-    A capacitor-backed rail that must carry the protective response from the
-    loss-of-feed flag until the holding brakes are set (added 2026-10-20).
+    """How long backup power lasts beyond holding brake engagement.
 
-    ``t_set = flag_path + (v/a + a/j) + t_engage``: the path from the flag to
-    powered-deceleration onset, the S-curve stop from the entry speed ``v``
-    (``calc_scurve_stop_time``), and the holding brake's engagement. The
-    margin is the hold-up time less ``t_set``.
+    **The question.** Will the power rail stay live until the machine can hold still without
+    power?
+
+    After the loss of power is signaled, the controller needs time to start powered braking. Add
+    the S-curve stop and the time for the holding brake to engage. Subtract that sum from the time
+    the capacitor can keep the rail live.
+
+    The terms ``v/a`` and ``a/j`` sum to the braking time only when the machine reaches the
+    requested deceleration. At low speed it starts easing off sooner. Use ``stop_time`` for either
+    case. The caller supplies the available time, so a change in electrical load needs a new
+    estimate.
     """
     requires = ("holdup",)
     produces = RailHoldUpResult
@@ -557,28 +579,32 @@ class RailHoldUpModel(ForwardModel):
         Returns
         -------
         RailHoldUpResult
-            Phase durations and remaining hold-up margin in milliseconds;
-            a negative margin means the stated supply duration is insufficient.
+            Computed times and margin in milliseconds. The input holdup keeps its units.
+            A negative margin means the stated supply duration is insufficient.
 
         Notes
         -----
         Equation: t_set = flag_path + t_scurve + engage; margin = holdup - t_set.
 
-        Assumptions: Serial flag, stopping, and engagement phases; the supplied jerk and deceleration remain available during hold-up.
+        Assumptions: Serial flag, stopping, and engagement phases; the supplied jerk and
+        deceleration remain available during hold-up.
 
         Excludes: Rail voltage trajectories, capacitor sizing, and safety certification.
 
         References
         ----------
-        Derivation: Serial response durations add; the S-curve stopping helper supplies the powered-stop duration.
+        Derivation: Serial response durations add; the S-curve stopping helper supplies the
+        powered-stop duration.
 
         Examples
         --------
         >>> from mlsysim.engine.solvers.embodied import RailHoldUpModel
         >>> from mlsysim.core.units import ureg
-        >>> r = RailHoldUpModel().solve(ureg('0.1 s'), ureg('1 m/s'), ureg('1 m/s**2'), ureg('2 m/s**3'), ureg('0.1 s'), ureg('3 s'))
->>> r.margin.m_as('s') > 0
-True
+        >>> r = RailHoldUpModel().solve(
+        ...     ureg('0.1 s'), ureg('1 m/s'), ureg('1 m/s**2'), ureg('2 m/s**3'),
+        ...     ureg('0.1 s'), ureg('3 s'))
+        >>> r.margin.m_as('s') > 0
+        True
         """
         ms = ureg.millisecond
         stop = calc_scurve_stop_time(speed, deceleration, jerk).to(ms)
@@ -591,19 +617,22 @@ True
 
 
 class ShieldCoverageBillModel(ForwardModel):
-    """
-    The evidence a shielded hazard-rate claim needs (added 2026-10-20).
+    """Fleet hours and shield trials needed to support a target hazard rate.
 
-    A fleet of ``fleet_units`` logs ``hours_per_day`` for one release cycle of
-    ``cycle_days`` with zero hazardous proposals; the one-sided Poisson bound
-    is ``-ln(1 - C) / T``. The shield passes ``1 - coverage`` of hazardous
-    proposals (``calc_shielded_system_hazard_rate``), plus the common-cause
-    rate. Against ``target_rate`` the model reports the coverage the bound
-    would need, the proposal bound the stated coverage would need, the
-    failure-free exposure and fleet days that bound it
-    (``calc_empirical_testing_exposure``), and the seeded-hazard campaign
-    that bounds the coverage itself (``calc_zero_failure_sample_size``), alone
-    and with both bounds held jointly at ``1 - alpha/2`` each.
+    **The question.** If the fleet records no hazardous proposals, how much risk could remain?
+
+    A shield checks proposed actions before they reach the machine. More operating hours tighten
+    the upper bound on the proposal rate. Greater coverage lets fewer hazardous actions through.
+    Neither reduces the supplied rate of failures that defeat both systems.
+
+    **The method.** Under a constant Poisson rate, the probability of seeing no events falls
+    exponentially with exposure. Solve for the rate where that probability equals the allowed
+    error. Multiply by the fraction the shield misses and add the common cause rate. Working
+    backward from the target gives the coverage or fleet days needed.
+
+    Separate trials present known hazards to the shield and require no misses. For a joint claim
+    the model splits the allowed error equally between the fleet and shield tests. If the trials
+    omit a class of hazards the fleet encounters, their coverage may overstate protection.
     """
     requires = ("fleet_units", "cycle_days", "coverage", "target_rate")
     produces = ShieldCoverageBillResult
@@ -637,23 +666,29 @@ class ShieldCoverageBillModel(ForwardModel):
 
         Notes
         -----
-        Equation: T = fleet_units cycle_days hours_per_day; lambda_upper = -log(1-confidence)/T; lambda_residual = (1-coverage) lambda_upper + common_cause_rate.
+        Equation: T = fleet_units cycle_days hours_per_day; lambda_upper = -log(1-confidence)/T;
+        lambda_residual = (1-coverage) lambda_upper + common_cause_rate.
 
-        Assumptions: Zero observed hazardous proposals under a stationary Poisson process and representative seeded coverage trials. Joint bounds split the error budget equally.
+        Assumptions: Zero observed hazardous proposals under a stationary Poisson process and
+        representative seeded coverage trials. Joint bounds split the error budget equally.
 
-        Excludes: Nonstationary hazards, unmodeled dependence, experimental evidence collection, and safety certification.
+        Excludes: Nonstationary hazards, unmodeled dependence, experimental evidence collection, and
+        safety certification.
 
         References
         ----------
-        Derivation: For zero Poisson events, exp(-lambda T) equals the tail probability. Residual proposals multiply by the uncovered fraction; the joint bounds use a union-bound allocation.
+        Derivation: For zero Poisson events, exp(-lambda T) equals the tail probability. Residual
+        proposals multiply by the uncovered fraction; the joint bounds use a union-bound allocation.
 
         Examples
         --------
         >>> from mlsysim.engine.solvers.embodied import ShieldCoverageBillModel
         >>> from mlsysim.core.units import ureg
-        >>> r = ShieldCoverageBillModel().solve(10, ureg('30 day'), ureg('8 hour/day'), 0.9, ureg('0 / hour'), ureg('0.001 / hour'), 0.95)
->>> r.exposure.m_as('hour')
-2400.0
+        >>> r = ShieldCoverageBillModel().solve(
+        ...     10, ureg('30 day'), ureg('8 hour/day'), 0.9, ureg('0 / hour'),
+        ...     ureg('0.001 / hour'), 0.95)
+        >>> r.exposure.m_as('hour')
+        2400.0
         """
         from ...physics.robotics.assurance import (
             calc_empirical_testing_exposure,
@@ -684,6 +719,7 @@ class ShieldCoverageBillModel(ForwardModel):
         needed = calc_empirical_testing_exposure(limit, confidence=confidence).to(ureg.hour)
         fleet_rate = (fleet_units * hours_per_day).to(ureg.hour / ureg.day)
         days = (needed / fleet_rate).to(ureg.day)
+        # Split the allowed error between the fleet bound and the shield trials.
         joint = 1.0 - alpha / 2.0
         ln_inv_half = -math.log(alpha / 2.0)
         upper_joint = (ln_inv_half / exposure).to(per_hour)

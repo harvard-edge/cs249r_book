@@ -1,13 +1,12 @@
-"""Tool-calling solvers: what a retry duplicates, an observation carries, a poll costs, a catalog stages.
+"""What an agent pays to call tools and when a retry repeats a change.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on stated probabilities, counts, and prices: duplicate
-effects under one blind retry with independent request and reply loss, a raw
-log against the shaped view later calls carry, the status calls a model makes
-while a job is pending, descriptor tokens staged per call with and without
-selection, and cost per accepted task for structured tools against one shell
-tool. None models delayed packets, a tokenizer, cache eviction, or a
-provider's price schedule.
+Start with ``BlindRetryModel`` for the consequence of a missing reply.
+``ObservationCarryModel`` follows the returned text into later prompts. ``ModelPollingModel``
+counts extra prompts sent while a job runs.
+
+The tool descriptions also travel with each prompt. ``ToolCatalogSelectionModel`` compares
+their lengths. ``ToolkitGranularityModel`` weighs the savings from a shell against the cost of
+unintended changes.
 """
 
 from __future__ import annotations
@@ -35,11 +34,19 @@ _TOKEN = _ureg.token
 
 class BlindRetryModel(ForwardModel):
     """
-    Timeouts and duplicate effects of ``calls`` mutating calls under one blind retry.
+    Expected timeouts and duplicate changes when a caller retries once.
 
-    Requests and replies are lost independently and never arrive later; every
-    delivered request executes; each timeout triggers exactly one retry of a
-    non-idempotent call with no deduplication.
+    **The question.** If the caller hears nothing, is it safe to repeat the operation?
+
+    **The method.** A lost request does nothing. A lost reply can hide a completed change. For a
+    duplicate, the original request must arrive, its reply must vanish, and the retry must arrive.
+    The second reply has no bearing on the change.
+
+    **A worked case.** With the loss rates in the example below, 100 calls yield 28 expected
+    timeouts and 16.2 expected duplicates. These are averages over many batches.
+
+    The calculation assumes independent losses and a server that executes each delivery. A server
+    that recognizes repeated requests can suppress the second change.
     """
 
     requires = ()
@@ -100,11 +107,12 @@ class BlindRetryModel(ForwardModel):
 
 class ObservationCarryModel(ForwardModel):
     """
-    A raw tool output in windows, and the input bill of a shaped view carried by later calls.
+    How many windows a tool log spans and what its summary costs in later prompts.
 
-    The raw byte count is converted at an assumed bytes-per-token ratio; the
-    shaped observation is billed on each of ``carry_calls`` later requests, at
-    the full input price or at ``cached_fraction`` of it.
+    What does each repeated read of a summary cost? Estimate raw tokens from
+    bytes, then count the retained tokens once per later call. Compare full price with the
+    discounted price for the same input. The discount changes the bill without freeing context
+    space. The conversion cannot predict how a tokenizer splits a particular log.
     """
 
     requires = ()
@@ -166,7 +174,8 @@ class ObservationCarryModel(ForwardModel):
         --------
         >>> from mlsysim import Q_
         >>> from mlsysim.solvers import ObservationCarryModel
-        >>> result = ObservationCarryModel().solve(Q_(100, "byte"), Q_(4, "byte/token"), 100, 10, 3, Q_(1, "USD/token"), 0.5)
+        >>> result = ObservationCarryModel().solve(
+        ...     Q_(100, "byte"), Q_(4, "byte/token"), 100, 10, 3, Q_(1, "USD/token"), 0.5)
         >>> result.carried_cost_cached < result.carried_cost_uncached
         True
         """
@@ -185,12 +194,12 @@ class ObservationCarryModel(ForwardModel):
 
 class ModelPollingModel(ForwardModel):
     """
-    Incremental cost of a model that checks a pending job every ``poll_interval``.
+    The extra token bill for checking a job while it runs.
 
-    Checks start one interval after dispatch and stop at completion; each reads
-    ``context_tokens`` (a ``cache_hit`` share billed at ``cached_fraction`` of
-    the input price) and generates ``output_tokens``. The worst detection delay
-    is one interval. Useful calls common to every design are excluded.
+    How much does faster notice of completion cost? Shorter intervals reduce the longest wait for
+    the next check but send the context more often. Count only checks strictly before completion.
+    Charge cached and fresh input at their respective prices and add the generated output. The
+    final call that handles the result is outside this bill.
     """
 
     requires = ()
@@ -256,7 +265,8 @@ class ModelPollingModel(ForwardModel):
         --------
         >>> from mlsysim import Q_
         >>> from mlsysim.solvers import ModelPollingModel
-        >>> result = ModelPollingModel().solve(Q_(10, "s"), Q_(2, "s"), 10, 1, 0.5, Q_(1, "USD/token"), 0.5, Q_(1, "USD/token"))
+        >>> result = ModelPollingModel().solve(
+        ...     Q_(10, "s"), Q_(2, "s"), 10, 1, 0.5, Q_(1, "USD/token"), 0.5, Q_(1, "USD/token"))
         >>> result.cost == result.input_cost + result.output_cost
         True
         """
@@ -281,10 +291,12 @@ class ModelPollingModel(ForwardModel):
 
 class ToolCatalogSelectionModel(ForwardModel):
     """
-    Descriptor tokens on every call: the whole catalog against a selected subset plus overhead.
+    Prompt tokens saved by sending selected tool descriptions.
 
-    Other request content is held fixed; selection runs without an extra model
-    call. Selection pays once the descriptors it leaves out exceed its overhead.
+    When does selection pay for itself? Each omitted tool frees its description length, but
+    instructions for selection take some space back. Compare that overhead with all omitted
+    descriptions together. This assumes equal lengths and no extra model call. Leaving out a
+    needed tool can erase the savings.
     """
 
     requires = ()
@@ -351,11 +363,14 @@ class ToolCatalogSelectionModel(ForwardModel):
 
 class ToolkitGranularityModel(ForwardModel):
     """
-    Cost per accepted task for a structured toolkit against one general shell tool.
+    Cost per accepted task with structured tools or a general shell.
 
-    The shell's attempt is the structured attempt minus the descriptor tokens
-    it saves over ``calls``; each design then adds the expected loss of
-    unconfined changes, ``p_change x change_cost``, to its attempt cost.
+    How often can the shell make unintended changes before its shorter prompt stops paying off?
+    Subtract the repeated description savings from the structured attempt price. For each design,
+    add the probability of a change times its cost, then divide by the acceptance rate.
+
+    The break-even rate makes those costs equal. A result outside the probability range means no
+    feasible rate gives a tie. Extra shell commands would change the attempt price.
     """
 
     requires = ()
@@ -390,7 +405,8 @@ class ToolkitGranularityModel(ForwardModel):
         input_price : Quantity
             Nonnegative input-token price, convertible to USD/token.
         structured_attempt : Quantity
-            Positive structured-design attempt cost in USD; shell descriptor savings must not exceed it.
+            Positive structured-design attempt cost in USD; shell descriptor savings must not exceed
+            it.
         structured_acceptance : float
             Structured-design acceptance probability in (0, 1].
         structured_change : float
@@ -411,8 +427,8 @@ class ToolkitGranularityModel(ForwardModel):
         Notes
         -----
         Equation: Shell attempt cost subtracts ``(tools*tool_tokens-shell_tokens)``
-        *``calls*input_price`` from structured_attempt. Each effective cost is
-        (attempt_cost + ``change_probability*change_cost)/acceptance``.
+        times ``calls*input_price`` from structured_attempt. Each effective cost is
+        ``(attempt_cost + change_probability*change_cost)/acceptance``.
 
         Assumptions: Descriptor price is the only baseline attempt-cost difference.
         Acceptance and change probabilities are supplied, constant rates; the same
@@ -432,7 +448,8 @@ class ToolkitGranularityModel(ForwardModel):
         --------
         >>> from mlsysim import Q_
         >>> from mlsysim.solvers import ToolkitGranularityModel
-        >>> result = ToolkitGranularityModel().solve(3, 10, 10, 2, Q_(0.01, "USD/token"), Q_(2, "USD"), 0.8, 0.1, 0.8, 0.2, Q_(5, "USD"))
+        >>> result = ToolkitGranularityModel().solve(
+        ...     3, 10, 10, 2, Q_(0.01, "USD/token"), Q_(2, "USD"), 0.8, 0.1, 0.8, 0.2, Q_(5, "USD"))
         >>> result.shell_attempt_cost < Q_(2, "USD")
         True
         """

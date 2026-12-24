@@ -1,4 +1,10 @@
-"""Imports that need an optional dependency, with an error that names the extra."""
+"""When a calculation needs SciPy.
+
+Call ``import_scipy`` where the calculation first needs a submodule. Deferring
+the import lets other calculations run without SciPy. The installation hint
+covers any missing module during that import. Check the original exception
+for the name of the module Python could not find.
+"""
 
 from importlib import import_module
 from types import ModuleType

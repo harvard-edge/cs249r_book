@@ -1,13 +1,20 @@
-"""Reinforcement learning from verifiable rewards: what a reward measures and what the loop costs.
+"""What a reward tells the learner and how much work it takes to obtain it.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on stated rates, counts, and durations: the share of an
-update's accepted rollouts that failed, binary rewards centered on a fixed
-baseline, a turn valued by forked continuations and the tokens forking costs,
-group-relative coefficients, the per-token push of length normalization, the
-rollouts one informative group costs, an all-pass rule over repeated trials,
-the room a ratio clip leaves, a sandbox slot's episode cycle, a group barrier,
-and a verifier pool. None models a trained network's learning dynamics.
+A rollout is one attempt to solve a task. The model writes tokens, may call tools, and
+submits an answer to a verifier. Start with RewardCompositionModel. A verifier can
+accept the wrong answer, and the learner sees the verdict.
+
+- RepeatedVerificationModel tests the cost of requiring several passes.
+- CenteredRewardModel and GroupCoefficientsModel compare an attempt with a baseline or
+  with its peers. LengthNormalizationModel and RatioClipModel show how that signal
+  reaches individual tokens.
+- ForkValueModel compares possible endings around a turn. ContinuationForkCostModel
+  counts the extra tokens those endings require.
+- RolloutStepBudgetModel counts attempts per mixed group. RolloutSlotCycleModel,
+  GroupBarrierModel and VerifierPoolModel track the resources occupied along the way.
+
+These calculations take success rates as inputs. They do not predict how the next update
+changes them.
 """
 
 from __future__ import annotations
@@ -56,14 +63,19 @@ def _ratio(a, b) -> float:
 
 
 class RewardCompositionModel(ForwardModel):
-    """
-    True and false accepts among one update's rollouts under an imperfect verifier.
+    """How many accepted answers are wrong on average.
 
-    ``tasks x group`` rollouts pass with probability ``p``; the verifier accepts
-    a pass with probability ``valid_accept_rate`` and a failure with
-    ``false_accept_rate``. Expected counts carry no rounding. The false share
-    is Bayes' rule over the accepts, so it moves with the policy's pass rate as
-    well as with the verifier.
+    **The question.** If the verifier rarely accepts mistakes, can mistakes still account
+    for much of the reward?
+
+    **The mix.** Separate correct attempts from incorrect ones. Multiply each count by its
+    chance of acceptance. Divide the accepted mistakes by all accepts to get the chance that
+    an accepted answer is wrong.
+
+    **A worked case.** Suppose 10% of attempts are correct. The verifier accepts 90% of
+    correct answers and 10% of mistakes. In 8 attempts each group contributes 0.72 accepts
+    on average. Half the rewards go to mistakes. An individual batch can look quite
+    different.
     """
 
     requires = ()
@@ -102,7 +114,9 @@ class RewardCompositionModel(ForwardModel):
 
         References
         ----------
-        Derivation: Multiply rollout counts by correctness prevalence and conditional acceptance probabilities. The false-accept share divides the false joint count by all accepts, which is Bayes conditioning on acceptance.
+        Derivation: Multiply rollout counts by correctness prevalence and conditional acceptance
+        probabilities. The false-accept share divides the false joint count by all accepts, which is
+        Bayes conditioning on acceptance.
 
         Examples
         --------
@@ -118,16 +132,19 @@ class RewardCompositionModel(ForwardModel):
             true_accepts=true_acc,
             false_accepts=false_acc,
             accepts=true_acc + false_acc,
+            # Condition on acceptance with failure as the event of interest.
             false_share=calc_pass_posterior(1 - pass_rate, false_accept_rate, valid_accept_rate),
         )
 
 
 class CenteredRewardModel(ForwardModel):
-    """
-    Binary terminal rewards centered on a fixed baseline: ``r - b``.
+    """How far each terminal reward lies above or below a shared baseline.
 
-    A positive baseline makes every failure's centered score negative, so the
-    update pushes every turn of a failed rollout down alike.
+    **The question.** Does a failed attempt receive a negative score?
+
+    Subtract the baseline from each reward. A failure scores below zero only when its reward
+    lies below the baseline. The gap between outcomes stays the same. Applying that score to
+    every turn gives no way to distinguish a useful opening from a bad final move.
     """
 
     requires = ()
@@ -160,7 +177,8 @@ class CenteredRewardModel(ForwardModel):
 
         References
         ----------
-        Derivation: Centering translates each reward by the same baseline; it changes signs relative to that baseline without changing the difference between rewards.
+        Derivation: Centering translates each reward by the same baseline; it changes signs relative
+        to that baseline without changing the difference between rewards.
 
         Examples
         --------
@@ -172,12 +190,19 @@ class CenteredRewardModel(ForwardModel):
 
 
 class ForkValueModel(ForwardModel):
-    """
-    One turn valued by forking ``k`` binary continuations before and after it.
+    """How much the estimated chance of success changes across a turn.
 
-    Each fork's sampled mean has standard error at most ``1 / (2 sqrt k)``;
-    the difference of two independent means at most ``sqrt 2`` times that. The
-    difference is resolved when its magnitude is at least twice that bound.
+    **The question.** Did a turn improve the odds of finishing correctly, or could sampling
+    explain the change?
+
+    **The comparison.** Generate independent endings from just before and just after the
+    turn. Subtract the earlier pass fraction from the later one. Binary outcomes vary most
+    when success and failure are equally likely. Use that worst case to bound each mean's
+    variance, then add the variances because the samples are independent.
+
+    In the example below the gain is 0.60 against a threshold of 0.14, twice the bound on
+    the difference's standard error. This is a rule of thumb. Reusing random draws across
+    forks changes the uncertainty.
     """
 
     requires = ()
@@ -210,7 +235,9 @@ class ForkValueModel(ForwardModel):
 
         References
         ----------
-        Derivation: A Bernoulli variance is at most one quarter; dividing by continuation count bounds each mean variance. Adding the two mean variances gives the comparison standard error.
+        Derivation: A Bernoulli variance is at most one quarter; dividing by continuation count
+        bounds each mean variance. Adding the two mean variances gives the comparison standard
+        error.
 
         Examples
         --------
@@ -236,11 +263,18 @@ class ForkValueModel(ForwardModel):
 
 
 class ContinuationForkCostModel(ForwardModel):
-    """
-    Tokens generated when ``branches`` continuations are forked at chosen turns.
+    """How many extra tokens it takes to try alternate endings.
 
-    Forking at every boundary costs ``1 + m (H - 1) / 2`` times the base
-    trajectory, which grows with the square of the horizon in tokens.
+    **The question.** Where is it most expensive to branch?
+
+    An early branch has almost the whole task left to generate. At each chosen boundary,
+    multiply the turns left by tokens per turn and by the branch count. Add those tokens to
+    the original run. Branching at every internal boundary makes total work grow
+    quadratically with the number of turns.
+
+    **A worked case.** In the example below, 40 original tokens become 160 generated tokens
+    across the original run and its branches. Reading the shared opening again can add time
+    even though it adds no generated tokens.
     """
 
     requires = ()
@@ -267,7 +301,7 @@ class ContinuationForkCostModel(ForwardModel):
 
         Notes
         -----
-        Equation: base=``H*a``; total=``base+sum(m*a*(H-b)`` for b in boundaries).
+        Equation: base=``H*a``; total=``base+sum(m*a*(H-b) for b in boundaries)``.
 
         Assumptions: Equal token cost per turn and fixed branch count at selected boundaries.
 
@@ -275,7 +309,9 @@ class ContinuationForkCostModel(ForwardModel):
 
         References
         ----------
-        Derivation: Each boundary retains its prefix and generates only the remaining turns for each branch. Adding those suffix lengths to the base transcript counts generated work without resending prefixes.
+        Derivation: Each boundary retains its prefix and generates only the remaining turns for each
+        branch. Adding those suffix lengths to the base transcript counts generated work without
+        resending prefixes.
 
         Examples
         --------
@@ -288,13 +324,19 @@ class ContinuationForkCostModel(ForwardModel):
 
 
 class GroupCoefficientsModel(ForwardModel):
-    """
-    Group-relative (GRPO) coefficients ``(r_i - mean) / (std + epsilon)`` of one group.
+    """How strongly each rollout scores relative to its group.
 
-    Every sampled token of rollout ``i`` carries coefficient ``i``. The
-    dispersion divisor (``G`` or ``G - 1``) and the stabilizer are part of the
-    objective; a lone pass in a group of ``G`` binary rewards gets
-    ``sqrt(G - 1)`` as epsilon goes to zero.
+    **The question.** What distinguishes a pass in a struggling group from a pass among
+    other successes?
+
+    **The comparison.** Subtract the group's mean reward. A rare pass sits farther above
+    that mean. Divide by the standard deviation plus a stabilizer to put the differences on
+    a common scale. Using the sample deviation increases the divisor for a group with varied
+    rewards, so the coefficients shrink.
+
+    In the example below the mean is 0.5 and the passing coefficient is 0.83. Every token in
+    that rollout receives the same coefficient. Its effect on the network also depends on
+    the gradient.
     """
 
     requires = ()
@@ -327,7 +369,8 @@ class GroupCoefficientsModel(ForwardModel):
 
         References
         ----------
-        Derivation: Subtracting the group mean yields centered rewards. Dividing by the chosen standard deviation plus stabilizer defines the normalized update coefficients.
+        Derivation: Subtracting the group mean yields centered rewards. Dividing by the chosen
+        standard deviation plus stabilizer defines the normalized update coefficients.
 
         Examples
         --------
@@ -342,12 +385,14 @@ class GroupCoefficientsModel(ForwardModel):
 
 
 class LengthNormalizationModel(ForwardModel):
-    """
-    Per-token push of two rollouts with the same coefficient under per-rollout averaging.
+    """How much weight each token gets when rollouts count equally.
 
-    Each rollout's loss is divided by its own length, so the shorter rollout's
-    tokens each move ``long / short`` times as far. A failure is pushed down
-    hardest when it is short, so failures drift long.
+    **The question.** Does equal weight per answer give equal weight per token?
+
+    Averaging each answer's loss spreads its coefficient across its own tokens. Divide the
+    longer length by the shorter to get the relative weight of a short answer's token. This
+    compares loss weights. Actual parameter changes also depend on what each token teaches
+    the model.
     """
 
     requires = ()
@@ -378,7 +423,8 @@ class LengthNormalizationModel(ForwardModel):
 
         References
         ----------
-        Derivation: Equal trajectory weight is divided among its tokens; the ratio of per-token weights is therefore the inverse ratio of trajectory lengths.
+        Derivation: Equal trajectory weight is divided among its tokens; the ratio of per-token
+        weights is therefore the inverse ratio of trajectory lengths.
 
         Examples
         --------
@@ -390,13 +436,18 @@ class LengthNormalizationModel(ForwardModel):
 
 
 class RolloutStepBudgetModel(ForwardModel):
-    """
-    One update's generated tokens and the rollouts spent per informative group.
+    """How many rollouts it takes to see both success and failure on the same task.
 
-    A group of ``G`` independent binary attempts at pass rate ``p`` carries
-    reward contrast with probability ``1 - p^G - (1 - p)^G``; a group without
-    it moves no weights, so each informative group costs ``G / P(contrast)``
-    rollouts (infinite at ``p = 0`` or ``p = 1``, where no group carries contrast).
+    **The question.** How much generation buys a comparison within a group?
+
+    **The tradeoff.** Larger groups cost more but are less likely to agree unanimously.
+    Subtract the probabilities of all passes and all failures from certainty. Divide group
+    size by the remaining probability to count attempts per mixed group, including the
+    groups spent waiting for one.
+
+    **A worked case.** In the example below an update generates 240 tokens. A group has an
+    87.5% chance of mixed outcomes, so a useful comparison costs 4.57 rollouts on average.
+    Similar mistakes across attempts can make this independent sampling estimate optimistic.
     """
 
     requires = ()
@@ -435,7 +486,8 @@ class RolloutStepBudgetModel(ForwardModel):
 
         References
         ----------
-        Derivation: Token volume multiplies tasks, rollouts, turns, and tokens per turn. Subtracting all-pass and all-fail group probabilities from one leaves groups with both outcomes.
+        Derivation: Token volume multiplies tasks, rollouts, turns, and tokens per turn. Subtracting
+        all-pass and all-fail group probabilities from one leaves groups with both outcomes.
 
         Examples
         --------
@@ -457,14 +509,18 @@ class RolloutStepBudgetModel(ForwardModel):
 
 
 class RepeatedVerificationModel(ForwardModel):
-    """
-    An all-pass rule over ``n`` independent trials of one candidate.
+    """How often repeated checks accept mistakes and reject correct answers.
 
-    Graded once, a group of ``G`` incorrect candidates holds at least one false
-    pass with probability ``1 - (1 - q_bad)^G``. Requiring all ``n`` trials to
-    pass accepts an incorrect candidate with ``q_bad^n`` and rejects a correct
-    one with ``1 - q_good^n``. Stopping at the first failed trial runs
-    ``sum_{j<n} q^j`` trials on average.
+    **The question.** What does requiring every trial to pass buy?
+
+    **The tradeoff.** An incorrect answer must get lucky repeatedly. A correct answer can
+    lose on any trial. Multiply independent pass probabilities for the final verdict. For
+    work, count a trial only if all earlier checks passed.
+
+    **A worked case.** In the example below repeated checks accept 1% of wrong answers but
+    reject 19% of correct ones. The separate group probability describes a single check per
+    wrong answer. Repeating a verifier that always misses the same defect offers no such
+    protection.
     """
 
     requires = ()
@@ -499,7 +555,9 @@ class RepeatedVerificationModel(ForwardModel):
 
         References
         ----------
-        Derivation: Independent pass probabilities multiply across required trials. For early rejection, trial j is reached only after the preceding trials pass, so summing those survival probabilities gives expected work.
+        Derivation: Independent pass probabilities multiply across required trials. For early
+        rejection, trial j is reached only after the preceding trials pass, so summing those
+        survival probabilities gives expected work.
 
         Examples
         --------
@@ -507,6 +565,7 @@ class RepeatedVerificationModel(ForwardModel):
         >>> result.incorrect_accepted < 0.1
         True
         """
+        # Unit trial costs make expected cost equal the expected number of checks.
         ones = [1.0] * trials
         e_bad, _ = calc_short_circuit_cost([incorrect_pass] * trials, ones)
         e_good, _ = calc_short_circuit_cost([correct_pass] * trials, ones)
@@ -520,11 +579,15 @@ class RepeatedVerificationModel(ForwardModel):
 
 
 class RatioClipModel(ForwardModel):
-    """
-    The probability ceiling a symmetric ratio clip ``1 +/- epsilon`` sets on one token.
+    """Where the upper ratio clip takes effect for a token.
 
-    A dominant token's ceiling can exceed 1 (the clip does not bind), while a
-    rare token may rise only ``epsilon p`` per update.
+    **The question.** How far can a token's probability rise before clipping changes the
+    objective?
+
+    Multiply its old probability by the upper ratio. A rare token reaches that point after a
+    smaller absolute rise than a common token. If the threshold exceeds certainty, no valid
+    probability reaches it. The optimizer can move past a reachable threshold because
+    clipping limits a term in the objective, not the update itself.
     """
 
     requires = ()
@@ -555,7 +618,8 @@ class RatioClipModel(ForwardModel):
 
         References
         ----------
-        Derivation: Multiplying the original probability by the upper ratio clip gives its clipped ceiling; subtracting the original probability gives the permitted absolute rise.
+        Derivation: Multiplying the original probability by the upper ratio clip gives its clipped
+        ceiling; subtracting the original probability gives the rise to the clipping point.
 
         Examples
         --------
@@ -568,12 +632,16 @@ class RatioClipModel(ForwardModel):
 
 
 class RolloutSlotCycleModel(ForwardModel):
-    """
-    A sandbox slot running one episode at a time, under a cold and a snapshot reset.
+    """How many episodes a sandbox can run with a cold reset or a snapshot.
 
-    Each episode is ``decisions x (model + tool)`` plus an assessment, then a
-    reset. Capacity is ``slots / cycle``. Faster resets raise capacity only by
-    the reset's share of the cycle (Amdahl's law); the work floor remains.
+    **The question.** Will restoring a snapshot free enough time to run more episodes?
+
+    **The cycle.** A slot stays occupied while the model decides, the tool runs, the
+    verifier assesses the result and the sandbox resets. Divide the slot count by that full
+    cycle time. A snapshot shortens only the last part.
+
+    In the example below, halving reset time shortens the cycle from 12 s to 11 s. The other
+    10 s remain even with an instant reset. Overlapping tool calls would change that floor.
     """
 
     requires = ()
@@ -623,12 +691,14 @@ class RolloutSlotCycleModel(ForwardModel):
 
         References
         ----------
-        Derivation: Serial model and tool stages accumulate over turns, then assessment and reset extend the cycle. Dividing available slots by cycle duration gives the capacity bound.
+        Derivation: Serial model and tool stages accumulate over turns, then assessment and reset
+        extend the cycle. Dividing available slots by cycle duration gives the capacity bound.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> result = RolloutSlotCycleModel().solve(2, 3, Q_("1 s"), Q_("2 s"), Q_("1 s"), Q_("2 s"), Q_("1 s"))
+        >>> result = RolloutSlotCycleModel().solve(
+        ...     2, 3, Q_("1 s"), Q_("2 s"), Q_("1 s"), Q_("2 s"), Q_("1 s"))
         >>> result.snapshot_cycle < result.cold_cycle
         True
         """
@@ -651,11 +721,14 @@ class RolloutSlotCycleModel(ForwardModel):
 
 
 class GroupBarrierModel(ForwardModel):
-    """
-    A synchronous group whose step waits for its slowest member.
+    """How long a group holds its slots and how much of that time goes unused.
 
-    Every slot is held until the barrier, so the reserved slot time is
-    ``G x max`` and the busy share is ``mean / max``.
+    **The question.** What does a slow rollout cost the rest of its group?
+
+    All members start together and keep their slots until the last finishes. The mean
+    duration divided by the longest gives the busy fraction. In the example below, 25% of
+    reserved time goes unused. A scheduler that starts new work in finished slots can
+    reclaim that time.
     """
 
     requires = ()
@@ -684,7 +757,9 @@ class GroupBarrierModel(ForwardModel):
 
         References
         ----------
-        Derivation: A barrier releases at the longest latency. Each shorter member idles for the difference; summing those differences and dividing by total reserved slot-time gives idle share.
+        Derivation: A barrier releases at the longest latency. Each shorter member idles for the
+        difference; summing those differences and dividing by total reserved slot-time gives idle
+        share.
 
         Examples
         --------
@@ -702,12 +777,18 @@ class GroupBarrierModel(ForwardModel):
 
 
 class VerifierPoolModel(ForwardModel):
-    """
-    Verification workers for a stationary stream of completed trajectories.
+    """How many workers can keep up with a stream of verification requests.
 
-    By Little's law the busy workers are the arrival rate times the service
-    time per trajectory (every trial executes in this sizing case); the pool
-    is that demand over the target utilization, rounded up.
+    **The question.** How large a pool keeps average utilization below the chosen target or
+    at it?
+
+    **The method.** Each arrival occupies a worker for the sum of its trial times. Multiply
+    by arrivals per second to find the average number busy. Divide by the target busy
+    fraction and round up because workers come in whole units.
+
+    **A worked case.** The example below keeps 2 workers busy on average and calls for 3 to
+    leave spare capacity. Every trial runs here. Stopping on failure can lower demand, while
+    bursts can still produce a queue.
     """
 
     requires = ()
@@ -746,7 +827,8 @@ class VerifierPoolModel(ForwardModel):
 
         References
         ----------
-        Derivation: Arrival rate times trials per arrival times trial duration gives offered busy-slot demand. Divide by the utilization target and round up to obtain an integer pool size.
+        Derivation: Arrival rate times trials per arrival times trial duration gives offered busy-
+        slot demand. Divide by the utilization target and round up to obtain an integer pool size.
 
         Examples
         --------
