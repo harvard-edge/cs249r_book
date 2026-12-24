@@ -208,7 +208,7 @@ class StoppingBudgetModel(ForwardModel):
             if jerk is not None and approach_speed is None:
                 # Above a^2/j the S-curve root solves v^2/(2a) + b v - room = 0 with
                 # b = delay + a/(2j): v = a (sqrt(b^2 + 2 room / a) - b).
-                if out["speed_ceiling"] >= out["jerk_plateau_speed"]:
+                if at_most(out["jerk_plateau_speed"], out["speed_ceiling"]):
                     lead = (delay + deceleration / (2 * jerk)).to(ureg.second)
                     out.update(ceiling_lead_time=lead,
                                ceiling_root=((lead ** 2 + 2 * room / deceleration) ** 0.5).to(ureg.second))

@@ -161,3 +161,12 @@ def test_every_result_type_survives_json():
         text = result.model_dump_json()
         assert type(result).model_validate_json(text).model_dump_json() == text, source
     assert len(checked) > 200
+
+
+def test_a_compressed_model_exactly_on_its_limits_is_accepted():
+    # 0.1 + 0.2 evaluates to 0.30000000000000004.
+    r = CompressionModel().candidate(
+        Models.Language.Llama3_8B, Hardware.Cloud.H100, target_bitwidth=8,
+        accuracy_delta=-(0.1 + 0.2), max_accuracy_drop=0.3,
+    )
+    assert r.feasible

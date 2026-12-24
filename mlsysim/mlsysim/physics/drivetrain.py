@@ -18,6 +18,7 @@ Drives (CRC Press, 2010).
 
 from __future__ import annotations
 
+from mlsysim.core._rounding import at_most
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_positive, validate_nonnegative
 
@@ -417,7 +418,7 @@ def calc_braking_limits(
         ceilings["tip-over"] = a_tip
     binding = min(ceilings, key=lambda k: ceilings[k].to(_MPS2).magnitude)
     a_adm = ceilings[binding]
-    passes = a_tip is not None and all(c >= deceleration for c in ceilings.values())
+    passes = a_tip is not None and all(at_most(deceleration, c) for c in ceilings.values())
     return {
         "a_traction": a_trac,
         "a_torque": torque["a_max"],

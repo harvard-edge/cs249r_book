@@ -35,7 +35,7 @@ from ..results import (
     ExponentialRareEventResult,
     DiagnosticCoverageResult,
 )
-from ...core._rounding import ceil_count
+from ...core._rounding import at_most, ceil_count
 from ...core.types import Quantity
 from ...core.units import ureg
 from ...physics.constants import COPPER_TEMPERATURE_COEFFICIENT, COPPER_COEFFICIENT_REFERENCE_TEMPERATURE
@@ -651,7 +651,7 @@ class ThermalBurstModel(ForwardModel):
                 f"limit {limit} must lie between ambient {ambient} and the burst asymptote {t_inf:~P}."
             )
         # A rated equilibrium at or above the limit leaves no burst time.
-        hot = 0 * ureg.second if t_eq >= limit.to(_K) else calc_first_order_time_to_temperature(t_eq, limit, t_inf, tau)
+        hot = 0 * ureg.second if at_most(limit.to(_K), t_eq) else calc_first_order_time_to_temperature(t_eq, limit, t_inf, tau)
         hot_cut = 1 - _ratio(hot, cold)
         p_avg = ((ceiling.to(_K) - amb) / thermal_resistance).to(ureg.watt)
         duty = _ratio(p_avg, p_burst)

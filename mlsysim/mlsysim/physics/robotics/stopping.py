@@ -267,7 +267,7 @@ def _scurve_stop_si(v, a, j):
     if v <= 0.0:
         return 0.0, 0.0
     # The ramps alone remove speed a * (a / j), the area under both triangles.
-    if v >= a * a / j:
+    if at_most(a * a / j, v):
         # Trapezoidal acceleration: ramp to a in a/j, hold, ramp back to zero.
         t = v / a + a / j
     else:

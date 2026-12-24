@@ -19,6 +19,7 @@ from ..results import (
     CompressionSweepResult,
 )
 from ...core.types import Quantity
+from ...core._rounding import exceeds
 from ...core.units import BITS_PER_BYTE, resolve_precision
 from ...models.types import Workload
 from ...hardware.types import HardwareNode
@@ -393,19 +394,19 @@ class CompressionModel(ForwardModel):
         )
 
         violations: List[str] = []
-        if size_limit is not None and result.compressed_size_gb.to("GB").magnitude > size_limit.to("GB").magnitude:
+        if size_limit is not None and exceeds(result.compressed_size_gb, size_limit):
             violations.append(
                 f"model_size: {result.compressed_size_gb.to('MB').magnitude:.3g} MB exceeds "
                 f"{size_limit.to('MB').magnitude:.3g} MB"
             )
         # A measured curve can sit above its baseline (a positive delta), and a gain is not a drop.
         accuracy_drop = max(0.0, -result.estimated_accuracy_delta)
-        if max_accuracy_drop is not None and accuracy_drop > max_accuracy_drop:
+        if max_accuracy_drop is not None and exceeds(accuracy_drop, max_accuracy_drop):
             violations.append(
                 f"quality: accuracy drop {accuracy_drop:.3g} exceeds "
                 f"{max_accuracy_drop:.3g}"
             )
-        if min_speedup is not None and result.inference_speedup < min_speedup:
+        if min_speedup is not None and exceeds(min_speedup, result.inference_speedup):
             violations.append(
                 f"speedup: {result.inference_speedup:.3g}x is below required {min_speedup:.3g}x"
             )
