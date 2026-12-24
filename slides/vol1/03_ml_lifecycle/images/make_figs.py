@@ -332,7 +332,7 @@ def roc_real(step):
                 y += dash_px + gap_px
     if step >= 3:
         cx, cy = roc_px(*CLINIC_POINT, k)
-        r = 34
+        r = 66
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=red, outline='white', width=8)
     # Clear the leftover inset connector lines and tick stubs outside the axes,
     # then name both axes, which the cropped inset leaves unlabeled.

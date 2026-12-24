@@ -3,8 +3,8 @@
 % Scaling Machine Learning Systems (Volume II), Chapter 8
 % =============================================================================
 % Thesis: a scheduler first finds the allocations a job can run on and only
-% then divides them fairly; most lost capacity is a mismatch between policy
-% and hardware rather than a defect in the scheduling algorithm.
+% then divides them fairly; a policy that no longer fits
+% the hardware can leave capacity idle.
 % Running case: the 175B reference job (1,024-GPU pretraining gang, 64-GPU
 % fine-tuning run, 64-GPU elastic replica). Hook and synthesis: the chapter's
 % 1,024-GPU heterogeneous cluster (Example 8.4).
@@ -70,7 +70,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   Most of the recoveries in Lecture 7 assumed that a spare node was ready and that the job already held its GPUs. On a shared cluster, dozens of jobs want the same machines, and a scheduler decides which of them get their GPUs. The order of its work matters. It first finds the GPUs on which a job could run, and only then divides them fairly.
 }
-\mlsystitle{Fleet Orchestration}{A scheduler first finds the allocations a job can run on, then shares them fairly; most lost capacity is a policy that no longer fits the hardware.}{cover_fleet_orchestration_blueprint.png}
+\mlsystitle{Fleet Orchestration}{A scheduler first finds the allocations a job can run on, then shares them fairly; policies that no longer fit the hardware can leave GPUs idle.}{cover_fleet_orchestration_blueprint.png}
 
 \begin{frame}{Why do 50 jobs wait beside idle GPUs?}
   \mlsysactivity{Diagnose}{2 min}
@@ -162,7 +162,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Queue time comes before every training step, so we begin there. This section looks at what a scheduler must decide before a job starts. It shows why a large training job must receive all of its GPUs together, and how smaller jobs can still run while it waits.
+  Queue time comes before the first training step, so we begin there. This section looks at what a scheduler must decide before a job starts. It shows why a rigid training job must receive all of its GPUs together, and how smaller jobs can still run while it waits.
 }
 \mlsysdivider{What must a scheduler decide before any job runs?}{Fleet Orchestration, \S8.1, \S8.2, \S8.4.3, \S8.5}
 \section{Admission}
@@ -234,7 +234,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \centering
   \mlsyssteps[width=0.94\textwidth,height=4.5cm,keepaspectratio]{gang_step}{3}\\[0.1cm]
   \uncover<2->{\small Would raising the priority of J1 break the stall?}
-  \mlsyscredit{Fleet Orchestration, \S8.4.3 and figure 4 (interactive Explore figure: Gang Scheduling Deadlock); Example 8.1 (Sigler 2021, OpenAI).}
+  \mlsyscredit{Fleet Orchestration, \S8.4.3 and figure 4 (interactive Explore figure: The Distributed Deadlock); Example 8.1 (Sigler 2021, OpenAI).}
   \note{%
     \mlsysnotemeta{3 min}{Core}%
     Admission checks the whole group of GPUs, and a small pool shows why it must. The pool has 8 GPUs, and each of the two jobs needs all 8. On the left, the scheduler hands out GPUs one by one, and each job ends up with 4. Each now waits for the GPUs that the other one holds. Neither can take a step, and neither will let go. OpenAI described this risk in 2021, when it scaled its Kubernetes clusters to 7,500 nodes (Sigler). Would raising the priority of J1 break the stall?
@@ -399,7 +399,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
   \renewcommand{\arraystretch}{1.22}
   \begin{tabular}{@{}P{1.9cm}P{4.1cm}P{3.4cm}P{3.9cm}@{}}\toprule
     \textbf{Scheduler} & \textbf{Signal} & \textbf{Goal} & \textbf{Requires}\\\midrule
-    Tiresias & GPU-hours used so far & mean completion time & accounting logs only\\
+    Tiresias & GPU-hours used so far & mean completion time & accounting, reprioritization\\
     Gandiva & iteration boundaries & utilization & profiling, time slicing\\
     Themis & finish time vs.\ fair share & worst-case fairness & finish-time estimates\\
     \textcolor{mlsysaccent}{\textbf{Pollux}} & speed $\times$ learning progress & cluster goodput & adjustable batch size\\\bottomrule
@@ -414,7 +414,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 
     Pollux also considers how much the model learns from each example. Lecture 6 showed that beyond some batch size, each added example teaches less. Pollux therefore adjusts batch size and GPUs together, to raise speed multiplied by learning progress, which it calls goodput.
 
-    The last column shows what each idea requires. A cluster that keeps only accounting logs can support only the first.
+    The last column shows what each idea requires. Tiresias needs the least: accounting records and a queue whose priorities can change.
 
     \notecue{Watch for}{The Pollux result comes from one testbed and trace. Test a policy on the cluster that will use it.}
   }
@@ -734,7 +734,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 
 \begin{frame}{Takeaways}
   \begin{takerows}{5}
-  \take{Admission}{A large job should receive all of its GPUs at once or hold none of them.}{\takepic{\foreach \y in {0.03,0.52} {\draw[RedLine,fill=RedL,line width=1pt] (0.05,\y) rectangle ++(1.1,0.45); \begin{scope}\clip (0.05,\y) rectangle ++(1.1,0.45); \foreach \k in {0,0.22,...,1.5} \draw[RedLine,line width=0.7pt] (\k-0.4,\y) -- ++(0.45,0.45);\end{scope}}
+  \take{Admission}{A rigid job should receive all of its GPUs at once or hold none of them.}{\takepic{\foreach \y in {0.03,0.52} {\draw[RedLine,fill=RedL,line width=1pt] (0.05,\y) rectangle ++(1.1,0.45); \begin{scope}\clip (0.05,\y) rectangle ++(1.1,0.45); \foreach \k in {0,0.22,...,1.5} \draw[RedLine,line width=0.7pt] (\k-0.4,\y) -- ++(0.45,0.45);\end{scope}}
 \foreach \x/\n in {1.45/J1,2.02/J2} {\draw[BlueLine,fill=BlueL,line width=1pt] (\x,0.03) rectangle ++(0.52,0.94); \node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (\x+0.26,0.5) {\n};}}}
   \take{Fairness}{A team's share is fair only if its jobs can run on the GPUs it receives.}{\takepic{\draw[RedLine,fill=RedL,dashed,line width=1pt] (0.28,0.79) rectangle (2.32,0.98);
 \foreach \r/\a/\b in {0/6/7,1/2/5,2/0/4} \foreach \c in {0,...,7} {\pgfmathtruncatemacro{\f}{(\c==\a)||(\c==\b)} \ifnum\f=1 \draw[midgray!70,densely dotted,line width=0.6pt] (0.29+0.257*\c,0.53-0.25*\r) rectangle ++(0.21,0.19); \else \draw[BlueLine,fill=BlueL,line width=0.8pt] (0.29+0.257*\c,0.53-0.25*\r) rectangle ++(0.21,0.19); \fi}}}
@@ -743,7 +743,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 \draw[OrangeLine,line width=1.1pt] (0.38,0.52) -- (0.79,0.84) -- (1.2,0.52); \draw[OrangeLine,fill=OrangeL,line width=0.9pt,rounded corners=1pt] (0.57,0.78) rectangle (1.01,0.98);
 \foreach \x in {0.5,0.91} \foreach \y in {0.08,0.29} \draw[RedLine,fill=RedLine!55,line width=0.9pt] (\x,\y) rectangle ++(0.165,0.17);
 \fill[GreenLine] (1.82,0.03) rectangle ++(0.27,0.1); \fill[RedLine] (2.22,0.03) rectangle ++(0.27,0.94); \draw[midgray,line width=0.8pt] (1.72,0.03) -- (2.58,0.03);}}
-  \take{Interruption}{Stopping a job costs the work since its last checkpoint plus the time to restart.}{\takepic{\fill[RedLine] (0.05,0.25) rectangle (1.888,0.75); \fill[VioletLine] (1.888,0.25) rectangle (2.255,0.75); \fill[GreenLine] (2.255,0.25) rectangle (2.305,0.75); \fill[OrangeLine] (2.305,0.25) rectangle (2.55,0.75);
+  \take{Interruption}{A forced stop costs the work since its last checkpoint plus the time to restart.}{\takepic{\fill[RedLine] (0.05,0.25) rectangle (1.888,0.75); \fill[VioletLine] (1.888,0.25) rectangle (2.255,0.75); \fill[GreenLine] (2.255,0.25) rectangle (2.305,0.75); \fill[OrangeLine] (2.305,0.25) rectangle (2.55,0.75);
 \node[font=\tiny\bfseries,text=white,inner sep=0pt] at (0.97,0.5) {15 min lost}; \node[font=\tiny,text=VioletLine,inner sep=0pt] at (2.1,0.9) {relaunch};}}
   \take{Utilization}{When GPUs sit idle beside a queue, check the rules before buying hardware.}{\takepic{\foreach \y/\a/\b in {0.69/0.95/0.89,0.355/0.64/0.88,0.02/0/0.71} {\fill[midgray] (0.05,\y+0.14) rectangle ++(2.3*\a,0.13); \fill[GreenLine] (0.05,\y) rectangle ++(2.3*\b,0.13);} \node[font=\tiny,text=GreenLine,inner sep=0pt,anchor=west] at (1.75,0.085) {new rules};
 \draw[midgray,line width=0.8pt] (0.05,-0.02) -- (0.05,1);}}
@@ -778,7 +778,7 @@ $\Tstep(N) = \dfrac{\Tcomp}{N} + \underbrace{\Tcomm(N)}_{\text{placement}} + \un
 \begin{frame}{Further reading}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.06cm}
-    \item \textbf{Explore:} \emph{Gang Scheduling Deadlock} (\S8.4.3) on mlsysbook.ai/vol2/.
+    \item \textbf{Explore:} \emph{The Distributed Deadlock (Hold and Wait)} (\S8.4.3) on mlsysbook.ai/vol2/.
     \item Ghodsi et al., ``Dominant Resource Fairness,'' NSDI 2011; Burns et al., ``Borg, Omega, and Kubernetes,'' CACM 2016.
     \item Hu et al., ``Characterization of LLM Development in the Datacenter,'' NSDI 2024 (AcmeTrace).
     \item Qiao et al., ``Pollux,'' OSDI 2021: allocation coupled to batch size.

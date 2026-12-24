@@ -321,7 +321,7 @@ def faults():
         s.save(f'faults_step{k}')
 
 def ladder():
-    lv = [('Self-report', "the agent's own account", '“The fix is working perfectly.”'), ('Static analysis', 'types and structure, no run', '(not used in this run)'), ('Visible tests', 'cases the agent can read', 'pytest test_ndarithmetic.py'), ('Sealed tests', 'withheld: 1 new, 179 old tests', 'test_nddata_bitmask_arithmetic'), ('Formal proof', 'meets a written specification', '(not used)')]
+    lv = [('Self-report', "the agent's own account", '“The fix is working perfectly.”'), ('Static analysis', 'types and structure, no run', '(not used in this run)'), ('Visible tests', 'cases the agent can read', 'pytest test_ndarithmetic.py'), ('Sealed tests', '1 withheld test, 179 existing tests', 'test_nddata_bitmask_arithmetic'), ('Formal proof', 'meets a written specification', '(not used)')]
     for k in (1, 2):
         s = Svg(900, 360)
         for i, (name, what, ex) in enumerate(lv):

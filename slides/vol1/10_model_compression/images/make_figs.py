@@ -484,7 +484,7 @@ for step in (1, 2, 3):
         if step == 2:
             body += text(758, 256, 'W(1,2) × X2 adds +24 to Y1', 19, C['compute'], 'bold', 'middle')
         else:
-            body += text(758, 256, '54 vs. 81 MACs (3 skipped)', 19, C['data'], 'bold', 'middle')
+            body += text(744, 256, '54 vs. 81 MACs (3 tiles skipped)', 19, C['data'], 'bold', 'middle')
 
     svg(out / f'blocksparse_step{step}.svg', 900, 272, body)
 mlp_rows = [dict(label='MLP block', value=8.0, color='compute', text='8d²: about 2/3'), dict(label='Attention\nprojections', value=4.0, color='memory', text='4d²: about 1/3'), dict(label='LayerNorm', value=0.05, color='neutral', text='almost none')]
@@ -511,11 +511,17 @@ fx = [_yr(r['date']) for r in _front] + [2025.6]
 fy = [r['parameters'] for r in _front] + [_front[-1]['parameters']]
 ax.step(fx, fy, where='post', color=C['danger'], lw=2.2, zorder=4)
 # Only the ends and the first big step are named, where the label covers no point.
-labels = {'Gopher 280B': (24, 5, 'left'), 'Chinchilla 70B': (0, -15, 'center'), 'Qwen3-1.7B-Base': (4, -17, 'right')}
+labels = {'Gopher 280B': (30, 4, 'left'), 'Chinchilla 70B': (0, -15, 'center'), 'Qwen3-1.7B-Base': (-34, -20, 'right')}
 for _r in _front:
     if _r['model'] in labels:
         dx, dy, ha = labels[_r['model']]
-        ax.annotate(_r['model'].replace('LLAMA', 'Llama').replace('Qwen3-1.7B-Base', 'Qwen3 1.7B'), (_yr(_r['date']), _r['parameters']), xytext=(dx, dy), textcoords='offset points', fontsize=11, fontweight='bold', color=C['danger'], ha=ha, zorder=5, bbox=dict(facecolor='white', alpha=0.0, edgecolor='none', pad=0.4))
+        leader = None
+        if ha != 'center':
+            anchor = (0, 0.4) if ha == 'left' else (1, 0.8)
+            leader = dict(arrowstyle='-', color=C['danger'], lw=0.8, relpos=anchor, shrinkB=3)
+            if ha == 'left':
+                leader['connectionstyle'] = 'angle3,angleA=0,angleB=60'
+        ax.annotate(_r['model'].replace('LLAMA', 'Llama').replace('Qwen3-1.7B-Base', 'Qwen3 1.7B'), (_yr(_r['date']), _r['parameters']), xytext=(dx, dy), textcoords='offset points', arrowprops=leader, fontsize=11, fontweight='bold', color=C['danger'], ha=ha, zorder=5, bbox=dict(facecolor='white', alpha=0.0, edgecolor='none', pad=0.4))
 ax.text(2021.55, 140000000.0, 'Blue: MMLU ≥ 60%.  Gray: below.', fontsize=11, color=C['memory'])
 ax.set_yscale('log')
 ax.set_ylim(100000000.0, 1000000000000.0)

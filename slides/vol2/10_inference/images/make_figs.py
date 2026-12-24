@@ -330,7 +330,7 @@ def paging(k):
     ax.text(16.25, 2.25, f'{len(used)} of 16 slots\nhold tokens', va='center', fontsize=10.5, color=C['danger'], fontweight='bold')
     if k >= 2:
         ax.text(-0.3, 0.95, 'Pages of\n4 slots', ha='right', va='center', fontsize=11, fontweight='bold')
-        layout = ['A', 'B', 'A', 'B', 'C', '', 'C', 'D']
+        layout = ['A', 'B', '', 'B', 'C', '', 'C', 'D']
         fill = {'A': 3, 'B': 5, 'C': 6, 'D': 2}
         seen = {}
         for b, who in enumerate(layout):
@@ -345,7 +345,7 @@ def paging(k):
                 ax.add_patch(Rectangle((x0 + j * 0.45, 0.6), 0.42, 0.7, facecolor=C['data'] if filled else 'white', edgecolor=C['data'], lw=1.0))
             if who:
                 ax.text(x0 + 0.9, 1.4, who, ha='center', fontsize=10.5, fontweight='bold', color=C['data'])
-        ax.text(16.25, 0.95, 'waste ≤ one\npartly filled page', va='center', fontsize=10.5, color=C['data'], fontweight='bold')
+        ax.text(16.25, 0.95, 'At most one\npartly filled page\nper sequence', va='center', fontsize=10.5, color=C['data'], fontweight='bold')
     if k >= 3:
         ax.text(-0.3, -0.35, 'Shared\nprefix', ha='right', va='center', fontsize=11, fontweight='bold')
         shared_layout = [('P', 4, 'compute'), ('P', 4, 'compute'), ('U1', 3, 'data'), ('U2', 4, 'data'), ('U2', 1, 'data'), ('U3', 3, 'data'), ('', 0, 'data'), ('', 0, 'data')]
@@ -498,7 +498,7 @@ def disagg():
         ax.set_xticklabels(['25', '50', '100'])
         ax.set_xlabel('tok/s per user, at least')
         ax.set_title(lab, fontsize=13, fontweight='bold', loc='left')
-        ax.set_xlim(-0.85, 5.05)
+        ax.set_xlim(-1.02, 5.05)
         ax.minorticks_off()
     axs[0].set_ylabel('top tok/s per GPU')
     axs[1].text(0.55, 0.93, 'split pools', transform=axs[1].transAxes, color=C['network'], fontsize=11, fontweight='bold')
@@ -515,7 +515,7 @@ def tp(k):
     ax.text(at / 2, 1, 'attn 12', ha='center', va='center', color='white', fontsize=11, fontweight='bold')
     ax.text(at + ff / 2, 1, 'FFN 18', ha='center', va='center', fontsize=11, fontweight='bold')
     ax.text(at + ff + 0.5, 1, '30 ms', va='center', fontsize=12, fontweight='bold')
-    ax.text(-0.5, 1, '1 GPU', ha='right', va='center', fontsize=12, fontweight='bold')
+    ax.text(-0.5, 1, 'Serial reference', ha='right', va='center', fontsize=12, fontweight='bold')
     if k >= 2:
         ax.barh(0, at8, color=C['compute'], height=0.55)
         ax.barh(0, ar, left=at8, color=C['network'], height=0.55)
@@ -658,7 +658,23 @@ def traffic():
     a2.set_ylim(0, per.max() * 1.35)
     sp.save(fig, out / 'traffic.svg')
 traffic()
-sp.hbars(out / 'quota.svg', [('no quota', 45.0, 'danger', '22 to 45 ms'), ('quota at 120 QPS', 15.0, 'data', '15 ms')], 'ms', log=False, size=(3.0, 1.5), fontsize=15, xlabel="other tenants' p99 (ms); SLO 50 ms")
+
+def quota():
+    fig, ax = plt.subplots(figsize=(2.2, 1.5))
+    for y, label, value, color, text in [
+        (1, 'No quota\nPool-wide p99', 45.0, 'danger', '22 to 45 ms'),
+        (0, "Quota at 120 QPS\nOther tenants' p99", 15.0, 'data', '15 ms'),
+    ]:
+        ax.barh(y, value, height=0.62, color=C[color])
+        ax.text(-2, y, label, ha='right', va='center', fontsize=15, fontweight='bold', color=C['text'])
+        ax.text(value + 2, y, text, va='center', fontsize=15, fontweight='bold', color=C[color])
+    ax.set_xlim(0, 50)
+    ax.set_ylim(-0.6, 1.6)
+    ax.set_yticks([])
+    ax.spines['left'].set_visible(False)
+    ax.set_xlabel('Latency (ms), 50 ms SLO')
+    sp.save(fig, out / 'quota.svg')
+quota()
 
 def breaker(k):
     fig, ax = plt.subplots(figsize=(5.6, 2.2))

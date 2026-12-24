@@ -204,7 +204,11 @@
     \uncover<3->{\draw[flow] (py.south -| a) -- (a); \draw[flow] (a) -- (acc.north -| a);
       \node[font=\small\bfseries, text=GreenLine] at (4.65,-1.35) {efficiency $\etahw$};}
   \end{tikzpicture}\\[0.3cm]
-  \uncover<4->{\normalsize $T = \dfrac{\Dvol}{\BW} + \dfrac{O}{\Rpeak \cdot \etahw} + \Llat$\qquad the model fixes $O$; the framework shapes the rest.}
+  \uncover<4->{\normalsize $T = \dfrac{\Dvol}{\BW} + \dfrac{O}{\Rpeak \cdot \etahw} + \Llat$\qquad
+    \begin{tabular}{@{}l@{}}
+      the model fixes forward $O$;\\
+      the framework shapes the rest.
+    \end{tabular}}
   \mlsyscredit{ML Frameworks, \S7.1 and table 1.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
@@ -212,7 +216,7 @@
 
     The first is execution, which is when each operation runs. It mainly affects $L_{\text{lat}}$, the fixed overhead paid before useful work begins. The second is differentiation, which is what training must keep for its gradients. It mainly affects $D_{\text{vol}}$, the bytes moved. The third is abstraction, which is the choice of kernel and device. It mainly affects $\eta_{\text{hw}}$, the fraction of the hardware's peak speed that we actually get.
 
-    These are the terms of the iron law from Lecture 1, written at the bottom. The model fixes only $O$, the number of arithmetic operations. The framework shapes the rest, so the same model can run at very different speeds.
+    These are the terms of the iron law from Lecture 1, written at the bottom. The model fixes only the forward $O$, its count of arithmetic operations. The framework shapes the rest, so the same model can run at very different speeds.
 
     \notecue{Watch for}{The three links are not strict. Combining several operations into one kernel, for example, reduces both overhead and bytes moved.}
   }
@@ -260,7 +264,7 @@
   \mlsyscredit{ML Frameworks, Example 7.1. TinyTorch module 01 builds eager tensor operations like these.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    The simplest way to run a program is to do each line as soon as Python reaches it. This is called eager execution, and it is how PyTorch works by default. When Python reaches \texttt{y = x * 2}, the framework launches a multiply right away, and \texttt{y} holds real numbers before the next line begins. That is why \texttt{print(y)} works. A debugger works for the same reason, and so does a Python \texttt{if} that tests \texttt{y}.
+    The simplest way to run a program is to do each line as soon as Python reaches it. This is called eager execution, and it is how PyTorch works by default. When Python reaches \texttt{y = x * 2}, the framework launches a multiply right away, and \texttt{y} refers to the result, even if the device is still computing it. \texttt{print(y)} works because Python waits for the numbers. A debugger works for the same reason, and so does a Python \texttt{if} that tests \texttt{y}.
 
     You will build tensors that behave this way in the first TinyTorch module.
 
@@ -461,7 +465,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We have seen that eager execution is convenient and that it hides the program from the compiler. Now we put a price on it. Lecture 5 mentioned that every small operation costs the host CPU a fixed amount of time. This section measures that cost and shows when it leaves a fast accelerator with nothing to do.
 }
-\mlsysdivider{Why does a fast accelerator sit idle waiting for Python?}{ML Frameworks, \S7.1, \S7.3.4, \S7.3.6, \S7.3.7}
+\mlsysdivider{Why does a fast accelerator sit idle waiting for Python?}{ML Frameworks, \S7.1, \S7.3.6, \S7.3.7}
 \section{Overhead}
 
 \begin{frame}{Predict: how long does the host take per token?}
@@ -485,7 +489,7 @@
   \vspace{0.7cm}
   \centering
   \uncover<2->{\normalsize $576 \times 15$\,\textmu s $=$ 8.6 ms of host work for a 0.9 ms read.}
-  \mlsyscredit{ML Frameworks, \S7.1. The per-kernel costs are the chapter's illustrative overhead model.}
+  \mlsyscredit{ML Frameworks, \S7.3.4. The per-kernel costs are the chapter's illustrative overhead model.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Let us price one real case. GPT-2 XL, the language model from Lecture 1, generates one token at a time on an H100. For each token the GPU must read all 3 GB of weights, which takes 0.9 ms. The model has 48 blocks with about 12 kernels each, and an eager framework issues those kernels one by one. Each costs the host 10 \textmu s of Python work, called dispatch, and 5 \textmu s to launch. Before reading on, predict how long the host needs for one token.
@@ -508,7 +512,7 @@
   \end{columns}
   \vspace{0.12cm}
   \centering\uncover<3->{\small The accelerator waits on the host for most of every token.}
-  \mlsyscredit{ML Frameworks, \S7.1: 3 GB at 3.35 TB/s; 576 launches at 5\,\textmu s; 576 operations at 15\,\textmu s. Photo: Geekerwan (CC BY 3.0), Wikimedia Commons.}
+  \mlsyscredit{ML Frameworks, \S7.3.4: 3 GB at 3.35 TB/s; 576 launches at 5\,\textmu s; 576 operations at 15\,\textmu s. Photo: Geekerwan (CC BY 3.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     Now we can set the host's time beside the GPU's. The top bar is the time the GPU needs to read the weights. The middle bar is the time to launch the kernels, already about three times longer. The bottom bar adds the Python work and reaches roughly ten times the weight read.
@@ -557,7 +561,7 @@
 
     In the top recording the tensors are small. Each kernel finishes almost at once, and the GPU then sits idle until the next launch arrives. In the bottom recording the tensors are large. Now each kernel lasts longer than a launch, so the host gets ahead, and its overhead is hidden behind useful work.
 
-    \notecue{Check}{How could you tell which case you are in without a profiler? Make the batch much larger and time the step again. If the time hardly changes, the GPU was not the limit, and host overhead is the first suspect. We run this test in Section 5.}
+    \notecue{Check}{How could you tell which case you are in without a profiler? Make the batch much larger and time the step again. If the time hardly changes, the GPU's arithmetic was not the limit, and host overhead is the first suspect. We run this test in Section 5.}
 
     \notecue{Watch for}{A step limited by reading weights from memory also stays nearly flat, so confirm the cause with a profile.}
   }
@@ -669,7 +673,7 @@
   \mlsyscredit{ML Frameworks, \S7.3.3 and \S7.4.3. Node names printed by PyTorch 2.14.1, run here. TinyTorch module 06 (Autograd) builds this tape.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Training needs the derivative of the loss with respect to every weight, and nobody wants to work those out by hand. PyTorch does it by keeping a record. We mark \texttt{x} as needing a gradient, and from then on each operation adds a note saying how to undo its step. The multiply adds one note and the add adds another. This record is called the tape.
+    Training needs the derivative of the loss with respect to every weight, and nobody wants to work those out by hand. PyTorch does it by keeping a record. We mark \texttt{x} as needing a gradient, and from then on each operation adds a note saying how to compute its gradient. The multiply adds one note and the add adds another. This record is called the tape.
 
     Calling \texttt{z.backward()} walks the tape from the end to the beginning. The red arrows show the chain rule at work. We start with 1 at the output, multiply by 1 to pass the add, and multiply by 2 to pass the multiply. The gradient of \texttt{x} is therefore 2.
 
@@ -712,7 +716,7 @@
 
     This network has one number at each stage. A real network has a large tensor at each layer, for every example in the batch, and that is why depth and batch size drive training memory.
 
-    \notecue{Check}{Suppose you delete \texttt{hidden} after the forward pass to save memory. Can the backward pass still finish? It can, but only by computing \texttt{hidden} again from \texttt{x} and \texttt{w1}. Spending arithmetic to save memory in this way is called activation checkpointing, and Lecture 8b develops it.}
+    \notecue{Check}{Suppose you delete \texttt{hidden} after the forward pass to save memory. Can the backward pass still finish? It can. Here the sign of \texttt{activated} is enough, and in general the framework can compute \texttt{hidden} again from \texttt{x} and \texttt{w1}. Spending arithmetic to save memory in this way is called activation checkpointing, and Lecture 8b develops it.}
   }
 \end{frame}
 
@@ -877,7 +881,7 @@
 
     Now transpose it. The rows become columns, yet the numbers in memory do not move. The framework only swaps the strides to 1 and 3, and the same six cells are read in a different order. This is why a transpose is nearly free, however large the tensor is. The price comes later. Reading along a row now jumps around in memory, and hardware is fastest when it reads neighboring cells.
 
-    \notecue{Check}{When does a transpose copy data? It does so only when something needs the elements side by side and the code calls \texttt{.contiguous()}.}
+    \notecue{Check}{When does a transpose copy data? It never does. A copy happens only when a later operation, such as \texttt{.contiguous()} or some reshapes, needs the elements side by side.}
   }
 \end{frame}
 
@@ -1210,7 +1214,7 @@
 
     Among the papers, Paszke and colleagues explain the design of eager PyTorch, and Ansel and colleagues explain how \texttt{torch.compile} captures graphs. Baydin and colleagues survey automatic differentiation. Horace He's essay is the easiest place to start, and it is the source of the profiler recordings we saw.
 
-    \notecue{In the book}{ML Frameworks, \S7.1 to \S7.7, \S7.9, \S7.10; work Napkin Math 7.1 and 7.2.}
+    \notecue{In the book}{ML Frameworks, \S7.1, \S7.9, \S7.10; work Napkin Math 7.1 and 7.2.}
   }
 \end{frame}
 

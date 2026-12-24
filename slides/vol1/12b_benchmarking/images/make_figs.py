@@ -405,6 +405,8 @@ for k in (1, 2):
         col = C['memory'] if k == 1 else C['data'] if front else C['neutral']
         ax.plot(lat, acc, 'o', ms=13, color=col, mec='white', mew=1.5, zorder=5)
         dx, dy, ha, va = (10, -2, 'left', 'top')
+        if name == 'MobileNetV2':
+            dx, dy, ha, va = (10, -11, 'center', 'top')
         if name == 'NASNet-A':
             dx, dy, ha, va = (0, -12, 'center', 'top')
         if name == 'MobileNetV2 (1.4)':

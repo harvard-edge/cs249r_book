@@ -20,7 +20,7 @@ Every value is from the rendered chapter (Compute Infrastructure, dev build of
   - Die arithmetic share: CPU 5-10, GPU 50-60, TPU 70-80, ASIC over 90
     percent, approximate shares that mark a direction (Sec. 2.2, figure 2).
   - Arithmetic per watt: Epoch AI Machine Learning Hardware, 64 devices with a
-    dense FP16 rate and a TDP (via MLSysIM local CSV series), fit about 1.2x
+    dense FP16/BF16 rate and a TDP (via MLSysIM local CSV series), fit about 1.2x
     per year; V100 0.42, A100 0.78, H100 1.41, B200 2.25 TFLOP/s/W (table 2).
   - Node state: 175B with mixed-precision Adam, 350 + 350 + 700 + 700 + 700 GB
     plus 100-400 GB activations (table 11); DGX H100 640 GB. Per GPU under
@@ -226,7 +226,7 @@ ax.set_ylim(0.1, 4.5)
 ax.set_yticks([0.2, 0.5, 1, 2], ['0.2', '0.5', '1', '2'])
 ax.minorticks_off()
 ax.set_xlabel('Release date')
-ax.set_ylabel('Dense FP16 TFLOP/s per W', fontsize=12.5)
+ax.set_ylabel('Dense FP16/BF16\nTFLOP/s per W', fontsize=12.5)
 sp.save(fig, out / 'perwatt.svg')
 print(f'perwatt: {len(rows)} devices, fit {annual:.2f}x per year')
 # Whole model against one node, and one GPU's share against its HBM. The lower
@@ -522,7 +522,7 @@ def _node_numa(step):
         1: ('NVSwitch G0 ↔ G6: 450 GB/s, zero PCIe or socket hops', V2['c1_text']),
         2: ('Fast path from local memory: DRAM 0 → CPU 0 → PCIe sw 0 → G0', '#15803d'),
         3: ('GPUDirect RDMA: NIC N0 → PCIe sw 0 → G0 (skips CPU and DRAM)', V2['c2_text']),
-        4: ('Slow path across sockets: DRAM 1 → CPU 1 → CPU 0 → G0', V2['red_text']),
+        4: ('Slow path across sockets: DRAM 1 → CPU 1 → CPU 0 → PCIe sw 0 → G0', V2['red_text']),
     }
     cap, ccol = caps[step]
     b += text(460, 434, cap, 26, ccol, 'bold')

@@ -34,7 +34,7 @@ def numbers() -> dict:
              dayfound=g(lc.discovery_day), dayhand=g(lc.handoff_day), builtdays=g(built_days),
              sensday=pct(lc.validation_sensitivity[120]))
 
-    # Release floors and the measured slices (RetinopathyScreenerRequirements)
+    # Release floors and the illustrative slices (RetinopathyScreenerRequirements)
     rq = SC.RetinopathyScreenerRequirements
     n.update(sensfloor=pct(rq.sensitivity_floor), specfloor=pct(rq.specificity_floor),
              sensall=pct(rq.slice_sensitivity["all clinic photos"]),

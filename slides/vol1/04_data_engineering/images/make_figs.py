@@ -31,7 +31,7 @@ out = Path(__file__).parent
 C = sp.C
 plt = sp.plt
 
-def bars_lines(path, rows, step=None, lines=(), log=True, xlim=None, xlabel=None, size=sp.SIZE, note=None, xticks=None):
+def bars_lines(path, rows, step=None, lines=(), log=True, xlim=None, xlabel=None, size=sp.SIZE, note=None, xticks=None, value_bbox=None):
     """Horizontal bars with direct value labels and optional vertical
     reference lines. rows: (label, value, color, value_text).
     lines: (x, text, color, text_y) reference lines, all drawn every step."""
@@ -42,12 +42,17 @@ def bars_lines(path, rows, step=None, lines=(), log=True, xlim=None, xlabel=None
         inside = len(r) > 4 and r[4] == 'in'
         y = n - 1 - i
         shown = step is None or i < step
-        ax.barh(y, v if shown else 0, color=C[ck], height=0.62, alpha=1.0 if shown else 0.0)
+        estimated = len(r) > 4 and r[4] == 'estimated'
+        bar = ax.barh(y, v if shown else 0, color=C[ck], height=0.62, alpha=1.0 if shown else 0.0)
+        if estimated:
+            bar[0].set_edgecolor('white')
+            bar[0].set_hatch('///')
+            txt += ' (estimated)'
         ax.text(-0.01, y, label, transform=ax.get_yaxis_transform(), ha='right', va='center', fontsize=13, color=C['text'], fontweight='bold')
         if shown and inside:
             ax.text(v / 1.25, y, txt, va='center', ha='right', fontsize=13, color='white', fontweight='bold')
         elif shown:
-            ax.text(v * 1.18 if log else v + (xlim[1] if xlim else v) * 0.015, y, txt, va='center', fontsize=13, color=C[ck], fontweight='bold')
+            ax.text(v * 1.18 if log else v + (xlim[1] if xlim else v) * 0.015, y, txt, va='center', fontsize=13, color=C[ck], fontweight='bold', bbox=value_bbox)
     for x, text, ck, ty in lines:
         ax.axvline(x, color=C[ck], lw=2, ls='--')
         ax.text(x * (1.12 if log else 1.0), ty, text, color=C[ck], fontsize=11, fontweight='bold', va='center', transform=ax.get_xaxis_transform())
@@ -145,7 +150,7 @@ def leak_file(k):
     if k >= 2:
         s += txt(20, 174, 'Split by speaker key (sealed boundary)', 24, True, C['data'], anchor='start')
         s += box(20, 200, 370, 70, C['data_l'], C['data'], rx=10)
-        s += clips(34, 213, [A, A, A, B, B])
+        s += clips(34, 213, [A, A, A, A, B, B, B], gap=5)
         s += box(560, 200, 280, 70, C['data_l'], C['data'], rx=10)
         s += clips(574, 213, [Cc, Cc])
         s += txt(475, 223, 'unseen voices', 20, True, C['data'])
@@ -209,7 +214,7 @@ _ERR_COLOR = {'image': 'memory', 'text': 'compute', 'audio': 'network'}
 
 def _err_key(name):
     return 'err_' + ''.join((c for c in name.lower() if c.isalnum()))
-bars_lines(out / 'label_errors.svg', [('QuickDraw (images)', 10.12, 'memory', '10.12%'), ('CIFAR-100 (images)', 5.85, 'memory', '5.85%'), ('ImageNet val (images)', 5.83, 'memory', '5.83%'), ('IMDB (text)', 2.9, 'compute', '2.90%'), ('AudioSet (audio)', 1.35, 'network', '1.35%'), ('MNIST (images)', 0.15, 'memory', '0.15%')], log=False, xlim=(0, 13), size=(5.8, 2.8), xlabel='Test-set labels found to be wrong (%)')
+bars_lines(out / 'label_errors.svg', [('QuickDraw (images)', 10.12, 'memory', '10.12%', 'estimated'), ('CIFAR-100 (images)', 5.85, 'memory', '5.85%'), ('ImageNet val (images)', 5.83, 'memory', '5.83%'), ('IMDB (text)', 2.9, 'compute', '2.90%'), ('AudioSet (audio)', 1.35, 'network', '1.35%'), ('MNIST (images)', 0.15, 'memory', '0.15%')], log=False, xlim=(0, 13), size=(5.8, 2.8), xlabel='Label error rate (%)', value_bbox=dict(facecolor='white', edgecolor='none', pad=1))
 
 def cascades(step):
     from matplotlib.path import Path as MPath
@@ -229,7 +234,7 @@ def cascades(step):
         verts = [(x0, 0), (x0 + d * np.cos(oo), d * np.sin(oo)), (x1 + d * np.cos(ii), d * np.sin(ii)), (x1, 0)]
         ax.add_patch(PathPatch(MPath(verts, [1, 4, 4, 4]), fill=False, ec=cols[ck], lw=2.6 if heavy else 1.4, alpha=a2, zorder=2))
     for k in (5, 6):
-        ax.add_patch(FancyArrowPatch((px[k] - 1.15, 1.05), (px[k] - 0.12, 0.18), arrowstyle='simple,head_width=12,head_length=10,tail_width=5', color=cols['violet'], alpha=0.55 * a3, lw=0, zorder=3))
+        ax.add_patch(FancyArrowPatch((px[k] + 0.68, 0.66), (px[k] + 0.09, 0.09), arrowstyle='simple,head_width=12,head_length=10,tail_width=5', color=cols['violet'], alpha=a3, lw=0, zorder=3))
     for x0, x1 in ((px[1], 0.8), (px[6], 9.1)):
         rp = MPath([(x0, 0.12), (x0, 2.0), (x0, 2.7), (x1, 2.7)], [1, 2, 3, 3])
         ax.add_patch(FancyArrowPatch(path=rp, arrowstyle='-|>,head_width=4,head_length=7', color=cols['red'], lw=1.6, ls=(0, (4, 3)), alpha=a3, zorder=3))
@@ -247,7 +252,7 @@ def cascades(step):
         fig.text(0.655, y - 0.035, '●', color=cols[ck], fontsize=13, va='center', alpha=a2)
         fig.text(0.683, y, t, fontsize=10.5, va='top', color=C['text'], linespacing=1.1, alpha=a2)
         y -= 0.165
-    fig.add_artist(FancyArrowPatch((0.655, y - 0.035), (0.693, y - 0.035), transform=fig.transFigure, arrowstyle='simple,head_width=9,head_length=7,tail_width=4', color=cols['violet'], alpha=0.8 * a3, lw=0))
+    fig.add_artist(FancyArrowPatch((0.655, y - 0.035), (0.693, y - 0.035), transform=fig.transFigure, arrowstyle='simple,head_width=9,head_length=7,tail_width=4', color=cols['violet'], alpha=a3, lw=0))
     fig.text(0.703, y - 0.035, 'Impact of the cascade', fontsize=10.5, va='center', color=C['text'], alpha=a3)
     y -= 0.11
     fig.add_artist(FancyArrowPatch((0.655, y - 0.035), (0.693, y - 0.035), transform=fig.transFigure, arrowstyle='-|>,head_width=3,head_length=5', ls=(0, (3, 2)), color=cols['red'], lw=1.6, alpha=a3))

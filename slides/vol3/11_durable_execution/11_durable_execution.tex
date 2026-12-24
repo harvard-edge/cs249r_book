@@ -527,11 +527,11 @@
     \mlsysnotemeta{2.5 min}{Core}%
     A replacement worker must therefore do more than reload its state. It also has to be the only worker acting. The resume protocol takes five steps, in order.
 
-    First, the worker proves that it has the whole log, because a gap could hide an intent. Second, it takes ownership by moving the owner epoch from 7 to 8, so that late writes from the old worker can be refused. This number counts owners. The control epoch of Lecture 10 is a separate counter that moves when the harness stops waiting. Third, it restores the files and folds the rest of the log. Now it can see that test\_r18 is in doubt, so the fourth step is to ask the test service about that operation by name. Only in the fifth step does it admit new work, and it checks today's limits first, because a budget, an approval, or a deadline may have changed while the run was down.
+    First, the worker locates the authoritative log because a lagging copy could hide an intent. Second, it advances the owner epoch from 7 to 8 to fence off late writes from the old worker. After fencing, it rereads the log tail to verify that the log is complete. The owner epoch counts owners. The control epoch of Lecture 10 is a separate counter that moves when the harness stops waiting. Third, it restores the files and folds the rest of the log. Now it can see that test\_r18 is in doubt, so the fourth step is to ask the test service about that operation by name. Only in the fifth step does it admit new work, and it checks today's limits first, because a budget, an approval, or a deadline may have changed while the run was down.
 
     If any step cannot be completed, the run waits.
 
-    \notecue{Watch for}{Owning the run does not make it safe to send test\_r18 again. The new owner inherits the question of what happened to it.}
+    \notecue{Watch for}{Retry test\_r18 only if the endpoint's repeat contract permits it or the worker can prove that no prior attempt took effect or can still do so.}
   }
 \end{frame}
 
@@ -557,7 +557,7 @@
   \mlsyscredit{Measured 2026-10-19 (images/data/resume\_prefill.py): qwen2.5 7B Q4\_K\_M on Ollama, Apple M5 Max; cold run includes 0.78 s model load. Durable Execution, \S11.5.4 and \S11.9.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    The new worker now owns the run and has rebuilt its state cheaply. One cost remains before the agent can continue, and it is easy to overlook. The next model call needs the model server to process the whole conversation so far, which is the prefill step from earlier lectures.
+    The new worker now owns the run and has rebuilt its state cheaply. One cost remains before the agent can continue, and it is easy to overlook. The next model call needs the whole conversation processed, by the prefill step from earlier lectures, unless the server has cached that work.
 
     We measured that call on a laptop with a conversation of about 10,000 tokens. When the server still held the processed prefix in its cache, the first new token arrived in 0.12 s. When the server had to load the model and process everything again, it took 8.7 s, and less than a second of that was loading the model. So the choice of server matters. Sending the recovered run to whichever machine is free can cost more than waiting briefly for the one that still has its cache.
 
@@ -605,13 +605,13 @@
 \begin{frame}{Replay substitutes recorded inputs; three modes, three answers}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.0cm,keepaspectratio]{replay_step}{2}\\[0.1cm]
-  \uncover<2->{\footnotesize\textbf{Time travel:} past state.\enspace \textbf{Regression:} new harness, old inputs.\enspace \textbf{Branch:} one change, new run.}
+  \uncover<2->{\footnotesize\textbf{Time travel:} past state.\enspace \textbf{Regression replay:} new harness, old inputs.\enspace \textbf{Branch:} one change, new run.}
   \mlsyscredit{After Durable Execution, \S11.6, figure 4 and table 5 (redrawn).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Since the model cannot be trusted to repeat itself, we replay what it said. The upper half of the picture is a live run, where every step also writes to the log. The lower half is a replay. The model is replaced by a stand-in that returns the recorded replies, and the tools are disconnected, so nothing outside can change. If the harness asks for something that the log does not contain, the replay stops.
+    Since the model cannot be trusted to repeat itself, we replay what it said. The upper half of the picture is a live run, where every step also writes to the log. The lower half shows regression replay. The harness runs the policy check again. A stand-in returns the recorded model replies, and the tools are disconnected, so nothing outside can change. If the harness asks for something that the log does not contain, the replay stops.
 
-    The same recording can answer three questions. Time travel rebuilds the state at some past moment, for example to see exactly what the model was shown at turn 18. Regression replay runs a new version of the harness on the old inputs, to see whether it still behaves the same way. A branch starts from a saved point, changes one thing, and then runs on for real in a sandbox.
+    The same recording can answer three questions. Time travel rebuilds past state from recorded decisions without rerunning the policy check, for example to see exactly what the model was shown at turn 18. Regression replay runs a new version of the harness on the old inputs, to see whether it still behaves the same way. A branch starts from a saved point, changes one thing, and then runs on for real in a sandbox.
 
     \notecue{Watch for}{One successful branch is one observation. Claims about reliability need many runs over many tasks, which Lecture 13 takes up.}
   }
@@ -693,8 +693,8 @@
       \only<1|handout:0>{\normalsize List, in order, what the replacement worker does before it runs anything.}%
       \only<2->{\small
       \begin{tabular}{@{}P{0.6cm}P{12.5cm}@{}}\toprule
-        1 & Prove the authoritative log is complete \\[0.03cm]
-        2 & Take ownership: epoch 8, fenced at log and gateway \\[0.03cm]
+        1 & Locate the authoritative log \\[0.03cm]
+        2 & Fence at epoch 8 (log and gateway), then reread the log tail \\[0.03cm]
         3 & Restore ws\_r18 and fold the suffix; no model call \\[0.03cm]
         4 & Probe test\_r18 by its id: job\_tests\_1 found \\[0.03cm]
         5 & Admit the next step under current limits \\\bottomrule
@@ -706,7 +706,7 @@
     \mlsysnotemeta{3 min}{Core}%
     The lecture opened with a worker that died with test\_r18 in flight, and 5 of the 30 restarts from the prompt ran the test again. This time the replacement worker has a log, a checkpoint, and a way to take ownership. What should it do, in order?
 
-    \notecue{Check}{It proves that the log is complete, takes ownership under epoch 8, restores the files and folds the log, asks the test service about test\_r18, and only then admits new work. The fourth step is easy to skip, because once the state is back the agent looks ready to go. In our keyed run, asking by name found job\_tests\_1, so one job was enough. This also answers the question we set for the lecture. An agent writes down what it is about to do so that whoever takes over knows what may already have happened, and has a name to ask about.}
+    \notecue{Check}{It finds the authoritative log, takes ownership under epoch 8, checks that the log is complete, restores the files and folds the log, asks the test service about test\_r18, and only then admits new work. The fourth step is easy to skip, because once the state is back the agent looks ready to go. In our keyed run, asking by name found job\_tests\_1, so one job was enough. This also answers the question we set for the lecture. An agent writes down what it is about to do so that whoever takes over knows what may already have happened, and has a name to ask about.}
 
     \notecue{Watch for}{Some services cannot be asked. The log then shows a call in doubt but not how it ended.}
   }
@@ -734,7 +734,7 @@
   \draw[mlsysaccent,line width=1.3pt,densely dashed] (1.56,0.34) -- (1.56,1.0);
   \draw[midgray,fill=midgray!10,line width=0.8pt] (0.03,0.03) rectangle (1.2,0.3);\draw[GreenLine,fill=GreenL,line width=0.8pt] (2.11,0.03) rectangle (2.57,0.3);\draw[RedLine,fill=RedL,line width=1.1pt] (1.2,0.03) rectangle (2.11,0.3);
   \node[font=\tiny\bfseries,text=RedLine,inner sep=0pt] at (1.655,0.165) {in doubt};}}
-\take{Checkpoints}{Logging every turn lets checkpoints be rare, and a new worker settles old operations first.}{\takepic{%
+\take{Checkpoints}{Logging every turn lets checkpoints be rare, and unsettled operations block only dependent work.}{\takepic{%
   \draw[midgray,line width=0.8pt] (0.05,1.0) -- (0.05,0.03) -- (2.55,0.03);
   \draw[RedLine,line width=1.8pt] plot[smooth] coordinates {(0.15,0.52) (0.4,0.49) (0.8,0.58) (1.5,0.76) (2.45,0.97)};\draw[BlueLine,line width=1.8pt] plot[smooth] coordinates {(0.15,0.45) (0.7,0.31) (1.3,0.18) (1.85,0.13) (2.45,0.22)};\fill[RedLine] (0.4,0.49) circle (0.08);\fill[BlueLine] (1.85,0.13) circle (0.08);
   \node[font=\tiny\bfseries,text=BlueLine,inner sep=0pt] at (1.98,0.4) {22 turns};}}
@@ -758,7 +758,7 @@
 \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Each takeaway answers one part of the question we began with. The first says what to recover from. We rebuild state from the log, because the context window leaves out what the runtime needs. The second says when to write. The intent is saved before the request is sent, on storage that survives the failures we named, and a missing entry means something only in a complete log. The third is about returning to work. Logging every turn makes frequent checkpoints unnecessary, and a new worker settles old operations before it starts new ones. The fourth is about looking back. We reproduce a run from its recorded replies, and we debug it from the first point where two runs differ.
+    Each takeaway answers one part of the question we began with. The first says what to recover from. We rebuild state from the log, because the context window leaves out what the runtime needs. The second says when to write. The intent is saved before the request is sent, on storage that survives the failures we named, and a missing entry means something only in a complete log. The third is about returning to work. Logging every turn makes frequent checkpoints unnecessary, and unsettled operations block only dependent work. The fourth is about looking back. We reproduce a run from its recorded replies, and we debug it from the first point where two runs differ.
   }
 \end{frame}
 
@@ -771,7 +771,7 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Optional}%
-    Durable execution leaves some choices without a settled answer. The first concerns tools that can be neither asked about a request nor given a key to recognize a repeat. After a crash, nothing the runtime does can settle such a call, so someone must decide whether to use the tool at all. The second concerns hosted models. A provider may change a model during a long run without announcing it, and a log can record only what the provider reveals. The third follows from how cheap the data is to keep. The same log that makes recovery possible also holds private prompts and any secrets that leaked into them, so keeping it longer carries a risk that the storage bill does not show. Lecture 14 returns to that question.
+    Durable execution leaves some choices without a settled answer. The first concerns tools that can be neither asked about a request nor given a key to recognize a repeat. After a crash, unless a completion record arrives, such a call stays in doubt, so someone must decide whether to use the tool at all. The second concerns hosted models. A provider may change a model during a long run without announcing it, and a log can record only what the provider reveals. The third follows from how cheap the data is to keep. The same log that makes recovery possible also holds private prompts and any secrets that leaked into them, so keeping it longer carries a risk that the storage bill does not show. Lecture 14 returns to that question.
   }
 \end{frame}
 
@@ -787,11 +787,11 @@
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    The chapter follows the same order as the lecture. Work the two Napkin Math examples by hand, since they compute the checkpoint stride and the cost of storing a run for a year. Exercise 8 prices the mistake of trusting a lagging replica. The interactive figures let you explore the log fold, the intent zones, and the checkpoint from this lecture.
+    The chapter follows the same order as the lecture. Work the two Napkin Math examples by hand, since they compute the checkpoint stride and the cost of storing a run for a year. The pitfalls in \S11.9 include the mistake of trusting a lagging replica. The interactive figures let you explore the log fold, the intent zones, and the checkpoint from this lecture.
 
     The papers are the sources of the main ideas. ARIES is the database recovery method we compared with, and Young's two-page article derives the checkpoint interval. Elnozahy and colleagues survey recovery from logs in general. Helland explains how to work across services that no single transaction can cover. Burckhardt and colleagues describe an engine for durable workflows and define precisely what it guarantees.
 
-    \notecue{In the book}{Durable Execution, \S11.2 to \S11.8; Checkpoints 11.1 to 11.4; Napkin Math 11.1 and 11.2 by hand; exercises 1, 3, and 8.}
+    \notecue{In the book}{Durable Execution, \S11.2 to \S11.8; Checkpoints 11.1 to 11.4; Napkin Math 11.1 and 11.2 by hand.}
   }
 \end{frame}
 

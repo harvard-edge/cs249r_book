@@ -295,7 +295,7 @@ for k in (1, 2):
     fig, ax = plt.subplots(figsize=(3.4, 2.4))
     vals = [('Incumbent\nmatured', 10.0, 'memory', '95%'), ('Candidate\n2 days', 7.0, 'network', '7%')]
     for i, (lab, v, ck, cov) in enumerate(vals):
-        ax.bar(i, v, 0.55, color=C[ck])
+        ax.bar(i, v, 0.65, color=C[ck])
         ax.text(i, v + 0.3, f'{v:.0f}%', ha='center', va='bottom', fontsize=13, fontweight='bold', color=C[ck])
         a = 1.0 if k == 2 else 0.0
         ax.text(i, 0.4, f'{cov}\nresolved', ha='center', va='bottom', fontsize=11, color='white', fontweight='bold', alpha=a)
@@ -501,7 +501,7 @@ sp.save(fig, out / 'psi_bars.svg')
 for k in (1, 2):
     p = svg_open(580, 420)
     p.append(text(14, 28, 'PSI escalation policy (bands)', 26, C['neutral'], 'bold', 'start'))
-    bands = [('≥ 0.25', 'page the owning team', 'danger', 'danger_l'), ('0.10 to 0.25', 'investigate pipeline & cohort', 'compute', 'compute_l'), ('< 0.10', 'log; watch outcomes', 'data', 'data_l')]
+    bands = [('> 0.25', 'page the owning team', 'danger', 'danger_l'), ('0.10 to 0.25', 'investigate pipeline & cohort', 'compute', 'compute_l'), ('< 0.10', 'log; watch outcomes', 'data', 'data_l')]
     for i, (rng, act, ck, fk) in enumerate(bands):
         y = 48 + i * 124
         hit = k == 2 and i == 2
@@ -580,7 +580,8 @@ for name in ('tstar_blank', 'tstar'):
     fig, ax = plt.subplots(figsize=(3.5, 2.1))
     ax.plot(T, run, color=C['memory'], lw=3)
     ax.plot(T, stale, color=C['danger'], lw=3)
-    ax.text(5.0, 1000, 'run cost C/T', color=C['memory'], fontsize=11, fontweight='bold', va='bottom')
+    ax.text(5.0, 1400, 'run cost C/T', color=C['memory'], fontsize=11, fontweight='bold', va='bottom',
+            bbox=dict(facecolor='white', edgecolor='none', pad=1.2))
     ax.text(10.2, 5300, 'staleness', color=C['danger'], fontsize=11, fontweight='bold', va='center')
     ax.plot(T, run + stale, color=C['text'], lw=2.5, ls='--')
     if name == 'tstar':  # the answer; tstar_blank is shown while the question is open

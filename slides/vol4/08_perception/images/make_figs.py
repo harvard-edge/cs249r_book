@@ -363,17 +363,17 @@ def errbars():
 def waterfall(step):
     fig, ax = plt.subplots(figsize=cm(14.6, 5.0))
     fig.subplots_adjust(0.2, 0.17, 0.97, 0.8)
-    names = ['Exposure midpoint', 'Rolling readout', 'Link transport', 'DMA and queue', 'ISP', 'Vision backbone', 'Dispatch']
-    n = len([('exposure midpoint', 8.0, 8.0), ('readout', 16.6, 24.6), ('link transport', 0.8, 25.4), ('DMA and queue', 1.2, 26.6), ('ISP', 2.5, 29.1), ('vision backbone', 22.0, 51.1), ('dispatch', 0.5, 51.6)])
+    names = ['Remaining exposure', 'Rolling readout', 'Link transport', 'DMA and queue', 'ISP', 'Vision backbone', 'Dispatch']
+    n = len([('remaining exposure', 8.0, 8.0), ('readout', 16.6, 24.6), ('link transport', 0.8, 25.4), ('DMA and queue', 1.2, 26.6), ('ISP', 2.5, 29.1), ('vision backbone', 22.0, 51.1), ('dispatch', 0.5, 51.6)])
     shown = {1: 0, 2: 2, 3: 5, 4: 7}[step]
     cols = [C['sense'], C['sense'], C['amber'], C['amber'], C['amber'], C['propose'], C['amber']]
-    for i, ((_, t, cum), name) in enumerate(zip([('exposure midpoint', 8.0, 8.0), ('readout', 16.6, 24.6), ('link transport', 0.8, 25.4), ('DMA and queue', 1.2, 26.6), ('ISP', 2.5, 29.1), ('vision backbone', 22.0, 51.1), ('dispatch', 0.5, 51.6)], names)):
+    for i, ((_, t, cum), name) in enumerate(zip([('remaining exposure', 8.0, 8.0), ('readout', 16.6, 24.6), ('link transport', 0.8, 25.4), ('DMA and queue', 1.2, 26.6), ('ISP', 2.5, 29.1), ('vision backbone', 22.0, 51.1), ('dispatch', 0.5, 51.6)], names)):
         y = n - 1 - i
         vis = i < shown
         ax.barh(y, t, left=cum - t, height=0.66, color=cols[i], alpha=1.0 if vis else 0.0)
         ax.text(-0.8, y, name, ha='right', va='center', fontsize=10.5, color=C['text'] if vis else 'white')
         if t > 20:  # the backbone's label goes inside its bar, clear of the dispatch line
-            ax.text(cum - t / 2, y, f'{t:g}', ha='center', va='center', fontsize=10, color='white', fontweight='bold')
+            ax.text(cum - t / 2, y - 0.05, f'{t:g}', ha='center', va='center', fontsize=10, color='white', fontweight='bold')
             continue
         ax.text(cum + 0.6, y, f'{t:g}', ha='left', va='center', fontsize=10, color=C['text'] if vis else 'white', fontweight='bold')
     ax.set_yticks([])

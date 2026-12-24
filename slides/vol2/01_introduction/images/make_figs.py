@@ -227,7 +227,7 @@ def discontinuity(path, k):
         for m in range(3):
             ax.add_patch(Rectangle((0.48 + j * 0.78, 1.7 + m * 0.2), 0.54, 0.14, fc='white', ec=C1, lw=1))
     ax.text(1.9, 3.4, 'memory wall', ha='center', va='center', fontsize=13, color=RED, fontweight='bold', bbox=dict(fc=REDL, ec=RED, ls='--', lw=1.2, boxstyle='square,pad=0.35'))
-    ax.text(1.9, 0.85, 'no peers to\nwait for', ha='center', va='center', fontsize=11, color=GRAY)
+    ax.text(1.9, 0.9, 'no remote nodes\nto wait for', ha='center', va='center', fontsize=11, color=GRAY)
     if k >= 2:
         ax.plot([4.05, 4.05], [0.2, 5.8], color='#cbd5e1', lw=1, ls='--')
         ax.text(8.2, 5.72, 'A fleet', ha='center', fontsize=14, fontweight='bold', color=C['text'])
@@ -258,21 +258,33 @@ def coupling(path, k):
     ax.set_ylim(-0.3, 5.2)
     ax.axis('off')
     ax.text(2.9, 4.85, 'MapReduce', ha='center', fontsize=14, fontweight='bold')
+    retry_end = 4.3
+    reduce_start = retry_end + 0.3
+    join_x = reduce_start + 0.15
+    result_y = 1.05
+    arrow = dict(arrowstyle='-|>', lw=1.4, shrinkA=0, shrinkB=0, mutation_scale=10)
     for i, lab in enumerate(['map 1', 'map 2', 'map 3']):
         y = 3.95 - i * 0.98
         ax.text(0.9, y, lab, ha='right', va='center', fontsize=12, color=GRAY)
         if i < 2:
-            lane(ax, y, 1.05, 3.3 + 0.35 * i, C1L, C1)
-            ax.text(3.45 + 0.35 * i, y, 'done', va='center', fontsize=12, color=C['data'], fontweight='bold')
+            end = 3.3 + 0.35 * i
+            lane(ax, y, 1.05, end, C1L, C1, 'done', C['data'])
         else:
             lane(ax, y, 1.05, 2.55, REDL, RED, 'failed', RED)
-            lane(ax, y, 2.7, 4.3, C1L, C1, 're-run', C1T)
-    ax.text(0.9, 1.05, 'reduce', ha='right', va='center', fontsize=12, color=GRAY)
-    lane(ax, 1.05, 3.6, 5.3, C1L, C1)
+            end = retry_end
+            lane(ax, y, 2.7, end, C1L, C1, 're-run', C1T)
+        ax.plot([end, end + 0.1, join_x], [y] * 3, color=C['data'], lw=1.4,
+                marker='s', markevery=[1], ms=5)
+    ax.text(0.9, result_y, 'reduce', ha='right', va='center', fontsize=12, color=GRAY)
+    lane(ax, result_y, reduce_start, 5.5, C1L, C1)
+    ax.annotate('', (join_x, result_y + 0.3), (join_x, 3.95),
+                arrowprops=dict(arrow, color=C['data']))
     ax.text(2.9, 0.1, 'the others do not wait', ha='center', fontsize=12, color=C['data'], fontweight='bold')
     if k >= 2:
         ax.plot([5.75, 5.75], [-0.2, 5.1], color='#cbd5e1', lw=1, ls='--')
         ax.text(9.2, 4.85, 'Synchronous training', ha='center', fontsize=14, fontweight='bold')
+        ar_x = 9.05 if k == 2 else 10.05
+        ar_end = ar_x + 0.75
         for i, lab in enumerate(['GPU 0', 'GPU 1', 'GPU 2']):
             y = 3.95 - i * 0.98
             ax.text(7.3, y, lab, ha='right', va='center', fontsize=12, color=GRAY)
@@ -280,15 +292,18 @@ def coupling(path, k):
                 lane(ax, y, 7.45, 8.85 + 0.12 * (i % 2), C1L, C1)
             else:
                 if i < 2:
-                    lane(ax, y, 7.45, 8.6 + 0.3 * i, C1L, C1)
-                    lane(ax, y, 8.6 + 0.3 * i, 10.7, '#e2e8f0', '#94a3b8', 'wait', GRAY, ls='--', lw=1)
+                    wait_start = 8.35 + 0.3 * i
+                    lane(ax, y, 7.45, wait_start, C1L, C1)
+                    lane(ax, y, wait_start, ar_x, '#e2e8f0', '#94a3b8', 'wait', GRAY, ls='--', lw=1)
                 else:
-                    lane(ax, y, 7.45, 10.7, REDL, RED, 'slow', RED, ls='--')
-        ar_x = 9.05 if k == 2 else 10.8
-        rbox(ax, ar_x, 1.65, 0.75, 2.6, C2L, C2, lw=1.6, r=0.05)
-        ax.text(ar_x + 0.375, 2.95, 'AllReduce', rotation=90, ha='center', va='center', fontsize=12, color=C2T, fontweight='bold')
-        ax.text(7.3, 1.05, 'update', ha='right', va='center', fontsize=12, color=GRAY)
-        lane(ax, 1.05, ar_x, ar_x + 1.2, C1L, C1)
+                    lane(ax, y, 7.45, ar_x, REDL, RED, 'slow', RED, ls='--')
+        rbox(ax, ar_x, 1.55, ar_end - ar_x, 2.85, C2L, C2, lw=1.6, r=0.05)
+        ax.text((ar_x + ar_end) / 2, 2.95, 'AllReduce', rotation=90, ha='center', va='center', fontsize=12, color=C2T, fontweight='bold')
+        ax.text(7.3, result_y, 'update', ha='right', va='center', fontsize=12, color=GRAY)
+        update_start = ar_end + 0.2
+        lane(ax, result_y, update_start, update_start + 1.15, C1L, C1)
+        ax.annotate('', (update_start + 0.15, result_y + 0.3), (ar_end, 2.95),
+                    arrowprops=dict(arrow, color=C2, connectionstyle='angle,angleA=0,angleB=90'))
         if k == 2:
             ax.text(9.1, 0.1, 'balanced step: AllReduce', ha='center', fontsize=12, color=C1T, fontweight='bold')
         else:
@@ -362,7 +377,9 @@ def ci(path, k):
     ax.set_yticks([])
     ax.minorticks_off()
     ax.set_xlabel('bytes sent per local FLOP', fontsize=10)
-    ax.set_ylabel('step time', fontsize=10)
+    ax.set_ylabel('Step time / local compute time', fontsize=10, y=0.39)
+    ax.text(0.11, 0.97, 'ideal\noverlap', transform=ax.transAxes, fontsize=10,
+            color=GRAY, ha='center', va='top')
     ax.set_xticks([1e-08, 1e-06, 0.0001, 0.01])
     ax.tick_params(labelsize=10)
     sp.save(fig, path)
@@ -402,9 +419,9 @@ def c3(path, k):
 for k in (1, 2, 3):
     c3(out / f'c3_step{k}.svg', k)
 
-def fl_bar(ax, x0, x1, y, fc, ec, text, tc):
+def fl_bar(ax, x0, x1, y, fc, ec, text, tc, label_dy=0):
     rbox(ax, x0, y - 0.4, x1 - x0, 0.8, fc, ec, lw=1.6, r=0.05)
-    ax.text((x0 + x1) / 2, y - 0.09, text, ha='center', va='center', fontsize=12.5, color=tc, fontweight='bold')
+    ax.text((x0 + x1) / 2, y + label_dy, text, ha='center', va='center', fontsize=12.5, color=tc, fontweight='bold')
 
 def fleetlaw(path, k):
     fig, ax = plt.subplots(figsize=(5.9, 2.2))
@@ -413,16 +430,16 @@ def fleetlaw(path, k):
     ax.axis('off')
     ax.text(0, 5.6, 'N devices', fontsize=13, fontweight='bold', va='center')
     ax.add_patch(Rectangle((4.6, 3.5), 1.4, 1.7, fc='#e2e8f0', ec='none'))
-    fl_bar(ax, 0, 6.0, 4.8, C1L, C1, 'T$_{compute}$/N', C1T)
-    fl_bar(ax, 4.6, 8.6, 3.9, C2L, C2, 'T$_{comm}$(N)', C2T)
+    fl_bar(ax, 0, 6.0, 4.8, C1L, C1, 'T$_{compute}$/N', C1T, label_dy=-0.03)
+    fl_bar(ax, 4.6, 8.6, 3.9, C2L, C2, 'T$_{comm}$(N)', C2T, label_dy=-0.09)
     fl_bar(ax, 8.6, 10.0, 3.9, C3L, C3, 'T$_{sync}$', C3T)
-    ax.text(5.3, 5.25, 'overlap', ha='center', va='bottom', fontsize=11, color=GRAY)
+    ax.text(5.3, 5.4, 'overlap', ha='center', va='bottom', fontsize=11, color=GRAY)
     ax.text(10.2, 3.9, 'step = 10', fontsize=12, fontweight='bold', va='center')
     if k >= 2:
         ax.text(0, 2.75, '2N devices', fontsize=13, fontweight='bold', va='center')
         ax.add_patch(Rectangle((2.5, 0.65), 0.5, 1.7, fc='#e2e8f0', ec='none'))
-        fl_bar(ax, 0, 3.0, 1.95, C1L, C1, 'T$_{comp}$/2N', C1T)
-        fl_bar(ax, 2.5, 6.6, 1.05, C2L, C2, 'T$_{comm}$(2N)', C2T)
+        fl_bar(ax, 0, 3.0, 1.95, C1L, C1, 'T$_{comp}$/2N', C1T, label_dy=-0.03)
+        fl_bar(ax, 2.5, 6.6, 1.05, C2L, C2, 'T$_{comm}$(2N)', C2T, label_dy=-0.09)
         fl_bar(ax, 6.6, 8.0, 1.05, C3L, C3, 'T$_{sync}$', C3T)
         ax.plot([5.0, 5.0], [1.45, 2.45], color=RED, lw=1.6, ls='--')
         ax.text(5.15, 2.1, 'ideal: 5', fontsize=12, color=RED, fontweight='bold', va='center')

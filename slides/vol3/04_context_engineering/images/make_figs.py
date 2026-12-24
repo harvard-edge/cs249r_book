@@ -248,7 +248,7 @@ def fiction():
     best, worst = (rows['gpt-5-2025-08-07_medium'], rows['nvidia-nemotron-nano-9b-v2'])
     median = [100.0, 82.2, 77.8, 72.2, 66.7, 58.3, 61.1, 55.6, 55.6]
     x = np.arange(len(lengths))
-    labels = [n.upper() for n in lengths]
+    labels = ['shortest'] + [n.upper() for n in lengths[1:]]
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.2))
         if k == 1:
@@ -533,7 +533,7 @@ def artifacts():
     ga = (HERE / 'artifacts' / 'git_apply_r18.txt').read_text().splitlines()
     terminal('art_gitapply.svg', ga, size=18, title='git apply --check -v stale_from_r17.patch   at r18 (real run)', marks={len(ga) - 1: '#dc2626', len(ga) - 2: '#dc2626'})
     terminal('art_inotify.svg', ['Inotify reports only events that a user-space program triggers', 'through the filesystem API.  As a result, it does not catch remote', 'events that occur on network filesystems.', '...', 'robust applications should allow for the fact that bugs in the', 'monitoring logic or races of the kind described below may leave', 'the cache inconsistent with the filesystem state.  It is probably', 'wise to do some consistency checking, and rebuild the cache when', 'inconsistencies are detected.'], size=18, title='man 7 inotify   (Linux man-pages 6.19, 2026-02-14)', marks={6: '#d97706', 7: '#d97706', 8: '#d97706'})
-    terminal('art_audit.svg', ['def audit_record(record, inventory, events, workspace):', '    found = []', '    for f in inventory.required_fields():                               # 1. contract', '        if record.value_of(f.name) != f.value: found.append(f)', '    for c in (*record.milestones, *record.current_claims):', '        e = events.get(c.event_id)                                      # 2. event log', '        if e is None or c.facts() != e.facts(): found.append(c)', '    for c in record.current_claims:                                     # 3. version', '        if c.version != workspace.version_of(c.artifact): found.append(c)', '    return found'], w=1130, size=18, title='Listing 2, condensed: every compared value comes from the host', marks={2: '#16a34a', 5: '#16a34a', 7: '#16a34a'})
+    terminal('art_audit.svg', ['def audit_record(record, inventory, events, workspace):', '    found = []', '    for f in inventory.required_fields():                               # 1. contract', '        if record.value_of(f.name) != f.value: found.append(f)', '    for c in (*record.milestones, *record.current_claims):', '        e = events.get(c.event_id)                                      # 2. event log', '        if e is None or c.facts() != e.facts(): found.append(c)', '    for c in record.current_claims:                                     # 3. version', '        if c.version != workspace.version_of(c.artifact): found.append(c)', '    return found'], w=1130, size=18, title='Listing 2, condensed: the host checks the candidate against independent records', marks={2: '#16a34a', 5: '#16a34a', 7: '#16a34a'})
 if __name__ == '__main__':
     hook()
     recall_fig()

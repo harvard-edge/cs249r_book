@@ -34,7 +34,8 @@ def tag(ax, text, x=0.0, y=-0.3):
     """A small gray provenance tag under the axes (modeled, derived ...)."""
     ax.text(x, y, text, transform=ax.transAxes, fontsize=10.5, color=C['neutral'], ha='left', va='top')
 sp.hbars_steps(out / 'hook_cost', [(f'Batch {1}  (3.53 ms)', 3.92, 'danger', '\\$3.92'), (f'Batch {8}  (3.76 ms)', 0.52, 'compute', '\\$0.52')], '', log=False, xlabel='Cost per million requests (dollars; modeled, \\$4 per GPU-hour)', size=sp.SHORT)
-sp.hbars(out / 'recall_l12.svg', [('One at a time', 3550.0 / 1000, 'neutral', 'about 3,550/s'), ('All at once', 44411.0 / 1000, 'compute', '44,411/s')], '', log=False, xlabel='ResNet-50, thousand images per second, one RTX 4090', size=(5.0, 1.5))
+with plt.rc_context({'grid.linestyle': 'None'}):
+    sp.hbars(out / 'recall_l12.svg', [('One at a time', 3550.0 / 1000, 'neutral', 'about 3,550/s'), ('All at once', 44411.0 / 1000, 'compute', '44,411/s')], '', log=False, xlabel='ResNet-50, thousand images per second, one RTX 4090', size=(5.0, 1.5))
 ST = {'JPEG decode': 3.0, 'resize': 1.0, 'normalize': 0.5, 'copy to GPU': 0.5, 'forward pass': 3.528119406, 'top-5': 0.1}
 PRE, COPY, FWD, POST = (4.5, ST['copy to GPU'], ST['forward pass'], ST['top-5'])
 stages_now = [('Preprocess', PRE, 'data'), ('Copy', COPY, 'network'), ('Model', FWD, 'compute'), ('Post', POST, 'neutral')]
@@ -109,7 +110,7 @@ for k in (1, 2, 3):
         ax.barh(1, POST, left=t0 + PRE + COPY + FWD, color=C['neutral'], height=0.6)
         ax.text(t0 + PRE / 2, 1, f'R{i + 1}', ha='center', va='center', fontsize=9.5, color='white', fontweight='bold')
         ax.text(t0 + PRE + COPY + FWD / 2, 0, f'R{i + 1}', ha='center', va='center', fontsize=9.5, color='white', fontweight='bold')
-    ax.text(26.2, 0, 'GPU busy 41%', va='center', fontsize=12, fontweight='bold', color=C['compute'])
+    ax.text(27.6, 0.5, f'GPU stage\noccupancy {FWD / TOT:.0%}', va='center', linespacing=1.4, fontsize=12, fontweight='bold', color=C['compute'])
     ax.set_title('Serial: one request at a time (8.6 ms each)', fontsize=12, loc='left', color=C['text'], fontweight='bold')
     ax2 = axes[1]
     if k >= 2:
@@ -126,7 +127,7 @@ for k in (1, 2, 3):
             ax2.text(10.0, 0.5, 'Overlap: CPU decodes R2 while GPU runs R1', va='center', ha='left', fontsize=11, fontweight='bold', color=C['data'])
             ax2.set_title('Overlap: host prepares R2 during R1 forward pass', fontsize=12, loc='left', color=C['text'], fontweight='bold')
         else:
-            ax2.text(27.2, 0, 'GPU busy 78%\n(1 req / 4.5 ms)', va='center', fontsize=11, fontweight='bold', color=C['compute'])
+            ax2.text(27.6, 0.5, f'GPU stage\noccupancy {FWD / PRE:.0%}\n(1 req / 4.5 ms)', va='center', linespacing=1.4, fontsize=11, fontweight='bold', color=C['compute'])
             ax2.set_title('Steady-state pipelined: host stage (4.5 ms) sets throughput', fontsize=12, loc='left', color=C['text'], fontweight='bold')
     for a in axes:
         a.set_yticks([1, 0])

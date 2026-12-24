@@ -267,7 +267,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
   \centering
   \only<1|handout:0>{\safeimg[width=0.95\textwidth,height=5.6cm,keepaspectratio]{chunk_step1.pdf}}%
   \only<2-|handout:1>{\safeimg[width=0.95\textwidth,height=5.6cm,keepaspectratio]{chunk_step2.pdf}}
-  \mlsyscredit{Collective Communication, table 4 (vendor latency and bandwidth ranges, midpoints) and Napkin Math 5.1.}
+  \mlsyscredit{Collective Communication, table 4 (effective launch latencies and one-way bandwidths) and Napkin Math 5.1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     In any single round, we are comparing one startup with the time to send one chunk. The two are equal when the chunk holds $\alpha\beta$ bytes, and each bar on this chart shows that size for one kind of link. A chunk smaller than the bar spends most of its round starting up. A chunk larger than the bar spends most of it sending bytes.
@@ -297,7 +297,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2 min}{Core}%
     This table puts times on the two cases from the chart. The byte term is 1.0 ms in both rows, as the formula predicted. The difference is the number of rounds. At 64 GPUs there are 126 startups, which add little. At 1,024 GPUs there are 2,046, and at 1.5 \textmu s each they add about 3 ms. The total goes from 1.2 ms to 4.1 ms.
 
-    When startup is the problem, the remedy is to start fewer times. One way is fusion, which packs many small messages into one. A hundred separate 4 KB messages pay a hundred startups, or 150 \textmu s. Packed together, they pay one startup and finish in 9.5 \textmu s. The next section covers the other two, algorithms with fewer rounds and algorithms that follow the hierarchy of the machine. Compression does not help, because bytes are not what we are waiting for.
+    When startup is the problem, the remedy is to start fewer times. One way is fusion, which packs many small messages into one. A hundred separate 4 KB messages pay a hundred startups, or 150 \textmu s. Packed together, they pay one startup and finish in 9.5 \textmu s. The next section covers the other two, algorithms with fewer rounds and algorithms that follow the hierarchy of the machine. Compression helps little, because startup is most of what we are waiting for.
 
     \notecue{Next}{What happens in the opposite case, when the buffer is large and bytes decide everything?}
   }
@@ -322,7 +322,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2 min}{Core}%
     We can now explain Uber's result in numbers. Take our 1 GB buffer on 64 workers, where bytes dominate. A parameter server must receive 1 GB from each worker, 64 GB in all, through one port. At 50 GB/s that takes 1,280 ms. Sending the results back takes as long again, but we allow it to overlap with the receiving. The ring needs 39.4 ms.
 
-    The total traffic is similar in the two designs, but the server pushes all of it through one port, while the ring spreads it evenly over 64. The line at the bottom says that the ring cannot be beaten on bytes. For any algorithm, at least one rank must send $2M(N-1)/N$ bytes, and in a ring every rank sends exactly that. The simple tree falls in between, for reasons we will see shortly.
+    The total traffic is similar in the two designs, but the server pushes all of it through one port, while the ring spreads it evenly over 64. The line at the bottom says that the ring cannot be beaten on bytes. Without compression or summing in switches, at least one rank must send $2M(N-1)/N$ bytes, and in a ring every rank sends exactly that. The simple tree falls in between, for reasons we will see shortly.
 
     \notecue{Watch for}{Adding more parameter servers does relieve the crowded port, but only because it adds ports. A ring uses the ports that the workers already have.}
 
@@ -457,8 +457,8 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     Schedule & Startup rounds & Bytes sent per rank & Condition \\
     \midrule
     Ring & $2(N-1)$ & $2\frac{N-1}{N}M$ (optimal) & none \\
-    Simple tree & $2\log_2 N$ & $2\log_2 N \cdot M$ & none \\
-    Halving-doubling & $2\log_2 N$ & $2\frac{N-1}{N}M$ (optimal) & $N$ a power of two; distant partners \\
+    Simple tree & $2\log_2 N$ & $2\log_2 N \cdot M$ & none; bytes summed along the longest path \\
+    Halving-doubling & $2\log_2 N$ & $2\frac{N-1}{N}M$ (optimal) & $N$ a power of two \\
     Double binary tree & $\approx 2\log_2 N$ & $\approx 2M$ & two complementary trees, pipelined \\
     \bottomrule
   \end{tabular}\\[0.3cm]
@@ -468,7 +468,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{1 min}{Optional}%
     After that comparison, it is natural to ask for the tree's few rounds and the ring's few bytes together. The last two rows of the table show that both are possible.
 
-    In halving-doubling, ranks trade data in pairs and change partners every round. The amount they exchange is cut in half each time, so the total stays as low as the ring's. The difficulty is that some of those partners are far apart, and many long-distance pairs then compete for the same network links.
+    In halving-doubling, ranks trade data in pairs and change partners every round. The exchange size halves during ReduceScatter and doubles during AllGather, so the total stays as low as the ring's. The difficulty is that some of those partners are far apart, and many long-distance pairs then compete for the same network links.
 
     The double binary tree, used in NCCL, repairs a different waste. In a single tree, half the ranks are leaves, and a leaf uses its link in only one direction at a time. The remedy is to run two trees at once, each carrying half the data, arranged so that a leaf in one is an interior rank in the other.
 
@@ -555,7 +555,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
       Token: 2,048 values in BF16, 4.096 KB.\\[0.2cm]
       Sent per GPU: $7 \times 64 \times 4.096$ KB $=$ \textbf{1.835 MB}\\[0.2cm]
       \uncover<2->{Bound: $\geq 1.835$ MB $/$ 50 GB/s $=$ \textbf{36.7 $\mu$s}\\[0.15cm]
-      {\footnotesize It ends at the largest of four terms: startup, injection, reception, and bytes over the bisection.}}\\[0.15cm]
+      {\footnotesize It cannot end before the largest of four terms: startup, injection, reception, and bytes over the bisection.}}\\[0.15cm]
       {\footnotesize\ttfamily\begin{tabular}{@{}l@{}}dist.all\_to\_all\_single(output, input,\\\hspace*{1em}output\_split\_sizes,\\\hspace*{1em}input\_split\_sizes)\end{tabular}}
     \end{column}
   \end{columns}
@@ -566,7 +566,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
 
     Those tokens come to 1.835 MB. Seven transfers leave at once, but they share one port, so the GPU has 50 GB/s in total and not 50 GB/s for each destination. Sending therefore takes at least 36.7 \textmu s.
 
-    Sending is only one of four possible limits. The exchange may instead wait on startup, on a GPU that must receive a great deal, or on the narrowest part of the network between two halves of the cluster. The largest of the four sets the time. The PyTorch call at the bottom accepts a separate size for each destination, because in practice the sizes differ.
+    Sending is only one of four possible limits. The exchange may instead wait on startup, on a GPU that must receive a great deal, or on the narrowest part of the network between two halves of the cluster. The exchange cannot finish before the largest of the four. The PyTorch call at the bottom accepts a separate size for each destination, because in practice the sizes differ.
 
     \notecue{Next}{What happens when one GPU holds the experts that everyone wants?}
   }
@@ -584,7 +584,7 @@ $T_{\text{ring}} \;=\; \underbrace{2(N-1)\,\alpha}_{\text{one startup per round}
     \mlsysnotemeta{2.5 min}{Core}%
     Real tokens do not spread evenly, because the model chooses an expert from the content of each token. Suppose one GPU holds popular experts and receives 672 tokens from the others, not 448. The other seven GPUs receive a little less than before. Does the layer finish sooner, later, or at about the same time?
 
-    \notecue{Check}{It finishes later, by the same factor of 1.5. The busy GPU must take in 2.75 MB through one 50 GB/s port, and that needs 55.1 \textmu s, compared with 36.7 \textmu s in the even case. The total number of tokens has not changed, so an average over the eight GPUs would show no delay. But the next layer needs the outputs of every expert, so it waits for the last GPU to finish. The busy GPU also has more expert computation to do. Only more balanced routing removes this delay.}
+    \notecue{Check}{Its dispatch finishes later: the receive bound rises by a factor of 1.5. The busy GPU must take in 2.75 MB through one 50 GB/s port, and that needs 55.1 \textmu s, compared with 36.7 \textmu s in the even case. The total number of tokens has not changed, so an average over the eight GPUs would show no delay. But the next layer needs the outputs of every expert, so it waits for the last GPU to finish. The busy GPU also has more expert computation to do. Only more balanced routing removes this delay.}
   }
 \end{frame}
 

@@ -204,16 +204,17 @@ def wang():
     ax.set_ylabel('Task success (%)')
     ax.set_xlabel('LIBERO task suite (simulated)')
     sp.save(fig, out('wang_patch'))
-LADDER_COLS = ['Decision\nlogic', 'CPU\ntiming', 'Bus\ntiming', 'Supply\nsag', 'Drives,\nbrakes', 'Floor\ncontact']
-LADDER_ROWS = [('SIL', 'R---MM', 'sweeps'), ('PIL', 'RRM-MM', 'target-bound'), ('HIL', 'RRRRRM', 'real time'), ('Physical rig', 'RRRRRR', 'wear-limited')]
+LADDER_COLS = ['Decision\nlogic', 'CPU\ntiming', 'Bus\ntiming', 'Supply\nsag', 'Motor\ndrives', 'Mechanical\nbrakes', 'Floor\ncontact']
+LADDER_ROWS = [('SIL', 'R---MMM', 'sweeps'), ('PIL', 'RRM-MMM', 'target-bound'), ('HIL', 'RRRRRMM', 'real time'), ('Physical rig', 'RRRRRRR', 'wear-limited')]
 
 def ladder():
     cell_w, cell_h = (1.0, 0.62)
+    grid_end = len(LADDER_COLS) * cell_w
     for step in (1, 2, 3, 4):
-        fig, ax = plt.subplots(figsize=(6.6, 2.55))
+        fig, ax = plt.subplots(figsize=(8.1, 2.55))
         for j, lab in enumerate(LADDER_COLS):
             ax.text(j * cell_w + 0.5, 4 * cell_h + 0.08, lab, ha='center', va='bottom', fontsize=10, color=TEXT, fontweight='bold')
-        ax.text(6 * cell_w + 0.15, 4 * cell_h + 0.08, 'Throughput', ha='left', va='bottom', fontsize=10.5, color=TEXT, fontweight='bold')
+        ax.text(grid_end + 0.15, 4 * cell_h + 0.08, 'Throughput', ha='left', va='bottom', fontsize=10.5, color=TEXT, fontweight='bold')
         for i, (name, pattern, thr) in enumerate(LADDER_ROWS):
             y = (3 - i) * cell_h
             shown = i < step
@@ -233,8 +234,8 @@ def ladder():
                     ax.add_patch(Rectangle((x + 0.05, y + 0.05), cell_w - 0.1, cell_h - 0.1, fc='white', ec='#DDDDDD', lw=1))
                     ax.text(x + 0.5, y + cell_h / 2, 'absent', ha='center', va='center', fontsize=10, color=GRAY)
             if shown:
-                ax.text(6 * cell_w + 0.15, y + cell_h / 2, thr, ha='left', va='center', fontsize=10.5, color=TEXT)
-        ax.set_xlim(-1.2, 7.6)
+                ax.text(grid_end + 0.15, y + cell_h / 2, thr, ha='left', va='center', fontsize=10.5, color=TEXT)
+        ax.set_xlim(-1.2, grid_end + 1.6)
         ax.set_ylim(-0.05, 4 * cell_h + 0.75)
         ax.axis('off')
         sp.save(fig, out(f'ladder_step{step}'))

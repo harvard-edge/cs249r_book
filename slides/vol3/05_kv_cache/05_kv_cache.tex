@@ -103,7 +103,7 @@
       {\footnotesize 8,000-token start, 1,500 appended per turn: 17.3$\times$ less prefill}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Lecture 4 (change-rate ordering); Lecture 2 (resend arithmetic, The Foundation Model, Napkin Math 2.2). Totals computed.}
+  \mlsyscredit{Lecture 4 (change-rate ordering); Lecture 2 (resend arithmetic, The Foundation Model, Napkin Math 2.3). Totals computed.}
   \note{%
   \mlsysnotemeta{1.5 min}{Core}%
   Why would a server keep state between turns at all? The reason comes from two earlier lectures. Try to say which part of a prompt goes first, and what a 30-turn trajectory costs if every turn processes its whole prompt again.
@@ -259,7 +259,7 @@
   \mlsysnotemeta{1 min}{Optional}%
   Context length moves us along that line, and the design of the model's attention decides how high the line sits. This chart compares the bytes per token of six published models on a logarithmic scale.
 
-  GPT-3 is at the top because each of its attention heads stores its own keys and values. The Llama and Mixtral models let groups of heads share them, as we saw in the configuration file, and need far less. DeepSeek-V3 stores one compressed vector per token and rebuilds the separate heads when it needs them. It has more parameters than GPT-3 and yet keeps 67 times less state per token, so the size of a model tells us little about the size of its cache.
+  GPT-3 is at the top because each of its attention heads stores its own keys and values. The Llama and Mixtral models let groups of heads share them, as we saw in the configuration file, and need far less. DeepSeek-V3 stores one compressed vector per token, with a small positional key, and need not rebuild the separate heads. It has more parameters than GPT-3 and yet keeps 67 times less state per token, so the size of a model tells us little about the size of its cache.
 
   This choice is made when the model is trained. A server cannot remove heads later without changing what the model computes, so it has to make good use of the memory it is given.}
 \end{frame}
@@ -346,7 +346,7 @@
 
   \notecue{Check}{About 16 times as many fit, 780 where there were 48. The old scheme charged every request for the maximum, and paging charges each one for what it uses, so the gain is close to the ratio of the maximum to the average. The r18 request uses the maximum, so its own footprint does not shrink. Paging recovers space that was reserved and never used, and r18 leaves none.}
 
-  \notecue{Watch for}{The 780 counts requests at their final length. A live server must admit fewer, because running requests are still growing. The lengths are also a modeling assumption and not a measurement.}}
+  \notecue{Watch for}{The 780 counts requests at their final length. It is not a limit for a live server, which must also leave room for requests that are still growing. The lengths are also a modeling assumption and not a measurement.}}
 \end{frame}
 
 \begin{frame}{Forked candidates share prefix blocks and copy only a shared tail}
@@ -400,14 +400,14 @@
   \mlsyscredit{KV Cache Management, \S5.5.2 to \S5.5.3 (Explore: Radix Cache on mlsysbook.ai). Zheng et al., ``SGLang,'' 2024.}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
-  To recognize a returning prefix, the server needs an index of everything it has kept. SGLang, the serving system we met in Lecture 4, uses a tree. Each node stands for a run of tokens and holds the blocks for them. When a request arrives, the server starts at the root and follows matching tokens downward until they differ. Everything on that path can be reused.
+  To recognize a returning prefix, the server needs an index of everything it has kept. SGLang, the serving system we met in Lecture 4, uses a tree. Each node stands for a run of tokens and holds the blocks for them. When a request arrives, the server starts at the root and follows matching tokens downward until they differ. Those blocks are the candidates for reuse.
 
   The tree also decides what to remove when memory runs short. The green path belongs to a running request, so it stays. Among the idle nodes, the server may remove only leaves. In the drawing the other task's final turn has been removed, and now its parent is a leaf and may be next. The order matters because a later token's state depends on every token before it. If the server removed a parent first, the children would still take up memory and nobody could use them.
 
   \notecue{Watch for}{SGLang removes the least recently used leaf. That is a reasonable guess about the future, but it can drop a shared system prompt during a short quiet period.}}
 \end{frame}
 
-\begin{frame}[fragile]{SGLang's evictor pops the oldest unlocked leaf, then its parent}
+\begin{frame}[fragile]{SGLang's evictor pops the oldest unlocked leaf; its parent may follow}
       \vspace{-0.1cm}
       \begin{semiverbatim}\fontsize{8.4}{8.6}\selectfont
 def evict(self, num_tokens: int,
@@ -477,7 +477,7 @@ def evict(self, num_tokens: int,
   \answerat{2}{B}{The hit proves only that the tokens and the model match.}\\[0.14cm]
   \choice{C}{The cache would have dropped the entry once r18 existed.}\\[0.25cm]
   \uncover<2->{\begin{mlsyscard}[top=0.22em,bottom=0.22em]{mlsysaccent}\footnotesize\textbf{Reusable} $=$ compatible (tokens, weights, positions) $+$ resident $+$ same tenant. \textbf{Applicable} means still current, and only the harness ensures that, by rewriting the prompt.\end{mlsyscard}}
-  \mlsyscredit{KV Cache Management, \S5.5.1, definition 5.3, and \S5.9 (third fallacy).}
+  \mlsyscredit{KV Cache Management, \S5.5.1, definition 5.3, and \S5.9 (second fallacy).}
   \note{%
   \mlsysnotemeta{2.5 min}{Core}%
   A high match rate looks like good news, so consider a case where it is not. The agent's prompt still says that the test fails at revision r17. The code has since moved to r18, and nobody has updated the prompt. The next request begins with the same tokens, and the server finds them in its cache. Decide what that match proves.
@@ -490,13 +490,13 @@ def evict(self, num_tokens: int,
 \begin{frame}{Splitting a long prompt keeps the other streams moving}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.7cm,keepaspectratio]{chunk_step}{2}\\[0.08cm]
-  \uncover<2->{\small Chunked prefill: the longest wait falls about 8$\times$, and the new prompt finishes 11 ms later.}
+  \uncover<2->{\small Chunked prefill: the longest wait falls about 8$\times$, and the new prompt finishes about 10 ms later.}
   \mlsyscredit{KV Cache Management, \S5.6.2 (Explore: Chunked Prefill on mlsysbook.ai); Agrawal et al., Sarathi-Serve, OSDI 2024. Derived.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Some tokens will always be new, and processing them can hold up everybody else. Suppose a 4,096-token test log arrives while 32 other requests are generating. In the upper bar the server processes the log in one piece. The other requests normally receive a token about every 5 ms, and now they wait 168 ms for the next one.
 
-  The lower bar divides the log into eight chunks. Each step processes one chunk and also produces one token for each of the 32 requests, so nobody waits longer than a single step of 22 ms. The new request pays a little for this. It finishes at 173 ms, which is 11 ms later, because every step now carries the other requests as well.
+  The lower bar divides the log into eight chunks. Each step processes one chunk and also produces one token for each of the 32 requests, so nobody waits longer than a single step of 22 ms. The new request pays a little for this. It finishes at 173 ms, which is about 10 ms later, because every step now carries the other requests as well.
 
   This method is called chunked prefill. Agrawal and colleagues built it into Sarathi-Serve in 2024.
 
@@ -775,7 +775,7 @@ def evict(self, num_tokens: int,
       \raggedright\small What is the support agent's residency tax? May it drop its state during the wait?\\[0.3cm]
       \uncover<2->{%
       Tax: $1 + 20/2 = \mathbf{\textcolor{mlsysaccent}{11\times}}$\\[0.25cm]
-      \textbf{Support:} keep or move. A customer would wait 0.32~s.\\[0.15cm]
+      \textbf{Support:} keep or move. A customer would wait up to 0.32~s.\\[0.15cm]
       \textbf{Repair:} may drop. 1.3~s adds 2.6\% to a 50~s turn.}
     \end{column}
   \end{columns}
@@ -784,7 +784,7 @@ def evict(self, num_tokens: int,
   \mlsysnotemeta{2.5 min}{Core}%
   Not every agent looks like the repair agent. The support agent from Lecture 1 has short contexts, and at the end of its wait there is a customer. Here each agent shares only its system prompt and tool schemas. They fill most of a support context but little of a repair context, so sharing helps support far more. Work out the support agent's residency tax, and decide whether the server may drop its state during the wait.
 
-  \notecue{Check}{A support turn generates for 2 seconds and waits 20, so the tax is 1 plus 20 divided by 2, which is 11. That is close to the repair agent's 10, so the tax alone suggests treating them alike. The difference is who waits at the end. Recomputing the support state takes 0.32 seconds, and a customer sits through all of it, so the server should keep or move the state. For repair, 1.3 seconds after a 50-second turn is hardly noticed, so dropping is acceptable when host memory is short.}}
+  \notecue{Check}{A support turn generates for 2 seconds and waits 20, so the tax is 1 plus 20 divided by 2, which is 11. That is close to the repair agent's 10, so the tax alone suggests treating them alike. The difference is who waits at the end. Recomputing the support state takes up to 0.32 seconds, or 81 milliseconds if the shared prefix is still in memory, and a customer sits through all of it, so the server should keep or move the state. For repair, 1.3 seconds after a 50-second turn is hardly noticed, so dropping is acceptable when host memory is short.}}
 \end{frame}
 
 \begin{frame}{Pool telemetry counts every block once, in exactly one state}
@@ -923,11 +923,11 @@ def evict(self, num_tokens: int,
   \end{itemize}
   \note{%
   \mlsysnotemeta{1 min}{Core}%
-  The best way to make this material your own is to redo the calculations. Read \S5.2 to \S5.9 of the chapter, and work Exercises 1, 5, and 6, which ask you to size sessions, handle a burst of returning agents, and combine sharing with release. The interactive figures let you watch blocks being assigned, a prefix tree losing its leaves, and a long prompt being divided into chunks.
+  The best way to make this material your own is to redo the calculations. Read \S5.2 to \S5.9 of the chapter and complete Checkpoints 5.1 and 5.2. The interactive figures let you watch blocks being assigned, a prefix tree losing its leaves, and a long prompt being divided into chunks.
 
   Among the papers, begin with Kwon et al.\ on PagedAttention. Denning's 1970 survey of virtual memory is worth reading beside it, because it explains the older ideas that these systems borrow.
 
-  \notecue{In the book}{KV Cache Management, \S5.2 to \S5.9; Checkpoints 5.1 and 5.2; Exercises 1, 5, and 6.}
+  \notecue{In the book}{KV Cache Management, \S5.2 to \S5.9; Checkpoints 5.1 and 5.2.}
 }
 \end{frame}
 

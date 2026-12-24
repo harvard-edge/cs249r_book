@@ -157,7 +157,7 @@
   \mlsysnotemeta{3 min}{Core}%
   One reach shows everything the planner must hand over. The arm is moving at 1~m/s, and the chunk policy, the faster of Lecture 3's two models, has predicted its motion 400~ms ahead, which is the dashed blue line. Only the short green part is authorized, because Lecture 4's chunk lease lets the arm follow a plan for just 60~ms unless a new one is admitted. The green part is the first obligation, a motion with its timing attached.
 
-  If the new plan arrives in time, it may ask for a different speed. The arm cannot jump to that speed, so the second obligation is a smooth join. If no plan arrives, the lease runs out. The controller and the brakes need a little time to respond, and then the arm follows the red curve to rest. That stop is the third obligation, and it was stored on the controller before the motion began.
+  If the new plan arrives in time, it may ask for a different speed. The arm cannot jump to that speed, so the second obligation is a smooth join. If no plan arrives, the lease runs out. The controller and the brakes need a little time to respond, and then the arm follows the red curve to rest. That stop is the third obligation. The controller matches it to the measured state when the lease expires.
 
   \notecue{Watch for}{A policy that is fast on most passes still needs the stop. This one takes 40~ms at p99, yet a busy processor can stretch a pass beyond 150~ms while the arm keeps moving.}
 }
@@ -329,7 +329,7 @@ builtin\_interfaces/Duration\\
   \mlsysnotemeta{2 min}{Core}%
   The late plans from the opening can now be judged. Each dot is one of the 3,000 handoffs, and the red ones are the 30 or so that we expect to be late. Suppose a tested stop is stored on the controller, and the next plan misses its deadline. Before reading on, choose what the arm does.
 
-  \notecue{Check}{The answer is B. When the 60~ms lease runs out, the arm may no longer follow the old plan, and the stored stop brings it to rest within its clearance. The mission loses some time. Choice C forgets that the old plan loses its authority with the lease, even though setpoints remain in it. Choice A could happen only if the stop itself were impossible, damaged, or begun too late.}
+  \notecue{Check}{The answer is B. When the 60~ms lease runs out, the arm may no longer follow the old plan, and a stop matched to its measured state brings it to rest within its clearance. The mission loses some time. Choice C forgets that the old plan loses its authority with the lease, even though setpoints remain in it. Choice A could happen only if the stop itself were impossible, damaged, or begun too late.}
 
   \notecue{Watch for}{The target of one late plan in 3~million describes how often the robot is interrupted. It is not a collision rate. Real delays also tend to come in groups, so misses are not independent as we assumed.}
 }
@@ -414,7 +414,7 @@ max\_jerk: 300.0
 
   On the right, the same change is spread over 50~ms by a quintic, a fifth-degree polynomial. It has enough freedom to match position, velocity, and acceleration at both ends, which is what a C$^2$ seam means. The torque nearly disappears, and its rate falls to 8.8\% of the limit.
 
-  \notecue{Watch for}{These numbers count only the rotor's own inertia, which the 50-to-1 gearing magnifies 2,500 times. With a 3~kg load, the one-tick join needs 331~N$\cdot$m and fails the torque check as well.}
+  \notecue{Watch for}{These numbers count only the rotor and gear input inertia, which the 50-to-1 gearing magnifies 2,500 times. With a 3~kg load, the one-tick join needs 331~N$\cdot$m and fails the torque check as well.}
 }
 \end{frame}
 
@@ -603,7 +603,7 @@ const bool\&\\
 
   The robot must therefore drive more slowly here or see the rack sooner. Predicting further ahead would not help, because a prediction does not create room to stop.
 
-  \notecue{Watch for}{The overrun is small and rests on an assumed jerk limit, so a measurement could move it either way. The total also leaves out the time to compute and admit a plan, which can only add distance. Lecture 12 completes this budget and sets the aisle speed.}
+  \notecue{Watch for}{The overrun is small and rests on an assumed jerk limit, so a measurement could move it either way. The total also leaves out the time to compute and admit a plan, which can only add distance. Lecture 12 adds tracking error and derives a candidate aisle speed.}
 }
 \end{frame}
 
@@ -677,7 +677,7 @@ const bool\&\\
 
   A base planner therefore searches over speeds and turn rates instead of straight lines. The dynamic window approach, published by Fox and colleagues in 1997, tries the arcs the base could reach in the next moment and keeps those from which it could still stop.
 
-  \notecue{Watch for}{That classic test assumes constant braking. With 1.10~m of clearance it accepts 2.10~m/s, yet our full budget already fails at 1.5~m/s. A planner's own stop test does not replace the check at admission.}
+  \notecue{Watch for}{That classic test assumes constant braking. With 1.10~m of clearance it accepts 2.10~m/s, yet our partial budget already fails at 1.5~m/s. A planner's own stop test does not replace the check at admission.}
 }
 \end{frame}
 
@@ -726,7 +726,7 @@ const bool\&\\
   \mlsysnotemeta{3 min}{Core}%
   We can now answer the question we opened with. A ten-minute run will almost surely include late plans, and no practical test could prove them rare enough to ignore. Yet the chart shows a late plan ending with 80.5~mm to spare. Before reading on, recall the three things every admitted plan carries, and the deadline that admission must meet.
 
-  \notecue{Check}{The plan carries its timing, a smooth join, and a stop that runs without the planner. Admission closes early enough for that stop to begin by the commitment deadline. When a plan is late, the arm travels 82~mm on the old lease, then 137.5~mm on the stored stop, and comes to rest inside its clearance. A natural first response to late plans is to make the policy faster. That is worth doing, because it means fewer interruptions. It does not protect the clearance, which depends on the stop alone.}
+  \notecue{Check}{The plan carries its timing, a smooth join, and a stop that runs without the planner. Admission closes early enough for that stop to begin by the commitment deadline. When a plan is late, the arm travels 82~mm before braking begins, then 137.5~mm on a stop matched to its measured state, and comes to rest inside its clearance. A natural first response to late plans is to make the policy faster. That is worth doing, because it means fewer interruptions. It does not protect the clearance, which depends on the lease, the response, and the stop.}
 }
 \end{frame}
 
@@ -809,7 +809,7 @@ const bool\&\\
   \end{columns}
   \note{
   \mlsysnotemeta{0.5 min}{Core}%
-  Every check in this lecture was made once, before the motion began, and it used the state the planner expected. The real arm will lag a little, a load may shift, and a person may step into the aisle. Lecture 12 moves down to the Nervous System, the fast layer that may command the motors. It repeats the check on every tick of the controller against the state the robot is really in, and it decides when to use the stop we have stored.
+  Most checks in this lecture are made once, at admission, and they use the state the planner expected. The real arm will lag a little, a load may shift, and a person may step into the aisle. Lecture 12 moves down to the Nervous System, the fast layer that may command the motors. It runs a short check on every tick of the controller against the state the robot is really in, and it decides when to use the stop we have stored.
 
   \notecue{Next}{How can a check that runs a thousand times a second notice that an admitted plan is no longer safe?}
 }

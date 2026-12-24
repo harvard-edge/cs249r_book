@@ -57,9 +57,9 @@
   \mlsysnotemeta{0.5 min}{Core}%
   The last two lectures taught us when to trust a measurement made in the laboratory. Today the model leaves the laboratory and meets its users. Their requests come at irregular moments, and each person is waiting for one particular answer.
 
-  That changes what a good system looks like. Training is judged by how much work the whole run completes, but a service is judged by whether each request finishes before its deadline. We will follow one service, an image classifier built on ResNet-50, and ask when every request must finish and what that promise costs. Language models, which produce their answers one token at a time, wait until Part 2.
+  That changes what a good system looks like. Training is judged by how much work the whole run completes, but a service is judged by how many requests finish before their deadline. We will follow one service, an image classifier built on ResNet-50, and ask when every request must finish and what that promise costs. Language models, which produce their answers one token at a time, wait until Part 2.
 }
-\mlsystitle{Model Serving, Part~1}{Serving reverses training's priorities. Every request must finish before its deadline, so a service is sized by its latency budget and its queue's headroom.}{cover_model_serving_blueprint.png}
+\mlsystitle{Model Serving, Part~1}{Serving reverses training's priorities. Each request has its own deadline, so a service is sized by its latency budget and its queue's headroom.}{cover_model_serving_blueprint.png}
 
 \begin{frame}{Predict: what does serving one image at a time cost?}
   \mlsysactivity{Predict}{2 min}
@@ -87,7 +87,7 @@
     \begin{column}{0.66\textwidth}
       \centering\safeimg[width=\textwidth,height=3.3cm,keepaspectratio]{recall_l12.pdf}\\[0.3cm]
       {\normalsize Which one does a photo-upload service run?}\\[0.3cm]
-      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small\textbf{Neither.} Requests arrive at random, and each one must meet a tail deadline, as in MLPerf's Server scenario.\end{mlsyscard}}
+      \uncover<2->{\begin{mlsyscard}{mlsysaccent}\small\textbf{Neither.} Requests arrive at random, and the service must meet a tail-latency target, as in MLPerf's Server scenario.\end{mlsyscard}}
     \end{column}
   \end{columns}
   \mlsyscredit{MLPerf Inference v5.0, closed, ResNet-50 on one RTX 4090 (5.0-0032): SingleStream 0.282 ms at the 90th percentile (rate derived), Offline 44,411 samples/s.}
@@ -106,13 +106,13 @@
     \toprule
     & \textbf{Training} & \leavevmode\uncover<2->{\textbf{\textcolor{mlsysaccent}{Serving}}} \\
     \midrule
-    \textbf{Objective} & Samples per second over the run & \leavevmode\uncover<2->{Each request's p99 under its deadline} \\
+    \textbf{Objective} & Samples per second over the run & \leavevmode\uncover<2->{p99 latency within the deadline} \\
     \textbf{Batch} & Large: hundreds or thousands of samples & \leavevmode\uncover<2->{As small as the deadline requires, often just a few requests} \\
     \textbf{Utilization} & As close to 100\% busy as possible & \leavevmode\uncover<2->{At most 67.5\% busy for a 50 ms p99} \\
     \textbf{Failure} & The run finishes late & \leavevmode\uncover<2->{A user waits past the deadline} \\
     \bottomrule
   \end{tabular}
-  \mlsyscredit{Model Serving, \S13.1 and \S13.5. The 67.5\% bound is for ResNet-50 on one H100 (modeled) and is derived in Section 2 of this lecture.}
+  \mlsyscredit{Model Serving, \S13.1. The 67.5\% bound is for ResNet-50 on one H100 (modeled) and is derived in Section 2 of this lecture.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
     A live service sits between those extremes because it is judged differently from the training jobs we studied earlier. The table compares the two, row by row.
@@ -163,7 +163,7 @@
   \mlsysnotemeta{0.5 min}{Core}%
   We start with one request on a server that has nothing else to do. No other user is waiting, so all of the time we see belongs to the request itself. Knowing where that time goes will tell us how much a faster model can help.
 }
-\mlsysdivider{Where does one request's time go?}{Model Serving, \S13.1 and \S13.4}
+\mlsysdivider{Where does one request's time go?}{Model Serving, \S13.1}
 \section{Budget}
 
 \begin{frame}{The model is 41 percent of one request's time}
@@ -195,7 +195,7 @@
   \begin{columns}[c]
     \begin{column}{0.66\textwidth}
       \centering\mlsyssteps[width=\textwidth,height=3.8cm,keepaspectratio]{dlrm_step}{2}\\[0.1cm]
-      \uncover<2->{\small Adding arithmetic does not help DLRM;\\ serving its tables faster does.}
+      \uncover<2->{\small More arithmetic helps DLRM only a little;\\ serving its tables faster helps more.}
     \end{column}
     \begin{column}{0.32\textwidth}
       \centering\mlsysphoto[width=\textwidth,height=2.65cm,keepaspectratio]{datacenters-ashburn-aerial.jpg}\\[0.08cm]
@@ -213,15 +213,15 @@
   }
 \end{frame}
 
-\begin{frame}{Overlapping host and GPU work raises GPU use to 78 percent}
+\begin{frame}{Pipelining raises GPU stage occupancy to 78 percent}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=5.7cm,keepaspectratio]{pipeline_step}{3}
-  \mlsyscredit{Model Serving, \S13.4 (interactive Explore figure: Serving Pipeline Timing).}
+  \mlsyscredit{Model Serving, \S13.4 (interactive Explore figure: Request Pipelining).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     If the GPU waits while the host prepares each image, we can give the host a head start. The upper chart shows the server handling one request completely before it begins the next, so the GPU is idle through most of every cycle. In the lower chart, the host prepares request 2 while the GPU is still running request 1. This is the overlap we used in Lecture 11b, where one buffer was filled while another was being read.
 
-    Once this pipeline is full, a request finishes every 4.5 ms instead of every 8.6 ms. The GPU is now busy up to 78 percent of the time. It cannot reach 100 percent, because the host needs 4.5 ms per image and the GPU needs only 3.5 ms. A second host worker would remove that limit.
+    Once this pipeline is full, a request finishes every 4.5 ms instead of every 8.6 ms. GPU stage occupancy rises from 41 percent to 78 percent. Both percentages are upper bounds on GPU duty cycle because the 3.5 ms stage includes time the host spends launching kernels. Occupancy cannot reach 100 percent with one host worker because preprocessing takes 4.5 ms per image. A second host worker would remove that limit.
 
     \notecue{Watch for}{Pipelining does not make any single request faster. Each photo still passes through every stage and takes 8.6 ms. The server finishes more of them per second.}
   }
@@ -496,7 +496,7 @@ Request concurrency: 1
 
     A bus is a fair comparison. The driver and the fuel cost nearly the same with one passenger or thirty, so the cost per passenger falls as seats fill. At batch 32 the time per image is 0.14 ms, and it approaches the dashed line as the batch grows.
 
-    \notecue{Watch for}{A GPU running single images back to back is 100 percent busy, yet 99 percent of its time goes to fixed cost. Being busy is not the same as being efficient.}
+    \notecue{Watch for}{A worker running single images back to back is 100 percent busy, yet 99 percent of its time goes to fixed cost. Being busy is not the same as being efficient.}
   }
 \end{frame}
 
@@ -806,7 +806,7 @@ Request concurrency: 1
 
     Adding replicas is still the right long-term answer, but it cannot rescue the first seconds. That protection has to be planned before the spike, through spare replicas, saved engines, or capacity added ahead of a known peak.
 
-    \notecue{Watch for}{Rejecting requests can make latency look excellent, because the rejected ones are never counted. Always report the rejection rate, and the quality of the fallback answers, beside latency.}
+    \notecue{Watch for}{Rejecting requests can make latency look excellent, if the rejected ones are not counted. Always report the rejection rate, and the quality of the fallback answers, beside latency.}
 
     \notecue{Next}{We can now keep the promise to each user, and what remains is the price.}
   }
@@ -879,7 +879,7 @@ Request concurrency: 1
 \draw[RedLine,line width=1.6pt] plot[domain=0:0.83,samples=40] ({2.5*\x},{0.165/(1-\x)});
 \draw[BlueLine,line width=1.6pt] plot[domain=0:0.962,samples=60] ({2.5*\x},{0.036/(1-\x)});
 \fill[RedLine] (1.75,0.55) circle (0.09);}}
-\take{Batching}{Batching lets a GPU serve more requests, but every request waits for its batch.}{\takepic{\foreach \x in {0,0.88,1.76} \fill[BlueL] (\x,0.4) rectangle ++(0.84,0.5);
+\take{Batching}{Batching lets a GPU serve more requests, but early arrivals wait for the batch.}{\takepic{\foreach \x in {0,0.88,1.76} \fill[BlueL] (\x,0.4) rectangle ++(0.84,0.5);
 \foreach \x in {0.1,0.24,0.42,0.7,1.0,1.38,1.86,1.98,2.12,2.3,2.42} \draw[darktext,line width=1.1pt] (\x,0.52) -- ++(0,0.26);
 \foreach \x in {0.86,1.74,2.54} \draw[-{Stealth[length=1.6mm]},OrangeLine,line width=1.5pt] (\x,0.98) -- (\x,0.34);
 \draw[<->,RedLine,line width=1.1pt] (0.1,0.2) -- (0.86,0.2);
@@ -924,7 +924,7 @@ Request concurrency: 1
 \begin{frame}{Further reading}
   \small
   \begin{itemize}\setlength{\itemsep}{0.08cm}
-    \item \textbf{Explore:} \emph{Serving Pipeline Timing} (\S13.4) on mlsysbook.ai/vol1/.
+    \item \textbf{Explore:} \emph{Request Pipelining} (\S13.4) on mlsysbook.ai/vol1/.
     \item Harchol-Balter, \emph{Performance Modeling and Design of Computer Systems: Queueing Theory in Action}, 2013.
     \item Crankshaw et al., ``Clipper: A Low-Latency Online Prediction Serving System,'' NSDI 2017.
     \item Dean and Barroso, ``The Tail at Scale,'' CACM 2013.
@@ -932,11 +932,11 @@ Request concurrency: 1
   \end{itemize}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    The best way to make these ideas your own is to redo the calculations by hand. Napkin Math 13.3 is the fleet of 36 GPUs, and Example 13.4 is the batch that waited for a busy worker. The interactive figure for Section 13.4 lets you change the stage times and watch the GPU fill or empty.
+    The best way to make these ideas your own is to redo the calculations by hand. Napkin Math 13.3 is the fleet of 36 GPUs, and Example 13.4 is the batch that waited for a busy worker. The interactive figure for Section 13.4 compares serial and pipelined schedules with equal stage times.
 
     Four sources go further. Harchol-Balter's book is a readable introduction to queues, and it derives the formulas we used. The Clipper paper describes a serving system that adjusts its batch size to meet a latency target. Dean and Barroso explain why requests that depend on many servers are so often slow, and how hedging helps. Richins and colleagues are the source of the face-recognition measurements, and their paper shows how much of a real AI service lies outside the model.
 
-    \notecue{In the book}{Model Serving, \S13.1, \S13.2.1, \S13.4 to \S13.7, \S13.9.1 to \S13.9.4, \S13.11.1 to \S13.11.2, \S13.12; Napkin Math 13.2 to 13.4 and Example 13.4 by hand.}
+    \notecue{In the book}{Model Serving, \S13.1, \S13.4 to \S13.7, \S13.9.1 to \S13.9.4, \S13.11.1 to \S13.11.2, \S13.12; Napkin Math 13.2 to 13.4 and Example 13.4 by hand.}
   }
 \end{frame}
 

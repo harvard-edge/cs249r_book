@@ -41,19 +41,19 @@ segments:
     read: "§6.3.1 (synchronization models), §6.4.3 to §6.4.6"
     concept_questions: [5, 6, 7, 8]
     minutes: 11.5
-    land: "The barrier makes the slowest worker set the step, and the critical batch caps how many replicas the optimizer can use."
+    land: "The barrier makes the slowest worker set the step, and the critical batch marks diminishing returns from adding replicas."
   - name: Sharding
     divider_question: "How can replicas stop holding a full copy of the state?"
     read: "§6.1, §6.3.3, §6.5"
     concept_questions: [9, 10, 11]
     minutes: 9.5
-    land: "Sharding buys capacity with messages; for the 175B job the state fits on 64 GPUs but the regather takes about three times the compute."
+    land: "Sharding buys capacity with messages; for the 175B job the state fits on 64 GPUs but full-sharding traffic takes about three times the reference compute time."
   - name: Splitting
     divider_question: "How do we split the model's computation, and what does each cut cost?"
     read: "§6.5.1 to §6.5.5"
     concept_questions: [12, 13, 14]
     minutes: 13
-    land: "Pipelines pay idle slots that only more microbatches shrink; tensor parallelism pays two exchanges per layer and needs the NVLink domain."
+    land: "Pipelines pay idle slots that more microbatches shrink; tensor parallelism pays two exchanges per layer in each pass and needs a fast domain such as NVLink."
   - name: Placement
     divider_question: "How do the cuts combine, and where does each one run?"
     read: "§6.6 to §6.8"
@@ -100,7 +100,7 @@ concept_questions:
     read: "§6.3.1, §6.4.4, §6.4.7"
   - id: 7
     q: "What is the critical batch, and how many replicas can the optimizer use?"
-    picture: "gradient-noise model: steps 1 + Bcrit/B and samples 1 + B/Bcrit (after figure 10); B* = tr(Sigma)/|grad L|^2; N ~ Bcrit/b"
+    picture: "gradient-noise model: steps 1 + Bcrit/B and samples 1 + B/Bcrit (after figure 11); B* = tr(Sigma)/|grad L|^2; N ~ Bcrit/b"
     numbers: "Definition 6.6, McCandlish et al. 2018"
     example: "pilot trace: Bcrit = 16,000, batch 8,192 = 0.51 of it, crossover at 125 GPUs (Checkpoint 6.2 inputs)"
     read: "§6.4.6"
@@ -124,8 +124,8 @@ concept_questions:
     read: "§6.3.3"
   - id: 11
     q: "Can ZeRO-3 alone train the 175B model?"
-    picture: "predict card, then fits / slow / no layer split"
-    numbers: "2,800/64 = 43.75 GB + 4.8 GB activations = 48.55 GB (chapter rounds 48.6); regather 1.03 TB per GPU per step, 20.7 s on one NDR port, about 3x the 7.25 s of compute (Napkin Math 6.7, §6.5, §6.6)"
+    picture: "Prediction card, then memory use and separate bars for transfer on 64 GPUs and compute on the 1,024-GPU reference fleet."
+    numbers: "2,800/64 = 43.75 GB + 4.8 GB activations = 48.55 GB (chapter rounds 48.6). Each of the 64 GPUs transfers 1.03 TB per step in gathers and ReduceScatter. At 20.7 s on one NDR port, transfer takes about 3x the 7.25 s of compute per GPU on the 1,024-GPU reference fleet (Napkin Math 6.7, §6.5, §6.6)."
     example: "the reference model"
     read: "§6.5"
   - id: 12
@@ -135,7 +135,7 @@ concept_questions:
     example: "GPipe and 1F1B"
     read: "§6.5.1, §6.5.2"
   - id: 13
-    q: "How does Megatron split a layer, and why must it stay on NVLink?"
+    q: "How does Megatron split a layer, and why does it need fast links?"
     picture: "tp build (column then row then AllReduce); HGX board photo beside per-layer bars"
     numbers: "1.9 ms compute, 0.4 ms over NVLink, 3.5 ms over one NDR port per GPT-3 layer (Systems Perspective 6.1); NVLink 450 against NDR 50 GB/s = 9x"
     example: "Megatron-LM, two AllReduces per block"
@@ -173,7 +173,7 @@ concept_trace:
     frame: "A pipeline idles (p-1)/(m+p-1) of each step"
     shown_by: "bubble curve for p = 4, 8 with marked points; preceded by the GPipe schedule build"
   - concept: "Tensor parallelism in the fast domain"
-    frame: "Tensor-parallel exchanges fit only inside the NVLink domain"
+    frame: "Tensor parallelism needs a fast domain, such as NVLink"
     shown_by: "NVLink board photo beside per-layer compute/NVLink/NDR bars (1.9, 0.4, 3.5 ms)"
   - concept: "Parallelism plan as joint placement"
     frame: "A parallelism plan gives each split a link that can carry it"
@@ -183,7 +183,7 @@ worked_examples:
   - name: "Napkin Math 6.5: scaling efficiency of the 175B job"
     steps: ["given: 175B, 2M tokens per update, 1,024 H100s, FP8 at 50% of 1,979 TFLOP/s, FP16 gradients, 50 GB/s", "6 x 175e9 x 2e6 = 2.1e18 FLOPs; 2.07 s per GPU", "ring transfer of 350 GB about 14 s; 11.9 s exposed", "eta = 2.1 / 14.0 = 15%", "meaning: the scaling wall of pure data parallelism"]
   - name: "Napkin Math 6.4 and 6.7: ZeRO stages and the 175B fit"
-    steps: ["7B x 16 B = 112 GB > 80 GB", "ZeRO-1 29.3 GB, ZeRO-2 15.5 GB, ZeRO-3 1.75 GB on 64 GPUs", "175B: 2,800/64 = 43.75 GB + 4.8 GB = 48.55 GB, fits", "but regather 1.03 TB per GPU per step, 20.7 s on one port", "meaning: capacity bought with bandwidth"]
+    steps: ["7B x 16 B = 112 GB > 80 GB", "ZeRO-1 29.3 GB, ZeRO-2 15.5 GB, ZeRO-3 1.75 GB on 64 GPUs", "175B: 2,800/64 = 43.75 GB + 4.8 GB = 48.55 GB, fits", "Each of the 64 GPUs transfers 1.03 TB per step in 20.7 s on one port, about three times the 7.25 s of compute per GPU on the 1,024-GPU reference fleet.", "meaning: capacity bought with bandwidth"]
   - name: "Napkin Math 6.8: the pipeline bubble"
     steps: ["(p-1)/(m+p-1)", "p = 4, m = 4: 42.9%; p = 8, m = 32: 17.9%", "your turn: p = 16, m = 32: 31.9%", "below 10% needs m > 135", "meaning: microbatches must outnumber stages, and they grow the batch"]
   - name: "Section 6.6: the hybrid scoreboard"
@@ -209,7 +209,7 @@ active_learning:
   - at_minute: 37.5
     type: predict
     prompt: "Can ZeRO-3 alone train the 175B model on 64 GPUs of 80 GB? Does it fit? Is it fast?"
-    answer: "Fits at 48.55 GB; slow, 1.03 TB of regather per GPU per step, about 3x the compute; no layer is split."
+    answer: "It fits at 48.55 GB per GPU. Each of the 64 GPUs takes 20.7 s to transfer 1.03 TB per step, about three times the 7.25 s of compute per GPU on the 1,024-GPU reference fleet. No layer is split."
   - at_minute: 46
     type: estimate
     prompt: "What fraction idles at p = 16, m = 32?"
@@ -220,7 +220,7 @@ active_learning:
     answer: "A: TP off its tier (3.5 ms against 1.9 ms per layer). B: bubble 7/15 = 46.7%. C: scaling wall; add TP and PP."
   - at_minute: 64
     type: concept_question
-    prompt: "True or false: linear speedup with enough engineering; accumulation is free; LR from 8 GPUs works on 256; 45% node MFU at 81% scaling gives about 37% fleet MFU."
+    prompt: "True or false: linear speedup with enough engineering; accumulation is free; LR from 8 GPUs works on 256; 45% node MFU at 81.13% scaling gives about 37% fleet MFU."
     answer: "F, F, F, T (chapter §6.10 fallacies and pitfalls)."
 
 open_questions:
@@ -316,11 +316,11 @@ storyboard:
   - {min: 2.5, type: predict, title: "Can ZeRO-3 alone train the 175B model?", steps: 4}
   - {min: 1, type: code, title: "DDP and FSDP differ by one wrapper and many bytes", optional: true}
   - {min: 0.5, type: divider, title: "Splitting"}
-  - {min: 2.5, type: build-up, title: "Microbatches keep pipeline stages busy except at fill and drain", steps: 2}
+  - {min: 2.5, type: build-up, title: "Microbatches reduce pipeline idle time without eliminating it", steps: 2}
   - {min: 2, type: assertion-evidence, title: "A pipeline idles (p-1)/(m+p-1) of each step", visual: "bubble curve + Schedule1F1B code", steps: 2}
   - {min: 1.5, type: exercise, title: "What fraction idles at p = 16 and m = 32?", steps: 2}
   - {min: 1.5, type: build-up, title: "Megatron splits columns, then rows, then reduces once", steps: 3}
-  - {min: 2, type: real world, title: "Tensor-parallel exchanges fit only inside the NVLink domain", visual: "HGX photo + per-layer bars"}
+  - {min: 2, type: real world, title: "Tensor parallelism needs a fast domain, such as NVLink", visual: "HGX photo + per-layer bars"}
   - {min: 1, type: data plot, title: "Megatron kept 77% at 8-way and 74% on 512 GPUs", optional: true}
   - {min: 1.5, type: comparison, title: "Long contexts, experts, and embeddings add more split axes", optional: true}
   - {min: 0.5, type: divider, title: "Placement"}

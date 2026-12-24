@@ -301,16 +301,16 @@
   }
 \end{frame}
 
-\begin{frame}{Leaving the node moves the limiting wall to the network}
+\begin{frame}{Leaving the node can make the network the bottleneck}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.9cm,keepaspectratio]{discontinuity_step}{2}\\[0.05cm]
   \uncover<2->{\small This shift in the limiting constraint is the scale moment.}
   \mlsyscredit{Redrawn after Introduction, \S1.1, figure 3. Blue: compute ($C_1$); amber: communication ($C_2$); violet: coordination ($C_3$).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Slower links change what holds a job back. On the left is one server. Its usual limit is the memory wall, which means that memory cannot supply data fast enough to keep the arithmetic busy. There are no other machines to wait for.
+    Slower links change what holds a job back. On the left is one server. Its usual limit is the memory wall, which means that memory cannot supply data fast enough to keep the arithmetic busy. There are no remote nodes to wait for, but accelerators on the same node can still wait for one another during a collective.
 
-    On the right is a fleet, and several things change at once. Data between servers crosses links about nine times slower than those inside a server, so the network becomes the limit. The servers also share every step, so one slow server holds back the rest. And with this many machines, one of them is often broken, so software must replace it and restart the work.
+    On the right is a fleet, and several things change at once. Data between servers crosses links about nine times slower than those inside a server, so the network can become the limit. The servers also share every step, so one slow server holds back the rest. And with this many machines, one of them is often broken, so software must replace it and restart the work.
 
     The book calls this change the scale moment. A team that adds servers without planning for it buys arithmetic that then waits on the network. At the largest scale, energy becomes a third wall beside memory and the network.
 
@@ -325,9 +325,9 @@
   \mlsyscredit{Redrawn after Introduction, \S1.2.1, figure 5 (Dean and Ghemawat 2004; interactive Explore figure: Retryable Tasks vs.\ Shared Training Steps).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Not every large system waits for its slowest machine. On the left is MapReduce, a framework for processing large data sets in batches (Dean and Ghemawat, 2004). Its map tasks are independent, so when one fails, the scheduler runs it again and the others finish as usual.
+    Not every large system waits for its slowest machine. On the left is MapReduce, a framework for processing large data sets in batches (Dean and Ghemawat, 2004). Its map tasks are independent, so when one fails, the scheduler runs it again and the others finish as usual. The reduction shown here needs all three outputs, so it starts only after the retry finishes.
 
-    On the right is synchronous training. Each GPU works on its own slice of the batch, and then all of them join an AllReduce. This operation adds up the gradients from every worker and gives the sum back to each one. The parameters cannot be updated until the last gradient arrives. Here GPU 2 is slow, so GPUs 0 and 1 finish early and wait. A worker that lags like this is called a straggler. If it runs 10\% slow, the whole job runs nearly 10\% slow, even with a thousand workers.
+    On the right is synchronous training. Each GPU works on its own slice of the batch, and then all of them join an AllReduce. This operation adds up the gradients from every worker and gives the sum back to each one. AllReduce needs the last gradient before it can finish. Only then do the GPUs update the parameters. Here GPU 2 is slow, so GPUs 0 and 1 finish early and wait. A worker that lags like this is called a straggler. If it runs 10\% slow, the whole job runs nearly 10\% slow, even with a thousand workers.
 
     \notecue{Watch for}{Re-running one task on another machine does not carry over to training. All workers advance one shared model, so recovery must restore a consistent state on all of them.}
   }
@@ -457,12 +457,12 @@
       \only<2-|handout:1>{\safeimg[width=\textwidth,height=4.8cm,keepaspectratio]{ci_step2.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Introduction, \S1.2.4, equation 1 (curve schematic, transfer overlapped; modeled job). Balance: one 400 Gb/s port over H100 dense 16-bit peak.}
+  \mlsyscredit{Introduction, \S1.2.4, equation 1 (modeled job, ideal overlap). Balance uses one 400 Gb/s port and the H100 dense 16-bit peak.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     One ratio gives an early warning. Communication intensity (CI) is the number of bytes a GPU sends in a step divided by the operations it performs in that step. The hardware has a matching ratio, the fabric balance. It divides the speed of the network port by the peak arithmetic rate of the GPU, and the dashed line marks it.
 
-    Suppose the exchange runs at the same time as the compute. To the left of the line, the exchange finishes first, so compute sets the step time. To the right, the network takes longer and sets it. This is the roofline idea from a single machine, with the network in place of memory. Our job on 1,024 GPUs, the orange dot, sits at about 6\% of the balance. The network is far from being its limit.
+    Assume the exchange and computation overlap as much as possible. The vertical axis shows step time divided by the job's local compute time. To the left of the line, the exchange finishes first, so compute sets the step time. To the right, the network takes longer and sets it. This is the roofline idea from a single machine, with the network in place of memory. Our job on 1,024 GPUs, the orange dot, sits at about 6\% of the balance. The network is far from being its limit.
 
     \notecue{Watch for}{The roofline counts operations per byte, so trouble lies on the left. This ratio counts bytes per operation, so trouble lies on the right.}
   }
@@ -491,9 +491,9 @@
     \mlsysnotemeta{2.5 min}{Core}%
     The dot on the last slide was the smaller job. Now spread the same batch over 8,192 GPUs. Each GPU performs one eighth of the operations, but the bytes it sends barely change. Work out the new communication intensity and compare it with the balance of $5.1 \times 10^{-5}$ before reading on.
 
-    \notecue{Check}{The new ratio is $2.7 \times 10^{-5}$, or 53\% of the balance. The model and the batch are the same, so it may seem that the ratio should not move. But it describes one GPU, which now has an eighth of the work and almost all of its old traffic. At 53\%, the exchange takes about half as long as the compute, even at full link speed. It must either run while the GPU computes or make the step longer.}
+    \notecue{Check}{The new ratio is $2.7 \times 10^{-5}$, or 53\% of the balance. The model and the batch are the same, so it may seem that the ratio should not move. But it describes one GPU, which now has an eighth of the work and almost all of its old traffic. At 53\%, the exchange takes about half as long as the compute, even at full link speed. Under ideal overlap, each step lasts as long as its own local computation. That gives the two jobs the same height on the plot even though their step times differ.}
 
-    \notecue{Watch for}{This estimate uses peak rates. Where a real job sits also depends on the bandwidth it achieves, how the model is split, and how much of the exchange overlaps with compute.}
+    \notecue{Watch for}{This estimate uses peak rates. Where a real job sits also depends on the bandwidth it achieves and on how the model is split. Overlap does not change the ratio. It only hides transfer time.}
   }
 \end{frame}
 
@@ -542,7 +542,7 @@
 
     Compute covers work inside a server. It shows in the time spent running operations, in memory counters, and in model FLOPs utilization (MFU), the share of peak rate spent on the model's math. Communication shows in how busy the links are and how long each collective takes, meaning a group exchange such as AllReduce. Coordination shows in the time spent waiting at barriers and in the records of restarts.
 
-    In the slide's question, if the batch stayed the same, each GPU has less work after the cluster doubled, so compute time should have fallen. Compute cannot explain a longer step. The counters to check are the links and the barrier waits.
+    In the slide's question, if the batch stayed the same, each GPU has less work after the cluster doubled, so compute time should have fallen. The links and the barrier waits are the first counters to check. Check kernel time and MFU too, because smaller batches can lower kernel utilization.
 
     \notecue{Watch for}{Fixing one axis often exposes a delay on another, so measure again after every change.}
   }
@@ -602,7 +602,7 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   \centering
   \mlsyssteps[width=0.95\textwidth,height=4.4cm,keepaspectratio]{fleetlaw_step}{2}\\[0.05cm]
   \uncover<2->{\small Scaling efficiency $\eta = \dfrac{T_1}{N \times T_N}$\qquad compute fraction $f = \dfrac{\Tcomp / N}{\Tstep(N)}$}
-  \mlsyscredit{Redrawn after Introduction, \S1.5.4, figure 15 (schematic; time units illustrative). Equations: \S1.5.4, equation 4.}
+  \mlsyscredit{Redrawn after Introduction, \S1.5.4, figure 15 (schematic; time units illustrative). Compute fraction: \S1.5.4, equation 4.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     We can test the equation by doubling the fleet in a drawing. The top row is a step on $N$ devices. Communication starts before compute has finished, and the whole step takes 10 units of time. In the lower row the number of devices has doubled. The compute box is half as long, but communication and waiting have not shrunk. The step takes 8 units, not the ideal 5.
@@ -664,14 +664,14 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
   }
 \end{frame}
 
-\begin{frame}{Four efficiency numbers answer four different questions}
+\begin{frame}{Four efficiency numbers do not all measure the same thing}
   \centering
   \mlsyssteps[width=0.92\textwidth,height=4.2cm,keepaspectratio]{measures_step}{2}\\[0.15cm]
   \uncover<2->{\small Every efficiency claim names its measure and its interval.}
   \mlsyscredit{Introduction, \S1.5.4: Patterson et al. 2021 (GPT-3); Narayanan et al. 2021 (Megatron-LM). Dubey et al. 2024, Table 4 (41\% MFU) and \S3.3.4 (more than 90\%).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
-    Published efficiency figures often seem to disagree, and this chart shows why. Each bar measures something different.
+    Published efficiency figures often seem to disagree, and this chart shows why. The bars differ in what they count and over what period.
 
     The figure for GPT-3 is an average over the whole run, including idle time (Patterson et al., 2021). The one for Megatron-LM counts every operation the GPUs executed (Narayanan et al., 2021). Some of those operations recompute values that were discarded to save memory. The 41\% for Llama 3 counts only the operations the model itself needs, so it is a stricter measure.
 
@@ -821,7 +821,7 @@ $\Tstep(N) = \underbrace{\dfrac{\Tcomp}{N}}_{C_1} + \underbrace{\Tcomm(N)}_{C_2}
     \take{Exchange}{With more GPUs on the same batch, each computes less but sends almost as much data.}{\takepic{%
     \foreach \y/\a/\b/\t in {0.56/2.106/2.418/81\%,0.08/1.326/1.742/51\%} {\fill[mlsysaccent] (0,\y) rectangle (\a,\y+0.36); \fill[OrangeLine] (\a,\y) rectangle (\b,\y+0.36); \fill[VioletLine] (\b,\y) rectangle (2.6,\y+0.36);
     \node[font=\scriptsize\bfseries,text=white,inner sep=0pt] at (0.5*\a,\y+0.18) {\t};}}}
-    \take{Fleet Law}{Adding GPUs shortens only the compute term of the Fleet~Law.}{\takepic{%
+    \take{Fleet Law}{Adding GPUs divides only the compute term of the Fleet~Law.}{\takepic{%
     \fill[mlsysaccent,rounded corners=2pt] (0,0) rectangle (2.6,1);
     \draw[white,fill=BlueL,line width=0.8pt,rounded corners=1pt] (0.15,0.58) rectangle (0.7,0.86);
     \draw[white,line width=1.1pt] (0.1,0.48) -- (0.75,0.48);

@@ -6,8 +6,8 @@ Literature, and the Scenarios.* the chapter also reads): plotted geometry uses
 the scenario values, labels use the formatted strings the slides print
 (deckvals val/num). Diagram coordinates, axis ranges, and tick positions are
 layout. The tier table's capacity column, the archive rate, the latency
-column except NVMe, and the "7 to 25 GB/s" upper bound are the chapter's
-table 2 entries, typed there and here. The 3FS trace is the DeepSeek 3FS
+column except NVMe, and the 7–28 GB/s per node NVMe range come from
+the chapter's table 2. The 3FS trace is the DeepSeek 3FS
 README read stress test (MIT license), cropped and relabeled on the slide.
 
 Run from this folder: python3 make_figs.py
@@ -130,7 +130,7 @@ ax.set_ylabel('Read throughput (GB/s)')
 ax.grid(color=C['grid'], lw=0.6)
 ax.minorticks_off()
 sp.save(fig, out / 'mlperf_scatter.svg')
-tiers = [('GPU HBM', 'c1', '80 GB', '3.35 TB/s per GPU', '~273 ns'), ('Host DRAM', 'c1', '0.5 to 2 TB', '200 GB/s per node', '~100 ns'), ('Local NVMe', 'st', '4 to 30 TB', '7–25 GB/s per node', '~100 µs'), ('Parallel file system', 'st', '100+ PB', '1+ TB/s shared', '~1 ms'), ('Object storage', 'st', 'very large', '100 GB/s shared', '~50 ms'), ('Archive', 'fr', 'very large', '1 GB/s', 'min to h')]
+tiers = [('GPU HBM', 'c1', '80 GB', '3.35 TB/s per GPU', '~273 ns'), ('Host DRAM', 'c1', '0.5 to 2 TB', '200 GB/s per node', '~100 ns'), ('Local NVMe', 'st', '4 to 30 TB', '7–28 GB/s per node', '~100 µs'), ('Parallel file system', 'st', '100+ PB', '1+ TB/s shared', '~1 ms'), ('Object storage', 'st', 'very large', '100 GB/s shared', '~50 ms'), ('Archive', 'fr', 'very large', '1 GB/s shared', 'min to h')]
 for k in (1, 2):
     s = Svg(900, 345)
     top, rh, gap = (36, 47, 4)
@@ -165,7 +165,7 @@ ax.set_xticks([1, 100, 10000, 1000000])
 ax.set_ylim(-0.6, n - 0.4)
 ax.set_yticks([])
 ax.spines['left'].set_visible(False)
-ax.set_xlabel('GB/s per client (log scale)')
+ax.set_xlabel('GB/s (log scale)')
 ax.grid(axis='x', color=C['grid'], lw=0.6)
 ax.set_axisbelow(True)
 ax.minorticks_off()

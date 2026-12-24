@@ -125,7 +125,7 @@
         \item Estimate how often a job fails from its parts' failure rates.
         \item Classify a fault by whether it recurs, how it shows, and how far it spreads.
         \item Choose how often to save, and calculate the time one failure costs.
-        \item Explain why serving relies on spare copies, not checkpoints.
+        \item Explain why serving needs ready replicas and state recovery.
       \end{itemize}
       \vspace{0.02cm}
       {\scriptsize\textcolor{midgray}{Running case: 175B model, 2.45 TB checkpoint, 10,000 GPUs (1,024 for recovery).}}
@@ -285,7 +285,7 @@
   \mlsyscredit{Dubey et al. 2024, Table 5 counts, via Fault Tolerance, figure 2 and MLSysIM. Other GPU parts: SRAM 19, system processor 17, thermal 6; software: bugs 54, dependency 2.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
-    We can begin with the faults that a real run met. Meta recorded a cause for each of the 419 interruptions in the Llama 3 run, and this chart counts them. GPU parts account for 268, or 64\%. The largest groups are faulty GPUs and failures in their high-bandwidth memory (HBM). Software, network, and host problems make up nearly all of the rest.
+    We can begin with the faults that a real run met. Meta classified each of the 419 interruptions in the Llama 3 run, and this chart counts them. GPU parts account for 268, or 64\%. The largest groups are faulty GPUs and failures in their high-bandwidth memory (HBM). Software, network, and host problems make up nearly all of the rest.
 
     Most of these faults stop something, and a component that has stopped is easy to notice. Now look at the small red bar. Silent data corruption (SDC) means that the hardware produced a wrong value and raised no error. Six cases appear here because they were detected. The chart cannot tell us how many were missed.
 
@@ -584,13 +584,13 @@
   The job saves in the background every 30 min, and a reload takes 12 min.}\\[0.05cm]
   \mlsyssteps[width=0.90\textwidth,height=2.7cm,keepaspectratio]{rpo_rto_step}{2}\\[0.05cm]
   {\normalsize\choice{A}{both hold}\qquad\choice{B}{RPO holds, RTO fails}\qquad\choice{C}{RTO holds, RPO fails}\qquad\choice{D}{both fail}}\\[0.14cm]
-  {\small\uncover<2->{\textbf{D.} A failure can lose 30 min of work, and the reload alone takes 12 min.}}
-  \mlsyscredit{Fault Tolerance, \S7.8 (recovery objectives) and its self-check.}
+  {\small\uncover<2->{\textbf{D.} A failure can erase 30 min or more of work, and the reload alone takes 12 min.}}
+  \mlsyscredit{Fault Tolerance, \S7.8 (recovery objectives).}
   \note{%
     \mlsysnotemeta{2 min}{Optional}%
     The interval we chose keeps the average loss small, but some teams must also promise a limit on the worst case. Two limits are common. The recovery point objective (RPO) is the most work that a failure may erase. The recovery time objective (RTO) is the longest wait before work resumes. This job promises 15 minutes for the first and 10 minutes for the second. It saves in the background every 30 minutes, and a reload takes 12 minutes. Which promises does it keep?
 
-    \notecue{Check}{It keeps neither, so the answer is D. A failure just before a save erases about 30 minutes of work, twice what the RPO allows. The reload alone takes longer than the RTO, even before we count detection and restart. Choosing B usually means trusting the word ``background.'' Saving in the background shortens the pause for the GPUs, but the last finished checkpoint can still be 30 minutes old.}
+    \notecue{Check}{It keeps neither, so the answer is D. A failure can erase 30 minutes or more of work, exceeding the 15-minute RPO. The reload alone takes longer than the RTO, even before we count detection and restart. Choosing B usually means trusting the word ``background.'' Saving in the background shortens the pause for the GPUs, but until the new save finishes, the last durable checkpoint can be more than 30 minutes old.}
   }
 \end{frame}
 
@@ -623,7 +623,7 @@
 
     \notecue{Check}{Half remains, so the answer is C. The slow GPU needs 2 seconds for its share, and no other GPU can move on until it finishes, so the whole job runs at the pace of its slowest member. An answer of 99.9\% counts the power lost in one chip and forgets the barrier. Replacing the GPU also costs time, so the rule on the slide compares the two. Replace it when the slowdown will waste more time than a restart and the repeated work would.}
 
-    \notecue{Watch for}{Heartbeats cannot reveal this problem. Compare each worker's step time with that of the others.}
+    \notecue{Watch for}{Heartbeats cannot reveal this problem. Compare each worker's own compute time with the median.}
   }
 \end{frame}
 
@@ -644,7 +644,7 @@
 
     The smaller job must still train the model correctly, and three things could go wrong. The batch could shrink, so the job either accumulates gradients to keep the same batch size or checks a new learning rate. The data must be divided again so that no sample is skipped or used twice. Any state that only the lost node held must be rebuilt before training resumes.
 
-    \notecue{Watch for}{Elastic training still needs checkpoints, because every change of size reloads one. A model split across GPUs by layer or by tensor may also not fit on the smaller group.}
+    \notecue{Watch for}{Elastic training still needs checkpoints, because a lost shard may have no live copy. A model split across GPUs by layer or by tensor may also not fit on the smaller group.}
 
     \notecue{Next}{All of these recoveries take minutes. What can we do when a user is waiting for an answer?}
   }
@@ -810,7 +810,7 @@
     \mlsysnotemeta{2 min}{Core}%
     With those beliefs corrected, we can explain how Llama 3 stopped every 3.1 hours and still kept over 90\% of its time. Its failure rate was no surprise. Dividing 50,000 hours by 16,384 GPUs predicts a failure every 3.05 hours. Most of the causes were faults in GPU parts, and most of those could be detected.
 
-    The time was saved in recovery. Meta made checkpointing faster, which lowers the waste even at the best interval. It also made job startup faster, which shortens every recovery. Communication traces helped its engineers find stalled and slow workers. Software diagnosed most faults and restarted the job, so people had to step in only three times. The hardware failed about as often as the arithmetic predicts, and the recovery system kept the run moving.
+    The time was saved in recovery. Meta made checkpointing faster, which lowers the waste even at the best interval. It also made job startup faster, which shortens every recovery. Communication traces helped its engineers find stalled and slow workers. Software diagnosed most faults and restarted the job, so people had to step in only three times. The job stopped about as often as the GPU arithmetic predicts, and the recovery system kept the run moving.
 
     \notecue{Watch for}{Effective training time is useful training time divided by elapsed time. It does not say how efficiently the GPUs ran during that time, which is a question for Lecture 9.}
   }
@@ -859,7 +859,7 @@
 \begin{frame}{Further reading}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
-    \item \textbf{Explore:} \emph{Checkpoint Recovery Timeline} (\S7.8.1) and \emph{Epoch Fencing} (\S7.9.2) on mlsysbook.ai/vol2/.
+    \item \textbf{Explore:} \emph{Checkpoint Recovery Timeline} (\S7.8.2) and \emph{Epoch Fencing} (\S7.9.2) on mlsysbook.ai/vol2/.
     \item Young, ``A First Order Approximation to the Optimum Checkpoint Interval,'' CACM 1974; Daly, FGCS 2006.
     \item Dubey et al., ``The Llama 3 Herd of Models,'' 2024 (reliability section and Table 5).
     \item Kokolis et al., ``Revisiting Reliability in Large-Scale ML Research Clusters,'' HPCA 2025.
@@ -869,7 +869,7 @@
     \mlsysnotemeta{0.5 min}{Core}%
     The most useful exercise is to redo Napkin Math 7.2 for 20,000 GPUs, which shows how the interval changes when the cluster doubles. Chapter 7 and its self-checks prepare you for it. The two interactive figures cover the recovery timeline and the epoch fence.
 
-    Among the papers, Dubey et al. and Kokolis et al. report the failure rates we compared today, and Young and Daly are the source of the interval formula. Hochschild et al. describe processor cores that compute wrong answers without any warning. Zu et al. explain how Google's TPU v4 supercomputer swaps in spare chips when a machine fails.
+    Among the papers, Dubey et al. and Kokolis et al. report the failure rates we compared today, and Young and Daly are the source of the interval formula. Hochschild et al. describe processor cores that compute wrong answers without any warning. Zu et al. explain how Google's TPU v4 supercomputer swaps in spare cubes when a machine fails.
 
     \notecue{In the book}{Fault Tolerance, \S7.2, \S7.3 to \S7.5, \S7.8 to \S7.12; the self-checks; redo Napkin Math 7.2 for 20,000 GPUs.}
   }

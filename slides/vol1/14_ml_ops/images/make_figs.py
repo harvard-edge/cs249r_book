@@ -120,7 +120,7 @@ for k in (1, 2):
     for i, v in enumerate(q3):
         ax.bar(i + w / 2, v, w, color=C['danger'], alpha=a)
         ax.text(i + w / 2, v + 250, f'{v:,.0f}', ha='center', va='bottom', fontsize=10, color=C['danger'], fontweight='bold', alpha=a)
-    ax.text(2 + w / 2 + 0.24, 6000, '+8,172\nunder\ncontract', ha='left', va='center', fontsize=11, color=C['danger'], alpha=a)
+    ax.text(2 + w / 2 + 0.24, 7500, '+8,172\nunder\ncontract', ha='left', va='center', fontsize=11, color=C['danger'], alpha=a)
     ax.text(-0.5, 12300, 'Q2 2021', color=C['neutral'], fontsize=12, fontweight='bold', ha='left')
     ax.text(0.45, 12300, 'Q3 2021', color=C['danger'], fontsize=12, fontweight='bold', ha='left', alpha=a)
     ax.set_xticks(range(3))
@@ -467,7 +467,7 @@ for k in (1, 2):
         if i < 2:
             p.append(line(x + 262, 78, x + 296, 78, '#555555', 3))
     if k == 2:
-        checks = ['same outputs, slice by slice', 'peak memory at load', 'warm-up and startup time', 'runtime version pinned']
+        checks = ['same outputs, slice by slice', 'peak inference memory', 'warm-up and startup time', 'runtime version pinned']
         p.append(text(450, 186, 'Check the engine, not the checkpoint:', 25, C['danger'], 'bold'))
         for i, c_ in enumerate(checks):
             x = 40 + i % 2 * 440
@@ -480,7 +480,8 @@ rows = (('Needed', 745643.5748, 'danger', '745,644'), ('Have', 25000.0, 'data', 
 for i, (lab, v, ck, s_) in enumerate(rows):
     y = 1 - i
     ax.barh(y, v, color=C[ck], height=0.62)
-    ax.text(v + 10000, y, s_, va='center', fontsize=13, color=C[ck], fontweight='bold')
+    ax.text(v + 10000, y, s_, va='center', fontsize=13, color=C[ck], fontweight='bold',
+            bbox=dict(facecolor='white', edgecolor='none', pad=1) if lab == 'Needed' else None)
     ax.text(-10000, y, lab, ha='right', va='center', fontsize=13, color=C['text'], fontweight='bold')
 ax.text(15000, 1, 'to see a lift of 0.1 points (5.0 to 5.1%)', va='center', fontsize=12, color='white')
 ax.text(165000, 0, 'sees a lift of about 0.55 points or more (5.0 to 5.55%)', va='center', fontsize=12, color=C['text'], bbox=dict(facecolor='white', edgecolor='none', pad=1))

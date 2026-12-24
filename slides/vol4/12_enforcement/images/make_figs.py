@@ -408,7 +408,7 @@ ax.spines['left'].set_visible(False)
 ax.set_xlabel('Microseconds within one 1 ms tick', fontsize=11)
 ax.tick_params(labelsize=10)
 save(fig, 'cycle')
-RUNGS = [('PROJECT', ['fresh proposal,', 'correction exists'], 'least change', GREEN, GREEN_F), ('HOLD', ['lease lost,', 'standing still'], 'powered hold', GREEN, GREEN_F), ('STOP', ['lease lost or', 'breach, moving'], 'resident stop', AMBER, '#FEF3C7'), ('INHIBIT', ['emergency stop or', 'MCU fails (watchdog)'], 'STO + brakes', RED, RED_F)]
+RUNGS = [('PROJECT', ['fresh proposal,', 'correction exists'], 'least change', GREEN, GREEN_F), ('HOLD', ['lease lost,', 'standing still'], 'powered hold', GREEN, GREEN_F), ('STOP', ['lease lost or', 'breach, moving'], 'resident stop', AMBER, '#FEF3C7'), ('INHIBIT', ['Watchdog detects', 'MCU cycle failure'], 'STO + brakes', RED, RED_F)]
 
 def ladder(step):
     b = []
@@ -447,11 +447,12 @@ ax.plot(tt * 1000.0, vel, color=GREEN, lw=3.5)
 ax.text(560, 0.95, 'STOP: 931.25 ms, 605.31 mm', color='#047857', fontsize=12, fontweight='bold')
 ax.plot([0, 1200], [1.3, 1.3], color=RED, lw=2.5, ls='--')
 ax.text(1190, 1.38, 'STO alone: no braking torque, the base coasts', color=RED, fontsize=11.5, fontweight='bold', ha='right')
-ax.axvspan(*(30.0, 80.0), color=AMBER, alpha=0.25)
-ax.text(80.0 + 8, 0.1, 'spring brakes set\n30 to 80 ms after STO', fontsize=11.5, color='#92400E')
+ax.text(560, 0.75, 'Excludes fault detection', color='#047857', fontsize=11.5)
+# Coil flux decay has no fixed position on the STOP time axis.
+ax.text(45, 0.13, 'Spring brakes set\n30 to 80 ms after\ncoil flux decay', fontsize=11.5, linespacing=1.4, color='#92400E')
 ax.set_xlim(0, 1200)
 ax.set_ylim(0, 1.6)
-ax.set_xlabel('Time after the fault (ms)', fontsize=11)
+ax.set_xlabel('Time from braking onset (ms)', fontsize=11, labelpad=3.5)
 ax.set_ylabel('Base speed (m/s)', fontsize=11)
 ax.tick_params(labelsize=10)
 save(fig, 'stop_sto')

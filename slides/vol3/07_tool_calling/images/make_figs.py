@@ -109,10 +109,11 @@ def loop():
             s.arrow(509, 125, 528, 125, 'violet')
         if k >= 3:
             s.box(530, 85, 140, 80, 'sys', 'Dispatch', 'track it', fs=23)
-            s.box(505, 205, 170, 80, 'sys', 'Shape', 'bound, match ID', fs=23, sfs=17)
+            shape_x, shape_w = 490, 170
+            s.box(shape_x, 205, shape_w, 80, 'sys', 'Shape', 'bound, match ID', fs=23, sfs=17)
             s.arrow(665, 125, 712, 125, 'amber')
             s.box(714, 70, 176, 230, 'tool', 'Tool', 'effect lands here', fs=26, sfs=18)
-            s.arrow(714, 245, 667, 245, 'amber')
+            s.arrow(714, 245, shape_x + shape_w + 2, 245, 'amber')
         s.rect(200, 345, 480, 86, 'memory', rx=10)
         s.line(285, 165, 285, 352, ROLE['fault'][1], 2.5, dash=True)
         s.box(215, 355, 140, 66, 'white', 'call_3', 'invalid', fs=20, sfs=18, mono_title=True)
@@ -300,8 +301,8 @@ def delayed():
             s.text(765, 95, 'Probe shows now,', 19, INK)
             s.text(765, 121, 'not what is still', 19, INK)
             s.text(765, 147, 'in flight.', 19, INK)
-            s.text(765, 185, 'Retry only on proof', 19, ROLE['fault'][2], weight='bold')
-            s.text(765, 210, 'the attempt expired', 19, ROLE['fault'][2], weight='bold')
+            s.text(765, 185, 'Prove no effect and', 19, ROLE['fault'][2], weight='bold')
+            s.text(765, 210, 'no future execution.', 19, ROLE['fault'][2], weight='bold')
         s.save(f'delayed_step{k}')
 
 def opid():

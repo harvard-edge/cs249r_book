@@ -19,7 +19,7 @@ C = sp.C
 plt = sp.plt
 ops = [('PyTorch ATen (eager)', 2658.0, 'neutral', '2,658'), ('TensorFlow (eager)', 1563.0, 'neutral', '1,563'), ('ONNX standard', 203.0, 'compute', '203'), ('Core ATen IR', 192.0, 'compute', '192'), ('JAX lax primitives', 180.0, 'compute', 'about 180'), ('XLA HLO', 123.0, 'compute', '123')]
 for k, step in ((1, 2), (2, None)):
-    sp.hbars(out / f'ops_surface_step{k}.svg', ops, '', log=False, step=step, xlabel='Operators defined (2025)')
+    sp.hbars(out / f'ops_surface_step{k}.svg', ops, '', log=False, step=step, xlabel='Operators defined (2025–2026)')
 sp.hbars_steps(out / 'decode', [('Read 3 GB of weights (HBM)', 0.8955223881, 'memory', '0.9 ms'), ('Launch 576 kernels', 2.88, 'neutral', '2.9 ms'), ('Eager: dispatch + launch', 8.64, 'danger', '8.6 ms')], 'ms', log=False, size=(4.4, 2.4), xlabel='Time for one decoding step (ms)')
 
 def dispatch_share(path, k):
@@ -257,7 +257,7 @@ def tensor_layout():
             1: '1D storage is flat: shape and strides map (i, j) to memory.',
             2: 'offset = i*s0 + j*s1: (1,0)=4 at [3] row-major vs. [1] col-major.',
             3: 'Row 0: [0,1,2] coalesces; strided [0,2,4] wastes cache lines.',
-            4: 'A transpose swaps the strides; only .contiguous() copies the data.',
+            4: 'A transpose swaps the strides, but a later operation may require a copy.',
         }
         s.append(_txt(450, 306, banners[step], 23, False, C['text']))
         _svg(out / f'tensor_layout_step{step}.svg', '\n'.join(s), w=900, h=330)

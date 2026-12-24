@@ -171,6 +171,8 @@ def lerobot():
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(6.4, 2.7), gridspec_kw=dict(width_ratios=[1, 1.2]))
     x = np.arange(len(months))
     y = [m['cumulative_datasets'] for m in months]
+    a1.set_title('Public LeRobot datasets', fontsize=12, fontweight='bold', color=C['text'], pad=10)
+    a2.set_title(f'{sum(pooled.values()):,.0f} datasets report counts', fontsize=12, fontweight='bold', color=C['text'], pad=10)
     a1.plot(x, y, color=C['data'], lw=3)
     a1.set_yscale('log')
     a1.set_ylim(3, 300000.0)

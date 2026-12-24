@@ -520,10 +520,11 @@ def bus():
         ax.barh(y, v, color=c, height=0.6)
         ax.text(-30, y, lab, fontsize=FS_S, color=c, fontweight='bold', va='center', ha='right', linespacing=1.05)
         txt = f"{v:,.1f} µs ({100 * {'One CAN FD bus,\n9 axes': 0.99, 'CAN FD, arm\n(7 axes)': 0.77, 'CAN FD, base\n(2 axes)': 0.22, 'EtherCAT, one\nframe, 9 axes': 0.02204}[lab]:.1f}%)"
-        ax.text(v + (45 if v > 900 else 25), y, txt, fontsize=FS_S, color=c, va='center', fontweight='bold', bbox=dict(fc='white', ec='none', pad=0.6))
+        label_x = cycle + 35 if v > cycle / 2 else v + 25
+        ax.text(label_x, y, txt, fontsize=FS_S, color=c, va='center', fontweight='bold', bbox=dict(fc='white', ec='none', pad=0.6))
     ax.axvline(cycle, color=SLATE, ls='--', lw=1.4, zorder=0)
     ax.text(cycle, 3.45, '1 ms bus cycle', fontsize=FS_S, color=SLATE, ha='center', va='bottom', fontweight='bold')
-    ax.set_xlim(0, 1950)
+    ax.set_xlim(0, 1850)
     ax.set_ylim(-0.5, 3.45)
     ax.set_yticks([])
     ax.set_xticks([0, 500, 1000, 1500])
@@ -531,7 +532,7 @@ def bus():
     ax.spines['left'].set_visible(False)
     for s in ('top', 'right'):
         ax.spines[s].set_visible(False)
-    ax.set_xlabel('Serialization time per cycle (µs)', fontsize=FS_S)
+    ax.set_xlabel('Bus occupancy per cycle (µs)', fontsize=FS_S)
     save_slot(fig, 'bus')
 
 def solewriter(step):

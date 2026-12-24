@@ -21,7 +21,7 @@ calcs.py, which names its source (DE = the chapter, Durable Execution):
   fence_step1-3     DE Sec. 11.5.1 (fencing tokens), drawn for the slide
   prefill           measured: data/resume_prefill.json
   feynman           Thinking Machines measurement (Literature.InferenceDeterminism), drawn
-  replay_step1-2    DE Sec. 11.6, figure 3 (live vs replay), redrawn
+  replay_step1-2    DE Sec. 11.6, figure 3 (live vs regression replay), redrawn
   diverge_step1-2   DE Sec. 11.7 (first divergence, r18 example), drawn
   retention         DE NM 11.2 (illustrative)
   thumb_*           text-free thumbnails for the goals and takeaways (log,
@@ -405,8 +405,8 @@ def cadence():
     sp.save(fig, OUT / 'cadence.svg')
 
 def resume():
-    """Resume in stages: prove, own, restore, reconcile, admit."""
-    stages = [('Prove', 'full log', 'struct'), ('Own', 'epoch 7 to 8', 'sys'), ('Restore', 'fold + ws_r18', 'memory'), ('Reconcile', 'test_r18', 'tool'), ('Admit', 'new work', 'model')]
+    """Locate the log, take ownership, verify the tail, restore, reconcile, and admit."""
+    stages = [('Locate', 'log', 'struct'), ('Own', 'epoch 7 to 8', 'sys'), ('Restore', 'fold + ws_r18', 'memory'), ('Reconcile', 'test_r18', 'tool'), ('Admit', 'new work', 'model')]
     show = {1: 2, 2: 4, 3: 5}
     for k in (1, 2, 3):
         s = Svg(900, 312)
@@ -419,7 +419,7 @@ def resume():
             if i < 4:
                 s.arrow(x + w + 1, 95, x + w + gap - 1, 95, 'gray')
         cx = [8 + i * (w + gap) + w / 2 for i in range(5)]
-        notes = [('replica lags:', 'say unavailable'), ('stale writes', 'are rejected'), ('no model call,', 'no tool call'), ('probe by id,', 'never resend'), ('recheck limits,', 'then prefill')]
+        notes = [('replica lags:', 'say unavailable'), ('after fencing,', 'verify the tail'), ('no model call,', 'no tool call'), ('probe by id,', 'retry only if safe'), ('recheck limits,', 'then prefill')]
         for i, (a, b) in enumerate(notes):
             if i < show[k]:
                 s.text(cx[i], 200, a, 22, GRAY)
@@ -490,7 +490,7 @@ def feynman():
     s.save('feynman')
 
 def replay():
-    """Live execution vs replay (DE figure 3), redrawn for the slide."""
+    """Live execution vs regression replay (DE figure 3), redrawn for the slide."""
     nodes = [('Harness', 'records', 'struct'), ('Model', 'sampled', 'model'), ('Policy', 'authorizes', 'struct'), ('Tools', 'real effects', 'tool')]
     log = ['ContextBuilt', 'ModelReplied', 'ToolIntent', 'ToolResult']
     global FLOOR
@@ -510,7 +510,7 @@ def replay():
             s.text(xs[i] + w / 2, 194, lab, 26, INK)
         if k >= 2:
             s.line(10, 232, 890, 232, '#cbd5e1', 2)
-            s.text(10, 270, 'Replay', 24, INK, anchor='start', weight='bold')
+            s.text(10, 270, 'Regression replay', 24, INK, anchor='start', weight='bold')
             for i, lab in enumerate(log):
                 s.rect(xs[i], 284, w + (40 if i < 3 else 0), 44, 'sys', rx=0)
                 s.text(xs[i] + w / 2, 316, lab, 26, INK)

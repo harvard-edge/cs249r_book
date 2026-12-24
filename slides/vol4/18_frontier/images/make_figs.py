@@ -45,21 +45,24 @@ def closed_loop(step):
     ax.set_xlim(0, 5.9)
     ax.set_ylim(0, 3.7)
     ax.axis('off')
-    levels = [('Brain', 3.05, '#EFF6FF', NAVY, 'proposes at 2 Hz'), ('Nervous System', 2.05, NERVE_L, NERVE, 'admits at 1 kHz'), ('Body', 1.45, '#F8FAFC', PLANT, 'current loop 20 kHz'), ('Boundary', 0.85, '#F8FAFC', PLANT, 'event-timed'), ('World', 0.25, '#F0FDFA', PETROL, 'continuous')]
+    levels = [('Brain', 3.05, '#EFF6FF', NAVY, 'proposes at 2 Hz'), ('Nervous System', 2.05, NERVE_L, NERVE, 'admits at 1 kHz'), ('Boundary', 1.45, '#F8FAFC', PLANT, 'event-timed'), ('Body', 0.85, '#F8FAFC', PLANT, 'current loop 20 kHz'), ('World', 0.25, '#F0FDFA', PETROL, 'continuous')]
     for name, y, fc, ec, rate in levels:
         box(ax, 0.15, y, 3.75, 0.48, fc, ec, r=0.05)
         ax.text(0.3, y + 0.24, name, fontsize=15, fontweight='bold', color=ec, va='center')
         ax.text(3.78, y + 0.24, rate, fontsize=14, color=TEXT, va='center', ha='right')
     ax.plot([0.15, 3.9], [2.79, 2.79], color=GRAY, lw=1.5, ls='--')
-    ax.text(2.0, 2.79, 'proposal boundary', fontsize=14, color=PLANT, ha='center', va='center', style='italic', bbox=dict(fc='white', ec='none', pad=1.5))
+    ax.text(2.0, 2.79, 'proposal boundary', fontsize=14, color=PLANT, ha='center', va='center', style='italic', bbox=dict(fc='white', ec='none', pad=5))
     if step >= 2:
-        arrow(ax, 4.05, 0.49, 4.6, 0.49, PETROL)
-        ax.plot([4.6, 4.6], [0.49, 3.29], color=PETROL, lw=2.0)
-        arrow(ax, 4.6, 2.29, 3.95, 2.29, PETROL)
-        arrow(ax, 4.6, 3.29, 3.95, 3.29, PETROL)
-        ax.text(4.68, 2.29, 'fresh\nstate', fontsize=15, color=PETROL, va='center')
-        ax.text(4.68, 3.29, 'sensor\ndata', fontsize=15, color=PETROL, va='center')
-        ax.text(4.68, 0.49, 'only what\nsensors\ncapture', fontsize=15, color=RED, va='center', fontweight='bold')
+        # Signals enter the Boundary below the point where measurements leave it.
+        ax.plot([3.9, 4.22, 4.22], [0.49, 0.49, 1.57], color=PETROL, lw=2.0)
+        arrow(ax, 4.22, 1.57, 3.9, 1.57, PETROL)
+        ax.plot([3.9, 4.22, 4.22], [1.81, 1.81, 3.29], color=PETROL, lw=2.0)
+        arrow(ax, 4.22, 2.29, 3.9, 2.29, PETROL)
+        arrow(ax, 4.22, 3.29, 3.9, 3.29, PETROL)
+        ax.text(4.32, 2.29, 'fresh state', fontsize=15, color=PETROL, va='center')
+        ax.text(4.32, 3.29, 'sensor data', fontsize=15, color=PETROL, va='center')
+        ax.text(4.32, 1.69, 'measurements\nand capture\ntimes', fontsize=15, color=PETROL, va='center')
+        ax.text(4.32, 0.49, 'only what\nsensors\ncapture', fontsize=15, color=RED, va='center', fontweight='bold')
     sp.save(fig, out(f'closed_loop_step{step}.svg'))
 
 def cell_schematic():
@@ -128,7 +131,7 @@ def cell_stop(step):
             ax.text(d1 + d2 / 2, y, f'braking {d2:.0f}', color='white', ha='center', va='center', fontsize=11, fontweight='bold', alpha=a)
             ax.text(d1 + d2 + 3, y, f'{d1 + d2:.0f} mm', color=RED, va='center', fontsize=12, fontweight='bold', alpha=a)
         else:
-            ax.text(clear + 3, y, f'{d1:.0f} + {d2:.1f} = {d1 + d2:.1f} mm, {clear - d1 - d2:.1f} mm spare', color=PLANT, va='center', fontsize=11, fontweight='bold', alpha=a)
+            ax.text(clear + 3, y, f'{d1:.0f} + {d2:.1f} = {d1 + d2:.1f} mm, {clear - d1 - d2:.1f} mm to stop line', color=PLANT, va='center', fontsize=11, fontweight='bold', alpha=a)
     ax.set_xlim(0, 200)
     ax.set_ylim(-0.6, 1.95)
     ax.set_yticks([])

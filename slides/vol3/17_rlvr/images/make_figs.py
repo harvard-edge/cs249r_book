@@ -263,7 +263,7 @@ def arch():
         ax.plot([x_hard], [c5], 'o', color=RED, ms=11)
         ax.text(x_hard + 2, c5 - 0.1, '5%: 0.34', fontsize=15, color=RED, fontweight='bold')
         ax.plot([x_tgt], [c50], 'o', color=GREEN, ms=11)
-        ax.text(x_tgt + 2, c50 - 0.15, '50%: 0.99', fontsize=15, color=GREEN, fontweight='bold')
+        ax.text(x_tgt, c50 - 0.15, '50%: 0.99', fontsize=15, color=GREEN, fontweight='bold', ha='center')
         ax.set_xlim(0, 100)
         ax.set_ylim(0, 1.12)
         ax.set_xlabel('Task pass rate p (%)')
@@ -290,12 +290,12 @@ def informative():
     sp.save(fig, HERE / 'informative.svg')
 
 def records():
-    """Turn 2 was conditioned on the full log; the final transcript holds a summary."""
+    """Turn 2 was conditioned on the truncated failure log. The final transcript holds a summary."""
     W, H = (900, 400)
     for step in (1, 2):
         b = [text(30, 26, 'what the policy saw at turn 2', 22, BLUE, 'start', 'bold')]
         b.append(box(30, 40, 380, 56, GREEN_L, GREEN, rx=6))
-        b.append(text(220, 76, 'full failure log', 23, INK))
+        b.append(text(220, 76, 'truncated failure log', 23, INK))
         b.append(arrow(410, 68, 470, 68, 'b', BLUE))
         b.append(box(476, 40, 240, 56, BLUE_L, BLUE, rx=6))
         b.append(text(596, 76, 'turn 2: the patch', 23, BLUE, weight='bold'))

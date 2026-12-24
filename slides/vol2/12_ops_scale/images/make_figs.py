@@ -415,7 +415,7 @@ for k in (1, 2, 3):
     if k >= 2:
         box(ax, 10.7, 2.25, 3.65, 1.0, '60 of 100 models\nalert at once', V['bad_l'], V['bad'], fs=11.2)
     if k >= 3:
-        box(ax, 10.7, 0.55, 3.65, 1.0, 'one shared\npipeline incident', V['ok_l'], V['ok'], fs=11.2)
+        box(ax, 10.7, 0.55, 3.65, 1.0, 'possible shared\npipeline fault', V['ok_l'], V['ok'], fs=11.2)
         arrow(ax, (12.52, 2.22), (12.52, 1.58), V['ok'], lw=2.0)
     sp.save(fig, out / f'pyramid_step{k}.svg')
 for k in (1, 2):
