@@ -1,4 +1,4 @@
-"""Numbers for the Engineering Physical AI study sheet (Volume IV, Chapter 18).
+"""Numbers for the Conclusion study sheet (Volume IV, Chapter 18).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells
 (PackagingCell, OilFilm, ArchitecturalShieldDilution, RestrictionCost), and written as

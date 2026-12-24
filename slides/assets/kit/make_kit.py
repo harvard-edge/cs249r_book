@@ -191,7 +191,7 @@ VOLUMES[4] = dict(
                                             (15, "Adversarial Verification", "Governance"),
                                             (16, "Deployment Release", "Governance"),
                                             (17, "Responsible Physical AI", "Governance")]),
-        ("Close", [(18, "Engineering Physical AI", "all")]),
+        ("Close", [(18, "Conclusion", "all")]),
     ],
     course_cols=[[0, 1, 2], [3, 4], [5, 6]], course_slot=(15, 6.0),
     card_tags=False,

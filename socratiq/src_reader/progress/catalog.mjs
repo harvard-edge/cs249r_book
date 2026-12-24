@@ -154,5 +154,5 @@ book('vol4', (chapter, group) => {
     chapter('16_release', 'Deployment Release', 'Launch Pad');
     chapter('17_responsibility', 'Responsible Physical AI', 'Duty of Care');
   });
-  chapter('18_frontier', 'Engineering Physical AI', 'Physical Frontier');
+  chapter('18_frontier', 'Conclusion', 'Physical Frontier');
 });

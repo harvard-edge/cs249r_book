@@ -2741,7 +2741,7 @@ export const CHAPTER_TAXONOMY_INDEX = attachLookupHelpers({
   "vol4/18_frontier": {
     "slug": "vol4/18_frontier",
     "volume": "vol4",
-    "title": "Engineering Physical AI",
+    "title": "Conclusion",
     "primaryGroup": "T",
     "groups": [
       "Q",
