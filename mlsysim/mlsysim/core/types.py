@@ -10,6 +10,7 @@ caller must distinguish them.
 """
 
 from typing import Any, Annotated, Optional
+import pint
 from pydantic import AfterValidator, PlainSerializer, BaseModel, ConfigDict
 from .units import Q_
 from .provenance import Provenance
@@ -21,6 +22,10 @@ def validate_quantity(v: Any) -> Q_:
     if isinstance(v, (int, float, str)):
         try:
             return Q_(v)
+        except pint.OffsetUnitCalculusError:
+            # Pint before 0.26 reads "53 degree_Celsius" as a product and rejects it.
+            number, _, unit = v.strip().partition(" ")
+            return Q_(float(number), unit)
         except Exception as e:
             raise ValueError(f"Could not parse Quantity from {v}: {e}")
     raise ValueError(f"Expected Quantity, got {type(v)}")

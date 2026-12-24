@@ -1589,11 +1589,12 @@ class DiurnalLendingScenario(BaseScenario):
     """Training borrows idle serving GPUs between traffic peaks.
 
     Serving keeps a buffer for sudden demand. Read ``lent`` for the GPUs training can borrow.
-    A negative result means the reservation falls short of covering average load and the buffer.
+    Zero means that average load and the buffer already use the whole reservation, or more.
 
     Notes
     -----
-    Equation: Lent GPUs = reservation minus average serving demand minus surge buffer.
+    Equation: Lent GPUs = reservation minus average serving demand minus surge buffer, never
+    below zero.
 
     Assumptions: Demand and reservation counts describe one common fleet and the average lent
     capacity can be reclaimed.

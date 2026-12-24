@@ -1,4 +1,4 @@
-"""What scenarios answer when a changed input makes the plan impossible."""
+"""What scenarios answer when an input changes the case they were written for."""
 
 import pytest
 
@@ -34,3 +34,12 @@ def test_a_ring_needs_one_chunk_per_worker():
 def test_a_split_too_lopsided_to_straddle_says_so():
     with pytest.raises(ValueError, match="max_attempts"):
         Scenarios.EightAttemptRunSplit.variant(train_fraction=0.99).result
+
+
+def test_a_second_unbiased_component_adds_one_to_the_expected_statistic():
+    # E[(X + b)^2 + Y^2] = 2 + b^2 for standard normal X and Y. Integrating their density
+    # outside the 95% disk gives the detection probability 0.524933.
+    result = Scenarios.RackEndMisdatedUpdateConsistency.variant(dimension=2).result
+    one = Scenarios.RackEndMisdatedUpdateConsistency.result
+    assert result.nis_expected == pytest.approx(one.nis_expected + 1)
+    assert result.detection[0] == pytest.approx(0.524933, abs=1e-6)

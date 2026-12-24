@@ -42,7 +42,7 @@ each change that can alter a number.
 
 ### Highlights
 
-- Every function, solver, and scenario documents its equation, its assumptions,
+- Every calculation, solver, and scenario documents its equation, its assumptions,
   and what it leaves out, with an example that runs in the tests.
 - New guides start from a question: size a serving deployment, estimate cost per
   token, choose a training layout, or model your own machine.
@@ -110,7 +110,9 @@ each change that can alter a number.
   rejects error rates that make its boundaries cross;
   `calc_break_even_acceptance` rejects a policy that never succeeds.
 - Every solver result survives a JSON round trip. Infinite values are written as
-  the string `"Infinity"`; they used to become null.
+  the string `"Infinity"`; they used to become null. Saved Celsius
+  temperatures load with the Pint releases that Python 3.10 and 3.11 install.
+- The source archive includes every file that its own tests read.
 - `import mlsysim` parses its notation files with libyaml when available.
 
 ### CLI
@@ -296,7 +298,7 @@ These corrections change results.
   releases. The accuracy page compares estimates with published measurements.
 - `ServingCapacityModel` says that its plan assumes continuous batching.
 - The site build fails when a page publishes a warning, a crash, or a raw object, and
-  the tests run every Python block and command that the documentation prints.
+  the tests run the Python blocks and `mlsysim` commands that the documentation prints.
 - `examples/03_heterogeneous_cluster` is now `03_multi_node_cluster`, which is what it models.
 - The CLI reference and engineer guide examples run as written.
 

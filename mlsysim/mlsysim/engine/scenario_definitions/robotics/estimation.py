@@ -88,7 +88,8 @@ class EstimatorConsistencyScenario(BaseScenario):
     predicted variance with a chi-square cutoff in ``result.gates``. Compare the average across
     trials with the interval from ``band_low`` to ``band_high``.
 
-    Assumptions: Independent Gaussian errors justify the reference distribution.
+    Assumptions: Errors are independent and Gaussian. With more than one component, the late
+    image biases only the range.
 
     Excludes: Correlated trials and varying timing bias.
 
@@ -121,8 +122,10 @@ class EstimatorConsistencyScenario(BaseScenario):
         """
         from ...solvers import EstimatorConsistencyModel
 
+        # An unbiased residual averages one per component. The late image biases only the range.
+        expected = self.dimension + self.fusion.result.noncentrality
         return EstimatorConsistencyModel().solve(
-            self.runs, self.dimension, self.confidence, self.gate_confidences, self.fusion.result.nis_expected
+            self.runs, self.dimension, self.confidence, self.gate_confidences, expected
         )
 
 
