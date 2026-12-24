@@ -374,7 +374,7 @@ def parallel_layout(
     )
     tier = (
         "intra-node"
-        if tp_size <= fleet.node.accelerators_per_node
+        if fleet.node.accelerators_per_node % tp_size == 0  # nodes hold whole groups
         else "inter-node"
     )
     return ParallelLayout(
@@ -396,9 +396,10 @@ def get_parallel_layout_specs(fleet: Fleet) -> dict[str, dict[str, int]]:
 
     devices = fleet.total_accelerators
     per_node = fleet.node.accelerators_per_node
-    if devices < per_node * 2:
+    if devices % (per_node * 2):
         raise ValueError(
-            f"fleet must have at least {per_node * 2} accelerators for multi-node layout"
+            f"the layouts span pairs of nodes, so the fleet must be a multiple of {per_node * 2} "
+            f"accelerators (got {devices})"
         )
     return {
         "within": {"dp_size": devices // per_node, "tp_size": per_node, "pp_size": 1},
@@ -425,7 +426,11 @@ def get_pipeline_dimensions(fleet: Fleet) -> dict[str, int]:
     """Return default parallelism dimensions for the 8-stage pipeline schedule."""
 
     per_node = fleet.node.accelerators_per_node
-    dp_size = max(1, fleet.total_accelerators // (8 * per_node))
+    dp_size = fleet.total_accelerators // (8 * per_node)
+    if dp_size < 1:
+        raise ValueError(
+            f"eight stages of one node each need {8 * per_node} accelerators (got {fleet.total_accelerators})"
+        )
     return {
         "dp_size": dp_size,
         "tp_size": per_node,

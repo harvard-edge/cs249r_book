@@ -222,3 +222,12 @@ def test_published_grid_values():
     Iceland's registry PUE is 1.06, near the floor of 1 that free cooling approaches."""
     assert Infrastructure.Grids.Poland.carbon_intensity_g_kwh == pytest.approx(820)
     assert 1 < Infrastructure.Grids.Iceland.pue < 1.1
+
+
+@pytest.mark.parametrize("bound", ["min", "max"])
+def test_a_metric_that_is_not_a_number_breaks_its_bound(bound):
+    from mlsysim.cli.schemas import ConstraintsConfig
+
+    limits = ConstraintsConfig.model_validate({"assert": [{"metric": "energy", bound: 1}]})
+    assert len(limits.violations({"energy": float("nan")})) == 1
+    assert limits.violations({"energy": 1.0}) == []

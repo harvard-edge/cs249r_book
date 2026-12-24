@@ -284,16 +284,17 @@ class ConstraintsConfig(BaseModel):
     asserts: List[AssertionConfig] = Field(default_factory=list, alias="assert")
 
     def violations(self, metrics: dict[str, float]) -> list[str]:
-        """Describe each bound that ``metrics`` breaks. A metric that is missing breaks its bound."""
+        """Describe each bound that ``metrics`` breaks. A metric that is
+        missing or not a number breaks its bound."""
         failures = []
         for bound in self.asserts:
             value = metrics.get(bound.metric)
             if value is None:
                 failures.append(f"{bound.metric} is not available in evaluation metrics")
                 continue
-            if bound.max is not None and value > bound.max:
+            if bound.max is not None and not value <= bound.max:
                 failures.append(f"{bound.metric} ({value}) exceeds max ({bound.max})")
-            if bound.min is not None and value < bound.min:
+            if bound.min is not None and not value >= bound.min:
                 failures.append(f"{bound.metric} ({value}) is below min ({bound.min})")
         return failures
 

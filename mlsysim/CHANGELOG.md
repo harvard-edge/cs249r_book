@@ -281,6 +281,8 @@ These corrections change results.
   zero undefined.
 - In the distributed-training lab, full activation checkpointing now costs a forward
   pass, and uneven microbatches no longer retain more samples than the replica holds.
+  Its helpers name the right link when groups span nodes, and reject fleets their
+  layouts cannot fill.
 - `ServingModel` reports no decode stall when decode runs on its own device.
 - `TailLatencyModel` returns an infinite wait for a queue exactly at capacity and
   reports how far demand exceeds it; utilization used to stop at one.

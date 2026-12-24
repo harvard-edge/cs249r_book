@@ -145,7 +145,8 @@ class CompressionModel(ForwardModel):
         with ``n`` weight reads per inference (the denoising steps of a diffusion model, else 1).
 
         Assumptions: weight-only Roofline times before and after quantization; a format
-        with no registered rate uses the headline rate. Structured and 2:4 ``n_m``
+        with no registered rate uses the rate that ``peak_for_precision`` substitutes: another
+        16-bit rate for FP16 or BF16, and otherwise the headline rate. Structured and 2:4 ``n_m``
         pruning convert sparsity into compute
         speedup while unstructured pruning saves storage only. ``estimated_accuracy_delta``
         echoes ``accuracy_delta`` directly unless ``accuracy_curve`` is supplied, in which
@@ -205,7 +206,8 @@ class CompressionModel(ForwardModel):
             target_key = self._format_key(target_bitwidth)
 
             def peak_rate(precision_key):
-                # A format the device does not list computes at its headline rate.
+                # peak_for_precision substitutes for a missing rate. It raises for a format the
+                # device cannot run, and the headline rate stands in.
                 try:
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")

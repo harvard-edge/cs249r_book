@@ -336,3 +336,17 @@ def test_uneven_microbatches_retain_only_real_samples():
     # Five sequences, 12 layers a stage, 2048 tokens of 1600 two-byte values.
     assert plan.activations.m_as("byte") == pytest.approx(5 * 12 * 2048 * 1600 * 2)
     assert (plan.retained_microbatches, plan.microbatch_size) == (4, 2)
+
+
+def test_layout_helpers_on_three_nodes():
+    fleet = Systems.Clusters.Research_256.model_copy(update={"count": 3})
+    layout = parallel_layout(
+        Models.Language.BERT_Base, fleet, global_batch=16, seq_len=128, dp_size=4, tp_size=6, pp_size=1,
+        microbatch_count=1,
+    )
+    # Three nodes of eight hold three whole groups of six. The fourth group spans them.
+    assert layout.tensor_parallel_tier == "inter-node"
+    with pytest.raises(ValueError, match="multiple of 16"):
+        get_parallel_layout_specs(fleet)
+    with pytest.raises(ValueError, match="need 64 accelerators"):
+        get_pipeline_dimensions(fleet)
