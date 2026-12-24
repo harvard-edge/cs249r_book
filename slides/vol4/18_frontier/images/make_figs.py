@@ -45,7 +45,7 @@ def closed_loop(step):
     ax.set_xlim(0, 5.9)
     ax.set_ylim(0, 3.7)
     ax.axis('off')
-    levels = [('Brain', 3.05, '#EFF6FF', NAVY, 'proposes at 2 Hz'), ('Nervous System', 2.05, NERVE_L, NERVE, 'admits at 1 kHz'), ('Boundary', 1.45, '#F8FAFC', PLANT, 'event-timed'), ('Body', 0.85, '#F8FAFC', PLANT, 'current loop 20 kHz'), ('World', 0.25, '#F0FDFA', PETROL, 'continuous')]
+    levels = [('Brain', 3.05, '#EFF6FF', NAVY, 'intent model at 2 Hz'), ('Nervous System', 2.05, NERVE_L, NERVE, 'admits at 1 kHz'), ('Boundary', 1.45, '#F8FAFC', PLANT, 'event-timed'), ('Body', 0.85, '#F8FAFC', PLANT, 'current loop 20 kHz'), ('World', 0.25, '#F0FDFA', PETROL, 'continuous')]
     for name, y, fc, ec, rate in levels:
         box(ax, 0.15, y, 3.75, 0.48, fc, ec, r=0.05)
         ax.text(0.3, y + 0.24, name, fontsize=15, fontweight='bold', color=ec, va='center')

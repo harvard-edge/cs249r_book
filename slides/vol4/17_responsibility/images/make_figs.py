@@ -205,7 +205,7 @@ def stage_hours():
     fig.subplots_adjust(left=0.2, right=0.95, bottom=0.2, top=0.95)
     ax.plot(days, hrs, color=P['green'], lw=3)
     ax.axhline(2995.732274, color=P['red'], lw=1.8, ls='--')
-    ax.text(0.5, 2995.732274 + 90, '2,996 failure-free hours', fontsize=15, color=P['red_d'])
+    ax.text(0.5, 2995.732274 + 90, '2,996 intervention-free hours', fontsize=15, color=P['red_d'])
     ax.plot([18.72332671], [2995.732274], 'o', color=P['red'], ms=9)
     ax.text(18.72332671 + 0.6, 2995.732274 - 380, 'day 19', fontsize=15, color=P['red_d'], fontweight='bold')
     ax.text(11, 600, '10 machines,\n16 h a day', fontsize=15, color=P['green_d'], ha='left')
