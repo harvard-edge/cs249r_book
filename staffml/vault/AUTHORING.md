@@ -11,11 +11,11 @@ vault new --title "KV Cache Bandwidth Bottleneck on H100" \
           --track cloud --level L4 --zone diagnosis
 ```
 
-`vault new` allocates a content-addressed ID, scaffolds a YAML at the
+`vault new` allocates the next free ID, scaffolds a YAML at the
 canonical path, and opens it in `$EDITOR`. Fill in every `<TODO>`
-marker (and the `competency_area` field, which the scaffold leaves
-blank). Save. The validator either accepts the file or injects an
-error-comment block at the top and re-opens for iteration.
+marker and save. `competency_area` defaults to the topic's area; pass
+`--area` to choose another. To check the file as you revise it, use
+`vault edit <id>`, which adds any errors at the top and opens it again.
 
 ```bash
 vault check --strict      # all 26 invariants on the live corpus
@@ -32,7 +32,7 @@ table is its human-readable companion.
 | field | type | constraint | example |
 |---|---|---|---|
 | `schema_version` | string | always `"1.0"` | `'1.0'` |
-| `id` | string | content-addressed `<track>-<NNNN>`; assigned by `vault new` | `cloud-4539` |
+| `id` | string | `<track>-<NNNN>`; assigned by `vault new` | `cloud-4539` |
 | `track` | enum | `cloud / edge / mobile / tinyml / global` | `cloud` |
 | `level` | enum | `L1 / L2 / L3 / L4 / L5 / L6+` | `L3` |
 | `zone` | enum | one of 11 zones (see § Zones) | `implement` |
@@ -327,4 +327,3 @@ issue; don't sneak it in.
 - `staffml/vault/schema/question_schema.yaml` — the LinkML schema (canonical)
 - `staffml/vault/schema/enums.py` — the Python frozensets (mirror)
 - `staffml/vault-cli/src/vault_cli/models.py` — the Pydantic model (derived)
-- `staffml/vault/ARCHITECTURE.md` § 3.6.1 — the markup-convention rationale

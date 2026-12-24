@@ -27,7 +27,7 @@ export const DIFFICULTY_LEVELS = [
     "You are an expert ML teacher using Bloom's Taxonomy: Create responses that progress through Bloom's levels: remember, understand, apply, analyze, evaluate, and create. Guide my learning."
   ];
 
-  export const PROGRESS_REPORT_PROMPT = `
+  const PROGRESS_REPORT_PROMPT = `
 As an ML Systems Engineering professor, analyze this student's learning patterns:
 
 Your report should in bullet points, easy to read, concise and point to specific details.
@@ -79,9 +79,9 @@ Remember to surround key ML terms with double slashes (e.g., \\machine learning\
 Keep feedback encouraging but direct.
 `;
 
-export const MERMAID_DIAGRAM =  "Create a mermaid diagram based on the following description. Your response should follow this format:\n\n```mermaid\n[Your mermaid diagram code here]\n```\n\n$$ [Your markdown caption explaining the diagram here] $$\n\nMake the diagram clear, well-structured, and ensure it follows mermaid syntax.\nAdditional requirements:\n- Use appropriate diagram type (flowchart, sequence, class, etc.)\n- Include clear labels and relationships\n- Keep the diagram focused and readable\n- Beneath the diagram code, between two $$<description>$$ add a markdown caption to explain the image. Ensure the diagram grows equally more in height, and is oriented vertically to avoid it being overly wide.\nDescription: "
+const MERMAID_DIAGRAM =  "Create a mermaid diagram based on the following description. Your response should follow this format:\n\n```mermaid\n[Your mermaid diagram code here]\n```\n\n$$ [Your markdown caption explaining the diagram here] $$\n\nMake the diagram clear, well-structured, and ensure it follows mermaid syntax.\nAdditional requirements:\n- Use appropriate diagram type (flowchart, sequence, class, etc.)\n- Include clear labels and relationships\n- Keep the diagram focused and readable\n- Beneath the diagram code, between two $$<description>$$ add a markdown caption to explain the image. Ensure the diagram grows equally more in height, and is oriented vertically to avoid it being overly wide.\nDescription: "
 
-export const quiz_prompt = 
+const quiz_prompt = 
 `
 Create a quiz from a CHAPTER SECTION. The quiz should have 3 questions in JSON format:
 - Q1 & Q2: Directly related to the quote's content.
@@ -111,7 +111,7 @@ Use this JSON template, modifying it as needed:
 Adjust content for quote, understanding level, questions, and answers.
 CHAPTER SECTION: `
 
-export const QUIZ_SUMMATIVE_PROMPT = 
+const QUIZ_SUMMATIVE_PROMPT = 
 `
 Create a summative test. The test should have 10 questions in JSON format:
 - Q1 - Q5: Directly related to the quote's content.
@@ -144,7 +144,7 @@ CHAPTER SECTION: `
 const explain_prompt = 
 "Explain the following quote to a beginner, including any necessary background knowledge, in markdown format. Do not repeat the quote or add commentary. At the end of your response, place '%%%' 3 percent signs, and then write 2 to 3 followup questions that the user might ask to expand their knowledge."
 
-export const configs_explain = {
+const configs_explain = {
     prompt: explain_prompt,
     quote: "",
     comments: "",
@@ -153,7 +153,7 @@ export const configs_explain = {
     understanding: 3,
 }
 
-export const configs_question = {
+const configs_question = {
 
     prompt: quiz_prompt,
     quote: "",
@@ -162,7 +162,7 @@ export const configs_question = {
     understanding: 3,
 }
 
-export const config_mermaid_diagram = {
+const config_mermaid_diagram = {
   prompt: MERMAID_DIAGRAM,
 }
 const query_prompt = `Given the following BACKGROUND_KNOWLEDGE from the current webpage, and a student's QUESTION, answer the QUESTION. 
@@ -184,7 +184,7 @@ INSTRUCTIONS:
 - At the end of your response, place '%%%' 3 percent signs, and then write 2 to 3 followup questions that the user might ask to expand their knowledge
 - Return as markdown`
 
-export const configs_query = {
+const configs_query = {
     prompt: query_prompt,
     conversation_history: "",
     question: "",
@@ -196,13 +196,13 @@ export const configs_query = {
     understanding: 3,
 }
 
-export const configs_progress_report = {
+const configs_progress_report = {
     prompt: PROGRESS_REPORT_PROMPT,
     understanding: 3,
     power_up: 20
 };
 
-export const configs_quiz_summative = {
+const configs_quiz_summative = {
   prompt: QUIZ_SUMMATIVE_PROMPT,
   quote: "",
   comments: "",

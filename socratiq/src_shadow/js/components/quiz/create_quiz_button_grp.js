@@ -5,27 +5,18 @@ import { highlightNextMatch } from '../settings/copy_download.js';
 import { findSimilarParagraphsNonBlocking } from '../../libs/agents/fuzzy_match.js';
 import {showPopover, cleanupPopovers} from '../../libs/utils/utils.js';
 import { enableTooltip } from '../tooltip/tooltip.js';
-import { SpacedRepetitionStorageHandler } from '../spaced_repetition/handlers/storage-handler.js';
+import { SpacedRepetitionModal } from '../spaced_repetition/spaced-repetition-modal-handler.js';
+import { saveChatHistory } from '../../session.js';
 
 let shadowEl;
-let cachedSaveChatHistory;
 
-async function saveIndexChatHistory() {
+async function saveWithoutPopovers() {
     // Popovers must not be saved as part of the chat.
-    if (shadowEl) {
-        cleanupPopovers(shadowEl);
-    }
-
-    if (!cachedSaveChatHistory) {
-        const { saveChatHistory } = await import('../../index.js');
-        cachedSaveChatHistory = saveChatHistory;
-        await saveChatHistory();
-    } else {
-        await cachedSaveChatHistory();
-    }
+    if (shadowEl) cleanupPopovers(shadowEl);
+    await saveChatHistory();
 }
 
-export function createIconButton(iconPath, title, id) {
+function createIconButton(iconPath, title, id) {
     const button = document.createElement('button');
     button.className = 'w-6 h-6 flex items-center justify-center hover:text-blue-700 transition-colors duration-200';
     button.id = id;
@@ -43,7 +34,7 @@ export function createIconButton(iconPath, title, id) {
 }
 
 // Shows a check mark on the button for a moment.
-function showCheckmark(button, originalPath) {
+function showCheckmark(button) {
     const checkmarkPath = "M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z";
     const originalSvg = button.innerHTML;
     
@@ -145,7 +136,7 @@ export function createButtonGroup(shadowRoot) {
             // Wait for the popover to be visible before cleaning up and saving.
             await new Promise(resolve => setTimeout(resolve, 2000));
             cleanupPopovers(shadowEl);
-            await saveIndexChatHistory();
+            await saveWithoutPopovers();
         } catch (error) {
             console.error('Failed to save the rating:', error);
             showPopover(shadowEl, "Could not save the rating in this browser", "error", 3000);
@@ -284,19 +275,7 @@ export function createButtonGroup(shadowRoot) {
 
             const content = markdownPreview.innerText || markdownPreview.textContent;
 
-                const storageHandler = new SpacedRepetitionStorageHandler();
-                
-                const result = await storageHandler.addFlashcardsFromText2(content);
-
-                if (result.success) {
-                    showPopover(shadowEl, `Created ${result.flashcards.length} flashcards!`, "success", 3000);
-                } else {
-                    showPopover(shadowEl, "Failed to create flashcards", "error", 3000);
-                }
-
-            } catch (error) {
-                console.error('Failed to create flashcards:', error);
-                showPopover(shadowEl, "Error creating flashcards", "error", 3000);
+                await SpacedRepetitionModal.instance.addCardsFromText(content);
             } finally {
                 setTimeout(() => {
                     srButton.innerHTML = originalHTML;
@@ -313,8 +292,7 @@ export function createButtonGroup(shadowRoot) {
             const content = markdownPreview.innerText || markdownPreview.textContent;
             await navigator.clipboard.writeText(content);
             
-            const originalPath = highlightButton.querySelector('path').getAttribute('d');
-            showCheckmark(highlightButton, originalPath);
+            showCheckmark(highlightButton);
             
         } catch (err) {
             console.error('Failed to copy content:', err);

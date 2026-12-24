@@ -24,8 +24,7 @@ function extractVerificationContent(pdfSection) {
     return content;
 }
 
-// Resolves to isValid: false if the file is not a valid report. A file that the
-// browser cannot open is not handled, and the promise then never settles.
+// Resolves to isValid: false if the file cannot be read or is not a valid report.
 export async function verifyPDFReport(file) {
     return new Promise((resolve) => {
         const reader = new FileReader();
@@ -111,6 +110,11 @@ export async function verifyPDFReport(file) {
             }
         };
         
+        reader.onerror = () => resolve({
+            isValid: false,
+            reason: 'The file could not be read.',
+            details: reader.error?.message || 'Unknown read error'
+        });
         reader.readAsArrayBuffer(file);
     });
 }

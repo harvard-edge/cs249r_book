@@ -464,7 +464,7 @@ test('built theme transitions remain responsive with a saved deck and stable sub
     await legacy.locator('#deckNameInput').fill('Constructed theme transition deck');
     await legacy.locator('#createDeck').click();
     await legacy.locator('#closeModal_sr').click();
-    const before = await legacy.evaluate(host => host.shadowRoot.modalInstance.themeManager.themeChangeCallbacks.size);
+    const before = await legacy.evaluate(host => host.shadowRoot.themeManager.themeChangeCallbacks.size);
     for (const theme of ['dark', 'light', 'dark']) {
       await page.emulateMedia({colorScheme: theme});
       await withinBrowserBudget(page.evaluate(value => {
@@ -476,7 +476,7 @@ test('built theme transitions remain responsive with a saved deck and stable sub
       }, theme));
       await expect(legacy).toHaveAttribute('data-socratiq-theme', theme);
       await withinBrowserBudget(page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve(true)))));
-      assert.equal(await legacy.evaluate(host => host.shadowRoot.modalInstance.themeManager.themeChangeCallbacks.size), before);
+      assert.equal(await legacy.evaluate(host => host.shadowRoot.themeManager.themeChangeCallbacks.size), before);
     }
     await legacy.locator('#flashcards-button').click();
     await expect(legacy.getByText('Constructed theme transition deck', {exact: true}).first()).toBeVisible();

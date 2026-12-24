@@ -3,7 +3,7 @@
 
 export const BYOK_SESSION_KEY = 'socratiq_byok_session_v1';
 export const BYOK_PERSISTED_KEY = 'socratiq_byok_persisted_v1';
-export const BYOK_PKCE_STATE_KEY = 'socratiq_pkce_state_v1';
+const BYOK_PKCE_STATE_KEY = 'socratiq_pkce_state_v1';
 
 export const BYOK_PROVIDERS = Object.freeze({
   openrouter: Object.freeze({
@@ -227,7 +227,7 @@ function getLocalStorage() {
   try { return globalThis.localStorage || null; } catch { return null; }
 }
 
-export function isSharedPublicOrigin(win = globalThis.window) {
+function isSharedPublicOrigin(win = globalThis.window) {
   try {
     const hostname = String(win?.location?.hostname || '').toLowerCase();
     return hostname.endsWith('.github.io');
@@ -333,7 +333,7 @@ export function validateByokEndpoint(endpoint, provider = '') {
   return { valid: true, url: parsed.toString(), host, isLocal: false };
 }
 
-export function normalizeByokConfig(raw = {}) {
+function normalizeByokConfig(raw = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
       enabled: false,
@@ -523,6 +523,8 @@ export function saveByokConfig(input, {
   return config;
 }
 
+// Removes the saved key and settings from every place that can hold them. Check
+// isByokCleared before telling the reader that the key is gone.
 export function clearByokConfig({
   sessionStore = getSessionStorage(),
   localStore = getLocalStorage(),
@@ -560,6 +562,22 @@ export function clearByokConfig({
   globalThis.dispatchEvent?.(new Event('socratiq:byok-changed'));
   return normalizeByokConfig({});
 }
+
+// True if no personal key is left in this browser. False if storage cannot be read.
+export function isByokCleared({
+  sessionStore = getSessionStorage(),
+  localStore = getLocalStorage(),
+} = {}) {
+  try {
+    // A store is null if the browser refuses access to it, and getItem then throws.
+    const saved = [sessionStore.getItem(BYOK_SESSION_KEY), localStore.getItem(BYOK_PERSISTED_KEY), localStore.getItem('userSettings')];
+    return !saved.some(text => /"apiKey"\s*:\s*"[^"]/.test(text ?? ''));
+  } catch {
+    return false;
+  }
+}
+
+export const KEY_NOT_CLEARED = 'Your personal key could not be removed from this browser. Clear the saved data for this site in your browser settings to remove it.';
 
 function base64UrlEncode(bytes) {
   let binary = '';
@@ -636,8 +654,14 @@ export async function completeOpenRouterPKCE({
   const code = currentUrl.searchParams.get('code');
   if (!code) return null;
 
-  // Immediately scrub ?code= and ?state= from the address bar BEFORE checking rawState
-  // or making any network call so authorization codes never remain in the URL bar.
+  let rawState = null;
+  try {
+    rawState = sessionStore?.getItem?.(BYOK_PKCE_STATE_KEY) ?? null;
+  } catch {}
+  // No sign-in was started here, so the code belongs to the page.
+  if (!rawState) return null;
+
+  // Take the sign-in code out of the address before any network call.
   currentUrl.searchParams.delete('code');
   currentUrl.searchParams.delete('state');
   const cleanUrl = currentUrl.pathname + currentUrl.search + currentUrl.hash;
@@ -645,14 +669,9 @@ export async function completeOpenRouterPKCE({
     historyObj?.replaceState?.(historyObj.state ?? {}, '', cleanUrl);
   } catch { /* Ignore history errors in test stubs */ }
 
-  let rawState = null;
-  try {
-    rawState = sessionStore?.getItem?.(BYOK_PKCE_STATE_KEY) ?? null;
-  } catch {}
   try {
     sessionStore?.removeItem?.(BYOK_PKCE_STATE_KEY);
   } catch {}
-  if (!rawState) return null;
 
   let state;
   try {
@@ -694,7 +713,8 @@ export async function completeOpenRouterPKCE({
       saveLocally: false,
       authMethod: 'oauth-pkce',
     },
-    { sessionStore, localStore },
+    // This sign-in lasts for one session, so a remembered key stays.
+    { sessionStore, localStore, keepStored: true },
   );
 }
 

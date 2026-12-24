@@ -3,29 +3,29 @@
   const name = 'original-v3-vol3-asynchronous-freshness-pipeline';
   const title = 'Can a fresh record still leave its group waiting?';
   const records = {
-    A: {behavior: 0, checked: 1, verdict: 'unavailable'},
-    B: {behavior: 1, checked: 3, verdict: 'fail'},
-    C: {behavior: 0, checked: 4, verdict: 'pass'}
+    A: {behavior: 0, completion: 1, verdict: 'unavailable'},
+    B: {behavior: 1, completion: 3, verdict: 'fail'},
+    C: {behavior: 0, completion: 4, verdict: 'pass'}
   };
   const maxLag = 2;
-  const lag = id => records[id].checked - records[id].behavior;
+  const lag = id => records[id].completion - records[id].behavior;
   const steps = [
     ['Pin behavior checkpoints', 'Panel (a) shows the synchronous reference. In panel (b), A and C start from behavior version v0 and B starts from v1. Each record retains that version when the rollout releases its slot.'],
-    ['Release A’s slot', 'A finishes generation. The rollout slot can serve another request while verification proceeds on the compact record.'],
+    ['Release A’s slot', 'Each dark tick in panel (b) marks a trainer update during collection. The tick count gives the lag at rollout completion. A’s slot can serve another request while verification proceeds on the compact record.'],
     ['Record A’s unavailable reward', 'In this example, A’s verifier returns no usable verdict. The record keeps its group ID and its unavailable status. No numeric reward can be assigned.'],
     ['Record B’s resolved failure', 'B finishes with a verified task failure. This is a resolved reward under the task’s scoring rule. Panel (b) shows the full rollout timelines. At B’s finish, C is still running. Its verifier result reaches panel (c) later.'],
-    ['Check A and B for freshness', 'A and B pass their record-level lag checks and reach assembly under their group IDs. A’s planned group must wait because A’s reward is unavailable. B alone cannot establish that its planned group is complete.'],
+    ['Check A and B for freshness', 'A and B each meet the lag bound at rollout completion and enter assembly under their group IDs. A’s planned group must wait because A’s reward is unavailable. B alone cannot establish that its planned group is complete.'],
     ['Release C’s slot', 'C finishes at trainer version v4. The verifier reports a pass in this example. The record still carries v0 from sampling.'],
-    ['Exclude stale C', 'C exceeds the permitted policy lag. Record its exclusion reason and cost. The trainer can update only from a complete planned group whose members all have resolved rewards and pass the freshness check.']
+    ['Exclude stale C', 'C already exceeds the lag bound at rollout completion. The collector records the reason for exclusion and the cost. Further trainer updates can increase a record’s lag while it waits for a verdict or for the rest of its group.']
   ].map(([label, description]) => ({label, description}));
   const results = [
     'A, B and C occupy rollout slots. Their behavior versions are fixed at sampling.',
     'A is in verification. Its rollout slot is free.',
     'A’s reward is unavailable. Keep its accounting record.',
     'B has a resolved failure. A still has no usable reward.',
-    `A has lag ${lag('A')} and B has lag ${lag('B')}. Both reach group assembly. A’s unavailable reward blocks its group’s update.`,
+    `At completion, A had lag ${lag('A')} and B had lag ${lag('B')}. Both reach group assembly. A’s unavailable reward blocks its group’s update.`,
     'C has a resolved pass. Its behavior version still needs to be checked.',
-    `C has lag ${lag('C')}, above the limit of ${maxLag}. A and B show their earlier record checks. Training admission requires current lag and a resolved reward for every member. No group update is shown.`
+    `C finished with lag ${lag('C')}, above the limit of ${maxLag}. At training admission, the trainer checks that every planned member still meets the lag bound and has a resolved reward. No group update is shown.`
   ];
   const colors = {
     pending: ['#fef3c7', '#d97706'], fresh: ['#dcfce7', '#16a34a'], stale: ['#fee2e2', '#dc2626']
@@ -40,7 +40,7 @@
     svg.setAttribute('aria-label', title + ' Original diagram with live record states.');
     const timelineHeading = svg.querySelector('text[x="20"][y="230"]');
     if (!timelineHeading) throw Error('Missing original asynchronous timeline heading');
-    timelineHeading.textContent = '(b) Asynchronous collection · complete rollout timelines';
+    timelineHeading.textContent = '(b) Asynchronous collection · lag at rollout completion';
     const originalCount = svg.children.length;
     const svgNode = (type, attrs, content) => {
       const node = document.createElementNS('http://www.w3.org/2000/svg', type);
@@ -54,7 +54,7 @@
       stages[id] = svg.querySelector(`[id="${id}"], [id$="-${id}"]`);
       if (!stages[id]) throw Error('Missing original stage ' + id);
     }
-    // Leave room inside the exclusion box for the record and its check version.
+    // Leave room inside the exclusion box for the record and the trainer version at completion.
     stages['record-exclusion'].setAttribute('height', 39);
     const exclusionLabel = stages['record-exclusion'].nextElementSibling;
     exclusionLabel.setAttribute('y', Number(exclusionLabel.getAttribute('y')) - 2);
@@ -84,17 +84,17 @@
       if (i >= 1) {
         const ready = i >= 4;
         items.push(tag('A', ready ? 'group-assembly' : 'record-verification', 0, 11,
-          ready ? `A · lag ${lag('A')} at v${records.A.checked}` : i === 1 ? 'A · verifying' : 'A · unavailable', 'pending', 94));
+          ready ? `A · lag ${lag('A')} at v${records.A.completion}` : i === 1 ? 'A · verifying' : 'A · unavailable', 'pending', 94));
       }
       if (i >= 3) {
         const ready = i >= 4;
         items.push(tag('B', ready ? 'group-assembly' : 'record-verification', 0, 31,
-          ready ? `B · lag ${lag('B')} at v${records.B.checked}` : 'B · resolved fail', ready ? 'fresh' : 'pending', 94));
+          ready ? `B · lag ${lag('B')} at v${records.B.completion}` : 'B · resolved fail', ready ? 'fresh' : 'pending', 94));
       }
       if (i >= 5) {
         items.push(i === 5
           ? tag('C', 'record-verification', 0, 11, 'C · resolved pass', 'fresh', 98)
-          : tag('C', 'record-exclusion', 0, -11, `C · lag ${lag('C')} at v${records.C.checked}`, 'stale', 94));
+          : tag('C', 'record-exclusion', 0, -11, `C · lag ${lag('C')} at v${records.C.completion}`, 'stale', 94));
       }
       return items;
     }
@@ -129,7 +129,7 @@
       follow(box.x + box.width / 2, box.y + box.height / 2);
       readout.textContent = results[i];
       const checked = i < 4 ? [] : i < 6 ? ['A', 'B'] : ['A', 'B', 'C'];
-      const boxes = checked.map(id => ({id, label: `${id} behavior v${records[id].behavior} | check v${records[id].checked} | lag ${lag(id)}${lag(id) > maxLag ? ' > ' + maxLag : ''}`, verdict: records[id].verdict}));
+      const boxes = checked.map(id => ({id, label: `${id} behavior v${records[id].behavior} | completion v${records[id].completion} | lag ${lag(id)}${lag(id) > maxLag ? ' > ' + maxLag : ''}`, verdict: records[id].verdict}));
       root.dataset.facts = JSON.stringify({boxes, checked, groupUpdated: false, result: results[i]});
       root.dataset.mechanismState = String(i);
       root.dataset.originalViewBox = svg.getAttribute('viewBox');
@@ -159,7 +159,7 @@
     }
     return window.MLSysOriginalPlayer.create({root, outer: context.outer, title,
       intro: 'Follow A, B and C from rollout slots to the record lag check. Then inspect the evidence the trainer needs for a group update.',
-      scope: 'The three version histories follow panel (b). The verdicts are illustrative. The trainer compares each planned group against the complete-group rule in panel (c).',
+      scope: 'The lag values on the tags match the tick counts in panel (b) at rollout completion. Lag can increase before training admission. The verdicts are illustrative. The trainer applies the complete-group rule in panel (c).',
       layout: 'compact', steps, render, transition});
   };
 })();

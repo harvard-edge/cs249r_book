@@ -111,7 +111,10 @@
       liveBadge.style.visibility=s.running?'visible':'hidden';
       groups.live.group.dataset.liveStep=s.live;groups.live.group.dataset.running=String(s.running);
       localTitle.textContent=index>=8?'Local staging released':'Snapshot i · immutable local shards';
-      localWarning.textContent=index>=8?'committed g1 remains on PFS':'local copies can be lost with their nodes';
+      localWarning.textContent=index>=8?'committed g1 remains on PFS'
+        :s.copiedB?'Both shards are durable on PFS'
+        :s.copiedA?'Only Rank B’s shard still lacks a PFS copy'
+        :'Each shard has only a local copy until it reaches PFS';
       localShards.forEach(item=>{item.group.hidden=false;item.group.style.visibility=s.local?'visible':'hidden';item.group.dataset.resident=String(s.local);item.group.style.opacity='1';});
       const progress=index>=3&&index<5;
       copyTitle.style.visibility='visible';copyTitle.setAttribute('y',progress?'155':'163');copyTitle.setAttribute('font-size',progress?'10':'12.5');copyTitle.textContent=progress?'PFS write receipts':'Async copy to PFS';

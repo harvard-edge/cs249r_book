@@ -1,7 +1,7 @@
-// Reads and writes for the card_tags store, used by the IndexedDB handler.
+// Writes to the card_tags store, used by FlashcardStore.
 // Compound IndexedDB keys keep numeric and string card IDs distinct and avoid
 // delimiter collisions. Legacy string keys remain readable through the indexes.
-export function cardTagKey(cardId, tag) {
+function cardTagKey(cardId, tag) {
   if ((typeof cardId !== 'string' && typeof cardId !== 'number') ||
       (typeof cardId === 'number' && !Number.isFinite(cardId)) || typeof tag !== 'string') {
     throw new TypeError('Card tags require a string or numeric card ID and a string tag');

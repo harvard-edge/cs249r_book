@@ -6,7 +6,7 @@
 questions`` / ``chains`` / ``chain_questions``). That is the data plane users hit.
 
 **Fallback:** a generated monolithic ``corpus.json`` from ``vault build --local-json``
-(see ``staffml/vault/ARCHITECTURE.md`` §11), plus ``chains.json`` for chain metadata
+plus ``chains.json`` for chain metadata
 not embedded in the JSON in older shapes.
 
 Input resolution:

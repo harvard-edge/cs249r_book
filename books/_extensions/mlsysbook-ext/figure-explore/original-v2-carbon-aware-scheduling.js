@@ -26,7 +26,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
   const deadlineText = ts.find(n => n.textContent === 'deadline');
   const slack = rs.find(n => +n.getAttribute('x') === 400 && +n.getAttribute('y') === 144);
   const slackText = ts.find(n => n.textContent === 'slack');
-  const waitNodes = [...art.querySelectorAll('line[x1="110"][y1="156"],text[x="183"][y="150"],rect[x="100"][y="178"],text[x="160"][y="193"]')];
+  const waitNodes = [...art.querySelectorAll('line[x1="110"][y1="156"],text[x="183"][y="150"],rect[x="100"][y="178"],rect[x="144"][y="181"],text[x="160"][y="193"]')];
   const eqText = ts.find(n => +n.getAttribute('x') === 300 && +n.getAttribute('y') === 248);
   if ([job, jobText, capacity, capText, deadline, deadlineText, slack, slackText, eqText].some(n => !n)) throw Error('Carbon source mapping changed');
   deadlineText.classList.add(NAME + '-deadline');
@@ -97,8 +97,8 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     ['Check headroom and deadline', 'At the start of the low-carbon window, the scheduler checks all 3 temporal scheduling constraints together: low CO2,grid(t), available cluster headroom N(t) in the Capacity lane, and enough time to finish T_job before the red dashed deadline.'],
     ['Admit the job or hold it', 'If both cluster headroom N(t) and deadline slack are satisfied (the original feasible case), the scheduler restores the checkpoint to admit the job; if the comparison control removes headroom or pulls the deadline earlier, admission is blocked.'],
     ['Execute the admitted run', 'When admitted, the green job block runs for duration T_job inside the low-carbon window where headroom N(t) is available, finishing with dashed slack before the deadline.'],
-    ['Charge the shift’s overheads', 'Below the timeline, the net carbon equation adds 3 shift-induced overhead terms to active execution emissions ∫ P_facility(t) CO2,grid(t) dt: checkpoint/restart I/O (CO2,checkpoint), idle standby power while waiting (CO2,idle), and any cross-region state transfer (CO2,migration).'],
-    ['Judge the conditional result', 'Compare the avoided execution emissions against the 3 induced overhead terms (CO2,checkpoint + CO2,idle + CO2,migration). Temporal shifting reduces CO2,net only when the schedule is feasible and the avoided grid carbon exceeds the induced wait and checkpoint overheads.']
+    ['Charge the shift’s overheads', 'Over the run, the equation integrates the product of grid carbon intensity and the facility power attributable to the job’s execution. It then adds checkpoint, idle-wait, and migration emissions separately.'],
+    ['Judge the conditional result', 'A feasible shift reduces net carbon only when the avoided execution emissions exceed the combined emissions from checkpointing, idle waiting, and migration.']
   ].map(([label, description]) => ({ label, description }));
 
   function camera(i) {
@@ -146,7 +146,14 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     [capacity, capText, deadline, deadlineText, slack, slackText].forEach(n => { n.style.opacity = i >= 2 ? '1' : '.18'; });
     eqText.style.opacity = i >= 5 ? '1' : '.15';
     if (i === 1) overlay.append(svg('rect', { x: 96, y: 138, width: 164, height: 66, rx: 4, fill: 'none', stroke: '#d97706', 'stroke-width': 2.2 }));
-    if (i === 5) overlay.append(svg('rect', { x: 292, y: 234, width: 248, height: 21, rx: 3, fill: '#fef3c7', 'fill-opacity': .35, stroke: '#d97706', 'stroke-width': 2 }));
+    if (i === 5) {
+      // Frame the three overhead terms where the browser's font places them.
+      const at = eqText.textContent.indexOf('CO', eqText.textContent.indexOf('dt +'));
+      const end = eqText.getNumberOfChars() - 1;
+      const from = end > at ? eqText.getStartPositionOfChar(at).x : 290;
+      const to = end > at ? eqText.getEndPositionOfChar(end).x : 484;
+      overlay.append(svg('rect', { x: from - 3, y: 235, width: to - from + 6, height: 21, rx: 3, fill: '#fef3c7', 'fill-opacity': .35, stroke: '#d97706', 'stroke-width': 2 }));
+    }
     if (i === 6) {
       const ok = s.feasible && s.benefit === 'conditional-saving', bad = !s.feasible || s.benefit === 'conditional-increase';
       const verdict = !s.feasible ? '✕ Infeasible schedule: constraint violated' : s.benefit === 'conditional-saving' ? 'Avoided emissions exceed overheads · shift saves carbon' : s.benefit === 'break-even' ? 'Avoided emissions equal overheads · break-even' : s.benefit === 'conditional-increase' ? 'Overheads exceed avoided emissions · shift emits more' : '? Conditional: net savings require avoided > overheads';
@@ -172,7 +179,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     job.setAttribute('fill', s.blocked ? '#fee2e2' : s.checked && !s.admitted ? '#f1f5f9' : '#dcfce7');
     job.setAttribute('stroke', s.blocked ? '#dc2626' : s.checked && !s.admitted ? '#64748b' : '#16a34a');
     live.textContent = `${scenario.value === 'source' ? 'Original source case' : 'Explicit comparison'} · checkpoint: ${s.checkpoint ? 'ready' : 'not yet created'} · job: ${s.done ? 'finished' : s.admitted ? 'running' : s.blocked ? 'blocked' : s.checkpoint ? 'waiting' : 'running before the pause'}${s.checked ? ' · ' + (s.feasible ? 'headroom and deadline feasible' : scenario.value === 'capacity' ? 'no capacity at proposed run time' : 'proposed finish misses earlier deadline') : ''}.`;
-    ledger.textContent = i < 5 ? 'Net carbon not yet evaluated. The checkpoint enables waiting; it does not prove that waiting saves carbon.' : `Charges included: checkpoint/restart + idle standby + migration/transfer (when incurred). ${i < 6 ? 'Compare these with avoided execution emissions.' : !s.feasible ? 'This proposed schedule is infeasible; no saving is claimed.' : s.benefit === 'conditional-saving' ? 'Under the selected smaller-overhead assumption, the shift reduces net carbon.' : s.benefit === 'break-even' ? 'Under the selected equal-overhead assumption, the shift breaks even.' : s.benefit === 'conditional-increase' ? 'Under the selected larger-overhead assumption, the shift increases net carbon.' : 'Feasible, but net savings are unproven until avoided and induced emissions are quantified.'}`;
+    ledger.textContent = i < 5 ? 'Net carbon not yet evaluated. The checkpoint enables waiting; it does not prove that waiting saves carbon.' : `The equation counts checkpoint, idle-wait, and migration emissions separately from the job’s execution emissions. ${i < 6 ? 'Compare their sum with the avoided execution emissions.' : !s.feasible ? 'This proposed schedule is infeasible; no saving is claimed.' : s.benefit === 'conditional-saving' ? 'Under the selected smaller-overhead assumption, the shift reduces net carbon.' : s.benefit === 'break-even' ? 'Under the selected equal-overhead assumption, the shift breaks even.' : s.benefit === 'conditional-increase' ? 'Under the selected larger-overhead assumption, the shift increases net carbon.' : 'Feasible, but net savings are unproven until avoided and induced emissions are quantified.'}`;
     if (i === 6) steps[i].description = ledger.textContent;
     root.dataset.originalState = JSON.stringify(s);
     camera(i);
@@ -184,7 +191,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
     layout: 'compact',
     viewControls: settings,
     title: 'When is waiting for a lower-carbon window actually useful?',
-    intro: 'Choose a schedule, predict whether the job can finish, and compare its avoided emissions with the cost of waiting.',
+    intro: 'Choose a schedule, predict whether the job can finish, and compare the avoided execution emissions with the emissions from checkpointing, idle waiting, and migration.',
     scope: 'Three-lane carbon-aware scheduling timeline (Grid signal CO2,grid(t), Job state, and Capacity headroom N(t)) with interactive constraint and overhead comparisons. The grid curve is schematic; waiting reduces net carbon only when avoided execution emissions exceed checkpoint, idle standby, and migration overheads.',
     steps,
     render(i, { stage, details }) {
@@ -209,7 +216,7 @@ window.MLSysFigureLessons[NAME] = async (root, context) => {
       if (to === 2) live.textContent = 'Checking available headroom and the full job’s finish against the deadline.';
       if (to === 3) live.textContent = feasible ? 'Restoring the checkpoint and admitting the run; training has not completed.' : 'The scheduler holds the job because the proposed run violates the selected constraint.';
       if (to === 4) live.textContent = feasible ? 'Job is running; finish is pending.' : 'Job remains blocked; there is no executed run.';
-      if (to === 5) ledger.textContent = 'Accounting for checkpoint/restart, idle standby, and migration/transfer costs; net benefit is not established.';
+      if (to === 5) ledger.textContent = 'The equation adds checkpoint, idle-wait, and migration emissions to the job’s execution emissions. Net savings remain uncertain.';
       if (to === 6) ledger.textContent = 'Comparing the selected overhead relation with avoided execution emissions; result pending.';
       onFrame(p => {
         root.dataset.animationProgress = String(p);

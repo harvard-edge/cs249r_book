@@ -1,13 +1,13 @@
 import { DIFFICULTY_LEVELS } from '../../../configs/client.config.js';
 
 // Handles the difficulty menu on an AI message. It repeats the message's original
-// request at the chosen level by sending an aiActionCompleted event to index.js.
+// request at the chosen level by sending an aiActionCompleted event to actions.js.
 export class DropdownHandler {
   constructor(shadowRoot) {
     this.shadowRoot = shadowRoot;
   }
 
-  handleDifficultySelection(dropdownElement, selectedIndex, ele) {
+  handleDifficultySelection(dropdownElement, selectedIndex) {
     const aiMessage = dropdownElement.closest('.ai-message-chat');
     if (!aiMessage) {
       console.error('Could not find parent AI message');
@@ -35,7 +35,7 @@ export class DropdownHandler {
         text: newPrompt,
         ele: aiMessage,
         tempDifficultyLevel: selectedDifficulty,
-        quizTitle: quizTitle
+        title: quizTitle
       }
     });
 

@@ -349,7 +349,14 @@ class DistributedModel(ForwardModel):
         seq_len : int
             Sequence length for memory calculation.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
-            Nonnegative per-layer host launch overhead in milliseconds (0.0 by default).
+            Nonnegative extra time per layer in milliseconds, for work that the
+            compute, memory and communication terms do not cover, such as host
+            launch overhead in eager execution. The 0.0 default gives a lower
+            bound. The solver charges this once per layer of a pipeline stage, for
+            each accumulation step, microbatch and forward-equivalent pass,
+            including recomputation. A non-Transformer model without TP, PP or EP
+            is charged once per layer per pass, whatever the accumulation or
+            microbatch count.
         include_attention_flops : bool, default: False
             Model the quadratic attention products in Transformer training.
             Decoder workloads use causal attention. Encoder sequence references

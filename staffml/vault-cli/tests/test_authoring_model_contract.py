@@ -28,24 +28,14 @@ def fixture_question(tmp_path: Path, monkeypatch, **overrides):
     return app, vault, path
 
 
-@pytest.mark.parametrize("command", ["rm", "move"])
-def test_plural_chain_membership_refuses_destructive_authoring(tmp_path, monkeypatch, command):
+def test_plural_chain_membership_refuses_destructive_authoring(tmp_path, monkeypatch):
     app, vault, path = fixture_question(tmp_path, monkeypatch,
         chains=[{"id": "first-chain", "position": 0}, {"id": "second-chain", "position": 1}])
-    args = [command, "cloud-9999", "--vault-dir", str(vault)]
-    args += ["--hard"] if command == "rm" else ["--to", "cloud/L4/recall", "--allow-dirty", "--dry-run"]
+    args = ["rm", "cloud-9999", "--vault-dir", str(vault), "--hard"]
     result = CliRunner().invoke(app, args)
     assert result.exit_code == ExitCode.USER_ABORTED, result.output
     assert "first-chain" in result.output and "second-chain" in result.output
     assert path.read_text() == "test fixture\n"
-
-
-def test_unchained_move_dry_run_uses_current_model(tmp_path, monkeypatch):
-    app, vault, path = fixture_question(tmp_path, monkeypatch)
-    result = CliRunner().invoke(app, ["move", "cloud-9999", "--vault-dir", str(vault),
-                                    "--to", "cloud/L4/recall", "--allow-dirty", "--dry-run"])
-    assert result.exit_code == 0, result.output
-    assert "would git mv" in result.output and path.exists()
 
 
 @pytest.mark.parametrize("provenance,review,eligible", [

@@ -1,7 +1,7 @@
 // The Previous Conversations dialog: lists, searches, opens and deletes saved chats.
 
 import { getDBInstance, resetSocratiqDB } from '../../libs/utils/indexDb.js';
-import { loadChat, deleteChat, clearAllRows, forgetOpenChat } from "../../libs/utils/save_chats";
+import { loadChat, clearMessageContainer, deleteChat, clearAllRows, forgetOpenChat } from "../../libs/utils/save_chats";
 import {alert, scrollToBottomSmooth} from "../../libs/utils/utils.js";
 import { enableTooltip } from '../tooltip/tooltip.js';
 
@@ -88,6 +88,12 @@ const prev_chats = `
 </div>
 `;
  
+// The title as text. Chats saved before 0.4.0 have a list of words.
+function titleOf({ title }) {
+  const words = [title].flat().filter(word => typeof word === "string" || typeof word === "number");
+  return words.join(", ") || "Untitled conversation";
+}
+
 function addItem(shadowEle, entry) {
   const saveList = shadowEle.querySelector("#list-container");
   if (saveList) {
@@ -133,7 +139,7 @@ function addItem(shadowEle, entry) {
   chatItem.id = `chat-${entry.id}`;
   item.querySelector("[data-load-chat]").id = `load-chat-${entry.id}`;
   deleteButton.id = `delete-chat-${entry.id}`;
-  chatItem.querySelector("span").textContent = typeof entry.title === "string" ? entry.title : "Untitled conversation";
+  chatItem.querySelector("span").textContent = titleOf(entry);
 
   // The whole row opens the chat, except its delete button.
   chatItem.addEventListener("click", (e) => {
@@ -144,69 +150,41 @@ function addItem(shadowEle, entry) {
 
   deleteButton.addEventListener("click", async (e) => {
     e.stopPropagation(); // Do not also open the chat.
-    await deleteChat(entry.id, shadowEle);
-    populateListAndShowPopover(shadowEle);
+    await deleteChat(entry.id, shadowEle, entry.date);
+    showChats(shadowEle);
   });
 
   saveList.appendChild(item);
   }
 }
 
-function triggerResetChat() {
-  const event = new CustomEvent("resetAIChat", {
-    detail: {
-      containerId: "reset",
-    },
-  });
-  window.dispatchEvent(event);
-}
-
-let prevChats;
-async function populateListAndShowPopover(shadowEle) {
-  try {
-    const dbManager = await getDBInstance();
-    if (!dbManager || !dbManager.db) {
-      throw new Error('Database not properly initialized');
-    }
-
-    const listContainer = shadowEle.querySelector("#list-container");
-    if (!listContainer) {
-      throw new Error('List container not found');
-    }
-
-    const store = dbManager.db
-      .transaction(['tinyMLDB_chats'], 'readonly')
-      .objectStore('tinyMLDB_chats');
-
-    const entries = await new Promise((resolve, reject) => {
-      const request = store.getAll();
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(new Error('Error getting entries'));
-    });
-
-    if (prevChats) {
-      if (entries.length === prevChats.length && listContainer.children.length === entries.length) return;
-    }
-
-    listContainer.innerHTML = "";
-    entries.forEach((entry, index) => {
-      addItem(shadowEle, entry, index);
-    });
-    
-    prevChats = entries;
-  } catch (error) {
-    console.error('Failed to populate list:', error);
-    throw error;
+// Lists the saved chats that contain the text in the search field, or all of them.
+async function showChats(shadowEle) {
+  const needle = shadowEle.querySelector("#chat-search").value.trim().toLowerCase();
+  const chats = await (await getDBInstance()).getAll("tinyMLDB_chats");
+  // The reader may have typed more in the meantime.
+  if (needle !== shadowEle.querySelector("#chat-search").value.trim().toLowerCase()) return;
+  const list = shadowEle.querySelector("#list-container");
+  list.innerHTML = "";
+  const found = chats.filter(chat => titleOf(chat).toLowerCase().includes(needle) ||
+    String(chat.html_content || "").toLowerCase().includes(needle));
+  for (const chat of found) addItem(shadowEle, chat);
+  if (needle && !found.length) {
+    const message = document.createElement("li");
+    message.className = "px-4 py-3 text-sm";
+    message.textContent = "No conversations match your search";
+    list.appendChild(message);
   }
 }
 
 // Opens the chat with this id and closes the dialog.
 async function rowClicked(shadowEle, id) {
   try {
-    const result = await loadChat(shadowEle, id, "socratiqDB", "tinyMLDB_chats");
+    const result = await loadChat(shadowEle, id);
+    if (result === null) return; // The reader has chosen another chat.
     if (result) {
       alert(shadowEle, "Loading chat " + id, "success");
-      toggleModal(shadowEle);
+      closeModal(shadowEle);
       scrollToBottomSmooth(shadowEle);
     } else {
       alert(shadowEle, "Failed to load chat " + id, "error");
@@ -215,6 +193,11 @@ async function rowClicked(shadowEle, id) {
     console.error('Failed to load chat:', error);
     alert(shadowEle, "Error loading chat", "error");
   }
+}
+
+// The reader may have closed the dialog while a chat was being saved or opened.
+function closeModal(shadowEle) {
+  if (shadowEle.querySelector("#popover-container").style.display === "block") toggleModal(shadowEle);
 }
 
 const toggleModal = async (shadowEle) => {
@@ -230,7 +213,7 @@ const toggleModal = async (shadowEle) => {
       modal.style.display = "none";
       overlay.style.display = "none";
     } else {
-      await populateListAndShowPopover(shadowEle);
+      await showChats(shadowEle);
       modal.style.display = "block";
       overlay.style.display = "block";
     }
@@ -284,9 +267,8 @@ export function setupModal_loadchats(shadowEle) {
   const initiateLoadChatsBtn = shadowEle.querySelector("#new-chat-btn");
   enableTooltip(newChatsBtn, "Start a new chat or load a previous chat", shadowEle);
 
-  newChatsBtn.addEventListener("click", () => {
-    triggerResetChat();
-    toggleModal(shadowEle);
+  newChatsBtn.addEventListener("click", async () => {
+    if (await clearMessageContainer(shadowEle)) closeModal(shadowEle);
   });
 
   initiateLoadChatsBtn?.addEventListener("click", async () => {
@@ -302,8 +284,8 @@ export function setupModal_loadchats(shadowEle) {
   });
 
   if (search_chats) {
-    search_chats.addEventListener("keyup", async (event) => {
-      await searchAndShow(event.target.value, shadowEle);
+    search_chats.addEventListener("input", () => {
+      showChats(shadowEle).catch(error => console.error("Could not search the chats:", error));
     });
   }
 
@@ -325,7 +307,6 @@ export function setupModal_loadchats(shadowEle) {
         if (listContainer) {
           listContainer.innerHTML = "";
         }
-        prevChats = [];
         alert(shadowEle, "All chats have been deleted", "success");
         toggleModal(shadowEle);
       } catch (error) {
@@ -360,59 +341,6 @@ export function setupModal_loadchats(shadowEle) {
       overlay.parentNode.removeChild(overlay);
     }
   };
-}
-
-let prevEntries = []
-async function searchAndShow(queryText, shadowEle){
-  try {
-    const dbManager = await getDBInstance();
-    if (!dbManager || !dbManager.db) {
-      throw new Error('Database not properly initialized');
-    }
-
-    const store = dbManager.db
-      .transaction(['tinyMLDB_chats'], 'readonly')
-      .objectStore('tinyMLDB_chats');
-
-    const entries = await new Promise((resolve, reject) => {
-      const request = store.getAll();
-      request.onsuccess = () => {
-        const allEntries = request.result;
-        const q = String(queryText || '').toLowerCase();
-        const filteredEntries = allEntries.filter(entry =>
-          String(entry?.title || '').toLowerCase().includes(q) ||
-          String(entry?.html_content || '').toLowerCase().includes(q)
-        );
-        resolve(filteredEntries);
-      };
-      request.onerror = () => reject(new Error('Error getting entries'));
-    });
-
-    if (!arraysEqual(entries, prevEntries)) {
-      const saveList = shadowEle.querySelector("#list-container");
-      if (saveList) {
-        saveList.innerHTML = '';
-        entries.forEach((entry) => {
-          addItem(shadowEle, entry);
-        });
-        prevEntries = entries;
-      }
-    }
-  } catch (error) {
-    console.error('Failed to search chats:', error);
-    throw error;
-  }
-}
-
-function arraysEqual(a, b) {
-  if (a === b) return true;
-  if (a == null || b == null) return false;
-  if (a.length !== b.length) return false;
-
-  for (let i = 0; i < a.length; ++i) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
 }
 
 export function injectLoad_chats(shadowEle) {

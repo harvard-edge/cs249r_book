@@ -1,13 +1,13 @@
 // Picks topic words out of chat text. save_chats.js uses them to title saved chats.
 import nlp from 'compromise';
 
-export function extractKeyTerms(text) {
+function extractKeyTerms(text) {
     const doc = nlp(text);
     const topics = doc.topics().out('array');
     return topics;
 }
 
-export function extractNouns(text) {
+function extractNouns(text) {
     const doc = nlp(text);
     const nouns = doc.nouns().out('array');
     return nouns;

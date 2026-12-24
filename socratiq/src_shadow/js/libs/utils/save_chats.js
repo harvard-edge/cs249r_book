@@ -3,24 +3,11 @@
 
 import DOMPurify from 'dompurify';
 import { getTopics } from "../agents/key_terms_summary.js"; 
-import { getDBInstance } from './indexDb.js';  
+import { getDBInstance } from './indexDb.js';
+import { alert, removeSkeletonLoaders } from './utils.js';
 import { reinitializeButtonListeners } from '../../components/quiz/create_quiz_button_grp.js';
 import { initializeAllMessageButtons } from '../../components/settings/copy_download.js'
 import { reinitializeEditableInputs } from '../../components/markdown/streamdown_markdown.js';
-
-async function openDB(dbName = "socratiqDB", storeName = "tinyMLDB_chats") {
-  if (dbName === 'socratiqDB') return (await getDBInstance()).db;
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(dbName);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(storeName)) {
-        request.result.createObjectStore(storeName, { keyPath: 'id' });
-      }
-    };
-  });
-}
 
 async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLDB_chats") {
   const manager = await getDBInstance();
@@ -28,7 +15,9 @@ async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLD
     const transaction = manager.db.transaction(storeName, 'readwrite');
     const store = transaction.objectStore(storeName);
     let id;
-    transaction.oncomplete = () => resolve({ success: true, id });
+    const version = crypto.randomUUID();
+    const date = new Date().toISOString();
+    transaction.oncomplete = () => resolve({ id, version, date });
     transaction.onabort = () => reject(transaction.error || new Error('Chat save aborted'));
     transaction.onerror = () => reject(transaction.error);
     // Choose the next numeric key inside the same write transaction. Counting
@@ -45,7 +34,7 @@ async function firstTimeSaveHtmlContent(title, htmlContent, storeName = "tinyMLD
         transaction.abort();
         return;
       }
-      store.add({ id, title, html_content: htmlContent, date: new Date().toISOString() });
+      store.add({ id, title, html_content: htmlContent, date, version });
     };
   });
 }
@@ -73,49 +62,73 @@ function extractVisibleText(element) {
   return text.trim();
 }
 
-// Returns every row of a store. The socratiqDB database uses the shared connection.
-export async function listAllRows(dbName, storeName) {
-  const db = await openDB(dbName);
-  const transaction = db.transaction([storeName], "readonly");
-  const objectStore = transaction.objectStore(storeName);
-  const request = objectStore.openCursor();
-  const entries = [];
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = (event) => {
-      const cursor = event.target.result;
-      if (cursor) {
-        entries.push(cursor.value);
-        cursor.continue();
-      } else {
-        resolve(entries);
-      }
-    };
-
-    request.onerror = (event) => {
-      reject("Error in listing rows: " + event.target.errorCode);
-    };
-  });
-}
-
 // The chat in #message-container. Opening or starting a chat replaces this object,
 // so a save that is still waiting cannot write one chat over another.
-let openChat = { id: null, waiting: 0, saved: null };
+// version is the one this tab last read or wrote. date is when the chat was created:
+// it tells a chat from a later one with the same id. requests counts calls of
+// saveOpenChat, and waiting those still in their pause.
+let openChat = newChat();
+
+function newChat(id = null, version = null, date) {
+  return { id, version, date, requests: 0, waiting: 0, saved: null, failed: false };
+}
+
+// Every save gives a chat a new version. Chats from earlier versions have only a date.
+const versionOf = chat => chat.version ?? chat.last_updated ?? null;
 
 // Deletions so far, and the one still running, so that a chat cannot be opened
 // while it is being deleted.
 let deletions = 0;
 let deleting = Promise.resolve();
 
+// Counts the chats that the reader has opened or started. A slow one gives up when
+// the reader has chosen another.
+let choices = 0;
+
+// Answers that are still being written, in document order.
+function unfinishedAnswers(container) {
+  return [...container.querySelectorAll(".ai-message-chat")].map(message => Boolean(message.answering || message.preparing));
+}
+
+// Copies the messages. In the copy, an unfinished answer says so, because an answer
+// that ends after the reader has left the chat is not added to it.
+function copyMessages(container) {
+  const copy = container.cloneNode(true);
+  const unfinished = unfinishedAnswers(container);
+  copy.querySelectorAll(".ai-message-chat").forEach((message, index) => {
+    if (!unfinished[index]) return;
+    removeSkeletonLoaders(message);
+    message.querySelector("#progress")?.remove();
+    const note = document.createElement("blockquote");
+    note.textContent = "This answer was not finished when you left the chat.";
+    (message.querySelector(".streamdown-wrapper") || message).append(note);
+  });
+  return copy;
+}
+
+// Changes when a message is added or removed, when an answer starts or ends and, with
+// withText, when an unfinished answer grows.
+function chatState(container, withText) {
+  return [...container.children, ...[...container.querySelectorAll(".ai-message-chat")].flatMap(message => {
+    const unfinished = message.answering || message.preparing;
+    return [message.answering || null, message.preparing || null, withText && unfinished ? message.textContent : null];
+  })];
+}
+
 function saveNow(shadowEle, chat) {
   // Copy the messages now, because the reader may open another chat meanwhile.
-  const messages = shadowEle.querySelector("#message-container").cloneNode(true);
+  const messages = copyMessages(shadowEle.querySelector("#message-container"));
   if (chat.id === null && !messages.firstElementChild) return Promise.resolve();
   const previous = chat.saved;
   chat.saved = (async () => {
     // One save at a time, so a new chat is created once and then updated.
     await previous?.catch(() => {});
-    chat.id = await saveMessages(messages, chat.id);
+    try {
+      Object.assign(chat, await saveMessages(messages, chat.id, { version: chat.version }), { failed: false });
+    } catch (error) {
+      chat.failed = true;
+      throw error;
+    }
     if (chat === openChat) saveRecentIDToLocal(chat.id);
   })();
   return chat.saved;
@@ -124,6 +137,7 @@ function saveNow(shadowEle, chat) {
 /** Save the open chat after a pause that lets its buttons and diagrams appear. */
 export async function saveOpenChat(shadowEle) {
   const chat = openChat;
+  chat.requests += 1;
   chat.waiting += 1;
   await new Promise(resolve => setTimeout(resolve, 2000));
   chat.waiting -= 1;
@@ -131,9 +145,56 @@ export async function saveOpenChat(shadowEle) {
   await (chat === openChat ? saveNow(shadowEle, chat) : chat.saved);
 }
 
-function saveBeforeLeaving(shadowEle) {
-  if (!openChat.waiting) return openChat.saved?.catch(() => {});
-  return saveNow(shadowEle, openChat).catch(error => console.error("Could not save the chat:", error));
+// Saves the open chat, then runs work, which may read the database. Starts again if the
+// chat changed meanwhile, so the caller can replace the chat at once afterwards.
+// Resolves with work's result, with false, after telling the reader, if the chat could
+// not be saved, or with null if the reader has made another choice meanwhile.
+async function saveBeforeLeaving(shadowEle, choice, work = () => true) {
+  const container = shadowEle.querySelector("#message-container");
+  // An answer can grow without a pause. After a few rounds, leave with what is saved.
+  for (let round = 0; choice === choices; round++) {
+    const chat = openChat;
+    const { requests } = chat;
+    const state = chatState(container, round < 5);
+    const unsaved = chat.waiting || chat.failed || unfinishedAnswers(container).includes(true);
+    const save = unsaved ? saveNow(shadowEle, chat) : chat.saved;
+    // Read now: another save can start while this one is awaited.
+    const { saved } = chat;
+    try {
+      await save;
+    } catch (error) {
+      if (choice !== choices) return null;
+      console.error("Could not save the chat:", error);
+      alert(shadowEle, "The last messages could not be saved, so this chat stays open.", "error");
+      return false;
+    }
+    const result = await work();
+    const now = chatState(container, round < 5);
+    const unchanged = chat === openChat && chat.requests === requests && chat.saved === saved
+      && now.length === state.length && now.every((part, index) => part === state[index]);
+    if (choice === choices && unchanged) return result;
+  }
+  return null;
+}
+
+// CSS that would load a file from another site. url(#name) points into the chat itself.
+const REMOTE_CSS = /(?:url|src|image|image-set|cross-fade)\(\s*(?!["']?#)|\\/i;
+const CSS_ATTRIBUTES = ['style', 'fill', 'stroke', 'filter', 'mask', 'clip-path', 'cursor', 'marker-start', 'marker-mid', 'marker-end'];
+
+// Returns the stored messages as a fragment. They keep their quiz forms, but nothing
+// that loads remote resources or submits anywhere (a saved beacon or phishing form).
+function safeMessages(html) {
+  const messages = DOMPurify.sanitize(html, {
+    RETURN_DOM_FRAGMENT: true,
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'image', 'feimage', 'link', 'meta', 'base', 'video', 'audio', 'source'],
+    FORBID_ATTR: ['action', 'formaction', 'src', 'srcset', 'poster', 'background'],
+  });
+  for (const element of messages.querySelectorAll('*')) {
+    for (const name of CSS_ATTRIBUTES) {
+      if (REMOTE_CSS.test(element.getAttribute(name) ?? '')) element.removeAttribute(name);
+    }
+  }
+  return messages;
 }
 
 /**
@@ -144,7 +205,7 @@ function saveBeforeLeaving(shadowEle) {
 export async function forgetOpenChat(shadowEle, isDeleted = () => true) {
   const chat = openChat;
   if (!isDeleted(chat)) return;
-  openChat = { id: null, waiting: 0, saved: null };
+  openChat = newChat();
   shadowEle?.querySelector("#message-container")?.replaceChildren();
   await chat.saved?.catch(() => {});
 }
@@ -169,8 +230,11 @@ function validateAndConvertId(id) {
   return numId;
 }
 
-// Saves the open chat, then replaces it with the stored one.
+// Saves the open chat, then replaces it with the stored one. If it cannot be saved it
+// stays open, so that nothing is lost. Resolves with true, with false if the chat was
+// not opened, or with null if the reader has chosen another one meanwhile.
 export async function loadChat(shadowEle, id) {
+  const choice = ++choices;
   try {
     const validId = validateAndConvertId(id);
     
@@ -191,27 +255,27 @@ export async function loadChat(shadowEle, id) {
       return false;
     }
 
-    // First, so that opening the current chat again shows its latest answer.
-    await saveBeforeLeaving(shadowEle);
-    // Count first: another deletion can start while this one is awaited.
-    const deletionsBefore = deletions;
-    await deleting;
-    const data = await dbManager.getByKey('tinyMLDB_chats', validId);
-    if (deletions !== deletionsBefore) return loadChat(shadowEle, validId);
-    if (!data || !data.html_content) {
+    const data = await saveBeforeLeaving(shadowEle, choice, async () => {
+      let stored;
+      let deletionsBefore;
+      do {
+        // Count first: another deletion can start while this one is awaited.
+        deletionsBefore = deletions;
+        await deleting;
+        stored = await dbManager.getByKey('tinyMLDB_chats', validId);
+      } while (deletions !== deletionsBefore);
+      return stored;
+    });
+    if (choice !== choices) return null;
+    if (data === false) return false;
+    if (!data?.html_content) {
       console.warn(`No data found for chat ID: ${validId}`);
       return false;
     }
 
-    // Restored chats keep quiz forms, but nothing that loads remote resources
-    // on restore or submits anywhere (a saved beacon or phishing form).
-    const messages = DOMPurify.sanitize(data.html_content, {
-      FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'style', 'img', 'link', 'meta', 'base', 'video', 'audio', 'source'],
-      FORBID_ATTR: ['action', 'formaction', 'srcset', 'background'],
-    });
-    saveBeforeLeaving(shadowEle);
-    openChat = { id: validId, waiting: 0, saved: null };
-    element.innerHTML = messages;
+    const messages = safeMessages(data.html_content);
+    openChat = newChat(validId, versionOf(data), data.date);
+    element.replaceChildren(messages);
     saveRecentIDToLocal(validId);
 
     const { reinitializeQuizButtons } = await import('../../components/quiz/load_quiz.js');
@@ -243,9 +307,20 @@ function deleteChats(shadowEle, remove, isDeleted) {
   return work;
 }
 
-export async function deleteChat(key, shadowEle) {
+// date is when the chat was created. Another tab may have deleted it since and given its
+// id to a new chat, which is left alone.
+export async function deleteChat(key, shadowEle, date) {
   try {
-    await deleteChats(shadowEle, db => db.delete('tinyMLDB_chats', key), chat => chat.id === key);
+    await deleteChats(shadowEle, ({ db }) => new Promise((resolve, reject) => {
+      const transaction = db.transaction('tinyMLDB_chats', 'readwrite');
+      const store = transaction.objectStore('tinyMLDB_chats');
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error || new Error('Chat deletion aborted'));
+      const request = store.get(key);
+      request.onsuccess = () => {
+        if (request.result && request.result.date === date) store.delete(key);
+      };
+    }), chat => chat.id === key && chat.date === date);
     return true;
   } catch (error) {
     console.error(`Error deleting chat with key ${key}:`, error);
@@ -265,39 +340,15 @@ export async function clearAllRows(shadowEle) {
   }
 }
 
-// Opens the chat used last, or the newest saved one. Never rejects. Resolves to
-// { id }, where id is null if no chat was opened.
-export async function loadLastSavedRowIntoElement(shadowEle) {
-  try {
-    const recentId = retrieveRecentIDFromLocal();
-    if (recentId !== null) {
-      if (await loadChat(shadowEle, recentId)) return { id: recentId };
-    }
-
-    const db = await openDB();
-    const transaction = db.transaction(["tinyMLDB_chats"], "readonly");
-    const objectStore = transaction.objectStore("tinyMLDB_chats");
-    const request = objectStore.openCursor(null, "prev");
-
-    const latest = await new Promise((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result?.value || null);
-      request.onerror = () => reject(request.error);
-    });
-    if (latest && await loadChat(shadowEle, latest.id)) return { id: latest.id };
-    return { id: null };
-  } catch (error) {
-    console.error("Error loading last saved row:", error);
-    return { id: null };
-  }
+// The words a chat is listed under.
+function chatTitle(element) {
+  return getTopics(extractVisibleText(element)).slice(0, 5).join(", ").slice(0, 80) || "Untitled conversation";
 }
 
 // Saves the messages as chat id, or as a new chat if id is null or that chat is gone.
-// Returns the id that was used. topic is the title of a new chat.
-export async function determineAndSaveChat(shadowEle, id, topic = null) {
-  return saveMessages(shadowEle.querySelector("#message-container"), id, topic);
-}
-
-async function saveMessages(element, id, topic = null) {
+// Returns { id, version }, and the date of a new chat. With a version, a chat that
+// another tab has changed since is left alone, and these messages are saved as a new chat.
+export async function saveMessages(element, id, { version } = {}) {
   try {
     if (!element) {
       throw new Error("Element '#message-container' not found.");
@@ -311,50 +362,43 @@ async function saveMessages(element, id, topic = null) {
     }
     
     if (typeof id === "undefined" || id === null) {
-      let textOfChat = extractVisibleText(element);
-      const topics = topic || getTopics(textOfChat);
-      const result = await firstTimeSaveHtmlContent(topics, htmlContent);
-      return result.id;
+      return await firstTimeSaveHtmlContent(chatTitle(element), htmlContent);
     }
     
     const actualId = validateAndConvertId(id);
-    const result = await saveChatWithId(actualId, htmlContent);
-    
-    if (!result.success) {
-      console.warn(`Failed to update chat with ID: ${actualId}, creating new chat`);
-      const newResult = await firstTimeSaveHtmlContent(topic || "Recovered Chat", htmlContent);
-      return newResult.id;
-    }
-    
-    return result.id;
+    const result = await saveChatWithId(actualId, htmlContent, version);
+    if (result.success) return { id: result.id, version: result.version };
+    return await firstTimeSaveHtmlContent(chatTitle(element), htmlContent);
   } catch (error) {
-    console.error("Error in determineAndSaveChat:", error);
+    console.error("Could not save the messages:", error);
     throw error;
   }
 }
 
-// Updates a chat only if it still exists, so a deleted chat is not created again here.
-async function saveChatWithId(id, htmlContent) {
+// Updates a chat only if it still exists and, given a version, still has that version.
+async function saveChatWithId(id, htmlContent, version) {
   if (id === null) return { success: false, id };
   const manager = await getDBInstance();
   return new Promise((resolve, reject) => {
     const transaction = manager.db.transaction('tinyMLDB_chats', 'readwrite');
     const store = transaction.objectStore('tinyMLDB_chats');
-    let found = false;
-    transaction.oncomplete = () => resolve({ success: found, id });
+    const saved = { success: false, id, version: crypto.randomUUID() };
+    transaction.oncomplete = () => resolve(saved);
     transaction.onabort = () => reject(transaction.error || new Error('Chat update aborted'));
     transaction.onerror = () => reject(transaction.error);
     const request = store.get(id);
     request.onsuccess = () => {
       if (!request.result) return;
-      found = true;
-      store.put({ ...request.result, html_content: htmlContent, last_updated: new Date().toISOString() });
+      if (version !== undefined && versionOf(request.result) !== version) return;
+      saved.success = true;
+      store.put({ ...request.result, html_content: htmlContent,
+        last_updated: new Date().toISOString(), version: saved.version });
     };
   });
 }
 
 // Remembers which chat to open next time, in localStorage under mostRecentID.
-export function saveRecentIDToLocal(id) {
+function saveRecentIDToLocal(id) {
   if (id !== null && id !== undefined) {
     try { localStorage.setItem("mostRecentID", id.toString()); }
     catch (error) { console.warn('Could not save recent chat preference:', error); }
@@ -367,16 +411,12 @@ export function retrieveRecentIDFromLocal() {
   catch { return null; }
 }
 
-// Start a new, unsaved chat.
-export function clearMessageContainer(shadowEle) {
-  const messageContainer = shadowEle.querySelector("#message-container");
-  if (messageContainer) {
-    saveBeforeLeaving(shadowEle);
-    openChat = { id: null, waiting: 0, saved: null };
-    messageContainer.innerHTML = '';
-  } else {
-    console.error('Message container not found');
-  }
+// Starts a new, unsaved chat once the open one is saved. If that fails, the open chat
+// stays. Resolves with true if a new chat was started.
+export async function clearMessageContainer(shadowEle) {
+  const choice = ++choices;
+  if (!await saveBeforeLeaving(shadowEle, choice) || choice !== choices) return false;
+  openChat = newChat();
+  shadowEle.querySelector("#message-container").replaceChildren();
+  return true;
 }
-
-export {listAllRows as listAllRows_search};

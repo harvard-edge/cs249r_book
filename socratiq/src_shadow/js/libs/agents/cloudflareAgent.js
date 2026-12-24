@@ -175,12 +175,8 @@ function getTargetUrl(provider) {
   return urls[provider];
 }
 
-// Returns the whole answer. token and json are not used.
-async function tryMultipleProvidersSingle(
-  params,
-  token,
-  json = false,
-) {
+// Returns the whole answer.
+async function tryMultipleProvidersSingle(params) {
   // An explicitly selected custom service is a privacy boundary. Never send its
   // failed request to the hosted service without the learner changing settings.
   const settings = getCurrentSettings();
@@ -226,20 +222,24 @@ async function tryMultipleProvidersSingle(
   throw new Error(`All providers failed. Last error: ${lastError.message}`);
 }
 
-// Yields the answer in chunks. token and json are not used.
-async function* tryMultipleProvidersStream(
-  params,
-  token,
-  json = false,
-) {
+// For a stream that broke off after some text had arrived. The caller keeps that text.
+function interruptedError(cause) {
+  const error = new Error('The connection ended before the answer was complete. Please try again.', { cause });
+  error.incomplete = true;
+  return error;
+}
+
+// Yields the answer in chunks. An error with incomplete set means that the chunks so far
+// are part of an answer.
+async function* tryMultipleProvidersStream(params) {
   // A custom API failure must not forward the learner's prompt to another service.
   const settings = getCurrentSettings();
   if (settings?.customAPI?.enabled) {
     if (!CustomAPIAdapter.hasCustomAPIConfig(settings)) throw new Error('Complete your custom API settings, or disable the custom API to use the shared service.');
+    let received = false;
     try {
       const customResult = CustomAPIAdapter.callCustomAPI(params.prompt, settings, true, withLearnerCalibration(requestMessages(params), params.learnerPreferences ?? readLearnerPreferences()));
       if (customResult) {
-        let received = false;
         for await (const chunk of customResult) {
           if (chunk) { received = true; yield chunk; }
         }
@@ -248,6 +248,7 @@ async function* tryMultipleProvidersStream(
       }
     } catch (error) {
       if (error.incomplete) throw error;
+      if (received) throw interruptedError(error);
       throw new Error('Your custom API request failed. Check its endpoint, model, and credentials, or disable the custom API to use the shared service.');
     }
     throw new Error('Your custom API returned no answer. Check its settings, or disable the custom API to use the shared service.');
@@ -288,7 +289,7 @@ async function* tryMultipleProvidersStream(
       // Trying again after some text was shown would repeat it.
       if (hasYieldedContent || error.message === "Request was cancelled") {
         clearTimeout(timeoutId);
-        throw error;
+        throw hasYieldedContent && !error.incomplete ? interruptedError(error) : error;
       }
     }
   }
@@ -296,20 +297,6 @@ async function* tryMultipleProvidersStream(
   throw new Error(`All providers failed. Last error: ${lastError?.message || 'No response'}`);
   } finally {
     clearTimeout(timeoutId);
-  }
-}
-
-async function* callCloudflareAgent(
-  params,
-  token,
-  stream = true,
-  json = false,
-) {
-  if (stream) {
-    yield* tryMultipleProvidersStream(params, token, json);
-  } else {
-    const result = await tryMultipleProvidersSingle(params, token, json);
-    yield result;
   }
 }
 
@@ -336,9 +323,6 @@ function translateLegacyQuizFormat(legacyParams) {
     model: 'openai/gpt-oss-120b',
     temperature: 0.7,
     metadata: {
-      chapterId: legacyParams.chapterId,
-      sectionId: legacyParams.sectionId,
-      saveToDb: legacyParams.saveToDb,
       context: legacyParams.context
     }
   };
@@ -411,7 +395,31 @@ function getCurrentSettings() {
   return CustomAPIAdapter.getRuntimeSettings();
 }
 
-// Identifies the service that the next request would use.
+// A short number for a text, from which the text cannot be read back (cyrb53).
+function fingerprint(text) {
+  let high = 0xdeadbeef, low = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    high = Math.imul(high ^ code, 2654435761);
+    low = Math.imul(low ^ code, 1597334677);
+  }
+  high = Math.imul(high ^ (high >>> 16), 2246822507) ^ Math.imul(low ^ (low >>> 13), 3266489909);
+  low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
+  return (4294967296 * (2097151 & low) + (high >>> 0)).toString(36);
+}
+
+// Names the service that the next request would use, so that the name can be stored.
+export function serviceName() {
+  const { enabled, provider, endpoint, apiKey } = getCurrentSettings().customAPI ?? {};
+  if (!enabled) return 'shared';
+  if (!URL.canParse(endpoint)) return provider;
+  // One host can offer several services, told apart by the rest of the address or by the
+  // key. Both can be secret, so only their fingerprint is kept.
+  return `${provider} ${new URL(endpoint).host} ${fingerprint(JSON.stringify([endpoint, apiKey ?? '']))}`;
+}
+
+// Identifies the service that the next request would use. The result holds the
+// reader's key: compare it, but never store or show it.
 export function currentService() {
   const { enabled, provider, endpoint, model, apiKey } = getCurrentSettings().customAPI ?? {};
   return enabled ? JSON.stringify([provider, endpoint, model, apiKey]) : 'shared';
@@ -422,7 +430,6 @@ export {
   callProviderStream, 
   tryMultipleProvidersSingle, 
   tryMultipleProvidersStream,
-  callCloudflareAgent,
   translateLegacyQuizFormat,
   callCloudflareWithLegacyFormat
 };

@@ -18,9 +18,9 @@ The JSON packets preserve the original records and their incident relationships.
 
 See [the recorded dispositions](dispositions.md) for retained placements, unresolved scope decisions, preexisting staged proposals, and repeatability limits.
 
-## Readiness assessment
+## Preparing a review
 
-The [publication readiness report](publication-readiness.md), [inventory](inventory.json), and [manifest](candidate-manifest.json) describe an earlier candidate. Their checks apply only to the recorded hashes. Use the [review protocol](human-review.md) to generate an inventory and reviewer sheets for the draft under consideration.
+Use the [review protocol](human-review.md) to generate an inventory and reviewer sheets for the draft under consideration.
 
 Historical study artifacts remain preserved with their limitations. The current review does not reconstruct missing unseal events or certify earlier reported metrics. Publication and external communications require approval of the concrete result.
 

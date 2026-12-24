@@ -146,7 +146,7 @@ async function processQuizDataForCharts(allQuizHistory) {
     
     const dateAttempts = new Map();
     
-    Object.entries(allQuizHistory).forEach(([quizTitle, quizData]) => {
+    Object.values(allQuizHistory).forEach(quizData => {
         if (Array.isArray(quizData)) {
             quizData.forEach(attempt => {
                 const date = new Date(attempt.date).toLocaleDateString('en-US', { 
@@ -200,7 +200,7 @@ async function processQuizDataForCharts(allQuizHistory) {
         implementation: { x: 0.75, y: 0.25 } // Bottom-right
     };
 
-    Object.entries(allQuizHistory).forEach(([quizTitle, quizData]) => {
+    Object.values(allQuizHistory).forEach(quizData => {
         if (Array.isArray(quizData)) {
             quizData.forEach(attempt => {
                 if (Array.isArray(attempt.answers)) {

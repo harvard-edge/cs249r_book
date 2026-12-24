@@ -34,13 +34,13 @@ class PersistentTooltipManager {
     
     const allReferenceNumbers = [...mainDocReferenceNumbers, ...shadowReferenceNumbers];
     
-    allReferenceNumbers.forEach((element, index) => {
+    allReferenceNumbers.forEach((element) => {
       const hasSourceData = element.getAttribute('data-source-reference') || 
                            element.getAttribute('data-source-label') || 
                            element.getAttribute('data-source-url');
       
       if (hasSourceData) {
-        this.attachTooltipToElement(element, index);
+        this.attachTooltipToElement(element);
       }
     });
   }
@@ -60,7 +60,7 @@ class PersistentTooltipManager {
     return shadowReferenceNumbers;
   }
 
-  attachTooltipToElement(element, index) {
+  attachTooltipToElement(element) {
     // Each element gets its listeners only once.
     if (element._tooltipMouseEnter) {
       return;
@@ -135,19 +135,19 @@ class PersistentTooltipManager {
                                    node.getAttribute('data-source-label') || 
                                    node.getAttribute('data-source-url');
               if (hasSourceData) {
-                this.attachTooltipToElement(node, 0);
+                this.attachTooltipToElement(node);
               }
             }
             
             const referenceNumbers = node.querySelectorAll && 
               node.querySelectorAll('.reference-number');
             if (referenceNumbers && referenceNumbers.length > 0) {
-              referenceNumbers.forEach((element, index) => {
+              referenceNumbers.forEach((element) => {
                 const hasSourceData = element.getAttribute('data-source-reference') || 
                                      element.getAttribute('data-source-label') || 
                                      element.getAttribute('data-source-url');
                 if (hasSourceData) {
-                  this.attachTooltipToElement(element, index);
+                  this.attachTooltipToElement(element);
                 }
               });
             }
@@ -155,12 +155,12 @@ class PersistentTooltipManager {
             if (node.shadowRoot) {
               const shadowReferenceNumbers = node.shadowRoot.querySelectorAll('.reference-number');
               if (shadowReferenceNumbers.length > 0) {
-                shadowReferenceNumbers.forEach((element, index) => {
+                shadowReferenceNumbers.forEach((element) => {
                   const hasSourceData = element.getAttribute('data-source-reference') || 
                                        element.getAttribute('data-source-label') || 
                                        element.getAttribute('data-source-url');
                   if (hasSourceData) {
-                    this.attachTooltipToElement(element, index);
+                    this.attachTooltipToElement(element);
                   }
                 });
               }
@@ -206,7 +206,7 @@ class PersistentTooltipManager {
     }
   }
 
-  // The scrollTo parameter tells index.js on the target page where to scroll.
+  // followed-link.js reads scrollTo on the page that opens.
   navigateToSourceWithPosition(url, position) {
     url = safeSourceUrl(url);
     if (!url) return;
@@ -215,11 +215,6 @@ class PersistentTooltipManager {
       const urlObj = new URL(url);
       urlObj.searchParams.set('scrollTo', position.toString());
       url = urlObj.toString();
-    }
-    
-    // Also keep the position in sessionStorage as a backup.
-    if (position && position > 0) {
-      try {sessionStorage.setItem('scrollToPosition', position.toString());} catch { /* Navigation also carries the position in its URL. */ }
     }
     
     window.location.href = url;

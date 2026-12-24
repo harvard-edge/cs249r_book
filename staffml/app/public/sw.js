@@ -1,7 +1,6 @@
 /**
  * Service worker — release-keyed cache for vault API responses.
  *
- * Closes REVIEWS.md convergent finding (Chip N-H2 / Dean N-6 / David N-4):
  * SW cache entries include release_id in the key so a deploy atomically
  * evicts stale content. TTL 7d so offline users don't see month-stale
  * questions.
@@ -18,19 +17,19 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;   // 7 days
 let currentRelease = null;          // learned from /manifest
 let cacheName = `${CACHE_PREFIX}${VERSION}-unknown`;
 
-// Manifest-polling throttle (Chip R3-C2): don't fetch /manifest on every
-// intercepted request — that doubles worker load and nullifies the §10.4
-// cost model. Cap at once per 5 minutes; release-change latency is well
-// under the §6.1.1 10-minute grace window.
+// Manifest-polling throttle: don't fetch /manifest on every
+// intercepted request — that doubles worker load.
+// Cap at once per 5 minutes; release-change latency is well
+// under the 10-minute grace window.
 const MANIFEST_POLL_MS = 5 * 60 * 1000;
 let lastManifestCheckMs = 0;
-// Chip R4-M-3: if the manifest hasn't succeeded in > 24h, don't blindly
+// If the manifest hasn't succeeded in > 24h, don't blindly
 // serve from cache forever — bypass cache on question/search endpoints so
 // users see current data even if stale-cache was valid.
 let lastManifestSuccessMs = 0;
 const STALE_MANIFEST_BYPASS_MS = 24 * 60 * 60 * 1000;
 
-// Persist the API origin in IDB so SW restarts don't lose it (Chip R3-H3).
+// Persist the API origin in IDB so SW restarts don't lose it.
 // Otherwise a cold tab opened offline hits a no-op fetch handler.
 const IDB_NAME = "staffml-sw";
 const IDB_STORE = "config";
@@ -79,14 +78,14 @@ self.addEventListener("activate", (event) => {
     (async () => {
       await self.clients.claim();
       // Rehydrate the API origin from IDB so a cold wake-up can serve cached
-      // responses before any page posts SET_VAULT_API_ORIGIN (Chip R3-H3).
+      // responses before any page posts SET_VAULT_API_ORIGIN.
       // Re-validate against the allowlist in case a compromised earlier
-      // session poisoned the IDB entry (Chip R4-C-2 defense-in-depth).
+      // session poisoned the IDB entry.
       const persisted = await idbGet("vault_api_origin");
       if (persisted && _isAllowedOrigin(persisted)) {
         self.__VAULT_API_ORIGIN = persisted;
       }
-      // Gemini R5-C-2: persist + restore currentRelease so offline SW wake-ups
+      // Persist + restore currentRelease so offline SW wake-ups
       // find the correct cache. Previously cacheName was '-unknown' until
       // /manifest succeeded; activate then deleted the real cache on mismatch.
       const persistedRelease = await idbGet("vault_current_release");
@@ -102,8 +101,8 @@ self.addEventListener("activate", (event) => {
 });
 
 async function updateReleaseFromManifest(api) {
-  // TTL-throttle to once per 5 minutes (Chip R3-C2). Previous per-request
-  // polling doubled worker load and nullified the §10.4 cost model.
+  // TTL-throttle to once per 5 minutes. Previous per-request
+  // polling doubled worker load.
   const now = Date.now();
   if (now - lastManifestCheckMs < MANIFEST_POLL_MS) return;
   lastManifestCheckMs = now;
@@ -115,7 +114,7 @@ async function updateReleaseFromManifest(api) {
     if (manifest.release_id && manifest.release_id !== currentRelease) {
       currentRelease = manifest.release_id;
       cacheName = `${CACHE_PREFIX}${VERSION}-${manifest.release_id}`;
-      // Gemini R5-C-2: persist the release so offline wake-ups can restore it.
+      // Persist the release so offline wake-ups can restore it.
       idbSet("vault_current_release", manifest.release_id);
       const names = await caches.keys();
       await Promise.all(
@@ -143,7 +142,7 @@ self.addEventListener("fetch", (event) => {
         && Date.now() - lastManifestSuccessMs > STALE_MANIFEST_BYPASS_MS;
       const cache = await caches.open(cacheName);
 
-      // Chip R7-H-1: hoist `cached` above the manifestStale gate so the
+      // Hoist `cached` above the manifestStale gate so the
       // offline-fallback path at line "if (cached) return cached" actually
       // has access to the variable. Previously const-scoped inside the if,
       // which made offline fetch-failure crash with ReferenceError — exactly
@@ -158,7 +157,7 @@ self.addEventListener("fetch", (event) => {
           // expired; fall through to revalidate (but keep `cached` as offline fallback)
         }
       } else {
-        // R4-M-3 bypass path: still grab cached as a last-resort offline
+        // Stale-manifest bypass path: still grab cached as a last-resort offline
         // fallback; we just won't return it on the fresh-fetch happy path.
         cached = await cache.match(event.request);
       }
@@ -187,7 +186,7 @@ self.addEventListener("fetch", (event) => {
 // Site posts the API origin on registration; SW persists it so a later
 // cold-wake-up (especially offline) survives without the page's help.
 //
-// Hardened per Chip R4-C-2: without these checks, any page on the same
+// Hardened: without these checks, any page on the same
 // scope (including a compromised third-party script) could repoint the SW
 // to exfiltrate every vault request. Every one of these checks must pass.
 

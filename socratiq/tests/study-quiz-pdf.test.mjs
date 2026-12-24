@@ -103,10 +103,16 @@ test('stored quiz history exports both PDF tables through the ESM plugin', {time
       legacy.text('Generated:', 10, 60);
       legacy.text(timestamp, 10, 70);
       const older = await verifyPDFReport(new File([legacy.output('arraybuffer')], 'constructed-legacy.pdf'));
-      return {current, tampered, older};
+      const unreadable = new File(['constructed'], 'constructed-unreadable.pdf');
+      const read = FileReader.prototype.readAsArrayBuffer;
+      FileReader.prototype.readAsArrayBuffer = function () { setTimeout(() => this.onerror?.(new ProgressEvent('error'))); };
+      const failed = await Promise.race([verifyPDFReport(unreadable), new Promise(resolve => setTimeout(resolve, 2000, 'no answer'))]);
+      FileReader.prototype.readAsArrayBuffer = read;
+      return {current, tampered, older, failed};
     }, [...bytes]);
     assert.equal(verification.current.isValid, true, JSON.stringify(verification.current));
     assert.equal(verification.older.isValid, true, JSON.stringify(verification.older));
+    assert.equal(verification.failed.isValid, false, JSON.stringify(verification.failed));
     assert.equal(verification.tampered.isValid, false, JSON.stringify(verification.tampered));
   } finally {
     await browser?.close();

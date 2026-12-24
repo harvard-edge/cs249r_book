@@ -25,6 +25,7 @@ function start() {
     requestExplanation: createExplanationRequest({endpoint: config.endpoint}),
     onOpenStudy: () => study.open(),
   });
+  study.followSourceLink().catch(error => console.warn('Could not find the linked passage', error));
   const host = document.getElementById('socratiq-reader');
   if (host) host.dataset.version = version;
   // Release identity is best effort and must never block reading assistance.

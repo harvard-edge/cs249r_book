@@ -1,6 +1,6 @@
 import katexCss from 'katex/dist/katex.min.css?inline';
 
-export const readerStyles = `
+const readerStyles = `
   :host {
     all: initial;
     --reader-bottom-clearance: 0px;

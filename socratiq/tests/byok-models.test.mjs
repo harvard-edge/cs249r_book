@@ -9,13 +9,15 @@ import {
   buildByokRequest,
   byokNeedsKey,
   clearByokConfig,
+  completeOpenRouterPKCE,
+  isByokCleared,
   keepsStoredKey,
   parseByokEvent,
   readActiveByokConfig,
   saveByokConfig,
 } from '../src_shared/byok-provider.js';
 import { CustomAPIAdapter } from '../src_shadow/js/libs/agents/custom-api-adapter.js';
-import { tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src_shadow/js/libs/agents/cloudflareAgent.js';
+import { serviceName, tryMultipleProvidersSingle, tryMultipleProvidersStream } from '../src_shadow/js/libs/agents/cloudflareAgent.js';
 
 const KEY = 'constructed-key';
 const messages = [{ role: 'system', content: 'Policy' }, { role: 'user', content: 'Question' }];
@@ -239,6 +241,69 @@ test('native Gemini answers join every text part and leave thoughts out', () => 
   assert.equal(parseByokEvent(JSON.stringify(geminiEvent('SAFETY')), 'gemini-native').finishReason, 'SAFETY');
 });
 
+test('a personal key counts as cleared only when every copy is gone', () => {
+  const key = JSON.stringify({ apiKey: KEY }), old = JSON.stringify({ theme: 'dark', customAPI: { apiKey: KEY } });
+  const stores = () => ({ sessionStore: makeStore({ [BYOK_SESSION_KEY]: key }), localStore: makeStore({ [BYOK_PERSISTED_KEY]: key, userSettings: old }) });
+  const working = stores();
+  assert.equal(isByokCleared(working), false);
+  clearByokConfig(working);
+  assert.equal(isByokCleared(working), true);
+  assert.equal(JSON.parse(working.localStore.getItem('userSettings')).theme, 'dark');
+  for (const name of ['sessionStore', 'localStore']) {
+    const blocked = stores();
+    blocked[name].setItem = blocked[name].removeItem = () => { throw new Error('Constructed blocked storage'); };
+    clearByokConfig(blocked);
+    assert.equal(isByokCleared(blocked), false, name);
+    // The browser refuses access to the store, or to what is in it.
+    assert.equal(isByokCleared({ sessionStore: makeStore(), localStore: makeStore(), [name]: null }), false, name);
+    assert.equal(isByokCleared({ sessionStore: makeStore(), localStore: makeStore(),
+      [name]: { getItem() { throw new Error('Constructed blocked storage'); } } }), false, name);
+  }
+});
+
+test('two services on one host have different names, and a name holds no key', () => {
+  const name = (path, apiKey = KEY) => {
+    globalThis.window = undefined;
+    globalThis.localStorage = makeStore({ userSettings: JSON.stringify({ customAPI: {
+      enabled: true, provider: 'openai', model: 'constructed', apiKey, saveLocally: true, endpoint: `https://user:secret@constructed.example${path}` } }) });
+    return serviceName();
+  };
+  const names = ['/one/v1', '/two/v1', '/v1?tenant=one', '/v1?tenant=two', '/secret/v1'].map(path => name(path));
+  assert.equal(new Set(names).size, names.length);
+  assert.equal(name('/one/v1'), names[0]);
+  // A gateway can tell its services apart by the key alone.
+  names.push(name('/one/v1', 'constructed-other-key'));
+  assert.notEqual(names.at(-1), names[0]);
+  for (const text of names) assert.match(text, /^openai constructed\.example [0-9a-z]+$/);
+});
+
+test('signing in for one session keeps a key that another tab remembers', async () => {
+  const localStore = makeStore();
+  saveByokConfig({ enabled: true, provider: 'anthropic', apiKey: KEY, saveLocally: true }, { sessionStore: makeStore(), localStore });
+  const before = localStore.getItem(BYOK_PERSISTED_KEY);
+  const sessionStore = makeStore({ 'socratiq_pkce_state_v1': JSON.stringify({ verifier: 'constructed', createdAt: Date.now() }) });
+  const signedIn = await completeOpenRouterPKCE({
+    sessionStore, localStore,
+    locationObj: { href: 'https://mlsysbook.ai/vol1/chapter/?code=constructed' },
+    historyObj: { replaceState() {} },
+    fetchImpl: async () => Response.json({ key: 'constructed-session-key' }),
+  });
+  assert.equal(signedIn.apiKey, 'constructed-session-key');
+  assert.equal(localStore.getItem(BYOK_PERSISTED_KEY), before);
+  assert.equal(readActiveByokConfig({ sessionStore, localStore }).apiKey, 'constructed-session-key');
+});
+
+test('an address with a code is left alone unless a sign-in was started', async () => {
+  const replaced = [];
+  const result = await completeOpenRouterPKCE({
+    sessionStore: makeStore(), localStore: makeStore(),
+    locationObj: { href: 'https://mlsysbook.ai/vol1/chapter/?code=page-value&state=page-state' },
+    historyObj: { replaceState: (...args) => replaced.push(args) },
+    fetchImpl: () => assert.fail('no request'),
+  });
+  assert.deepEqual([result, replaced], [null, []]);
+});
+
 test('Study Tools accepts each normal ending and rejects every other one', async () => {
   const lines = (...events) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
   const chat = (content, finish_reason = null) => ({ choices: [{ delta: { content }, finish_reason }] });
@@ -267,6 +332,10 @@ test('Study Tools accepts each normal ending and rejects every other one', async
     ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{},\ndata: "finish_reason":"length"}]}\n\ndata: [DONE]\n\n'],
     ['openai', lines(chat('Text'), { choices: [{ delta: { content: null, refusal: 'Declined' } }] }, chat('', 'stop'))],
     ['open-router', lines(chat('Text'), { error: { message: 'Upstream' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })],
+    // A damaged event may have held part of the answer.
+    ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{"con\n\n' + lines(chat(' more')) + 'data: [DONE]\n\n'],
+    ['openai', lines(chat('Text')) + 'data: {"choices":[{"delta":{"con\ndata: [DONE]\n\n'],
+    ['openai', lines(chat('Text')) + 'data: broken json\n\ndata: [DONE]\n\n'],
     ['anthropic', lines(text('Text'))],
     ['anthropic', lines(text('Text'), { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })],
     ['anthropic', lines(text('Text'), ...stop('refusal'))],
@@ -493,4 +562,23 @@ test('Study Tools reads the text after a thinking block and rejects a cut-off an
   let seen = '';
   await assert.rejects(async () => { for await (const chunk of tryMultipleProvidersStream({ prompt: 'Task' })) seen += chunk; }, /stopped before the answer was complete/);
   assert.equal(seen, 'Partial');
+});
+
+test('a damaged line in an Ollama answer marks the answer as incomplete', async () => {
+  const good = JSON.stringify({ response: 'Text', done: false });
+  const end = JSON.stringify({ response: '', done: true, done_reason: 'stop' });
+  const read = async (body, type = 'application/x-ndjson') => {
+    let text = '';
+    const response = new Response(body, { headers: { 'content-type': type } });
+    for await (const chunk of CustomAPIAdapter._parseStreamingResponse(response, 'ollama')) text += chunk;
+    return text;
+  };
+  assert.equal(await read(`${good}\n${end}\n`), 'Text');
+  // Comments and other fields of an event stream hold no text.
+  assert.equal(await read(`: keepalive\n\nevent: message\nextension: ignored\nextension\ndata: ${good}\n\nid: 1\ndata: ${end}\n\n`, 'text/event-stream'), 'Text');
+  // Some servers name no useful type.
+  assert.equal(await read(`: keepalive\nextension\n\ndata: ${good}\n\ndata: ${end}\n\n`, 'application/octet-stream'), 'Text');
+  for (const damaged of ['{"response":"lost"', 'garbage']) {
+    await assert.rejects(read(`${good}\n${damaged}\n${end}\n`), { incomplete: true });
+  }
 });

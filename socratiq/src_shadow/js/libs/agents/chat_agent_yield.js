@@ -1,7 +1,8 @@
 import { tryMultipleProvidersStream } from './cloudflareAgent.js';
+
 // Streams a chat answer in chunks from the learner's own AI service or the shared
-// gateway. token, isMorePowerful and conversational are accepted but not used.
-export async function* query_agent(query, token, isMorePowerful=false, conversational = false) {
+// gateway.
+export async function* query_agent(query) {
   try {
     const promptText = query.prompt || '';
 
@@ -15,7 +16,7 @@ export async function* query_agent(query, token, isMorePowerful=false, conversat
       }]
     };
 
-    const generator = tryMultipleProvidersStream(formattedPrompt, null, true);
+    const generator = tryMultipleProvidersStream(formattedPrompt);
     
     let hasYieldedContent = false;
     for await (const chunk of generator) {
@@ -27,8 +28,8 @@ export async function* query_agent(query, token, isMorePowerful=false, conversat
       throw new Error("No content received from any providers");
     }
 
-  } catch (supaError) {
-    console.error("Complete backup system failure:", supaError);
-    throw supaError;
+  } catch (error) {
+    console.error("The answer failed:", error);
+    throw error;
   }
 }

@@ -45,7 +45,6 @@ export function createStudyTools({scriptUrl, document: doc = document, window: w
   }
 
   async function load() {
-    win.__SOCRATIQ_EMBEDDED__ = true;
     const [primary, fallback] = sources;
     try { await request(primary); }
     catch (error) {
@@ -67,6 +66,12 @@ export function createStudyTools({scriptUrl, document: doc = document, window: w
   }
 
   return {
+    // A source link on another page asks for a passage that only Study tools can find.
+    // Start them without showing them, and they scroll to it.
+    async followSourceLink() {
+      const params = new URLSearchParams(win.location.search);
+      if (params.has('scroll-to') || params.has('scrollTo')) await (await api()).ready;
+    },
     async open() { await (await api()).open(); },
     async reportPDF(report, profile) { return (await api()).reportPDF(report, profile); },
   };

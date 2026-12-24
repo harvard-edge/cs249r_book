@@ -1,5 +1,5 @@
 // Collects the book text on the screen, so a Section Quiz can cover what the reader is
-// looking at. index.js loads it when a quiz is requested.
+// looking at. toolbar.js loads it when a quiz is requested.
 
 import { readableParagraphText, getCurrentPageUrl } from './textExtractor.js';
 

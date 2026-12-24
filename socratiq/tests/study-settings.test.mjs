@@ -26,7 +26,7 @@ test('constructed legacy settings and import corruption preserve stored data', {
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => (new URL(route.request().url()).origin === 'https://mlsysbook.ai' && new URL(route.request().url()).pathname.startsWith('/api/socratiq/')) ? route.abort() : route.continue());
     await page.addInitScript(() => localStorage.setItem('userSettings', '{constructed broken JSON'));
-    await page.goto('http://127.0.0.1:4193/test_website/encryption_textbook/index.html?socratiq=true');
+    await page.goto('http://127.0.0.1:4193/test_website/encryption_textbook/index.html');
     await page.locator('#flashcards-button').waitFor({ state: 'attached' });
     assert.equal(await page.evaluate(() => localStorage.getItem('userSettings')), '{constructed broken JSON');
     const settings = await page.evaluate(async () => {
@@ -82,6 +82,65 @@ test('constructed legacy settings and import corruption preserve stored data', {
         ollama: ['gemma3:270m', 'http://localhost:11434/api/generate'],
       },
     });
+    // The reader hears that a key is gone only if it is.
+    const messages = await page.evaluate(async () => {
+      const { SettingsManager } = await import('/js/components/settings/settings.js');
+      const { htmlContent } = await import('/indexHtml.js');
+      const { setItem, removeItem } = Storage.prototype;
+      const seen = {};
+      for (const blocked of [false, true]) {
+        for (const first of ['erased', 'off', 'reset']) {
+          const enabled = first === 'erased';
+          localStorage.setItem('userSettings', '{}');
+          const host = document.createElement('div');
+          const root = host.attachShadow({ mode: 'open' });
+          root.innerHTML = htmlContent;
+          document.body.append(host);
+          const manager = new SettingsManager(root);
+          manager.init();
+          const update = key => manager.updateCustomAPI('anthropic', 'https://api.anthropic.com/v1/messages', 'claude-haiku-5-5', key, true, key ? true : enabled);
+          const lastMessage = () => [...root.querySelectorAll('.popover-socratiq')].at(-1).textContent;
+          update('sk-ant-constructed-first-key');
+          if (blocked) Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new DOMException('Constructed blocked storage', 'QuotaExceededError'); };
+          // The second time, the form holds no key, but a stored one can remain.
+          const heard = [];
+          try { for (let i = 0; i < 2; i++) { root.querySelectorAll('.popover-socratiq').forEach(message => message.remove()); if (first === 'reset' && !i) manager.resetCustomAPISettings(); else update(''); heard.push(/could not be removed/.test(lastMessage())); } } finally { Object.assign(Storage.prototype, { setItem, removeItem }); }
+          seen[`${blocked ? 'blocked' : 'working'} ${first}`] = heard;
+          // The page also keeps a key in memory while storage is blocked.
+          manager.resetCustomAPISettings();
+          host.remove();
+          localStorage.clear();
+          sessionStorage.clear();
+        }
+      }
+      return seen;
+    });
+    assert.deepEqual(messages, { 'working erased': [false, false], 'working off': [false, false], 'working reset': [false, false],
+      'blocked erased': [true, true], 'blocked off': [true, true], 'blocked reset': [true, true] });
+    // A key that another tab remembers after a failed removal is that tab's own.
+    const kept = await page.evaluate(async () => {
+      const { SettingsManager } = await import('/js/components/settings/settings.js');
+      const { htmlContent } = await import('/indexHtml.js');
+      const { setItem, removeItem } = Storage.prototype;
+      localStorage.setItem('userSettings', '{}');
+      const root = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+      root.innerHTML = htmlContent;
+      const manager = new SettingsManager(root);
+      manager.init();
+      const update = (model, key) => manager.updateCustomAPI('anthropic', 'https://api.anthropic.com/v1/messages', model, key, true, true);
+      update('claude-haiku-5-5', 'sk-ant-constructed-first-key');
+      const [name] = Object.keys(localStorage).filter(name => localStorage.getItem(name).includes('sk-ant-constructed-first-key'));
+      Storage.prototype.setItem = Storage.prototype.removeItem = () => { throw new DOMException('Constructed blocked storage', 'QuotaExceededError'); };
+      try { update('claude-haiku-5-5', ''); } finally { Object.assign(Storage.prototype, { setItem, removeItem }); }
+      localStorage.setItem(name, localStorage.getItem(name).replace('first', 'newer'));
+      update('claude-sonnet-5-6', '');
+      const stored = localStorage.getItem(name);
+      root.host.remove();
+      localStorage.clear();
+      sessionStorage.clear();
+      return stored;
+    });
+    assert.match(kept ?? '', /sk-ant-constructed-newer-key/);
     // Each scenario starts from a working Anthropic key and records, after every step,
     // what Study sends, what the reader panel would use, the form, and stored keys.
     const otherTab = await context.newPage();
@@ -303,15 +362,13 @@ test('constructed legacy settings and import corruption preserve stored data', {
     });
     assert.deepEqual(readerClear, ['sk-ant-constructed-cleared-key', false, '']);
     const imports = await page.evaluate(async () => {
-      const { SpacedRepetitionIndexDBHandler } = await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
+      const { FlashcardStore } = await import('/js/components/spaced_repetition/flashcard-store.js');
       const { getDBInstance } = await import('/js/libs/utils/indexDb.js');
-      const handler = Object.create(SpacedRepetitionIndexDBHandler.prototype);
-      handler.dbManager = await getDBInstance();
-      handler.inMemoryData = { currentChapter: null };
-      handler.useFallback = false;
+      const handler = new FlashcardStore();
+      const manager = await getDBInstance();
       const snapshot = async () => {
         const result = {};
-        for (const name of ['chapters', 'cards', 'card_tags', 'current_chapter']) result[name] = await new Promise((resolve, reject) => { const request = handler.dbManager.db.transaction(name, 'readonly').objectStore(name).getAll(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        for (const name of ['chapters', 'cards', 'card_tags', 'current_chapter']) result[name] = await new Promise((resolve, reject) => { const request = manager.db.transaction(name, 'readonly').objectStore(name).getAll(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
         return JSON.stringify(result);
       };
       const data = { chapter_card_sets: [{ chapter: 876, title: 'Constructed import deck', cards: [{ id: 'constructed-import', question: 'Constructed import question', answer: 'Constructed import answer', tags: ['constructed'], compatibility: 'keep' }] }] };
@@ -322,21 +379,15 @@ test('constructed legacy settings and import corruption preserve stored data', {
       let rejected = false;
       try { await handler.mergeImportedData({ chapter_card_sets: [data.chapter_card_sets[0], { chapter: 877, cards: [null] }] }); } catch { rejected = true; }
       const after = await snapshot();
-      const originalTransaction = handler.performTransaction;
-      handler.performTransaction = function(names, mode, operation) {
-        return originalTransaction.call(this, names, mode, (tx, resolve, reject) => {
-          const originalStore = tx.objectStore.bind(tx);
-          let puts = 0;
-          tx.objectStore = name => {
-            const store = originalStore(name);
-            if (name === 'cards') { const originalPut = store.put.bind(store); store.put = card => { if (++puts === 2) throw new Error('Constructed write failure'); return originalPut(card); }; }
-            return store;
-          };
-          operation(tx, resolve, reject);
-        });
+      const originalPut = IDBObjectStore.prototype.put;
+      let puts = 0;
+      IDBObjectStore.prototype.put = function(...args) {
+        if (this.name === 'cards' && ++puts === 2) throw new Error('Constructed write failure');
+        return originalPut.apply(this, args);
       };
       let writeRejected = false;
       try { await handler.mergeImportedData({ chapter_card_sets: [{ chapter: 879, cards: [{ id: 'constructed-rollback-1', question: 'Q', answer: 'A' }, { id: 'constructed-rollback-2', question: 'Q2', answer: 'A2' }] }] }); } catch { writeRejected = true; }
+      IDBObjectStore.prototype.put = originalPut;
       await new Promise(resolve => setTimeout(resolve, 100));
       return { rejected, unchanged: before === after, writeRejected, rolledBack: before === await snapshot(), snapshot: JSON.parse(after) };
     });

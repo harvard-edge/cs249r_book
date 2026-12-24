@@ -1,7 +1,7 @@
 // Builds the chapter list with quiz progress and caches it in localStorage under
-// chapter_progress_data. The stats view and flashcards read that copy.
+// chapter_progress_data, where showQuizStats.js looks when there is no chapter map.
 import {getChapterProgress} from './quiz-storage.js'
-const STORAGE_KEY = "chapter_progress_data";
+import {STORAGE_KEY_CHAPTERS} from '../../../configs/env_configs.js'
 
 // Uses the stored chapter map if it has entries, and the Quarto sidebar otherwise.
 // Returns an empty array if neither is available. Shows a full-page spinner meanwhile.
@@ -31,7 +31,7 @@ export async function parseNavigation(navElement = document.querySelector('#quar
               }));
               
               try {
-                  localStorage.setItem(STORAGE_KEY, JSON.stringify(chapters));
+                  localStorage.setItem(STORAGE_KEY_CHAPTERS, JSON.stringify(chapters));
               } catch (error) {
                   console.error('Error saving chapterMap data to localStorage:', error);
               }
@@ -76,7 +76,7 @@ export async function parseNavigation(navElement = document.querySelector('#quar
       const filteredChapters = chapters.filter(Boolean);
       
       try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(filteredChapters));
+          localStorage.setItem(STORAGE_KEY_CHAPTERS, JSON.stringify(filteredChapters));
       } catch (error) {
           console.error('Error saving chapter data:', error);
       }

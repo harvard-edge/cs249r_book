@@ -2,6 +2,10 @@
 // Used by the import and download buttons in the flashcard modal.
 import { MAX_IMPORT_BYTES, validateFlashcardImport } from './import-validation.js';
 
+// The header lines that Anki writes. Any other line that starts with "#" is a card if
+// it contains a separator, and a comment if not.
+const HEADER = /^#(separator|html|tags|columns|notetype|deck|(?:notetype|deck|tags|guid) column):/;
+
 export class AnkiConverter {
     // Returns validated import data with every card in one deck.
     static parseAnkiCSV(csvContent) {
@@ -9,10 +13,7 @@ export class AnkiConverter {
             if (typeof csvContent !== 'string' || csvContent.length > MAX_IMPORT_BYTES) throw new Error('Import file is too large');
             const lines = csvContent.replace(/^\uFEFF/, '').split(/\r?\n/);
             const headers = this.parseHeaders(lines);
-            if (!headers.separator) {
-                const firstRow = lines[headers.headerEndIndex] || '';
-                headers.separator = firstRow.includes('\t') ? '\t' : firstRow.includes(';') ? ';' : ',';
-            }
+            headers.separator ??= this.guessSeparator(lines);
             if (headers.separator.length !== 1 || /["\r\n]/.test(headers.separator)) throw new Error('Invalid separator');
             const rows = this.parseRows(lines.slice(headers.headerEndIndex).join('\n'), headers.separator);
             if (rows.length && /^(question|front)$/i.test(rows[0][0].trim()) && /^(answer|back)$/i.test(rows[0][1]?.trim())) rows.shift();
@@ -32,9 +33,7 @@ export class AnkiConverter {
     static parseHeaders(lines) {
         const headers = {
             separator: null,
-            html: false,
             tags: [],
-            notetype: null,
             deck: null,
             headerEndIndex: 0
         };
@@ -42,7 +41,8 @@ export class AnkiConverter {
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i].trim();
             if (!line) { headers.headerEndIndex = i + 1; continue; }
-            if (line.startsWith('#')) {
+            const isCard = line.includes(headers.separator ?? this.guessSeparator(lines));
+            if (line.startsWith('#') && (HEADER.test(line) || !isCard)) {
                 const colon = line.indexOf(':');
                 const key = line.slice(1, colon < 0 ? undefined : colon).trim();
                 const value = colon < 0 ? '' : line.slice(colon + 1).trim();
@@ -50,14 +50,8 @@ export class AnkiConverter {
                     case 'separator':
                         headers.separator = this.getSeparator(value);
                         break;
-                    case 'html':
-                        headers.html = value === 'true';
-                        break;
                     case 'tags':
                         headers.tags = value.split(' ').filter(Boolean);
-                        break;
-                    case 'notetype':
-                        headers.notetype = value;
                         break;
                     case 'deck':
                         headers.deck = value;
@@ -72,6 +66,14 @@ export class AnkiConverter {
         return headers;
     }
     
+    // For a file that does not name its separator. The first line that is not a header
+    // or a comment decides, or else the first line that is not a header.
+    static guessSeparator(lines) {
+        const rows = lines.filter(line => line.trim() && !HEADER.test(line.trim()));
+        const row = rows.find(line => !line.trim().startsWith('#')) ?? rows[0] ?? '';
+        return ['\t', ';'].find(separator => row.includes(separator)) ?? ',';
+    }
+
     static getSeparator(value) {
         const separators = {
             'comma': ',',
@@ -84,8 +86,8 @@ export class AnkiConverter {
         return separators[value.toLowerCase()] || value;
     }
     
-    // Quoted fields may contain separators, newlines and doubled quotes. A row that
-    // starts with an unquoted "#" is a comment and is skipped.
+    // Quoted fields may contain separators, newlines and doubled quotes. A row
+    // that starts with "#" and has no separator is a comment and is skipped.
     static parseRows(content, separator) {
         const rows = [];
         let row = [];
@@ -102,9 +104,13 @@ export class AnkiConverter {
         for (let index = 0; index < content.length; index++) {
             const char = content[index];
             if (!quoted && row.length === 0 && !field.trim() && char === '#') {
-                while (index < content.length && content[index] !== '\n') index++;
-                field = '';
-                continue;
+                const end = content.indexOf('\n', index);
+                const line = content.slice(index, end < 0 ? undefined : end);
+                if (!line.includes(separator)) {
+                    index += line.length;
+                    field = '';
+                    continue;
+                }
             }
             if (quoted) {
                 if (char === '"') {
@@ -137,8 +143,8 @@ export class AnkiConverter {
         const processedCards = cards.map(card => ({
             id: crypto.randomUUID(),
             chapter: chapter.chapter,
-            question: this.processAnkiField(card.question, headers.html),
-            answer: this.processAnkiField(card.answer, headers.html),
+            question: card.question,
+            answer: card.answer,
             created: new Date().toISOString(),
             repetitions: 0,
             easeFactor: 2.5,
@@ -157,28 +163,14 @@ export class AnkiConverter {
         };
     }
     
-    static processAnkiField(field, allowHtml) {
-        if (!allowHtml) {
-            field = field.replace(/&/g, '&amp;')
-                       .replace(/</g, '&lt;')
-                       .replace(/>/g, '&gt;');
-        }
-        
-        // Anki writes media as [sound:file].
-        field = field.replace(/\[sound:(.*?)\]/g, (match, filename) => 
-            `<audio controls src="${encodeURIComponent(filename)}"></audio>`);
-            
-        return field;
-    }
-    
     // Writes all decks into one file. The header names only the current deck.
     static convertToAnkiFormat(appData) {
         const lines = [];
         
         lines.push('#separator:Semicolon');
-        lines.push('#html:true');
+        lines.push('#html:false');
         if (appData.current_chapter?.title) {
-            lines.push(`#deck:${appData.current_chapter.title}`);
+            lines.push(`#deck:${appData.current_chapter.title.replace(/\s+/g, ' ')}`);
         }
         
         lines.push('Question;Answer;Tags');
@@ -197,9 +189,9 @@ export class AnkiConverter {
     }
     
     static escapeField(field) {
-        if (field.includes(';') || field.includes('\n') || field.includes('"')) {
+        if (/^\s*#/.test(field) || field.includes(';') || field.includes('\n') || field.includes('"')) {
             return `"${field.replace(/"/g, '""')}"`;
         }
         return field;
     }
-} 
+}

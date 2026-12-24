@@ -64,7 +64,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         });
         const storage=await import('/js/libs/utils/indexDb.js');
         const managers=await Promise.all([storage.getDBInstance(),storage.getDBInstance(),storage.getDBInstance()]);
-        const repaired=await storage.forceInitializeSocratiqDB();
+        const repaired=await storage.initializeSocratiqDB();
         return {same:managers.every(manager=>manager===managers[0]), record:await repaired.get('future-user-data',1)};
       });
       assert.ok(result.same);
@@ -101,9 +101,10 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         for(const id of [1,2,3]) await manager.put('tinyMLDB_chats',{id,title:`Constructed chat ${id}`,html_content:`<p>Constructed original ${id}</p>`});
         await manager.delete('tinyMLDB_chats',2);
         const storage=await import('/js/libs/utils/save_chats.js');
-        const ids=await Promise.all([storage.determineAndSaveChat(document,null,'Constructed new one'),storage.determineAndSaveChat(document,null,'Constructed new two')]);
-        await storage.determineAndSaveChat(document,String(ids[0]),'Constructed update');
-        const rows=await storage.listAllRows('socratiqDB','tinyMLDB_chats');
+        const container=document.querySelector('#message-container');
+        const ids=(await Promise.all([storage.saveMessages(container,null),storage.saveMessages(container,null)])).map(saved=>saved.id);
+        await storage.saveMessages(container,String(ids[0]));
+        const rows=await (await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats');
         const malformed=['3junk','NaN','-1','0','Infinity','{}','1.5'].map(value=>{localStorage.setItem('mostRecentID',value);return storage.retrieveRecentIDFromLocal();});
         return {ids,rows,malformed};
       });
@@ -119,16 +120,16 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         const storage=await import('/js/libs/utils/save_chats.js');
         const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
         const container=document.getElementById('message-container');
-        const list=()=>storage.listAllRows('socratiqDB','tinyMLDB_chats');
+        const list=async()=>(await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats');
         container.innerHTML='<p>Constructed deleted chat</p>';
         await storage.saveOpenChat(document);
-        const [{id}]=await list();
+        const [{id,date}]=await list();
         // While the next save writes, another one waits, and the reader deletes the chat and starts a new one.
         const put=IDBObjectStore.prototype.put;
         let deleted;
         IDBObjectStore.prototype.put=function(...args){
           IDBObjectStore.prototype.put=put;
-          deleted=storage.deleteChat(id);
+          deleted=storage.deleteChat(id,document,date);
           setTimeout(()=>storage.clearMessageContainer(document),0);
           return put.apply(this,args);
         };
@@ -151,12 +152,12 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         const run=async(remove,openFirst,opensItself)=>{
           const id=42;
           await manager.put('tinyMLDB_chats',{id,title:'Constructed chat',html_content:'<p>Constructed chat</p>'});
-          storage.clearMessageContainer(document);
+          await storage.clearMessageContainer(document);
           // The reader clicks the row just before or just after deleting it.
           const steps=opensItself ? [remove(id)] : openFirst ? [storage.loadChat(document,id),remove(id)] : [remove(id),storage.loadChat(document,id)];
           await Promise.all(steps);
           await storage.saveOpenChat(document);
-          return {rows:(await storage.listAllRows('socratiqDB','tinyMLDB_chats')).length,shown:container.textContent};
+          return {rows:(await (await (await import('/js/libs/utils/indexDb.js')).getDBInstance()).getAll('tinyMLDB_chats')).length,shown:container.textContent};
         };
         const one=id=>storage.deleteChat(id,document), all=()=>storage.clearAllRows(document);
         // The reader deletes another chat, opens this one, then deletes it as well.
@@ -194,7 +195,7 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
       assert.deepEqual(result,Array(6).fill({rows:0,shown:''}));
     }));
 
-    await t.test('corrupt recent preferences restore latest chat through sanitized HTML', () => withPage(async page => {
+    await t.test('a damaged or missing chat id opens nothing, and a saved chat opens as sanitized HTML', () => withPage(async page => {
       const result=await page.evaluate(async()=>{
         const {getDBInstance}=await import('/js/libs/utils/indexDb.js');
         const manager=await getDBInstance();
@@ -202,9 +203,9 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         await manager.put('tinyMLDB_chats',{id:7,title:'Constructed corrupted chat fixture',html_content:html});
         const storage=await import('/js/libs/utils/save_chats.js');
         localStorage.setItem('mostRecentID','missing-not-an-id');
-        const first=await storage.loadLastSavedRowIntoElement(document);
+        const first=[storage.retrieveRecentIDFromLocal(), await storage.loadChat(document,'missing-not-an-id')];
         localStorage.setItem('mostRecentID','999');
-        const stale=await storage.loadLastSavedRowIntoElement(document);
+        const stale=[storage.retrieveRecentIDFromLocal(), await storage.loadChat(document,999), await storage.loadChat(document,7)];
         await new Promise(resolve=>setTimeout(resolve,50));
         const container=document.getElementById('message-container');
         return {first,stale,text:container.textContent,script:window.constructedStoredScript,
@@ -213,8 +214,8 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
           svg:!!container.querySelector('svg circle'), saved:(await manager.get('tinyMLDB_chats',7)).html_content};
       });
       if (process.env.STUDY_STORAGE_SCREENSHOT) await page.screenshot({path:process.env.STUDY_STORAGE_SCREENSHOT,fullPage:true});
-      assert.equal(result.first.id,7);
-      assert.equal(result.stale.id,7);
+      assert.deepEqual(result.first,[null,false]);
+      assert.deepEqual(result.stale,[999,false,true]);
       assert.ok(result.text.includes('Constructed restored message'));
       assert.equal(result.script,undefined);
       assert.equal(result.unsafe,0);
@@ -223,10 +224,10 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
       assert.ok(result.saved.includes('onerror='), 'restore leaves the original stored record intact');
     }));
 
-    await t.test('flashcard snapshot saves roll back together and preserve unrelated decks and metadata', () => withPage(async page => {
+    await t.test('flashcard saves roll back together and preserve unrelated decks and metadata', () => withPage(async page => {
       const result=await page.evaluate(async()=>{
         const {getDBInstance}=await import('/js/libs/utils/indexDb.js');
-        const {SpacedRepetitionIndexDBHandler}=await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
+        const {FlashcardStore}=await import('/js/components/spaced_repetition/flashcard-store.js');
         const manager=await getDBInstance();
         const names=['chapters','cards','card_tags','current_chapter'];
         await manager.put('chapters',{chapter:1,title:'Constructed original deck',is_current:1,customMetadata:'retain chapter metadata'});
@@ -238,57 +239,46 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         await manager.put('current_chapter',{chapter:1,title:'Constructed original deck',customMetadata:'retain current metadata'});
         const dump=async()=>Object.fromEntries(await Promise.all(names.map(async name=>[name,await manager.getAll(name)])));
         const before=await dump();
-        const modalSets=new Map([[1,[{id:'constructed-memory'}]]]);
-        const handler={dbManager:manager,inMemoryData:{currentChapter:{chapter:1,title:'Constructed renamed deck'},currentDeck:[],allTags:new Set()},modal:{chapterSets:modalSets},ensureInitialized:async()=>true,getChapterTitle:chapter=>`Constructed deck ${chapter}`};
-        const save=sets=>SpacedRepetitionIndexDBHandler.prototype.saveToLocalStorage.call(handler,sets);
-        const originalPut=IDBObjectStore.prototype.put;
-        IDBObjectStore.prototype.put=function(value,...rest){
-          const request=originalPut.call(this,value,...rest);
+        const store=new FlashcardStore(), deck={chapter:1};
+        const originalAdd=IDBObjectStore.prototype.add;
+        IDBObjectStore.prototype.add=function(value,...rest){
+          const request=originalAdd.call(this,value,...rest);
           if(this.name==='cards' && value.question==='Constructed forced abort') request.addEventListener('success',()=>this.transaction.abort());
           return request;
         };
         let rejected=false;
-        try {await Promise.race([save(new Map([[1,[{id:'constructed-new',question:'Constructed forced abort',answer:'Constructed answer',tags:['new']}]]])),new Promise((_,reject)=>setTimeout(()=>reject(new Error('Constructed save timeout')),2000))]);}
+        try {await store.addCards([{id:'constructed-first',question:'Constructed first question',answer:'Constructed answer',tags:['new']},{id:'constructed-new',question:'Constructed forced abort',answer:'Constructed answer',tags:['new']}],deck);}
         catch {rejected=true;}
-        finally {IDBObjectStore.prototype.put=originalPut;}
+        finally {IDBObjectStore.prototype.add=originalAdd;}
         const afterAbort=await dump();
-        const memoryUnchanged=modalSets.get(1)[0].id==='constructed-memory';
-        if (JSON.stringify(afterAbort)!==JSON.stringify(before)) return {before,afterAbort,rejected,memoryUnchanged};
-        await save(new Map([[1,[{id:'constructed-old',question:'Constructed updated question',answer:'Constructed updated answer',tags:['new']}]]]));
+        await store.updateCard('constructed-old',{question:'Constructed updated question',answer:'Constructed updated answer'});
+        await store.createDeck(deck);
         const afterSave=await dump();
-        // The inline editor's boolean argument is a current-deck save.
-        handler.inMemoryData.currentDeck=[{id:'constructed-old',question:'Constructed editor update',answer:'Constructed answer',tags:[]}];
-        await save(true);
-        const afterBoolean=await dump();
-        let invalidRejected=false;
-        try {await save({chapter:1,cards:[]});} catch {invalidRejected=true;}
-        const afterInvalid=await dump();
+        await store.updateCard('constructed-old',{question:'Constructed editor update'});
+        const afterEdit=await dump();
         let collisionRejected=false;
-        try {await save(new Map([[1,[{id:'constructed-other',question:'Constructed collision',tags:[]}]]]));}
+        try {await store.addCards([{id:'constructed-other',question:'Constructed collision',tags:[]}],deck);}
         catch {collisionRejected=true;}
-        const afterCollision=await dump();
-        return {before,afterAbort,rejected,memoryUnchanged,afterSave,afterBoolean,invalidRejected,afterInvalid,collisionRejected,afterCollision};
+        return {before,afterAbort,rejected,afterSave,afterEdit,collisionRejected,afterCollision:await dump()};
       });
       assert.ok(result.rejected);
       assert.deepEqual(result.afterAbort,result.before);
-      assert.ok(result.memoryUnchanged);
       assert.equal(result.afterSave.chapters.find(chapter=>chapter.chapter===1).customMetadata,'retain chapter metadata');
       assert.equal(result.afterSave.cards.find(card=>card.id==='constructed-old').customMetadata,'retain card metadata');
       assert.equal(result.afterSave.current_chapter[0].customMetadata,'retain current metadata');
       assert.deepEqual(result.afterSave.cards.find(card=>card.id==='constructed-other'),result.before.cards.find(card=>card.id==='constructed-other'));
-      assert.deepEqual(result.afterSave.card_tags.map(tag=>tag.tag).sort(),['new','other']);
-      assert.equal(result.afterBoolean.cards.find(card=>card.id==='constructed-old').question,'Constructed editor update');
-      assert.deepEqual(result.afterBoolean.card_tags.map(tag=>tag.tag),['other']);
-      assert.ok(result.invalidRejected);
-      assert.deepEqual(result.afterInvalid,result.afterBoolean);
+      assert.deepEqual(result.afterSave.card_tags,result.before.card_tags);
+      assert.equal(result.afterEdit.cards.find(card=>card.id==='constructed-old').question,'Constructed editor update');
+      assert.equal(result.afterEdit.cards.find(card=>card.id==='constructed-old').answer,'Constructed updated answer');
+      assert.deepEqual(result.afterEdit.card_tags,result.before.card_tags);
       assert.ok(result.collisionRejected);
-      assert.deepEqual(result.afterCollision,result.afterBoolean);
+      assert.deepEqual(result.afterCollision,result.afterEdit);
     }));
 
     await t.test('typed tag keys avoid numeric/string and delimiter collisions and migrate affected legacy keys', () => withPage(async page => {
       const result=await page.evaluate(async()=>{
         const {getDBInstance}=await import('/js/libs/utils/indexDb.js');
-        const {SpacedRepetitionIndexDBHandler:Handler}=await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
+        const {FlashcardStore}=await import('/js/components/spaced_repetition/flashcard-store.js');
         const manager=await getDBInstance();
         const cards=[
           {id:1,chapter:1,question:'Constructed numeric ID',answer:'Constructed answer',tags:['common']},
@@ -302,16 +292,11 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
         await manager.put('card_tags',{id:['number',1,'common'],card_id:1,tag:'common',canonicalMetadata:'retain existing canonical metadata'});
         await manager.put('card_tags',{id:'a_b_c',card_id:'a_b',tag:'c',customMetadata:'retain delimiter tag metadata'});
         await manager.put('card_tags',{id:'untouched_keep',card_id:'untouched',tag:'keep',customMetadata:'retain untouched legacy key'});
-        const handler={dbManager:manager,inMemoryData:{currentChapter:{chapter:1,title:'Constructed collision deck'},currentDeck:cards,allTags:new Set()},modal:{chapterSets:new Map()},ensureInitialized:async()=>true,getChapterTitle:()=> 'Constructed collision deck'};
-        handler.performTransaction=Handler.prototype.performTransaction.bind(handler);
-        await Handler.prototype.saveToLocalStorage.call(handler,new Map([[1,cards]]));
-        const afterSave=await manager.getAll('card_tags');
-        // Exercise the import writer too, with both colliding ID types in one file.
-        handler.inMemoryData.currentChapter=null;
-        await Handler.prototype.mergeImportedData.call(handler,{chapter_card_sets:[{chapter:1,title:'Constructed imported collision deck',cards:cards.map(card=>({...card,answer:'Constructed imported answer'}))}]});
+        const store=new FlashcardStore();
+        // Both colliding ID types are in one file.
+        await store.mergeImportedData({chapter_card_sets:[{chapter:1,title:'Constructed imported collision deck',cards:cards.map(card=>({...card,answer:'Constructed imported answer'}))}]});
         const afterImport=await manager.getAll('card_tags');
-        // insertCard historically resolved after card request success. A forced
-        // later tag failure must now reject and roll the card back as well.
+        // A tag that cannot be written rolls the card back as well.
         const originalPut=IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put=function(value,...rest){
           const request=originalPut.call(this,value,...rest);
@@ -319,98 +304,50 @@ test('Study storage keeps saved records through repairs and saves', {timeout: 90
           return request;
         };
         let insertRejected=false;
-        try {await Handler.prototype.insertCard.call(handler,{id:'constructed-aborted-insert',chapter:1,question:'Constructed abort',answer:'Constructed answer',tags:['abort']},1);}
+        try {await store.addCards([{id:'constructed-aborted-insert',question:'Constructed abort',answer:'Constructed answer',tags:['abort']}],{chapter:1});}
         catch {insertRejected=true;}
         finally {IDBObjectStore.prototype.put=originalPut;}
-        return {afterSave,afterImport,insertRejected,expectedTags:cards.flatMap(card=>card.tags).length+1,abortedCard:await manager.get('cards','constructed-aborted-insert')};
+        return {afterImport,insertRejected,expectedTags:cards.flatMap(card=>card.tags).length+1,abortedCard:await manager.get('cards','constructed-aborted-insert')};
       });
-      for(const rows of [result.afterSave,result.afterImport]) {
-        assert.equal(rows.length,result.expectedTags);
-        assert.equal(rows.find(row=>row.card_id===1).canonicalMetadata,'retain existing canonical metadata');
-        assert.equal(rows.find(row=>row.card_id===1).customMetadata,'retain numeric tag metadata');
-        assert.equal(rows.find(row=>row.card_id==='a_b').customMetadata,'retain delimiter tag metadata');
-        assert.ok(rows.filter(row=>row.card_id!=='untouched').every(row=>Array.isArray(row.id)));
-        assert.equal(rows.find(row=>row.card_id==='untouched').id,'untouched_keep');
-        assert.equal(new Set(rows.map(row=>JSON.stringify(row.id))).size,rows.length);
-        assert.ok(rows.some(row=>row.card_id===1 && row.tag==='common'));
-        assert.ok(rows.some(row=>row.card_id==='1' && row.tag==='common'));
-        assert.ok(rows.some(row=>row.card_id==='a_b' && row.tag==='c'));
-        assert.ok(rows.some(row=>row.card_id==='a' && row.tag==='b_c'));
-      }
+      const rows=result.afterImport;
+      assert.equal(rows.length,result.expectedTags);
+      assert.equal(rows.find(row=>row.card_id===1).canonicalMetadata,'retain existing canonical metadata');
+      assert.equal(rows.find(row=>row.card_id===1).customMetadata,'retain numeric tag metadata');
+      assert.equal(rows.find(row=>row.card_id==='a_b').customMetadata,'retain delimiter tag metadata');
+      assert.ok(rows.filter(row=>row.card_id!=='untouched').every(row=>Array.isArray(row.id)));
+      assert.equal(rows.find(row=>row.card_id==='untouched').id,'untouched_keep');
+      assert.equal(new Set(rows.map(row=>JSON.stringify(row.id))).size,rows.length);
+      assert.ok(rows.some(row=>row.card_id===1 && row.tag==='common'));
+      assert.ok(rows.some(row=>row.card_id==='1' && row.tag==='common'));
+      assert.ok(rows.some(row=>row.card_id==='a_b' && row.tag==='c'));
+      assert.ok(rows.some(row=>row.card_id==='a' && row.tag==='b_c'));
       assert.ok(result.insertRejected);
       assert.equal(result.abortedCard,undefined);
     }));
 
-    await t.test('message flashcards use the named canonical deck without a legacy localStorage selection', () => withPage(async page => {
+    await t.test('generated flashcards are saved exactly, and an unusable answer saves nothing', () => withPage(async page => {
       const result=await page.evaluate(async()=>{
-        const {getDBInstance}=await import('/js/libs/utils/indexDb.js');
-        const {SpacedRepetitionIndexDBHandler:Handler}=await import('/js/components/spaced_repetition/handlers/spaced-repetition-indexdb.js');
+        const {FlashcardStore}=await import('/js/components/spaced_repetition/flashcard-store.js');
         const {DuckAI}=await import('/js/libs/agents/duck-ai-cloudflare.js');
-        const manager=await getDBInstance();
-        const chapter={chapter:42,title:'Constructed named message deck',is_current:1};
-        const handler={dbManager:manager,inMemoryData:{currentChapter:chapter,currentDeck:[],allTags:new Set()},modal:{chapterSets:new Map(),flashcards:[]},notificationHandler:{showLoadingState:()=> 'constructed-loading',updateNotification:()=>{}},ensureInitialized:async()=>true,getChapterTitle:()=>chapter.title};
-        handler.performTransaction=Handler.prototype.performTransaction.bind(handler);
-        handler.processFlashcards=Handler.prototype.processFlashcards.bind(handler);
-        await Handler.prototype.addChapter.call(handler,chapter);
-        localStorage.removeItem('current_chapter');
-        const calls=[];
-        const getInstance= DuckAI.getInstance;
-        let generated=[{question:'Constructed generated question',answer:'Constructed generated answer',chapter:999}];
-        DuckAI.getInstance=async()=>({async *generateFlashcards(text){calls.push(text);yield generated;}});
-        try {
-          const first=await Handler.prototype.addFlashcardsFromText.call(handler,'Constructed source message');
-          handler.inMemoryData.currentChapter=null;
-          const recovered=await Handler.prototype.addFlashcardsFromText.call(handler,'Constructed second source message');
-          const multiline={question:'Constructed "quoted" question\n```python\nprint("bandwidth")\n```',answer:'Constructed first line\nSecond line with "quotes" and \\backslash'};
-          generated=JSON.stringify([multiline]);
-          const exactText=await Handler.prototype.addFlashcardsFromText.call(handler,'Constructed multiline source message');
-          const {SpacedRepetitionModal}=await import('/js/components/spaced_repetition/spaced-repetition-modal-handler.js');
-          const {copy_download}=await import('/js/components/settings/copy_download.js');
-          const previousModal=SpacedRepetitionModal.instance;
-          SpacedRepetitionModal.instance={storageHandler:{addFlashcardsFromText:Handler.prototype.addFlashcardsFromText.bind(handler)}};
-          const host=document.createElement('div');document.body.appendChild(host);
-          const root=host.attachShadow({mode:'open'});
-          root.innerHTML='<div data-markdown="Constructed UI source message"><button class="st-send-btn">Send to flashcards</button></div>';
-          generated=[{question:'Constructed UI-generated question',answer:'Constructed UI-generated answer'}];
-          copy_download(root,root.firstElementChild);
-          root.querySelector('.st-send-btn').click();
-          for(let attempt=0;attempt<100&&!root.querySelector('.popover-socratiq');attempt++) await new Promise(resolve=>setTimeout(resolve,10));
-          const notification=root.querySelector('.popover-socratiq')?.textContent;
-          SpacedRepetitionModal.instance=previousModal;
-          const beforeInvalid=await manager.getAll('cards');
-          generated=[{question:'Constructed valid prefix',answer:'Constructed answer'},{question:'Constructed malformed generated card'}];
-          let invalidRejected=false;
-          try {await Handler.prototype.addFlashcardsFromText.call(handler,'Constructed invalid response request');} catch {invalidRejected=true;}
-          const afterInvalid=await manager.getAll('cards');
-          handler.inMemoryData.currentChapter=null;
-          await manager.performTransaction('current_chapter','readwrite',store=>store.clear());
-          await manager.put('chapters',{...chapter,is_current:0});
-          localStorage.setItem('current_chapter',JSON.stringify({chapter:999,title:'Constructed stale legacy deck'}));
-          let missingError='';
-          try {await Handler.prototype.addFlashcardsFromText.call(handler,'Constructed missing selection request');} catch(error) {missingError=error.message;}
-          return {first,recovered,multiline,exactText,notification,beforeInvalid,afterInvalid,invalidRejected,missingError,calls,
-            chapterCards:await new Promise((resolve,reject)=>{const request=manager.db.transaction('cards','readonly').objectStore('cards').index('chapter').getAll(chapter.chapter);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);}),
-            modalCards:handler.modal.chapterSets.get(chapter.chapter)};
-        } finally {DuckAI.getInstance=getInstance;}
+        const store=new FlashcardStore();
+        const deck={chapter:42,title:'Constructed named message deck'};
+        const drafts=[{question:'Constructed "quoted" question\n```python\nprint("bandwidth")\n```',answer:'Constructed first line\nSecond line with "quotes" and \\backslash',chapter:999}];
+        const cards=async()=>(await store.exportToJSON()).chapter_card_sets;
+        const attempts=[];
+        for (const answer of ['```json\n'+JSON.stringify(drafts)+'\n```','[{"question":"Constructed valid prefix","answer":"Constructed answer"},{"question":"Constructed malformed"}]','Constructed refusal','[]','']) {
+          DuckAI.getInstance=async()=>({async *generateFlashcards(){yield answer.slice(0,20);yield answer.slice(20);}});
+          attempts.push(await store.addCardsFromText('Constructed source',deck).then(made=>made.length,()=>'rejected'));
+        }
+        return {drafts,attempts,sets:await cards()};
       });
-      assert.ok(result.first.success);
-      assert.ok(result.recovered.success);
-      assert.ok(Array.isArray(result.first.flashcards));
-      assert.ok(Array.isArray(result.recovered.flashcards));
-      assert.equal(result.exactText.flashcards[0].question,result.multiline.question);
-      assert.equal(result.exactText.flashcards[0].answer,result.multiline.answer);
-      assert.equal(result.notification,'Created 1 flashcard!');
-      assert.ok(result.beforeInvalid.every(card=>card.chapter===42));
-      assert.equal(result.chapterCards.length,result.beforeInvalid.length);
-      assert.equal(result.modalCards.length,result.beforeInvalid.length);
-      assert.ok(result.invalidRejected);
-      assert.deepEqual(result.afterInvalid,result.beforeInvalid);
-      assert.match(result.missingError,/Choose or create a flashcard deck/);
-      assert.ok(!result.calls.includes('Constructed missing selection request'));
+      assert.deepEqual(result.attempts,[1,'rejected','rejected','rejected','rejected']);
+      assert.deepEqual(result.sets.map(set=>[set.chapter,set.title,set.cards.length]),[[42,'Constructed named message deck',1]]);
+      const [card]=result.sets[0].cards;
+      assert.deepEqual([card.question,card.answer,card.chapter,card.tags],[result.drafts[0].question,result.drafts[0].answer,42,['AI-Generated']]);
     }));
 
     await t.test('dashboard reports recorded results and cumulative outcomes without an invented chapter denominator', () => withPage(async page => {
-      await page.route('**/js/index.js',route=>route.fulfill({contentType:'text/javascript',body:'export async function saveChatHistory() {}'}));
+      await page.route('**/js/session.js',route=>route.fulfill({contentType:'text/javascript',body:'export async function saveChatHistory() {}'}));
       await page.route('**/js/components/quiz/showQuizStats.js',async route=>{
         const response=await route.fetch();
         return route.fulfill({response,body:(await response.text())+'\nwindow.constructedChart = Chart;'});

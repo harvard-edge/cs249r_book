@@ -82,7 +82,7 @@ again.
 | Reading plan | Local storage, per volume | **Download plan** |
 | Report profile | Local storage, per volume | Not exported by itself; appears in reports |
 | Weekly leaderboard | Local storage, per volume | Not exported, since it holds other people's aliases |
-| Flashcards | IndexedDB, `socratiqDB`; [some in local storage](docs/study-tools.md#flashcards) | JSON or Anki download in Study tools. Both leave out cards in local storage, such as those made from a quiz. Anki files also lose the review schedule |
+| Flashcards | IndexedDB, `socratiqDB` | JSON or Anki download in Study tools. Anki files lose the review schedule |
 | Quiz results | IndexedDB, `socratiqDB`; streak and count in local storage | A PDF with the scores and the latest answers, which cannot be loaded again |
 | Saved chats, knowledge graph | IndexedDB, `socratiqDB` | No full export; single answers can be copied or downloaded |
 | Settings, preferences, guide and tour state | Local storage | Not exported |
@@ -179,7 +179,9 @@ learning.
 | Location | Responsibility |
 | --- | --- |
 | `src_reader/index.js` | Entry point on a book page |
-| `src_reader/ui.js` | Reader panel, the steps of a check, request lifecycle |
+| `src_reader/ui.js`, `markup.js`, `turns.js` | Reader panel, its HTML and its conversation |
+| `src_reader/check-steps.js`, `review-reply.js` | The steps of a check, and what a reader sees of a reply |
+| `src_reader/preferences.js`, `model-settings.js` | Learning preferences and the reader's own AI model |
 | `src_reader/context.js`, `picker.js` | Passage capture and paragraph picking |
 | `src_reader/transport.mjs` | Requests, streaming, waiting and service errors |
 | `src_reader/render.js`, `macros.js`, `styles.js` | Markdown, math and layout |
@@ -188,7 +190,8 @@ learning.
 | `src_reader/study.js` | Loads Study tools on demand |
 | `src_reader/progress/` | Reading marks, practice, badges, backups and reports |
 | `src_shared/` | Code both parts use: tutor policy, models and keys, preferences, calendar, volume, taxonomy |
-| `src_shadow/js/index.js` | Study tools startup and the bridge to the reader |
+| `src_shadow/js/index.js`, `session.js` | Study tools startup and what its parts share |
+| `src_shadow/js/actions.js`, `answers/` | Questions, quizzes, diagrams and progress reports |
 | `src_shadow/js/components/` | Quizzes, flashcards, saved chats, graph and settings |
 | `src_shadow/js/libs/` | Model requests, storage and utilities |
 | `src_shadow/configs/` | Database layout, provider settings and prompts |
