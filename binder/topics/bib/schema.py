@@ -117,6 +117,16 @@ CANONICAL_PUBLISHERS = {
     # 2026-09-29: RSS proceedings (DOI prefix 10.15607) are published by the
     # RSS Foundation per Crossref; Vol IV cites them heavily.
     "Robotics: Science and Systems Foundation",
+    # 2026-12-24: publishers of record for works cited in the 2027 release.
+    "American Geophysical Union",
+    "BMVA Press",
+    "CSREA Press",
+    "IBM",
+    "Institute for Operations Research and the Management Sciences (INFORMS)",
+    "Institute of Mathematical Statistics",
+    "Mary Ann Liebert",
+    "Thinking Machines Lab",
+    "Vercel",
 }
 
 _PREPRINT = re.compile(r"arxiv|biorxiv|medrxiv|ssrn", re.IGNORECASE)
