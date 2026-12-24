@@ -202,7 +202,7 @@ To see the trade-off concretely, consider a pruned vocabulary embedding matrix w
 *   **Sparse** (`{python} SparseEmbeddingExample.sparsity_pct_str` density): CSR stores roughly `{python} SparseEmbeddingExample.nonzeros_str` entries $\times$ (`{python} SparseEmbeddingExample.bytes_fp32_value_str`-byte value + `{python} SparseEmbeddingExample.bytes_int32_value_str`-byte column index), plus one row pointer per row and a final pointer, totaling ≈ `{python} SparseEmbeddingExample.sparse_mb_str`.
 *   **Result**: CSR reduces the matrix footprint by about `{python} SparseEmbeddingExample.reduction_factor_mult_str` and can prevent an out-of-memory (OOM) error when the matrix determines whether the model fits.
 
-The saving holds only at low density. Each stored nonzero carries its index, so at high density CSR occupies more memory than the dense tensor it replaces. @Sec-model-compression-sparse-break-even-7e4a finds that break-even density for pruned weights, and @sec-hardware-acceleration-nm-structured-sparsity-mechanics-9a71 shows the fixed pattern of two nonzeros in every four that an accelerator datapath decodes without a general index.
+The saving holds only at low density. Each stored nonzero carries its index, so at high density CSR occupies more memory than the dense tensor it replaces. @Sec-model-compression-sparse-break-even-7e4a finds that break-even density for pruned weights, and @sec-hardware-acceleration-nm-structured-sparsity-mechanics-9a71 shows the fixed pattern of at most two nonzeros in every four that an accelerator datapath decodes without a general index.
 
 ### Operation cost reference {#sec-appdx-algorithm-foundations-computational-complexity-cheat-sheet-0c6c}
 
@@ -306,7 +306,7 @@ class TrainingWork:
     backward_budget_math = fmt_math(rf"{fmt_int(backward)} \Parameters \DatasetSize")
 ```
 
-Training a neural network takes roughly `{python} TrainingWork.training_word_str` times the compute of a forward pass and holds gigabytes of intermediate activations in memory until the backward sweep consumes them. The chain rule and reverse-mode automatic differentiation create both costs by saving forward intermediates to compute every parameter gradient in one backward sweep, while the resulting computational graph exposes where compilers can fuse memory-bound operations and where reduced-precision exponentials at the loss must be stabilized.
+A training step takes roughly `{python} TrainingWork.training_word_str` times the compute of a forward pass and holds gigabytes of intermediate activations in memory until the backward sweep consumes them. The chain rule and reverse-mode automatic differentiation create both costs by saving forward intermediates to compute every parameter gradient in one backward sweep, while the resulting computational graph exposes where compilers can fuse memory-bound operations and where reduced-precision exponentials at the loss must be stabilized.
 
 ::: {#psp-appendix-algorithm-backpropagation-matters .callout-perspective title="Why this matters"}
 
@@ -560,7 +560,7 @@ While weights are fixed ($\mathcal{O}(\Parameters)$), activations grow linearly 
 
 ### Computational graphs and optimization {#sec-appdx-algorithm-foundations-computational-graphs-optimization-ab43}
 
-Running a chain of small operations one kernel at a time forces every intermediate tensor out to high-bandwidth memory and back, even when the next operation immediately consumes it. Because the dependency structure exposed by backpropagation records which operations feed which, ML compilers can represent the model as a directed acyclic graph (DAG) and rewrite those memory round-trips before generating device code.
+Running a chain of small operations one kernel at a time sends intermediate tensors out to device memory and back, except where caches absorb the traffic, even when the next operation immediately consumes them. Because the dependency structure exposed by backpropagation records which operations feed which, ML compilers can represent the model as a directed acyclic graph (DAG) and rewrite those memory round-trips before generating device code.
 
 #### Static single assignment {#sec-appdx-algorithm-foundations-static-single-assignment-9e88}
 
@@ -754,7 +754,7 @@ Softmax: `{python} LogSumExp.sm_math`
 
 :::
 
-@Sec-neural-computation-crossentropy-classification-loss-functions-7def builds the cross-entropy loss on this stable softmax. The same maximum subtraction reappears, generalized to tiles of a long sequence, in the tiled-attention derivation of @sec-appdx-algorithm-flash-attention, one of the three proofs that close this appendix.
+@Sec-neural-computation-batch-loss-calculation-methods-f02b shows that this shift prevents overflow but not the logarithm of a probability that has rounded to zero, and computes the cross-entropy loss directly from the logits to avoid both. The same maximum subtraction reappears, generalized to tiles of a long sequence, in the tiled-attention derivation of @sec-appdx-algorithm-flash-attention, one of the three proofs that close this appendix.
 
 ## Derivations {#sec-appdx-algorithm-foundations-derivations-4b1d}
 
@@ -1074,7 +1074,7 @@ where:
 
 #### Constrained optimization {#sec-appdx-algorithm-chinchilla-lagrange}
 
-The total floating-point operations required to train a transformer with $\Parameters$ parameters for $\DatasetSize$ tokens is approximated by
+The total floating-point operations required to train a dense transformer with $\Parameters$ parameters for $\DatasetSize$ tokens is approximated by
 `{python} TrainingWork.budget_display_math`
 where `{python} TrainingWork.forward_budget_math` accounts for the forward pass and `{python} TrainingWork.backward_budget_math` accounts for the backward pass.
 
@@ -1254,7 +1254,7 @@ The difference between @kaplan2020scaling and @hoffmann2022chinchilla shows how 
 * **Kaplan scaling model**: @kaplan2020scaling fit a different loss form with its own exponents and reported compute-optimal growth of `{python} KaplanChinchillaComparison.params_growth_math` and `{python} KaplanChinchillaComparison.tokens_growth_math`. This split does not follow from substituting exponents into the two-term surface above. Kaplan's split led the field to scale model sizes aggressively while holding training dataset sizes relatively small (e.g., GPT-3 `{python} KaplanChinchillaComparison.params_str` trained on `{python} KaplanChinchillaComparison.tokens_str` tokens, giving $\DatasetSize/\Parameters=$ `{python} KaplanChinchillaComparison.tokens_per_param_str`).
 * **Methodological divergence**: @kaplan2020scaling used a fixed token budget and learning-rate schedule across models. @hoffmann2022chinchilla matched the schedule to each training horizon and found that the earlier setup understated the value of training smaller models on more data.
 * **Chinchilla revision**: @hoffmann2022chinchilla found near-balanced parameter and token scaling: its three approaches report exponent pairs of `{python} ChinchillaExponentSubstitution.approach1_math`, `{python} ChinchillaExponentSubstitution.approach2_math`, and `{python} ChinchillaExponentSubstitution.approach3_math` rather than one exact universal ratio.
-* **Practical impact**: Chinchilla (`{python} KaplanChinchillaComparison.chin_params_str` parameters trained on `{python} KaplanChinchillaComparison.chin_tokens_str` tokens, $\DatasetSize/\Parameters=$ `{python} KaplanChinchillaComparison.chin_tokens_per_param_str`) outperformed GPT-3 (`{python} KaplanChinchillaComparison.params_str` parameters trained on `{python} KaplanChinchillaComparison.tokens_str` tokens) across downstream benchmarks while requiring `{python} KaplanChinchillaComparison.inference_compute_mult_str` less compute during inference (inference cost scales with parameter count) and `{python} KaplanChinchillaComparison.weight_memory_mult_str` lower weight memory at the same precision [@hoffmann2022chinchilla].
+* **Practical impact**: Chinchilla (`{python} KaplanChinchillaComparison.chin_params_str` parameters trained on `{python} KaplanChinchillaComparison.chin_tokens_str` tokens, $\DatasetSize/\Parameters=$ `{python} KaplanChinchillaComparison.chin_tokens_per_param_str`) outperformed GPT-3 (`{python} KaplanChinchillaComparison.params_str` parameters trained on `{python} KaplanChinchillaComparison.tokens_str` tokens) on most evaluated tasks while requiring `{python} KaplanChinchillaComparison.inference_compute_mult_str` less compute during inference (inference cost scales with parameter count) and `{python} KaplanChinchillaComparison.weight_memory_mult_str` lower weight memory at the same precision [@hoffmann2022chinchilla].
 
 :::
 
