@@ -11,6 +11,7 @@ pre-render runs, so a clean checkout without the file fails to render (2026-11-2
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import subprocess
@@ -23,6 +24,7 @@ import yaml
 SITE = Path(__file__).resolve().parents[1]
 REPO = SITE.parent
 BUILD = REPO / "books/shared/studysheet/build.py"
+LECTURES = REPO / "slides/tools/lectures.py"
 OUT = SITE / "studysheets/_sheets.md"
 ROMAN = {"vol1": "I", "vol2": "II", "vol3": "III", "vol4": "IV"}
 
@@ -40,6 +42,10 @@ def main() -> None:
         subprocess.run([sys.executable, str(BUILD), "--manifest", str(path)], check=True,
                        capture_output=True)
         manifest = json.loads(path.read_text())
+        slides_path = Path(tmp) / "lectures.json"
+        subprocess.run([sys.executable, str(LECTURES), "--manifest", str(slides_path)], check=True,
+                       capture_output=True, cwd=REPO / "slides")
+        slides = json.loads(slides_path.read_text())
 
     lines: list[str] = []
     for vol in live:
@@ -47,19 +53,25 @@ def main() -> None:
         lines += [f"## Volume {ROMAN[vol]}: {volume_title(vol)} {{#{vol}}}", ""]
         lines += [f"[All {info['count']} sheets in one PDF]({info['url']}) ({info['pages']} pages)"
                   f" · [Read Volume {ROMAN[vol]} online](https://mlsysbook.ai/{vol}/)", ""]
-        # Nested like the book's table of contents: unparted chapters (introduction,
-        # conclusion) at the top level, every other chapter under its part.
-        last = None
+        # One table per volume, in book order, with a row for each part. Raw HTML,
+        # because a Markdown table cannot hold a part heading across its columns.
+        lines += ["```{=html}", f'<table class="sheet-table" aria-label="Volume {ROMAN[vol]} study sheets, chapters and slides">',
+                  '<thead class="visually-hidden"><tr><th scope="col">Chapter</th><th scope="col">Links</th></tr></thead>',
+                  "<tbody>"]
+        last = ""
         for n, sheet in enumerate(info["sheets"], 1):
-            link = f"[{n}. {sheet['title']}]({sheet['url']})"
-            if not sheet["part"]:
-                lines.append(f"- {link}")
-            else:
-                if sheet["part"] != last:
-                    lines.append(f"- {sheet['part']}")
-                lines.append(f"    - {link}")
+            title, chapter = html.escape(sheet["title"]), sheet["chapter"]
+            if sheet["part"] and sheet["part"] != last:
+                lines.append(f'<tr class="part"><th colspan="2" scope="rowgroup">{html.escape(sheet["part"])}</th></tr>')
             last = sheet["part"]
-        lines.append("")
+            links = [("Study sheet", sheet["url"]),
+                     ("Chapter", f"https://mlsysbook.ai/{vol}/{chapter}/{chapter}.html")]
+            if chapter in slides.get(vol, {}):
+                links.append(("Slides", slides[vol][chapter]["slides_url"]))
+            cells = " ".join(f'<a href="{html.escape(url)}" aria-label="{label}: {title}">{label}</a>'
+                             for label, url in links)
+            lines.append(f'<tr><th scope="row"><span>{n}</span> {title}</th><td>{cells}</td></tr>')
+        lines += ["</tbody>", "</table>", "```", ""]
     OUT.write_text("\n".join(lines))
     print(f"build_studysheets.py: {', '.join(live)} -> {OUT.relative_to(REPO)}")
 

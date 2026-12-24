@@ -27,16 +27,18 @@
       if (t === "light" || t === "dark") return t;
       // Fall back to the ecosystem-shared key set by Quarto sites.
       var q = localStorage.getItem("quarto-color-scheme");
-      if (q === "light" || q === "dark") return q;
+      // Quarto's own toggle stores "alternate" (dark) or "default" (light).
+      if (q === "dark" || q === "alternate") return "dark";
+      if (q === "light" || q === "default") return "light";
     } catch (_) {
       /* localStorage unavailable (privacy mode, sandboxed iframe). */
     }
-    // Ecosystem-wide default is light (book, labs, kits, slides, etc.).
-    // StaffML matches so users don't get visual whiplash crossing between
-    // the book and the interview prep. Users who want dark toggle once,
-    // the choice persists in localStorage AND mirrors to the Quarto sites
-    // via quarto-color-scheme.
-    return "light";
+    // No stored choice: follow the device setting, as every Quarto subsite
+    // does (shared/config/site-head.html), so crossing between the book and
+    // StaffML never flips the theme.
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
   }
   document.documentElement.dataset.theme = pick();
 })();
