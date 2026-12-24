@@ -134,7 +134,7 @@ window.MLSysFigureLessons['original-v2-gpudirect-data-path'] = async (root, cont
         : to === 2
         ? [{ label: 'G (read n)', fill: '#fef3c7', stroke: '#d97706', path: [[178, 77], [370, 77], [370, 168], [460, 168], [460, 261]] }]
         : to === 3 || to === 6
-        ? [{ label: 'G → fabric', fill: '#dcfce7', stroke: '#16a34a', path: [[530, 261], [624, 261]] }]
+        ? [{ label: 'G → fabric', fill: '#dcfce7', stroke: '#16a34a', path: [[580, 280], [624, 280]] }]
         : to === 5
         ? [{ label: 'G (P2P)', fill: '#dcfce7', stroke: '#16a34a', path: [[306, 261], [306, 168], [460, 168], [460, 261]] }]
         : [];

@@ -394,13 +394,13 @@ def test_spoken_decimal_names_no_number():
 # Codex gate 22 S2-3: a range label must stay on its own row.
 def test_svg_owner_holds_on_the_committed_ladder():
     svg = _LADDER.read_text(encoding="utf-8")
-    for label, owner in (("<!-- 1\u20133 m -->", "DAC"), ("<!-- 3\u201330 m -->", "AOC"), ("<!-- &gt;30 m -->", "Optics")):
+    for label, owner in (("<!-- 1\u20133 m -->", "DAC"), ("<!-- 3\u201330 m -->", "optical cable"), ("<!-- &gt;30 m -->", "transceivers")):
         assert rp._svg_owner_problem(svg, {"quote": label, "svg_owner": owner}) is None
 
 
 def test_svg_swapped_rows_are_caught():
     svg = _LADDER.read_text(encoding="utf-8")
-    a, b = "translate(25.8246 39.437655)", "translate(25.8246 57.280414)"
+    a, b = "translate(25.8246 39.437655)", "translate(25.8246 59.891862)"
     assert a in svg and b in svg
     swapped = svg.replace(a, "@A@").replace(b, a).replace("@A@", b)
     assert rp._svg_glyph_problem(swapped) is None  # glyphs and advances are untouched
