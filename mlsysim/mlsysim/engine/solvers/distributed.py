@@ -482,8 +482,9 @@ class DistributedModel(ForwardModel):
         Attention adapters replicate across EP and
         partition across TP and PP. DP synchronization is outside the pipeline schedule.
         Shared weights and adapters synchronize across every DP and EP rank, routed
-        experts across DP ranks only. An EP group that fits in a node with its TP lanes
-        uses the node's links; a larger one is charged to the fabric in full.
+        experts across DP ranks only. TP groups, and EP groups with their TP lanes, use the
+        node's links when every node holds whole groups. Otherwise some group spans
+        nodes, and the exchange is charged to the fabric in full.
         Each TP lane sends full hidden vectors for its EP rank's tokens, with
         one copy per selected expert. Dispatch and return have equal volume.
         The backward pass reverses both exchanges. Full replay repeats the

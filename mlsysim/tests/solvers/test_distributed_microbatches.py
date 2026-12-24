@@ -2,7 +2,7 @@
 
 import pytest
 
-from mlsysim import Engine, Hardware, Models, Systems
+from mlsysim import Engine, Hardware, Models, Scenarios, Systems
 from mlsysim.solvers import CheckpointModel, DistributedModel, ParallelismOptimizer, ServingModel
 
 
@@ -129,3 +129,15 @@ def test_layout_search_breaks_ties_by_step_time():
 def test_a_recommender_checkpoint_holds_its_table_entries():
     result = CheckpointModel().solve(Models.Recommendation.DLRM, Hardware.Cloud.H100, optimizer="none")
     assert result.checkpoint_size.m_as("GB") == pytest.approx(25 * 4)
+
+
+def test_pretraining_scenario_leaves_spare_nodes_idle():
+    step = Scenarios.DenseLLMPretrainingStep
+
+    def on(nodes):
+        fleet = step.fleet.model_copy(update={"count": nodes})
+        return step.model_copy(update={"fleet": fleet, "replica": step.replica.model_copy(update={"fleet": fleet})})
+
+    # One replica of 8 x 8 accelerators fills 8 nodes, so a ninth adds nothing.
+    assert on(9).data_parallel == on(8).data_parallel == 1
+    assert on(9).step_time == on(8).step_time

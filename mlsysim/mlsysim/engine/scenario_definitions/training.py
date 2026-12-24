@@ -1157,13 +1157,15 @@ class ReferenceTrainingStepScenario(BaseScenario):
         """Time per optimizer update in ms.
 
         Equation: Combine computation and communication for the rounded batch with the selected
-        overlap.
+        overlap. Nodes beyond the complete replicas stay idle.
         """
         from ..solvers import DistributedModel
 
+        busy_nodes, split = divmod(self.data_parallel * self.replica.replica_gpus, self.fleet.node.accelerators_per_node)
+        fleet = self.fleet if split else self.fleet.model_copy(update={"count": busy_nodes})
         return DistributedModel().solve(
             self.replica.workload,
-            self.fleet,
+            fleet,
             batch_size=self.global_batch_sequences,
             precision=self.precision,
             efficiency=self.local_efficiency,

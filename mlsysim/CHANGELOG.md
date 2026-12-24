@@ -270,6 +270,8 @@ These corrections change results.
   nodes cannot hold whole groups. Groups of 6 on 8-accelerator nodes used to pay only the
   in-node link, though one group in four spans nodes.
 - `ParallelismOptimizer` breaks ties by step time.
+- The dense LLM pretraining scenario leaves spare nodes idle. It used to fail when the
+  fleet held more than a whole number of replicas.
 - `CheckpointModel` sizes a recommender from its table entries. It used to fail.
 - A plan file that gives `accelerators_per_node` without a node or accelerator count is
   rejected. It used to run as a single device. So is a zero bandwidth, which used to be
