@@ -1,11 +1,14 @@
 from pathlib import Path
 import sys
 
+import pytest
+
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "books" / "shared" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from epub_postprocess import (  # noqa: E402
+    add_version,
     declare_nav_mathml_property,
     sanitize_xml_for_epubcheck,
 )
@@ -101,3 +104,35 @@ def test_sanitize_xml_transfers_quarto_float_alt_before_wrapper_cleanup(tmp_path
     assert '<div class="quarto-float quarto-figure">' in output
     assert 'aria-label="Other description"' in output
     assert ' alt="Robot diagram"' not in output.split('<img')[0]
+
+
+def _write_title_page(tmp_path, date_line='<p class="date">December 24, 2026</p>'):
+    text = tmp_path / "EPUB" / "text"
+    text.mkdir(parents=True)
+    (text / "title_page.xhtml").write_text(f"<section>{date_line}</section>", encoding="utf-8")
+    (tmp_path / "EPUB" / "content.opf").write_text("<package><metadata></metadata></package>", encoding="utf-8")
+    return text / "title_page.xhtml"
+
+
+def test_release_epub_shows_its_version(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOOK_VERSION_VOL1", "vol1-v0.8.4")
+    page = _write_title_page(tmp_path)
+    assert add_version(tmp_path, "Machine-Learning-Systems-Vol1.epub") == "Version 0.8.4"
+    text = page.read_text(encoding="utf-8")
+    assert "Version 0.8.4" in text and "still being written" not in text and 'class="date"' not in text
+    assert '<meta property="schema:version">Version 0.8.4</meta>' in _opf(tmp_path)
+
+
+def test_draft_epub_says_it_is_a_draft(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOOK_VERSION_VOL4", "")
+    monkeypatch.setattr("write_edition.latest_tag", lambda vol: "")
+    page = _write_title_page(tmp_path)
+    add_version(tmp_path, "Machine-Learning-Systems-Vol4.epub")
+    text = page.read_text(encoding="utf-8")
+    assert "not yet released" in text and "still being written" in text
+
+
+def test_epub_without_a_place_for_the_version_fails(tmp_path):
+    _write_title_page(tmp_path, date_line="")
+    with pytest.raises(ValueError):
+        add_version(tmp_path, "Machine-Learning-Systems-Vol1.epub")

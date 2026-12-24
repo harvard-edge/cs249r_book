@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Data plots and diagrams for Volume II, Lecture 4 (Data Storage).
+"""Data plots and diagrams for Volume II, Lecture 4 (Storage Systems).
 
 Every number drawn here comes from calcs.py, which reads MLSysIM (registry,
 Literature, and the Scenarios.* the chapter also reads): plotted geometry uses

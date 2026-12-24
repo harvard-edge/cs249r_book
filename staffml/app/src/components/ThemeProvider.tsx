@@ -51,19 +51,18 @@ function getInitialTheme(): Theme {
   const stored = safeGet("staffml_theme");
   if (stored === "light" || stored === "dark") return stored;
   // Secondary source: pick up the choice last set on a sibling subsite.
+  // Quarto's own toggle stores "alternate" (dark) or "default" (light).
   const fromQuarto = safeGet(QUARTO_KEY);
-  if (fromQuarto === "light" || fromQuarto === "dark") return fromQuarto;
-  // Light is the ecosystem-wide default (matches the book, labs, kits,
-  // slides, etc.). OS preference is intentionally NOT honored here — users
-  // opt into dark via the theme toggle; the choice persists in
-  // localStorage and mirrors to Quarto sites via quarto-color-scheme.
-  return "light";
+  if (fromQuarto === "dark" || fromQuarto === "alternate") return "dark";
+  if (fromQuarto === "light" || fromQuarto === "default") return "light";
+  // No stored choice: follow the device setting, as every Quarto subsite does.
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export default function ThemeProvider({ children }: { children: React.ReactNode }) {
-  // SSR/first-paint defaults to light to match the inline script in layout.tsx.
+  // The server render is light; theme-bootstrap.js sets the real theme before paint.
   // The useEffect below reconciles with the DOM value the inline script set,
-  // which may be "dark" if the user has a stored choice.
+  // which may be "dark" from a stored choice or the device setting.
   const [theme, setTheme] = useState<Theme>("light");
 
   // Sync with actual DOM on mount (inline script already set data-theme)
@@ -78,7 +77,7 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
       safeSet("staffml_theme", next);
       // Mirror to the ecosystem-shared key so Quarto subsites (book,
       // labs, kits, slides, ...) inherit the choice on next nav.
-      safeSet(QUARTO_KEY, next);
+      safeSet(QUARTO_KEY, next === "dark" ? "alternate" : "default");
       return next;
     });
   }, []);

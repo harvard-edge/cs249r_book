@@ -1,4 +1,4 @@
-"""Numbers for the Data Storage study sheet (Volume II, Chapter 4).
+"""Numbers for the Storage Systems study sheet (Volume II, Chapter 4).
 
 Every value the sheet prints is computed here from mlsysim, as in the chapter's LEGO cells,
 and written as \\setnum{key}{value} to data_storage_studysheet_numbers.tex next to this file.
