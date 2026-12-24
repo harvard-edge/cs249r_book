@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Write the volume map pages of the Instructor Hub from the book sources.
+"""Write the volume map and overview pages of the Instructor Hub from the book sources.
 
 One page per volume, instructors/volN-map.qmd. The text above the markers
     <!-- map:start -->  and  <!-- map:end -->
 is edited by hand. The list between them is generated: every chapter in book
 order under its part, with its title, its subtitle, the question that opens its
 Purpose section, and links to the reading, the slides, and the study sheet.
+
+The overview page, instructors/overview.qmd, shows all volumes side by side: every
+chapter with its title and its subtitle, the question the chapter answers.
 
 The titles, subtitles, and questions come from the chapter files. The parts, the
 order, and the links come from slides/tools/lectures.py, which the slides site
@@ -95,15 +98,62 @@ def volume_block(vol: str, chapters: list) -> str:
                       *lines, "</div>", "```", "<!-- map:end -->"])
 
 
+# One line per volume for the overview: its title and what it studies.
+VOLUMES = {
+    "vol1": ("Volume I", "Introduction to Machine Learning Systems", "One model on one machine"),
+    "vol2": ("Volume II", "Scaling Machine Learning Systems", "A fleet of machines"),
+    "vol3": ("Volume III", "Agentic Machine Learning Systems", "An agent that acts over many steps"),
+    "vol4": ("Volume IV", "Physical AI", "A machine that senses and acts"),
+}
+UNRELEASED = ("vol3", "vol4")  # removed from the live site by .github/scripts/strip-unreleased.py
+
+
+def overview_column(vol: str, chapters: list) -> list:
+    number, title, scope = VOLUMES[vol]
+    parts = lectures.book_parts(vol)
+    lines = [f'  <section class="ov-vol ov-{vol}" aria-labelledby="ov-{vol}">',
+             f'    <h2 class="ov-head no-anchor" id="ov-{vol}"><span class="ov-num">{number}</span> '
+             f'<a href="{vol}-map.html">{title}</a></h2>',
+             f'    <p class="ov-scope">{scope}</p>']
+    current = None
+    for chapter in chapters:
+        name = chapter["chapter"]
+        if not name:
+            continue
+        part = parts.get(name, "")
+        if part != current:
+            if current is not None:
+                lines.append("    </ol>")
+            lines += [f'    <h3 class="ov-part no-anchor">{html.escape(part)}</h3>', f'    <ol class="ov-list" start="{chapter["num"]}">']
+            current = part
+        text = chapter_text(vol, name)
+        lines.append(f'      <li><a href="{html.escape(chapter["book_url"])}">{text["title"]}</a>'
+                     f'<span class="ov-q">{text["subtitle"]}</span></li>')
+    return lines + ["    </ol>", "  </section>"]
+
+
+def overview_block(volumes: dict) -> str:
+    lines = []
+    for vol, chapters in volumes.items():
+        if vol == UNRELEASED[0]:
+            lines.append("<!-- unreleased:start (Volumes III and IV, staging only) -->")
+        lines += overview_column(vol, chapters)
+        if vol == UNRELEASED[-1]:
+            lines.append("<!-- unreleased:end -->")
+    return "\n".join(["<!-- map:start -->", "```{=html}", '<div class="overview">', *lines, "</div>", "```", "<!-- map:end -->"])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--check", action="store_true", help="fail if a page is out of date")
     args = parser.parse_args()
     stale = []
-    for vol, chapters in lectures.volumes().items():
-        page = HUB / f"{vol}-map.qmd"
+    volumes = lectures.volumes()
+    blocks = {f"{vol}-map.qmd": volume_block(vol, chapters) for vol, chapters in volumes.items()}
+    blocks["overview.qmd"] = overview_block(volumes)
+    for name, block in blocks.items():
+        page = HUB / name
         text = page.read_text(encoding="utf-8")
-        block = volume_block(vol, chapters)
         new, count = re.subn(r"<!-- map:start -->.*?<!-- map:end -->", lambda _: block, text, flags=re.S)
         if count != 1:
             sys.exit(f"volume_maps.py: {page.relative_to(ROOT)} needs one pair of map markers")
