@@ -141,3 +141,19 @@ def test_pretraining_scenario_leaves_spare_nodes_idle():
     # One replica of 8 x 8 accelerators fills 8 nodes, so a ninth adds nothing.
     assert on(9).data_parallel == on(8).data_parallel == 1
     assert on(9).step_time == on(8).step_time
+
+
+def test_a_search_that_meets_no_limit_reports_the_shortest_step():
+    from mlsysim.core.exceptions import SLAViolation
+    from mlsysim.solvers import ParallelismOptimizer
+
+    steps = []
+
+    def reject(candidate):
+        steps.append(candidate["step_time"].m_as("ms"))
+        return False
+
+    with pytest.raises(SLAViolation) as caught:
+        ParallelismOptimizer().solve(
+            Models.Language.Llama3_8B, Systems.Clusters.Lab_64_H100, batch_size=64, max_pp=1, accept=reject)
+    assert f"takes {min(steps):.4g} ms" in str(caught.value)

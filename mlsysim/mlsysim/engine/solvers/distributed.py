@@ -1217,9 +1217,13 @@ class ParallelismOptimizer(BaseOptimizer):
 
         total = len(candidates)
         if accept is not None:
+            shortest = min(candidate["step_time"] for candidate in candidates)
             candidates = [candidate for candidate in candidates if accept(candidate)]
             if not candidates:
-                raise SLAViolation(f"None of the {total} layouts that fit in memory meets the limits.")
+                raise SLAViolation(
+                    f"None of the {total} layouts that fit in memory meets the limits. "
+                    f"The shortest step among them takes {shortest.to('ms'):~.4g}."
+                )
 
         # A model with no FLOP count ties at zero utilization, so the faster step decides.
         top_n = sorted(candidates, key=lambda x: (-x["mfu"], x["step_time"]))[:5]
