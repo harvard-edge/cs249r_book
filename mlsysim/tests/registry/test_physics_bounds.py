@@ -112,6 +112,16 @@ def get_all_transformer_models():
 # the model's `name`. Add an entry (params in M, flops in M, integer geometry)
 # when you register a new model, citing the source you verified against.
 EXPECTED_TRANSFORMER_SPECS = {
+    # Hoffmann et al. (2022), arXiv:2203.15556, Table 4.
+    "Chinchilla (70B)": dict(parameters_m=70_000.0, layers=80, hidden_dim=8192, heads=64),
+    # Rae et al. (2021), arXiv:2112.11446, Table 1.
+    "Gopher (280B)": dict(parameters_m=280_000.0, layers=80, hidden_dim=16384, heads=128),
+    # Touvron et al. (2023), arXiv:2307.09288, Table 1; shape from the released config.json.
+    "Llama-2-13B": dict(parameters_m=13_000.0, layers=40, hidden_dim=5120, heads=40),
+    # Zhang et al. (2022), arXiv:2205.01068, Table 1; the same shape in the released config.json.
+    "OPT-13B": dict(parameters_m=13_000.0, layers=40, hidden_dim=5120, heads=40),
+    # Chowdhery et al. (2022), arXiv:2204.02311, Table 1 (540.35 billion parameters).
+    "PaLM (540B)": dict(parameters_m=540_350.0, layers=118, hidden_dim=18432, heads=48),
     # BERT-Base — Devlin et al. (2018). 110M params, 12 layers, 768 hidden, 12 heads.
     "BERT-Base": dict(
         parameters_m=110.0, layers=12, hidden_dim=768, heads=12,
@@ -207,8 +217,7 @@ def test_transformer_curated_specs(model):
     would miss because the wrong value is the same order of magnitude.
     """
     expected = EXPECTED_TRANSFORMER_SPECS.get(model.name)
-    if expected is None:
-        pytest.skip(f"{model.name} not in the curated spec table")
+    assert expected is not None, f"add {model.name} to EXPECTED_TRANSFORMER_SPECS, from its paper or config file"
     params_m = model.parameters.m_as("param") / 1e6
     assert abs(params_m - expected["parameters_m"]) / expected["parameters_m"] <= 0.01, (
         f"{model.name}: parameters {params_m:.1f}M diverges from web-verified "
