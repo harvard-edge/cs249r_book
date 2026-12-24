@@ -6,10 +6,10 @@ What else has to fit depends on the work the device does.
 - Training keeps optimizer state and saves intermediate results for the backward pass.
   Read ``calc_activation_memory`` to see which results the device can recompute.
 - Generation keeps keys and values for the tokens each request has seen. Start with
-  ``calc_kv_cache_size``, then follow the page and prefix functions to count requests
-  that fit when the allocator rounds up or requests share an opening.
-- A low-rank update trains a small set of extra weights. Sparse storage saves space
-  by dropping zeros but spends some of the savings on indices.
+  ``calc_kv_cache_size``. Paging rounds each allocation up to a whole page. Requests with
+  identical initial tokens can share the cache blocks for those tokens.
+- A low-rank update trains extra weights while the original weights stay frozen.
+  Sparse storage drops zeros but spends some of the savings on indices.
 
 Capacity counts each resident tensor once. ``calc_update_step_traffic`` counts it
 again each time the device reads or writes it. A checkpoint on disk has a separate
@@ -30,8 +30,8 @@ from ._units import _ensure_unit
 def optimizer_state_bytes(optimizer: str):
     """Return optimizer storage per trainable parameter, excluding gradients.
 
-    The optimizer carries information from step to step. Adam keeps a higher-precision weight
-    for small updates and tracks both the gradient and its square through moving averages.
+    Adam tracks moving averages of the gradient and its square. This budget also includes
+    a higher-precision copy of each weight so small updates can accumulate.
 
     Parameters
     ----------
@@ -174,8 +174,8 @@ def calc_activation_memory(
     hidden_dim : int
         Positive hidden width in elements.
     n_heads : int, optional
-        Positive attention-head count; required for strategy="none" and otherwise
-        unused.
+        Required for strategy="none". Other strategies check that the count is positive
+        if supplied but do not use it to size storage.
     precision_bytes : float, optional
         Positive bytes per activation element; default 2 scales the FP16 accounting.
     strategy : str, optional
@@ -196,9 +196,12 @@ def calc_activation_memory(
     A = ``34*S*B*H`` + ``5*N_heads*S**2*B`` for none,
     ``34*S*B*H`` for selective, and ``2*S*B*H`` for full.
 
-    Assumptions: Equal layer shapes and the FP16 saved-tensor convention of Korthikanti
-    et al. Selective recomputation discards attention matrices; full recomputation
-    retains layer inputs. Other precisions scale the Korthikanti terms uniformly.
+    Assumptions: Layers have the same shape. In the FP16 accounting of Korthikanti
+    et al., the linear term covers inputs and intermediates saved for projections,
+    normalization, feedforward layers, and dropout. Selective recomputation keeps
+    these tensors but discards the attention matrices. Full recomputation keeps
+    only layer inputs. Scaling all dense terms with precision also scales dropout
+    masks, even if the device stores them at the same size.
     In uncheckpointed tiled attention, the linear term scales with precision
     and each query row adds a running maximum and sum stored in FP32.
 
@@ -427,9 +430,8 @@ def calc_mla_cache_size(
 ):
     """Calculate resident Multi-Head Latent Attention cache storage.
 
-    The heads reconstruct keys and values from a shared compressed vector. The cache also
-    keeps the part of the key that encodes position, so compression alone cannot shrink the
-    whole entry.
+    The heads reconstruct keys and values from a shared compressed vector. Shrinking
+    that vector saves space, but the part of the key that encodes position stays the same size.
 
     Parameters
     ----------
@@ -632,7 +634,7 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     Parameters
     ----------
     mean_request_tokens : float
-        Positive mean resident tokens, at most max_seq_len.
+        Positive mean resident length, from fixed_tokens through max_seq_len.
     max_seq_len : int
         Positive cap on resident tokens per request.
     page_size_tokens : int, optional
@@ -651,8 +653,11 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     -----
     Equation: Without a constant prefix, ``E[pages] = (1-r**K)/(1-r)``, with
     r=exp(-p/mu), K=ceil(S_max/p). Allocation is ``p*E[pages]``, and waste is
-    1-mean/allocation. With F fixed tokens, the exponential describes the rest of the
-    request, and a page that starts before token F is always allocated.
+    1-mean/allocation. With F fixed tokens, the request always occupies ceil(F/p)
+    pages. The varying part must first fill any spare slots in those pages. If d
+    slots are spare, the next page contributes exp(-d/mu) to the expected count.
+    Multiply that contribution by r for each successive page through the cap.
+    Here p is the page size and mu is the scale of the uncapped exponential.
 
     Assumptions: Resident length is ``F + min(X, S_max - F)``. Fit the exponential tail X
     to the mean beyond F. When the mean equals F, round F up to whole pages.
@@ -832,7 +837,7 @@ def calc_kv_resident_fit(pool, bytes_per_sequence) -> int:
 
     Returns
     -------
-    int
+    Number of complete sequences that fit after converting both sizes to bytes.
         Whole sequence count; integer conversion equals floor for nonnegative ratios.
 
     Notes
@@ -1043,8 +1048,8 @@ def calc_update_step_traffic(weights, gradients, optimizer_state, activations):
 def calc_low_rank_update_params(in_dim: int, out_dim: int, rank: int) -> int:
     """Count trainable weights in a low-rank matrix update.
 
-    The update maps the input through a narrow intermediate vector. Training the projections
-    on either side avoids storing a trainable coefficient for every input and output pair.
+    The update maps the input through an intermediate vector. The projections on either
+    side save parameters only if their combined size is smaller than the original matrix.
 
     Parameters
     ----------

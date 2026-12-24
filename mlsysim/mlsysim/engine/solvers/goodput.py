@@ -73,10 +73,15 @@ class GoodputModel(ForwardModel):
         -----
         Equation: MPG = ``S*R*P``; losses are 1-S, ``S*(1-R)``, and ``S*R*(1-P)``.
         A factor's marginal point value is the product of the other two factors;
-        useful_rate = device_hour_rate / MPG.
+        raising that factor by d adds d times this product to MPG. ``ceiling_gain`` gives this
+        absolute gain and ``ceiling_ratio`` divides the proposed factor by its current value. A
+        useful hour takes 1/MPG offered hours or ``1/(R*P)`` scheduled hours. Thus useful_rate =
+        device_hour_rate / MPG. Removing runtime losses alone would raise MPG by a relative
+        fraction ``runtime_headroom = 1/R - 1``.
 
         Assumptions: factors have consecutive nested denominators. Positive factors
-        are required because costs and relative gains divide by them.
+        are required because costs and relative gains divide by them. Callers must check the
+        bounds. A fraction above one can yield a negative loss.
 
         Excludes: correlated responses to simultaneous interventions, capital costs,
         and forecasts of attainable ceilings. Inputs are supplied fractions.
@@ -160,7 +165,8 @@ class RuntimeGoodputModel(ForwardModel):
         mtbf : Quantity
             Positive mean time between job failures, convertible to hours.
         checkpoint_bytes : Quantity
-            Nonnegative bytes written and reloaded per checkpoint.
+            Positive checkpoint size in bytes. The interval calculation needs a positive write
+            time.
         recovery : object
             Recovery profile with positive ``checkpoint_write_bw_gbs`` and a
             ``cold_restart_time`` method returning time, including optional detection.
@@ -188,7 +194,9 @@ class RuntimeGoodputModel(ForwardModel):
         -----
         Equation: loss = startup/window + input_wait + checkpoint_waste
         + recovery_time/mtbf + ``preemption_rate*(lost_work + startup)``.
-        The effective interruption interval is 1/(1/mtbf + preemption_rate).
+        Either a failure or a preemption stops the job, so their rates add. Inverting the sum
+        gives the mean interruption interval, 1/(1/mtbf + preemption_rate). Only the alternative
+        checkpoint schedule uses it. The loss above uses the failure-only schedule.
 
         Assumptions: terms are small, disjoint first-order charges. The checkpoint
         term includes failure rework; the recovery term excludes that rework.

@@ -47,8 +47,9 @@ class ReliabilityModel(ForwardModel):
     **The method.** Add the failure rates of the parts that can stop a node, then add the
     rates across nodes. The reciprocal gives the mean time between failures (MTBF). A fleet
     can supply its own MTBF instead. The run length determines the chance of an
-    interruption. The Young-Daly interval balances writes against repeated work. Recovery
-    takes another bite out of the time left for training.
+    interruption. The Young-Daly interval balances writes against repeated work. Each failure
+    also costs a restart, so the time share spent restarting is the mean restart delay divided
+    by MTBF.
 
     **A worked case.** On ``Systems.Clusters.Research_256`` the MTBF is 146.5 hours. A
     24-hour run has a 15.1% chance of at least one interruption. With the default write and
@@ -100,7 +101,9 @@ class ReliabilityModel(ForwardModel):
         -----
         Equation: lambda_node = n_gpu / MTBF_gpu + n_nic / MTBF_nic + n_psu / MTBF_psu; M = 1 /
         (fleet.count * lambda_node), or ``fleet.mtbf_hours`` when the fleet declares it;
-        P(failure) = 1 - exp(-job_duration / M);
+        P(failure) = 1 - exp(-job_duration / M). A job of duration T expects T/M failures.
+        At a constant failure rate, exp(-T/M) is the chance of surviving the entire run.
+        Subtract it from one to get the chance of at least one failure.
         ``tau = sqrt(2 * checkpoint_time * M)``. Steady-state Young-Daly goodput is
         ``max(0, 1 - checkpoint_time / tau - tau / (2 * M) - recovery_time / M)``.
 
@@ -329,7 +332,9 @@ class CheckpointIntervalModel(ForwardModel):
     Short intervals cost more writes per hour. Long intervals cost more repeated steps
     because a failure erases half an interval of work on average. At the Young-Daly minimum
     the time shares for writing and repeating work match. A restart delay that costs the
-    same at every failure cannot shift that balance.
+    same at every failure cannot shift that balance. This approximation assumes writes are short
+    compared with the MTBF. If the proposed interval is shorter than a write, the schedule
+    cannot work.
 
     Use the pause visible to training as the write cost. Charging the entire transfer
     overstates the loss when storage writes continue alongside training.
@@ -425,7 +430,8 @@ class RecoveryBudgetModel(ForwardModel):
         -------
         RecoveryBudgetResult
             Phase and total restart times, failures/day, lost minutes/day, dimensionless day
-            share, and device-hours lost per day.
+            share, and device-hours lost per day. A day share above one means the estimated
+            restart periods cannot fit into the day.
 
         Notes
         -----

@@ -10,7 +10,7 @@ Which force estimate to use depends on what the motor does after contact.
   includes compression already present at release. For an unloaded spring, start with
   ``calc_transient_impact_force``, which also allows the other body to recoil.
 
-Away from contact, reflected inertia sets the torque needed to change acceleration. The
+Away from contact, reflected inertia sets the torque needed to accelerate the rotor. The
 blend functions spread a command change over time. The pendulum and spill estimates describe
 limits set by gravity. The voltage functions explain how a motor current surge can slow
 logic on a shared supply.
@@ -120,7 +120,7 @@ def calc_reflected_inertia(gear_ratio: float, rotor_inertia):
 
 
 def calc_seam_acceleration_torque_jump(gear_ratio: float, rotor_inertia, delta_accel):
-    """Calculate the rotor torque jump where motion segments meet.
+    """Calculate the jump in joint torque needed to accelerate the rotor at a segment boundary.
 
     Two motion segments can meet at the same position and speed yet demand different accelerations.
     The motor must change torque at that instant to accelerate the rotor at the new rate.
@@ -200,9 +200,9 @@ def calc_inverted_pendulum_fall_time(
     gravity : Quantity, optional
         Gravitational acceleration g (defaults to 9.80665 m/s^2).
     theta_0 : Quantity or float, optional
-        Initial angular perturbation from vertical (e.g. radians or degrees).
+        Positive initial tilt from vertical. Supply both angles or neither.
     theta_fall : Quantity or float, optional
-        User-selected fall angle greater than theta_0; it is not a certified recovery threshold.
+        Fall angle above theta_0. Both bare angles use radians. Use quantities for degrees.
 
     Returns
     -------
@@ -213,12 +213,10 @@ def calc_inverted_pendulum_fall_time(
     -----
     Equation:
 
-    Models bipedal/humanoid balance dynamics under gravity. The linearized dynamics
-    d^2 theta / dt^2 = (g / L) * theta yield the characteristic natural timescale:
-        tau_0 = sqrt(L / g)
-
-    If initial perturbation theta_0 and fall threshold theta_fall are given:
-        t_fall = tau_0 * ln(2 * theta_fall / theta_0)
+    Near vertical, gravity makes angular acceleration proportional to tilt.
+    The equation ``d^2 theta / dt^2 = (g / L) * theta`` gives the growth time
+    ``tau_0 = sqrt(L / g)``. For a fall from rest to a much larger angle,
+    ``t_fall = tau_0 * ln(2 * theta_fall / theta_0)``.
 
     Assumptions: The pendulum has positive length and gravity. The optional fall estimate
     assumes a small initial angle, zero angular velocity, and a much larger final angle.
@@ -275,8 +273,8 @@ def calc_inverted_pendulum_fall_time(
 def calc_voltage_droop(current, internal_resistance):
     """Calculate DC bus voltage droop across internal battery and cable resistance.
 
-    Motors and logic on a shared supply see the drop across the common wiring. A motor surge can
-    therefore lower the voltage at the processor even if its own current stays steady.
+    A motor surge increases the voltage drop across wiring shared with the processor.
+    A regulator can hold the processor voltage steady until its input falls too low.
 
     Parameters
     ----------
@@ -384,9 +382,9 @@ def calc_contact_yield_deadline(yield_force, stiffness, approach_velocity):
     -----
     Equation:
 
-    For an arm approaching a rigid fixture of stiffness k at constant velocity v,
-    contact force rises as F(t) = k * v * t. To prevent structural damage (F <= F_yield):
-        t_deadline = F_yield / (k * v)
+    At constant speed v, a spring of stiffness k develops force ``F(t) = k * v * t``.
+    It reaches the threshold at ``t_deadline = F_yield / (k * v)``. If the arm must stop
+    before then, allow for the distance it travels while braking.
 
     Assumptions: Positive approach speed stays constant while a positive linear stiffness
     accumulates force from zero.
@@ -544,8 +542,8 @@ def calc_alpha_power_gate_delay_stretch(
 def calc_reduced_mass(mass_a, mass_b):
     """Calculate the two-body reduced mass of a collision.
 
-    The contact force slows one body and speeds up the other. Both changes reduce the closing speed,
-    so the accelerations per unit force add.
+    The spring pushes the bodies in opposite directions. Both accelerations reduce their
+    closing speed, so the accelerations per unit force add.
 
     Parameters
     ----------
@@ -810,7 +808,7 @@ def calc_quintic_blend_duration(delta_torque, max_allowable_jerk):
     Notes
     -----
     Equation:
-        tau_blend >= (1.875 * |Delta_tau|) / jerk_max
+        ``tau_blend >= 1.875 * abs(delta_torque) / torque_rate_limit``
 
     Assumptions: The torque command follows a fixed-endpoint quintic smoothstep; the positive
     rate limit is a torque rate, despite the legacy jerk parameter name.
@@ -862,12 +860,11 @@ def calc_quasistatic_spill_acceleration(inner_radius, freeboard, gravity=None):
     Equation:
         tan(theta) = a / g ;  wall rise = R a / g ;  a_max = g h_f / R
 
-    Under steady acceleration the free surface settles perpendicular to the
-    effective gravity. Sloshing can overshoot this steady tilt, so the bound is
-    necessary, not sufficient.
+    The surface settles perpendicular to effective gravity. A short pulse may end before
+    the liquid reaches this tilt, and sloshing can lift it higher.
 
-    Assumptions: A positive-radius open vessel has positive freeboard and reaches a steady free-
-    surface tilt under positive gravity.
+    Assumptions: An upright cylindrical cup accelerates horizontally under constant gravity.
+    The bottom stays covered, so the surface tilts about its original center height.
 
     Excludes: Transient slosh, viscosity, vessel shape details, and a sufficient no-spill
     guarantee.
@@ -916,7 +913,7 @@ def calc_smoothstep_blend_window(change, rate_limit):
     Notes
     -----
     Equation:
-        T >= 1.875 |Delta u| / rate_max
+        ``T >= 1.875 * abs(change) / rate_limit``
 
     The smoothstep alpha(s) = 10 s^3 - 15 s^4 + 6 s^5 has peak slope
     d alpha / ds = 30/16 = 1.875 at s = 1/2, so a change Delta u spread over T
@@ -947,9 +944,10 @@ def calc_smoothstep_blend_window(change, rate_limit):
 
 
 def calc_coasting_contact_peak_force(contact_velocity, effective_mass, contact_stiffness, preload_force):
-    """Calculate peak spring force after drive removal at a contact tripwire.
+    """Calculate peak spring force as the arm coasts after drive removal.
 
-    Cutting power stops the motor from doing more work, but the moving arm still compresses the
+    Use the speed and force when the drive stops doing work. If it keeps pushing after
+    detection, the force can rise before release. The moving arm continues to compress the
     spring. Spring energy grows with the square of force, so the initial load and the motion
     contribute to the squared peak force.
 
@@ -973,8 +971,10 @@ def calc_coasting_contact_peak_force(contact_velocity, effective_mass, contact_s
     -----
     Equation:
 
-    Energy balance from the tripwire, where the spring already carries ``preload_force``:
-        F0^2 / (2k) + m v^2 / 2 = F_peak^2 / (2k)  =>  F_peak = sqrt(F0^2 + k m v^2)
+    At drive removal the spring already carries ``preload_force`` (F0). At peak compression,
+    the spring holds all the energy that the moving mass and spring shared at release.
+
+    ``F0^2 / (2k) + m v^2 / 2 = F_peak^2 / (2k)  =>  F_peak = sqrt(F0^2 + k m v^2)``
 
     With ``preload_force`` zero this is the unbraked transient force v sqrt(k m)
     (``calc_transient_impact_force``).
@@ -1038,12 +1038,10 @@ def calc_passive_compliance_stiffness_bound(
     -----
     Equation:
 
-    After the tripwire the arm keeps driving for the response latency, then stops at
-    ``arm_deceleration``; the stroke it drives is s = v t_r + v^2 / (2 a), and the force
-    rises by k s on top of the tripwire force:
-        F_trip + k s <= F_limit  <=>  k <= (F_limit - F_trip) / (v t_r + v^2 / (2 a))
+    The arm travels ``v t_r`` during the response delay and ``v^2 / (2 a)`` while braking
+    at constant deceleration a. Over the combined stroke s, the spring force rises by k s.
 
-    Returns (stiffness bound, driven stroke).
+    ``F_trip + k s <= F_limit  <=>  k <= (F_limit - F_trip) / (v t_r + v^2 / (2 a))``
 
     Assumptions: The arm keeps a positive speed during a nonnegative delay, then brakes at
     positive constant deceleration; a usable bound requires force_limit greater than

@@ -33,3 +33,8 @@ def test_symmetric_scale():
 def test_accumulator_headroom():
     # Count seven-squared products that fit up to the signed nine-bit ceiling.
     assert numerics.calc_accumulator_headroom(4, 9) == len(range(49, 256, 49))
+
+
+def test_accumulator_headroom_never_counts_an_overflowing_product():
+    # Two-bit operands reach at most 1, and a signed byte holds sums up to 127.
+    assert numerics.calc_accumulator_headroom(2, 8) == 127

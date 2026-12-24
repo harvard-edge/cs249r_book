@@ -1,13 +1,12 @@
-"""How much failure-free testing supports a claim about a robot's reliability.
+"""What operating hours and trial outcomes tell us about a robot's reliability.
 
 Start with the unit of observation. If a robot runs continuously, calc_empirical_testing_exposure
 gives the hours needed to bound events per hour. If each attempt either succeeds or fails,
 calc_clopper_pearson_lower_bound gives a lower bound on the chance of success. The rule of
 three gives a quick estimate for rare failures when every attempt succeeds.
 
-A mission connects these views through its duration. The shield calculation answers a
-separate question about the design. It counts hazards that get past the shield and hazards
-that the shield hardware introduces.
+An event model connects a mission's duration to its chance of failure. The shield model
+adds the rate of hazards that escape interception to the rate introduced by the hardware.
 """
 
 from __future__ import annotations
@@ -283,7 +282,7 @@ def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) 
     """Compute a Poisson upper event-rate estimate per failure-free trial.
 
     Each trial contributes equal exposure. The result bounds the mean event count per trial,
-    which can exceed a probability.
+    which can exceed one because a trial can contain several events.
 
     Parameters
     ----------
@@ -452,8 +451,11 @@ def calc_rule_of_three_bound(n_trials: int) -> float:
     Excludes: Exact binomial inference, small-sample probability clipping, and changing
     hazards.
 
-    The rounded form of ``calc_zero_failure_rate_upper_bound``; it overstates
-    the exact limit slightly. Source: Hanley and Lippman-Hand, JAMA 249(13), 1983.
+    The rule rounds the numerator of ``calc_zero_failure_rate_upper_bound`` upward,
+    so it slightly overstates the Poisson bound. For binary outcomes, use
+    ``calc_clopper_pearson_zero_failure_bound`` to bound success probability.
+
+    Source: Hanley and Lippman-Hand, JAMA 249(13), 1983.
 
     References
     ----------
@@ -516,16 +518,15 @@ def calc_rule_of_three_trials(target_lower_bound: float) -> float:
 def calc_zero_failure_mission_count(target_hazard_rate, mission_time, confidence: float = 0.95) -> float:
     """Estimate failure-free missions needed for a hazard-rate target.
 
-    A longer mission gives a hazard more time to occur. Multiplying rate by duration
-    approximates the chance of failure only when multiple events in a mission are unlikely.
+    A longer mission gives a hazard more time to occur. Only the total exposure counts, so the
+    answer is the hours from ``calc_empirical_testing_exposure`` divided by the mission length.
 
     Parameters
     ----------
     target_hazard_rate : Quantity
         Positive assumed constant hazard rate in inverse time.
     mission_time : Quantity
-        Positive duration per mission; rate times duration must lie in (0, 1) and should
-        be small.
+        Positive duration per mission.
     confidence : float, optional
         One-sided confidence in (0, 1), default 0.95.
 
@@ -536,36 +537,32 @@ def calc_zero_failure_mission_count(target_hazard_rate, mission_time, confidence
 
     Notes
     -----
-    Equation: missions = log(1-confidence) / ``log(1-target_hazard_rate*mission_time)``.
+    Equation: missions = ``-log(1-confidence) / (target_hazard_rate * mission_time)``.
 
-    Assumptions: Independent identical missions with Bernoulli failure probability
-    approximated by rate times duration.
+    Assumptions: Independent identical missions and a hazard rate that stays constant in
+    each, so a mission passes with probability ``exp(-rate*time)``.
 
-    Excludes: The exact Poisson mission probability ``1-exp(-rate*time)``, dependence,
-    changing mission exposure, and safety certification.
+    Excludes: Dependence between missions, changing exposure, and safety certification.
 
-    Each mission of length t fails with probability lambda t (small); n clean
-    missions bound it when (1 - lambda t)^n = 1 - C:
-
-        n = ln(1 - C) / ln(1 - lambda t)
-
-    Unrounded; at small lambda t it approaches the exposure wall divided by t.
+    At 0.01 events per hour and the default confidence, 300 one-hour missions are enough.
 
     References
     ----------
-    Derivation: Invert ``(1-p_mission)**missions`` = 1-confidence after approximating
-    p_mission by ``rate*duration``.
+    Derivation: Set the chance that every mission passes, ``exp(-rate*time)**missions``,
+    equal to 1-confidence and solve for missions.
 
     Examples
     --------
     >>> from mlsysim.physics.robotics.assurance import calc_zero_failure_mission_count
+    >>> import math
     >>> from mlsysim.core.units import ureg
     >>> n = calc_zero_failure_mission_count(0.01 / ureg.hour, 1 * ureg.hour)
-    >>> assert n > 0
+    >>> math.ceil(n)
+    300
     """
     if not (0.0 < confidence < 1.0):
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
-    p_mission = (target_hazard_rate * mission_time).to("").magnitude
-    if not (0.0 < p_mission < 1.0):
-        raise ValueError("target_hazard_rate * mission_time must lie in (0, 1).")
-    return math.log1p(-confidence) / math.log1p(-p_mission)
+    exposure = (target_hazard_rate * mission_time).to("").magnitude
+    if not exposure > 0:
+        raise ValueError("target_hazard_rate * mission_time must be positive")
+    return -math.log1p(-confidence) / exposure

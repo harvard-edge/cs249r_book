@@ -46,7 +46,8 @@ def calc_receptive_field(layers: int, kernel: int) -> int:
 
     References
     ----------
-    Derivation: R = 1 + L (K - 1).
+    Derivation: Adjacent outputs look at windows offset by one pixel. Combining K
+    such windows adds K - 1 pixels to the span at each layer.
 
     Examples
     --------
@@ -99,7 +100,10 @@ def calc_separable_cost_fraction(kernel: int, out_channels: int) -> float:
 
     A dense filter repeats spatial work for every output channel. A depthwise filter does that
     work once per input channel. The remaining pointwise operation mixes channels at each pixel
-    without looking at neighboring pixels.
+    without looking at neighboring pixels. The depthwise pass costs the reciprocal of
+    the output channel count as a fraction of dense work. The pointwise pass costs the
+    reciprocal of the kernel area. If those fractions sum to more than one, separating
+    the passes adds work.
 
     Parameters
     ----------
@@ -181,9 +185,9 @@ def calc_resnet_bottleneck_macs(
 ) -> dict:
     """Count convolution and classifier MACs in a bottleneck ResNet.
 
-    Each output pixel needs a dot product for every output channel. Moving the stride to the
-    spatial filter leaves the first channel reduction working on the larger image, so it
-    performs more multiply-adds.
+    Each output pixel needs a dot product for every output channel. In blocks that
+    downsample, moving the stride to the spatial filter makes the first channel
+    reduction run on the larger image. Blocks that preserve resolution cost the same.
 
     Parameters
     ----------

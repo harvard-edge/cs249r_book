@@ -91,6 +91,9 @@ Release body. Omit any section that has no entries for a given release.
 - `ServingModel` rejects cached or chunked prefill with bidirectional attention;
   `TargetMaskModel` rejects a response with no token before it; `ModelCallModel`
   rejects negative token counts; `Engine.solve` explains a string argument.
+- `HierarchicalAllReduceModel` rejects a single GPU; `calc_sprt_boundaries`
+  rejects error rates that make its boundaries cross;
+  `calc_break_even_acceptance` rejects a policy that never succeeds.
 - `import mlsysim` parses its notation files with libyaml when available.
 
 ### CLI
@@ -119,6 +122,11 @@ Release body. Omit any section that has no entries for a given release.
 
 These corrections change results:
 
+- `calc_zero_failure_mission_count` counts missions from their total exposure
+  under a constant hazard rate. Its rare-event approximation asked for one
+  mission too few in some plans: 299 instead of 300 at 0.01 failures per hour.
+- `calc_accumulator_headroom` stops at the largest signed sum. It counted one
+  product too many when the products filled the register exactly.
 - `ServingCapacityModel` reports a deployment infeasible when one request at
   `max_seq_len` does not fit on a replica, and rejects an `output_tokens`
   longer than the request.

@@ -72,8 +72,9 @@ class PerformanceProfile(BaseModel):
     """Joules over the full batch latency, summed across accelerators in a model-parallel replica.
     The magnitude is NaN when device power is unavailable."""
     memory_footprint: Quantity
-    """Resident storage in bytes on one accelerator. Inference counts weights. Training adds the
-    state modeled for the workload."""
+    """Resident bytes on one accelerator. Inference counts weights. Training uses the workload’s
+    training_memory method when available. The fallback omits saved activations, so a larger
+    batch can appear to fit even when those activations would fill the device."""
     peak_flops_actual: Quantity
     """Compute ceiling in FLOP/s after applying the selected precision and assumed efficiency."""
     peak_bw_actual: Quantity
@@ -97,8 +98,8 @@ class PerformanceProfile(BaseModel):
     """Bytes of modeled footprint above device capacity, or None when the footprint fits or the
     device (an execute-in-place MCU) has no host tier to spill into."""
     offload_effective_bw: Optional[Quantity] = None
-    """Effective bytes/s for batch traffic split across resident and spilled storage, or None when
-    the footprint fits."""
+    """Effective bytes/s across device and host memory. None means the footprint fits or the
+    device has no modeled host offload path."""
     overhead_dominated: bool = False
     """True when dispatch and framework overhead together exceed both roofline timing terms."""
 
@@ -286,8 +287,9 @@ class Engine:
             shard under ZeRO-3) are checked against flash and the mutable
             state the step writes against SRAM, each reported separately.
         activation_recomputation : bool, default: False
-            Recompute a forward pass during training: four rather than three
-            forward-equivalent work units, paired with full activation recompute.
+            Count one forward pass and approximate backpropagation as two more,
+            one for input gradients and one for weight gradients. Enable recomputation
+            to rebuild discarded activations with another forward pass.
         activation_bytes_per_sample : Quantity, optional
             Explicit per-sample forward activation read+write bytes, overriding
             ``model.activation_traffic_bytes``. Scaled by pass count in training.
@@ -331,16 +333,19 @@ class Engine:
         Without host offload, ``T_mem = M_traffic / BW``. With host offload, the
         resident fraction ``f_res = M_cap / M_footprint`` uses HBM bandwidth and
         spilled fraction ``1 - f_res`` uses ``min(BW_HBM, BW_PCIe)``, giving
-        ``T_mem = M_traffic * (f_res / BW_HBM + (1 - f_res) / BW_offload)``.
+        ``T_mem = M_traffic * (f_res / BW_HBM + (1 - f_res) / BW_offload)``. This splits traffic
+        in proportion to storage and adds transfer times. It can overstate the delay if
+        frequently read weights stay local or the transfers overlap.
 
         Assumptions: architecture-derived activation traffic follows
         ``Workload.activation_traffic_bytes`` (feature-map read+write for CNNs,
         residual-stream sublayer traffic for Transformers/SSMs). For mixture-of-experts
         workloads, W includes all resident experts. A routed step that fetches
         only its selected experts can transfer fewer bytes. Compute and memory
-        bounds overlap ideally. Power is TDP times an idle-plus-HFU model with
-        fractions in ``engine.calibration``. Missing TDP yields a NaN joule
-        quantity in Python and null in the serialized energy field.
+        bounds overlap ideally. Average power is TDP times ``idle_fraction + dynamic_fraction *
+        HFU``, with fractions from ``engine.calibration``. The device draws idle power even
+        while arithmetic units wait for data. Multiply watts by batch time in seconds to get
+        joules. Missing TDP yields a NaN joule quantity in Python and null in serialized output.
 
         Excludes: gradient and optimizer-state memory traffic in training (see
         ``physics.calc_update_step_traffic``), which can make a small-batch step
@@ -607,8 +612,8 @@ class Engine:
 
         # Energy estimate (energy-proportional model)
         # Consistent with SustainabilityModel: 30% idle + 70% * utilization.
-        # Utilization is HFU (the silicon's actual busy fraction, including
-        # recompute work); identical to MFU when recomputation is off.
+        # HFU measures the share of peak arithmetic throughput, including
+        # recomputation. HFU equals MFU when recomputation is off.
         # Source: Barroso & Hölzle (2007), "The Case for Energy-Proportional Computing"
         if hardware.tdp is not None:
             validate_nonnegative(hardware.tdp, "tdp")
@@ -680,8 +685,8 @@ class Engine:
 
         Assumptions: every point uses generic inference and the same efficiency;
         input order determines result order. A device with a precision list skips
-        formats absent from that list. OOMError alone is caught; invalid
-        parameters and other errors still propagate.
+        formats absent from that list before validation. For calls that reach solve, the sweep
+        catches only OOMError. Other exceptions propagate.
 
         Excludes: training configuration sweeps, optimization, queueing, measured
         hardware execution, and a record of omitted infeasible configurations.

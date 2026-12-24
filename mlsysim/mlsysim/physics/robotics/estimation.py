@@ -38,7 +38,7 @@ def calc_scalar_kalman_update(prior_variance, measurement_variance):
 
     Notes
     -----
-    Equation: gain = P / (P + R); posterior = (1 - gain) * P.
+    Equation: ``gain = P/(P+R)`` and ``posterior = P*R/(P+R)``.
 
     Assumptions: A scalar direct observation with independent prior and measurement
     errors.
@@ -46,9 +46,9 @@ def calc_scalar_kalman_update(prior_variance, measurement_variance):
     Excludes: State propagation, cross-covariance, bias, and covariance consistency
     checks.
 
-    The implementation converts both variances to the prior's unit and evaluates
-    the posterior as P R / (P + R), scaled by the larger variance. This retains
-    the smaller uncertainty even when the computed gain rounds to one.
+    In exact arithmetic the posterior variance is also ``(1 - gain)*P``. A rounded gain
+    of one would erase the remaining uncertainty. The function instead scales both
+    variances by the larger one after converting them to the same unit.
 
     Source: Kalman (1960), Trans. ASME J. Basic Eng. 82(1); Thrun, Burgard,
     and Fox, Probabilistic Robotics (2005), Table 3.1, in one dimension.
@@ -102,22 +102,26 @@ def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_densit
     Returns
     -------
     dict
-        Heading errors (``heading_noise`` and ``heading_bias``) in degrees and position errors
-        (``position_noise`` and ``position_bias``) in millimeters.
+        ``heading_noise`` and ``position_noise`` are standard deviations. The constant
+        biases produce signed offsets ``heading_bias`` and ``position_bias``. Heading uses
+        degrees and position uses millimeters.
 
     Notes
     -----
     Equation: heading_noise = ``N_g*sqrt(T)``; heading_bias = ``b_g*T``; position_noise =
-    ``N_a*sqrt(T**3/3)``; position_bias = ``b_a*T**2/2``. Evaluating directly on
-    one-sided datasheet noise densities ``N_g`` and ``N_a`` gives a conservative
-    ``sqrt(2)`` upper bound relative to the IEEE Std 952 two-sided PSD convention
-    (``q_c = N_1**2 / 2``).
+    ``N_a*sqrt(T**3/3)`` and position_bias = ``b_a*T**2/2``.
+
+    The formulas use the supplied densities directly. Under the IEEE Std 952 two-sided
+    PSD convention (``q_c = N_1**2 / 2``), divide a one-sided amplitude noise density
+    by ``sqrt(2)`` before calling. Skipping this step inflates each standard deviation
+    by that factor. Individual errors can exceed either estimate.
 
     Assumptions: White independent rate/acceleration noise and constant biases over the
     interval.
 
     Excludes: Gravity projection from attitude errors, bias drift, cross-axis coupling,
-    and sensor fusion.
+    and sensor fusion. A small tilt error can make gravity look like sustained horizontal
+    acceleration, so position can drift even while the robot stands still.
 
     Source: Woodman, "An introduction to inertial navigation," University of
     Cambridge Computer Laboratory Tech. Rep. UCAM-CL-TR-696 (2007), Secs. 4.2
@@ -125,6 +129,11 @@ def calc_inertial_coast_errors(gyro_noise_density, gyro_bias, accel_noise_densit
 
     References
     ----------
+    Independent gyro errors add variance in proportion to elapsed time. An acceleration
+    error at time u changes velocity for the remaining ``T - u`` seconds. Its contribution
+    to position variance carries the squared weight ``(T - u)**2``. Integrating that weight
+    over the interval gives ``T**3/3``. Take the square root to get the noise multiplier.
+
     Derivation: Integrate constant biases and white-noise covariance over time; Woodman
     (2007), UCAM-CL-TR-696, Sections 4.2 and 4.3, supplies the existing inertial-
     navigation context.
@@ -183,8 +192,9 @@ def calc_belief_error_bound(initial_error, growth_rate, elapsed, growth_accelera
     Excludes: Measurement updates, correlated error cancellation, and proof that supplied
     allowances are bounds.
 
-    ``v`` bounds the unobserved velocity and ``a`` the disturbance
-    acceleration; a growth law bounded by a speed alone has ``a = 0``.
+    Let ``v`` bound the initial velocity error and ``a`` bound how fast it can grow.
+    At time t the velocity error is at most ``v + a*t``. If the speed bound already
+    covers the whole interval, omit the acceleration term.
 
     Source: kinematics of a bounded disturbance (displacement under a
     velocity bound plus a constant-acceleration bound).
@@ -236,8 +246,8 @@ def calc_quadratic_invalidation_horizon(initial_error, growth_rate, growth_accel
 
     Notes
     -----
-    Equation: Solve ``a*t**2/2`` + ``v*t`` + initial_error - error_limit = 0 for its nonnegative
-    root.
+    Equation: Return zero if the initial error already meets or exceeds the limit.
+    Otherwise solve ``initial_error + v*t + a*t**2/2 = error_limit`` for positive t.
 
     Assumptions: Monotone scalar error growth; zero acceleration uses the linear horizon.
 

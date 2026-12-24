@@ -57,14 +57,16 @@ def calc_action_chunk_streaming_amortization(
     -------
     dict
         Fields: t_stream, f_single, tau_step, f_waypoint_equivalent,
-        f_effective (legacy alias), b_sustained. Times are milliseconds, rates
+        f_effective (same rate), b_sustained. Times are milliseconds, rates
         are hertz, and sustained bandwidth is GB/s.
 
     Notes
     -----
     Equation: t = M / (BW eta); waypoint time = t / H.
 
-    Under memory-bandwidth bound autoregressive weight streaming:
+    A decoder that streams the weights again for each waypoint needs more bandwidth.
+    Here the entire chunk shares a single read::
+
         t_stream = M_weights / (BW_peak * eta_bus)
         f_single = 1 / t_stream
         tau_step = t_stream / H
@@ -72,8 +74,8 @@ def calc_action_chunk_streaming_amortization(
 
     The waypoint-equivalent rate is an accounting ratio, not the rate at which
     the model observes the world or generates a fresh action chunk. Decoder
-    work and other inference costs are excluded. ``f_effective`` is retained
-    as a legacy alias for callers of this function.
+    work and other inference costs are excluded. ``f_effective`` equals
+    ``f_waypoint_equivalent``.
 
     Assumptions: One weight read per chunk and a positive caller-supplied sustained-bandwidth
     fraction. The default fraction is an assumption.
@@ -168,7 +170,7 @@ def calc_chunk_renewal_schedule(
         T_open     = T_r + t_infer                  (maximum age before the next result)
         h_min      = ceil(T_open / Delta t)         (setpoints that bridge one renewal)
         T_span     = H * Delta t                    (motion one chunk supplies)
-        n_overlap  = floor(H / n)                   (chunks that cover one step)
+        n_overlap  = floor(H / n)                   (minimum scheduled coverage)
 
     T_open is the worst sampling-phase wait plus inference, before transport
     and admission delays. n_overlap = floor(H / n) is the minimum steady-state
@@ -184,8 +186,8 @@ def calc_chunk_renewal_schedule(
 
     References
     ----------
-    Derivation: Count grid intervals covered by renewal and inference; floor H/n counts complete
-    overlapping chunks.
+    Derivation: Each renewal shifts the chunk by n steps. Only complete groups of n
+    steps in H contribute to the minimum coverage.
 
     action chunking and temporal ensembling from Zhao et al., "Learning
     Fine-Grained Bimanual Manipulation with Low-Cost Hardware" (ACT), RSS 2023,
@@ -319,7 +321,7 @@ def calc_watchdog_lease_bound(
     Returns
     -------
     dict
-        Fields: t_total_delay_max, t_lease_max (legacy alias), d_brake,
+        Fields: t_total_delay_max, t_lease_max (same budget), d_brake,
         d_drift_allowable. Delay values are milliseconds and distances are meters.
 
     Notes
@@ -334,8 +336,7 @@ def calc_watchdog_lease_bound(
 
     The returned ceiling includes every pre-brake delay. A chosen watchdog
     lease must be shorter after reserving detection, command delivery, and
-    brake-onset time. ``t_lease_max`` is retained as a legacy alias for the
-    ideal total ceiling, not a safe standalone lease setting.
+    brake-onset time. ``t_lease_max`` equals ``t_total_delay_max``.
 
     Assumptions: Constant positive speed during the delay followed by constant positive
     deceleration. The caller supplies the achievable deceleration.
@@ -405,7 +406,7 @@ def calc_phase_lag_total(
         Command transport delay to the actuator tau_bus (default 0).
     phase_allowance : Quantity, optional
         Phase erosion the design allows at crossover (angle). When given, the
-        allowed delay, the delay margin, and the highest supported crossover
+        allowed delay, the delay margin, and the crossover at the phase limit
         are also returned.
 
     Returns
@@ -420,8 +421,9 @@ def calc_phase_lag_total(
     -----
     Equation: tau = T_s/2 + tau_compute + tau_bus; phase = 2 pi f_c tau.
 
-    A zero-order hold behaves in the baseband like a pure delay of half a
-    sample period. A controller that outputs its command some time after it
+    A zero-order hold keeps the command constant between samples. In the baseband
+    its phase lag equals that of a half-period delay. We ignore the loss of gain
+    at higher frequencies. A controller that computes a command after it
     samples adds that compute delay, and a command that reaches the actuator
     one bus cycle later adds the transport delay. A pure delay tau removes
     phase omega * tau at every frequency, so near crossover:
@@ -429,8 +431,8 @@ def calc_phase_lag_total(
         tau_total   = T_s / 2 + tau_comp + tau_bus
         dphi_total  = 2 * pi * f_c * tau_total              (radians)
 
-    Given a phase allowance dphi_allow, the largest total delay the loop can
-    absorb, and the highest crossover a given total delay supports, are
+    The phase allowance alone gives these limits. Check the sampling rate and
+    plant response separately before choosing a crossover.
 
         tau_allow   = dphi_allow / (2 * pi * f_c)
         f_c,max     = dphi_allow / (2 * pi * tau_total)
@@ -677,8 +679,9 @@ def calc_canfd_bus_utilization(
         t_total   = n_frames * t_frame
         rho       = t_total / cycle_time
 
-    rho <= 1 is only a necessary condition: non-preemptive blocking, competing
-    frames, and error retransmissions still need a response-time analysis.
+    When rho exceeds one, the chosen frame budget exceeds the cycle. Actual frames
+    may still fit if they need fewer stuffing bits. Even when the budget fits, check
+    blocking, competing frames, and retransmissions in a response-time analysis.
 
     Assumptions: One serial bus, identical frame lengths, positive rates/cycle, and the chosen
     frame-stuffing policy.
@@ -755,7 +758,7 @@ def calc_ethercat_cycle_time(
     baud_rate : Quantity, optional
         Fast Ethernet line rate (default 100.0 Mbps).
     header_bytes : int, optional
-        Standard Ethernet preamble, SFD, MAC, EtherCAT header, FCS bytes (default 64 bytes).
+        Combined framing and protocol overhead. The default assumes 64 bytes.
     hop_delay : Quantity, optional
         Per-node ASIC hardware processing forwarding delay (default 0.6 us).
     cycle_time : Quantity, optional
@@ -771,7 +774,7 @@ def calc_ethercat_cycle_time(
     -----
     In an EtherCAT daisy-chain ring, a single standard Ethernet frame passes through all
     slave ESCs (EtherCAT SubDevice Controllers). Each node processes and injects PDO data
-    on-the-fly with hardware forwarding latency hop_delay (typically 0.6 us).
+    as the frame passes. Use the hardware forwarding delay for ``hop_delay``.
 
     Equation:
         total_frame_bytes = header_bytes + (num_axes * bytes_per_axis)
@@ -781,8 +784,9 @@ def calc_ethercat_cycle_time(
         rho = t_cycle_total / cycle_time
         t_margin = cycle_time - t_cycle_total
 
-    Assumptions: One frame carries all supplied process data; each node adds the same forwarding
-    delay. Positive rates/cycle and nonnegative overheads are caller requirements.
+    Assumptions: Each node adds the same delay. Check that all process data fit in one
+    permitted frame. Each additional frame incurs its own overhead and forwarding time.
+    Supply positive rates and cycle time and nonnegative overheads.
 
     Excludes: Extra frames, synchronization jitter, competing traffic, and a sufficient
     schedulability or safety guarantee.
@@ -853,13 +857,12 @@ def calc_response_time_bound(wcet, blocking, interference, deadline=None):
     -----
     Equation: R = C + B + I; margin = D - R.
 
-    ``wcet`` (C) is the task's worst-case execution time, ``blocking`` (B) the
-    longest section in which lower-priority code keeps it from running, and
-    ``interference`` (I) the higher-priority work that preempts it inside one
-    response window. The bound holds only as far as each term is itself a
-    bound: a measured execution time can refute a declared C but never
-    establish it. With a ``deadline`` D, the margin D - R and the largest
-    blocking that still meets D (D - C - I) are returned as well.
+    ``wcet`` (C) bounds the task's own execution time. A measurement can disprove this
+    bound but cannot establish it. ``blocking`` (B) covers all delays from lower-priority
+    work. The longest such delay suffices only if the task can block at most once.
+    ``interference`` (I) covers higher-priority work that delays the start or interrupts
+    execution. A negative blocking budget ``D - C - I`` means the supplied bounds exceed
+    the deadline even without blocking.
 
     Assumptions: The three supplied terms are valid bounds for the same response window.
 
@@ -1126,8 +1129,9 @@ def calc_delay_phase_margin_ceiling(phase_margin, crossover):
     frequency, so at the gain crossover omega_c it spends the nominal margin
     PM (radians) at tau_max.
 
-    Assumptions: A pure delay preserves gain, and the supplied crossover/margin describe the nominal
-    loop.
+    Check each gain crossover. Another may exhaust its margin at a shorter delay.
+
+    Assumptions: A pure delay preserves gain. The crossover and margin describe the nominal loop.
 
     Excludes: Robustness to plant uncertainty and certification of closed-loop safety.
 

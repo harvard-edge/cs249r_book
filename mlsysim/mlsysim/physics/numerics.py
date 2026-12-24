@@ -7,7 +7,7 @@ to see how a growing sum can stop changing even as the additions continue.
 Integer quantization uses equally spaced points within each block. Start with
 ``calc_affine_scale`` to set the spacing and ``calc_zero_point`` to place zero.
 Then follow a value through ``calc_quantize`` and ``calc_dequantize``. The last helpers
-count the storage for a shared scale and the products an accumulator can hold.
+estimate the storage per weight and how long a sum of products can grow.
 """
 
 from __future__ import annotations
@@ -46,7 +46,10 @@ def calc_float_range(exponent_bits: int, fraction_bits: int):
 
     References
     ----------
-    Derivation: Binary positional notation with reserved zero and top exponents.
+    Derivation: Subtracting the bias from the first and last normal exponent fields
+    gives ``1-b`` and ``b``. Setting every fraction bit gives a significand one fraction
+    step below two. Subnormals keep the smallest normal exponent but drop the leading
+    one, so the smallest value uses only the last fraction bit.
 
     Examples
     --------
@@ -117,7 +120,7 @@ def calc_int_max(bits: int) -> int:
     Parameters
     ----------
     bits : int
-        Integer code width in bits; at least two for signed maxima, otherwise one.
+        Signed width in bits. At least two bits are needed to store a positive value.
 
     Returns
     -------
@@ -237,12 +240,10 @@ def calc_float_spacing(value: float, exponent_bits: int, fraction_bits: int) -> 
     Excludes: Directional distances to neighbors at binade boundaries.
 
     A positive normal number in the binade ``[2^E, 2^(E+1))`` has spacing ``2^(E - f)``.
-    Below the smallest normal the spacing stays at the subnormal step. A
-    perturbation smaller than half the distance to the neighbor in that
-    direction rounds back to an exactly representable value under nearest
-    rounding, away from midpoint ties. At a binade boundary the upward and
-    downward distances differ; the spacing returned here must not be used as
-    a direction-independent rounding threshold.
+    At a positive power of two the gap above usually exceeds the gap below. At the
+    smallest normal value both gaps equal the subnormal step. For rounding, use the
+    gap in the direction of the update. Outside the finite range in ``calc_float_range``,
+    the formula still gives a grid spacing even though no such values can be stored.
 
     References
     ----------
@@ -264,8 +265,9 @@ def calc_float_spacing(value: float, exponent_bits: int, fraction_bits: int) -> 
 def calc_repeated_add(start: float, update: float, repeats: int, exponent_bits: int, fraction_bits: int):
     """Trace repeated additions with format rounding after each step.
 
-    If an update moves a weight less than halfway to the next stored value, rounding erases the
-    update. Repeating it never builds up the missing change.
+    The machine rounds the update before adding it. If that step moves the stored weight
+    less than halfway to its neighbor, the sum rounds back to the same weight every time.
+    At the midpoint the even significand wins.
 
     Parameters
     ----------
@@ -419,7 +421,7 @@ def calc_int_levels(bits: int) -> int:
     Parameters
     ----------
     bits : int
-        Integer code width in bits; at least two for signed maxima, otherwise one.
+        Code width in bits, at least one.
 
     Returns
     -------
@@ -459,7 +461,7 @@ def calc_affine_scale(alpha: float, beta: float, bits: int) -> float:
     beta : float
         Upper clipping endpoint, greater than alpha.
     bits : int
-        Integer code width in bits; at least two for signed maxima, otherwise one.
+        Code width in bits, at least one.
 
     Returns
     -------
@@ -500,7 +502,7 @@ def calc_symmetric_scale(max_abs: float, bits: int) -> float:
     max_abs : float
         Positive largest absolute represented value.
     bits : int
-        Integer code width in bits; at least two for signed maxima, otherwise one.
+        Signed width in bits. At least two bits are needed to store a positive value.
 
     Returns
     -------
@@ -530,8 +532,9 @@ def calc_symmetric_scale(max_abs: float, bits: int) -> float:
 def calc_zero_point(alpha: float, scale: float, qmin: int = 0):
     """Locate the integer code representing zero on an affine grid.
 
-    Count the steps from the lower clipping limit to zero. Rounding that distance puts zero on a
-    code but can shift the represented endpoints.
+    Count the steps from the lower clipping limit to zero. Rounding the offset can shift
+    the represented endpoints. If the range excludes zero, the resulting code can fall
+    outside the available interval.
 
     Parameters
     ----------
@@ -560,7 +563,8 @@ def calc_zero_point(alpha: float, scale: float, qmin: int = 0):
 
     References
     ----------
-    Derivation: Solve ``alpha+scale*(code-qmin)``=0 and round the resulting offset.
+    Derivation: Solve ``alpha + scale*(code - qmin) = 0`` for the offset, round it,
+    then add the lowest code.
 
     Examples
     --------
@@ -697,11 +701,11 @@ def calc_block_bits_per_weight(block_weights: int, code_bits: int, scale_bits: i
 
 
 def calc_accumulator_headroom(operand_bits: int, accumulator_bits: int) -> int:
-    """Estimate accumulator headroom for products of maximum positive operands.
+    """Count how many worst-case products an accumulator can sum before it overflows.
 
-    The estimate divides the distance to the sign bit by the product of the largest positive
-    operands. The most negative operand has greater magnitude, so its square can exhaust the
-    register sooner.
+    A dot product adds many products into one register. The count divides the largest signed
+    sum by the product of the two largest positive operands. Symmetric quantization leaves out
+    the most negative operand, whose square is larger and would exhaust the register sooner.
 
     Parameters
     ----------
@@ -713,23 +717,23 @@ def calc_accumulator_headroom(operand_bits: int, accumulator_bits: int) -> int:
     Returns
     -------
     int
-        Approximate number of positive-maximum products fitting the sign-bit budget.
+        Products of two maximum positive operands that fit without overflow.
 
     Notes
     -----
-    Equation: headroom = ``2**(accumulator_bits-1)`` // ``(2**(operand_bits-1)-1)**2``.
+    Equation: headroom = floor(``(2**(accumulator_bits-1) - 1) / (2**(operand_bits-1) - 1)**2``).
 
-    Assumptions: The budget extends to the power of two just above the signed maximum.
+    Assumptions: Operands are symmetric signed integers and every product is the largest.
 
-    Excludes: Negative minimum operands, bias terms, and an exact overflow-safe count.
+    Excludes: The most negative operand and a bias term already in the register.
 
     References
     ----------
-    Derivation: Divide the modeled accumulation budget by one maximum positive product.
+    Derivation: Divide the largest signed sum by the largest positive product and round down.
 
     Examples
     --------
     >>> calc_accumulator_headroom(4, 8)
     2
     """
-    return 2 ** (accumulator_bits - 1) // calc_int_max(operand_bits) ** 2
+    return calc_int_max(accumulator_bits) // calc_int_max(operand_bits) ** 2

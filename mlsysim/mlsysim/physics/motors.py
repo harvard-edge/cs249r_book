@@ -1,9 +1,9 @@
-"""How long can a motor deliver the torque a joint needs, and how fast can it turn?
+"""How a motor heats under load and how winding resistance limits its speed.
 
-Start with ``calc_first_order_temperature`` for a sustained load. Its inverse gives
-the time to a temperature limit. For repeated pulses, use ``calc_periodic_burst_peak_rise``
-to include heat left from earlier pulses. Hot copper raises resistance, which reduces
-the voltage available to turn the motor.
+Start with ``calc_first_order_temperature`` for a steady load with known equilibrium
+temperature. Its inverse gives the time to a temperature limit. For repeated pulses,
+``calc_periodic_burst_peak_rise`` takes the power dissipated as heat and includes heat
+left from earlier pulses. Hot copper raises resistance, leaving less voltage for back EMF.
 
 The gearing functions compare joint acceleration across gear ratios. At contact,
 ``calc_contact_force_rate`` translates approach speed into the rate at which force rises.
@@ -98,7 +98,7 @@ def calc_first_order_temperature(elapsed, start, asymptote, time_constant):
     Assumptions: one uniform thermal state, constant thermal resistance and
     capacitance, and a constant heat input during the interval.
     Excludes: spatial gradients, changing cooling conditions, and temperature-dependent
-    losses. Valid time and time-constant ranges are caller obligations.
+    losses. The function rejects negative elapsed time and nonpositive time constants.
 
     References
     ----------
@@ -204,7 +204,9 @@ def calc_periodic_burst_peak_rise(power, thermal_resistance, on_time, period, ti
     Equation: delta_T_peak = P theta * (1 - exp(-t_on/tau)) /
     (1 - exp(-period/tau)).
     Assumptions: periodic square-wave heat input, zero heat input in the off
-    interval, and constant thermal properties; input ranges are caller obligations.
+    interval, and constant thermal properties. The function checks pulse timing after
+    dividing by the time constant. Supply a positive time constant and thermal resistance
+    and nonnegative heating power.
     Excludes: transient startup cycles, changing ambient temperature, and separate
     thermal states for windings, housing, and coolant.
 
@@ -232,7 +234,10 @@ def calc_voltage_limited_speed(torque, torque_constant, terminal_resistance, sup
     """Estimate brushless-motor speed at the available terminal voltage.
 
     More torque requires more current. The winding then takes a larger share of the supply
-    voltage, leaving less for the back EMF that rises with speed.
+    voltage, leaving less for the back EMF that rises with speed. In a balanced motor,
+    the equivalent star winding has half the measured terminal resistance per phase.
+    The voltage difference between phases has a peak sqrt(3) times the phase peak.
+    Together these give the sqrt(3)/2 factor below.
 
     Parameters
     ----------
@@ -326,7 +331,7 @@ def calc_inertia_matched_ratio(load_inertia, rotor_inertia) -> float:
 
 
 def calc_peak_normalized_response(ratio: float) -> float:
-    """Evaluate a response normalized to its peak at unit ratio.
+    """Calculate the fraction of peak joint acceleration at a chosen gear ratio.
 
     For a geared joint, divide the chosen reduction by the inertia-matched reduction.
     Reciprocal ratios give the same fraction of peak acceleration.

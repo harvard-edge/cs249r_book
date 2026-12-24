@@ -54,9 +54,9 @@ class DSE:
     keeping each batch within a deadline?
 
     **The method.** Try every combination of the supplied choices. The caller
-    supplies a function that scores one combination. Discard failed feasibility
-    checks, unusable scores, and designs that miss any limit. Rank the rest by
-    the objective. Equal scores keep the order in which the designs were tried.
+    supplies the scoring function. Reject designs that fail feasibility or miss a limit. Skip
+    missing, Boolean and NaN scores. Infinite scores can win, so filter them in the evaluator if
+    they signal failure. Rank by objective, keeping trial order for ties.
 
     **A worked case.** Use SystemEvaluator for ResNet50 on an H100 at fp16
     and 0.5 efficiency. Try batches of 1, 16, and 64. Maximize

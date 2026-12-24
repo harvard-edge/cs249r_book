@@ -130,3 +130,8 @@ def test_expected_calibration_error():
     # The bins overpredict by two hits and underpredict by three.
     bins = [(10, 0.8, 0.6), (30, 0.4, 0.5)]
     assert stats.calc_expected_calibration_error(bins) == pytest.approx(5 / 40)
+
+
+def test_sprt_rejects_error_rates_whose_boundaries_cross():
+    with pytest.raises(ValueError, match="cross"):
+        stats.calc_sprt_boundaries(0.8, 0.6)

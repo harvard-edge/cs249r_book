@@ -1,6 +1,10 @@
 """How much time, energy, and memory does a workload need?
 
 Start with ``transfer_time`` for bytes in motion or ``compute_time`` for arithmetic.
+Add transfer and compute times if the device finishes one before starting the other.
+With full overlap, the longer time sets the duration. For partial overlap, subtract
+the time spent doing both from the sum.
+
 If the device draws a known average power over the elapsed time, pass that time
 to ``energy_from_power`` and the resulting energy to ``carbon_from_energy``.
 
@@ -112,7 +116,8 @@ def compute_time(work, throughput):
     -----
     Equation: t = work / throughput.
 
-    Assumptions: The supplied rate applies throughout the workload.
+    Assumptions: The rate stays constant. The caller must check signs and match the
+    work to the rate. Any pair of units whose ratio is a time passes the unit check.
 
     Excludes: Memory limits, launch overhead, and changes in utilization.
 
@@ -151,7 +156,8 @@ def energy_from_power(power, duration):
     -----
     Equation: E = P t.
 
-    Assumptions: Power is constant, or represents the correct time-average for the interval.
+    Assumptions: Supply constant or time-averaged power. The caller must check that
+    power and duration are nonnegative.
 
     Excludes: Time-varying power integration and facility overhead not already in power.
 
@@ -194,7 +200,8 @@ def carbon_from_energy(energy, carbon_intensity):
     -----
     Equation: m = E CI.
 
-    Assumptions: One intensity represents the entire energy-consumption interval.
+    Assumptions: One intensity applies throughout. The caller must check that energy
+    and intensity are nonnegative.
 
     Excludes: Embodied emissions, temporal grid variation, and overhead outside the supplied
     energy.

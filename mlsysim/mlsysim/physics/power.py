@@ -75,7 +75,8 @@ def calc_inductive_droop(inductance, current_step, rise_time):
     Returns
     -------
     Quantity
-        Signed inductive voltage in volts; a rising current gives positive droop.
+        Signed inductive voltage in volts. A rising current gives positive droop
+        when the loop has positive inductance.
 
     Notes
     -----
@@ -126,7 +127,7 @@ def calc_dynamic_power_ratio(frequency_ratio, voltage_tracks_frequency=True):
     when voltage tracks frequency and r at fixed voltage.
     Assumptions: identical switched capacitance and activity factor; voltage
     proportional to frequency is an optional modeling assumption.
-    Excludes: leakage, clock gating changes, transition energy, and physical
+    Excludes: leakage, clock gating changes, energy spent changing operating points, and
     voltage-frequency operating limits.
 
     References

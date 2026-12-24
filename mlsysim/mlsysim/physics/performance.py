@@ -4,8 +4,8 @@ Start with ``dTime``. It divides the work by the rate the devices sustain togeth
 When that rate is hard to estimate, look at where the devices spend their time.
 
 - On a device, ``calc_bottleneck`` compares arithmetic with memory traffic.
-- Across devices, the scaling laws separate work that can run in parallel from time
-  spent waiting for other devices. The slowdown functions relate stalls to a time budget.
+- Across devices, scaling depends on how much work can run in parallel and how much
+  coordination each added device requires. The slowdown functions account for stalls.
 - In a pipeline, stages wait for work to arrive. With 4 balanced stages and 9 microbatches
   per step, ``calc_pipeline_bubble`` gives 25% idle time without interleaving.
 
@@ -81,8 +81,8 @@ calc_training_time = dTime
 def calc_amdahls_speedup(p, s):
     """Calculate speedup when one fraction of execution is accelerated.
 
-    Only the accelerated part finishes sooner. Even if that part vanished, the rest of the
-    original run would still take just as long.
+    Divide the affected time by the speedup factor. A factor below one makes that part
+    slower. Even an unlimited speedup leaves the rest of the run unchanged.
 
     Parameters
     ----------
@@ -292,9 +292,9 @@ def calc_universal_scalability_law(n, sigma, kappa):
     Rational Functions." https://arxiv.org/abs/0808.1431
     (bibliography key: gunther2008general).
 
-    Derivation: The Universal Scalability Law models normalized overhead as a serialization term
-    proportional to n-1 and a coordination term proportional to n(n-1); capacity divides concurrency
-    by this overhead. These terms define the model rather than a physical identity.
+    Derivation: The Universal Scalability Law starts with one unit of time on a single
+    device. Serialization adds a cost proportional to n - 1 and coordination adds a cost
+    proportional to n(n - 1). Divide the device count by this total relative time.
 
     Examples
     --------
@@ -311,10 +311,12 @@ def calc_universal_scalability_law(n, sigma, kappa):
 
 
 def calc_usl_optimal_concurrency(sigma, kappa):
-    """Find the stationary concurrency of the scalability model.
+    """Locate the peak of the continuous scalability curve.
 
-    At the peak, the work an extra device can do just offsets the extra coordination it causes.
-    For a device purchase, compare feasible counts on either side of the peak.
+    At an interior peak, extra coordination cancels the gain from another device.
+    Compare feasible counts on either side. If the peak falls below one, use one device.
+    With no coordination cost the function returns infinity even when all work is serial
+    and every count gives the same capacity.
 
     Parameters
     ----------
@@ -395,7 +397,8 @@ def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
     Equation: T_compute = C/F; T_memory = M/BW; intensity = C/M.
 
     Assumptions: Compute and memory are independent ceilings; ties are labeled Compute.
-    Times below the implementation zero threshold use explicit degenerate-work cases.
+    A single zero time gives an infinite ratio. Two zero times give a ratio of one.
+    With no bytes, intensity is infinite for positive work and zero for no work.
 
     Excludes: Dispatch overhead, communication, nonideal overlap, and any traffic omitted
     from model_bytes.
@@ -604,7 +607,7 @@ def calc_pareto_frontier(points):
     Returns
     -------
     list of int
-        Original indices of nondominated points; equal duplicates are retained.
+        Original indices of nondominated points. Duplicates survive if neither is dominated.
 
     Notes
     -----

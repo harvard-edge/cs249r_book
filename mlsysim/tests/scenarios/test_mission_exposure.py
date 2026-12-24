@@ -1,4 +1,4 @@
-"""Whole-mission planning under a constant hazard and its rare-event approximation."""
+"""Whole-mission planning under a constant hazard."""
 
 import math
 
@@ -35,19 +35,17 @@ def test_mission_plans_require_positive_duration(duration):
         _ = Scenarios.WarehouseMissionExposure.variant(mission=Q_(duration)).missions_needed
 
 
-def test_bernoulli_approximation_remains_unrounded():
-    p = 0.2
-    confidence = 0.9
-    count = calc_zero_failure_mission_count(Q_(p, "1/hour"), Q_("1 hour"), confidence)
-    assert (1 - p) ** count == pytest.approx(1 - confidence)
+def test_mission_count_matches_the_constant_hazard_bound():
+    hazard = Q_(0.2, "1/hour")
+    count = calc_zero_failure_mission_count(hazard, Q_("1 hour"), 0.9)
+    assert math.exp(-0.2 * count) == pytest.approx(1 - 0.9)
+    # Total exposure sets the answer, so missions four times as long need a quarter as many.
+    assert calc_zero_failure_mission_count(hazard, Q_("4 hour"), 0.9) == pytest.approx(count / 4)
 
 
-def test_rare_mission_probability_retains_significant_digits():
-    p = 1e-18
-    confidence = 0.95
-    count = calc_zero_failure_mission_count(Q_(p, "1/hour"), Q_("1 hour"), confidence)
-    # At this scale the first-order expansion of -log(1 - p) is accurate to float precision.
-    assert count * p == pytest.approx(-math.log(1 - confidence), rel=1e-14)
+def test_mission_count_accepts_a_mission_longer_than_the_mean_time_to_failure():
+    count = calc_zero_failure_mission_count(Q_(2, "1/hour"), Q_("1 hour"), 0.95)
+    assert math.exp(-2 * count) == pytest.approx(0.05)
 
 
 def test_small_positive_confidence_requires_at_least_one_mission():

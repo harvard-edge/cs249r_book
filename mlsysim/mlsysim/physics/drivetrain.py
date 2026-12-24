@@ -1,9 +1,9 @@
 """How hard can a wheeled robot brake before it slips, tips, or runs out of torque?
 
-Start with ``calc_braking_limits``. The lowest limit caps deceleration.
-The tires need enough grip, the rear supports must stay on the floor, and the motors
-must slow both the moving chassis and the spinning parts. Without the geometry the
-function reports the other limits but cannot confirm a pass.
+Start with ``calc_braking_limits``. The smallest of the traction, tipping, and torque
+limits sets the deceleration ceiling. At the tipping limit the rear supports carry no
+load. Equality passes the tipping check but leaves no margin. Without the geometry
+the function reports the other limits but cannot confirm a pass.
 
 Check ``calc_drive_voltage_headroom`` separately. A spinning motor generates a voltage
 that can leave the controller too little room to regulate current at speed.
@@ -232,7 +232,7 @@ def calc_drive_torque_deceleration_limit(
     Assumptions: equal torque and wheel radius at every driven wheel; the supplied
     torque already accounts for gearing, current limits, and transmission efficiency.
     Excludes: tire slip, aerodynamic drag, rolling resistance, and speed-dependent
-    motor limits. A sourced upper bound on m_rot produces a lower torque ceiling.
+    motor limits. For a given torque, a larger rotating mass lowers the deceleration ceiling.
 
     References
     ----------
@@ -344,8 +344,8 @@ def calc_braking_limits(
 ):
     """Compare a requested deceleration with independent braking ceilings.
 
-    More torque cannot shorten a stop once the tires start to slip. The binding limit tells
-    you which constraint must change before a harder stop becomes possible.
+    Once traction limits braking, more torque alone cannot raise the ceiling. Compare
+    all the limits because ``binding`` names only one when several tie.
 
     Parameters
     ----------

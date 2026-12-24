@@ -13,7 +13,8 @@ keys for each query to visit.
   time with the time to read the weights.
 - ``calc_attention_crossover`` compares attention work with dense work in a block.
   ``calc_score_matrix_intensity`` counts work per byte of score traffic.
-  ``calc_online_softmax`` shows how to combine scores without storing the whole row.
+  ``calc_online_softmax`` shows how a streaming kernel can process scores in blocks.
+  This example takes the full row and records each block's progress.
 """
 
 from __future__ import annotations
@@ -321,6 +322,8 @@ def calc_vla_inference_latency(
         t_weight_sweep, t_prefill, t_decode_step, t_decode, and t_total;
         frequency f_max in hertz; integer prefill_tokens and decode_steps;
         and prefill_bound identifying the larger prefill resource time.
+        ``t_decode_step`` estimates a serial step even when no such step runs. Only t_decode
+        counts the time spent on serial steps.
 
     Notes
     -----
@@ -333,6 +336,8 @@ def calc_vla_inference_latency(
     and one full weight sweep per pass. Efficiency factors are caller inputs,
     not predictions. Weight-only quantization changes weight_memory; callers
     must still supply compute capacity at the activation execution precision.
+    Total time must be positive to compute f_max. With no attention term, supply
+    a positive parameter count or a positive weight size.
     Excludes: a separately timed vision encoder, KV-cache traffic and decode
     attention products, launch/framework overhead, and other bus clients.
     A weight-dominated pass often binds on bandwidth, but the maximum also
@@ -547,9 +552,9 @@ def calc_attention_score_macs(seq_len, width):
 
     References
     ----------
-    Derivation: QK-transpose computes ``S**2`` dot products of width H across all
-    heads. Multiplying the resulting attention matrix by V requires the same
-    number of multiply-adds, giving two equal terms.
+    Derivation: Each head takes a dot product for every query and key pair. The head
+    widths sum to H, so the scores cost ``S**2`` H multiply-adds. Applying the attention
+    weights to the values costs the same again.
 
     Examples
     --------

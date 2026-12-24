@@ -315,3 +315,13 @@ def test_diffusion_training_evaluates_one_noise_level_and_inference_runs_the_sch
             for profile, ranks in ((single, 1), (replica, 2)):
                 work = (profile.latency_compute * profile.peak_flops_actual * ranks).m_as("flop")
                 assert work == pytest.approx(batch * passes * per_step)
+
+
+def test_hierarchical_allreduce_needs_two_gpus():
+    from mlsysim import Q_
+    from mlsysim.solvers import HierarchicalAllReduceModel
+
+    with pytest.raises(ValueError, match="at least two GPUs"):
+        HierarchicalAllReduceModel().solve(
+            Q_("1 MB"), 1, 1, Q_("10 GB/s"), Q_("1 GB/s"), Q_("1 us")
+        )

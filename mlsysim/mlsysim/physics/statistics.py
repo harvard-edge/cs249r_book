@@ -17,10 +17,16 @@ Choose the calculation by what varies from one observation to the next.
   what happens when the sampler draws long delays more often.
 - For a pool of spare machines, ``calc_poisson_tail`` gives the chance of exhausting
   the pool. ``calc_poisson_reserve`` works backward from that risk to a pool size.
+- For a test that can stop early, add the evidence from each trial with
+  ``calc_sprt_increments``. Compare the running total with ``calc_sprt_boundaries``.
+- For prediction sets, ``calc_split_conformal_rank`` picks a cutoff rank from calibration data.
+  For Gaussian sensor errors, ``calc_chi2_gate`` sets a cutoff from the assumed noise.
+- For a classifier under added noise, ``calc_smoothing_radius`` translates class probability
+  into a perturbation radius. For a policy, compare how mistakes affect later decisions in
+  ``calc_behavior_cloning_cost_bound`` and ``calc_dagger_cost_bound``.
 
-The same distinction runs through the planning functions. An interval describes the
-uncertainty left after collecting data. A sample size starts with the uncertainty or
-effect size you can tolerate and tells you how much data to collect.
+An interval describes the uncertainty left after collecting data. A sample size starts
+with the uncertainty or effect size you can tolerate and tells you how much data to collect.
 """
 
 from __future__ import annotations
@@ -89,7 +95,9 @@ def calc_two_proportion_sample_size(baseline_rate, detectable_lift, z_alpha=1.96
     out above that noise.
 
     At the baseline rate in the example below, a lift of 0.02 takes 9,800 requests per arm.
-    A lift of 0.01 takes 39,200. The required count grows with the inverse square of the lift.
+    A lift of 0.01 takes 39,200. These counts round up and use the same variance for both
+    arms, so the count scales as the inverse square of the lift. With ``pooled=True``, changing
+    the lift also changes the variance.
 
     Parameters
     ----------
@@ -222,8 +230,10 @@ def calc_importance_sampling_exponential(threshold, operational_mean, proposal_m
 
     Notes
     -----
-    Equation: For lambda=1/m0 and eta=1/mq, P=``exp(-lambda*gamma)`` and
-    M2=``lambda^2*exp(-(2*lambda-eta)*gamma)/(eta*(2*lambda-eta))``; relative_variance=M2/P^2-1.
+    Equation: For lambda=1/m0 and eta=1/mq, ``P = exp(-lambda*gamma)`` and
+    ``M2 = lambda**2*exp(-(2*lambda-eta)*gamma)/(eta*(2*lambda-eta))``.
+    The shared exponential cancels in ``relative_variance = M2/P**2 - 1``. The function
+    uses logs to evaluate the ratio even when both raw moments round to zero.
 
     Assumptions: Exponential operational and proposal densities; likelihood-ratio weighting and
     finite second moment.
@@ -423,7 +433,10 @@ def calc_cross_entropy_exponential_proposal(threshold, operational_mean, elite_s
 
 
 def _same_units(*values):
-    """Express Pint quantities in the first value's units; pass floats through."""
+    """Convert compatible quantities to the first unit or leave plain numbers unchanged.
+
+    Supply quantities throughout or give all numbers in the same unit.
+    """
     first = values[0]
     units = getattr(first, "units", None)
     if units is None:
@@ -542,8 +555,8 @@ def fit_exponential_growth(xs, ys, period=1.0):
 
     Notes
     -----
-    Equation: Fit log10(y)=``intercept+slope*x`` by ordinary least squares;
-    factor=``10**(slope*period)``.
+    Equation: Fit ``log10(y) = intercept+slope*x`` by ordinary least squares.
+    The multiplier over one period is ``factor = 10**(slope*period)``.
 
     Assumptions: Positive responses and a linear trend in logarithmic response; all points receive
     equal weight.
@@ -551,9 +564,7 @@ def fit_exponential_growth(xs, ys, period=1.0):
     Excludes: Uncertainty intervals, heteroskedastic weights, structural breaks, and causal
     interpretation.
 
-    Returns ``(factor, slope, intercept)`` where ``log10(y) = intercept + slope * x``
-    and ``factor = 10 ** (slope * period)``. Trend lines on log-scale technology
-    plots (compute, memory bandwidth, interconnect against year) are this fit.
+    A single multiplier can hide a slowdown in growth partway through the series.
 
     References
     ----------
@@ -736,7 +747,9 @@ def calc_ks_normal_location_shift(shift_sd):
 
     References
     ----------
-    Derivation: equal-density crossings occur at the midpoint of the means; evaluate the two normal CDFs there and use ``2*Phi(z)-1``=erf(z/sqrt(2)).
+    Derivation: The densities cross halfway between distinct means. That midpoint lies
+    ``z = abs(shift_sd)/2`` standard deviations from each mean. The cumulative probabilities
+    there differ by ``2*Phi(z) - 1 = erf(z/sqrt(2))``.
 
     Examples
     --------
@@ -775,8 +788,9 @@ def calc_effective_sample_size(n_records, lag1_correlation):
 
     Excludes: Finite-sample edge corrections, nonstationary drift, and arbitrary dependence.
 
-    ``N_eff = N (1 - rho) / (1 + rho)`` for estimating the mean of a series whose
-    adjacent records have lag-one correlation ``rho`` (Thiebaux and Zwiers 1984).
+    For an AR(1) series, the correlation between neighbors determines every later lag
+    (Thiebaux and Zwiers 1984). Other series can have the same correlation between
+    neighbors but give a different uncertainty in the mean.
 
     References
     ----------
@@ -793,7 +807,7 @@ def calc_effective_sample_size(n_records, lag1_correlation):
 
 
 def calc_behavior_cloning_cost_bound(horizon_steps, per_step_error):
-    """Evaluate quadratic horizon growth of imitation excess cost.
+    """Bound expected excess cost for a policy trained on expert demonstrations.
 
     An early mistake can send the policy into states it never saw in training. The horizon
     enters twice because an error can occur at any step and can affect every remaining step.
@@ -808,7 +822,7 @@ def calc_behavior_cloning_cost_bound(horizon_steps, per_step_error):
     Returns
     -------
     float
-        Worst-case excess cumulative cost under normalized per-step costs.
+        Upper bound on expected excess cumulative cost.
 
     Notes
     -----
@@ -820,8 +834,9 @@ def calc_behavior_cloning_cost_bound(horizon_steps, per_step_error):
     Excludes: Task-specific recovery, learned-policy guarantees, and finite-data estimation of
     epsilon.
 
-    Ross and Bagnell (2010), Theorem 2.1: a policy trained only on the
-    demonstrator's states compounds a per-step error ``eps`` quadratically.
+    Ross and Bagnell (2010), Theorem 2.1 gives a quadratic upper bound. With each step
+    costing between zero and one, the horizon itself also bounds the excess cost.
+    The formula can exceed that tighter limit.
 
     References
     ----------
@@ -836,7 +851,7 @@ def calc_behavior_cloning_cost_bound(horizon_steps, per_step_error):
 
 
 def calc_dagger_cost_bound(horizon_steps, per_step_error, recoverability=1.0):
-    """Evaluate linear horizon growth under recoverable imitation.
+    """Bound expected excess cost when a policy can recover from mistakes.
 
     Training on states the policy visits can teach it to recover. If each mistake costs at most
     ``recoverability`` in future performance, only the number of chances to make a mistake grows
@@ -865,8 +880,9 @@ def calc_dagger_cost_bound(horizon_steps, per_step_error, recoverability=1.0):
     Excludes: Finite-iteration regret terms, policy optimization, and proof that a given system
     satisfies the assumptions.
 
-    Ross, Gordon, and Bagnell (2011), Theorem 3.2: linear in the horizon while
-    the recoverability constant ``u`` stays bounded.
+    Ross, Gordon, and Bagnell (2011), Theorem 3.2 concerns the training algorithm.
+    Here the error on states the learner visits is an input. Holding that error and
+    the cost per mistake constant makes the bound linear in the horizon.
 
     References
     ----------
@@ -912,7 +928,11 @@ def _log_gamma_lower_series(a: float, x: float) -> float:
 
 
 def _reg_gamma_pair(a: float, x: float) -> tuple[float, float]:
-    """Return regularized incomplete gamma (P(a, x), Q(a, x)) with separate tail evaluations."""
+    """Return lower and upper regularized gamma probabilities.
+
+    For ordinary shapes, compute one tail and subtract it from unity to get the other.
+    Near a large shape, the expansion gives both tails directly.
+    """
     if x <= 0.0:
         return 0.0, 1.0
     if a >= 1e6:
@@ -1046,7 +1066,8 @@ def calc_poisson_reserve(mean, target):
 
     Assumptions: Poisson arrivals and fixed replenishment lead time, with a valid positive target.
 
-    Excludes: Variable lead times, correlated failures, and a stable extreme-tail evaluation.
+    Excludes: Variable lead times and correlated failures. Each candidate reserve uses
+    ``calc_poisson_tail`` to check the risk.
 
     References
     ----------
@@ -1093,8 +1114,9 @@ def calc_poisson_mean_for_reserve(reserve, target, iterations=60):
     Returns
     -------
     float
-        Mean at the target. For one event this uses the exponential inverse.
-        For larger reserves this returns the lower bisection endpoint.
+        For one spare, the exponential inverse gives the target mean directly.
+        For larger reserves, each bisection halves the range containing that mean.
+        The function returns the lower endpoint.
 
     Notes
     -----
@@ -1282,7 +1304,7 @@ def calc_ks_coefficient(significance):
 
     References
     ----------
-    Derivation: invert the leading tail approximation alpha=``2*exp(-2*c**2)``.
+    Derivation: Invert the leading tail approximation ``alpha = 2*exp(-2*c**2)``.
 
     Examples
     --------
@@ -1429,8 +1451,9 @@ def calc_gaussian_kl(mean_p, sd_p, mean_q, sd_q):
 def calc_split_conformal_rank(calibration_count: int, alpha: float) -> int:
     """Find the finite-sample split-conformal calibration rank.
 
-    The next score could occupy any position among the calibration scores and itself. Including
-    that extra position protects coverage even when the next score exceeds every observed score.
+    Under exchangeability, the next score is equally likely to occupy any rank if we break
+    ties at random. Count its place along with the calibration scores. Coverage holds on
+    average over calibration and future draws. A particular score can exceed the cutoff.
 
     Parameters
     ----------
@@ -1603,6 +1626,7 @@ def calc_sprt_increments(p_unacceptable, p_acceptable):
 def calc_sprt_boundaries(alpha, beta):
     """Compute Wald stopping boundaries for a log-likelihood ratio.
 
+    Choose error probabilities that sum to less than one so the boundaries stay in order.
     Crossing the upper boundary favors the alternative. Crossing the lower boundary favors the
     null. Between them, the test needs another observation.
 
@@ -1640,6 +1664,8 @@ def calc_sprt_boundaries(alpha, beta):
     """
     if not (0.0 < alpha < 1.0 and 0.0 < beta < 1.0):
         raise ValueError("alpha and beta must lie in (0, 1).")
+    if alpha + beta >= 1:
+        raise ValueError("alpha + beta must be below 1, or the two boundaries cross")
     return math.log((1 - beta) / alpha), math.log(beta / (1 - alpha))
 
 
@@ -1764,7 +1790,10 @@ def calc_arcsine_two_arm_sample_size(effect_h, alpha=0.05, power=0.80):
     References
     ----------
     Cohen (1988), Statistical Power Analysis for the Behavioral Sciences, chapter 6.
-    Derivation: Each transformed rate has variance 1/n; solve the two-arm normal power relation with variance 2/n.
+    Derivation: Near rate p, the transformation multiplies small fluctuations by its
+    slope ``1/sqrt(p*(1-p))``. Multiplying the rate variance ``p*(1-p)/n`` by the squared
+    slope leaves about ``1/n`` per arm. Independent arms give about ``2/n`` for the
+    difference. This approximation works poorly with few successes or few failures.
 
     Examples
     --------
@@ -1916,7 +1945,9 @@ def calc_two_proportion_z(rate_a, rate_b, n_a, n_b):
 
     Assumptions: Independent Bernoulli groups, a common rate under the null, and pooled p in (0, 1).
 
-    Excludes: Small-sample exact inference, continuity correction, dependence, and input validation.
+    Excludes: Exact small-sample inference, continuity correction and dependence.
+    The function checks the pooled rate because its variance vanishes at either endpoint.
+    Callers must check the individual rates and counts.
 
     References
     ----------
@@ -2061,9 +2092,9 @@ def calc_equal_n_for_z(rate_a, rate_b, z_critical):
 def calc_chi2_gate(confidence, dof):
     """Compute a chi-square consistency-test threshold.
 
-    After accounting for the expected spread of each independent Gaussian error, the sum of
-    their squares follows a chi-square distribution. The gate sets how often ordinary noise
-    alone crosses it.
+    Divide each independent, zero-mean Gaussian error by its standard deviation. The sum
+    of the squared results follows a chi-square distribution. A persistent bias makes
+    the sum cross the gate more often.
 
     Parameters
     ----------
@@ -2203,7 +2234,7 @@ def calc_noncentral_gate_detection(gate, dof, noncentrality):
 
 
 def calc_chi_square_quantile(degrees_of_freedom: int, coverage: float) -> float:
-    """Compute a Gaussian confidence region's squared Mahalanobis radius.
+    """Compute the squared Mahalanobis radius enclosing a chosen share of Gaussian draws.
 
     Measuring distance in units of the spread along each independent direction turns the
     Gaussian region into a sphere. Its squared radius is a cutoff on the sum of squared
@@ -2214,7 +2245,7 @@ def calc_chi_square_quantile(degrees_of_freedom: int, coverage: float) -> float:
     degrees_of_freedom : int
         Positive Gaussian dimension.
     coverage : float
-        Probability enclosed by the confidence region, in (0, 1).
+        Probability that a draw falls inside the region, in (0, 1).
 
     Returns
     -------
@@ -2323,7 +2354,8 @@ def calc_wilson_interval(successes, trials, z_critical):
 
     Notes
     -----
-    Equation: center=``(x+z**2/2)/(n+z**2)``; half=``z*sqrt(x*(n-x)/n+z**2/4)/(n+z**2)``.
+    Equation: ``center = (x+z**2/2)/(n+z**2)`` and
+    ``half = z*sqrt(x*(n-x)/n+z**2/4)/(n+z**2)``.
 
     Assumptions: Independent identically distributed Bernoulli trials and score-test inversion with
     a nonnegative critical value.
@@ -2391,8 +2423,10 @@ def calc_proportion_half_width(rate, n_samples, z_critical):
 def calc_samples_for_half_width(rate, half_width, z_critical):
     """Plan independent Bernoulli draws for a target half-width.
 
-    The half-width shrinks with the square root of the draw count. Solving for the count squares
-    the requested precision term, and rounding up keeps the planned width within the target.
+    The half-width falls as the inverse square root of the draw count, so the count grows
+    as the inverse square of the requested half-width. Use a planning rate between zero
+    and one. At either endpoint the variance vanishes and the formula returns zero draws,
+    which cannot establish an unknown rate.
 
     Parameters
     ----------
@@ -2511,7 +2545,9 @@ def calc_task_averaged_variance(between_task_variance, within_task_variance, tas
 
     Examples
     --------
-    >>> calc_task_averaged_variance(1, 1, 10, 2) < calc_task_averaged_variance(1, 1, 10, 1)
+    >>> within = calc_within_task_variance(0.5, 0.125)
+    >>> repeated = calc_task_averaged_variance(0.125, within, 10, 2)
+    >>> repeated < calc_task_averaged_variance(0.125, within, 10, 1)
     True
     """
     return between_task_variance / tasks + within_task_variance / (tasks * runs_per_task)
@@ -2594,9 +2630,15 @@ def calc_newcombe_paired_difference(both, first_only, second_only, neither, z_cr
 
     Notes
     -----
-    Equation: delta = p1-p2; marginal Wilson widths combine with corrected phi covariance.
+    Equation: For the lower limit of ``p1-p2``, the first rate falls while the second rises.
+    Use their lower and upper Wilson widths respectively as x and y. Reverse the choices
+    for the upper limit. Each combined width is ``sqrt(x**2 + y**2 - 2*rho*x*y)``.
 
-    Assumptions: Independent pairs and nonnegative integer contingency counts.
+    For counts a, b, c, d in argument order with total n, start with ``a*d-b*c``.
+    If positive, subtract half the total, stopping at zero. Divide the result by
+    ``sqrt((a+b)*(c+d)*(a+c)*(b+d))`` to get rho. Use zero if the divisor vanishes.
+
+    Assumptions: Independent pairs and nonnegative integer counts with a positive total.
 
     Excludes: Unpaired sampling and repeated-measures cluster corrections.
 
@@ -2634,9 +2676,7 @@ def calc_mcnemar_exact_two_sided(first_only, second_only):
     """Compute the exact conditional McNemar p-value.
 
     Tasks where the models agree tell us nothing about which wins more often. Among
-    disagreements, equally successful models should each win as often as the other.
-
-    Exact two-sided McNemar p from the discordant counts (McNemar 1947).
+    disagreements, equally successful models have equal chances of winning (McNemar 1947).
 
     Conditional on ``d = first_only + second_only`` discordant pairs, wins are
     Binomial(d, 1/2) under equal marginals:
@@ -2725,7 +2765,7 @@ def calc_jensen_shannon_divergence(p, q) -> float:
     probability to every outcome seen on either side, so even an empty bin on one side leaves a
     finite penalty.
 
-    Jensen-Shannon divergence between two aligned distributions, in nats.
+    Natural logarithms give the divergence in nats.
 
     ``JS = KL(p || m) / 2 + KL(q || m) / 2`` with ``m = (p + q) / 2``. It is
     symmetric and bounded by ``ln 2``, which two distributions with disjoint
@@ -2772,13 +2812,12 @@ def calc_jensen_shannon_divergence(p, q) -> float:
 
 
 def calc_sprt_expected_samples(upper: float, lower: float, drift: float, upper_probability: float) -> float:
-    """Approximate a likelihood walk stopping count.
+    """Estimate how many observations a sequential probability ratio test needs.
 
-    Wald's expected stopping sample count, neglecting overshoot.
-
-    The walk ends at ``upper`` with probability ``upper_probability`` and at
-    ``lower`` otherwise; dividing the expected terminal log-likelihood by the
-    expected step ``drift`` gives ``E[N]`` (Wald 1945, average sample number).
+    The last observation can push the log-likelihood ratio past a boundary. Ignoring
+    that overshoot puts the final score at ``upper`` with probability ``upper_probability``
+    and at ``lower`` otherwise. Dividing the expected final score by the mean increment
+    ``drift`` gives ``E[N]`` (Wald 1945, average sample number).
 
     Parameters
     ----------
@@ -2937,7 +2976,9 @@ def calc_two_proportion_detectable_lift(baseline_rate, n_per_variant, z_alpha=1.
     """Invert the common-variance two-arm planning formula.
 
     At a given sample size, the noise in the rate difference sets the lift needed for the chosen
-    power. Smaller effects can still be detected by chance.
+    power. Smaller effects have lower detection probability. If the lift exceeds
+    the gap from the baseline to one, no possible increase meets that power target
+    under this approximation.
 
     Parameters
     ----------

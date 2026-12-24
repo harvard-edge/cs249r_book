@@ -1,5 +1,6 @@
 from itertools import product
 
+import pytest
 from pytest import approx
 
 import mlsysim.physics.agents as agents
@@ -25,3 +26,8 @@ def test_split_straddle():
 def test_cost_per_rejection():
     # Four checks costing six dollars each yield one rejection on average.
     assert agents.calc_cost_per_rejection(Q_(6, "USD"), 0.75).to("USD").magnitude == approx(4 * 6)
+
+
+def test_break_even_acceptance_needs_a_policy_that_sometimes_succeeds():
+    with pytest.raises(ValueError, match="acceptance_probability"):
+        agents.calc_break_even_acceptance(0, 0.5, 0.5)

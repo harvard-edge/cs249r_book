@@ -1,8 +1,8 @@
 """How long a robot can use an observation and what it costs to keep a map.
 
 Start with ``calc_spatial_information_age_displacement``. The robot keeps moving while it
-processes a frame. The horizon functions reverse that calculation. Given an allowed error,
-they find how long motion can continue before the observation becomes too old to use.
+processes a frame. The horizon functions ask how long an error stays within tolerance.
+Some assume steady drift. Others bound how fast a target can depart from its predicted path.
 
 The storage functions count bytes for Gaussian records or a grid of small cubes called
 voxels. The grid can store a truncated signed distance field (TSDF), which records distance
@@ -48,12 +48,10 @@ def calc_spatial_information_age_displacement(velocity, information_age):
     Excludes: Acceleration, object motion not included in velocity, and collision
     assessment.
 
-    Equation:
-        Delta_x = v * tau_age
+    Source: OpenStax, University Physics Volume 1, Sec. 3.1.
 
-    Source: OpenStax, University Physics Volume 1, Sec. 3.1. Physical AI perception
-    pipeline
-    waterfall (exposure, readout, transport, DMA, ISP, backbone, IPC).
+    Include time spent on exposure, readout, transfer, image processing, inference,
+    and delivery to the controller when calculating the age of a frame.
 
     References
     ----------
@@ -101,9 +99,6 @@ def calc_3dgs_memory_footprint(num_gaussians: int, bytes_per_gaussian: int = 56)
     Excludes: Optimizer state, allocator overhead, renderer workspaces, and additional
     harmonic coefficients.
 
-    Equation:
-        Memory = K_gaussians * bytes_per_gaussian
-
     References
     ----------
     Derivation: Count records and multiply by storage per record; the packing is an input
@@ -140,9 +135,10 @@ def calc_tsdf_voxel_grid_budget(
 ):
     """Estimate TSDF payload storage and assumed traversal traffic.
 
-    A finer grid needs more cells along every axis. Sparse maps allocate whole blocks, so
-    even a partly filled block costs its full payload and header. A ray can still cross many empty
-    cells on the way to a surface.
+    A finer grid needs more cells along every axis. The sparse estimate packs active cells
+    into the fewest possible blocks. Scattered surfaces can cost more because each partly
+    filled block still needs its full payload and header. A ray can cross many empty cells
+    on the way to a surface.
 
     Parameters
     ----------
@@ -184,8 +180,8 @@ def calc_tsdf_voxel_grid_budget(
     count to the nearest voxel, then round up to whole blocks. Only sparse traffic gets
     a cache discount. Multiply its lookup bytes by the fraction of accesses that miss.
 
-    Assumptions: Fixed voxel packing, rounded voxel counts, full leaf allocation, and
-    caller-specified traversal/cache behavior.
+    Assumptions: Only the last block can have unused slots. The caller supplies lookup
+    counts per ray and the fraction of sparse lookups served from cache.
 
     Excludes: Complete occupancy-state storage, evidence epochs, allocator/index metadata,
     cache capacity analysis, and measured traffic prediction.
@@ -315,9 +311,6 @@ def calc_target_evidence_horizon(
     needs current clearance, total pre-brake delay, achievable deceleration, and
     a feasible fallback after this evidence expires.
 
-    Equation:
-        tau = (r_tol - e_0) / v_drift
-
     References
     ----------
     Derivation: Solve initial error + ``drift*time`` = tolerance for time.
@@ -347,8 +340,9 @@ def calc_target_evidence_horizon(
 def calc_tracked_evidence_horizon(tolerance_radius, initial_error, slip_acceleration):
     """Find when residual acceleration consumes a tracked error margin.
 
-    The tracker predicts motion at the current velocity. If the target accelerates, the velocity
-    error grows with time, so the position error grows with time squared.
+    The tracker projects the current velocity forward. If the target accelerates as fast
+    as allowed in one direction, the velocity error grows linearly with time. The area
+    under that line gives the largest possible drift, which grows with time squared.
 
     Parameters
     ----------
@@ -373,13 +367,8 @@ def calc_tracked_evidence_horizon(tolerance_radius, initial_error, slip_accelera
 
     Excludes: Velocity-estimation error, braking, and proof of an acceleration bound.
 
-    A tracker that follows a moving target removes its steady velocity, so the
-    remaining error growth comes from a bounded residual acceleration a_slip.
-    A segment executed open-loop for a time T then drifts by a_slip T^2 / 2;
-    setting that drift equal to the error margin r_tol - e_0 gives
-
-    Equation:
-        tau_ev = sqrt(2 (r_tol - e_0) / a_slip)
+    Over a time T without a correction, drift is at most ``a_slip * T**2 / 2``.
+    The horizon ends when that bound uses up the margin left after the initial error.
 
     This is the constant-acceleration counterpart of
     ``calc_target_evidence_horizon`` (constant drift velocity, a_slip = 0).
@@ -440,12 +429,8 @@ def calc_linear_invalidation_horizon(initial_error, error_growth_rate, error_lim
 
     Excludes: Acceleration, new evidence, stopping capability, and confidence calibration.
 
-    Equation:
-        E(dt) = E_0 + r * dt ;  T_inv = max(0, (E_max - E_0) / r)
-
-    A zero result means the belief never supported the task: its initial error
-    already consumes the tolerance. Unlike ``calc_target_evidence_horizon`` this
-    does not raise when E_0 >= E_max; it floors the deadline at zero.
+    A zero result means the initial error already meets or exceeds the limit.
+    ``calc_target_evidence_horizon`` raises an error in that case.
 
     Source: first-passage time of a linear error bound (definition of the
     invalidation horizon, T_inv = inf{dt >= 0 : E(dt) >= E_max}); the
@@ -514,8 +499,10 @@ def calc_free_space_expiry(free_depth, loc_bound, protective_clearance, approach
     are spent up front. It is ``calc_linear_invalidation_horizon`` with
     E_0 = delta_loc, r = v_h, and E_max = d_free - delta_margin.
 
-    Source: linear invalidation horizon applied to occluded free space; the
-    walking-speed bound v_h is ISO 13855's K (1.6 m/s).
+    Source: linear invalidation horizon applied to occluded free space.
+
+    To model a pedestrian, the caller can supply ISO 13855's K (1.6 m/s) if appropriate.
+    The function uses the supplied speed for the entire approach.
 
     References
     ----------
@@ -683,12 +670,9 @@ def calc_sphere_scan_cells(reach, pitch):
     Excludes: Boundary-cell rounding, early exits, spatial indexes, and clearance
     certification.
 
-    Equation:
-        N = (4/3) pi (reach / r)^3
-
-    ``reach`` is the sphere radius plus the protective clearance; every cell
-    within it must be read, because an occupancy cell answers only whether
-    that one cell is occupied.
+    The search radius ``reach`` includes protective clearance. A full scan checks every
+    cell in the sphere because each cell describes only its own occupancy. A search
+    for any obstacle can stop at the first occupied cell.
 
     Source: volume of a sphere in units of the voxel volume r^3.
 
@@ -736,10 +720,8 @@ def calc_octree_depth(map_edge, pitch):
 
     Excludes: Allocation sparsity, early termination, and memory latency.
 
-    Equation:
-        depth = ceil(log2(L / r))
-
-    Each level is one dependent read in a point query.
+    A point query that follows a child pointer at each level makes a sequence of
+    dependent reads. The depth alone cannot tell how many of them miss the cache.
 
     Source: Hornung et al., "OctoMap," Autonomous Robots 34(3), 2013, Sec. III.
 
@@ -783,9 +765,6 @@ def calc_voxel_quantization_error(pitch):
     Assumptions: A point anywhere in a cubic voxel is represented by its center.
 
     Excludes: Sensor error, map registration error, and noncubic cells.
-
-    Equation:
-        e_q = (sqrt(3) / 2) r
 
     Source: geometry of a cube of edge r.
 

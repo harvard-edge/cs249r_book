@@ -181,7 +181,7 @@ def calc_mtbf_node(
     n_psus : int
         Nonnegative count of failure-critical power supplies.
     other_mtbf_h : Quantity or float, optional
-        Positive MTBF for another component class, in hours; None omits this class.
+        Positive MTBF in hours, required only when n_other is positive.
     n_other : int, optional
         Nonnegative count in the optional class; default zero.
 
@@ -663,8 +663,9 @@ def calc_group_commit_waits(batch_timer, flush_time, batch_size):
     Equation: work = flush_time/batch_size; first_wait = batch_timer + flush_time;
     last_wait = flush_time.
 
-    Assumptions: One flush acknowledges the entire batch, the first arrival starts the
-    timer, and the last arrives when the timer expires.
+    Assumptions: The first arrival starts the timer. All records share a flush.
+    The last wait assumes an arrival at expiry. For a lone record, use the first
+    wait because that record opened the window.
 
     Excludes: Prior queued batches, encoding costs, size-dependent flush cost, and
     arrival-distribution averages.
@@ -759,7 +760,8 @@ def calc_checkpoint_stride(pause, crash_rate, lost_turn_cost):
     Returns
     -------
     float
-        Optimal continuous stride in turns; not rounded to an integer policy.
+        Optimal continuous stride in turns for a positive pause. A free save returns
+        zero as a limit. For whole turns, save after every turn in that case.
 
     Notes
     -----
@@ -795,8 +797,8 @@ def calc_checkpoint_stride(pause, crash_rate, lost_turn_cost):
 def calc_stride_overhead(pause, stride, crash_rate, lost_turn_cost):
     """Estimate checkpoint and expected-rework overhead per turn.
 
-    Charge each turn a share of the next save. Add the chance of a crash per turn times the
-    cost of replaying the turns since the last save.
+    Charge each turn a share of the next save. Multiply the expected crashes per turn by
+    the average cost of replaying work after a crash and add that to the charge.
 
     Parameters
     ----------

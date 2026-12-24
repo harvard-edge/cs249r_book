@@ -67,16 +67,18 @@ class SystemEvaluation(BaseModel):
     
     performance: EvaluationLevel
     """Batch or fleet-step latency (ms), throughput (samples/s), and utilization fractions.
-    SystemEvaluator reports plain numbers. Scenario retains unit-bearing latency and throughput
-    and compares any latency target."""
+    SystemEvaluator reports plain numbers. Scenario keeps units and compares the target only
+    when it describes the timed work. A mismatch earns a warning."""
     
     macro: EvaluationLevel
     """Costs in USD over the modeled operating period. SystemEvaluator skips this level without a
     fleet and duration and reports carbon in metric tons. Scenario uses one year and reports
-    carbon_kg in kilograms."""
+    carbon_kg in kilograms. SystemEvaluator includes maintenance in total cost but lists only
+    capital and electricity separately. Without an accelerator price, EconomicsModel warns and
+    counts only electricity. The cost level can still pass."""
 
     def scorecard(self) -> str:
-        """Generates a human-readable summary for students."""
+        """Show each level’s status and summary, then expand only the performance metrics."""
         border = "═" * 60
         lines = [
             f"╔{border}╗",
@@ -203,12 +205,14 @@ class SystemEvaluator:
         precision : str
             Registered numerical precision such as fp16.
         efficiency : float
-            Declared compute efficiency in (0, 1].
+            Fraction of peak arithmetic throughput available, from 1e-9 through 1 inclusive.
         fleet_obj : Any, optional
-            Fleet definition. A supplied fleet with nodes greater than one selects
-            DistributedModel; its own node count determines the modeled hardware.
+            The fleet supplies the hardware and node count for distributed training. With
+            duration_days it also supplies the fleet for costs, even for single-device
+            inference.
         nodes : int, optional
-            Path selector, default one. This argument does not resize fleet_obj.
+            With a fleet, one selects single-device inference and any other value selects
+            distributed training. Without a fleet the evaluator always uses one device.
         duration_days : float, optional
             Nonnegative operating period for the fleet. Zero days yields zero operating
             cost. Omitting this argument skips the economics calculation.
@@ -233,8 +237,10 @@ class SystemEvaluator:
         Notes
         -----
         Single-node memory utilization = footprint/capacity. Distributed effective MFU =
-        node_mfu * scaling_efficiency. Macro carbon tons = EconomicsModel carbon_kg / 1000;
-        the power estimate uses the MFU reported in the performance scorecard.
+        ``node_mfu * scaling_efficiency``. Communication lengthens the step without adding
+        useful arithmetic, so the fleet sustains only this fraction of peak throughput.
+        EconomicsModel uses the reported MFU to estimate power. The scorecard divides carbon_kg
+        by 1000 to report metric tons.
 
         Solver defaults apply, including TP=1 and PP=1 for the distributed path. The pipeline
         connects outputs by argument names; model and hardware must be compatible.

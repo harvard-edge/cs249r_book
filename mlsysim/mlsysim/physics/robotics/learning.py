@@ -1,11 +1,11 @@
 """How far a robot looks ahead, how long it takes to act, and how fast contact unfolds.
 
-Start with calc_discounted_weight. It measures delay in decisions. To relate decisions
-to time, compare the latency of the action decoder with the controller's deadline. The
-trial campaign uses a longer clock that includes resetting the rig between attempts.
+Start with ``calc_discounted_weight``. It gives the weight of a reward after a delay counted
+in decisions. The time between decisions sets the budget for encoding an observation and
+decoding an action. A trial campaign also includes time to reset the rig between attempts.
 
 During contact the arm can compress before the controller issues another action. Use
-calc_series_stiffness to combine the arm and the surface, then calc_contact_timescale
+``calc_series_stiffness`` to combine the arm and the surface, then ``calc_contact_timescale``
 to compare their motion with the time between actions. The impact calculations work
 backward from a force or penetration limit to a spring stiffness.
 """
@@ -67,8 +67,8 @@ def calc_discount_effective_horizon(discount):
 def calc_discounted_weight(discount, decisions):
     """Calculate the discount weight of a future reward.
 
-    Each step multiplies the weight again, so the same delay in seconds matters more at a faster
-    decision rate for the same discount.
+    Each decision multiplies the weight by the discount. For a discount strictly between
+    zero and one, more decisions during the same delay give the reward less weight.
 
     Parameters
     ----------
@@ -221,7 +221,7 @@ def calc_iterative_decoder_latency(encode, per_evaluation, evaluations):
     Returns
     -------
     Quantity
-        Total decoder latency in milliseconds.
+        Total time in milliseconds for encoding and all decoder evaluations.
 
     Notes
     -----

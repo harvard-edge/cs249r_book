@@ -26,7 +26,7 @@ def calc_timeout_probability(request_loss: float, reply_loss: float) -> float:
     request_loss : float
         Probability that a request is lost; between zero and one.
     reply_loss : float
-        Probability that the reply is lost after delivery; between zero and one.
+        Probability of losing the reply given that the request arrived, between zero and one.
 
     Returns
     -------
@@ -75,8 +75,9 @@ def calc_blind_retry_duplicate_probability(request_loss: float, reply_loss: floa
     -----
     Equation: P(duplicate) = ``(1 - request_loss) * reply_loss * (1 - request_loss)``.
 
-    Assumptions: A timeout causes one blind retry; requests are independent and lost messages never
-    arrive later.
+    Assumptions: A timeout triggers one blind retry. Both requests have the same loss
+    probability. Retry delivery is independent of the first request and its reply.
+    Lost messages never arrive later.
 
     Excludes: Deduplication, idempotent effects, delayed messages, and further retries.
 
@@ -267,7 +268,8 @@ def calc_jitter_expected_arrivals(retries: float, window, jitter_span) -> float:
     retries : float
         Nonnegative number of independently jittered retries.
     window : Quantity or float
-        Observation-window duration, from zero to jitter_span; use compatible time units.
+        Window duration from zero to jitter_span. Supply both durations as time quantities
+        or both as bare numbers in the same unit.
     jitter_span : Quantity or float
         Positive width of the uniform retry-time distribution.
 
@@ -285,7 +287,8 @@ def calc_jitter_expected_arrivals(retries: float, window, jitter_span) -> float:
 
     Excludes: Realized burst size, nonuniform jitter, dependence, and windows outside the support.
 
-    An expectation is not a capacity bound: a realized window can contain every retry.
+    Even a short window of positive width can contain every retry. The expected count
+    alone cannot tell you how much capacity a burst needs.
 
     References
     ----------
@@ -328,7 +331,8 @@ def calc_bulkhead_admission(arrivals: int, workers: int, worker_cap: int, queue_
     Equation: occupied = min(arrivals, worker_cap, workers); queued = min(arrivals - occupied,
     queue_cap).
 
-    Assumptions: No call finishes during admission; each active call occupies one worker.
+    Assumptions: All workers and queue slots start free. Each active call occupies one
+    worker, and no call finishes during admission.
 
     Excludes: Service duration, queue waiting time, cancellations, and future arrivals.
 

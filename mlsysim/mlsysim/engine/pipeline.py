@@ -40,11 +40,12 @@ class Pipeline:
     stage supplies a new value under the same name, later stages see that
     value. The original results remain available by class name.
 
-    **A worked case.** In the module example, a budget of 1e18 FLOPs gives
-    91,287,093 parameters after rounding. With no model supplied, the pipeline
-    builds a dense workload. SingleNodeModel reports 182.6 MB of weights on
-    the A100. This checks inference capacity. Training would also need space
-    for gradients and optimizer state.
+    **A worked case.** ScalingModel budgets 20 tokens per parameter and 6 FLOPs per parameter
+    per token. Doubling the parameter count also doubles the token count, so the budget grows
+    with the square of model size. The example’s 1e18 FLOPs buy 91,287,093 parameters after
+    rounding. Pipeline builds a dense workload with a multiply and an add per weight. At 2 bytes
+    per FP16 weight, SingleNodeModel reports 182.6 MB on the A100. Training also needs space for
+    gradients and optimizer state.
 
     **What to check.** The pipeline matches names. It cannot tell whether a
     batch count means images or sequences. Check the meaning and units at
@@ -70,10 +71,10 @@ class Pipeline:
         self.callbacks.append(callback)
 
     def explain(self) -> str:
-        """List the stages in order and flag inputs missing from earlier outputs.
+        """List stages and flag declared inputs missing from earlier outputs.
 
-        The first stage takes its inputs from the caller. Later warnings compare
-        declared names only. They cannot check the values passed to run.
+        The first stage takes inputs from the caller. Later checks use ``requires``, which can
+        omit required arguments. Read each ``solve`` signature for the full list.
         """
         lines = [f"═══ {self.name} ═══", ""]
 
@@ -145,8 +146,9 @@ class Pipeline:
         solve, accumulated fields are updated from the result model. Stage order is the
         constructor order.
 
-        Parameter names represent compatible concepts and units. Workload/model aliases are
-        bridged. A DistributedResult supplies fleet-wide MFU (replica MFU times
+        Callers must match meanings and units. If you supply only ``model`` or only
+        ``workload``, both names initially refer to it. Later result fields update their own
+        names independently. A DistributedResult supplies fleet-wide MFU (replica MFU times
         scaling efficiency) as the mfu input to later stages. A ScalingResult can
         synthesize a Workload with forward work 2P FLOPs. A required absent
         duration_days defaults to 30.

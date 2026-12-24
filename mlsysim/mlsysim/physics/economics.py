@@ -71,7 +71,7 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
     unit_cost : Quantity
         The purchase price of a single hardware unit (e.g., USD).
     power_w : Quantity
-        The average active power consumption per unit (e.g., Watts).
+        Power per device in watts, averaged over the full period including idle hours.
     quantity : int
         The total number of units in the fleet.
     years : Quantity or float
@@ -234,7 +234,9 @@ def calc_ownership_breakeven_utilization(
     Returns
     -------
     float
-        Dimensionless utilization at equal cumulative cost.
+        Utilization at equal cumulative cost. With positive ownership overhead,
+        a result above full utilization or below zero means renting costs less
+        at every feasible utilization.
 
     Notes
     -----
@@ -431,8 +433,9 @@ def calc_retraining_cost_rate(interval, run_cost, staleness_slope):
 def calc_optimal_retraining_interval(run_cost, staleness_slope):
     """Interval that minimizes ``calc_retraining_cost_rate``: ``T* = sqrt(2 C / s)``.
 
-    At the minimum, the average loss from stale predictions equals the cost of training per
-    unit time. A more expensive run favors a longer interval.
+    For a positive run cost, the cheapest schedule spends as much per unit time on
+    retraining as it loses to stale predictions. More expensive runs favor longer gaps.
+    If training is free, use the shortest feasible interval.
 
     Parameters
     ----------
@@ -444,7 +447,7 @@ def calc_optimal_retraining_interval(run_cost, staleness_slope):
     Returns
     -------
     float or Quantity
-        Optimal cycle length, in the time units implied by the inputs.
+        Optimal cycle length in the implied time units, or zero as a limit for free runs.
 
     Notes
     -----

@@ -133,11 +133,12 @@ def calc_max_permitted_velocity(
     -----
     Equation:
 
-    Solves the quadratic inequality:
-        v * tau + v^2 / (2 * a) <= D_clear - delta_loc - delta_margin
-    for the maximum non-negative velocity root:
-        v_max = -a * tau + sqrt((a * tau)^2 + 2 * a * D_eff)
-    where D_eff = D_clear - delta_loc - delta_margin. If D_eff <= 0, v_max = 0.
+    Subtract both margins from the clearance to get ``D_eff``. Reaction travel and
+    braking distance must satisfy ``v*tau + v^2/(2*a) <= D_eff``. For positive clearance
+    after margins, the larger root gives the speed limit ``sqrt((a*tau)^2 + 2*a*D_eff) - a*tau``.
+
+    The function returns zero if the margins use all the clearance or more. In the
+    latter case even a stationary robot violates the clearance requirement.
 
     Assumptions: Clearance is nonnegative; the delay and constant braking deceleration are
     positive. Margins consume clearance before solving.
@@ -311,11 +312,10 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     -----
     Equation:
 
-    The stop drives acceleration from zero to -a at the jerk limit j, holds
-    -a, and returns acceleration to zero at the jerk limit as velocity reaches
-    zero (trapezoidal acceleration, the "double S" velocity profile). The
-    profile is C2: position, velocity, and acceleration are continuous and
-    jerk is piecewise constant.
+    The brakes build and release force at the jerk limit. At high speed they hold the
+    deceleration limit between ramps. At low speed they start releasing before reaching
+    that limit. Position, velocity, and acceleration stay continuous (C2) while jerk
+    changes in steps. The distance in each regime is::
 
         if v >= a^2 / j:   d = (v / 2) * (v / a + a / j)
                              = v^2 / (2 a) + v * a / (2 j)
@@ -336,8 +336,7 @@ def calc_scurve_stop_distance(entry_velocity, max_deceleration, max_jerk):
     Biagiotti, L. and Melchiorri, C., Trajectory Planning for Automatic
     Machines and Robots, Springer (2008; DOI 10.1007/978-3-540-85629-0),
     ch. 3, trajectory with double S velocity profile, specialized here to a
-    stop from v to rest with zero boundary accelerations. Formula re-derived and
-    checked against a discretized minimum-distance linear program.
+    stop from v to rest with zero boundary accelerations.
 
     Derivation: Integrate symmetric jerk ramps with an optional constant-deceleration plateau;
     symmetry makes distance v T/2.
@@ -392,8 +391,10 @@ def calc_scurve_stop_time(entry_velocity, max_deceleration, max_jerk):
     Biagiotti and Melchiorri (2008), ch. 3, double S velocity profile;
     see calc_scurve_stop_distance.
 
-    Derivation: Sum the two jerk-ramp durations and the plateau, when present; otherwise solve
-    the triangular acceleration area for duration.
+    Derivation: The area under the deceleration curve is the speed lost. Each full ramp
+    lasts a/j and has average deceleration a/2. Together they remove a^2/j of speed.
+    Above that speed the brakes hold a for the difference divided by a. Below it, the
+    triangle has height j times its half-duration, so its area gives T = 2 sqrt(v/j).
 
     Examples
     --------
@@ -428,20 +429,20 @@ def calc_scurve_max_permitted_velocity(
     total_latency : Quantity
         Pre-brake delay tau (e.g. ms).
     max_deceleration : Quantity
-        Stop limits a_max (m/s^2) and j_max (m/s^3).
+        Maximum braking deceleration in m/s^2.
     max_jerk : Quantity
-        Stop limits a_max (m/s^2) and j_max (m/s^3).
+        Maximum rate of change of acceleration in m/s^3.
     loc_margin : Quantity, optional
-        Localization bound and protective clearance subtracted from d_clear.
+        Distance reserved for position uncertainty.
     physical_margin : Quantity, optional
-        Localization bound and protective clearance subtracted from d_clear.
+        Required separation after stopping.
     approach_velocity : Quantity, optional
         Speed at which the obstacle closes during delay and stop (e.g. m/s).
 
     Returns
     -------
     Quantity
-        Speed ceiling in m/s (zero if the margins consume the clearance).
+        Speed ceiling in m/s. Zero can also mean that no speed fits.
 
     Notes
     -----
@@ -455,9 +456,12 @@ def calc_scurve_max_permitted_velocity(
     (calc_scurve_stop_distance, calc_scurve_stop_time) and v_h is an optional
     obstacle approach speed (zero for a static obstacle). The left side is
     continuous and monotonically increasing in v, so bisection finds the root.
-    Because d_S is not a single quadratic in v, no one closed form covers both
-    stop regimes; for v_h = 0 in the trapezoidal regime the result equals
-    calc_max_permitted_velocity with delay tau + a / (2 j).
+    The same search works across the transition between triangular and trapezoidal
+    braking. For a stationary obstacle in the trapezoidal regime,
+    ``calc_max_permitted_velocity`` gives the same limit with delay tau + a / (2 j).
+
+    The function returns zero when margins and obstacle travel during the delay use
+    all the clearance. If they exceed it, zero also signals that no speed fits.
 
     Assumptions: Clearance, delay, margins, and obstacle approach speed are nonnegative;
     deceleration and jerk limits are positive and the obstacle approaches at constant speed.
@@ -532,7 +536,7 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     max_acceleration : Quantity
         Positive acceleration limit in distance-units per second squared.
     max_jerk : Quantity
-        Positive jerk bound in m/s^3.
+        Positive jerk limit in m/s^3 for linear motion or rad/s^3 for rotation.
 
     Returns
     -------
@@ -545,7 +549,8 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
 
     A symmetric double-S profile that accelerates, then immediately decelerates.
     With t_j = a/j and x the time from the start of the jerk ramp to the end of
-    the constant-acceleration plateau (peak speed ``a*x``):
+    the constant-acceleration plateau (peak speed ``a*x``), the two cases are below.
+    For a short move, tau is the duration of each equal jerk ramp.
 
         plateau reached (x >= t_j):  D = a * x * (x + t_j),  T = 2 (x + t_j)
         no plateau (D < 2 a^3 / j^2): D = 2 j tau^3,           T = 4 tau
@@ -643,7 +648,7 @@ def calc_latch_contact_stopping_profile(
         - "x_remaining": Remaining allowable displacement (Quantity in mm).
         - "a_arm_needed": Required arm deceleration to honor force limit (Quantity in m/s^2).
         - "t_arm_stop": Arm stopping duration (Quantity in ms).
-        - "df_dt": Force rate of rise during contact (Quantity in N/s).
+        - "df_dt": Force rise rate at the approach speed before braking (Quantity in N/s).
 
     Notes
     -----
@@ -881,7 +886,7 @@ def calc_travel_between_speeds(start_velocity, end_velocity, duration):
 
 
 def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
-    """Exit speed and travel of a fixed-endpoint smoothstep blend from cruise into braking.
+    """Final velocity and displacement as a smoothstep blends cruise into braking.
 
     The brakes build force gradually across the window. Braking late removes speed but saves
     little distance because the robot has already covered most of the window at close to cruise
@@ -899,7 +904,7 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
     Returns
     -------
     dict
-        ``exit_speed`` (m/s) and ``travel`` (m).
+        ``exit_speed`` is signed velocity (m/s) and ``travel`` is signed displacement (m).
 
     Notes
     -----
@@ -915,8 +920,8 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
     smoothstep over a positive window. The intended regime avoids reversing before the window
     ends.
 
-    Excludes: A zero-speed clamp and subsequent stop. An overlong window can return a negative
-    exit speed.
+    Excludes: A stop at zero velocity. A long window lets the robot reverse and can
+    even give negative displacement.
 
     References
     ----------
@@ -942,9 +947,9 @@ def calc_smoothstep_braking_blend(entry_velocity, deceleration, window):
 def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick):
     """Largest growth, over a smoothstep blend's ticks, of travel plus the backup stop.
 
-    At each tick, the controller could start its backup stop (the resident stop). Add the distance
+    At each tick, imagine starting the backup stop (the resident stop). Add the distance
     already traveled to the distance that stop would take from the current speed. The largest
-    increase over stopping at the start is the extra clearance the blend needs at those ticks.
+    increase over stopping at the start estimates the extra clearance needed at those ticks.
 
     Parameters
     ----------
@@ -977,13 +982,13 @@ def calc_blend_reserve_use(entry_velocity, deceleration, max_jerk, window, tick)
         use = max_i [ x(u_i) + d_S(v(u_i)) ] - d_S(v0)
 
     where d_S is the resident jerk-limited stop (``calc_scurve_stop_distance``).
-    The resident stop from each blended speed is charged from zero
-    acceleration, which overstates it while the blend is already decelerating,
-    so the estimate allows extra room at those ticks. If speed reaches zero inside
-    the window, travel stays at the stopping point for all later ticks.
+    At each tick the backup stop starts at the current speed but assumes zero acceleration.
+    If the robot is already braking, it may have too little speed left to release the brakes
+    within the jerk limit without reversing. The calculation skips that check. Once the
+    blend reaches zero speed, later ticks use the same stopping point.
 
     Assumptions: Positive window and tick define a finite permission grid; positive deceleration
-    and jerk define the resident stop, and blended speed stays nonnegative.
+    and jerk define the resident stop. Travel ends when the robot first comes to rest.
 
     Excludes: Between-tick maxima, acceleration-aware resident stopping, tracking error, and
     safety certification.

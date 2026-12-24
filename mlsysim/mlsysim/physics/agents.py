@@ -8,8 +8,8 @@ keys and values for only 160 prompt tokens in all. The client can still send eve
 Follow the task from there.
 
 - Each unchecked step can spoil the result. Start with ``calc_unchecked_success``.
-- A retry can rescue a task. Compare ``calc_independent_success`` with
-  ``calc_cost_per_accepted`` to see what the extra chances cost.
+- With a retry limit, ``calc_independent_success`` gives the chance of at least one success.
+  For independent retries until acceptance, ``calc_cost_per_accepted`` gives the mean bill.
 - A checker can accept a defective answer. Use ``calc_pass_posterior`` to see how often
   that happens among the answers the user receives.
 
@@ -24,7 +24,13 @@ import sys
 
 import numpy as np
 
-from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_range
+from mlsysim.core._validation import (
+    validate_at_least,
+    validate_count,
+    validate_nonnegative,
+    validate_positive,
+    validate_range,
+)
 from mlsysim.core._rounding import at_most, floor_count
 
 
@@ -51,10 +57,12 @@ def calc_kv_cache_bytes_per_token(
     n_layers : int, optional
         Positive layer count; required when model is absent.
     n_kv_heads : int, optional
-        Positive key/value head count; required when model is absent.
+        Positive key/value head count. If the model omits it, use all attention heads.
+        Supply this count when there is no model.
     head_dim : int, optional
-        Positive elements per head. A declared head_dim takes precedence over
-        hidden_dim // heads.
+        Elements per head. An explicit width overrides the model's width. If the model
+        omits it, use ``hidden_dim // heads`` when available and 128 otherwise.
+        Supply the width when there is no model.
     bytes_per_elem : Quantity or int, optional
         Bytes per stored cache element; default 2 represents FP16/BF16 storage.
 
@@ -249,7 +257,7 @@ def calc_first_horizon_below(step_success: float, threshold: float) -> int:
     if not (0.0 < threshold < 1.0):
         raise ValueError(f"threshold must be in (0, 1), got {threshold}")
     n = max(1, math.floor(math.log(threshold) / math.log(step_success)) + 1)
-    # A tie is not below the threshold: 0.7**2 and 0.49 are the same number.
+    # Treat a rounded power as a tie when it falls just below the threshold.
     while n > 1 and not at_most(threshold, step_success ** (n - 1)):
         n -= 1
     while at_most(threshold, step_success**n):
@@ -310,7 +318,7 @@ def calc_break_even_acceptance(acceptance_probability: float, cut: float, share:
     Parameters
     ----------
     acceptance_probability : float
-        Current acceptance probability in [0, 1].
+        Current acceptance probability in (0, 1]. At zero, retries never succeed.
     cut : float
         Fractional reduction of the selected cost component in [0, 1].
     share : float
@@ -342,6 +350,8 @@ def calc_break_even_acceptance(acceptance_probability: float, cut: float, share:
     >>> calc_break_even_acceptance(0.5, cut=0.5, share=0.5) == 0.5 / 0.75
     True
     """
+    validate_range(acceptance_probability, 0, 1, "acceptance_probability")
+    validate_positive(acceptance_probability, "acceptance_probability")
     return acceptance_probability / (1 - cut * share)
 
 
@@ -505,8 +515,7 @@ def calc_tempered_softmax(logits, temperature: float = 1.0) -> list:
     Parameters
     ----------
     logits : iterable of float
-        Nonempty sequence of dimensionless scores whose scaled exponentials are
-        representable.
+        Nonempty sequence of finite dimensionless scores.
     temperature : float, optional
         Positive dimensionless softmax temperature; default 1 leaves the scores
         unchanged.
@@ -527,8 +536,8 @@ def calc_tempered_softmax(logits, temperature: float = 1.0) -> list:
 
     References
     ----------
-    Derivation: Shift scaled logits by their maximum and normalize the positive
-    exponential weights by their sum.
+    Derivation: Subtract the highest score before exponentiating the scaled differences.
+    The common factor cancels, and the largest weight is one even if others round to zero.
 
     Examples
     --------
@@ -791,13 +800,14 @@ def calc_expected_max_std_normal(n: int, lo: float = -10.0, hi: float = 10.0, st
 
     Notes
     -----
-    Equation: E[max] = integral x n phi(x) Phi(x) ** (n - 1) dx over [lo, hi].
+    Equation: Approximate E[max] by the integral of ``x n phi(x) Phi(x) ** (n - 1)``
+    from lo to hi. Here phi is the normal density and Phi is its cumulative probability.
 
     Assumptions: Independent standard-normal score errors and a finite uniform
     integration grid.
 
-    Excludes: Tail mass outside the bounds, quadrature error, correlated errors, and
-    unequal candidate means.
+    Excludes: Tail mass outside the bounds, correlated errors, and unequal candidate means.
+    A coarse grid can miss the peak of the integrand.
 
     References
     ----------
@@ -871,7 +881,7 @@ def calc_pruned_tree_nodes(branching: int, rejection_rate: float, depth: int):
 
 
 def calc_setup_share(setup, work):
-    """Calculate the setup share of serial call time.
+    """Find the fraction of a call spent getting ready for useful work.
 
     Parameters
     ----------
@@ -923,7 +933,8 @@ def calc_work_for_setup_cap(setup, cap: float):
     Returns
     -------
     Quantity or float
-        Minimum useful work, in the same units as setup.
+        Minimum useful work in the units of setup. With no setup the result is zero,
+        though the share itself requires positive total time.
 
     Notes
     -----
@@ -994,7 +1005,7 @@ def calc_injection_exposure(payload_fraction: float, reads: float) -> float:
         q, n = np.asarray(payload_fraction, dtype=float), np.asarray(reads, dtype=float)
         with np.errstate(divide="ignore", invalid="ignore"):  # log(0) when every item carries one
             return np.where(n == 0, 0.0, -np.expm1(n * np.log1p(-q)))
-    # Working with log(1 - q) keeps a one-in-a-billion rate from vanishing in 1 - q.
+    # log1p preserves small probabilities that subtraction from one can obscure.
     return calc_independent_success(payload_fraction, reads)
 
 
@@ -1002,8 +1013,7 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
     """Find the largest read budget within an exposure limit.
 
     Each read multiplies the chance of avoiding a payload by the same factor. Logs turn that
-    product into a count, which must round down. Near certainty, the rounding tolerance can
-    admit an extra read above the limit.
+    product into a count. Rounding near a whole count can admit an extra read.
 
     Parameters
     ----------
@@ -1039,7 +1049,7 @@ def calc_injection_read_budget(payload_fraction: float, target_exposure: float) 
         return 0  # any read at all carries some exposure
     # Snap a ratio just below a whole count when the shortfall is rounding noise.
     reads = floor_count(_math.log1p(-target_exposure) / _math.log1p(-payload_fraction))
-    # Near certainty the logarithm loses digits, so try one more read directly.
+    # Check the next count directly in case the log ratio rounded down.
     if calc_injection_exposure(payload_fraction, reads + 1) <= target_exposure * (1 + sys.float_info.epsilon):
         return reads + 1
     return reads
@@ -1137,7 +1147,7 @@ def calc_drr_calls_per_round(weight: float, quantum: float, charge: float) -> fl
 
 
 def calc_used_fraction(used, allowance) -> float:
-    """Calculate the consumed fraction of one budget dimension.
+    """Find how much of a resource allowance the task has spent.
 
     Parameters
     ----------
@@ -1219,7 +1229,7 @@ def calc_repair_break_even(repair_cost, fallback_cost):
 
 
 def calc_repair_first_expected_cost(repair_cost, fallback_cost, success_probability: float):
-    """Calculate expected cost when one repair precedes fallback.
+    """Estimate the cost of trying a repair and paying for fallback only if it fails.
 
     Parameters
     ----------
@@ -1280,8 +1290,9 @@ def calc_expected_irreversible_loss(defect_probability: float, consequence, reco
     -----
     Equation: L = P_defect * consequence * (1 - r).
 
-    Assumptions: One defect event and a specified mean recoverable share; an upstream
-    check can supply r = detection * rollback fidelity.
+    Assumptions: For a defect of given cost, multiply the chance of detecting it by
+    the mean fraction of damage undone given detection. If costs vary, weight the
+    recovered fractions by the loss each defect would cause.
 
     Excludes: Tail-risk bounds, repeated defects, and proof of recovery effectiveness.
 

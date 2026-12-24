@@ -3,15 +3,16 @@
 Start with ``calc_littles_law_occupancy``. Every request occupies space for as long as
 it stays in the system. A delay can fill memory even while the processor sits idle.
 
-Follow the part of the request that sets the limit.
+Trace where a request spends time and what it holds while it waits.
 
 - In line, ``calc_queue_latency_mmc`` gives wait percentiles for a shared queue.
   The single-server helpers show how uneven arrivals and service times affect the mean.
 - In a batch, ``calc_batch_knee`` shows when the work per request starts to dominate.
-  Formation delay and padding account for time spent waiting for other requests.
+  Formation delay is time spent waiting for the batch to fill. Padding wastes work
+  on the extra positions added to bring shorter sequences up to the longest length.
 - During generation, ``calc_speculative_expected_tokens`` counts progress per round.
   ``calc_speculative_round_speedup`` compares that progress with the cost of drafting.
-- During a pause, ``calc_residency_factor`` counts the time a request still holds its slot.
+- During a pause, ``calc_residency_factor`` gives the factor by which slot occupancy time grows.
 """
 
 from __future__ import annotations
@@ -55,9 +56,13 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     Excludes: Service duration in the returned waits, batching, admission limits,
     heterogeneous replicas, and burst correlations.
 
-    The Erlang B recurrence gives the blocking probability for a loss system
-    with the same offered load. Converting it to Erlang C gives the probability
-    that an arrival waits in this queue. At saturation the waits are infinite.
+    Erlang B gives the probability that all servers are busy when excess arrivals
+    are turned away. With all servers busy, arrivals occur at rho times the
+    departure rate. Each longer line is therefore rho times as likely as the
+    line with one fewer request. Summing this geometric tail scales
+    the all-busy weight by 1/(1-rho). Normalizing it against the unchanged weights
+    for idle servers gives Erlang C. At or above capacity there is no steady state,
+    so the function returns infinite waits.
     A zero service rate is outside the input domain.
 
     References
@@ -123,9 +128,13 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
 def calc_mg1_wait_ratio(utilization, service_cv):
     """Calculate mean M/G/1 queue wait relative to mean service time.
 
-    An arrival is more likely to land during a long job than a short one. More variation
-    therefore increases the work left on the busy server even when average service time stays
-    the same.
+    An arrival is more likely to land during a long job. Weighting each duration
+    by its length gives a mean of E[S²]/E[S] for the job in service. In units
+    of mean service time this is ``1 + Cs**2``, where Cs is the service time
+    standard deviation divided by its mean.
+    The arrival sees half of that duration left and finds the server busy a fraction
+    rho of the time. It also waits for the jobs already in line. By Little's law,
+    their mean work is rho times the mean wait, giving the denominator 1-rho.
 
     Parameters
     ----------
@@ -407,8 +416,8 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
 def calc_littles_law_rate(occupied_slots, residence_time):
     """Calculate average turnover rate from occupied slots and residence time.
 
-    Each occupied slot completes a turn in the mean residence time. Holding slots longer reduces
-    the rate at which new requests can take their place.
+    Over a long run, the occupied slot time equals the number of turns times their mean
+    duration. At the same average occupancy, longer turns mean fewer completions per second.
 
     Parameters
     ----------
@@ -461,7 +470,8 @@ def calc_residency_factor(generation_time, wait_time) -> float:
     Returns
     -------
     float
-        Residence multiplier. Divide the slot turnover rate by this factor.
+        Residence time divided by generation time. At constant mean occupancy,
+        divide the generation-only turnover rate by this factor.
 
     Notes
     -----
@@ -491,8 +501,9 @@ def calc_residency_factor(generation_time, wait_time) -> float:
 def calc_mm1_time_in_system(service_time, utilization):
     """Calculate mean M/M/1 residence time including service.
 
-    New work keeps arriving while the server drains its queue. As the idle fraction shrinks,
-    even a short burst can take a long time to clear.
+    A request waits for the jobs ahead of it. With exponential service, even the job
+    already running has a full mean service time left on average. As utilization rises,
+    arrivals find more jobs ahead of them.
 
     Parameters
     ----------

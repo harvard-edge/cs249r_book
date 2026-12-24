@@ -166,8 +166,8 @@ def calc_ring_allreduce_data_factor(n_gpus):
 def calc_ring_collective_data_factor(n_gpus):
     """Return a single ring-phase traffic multiplier.
 
-    The chunk that stays on the GPU never uses the link. Only the remaining share counts toward
-    traffic.
+    Each GPU sends a chunk per round. In AllGather it first sends its own chunk, then
+    forwards chunks from its neighbors until every GPU has the full array.
 
     Parameters
     ----------
@@ -446,8 +446,8 @@ def calc_oversubscription_effect(comm_fraction, oversubscription_ratio):
     Returns
     -------
     tuple of float
-        Relative throughput and throughput loss, both dimensionless; r < 1 produces a
-        gain and negative loss.
+        Relative throughput and throughput loss, both dimensionless. For r < 1, loss is
+        negative only if communication takes some of the original step time.
 
     Notes
     -----
@@ -794,8 +794,8 @@ def calc_torus_diameter(side, dims=3):
 def calc_tree_allreduce_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s):
     """Estimate reduction and broadcast over a binary tree.
 
-    Pairs of GPUs combine their arrays in parallel. Each level halves the number of partial
-    results, but the arrays stay just as large. The final result travels back down the tree.
+    Pairs of GPUs combine full arrays in parallel. An unpaired array advances unchanged,
+    so each level halves the array count, rounding up. The result travels back down the tree.
 
     Parameters
     ----------
@@ -955,8 +955,8 @@ def calc_ring_tree_crossover_size(n_gpus, alpha_s, bandwidth_bytes_s):
     Assumptions: Large N; this is an approximation to the crossover of the ring and
     full-message tree models.
 
-    Excludes: Exact crossover solving and small-N guarantees; N = 2 returns a finite
-    estimate although those two cost models have no positive crossover.
+    Excludes: Exact crossover solving. When the ring and tree pay for the same number
+    of rounds, the ring sends fewer bytes and no positive crossover exists.
 
     References
     ----------
@@ -983,10 +983,10 @@ def calc_ring_tree_crossover_size(n_gpus, alpha_s, bandwidth_bytes_s):
 
 
 def calc_all_to_all_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s):
-    """Estimate an equal-partition ring-style All-to-All exchange.
+    """Estimate an equal-partition All-to-All exchange in sequential peer rounds.
 
-    Each GPU keeps its own slice and sends a different slice to each peer. Unlike a reduction,
-    the exchange ends as soon as each slice reaches its destination.
+    Each GPU keeps its own slice and sends a different slice directly to each peer.
+    The model charges no extra hops for forwarding through intermediate GPUs.
 
     Parameters
     ----------

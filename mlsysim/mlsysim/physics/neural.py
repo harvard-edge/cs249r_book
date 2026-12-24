@@ -132,7 +132,7 @@ def calc_dense_params(widths) -> int:
 
     References
     ----------
-    Derivation: P = sum_l (n_(l-1) + 1) n_l.
+    Derivation: Each output unit stores a weight for each input and a bias.
 
     Examples
     --------
@@ -184,7 +184,7 @@ def calc_dense_forward_flops(widths, batch: int = 1):
     """Count forward matrix and elementwise work by layer.
 
     A multiply and an addition contribute to each term of a dot product. The bias and activation
-    apply only after the sum is complete, so their cost depends on the output width alone.
+    run once per output per example, so their cost grows with both batch size and output width.
 
     Parameters
     ----------
@@ -211,7 +211,8 @@ def calc_dense_forward_flops(widths, batch: int = 1):
 
     References
     ----------
-    Derivation: F_matrix,l = 2 B n_(l-1) n_l; F_element,l = 2 B n_l.
+    Derivation: Each weight contributes a multiply and an add per example. Each output
+    also needs a bias addition and an activation.
 
     Examples
     --------
@@ -256,7 +257,9 @@ def calc_dense_backward_flops(widths, batch: int = 1):
 
     References
     ----------
-    Derivation: F_weight = sum_l 2 B n_(l-1) n_l; F_input sums the same work except the first layer.
+    Derivation: Each input-output pair contributes a multiply and an add per example
+    to the weight gradient. The input gradient uses the same pairs but accumulates
+    over outputs instead of examples. The first layer skips that product.
 
     Examples
     --------
@@ -296,7 +299,7 @@ def calc_dense_traffic_values(widths, batch: int = 1) -> int:
 
     References
     ----------
-    Derivation: V = B [n_0 + 2 sum(hidden widths) + n_L].
+    Derivation: Each hidden value crosses the layer boundary twice, on write and on read.
 
     Examples
     --------
@@ -336,7 +339,8 @@ def calc_dense_saved_activations(widths, batch: int = 1) -> int:
 
     References
     ----------
-    Derivation: V = B sum_l n_l, including input width.
+    Derivation: Each layer needs its input for the weight gradient. A hidden output
+    is already the next input, so only the final output adds another buffer.
 
     Examples
     --------
@@ -375,7 +379,8 @@ def calc_dense_inference_activations(widths, batch: int = 1) -> int:
 
     References
     ----------
-    Derivation: V_peak = B max_l(n_(l-1) + n_l).
+    Derivation: The output must fit before the layer can release its input. Once it
+    does, that space can be reused, so the largest adjacent pair sets the peak.
 
     Examples
     --------
@@ -388,8 +393,8 @@ def calc_dense_inference_activations(widths, batch: int = 1) -> int:
 def calc_training_step_ops(layers: int) -> int:
     """Count launches in the assumed dense ReLU training schedule.
 
-    A launch starts a kernel on the device. Read the terms in execution order as forward layers,
-    loss, backward matrix products, hidden ReLU derivatives, and the optimizer update.
+    A launch starts a kernel on the device. The count groups launches by task,
+    including the matrix products and ReLU derivatives that alternate during backpropagation.
 
     Parameters
     ----------
@@ -405,16 +410,18 @@ def calc_training_step_ops(layers: int) -> int:
     -----
     Equation: N = L + 1 + (2L - 1) + (L - 1) + 1 = 4L.
 
-    Assumptions: Each forward matrix operation fuses bias and ReLU; loss and optimizer each
-    use one launch. Backward computes all weight gradients and all but the first input
-    gradient.
+    Assumptions: Forward kernels include bias and apply ReLU in hidden layers.
+    The output is linear. Loss and optimizer each use one launch. Backward computes
+    all weight gradients and all but the first input gradient.
 
     Excludes: Compiler fusion across layers, communication, and optimizer implementations
     with multiple launches.
 
     References
     ----------
-    Derivation: N = L + 1 + (2L - 1) + (L - 1) + 1 = 4L.
+    Derivation: Each layer launches a forward product and a weight gradient.
+    Each hidden layer also needs a gradient from the next layer and a ReLU derivative.
+    The loss and update supply the remaining launches.
 
     Examples
     --------
@@ -458,7 +465,8 @@ def calc_training_state(parameters: int, bytes_per_value, optimizer_bytes_per_pa
 
     References
     ----------
-    Derivation: M_weights = M_gradients = P b; M_optimizer = P o.
+    Derivation: Each parameter has a weight and gradient at the same precision.
+    The optimizer keeps its own state across steps.
 
     Examples
     --------
@@ -483,7 +491,7 @@ def calc_sigmoid(x: float) -> float:
     Returns
     -------
     float
-        Dimensionless sigmoid activation between zero and one.
+        Dimensionless activation between zero and one, including rounded endpoints.
 
     Notes
     -----
@@ -495,7 +503,7 @@ def calc_sigmoid(x: float) -> float:
 
     References
     ----------
-    Derivation: s(x) = 1 / (1 + exp(-x)).
+    Derivation: Set the odds s/(1-s) equal to exp(x) and solve for s.
 
     Examples
     --------

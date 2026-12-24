@@ -1,8 +1,9 @@
 """When extra workers shorten a job and when they repeat each other's mistakes.
 
-Start with calc_partition_elapsed. Splitting the work saves time only on the part that
-workers can do at once. If tasks must wait for earlier results, calc_earliest_schedule
-shows which chain of tasks sets the finish time.
+Start with ``calc_partition_elapsed``. Splitting the work saves time only on the part that
+workers can do at once. For dependent tasks, ``calc_earliest_schedule`` gives start and finish
+times. Trace a critical path backward from a last finisher by following predecessors that
+finish just as the next task starts.
 
 Workers can also interfere with each other. The delivery counts compare ways to exchange
 messages. The write probabilities describe workers that choose files without consulting
@@ -159,9 +160,10 @@ def calc_earliest_schedule(durations, predecessors):
     Returns
     -------
     start : dict
-        Earliest start time for each node, in durations insertion order and units.
+        Earliest starts in input order. A task with dependencies uses the time unit of the
+        predecessor that finishes last.
     finish : dict
-        Earliest finish time for each node, in durations insertion order and units.
+        Earliest finishes in input order. Convert to a common unit before comparing magnitudes.
 
     Raises
     ------
@@ -298,9 +300,9 @@ def calc_disjoint_writes_approx(workers: int, files: int, writes_per_worker: int
 
     References
     ----------
-    Derivation: N(N-1)/2 worker pairs each have approximately ``w**2/F`` shared
-    files in expectation; approximate the zero-collision probability by the
-    zero mass of a Poisson variable with that mean.
+    Derivation: Each file a worker selects has probability w/F of appearing in another
+    worker's set. Each pair therefore shares ``w**2/F`` files on average. Sum over N(N-1)/2
+    pairs and use that mean in a Poisson model to estimate the probability of no collisions.
 
     Examples
     --------
@@ -436,9 +438,9 @@ def calc_beta_mixture_shape(mean: float, correlation: float):
 def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list:
     """Calculate beta-binomial masses for a correlated Bernoulli panel.
 
-    On an easy input most voters succeed together. On a hard one many can fail together.
-    Averaging the count probabilities over inputs gives more weight to extreme counts than
-    independent votes with the same mean.
+    Easy inputs raise every voter's chance of success. Hard inputs lower it. With multiple
+    voters, unanimous successes and unanimous failures become more likely than they would
+    be for independent voters with the same mean.
 
     Parameters
     ----------
@@ -468,8 +470,8 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
 
     References
     ----------
-    Derivation: integrate the conditional binomial mass against the beta
-    density; the resulting integral is B(k+a,n-k+b)/B(a,b).
+    Derivation: Averaging over the beta density gives B(k+a,n-k+b)/B(a,b) for a particular
+    sequence of outcomes. There are C(n,k) ways to place the successes.
 
     Examples
     --------

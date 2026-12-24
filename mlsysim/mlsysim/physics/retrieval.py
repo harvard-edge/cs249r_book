@@ -63,6 +63,9 @@ def calc_bm25_idf(documents: int, matching_documents: int) -> float:
     A word found in almost every document does little to narrow a search. The logarithm keeps a
     rare word's weight from growing as quickly as the ratio of document counts.
 
+    The ratio compares documents without the word to those with it. Adding half a count
+    to each group keeps the ratio finite and positive even when one group is empty.
+
     Parameters
     ----------
     documents : int
@@ -173,7 +176,9 @@ def calc_bm25_term_score(
     Equation: score = IDF * f * (k1 + 1) /
     (f + k1 * (1 - b + b * length / average_length)).
     Assumptions: a fixed corpus, a supplied IDF, and the length term from
-    ``calc_bm25_length_normalizer``. A zero frequency contributes zero.
+    ``calc_bm25_length_normalizer``. An absent term scores zero if the normalizer is
+    positive. For an empty document with ``b = 1``, both terms in the denominator
+    vanish and the division raises ``ZeroDivisionError``.
     Excludes: query-term repetition weights, field boosts, and ranking evaluation.
 
     References
@@ -259,8 +264,9 @@ def calc_vectors_in_budget(budget, bandwidth, dimension: int, bytes_per_value):
     -----
     Equation: vectors = budget * bandwidth / (dimension * bytes_per_value).
     Assumptions: every eligible vector is streamed once at the supplied bandwidth.
-    Treat this as an achievable count only when scan arithmetic remains below the
-    hardware's Roofline ridge point; otherwise it is a traffic-only upper bound.
+    This count only checks the byte budget. Divide peak operations per second by sustained
+    bytes per second to find how many operations the processor can do per byte arriving
+    from memory. If the distance calculation needs more, arithmetic limits the scan.
     Excludes: distance-computation time, metadata, cache effects, and transfer startup.
 
     References
@@ -383,9 +389,9 @@ def calc_word_overlap(first: str, second: str):
 
     Notes
     -----
-    Equation: result = (|A intersection B|, |A union B|, |A|, |B|).
-    Assumptions: words are lowercased and stripped of leading/trailing characters
-    in ``.,;:!?"'()``; internal punctuation is retained and duplicates count once.
+    Equation: ``result = (len(A & B), len(A | B), len(A), len(B))``.
+    Assumptions: Split on whitespace, strip characters in ``.,;:!?"'()`` from both ends,
+    lowercase the words and discard empty strings. Internal punctuation stays in place.
     Excludes: stemming, stop-word removal, Unicode normalization, semantics, and a
     definition of Jaccard similarity for two empty texts.
 
@@ -452,8 +458,9 @@ def calc_lsh_candidate_probability(similarity: float, bands: int, rows: int) -> 
 def calc_lsh_threshold(bands: int, rows: int) -> float:
     """Estimate the transition similarity of a MinHash banding curve.
 
-    At this similarity a pair matches a band once on average. Some pairs still miss every band,
-    so the transition is gradual.
+    At this similarity a pair matches one band on average. With several bands, some pairs
+    still miss them all. With a single band, the estimate gives similarity one and a
+    match is certain.
 
     Parameters
     ----------
@@ -471,8 +478,8 @@ def calc_lsh_threshold(bands: int, rows: int) -> float:
     -----
     Equation: threshold = ``b**(-1/r)``.
     Assumptions: ideal independent MinHash banding. This rule sets the expected
-    number of matching bands ``b*s**r`` to one; it is not the exact maximum-slope
-    location or a deterministic acceptance boundary.
+    number of matching bands ``b*s**r`` to one. The steepest part of the probability
+    curve can lie elsewhere.
     Excludes: a specified recall target, hash dependence, and candidate verification.
 
     References
