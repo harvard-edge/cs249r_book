@@ -19,7 +19,7 @@ def test_eviction_appends_to_pool_and_detaches_parent():
         page.evaluate("""() => { window.MLSysOriginalPlayer = {create(spec) {
           window.lesson = spec; return {pause(){}, destroy(){}};
         }}; }""")
-        page.add_script_tag(path=str(EXT / "original-v3-radix-tree-cache.js"))
+        page.add_script_tag(path=str(EXT / "players/vol3/radix-tree-cache.js"))
         page.evaluate("""async source => {
           const artwork = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
           const root = document.querySelector('#root');

@@ -26,6 +26,15 @@ RECORDED_PROTOTYPES = Path('books/_prototypes/vol1-web-animations')
 EXTENSION = Path('books/_extensions/mlsysbook-ext/figure-explore')
 CATALOG = PROTOTYPES / 'animation-catalog/catalog.json'
 DEFAULT_ART_INDEX = Path('/tmp/figures-animation-art-current/index.json')
+# Until December 2026 lessons and players were named like original-v4-13-thermal-hysteresis.
+# Those that carried no volume are listed here with theirs.
+UNNUMBERED = {
+    'vol1': ('activation-checkpointing', 'kv-paging', 'prefill', 'quantization'),
+    'vol2': ('checkpoint-staging', 'fsdp-lifetime', 'ring-allreduce'),
+    'vol3': ('context-invalidation', 'kv-copy-on-write', 'stream-ingestion'),
+    'vol4': ('capture-buffer', 'intersample-overshoot', 'ray-epochs'),
+}
+RECORDED_NAME = re.compile(r'original-(?:v([1-4])-)?(?:vol[1-4]-|ch\d+-|\d\d-)?([^/.]+?)((?:-data)?\.[^/]+)?')
 ROLES = ('technical', 'learning')
 SCOPES = ('fixture', 'production')
 # Only enrollment immediately following a figure wrapper ID is ignored. Caption
@@ -67,11 +76,35 @@ def normalized_source(data):
 
 
 def current_path(value):
-    """Map a path recorded under the folder's earlier name to its present one."""
+    """Map a path recorded under an earlier folder or file name to its present one."""
     path = Path(value)
     if path.is_relative_to(RECORDED_PROTOTYPES):
-        return PROTOTYPES / path.relative_to(RECORDED_PROTOTYPES)
+        path = PROTOTYPES / path.relative_to(RECORDED_PROTOTYPES)
+    if path.is_relative_to(PROTOTYPES) and path != PROTOTYPES:
+        first, *rest = path.relative_to(PROTOTYPES).parts
+        return PROTOTYPES.joinpath(current_name(first), *rest)
+    if path.parent == EXTENSION and path.name.startswith('original-player.'):
+        return EXTENSION / path.name.removeprefix('original-')
+    if path.parent == EXTENSION and current_name(path.name) != path.name:
+        return EXTENSION / 'players' / current_name(path.name)
     return path
+
+
+def current_name(name):
+    """Turn original-v4-13-thermal-hysteresis.js into vol4/thermal-hysteresis.js."""
+    match = RECORDED_NAME.fullmatch(name)
+    if not match:
+        return name
+    number, topic, suffix = match.groups()
+    volume = f'vol{number}' if number else next((v for v, topics in UNNUMBERED.items() if topic in topics), None)
+    return f"{volume}/{topic}{suffix or ''}" if volume else name.removeprefix('original-')
+
+
+def current_artifact_paths(artifacts):
+    """Return recorded artifacts with each file under its present name."""
+    return {field: {current_path(path).as_posix(): sha for path, sha in value.items()}
+            if field in ('module_assets', 'runtime_assets') and isinstance(value, dict) else value
+            for field, value in artifacts.items()}
 
 
 def local_path(value, root):
@@ -103,7 +136,7 @@ def entry_file(value, root):
 
 
 def extension_asset(value, extension, root):
-    if not isinstance(value, str) or not value or Path(value).name != value or '\\' in value:
+    if not isinstance(value, str) or not re.fullmatch(r'(?:players/vol[1-4]/)?[^/\\]+', value):
         raise ReviewError(f'Expected extension-relative asset filename, got {value!r}')
     return inside(extension / value, root)
 
@@ -161,7 +194,7 @@ def current_artifacts(entry_path, art_index, root=ROOT, *, catalog_rows=None, ar
         raise ReviewError(f'{key}: shared_player must be boolean')
     runtime = ['figure-explore.js', 'figure-views.js', 'figure-views.css']
     if implementation.get('shared_player'):
-        runtime += ['original-player.js', 'original-player.css']
+        runtime += ['player.js', 'player.css']
     runtime_hashes = {}
     for value in runtime:
         path = extension_asset(value, extension, root)
@@ -248,8 +281,9 @@ def role_readiness(path, role, current, scope, root):
             raise ReviewError('Invalid verdict, scope, or basis')
         if record['artifact_fingerprint'] != digest(canonical(record['artifacts'])):
             raise ReviewError('Review artifact fingerprint is internally inconsistent')
-        if record['artifact_fingerprint'] != current['artifact_fingerprint']:
-            changed = [field for field in current['artifacts'] if record['artifacts'].get(field) != current['artifacts'][field]]
+        recorded = current_artifact_paths(record['artifacts'])
+        if digest(canonical(recorded)) != current['artifact_fingerprint']:
+            changed = [field for field in current['artifacts'] if recorded.get(field) != current['artifacts'][field]]
             reasons.append({'code': 'stale-artifacts', 'changed': changed})
         if record['verdict'] != 'passed':
             reasons.append({'code': 'blocked-verdict', 'basis': record['basis']})
@@ -276,7 +310,7 @@ def collect_readiness(entries, art_index, scope='production', root=ROOT):
     if scope not in SCOPES:
         raise ReviewError('Invalid requested scope')
     root = root.resolve()
-    paths = entries or sorted((root / PROTOTYPES).glob('original-v*/entry.json'))
+    paths = entries or sorted((root / PROTOTYPES).glob('vol[1-4]/*/entry.json'))
     # One read of the shared provenance indexes per collection. Per-entry source
     # and runtime bytes are still read afresh; no cross-invocation hash cache.
     catalog_rows = strict_json(root / CATALOG)['figures']
@@ -312,7 +346,7 @@ def main():
     record.add_argument('--basis', required=True)
     record.add_argument('--evidence', action='append', type=Path, required=True)
     record.add_argument('--art-index', type=Path, default=DEFAULT_ART_INDEX)
-    collect = commands.add_parser('collect', help='Read-only readiness JSON; defaults to original-v*/entry.json')
+    collect = commands.add_parser('collect', help='Read-only readiness JSON; defaults to vol[1-4]/*/entry.json')
     collect.add_argument('--entry', action='append', type=Path)
     collect.add_argument('--scope', choices=SCOPES, default='production')
     collect.add_argument('--art-index', type=Path, default=DEFAULT_ART_INDEX)

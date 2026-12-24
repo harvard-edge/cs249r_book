@@ -20,7 +20,7 @@ def dump(path, data):
 @pytest.fixture
 def project(tmp_path):
     root = tmp_path
-    entry = root / reviews.PROTOTYPES / 'original-v1-fixture/entry.json'
+    entry = root / reviews.PROTOTYPES / 'vol1/fixture/entry.json'
     impl = {'name': 'original-fixture', 'script': 'module.js', 'stylesheet': 'module.css',
             'shared_player': True, 'bundle': 'data.js', 'data_script': 'data.js',
             'data_scripts': ['extra.js', 'data.js'], 'scope': 'Toy input', 'question': 'What moves?'}
@@ -34,8 +34,8 @@ def project(tmp_path):
                                               'figure_id': 'fig-fixture', 'volume': 1}]})
     extension = root / reviews.EXTENSION
     extension.mkdir(parents=True)
-    for name in ['module.js', 'module.css', 'data.js', 'extra.js', 'original-player.js',
-                 'original-player.css', 'figure-explore.js', 'figure-views.js', 'figure-views.css']:
+    for name in ['module.js', 'module.css', 'data.js', 'extra.js', 'player.js',
+                 'player.css', 'figure-explore.js', 'figure-views.js', 'figure-views.css']:
         (extension / name).write_text(f'/* {name} */')
     timing = root / 'books/config/shared/html/figure-explore.yml'
     timing.parent.mkdir(parents=True)
@@ -104,7 +104,7 @@ def test_production_never_inferred_from_fixture_and_blocked_role_blocks(project)
     ('qmd', 'source'), ('art', 'canonical_art'), ('entry', 'entry_semantics_sha256'),
     ('module.js', 'module_assets'), ('module.css', 'module_assets'),
     ('data.js', 'module_assets'), ('extra.js', 'module_assets'),
-    ('original-player.js', 'runtime_assets'), ('original-player.css', 'runtime_assets'),
+    ('player.js', 'runtime_assets'), ('player.css', 'runtime_assets'),
     ('figure-explore.js', 'runtime_assets'), ('figure-views.js', 'runtime_assets'),
     ('figure-views.css', 'runtime_assets'), ('timing', 'timing'),
 ])
@@ -223,7 +223,7 @@ def test_missing_current_runtime_and_symlink_review_fail_closed(project):
     assert reasons(collect(p), 'technical')[0]['code'] == 'invalid-review'
     with pytest.raises(reviews.ReviewError, match='symlink review destination'):
         record(p)
-    (p.extension / 'original-player.js').unlink()
+    (p.extension / 'player.js').unlink()
     result = collect(p)
     assert result['accepted_keys'] == []
     assert result['entries'][0]['reasons'][0]['code'] == 'invalid-current-artifacts'
@@ -237,3 +237,23 @@ def test_reviews_recorded_under_the_earlier_folder_name_still_resolve(project):
     dump(path, saved)
     record(project, 'learning')
     assert collect(project)['accepted_keys'] == ['vol1:fig-fixture']
+
+
+@pytest.mark.parametrize(('recorded', 'present'), [
+    ('books/_prototypes/vol1-web-animations/original-v4-13-thermal-hysteresis/entry.json',
+     'books/_step-through-figures/vol4/thermal-hysteresis/entry.json'),
+    ('books/_prototypes/vol1-web-animations/original-kv-paging/check.py',
+     'books/_step-through-figures/vol1/kv-paging/check.py'),
+    ('books/_prototypes/vol1-web-animations/figure-plan/index.html',
+     'books/_step-through-figures/figure-plan/index.html'),
+    ('books/_extensions/mlsysbook-ext/figure-explore/original-v3-vol3-chunked-timeline.css',
+     'books/_extensions/mlsysbook-ext/figure-explore/players/vol3/chunked-timeline.css'),
+    ('books/_extensions/mlsysbook-ext/figure-explore/original-player.js',
+     'books/_extensions/mlsysbook-ext/figure-explore/player.js'),
+    ('books/_extensions/mlsysbook-ext/figure-explore/figure-views.js',
+     'books/_extensions/mlsysbook-ext/figure-explore/figure-views.js'),
+])
+def test_names_used_before_december_2026_resolve(recorded, present):
+    assert reviews.current_path(recorded).as_posix() == present
+    if not present.endswith('.html'):
+        assert (ROOT / present).is_file()

@@ -28,7 +28,7 @@ def native(tmp_path, monkeypatch):
     monkeypatch.setattr(compiler, 'ROOT', tmp_path)
     monkeypatch.setattr(compiler, 'EXT', ext)
     monkeypatch.setattr(compiler, 'CATALOG', catalog)
-    for name in ['original-demo.js','original-demo.css','original-player.js','original-player.css',
+    for name in ['original-demo.js','original-demo.css','player.js','player.css',
                  'mechanism-scene.js','mechanism-scene.css']:
         (ext/name).write_text('// Synthetic asset fixture: '+name)
     source = tmp_path/'books/vol1/chapter.qmd'; source.parent.mkdir(parents=True)
@@ -104,7 +104,7 @@ def test_native_assets_and_artwork_fail_before_any_output_or_enrollment(native, 
     if case in ['script','stylesheet']:
         (native['ext']/native['implementation'][case]).unlink()
     elif case == 'shared_player':
-        (native['ext']/'original-player.js').unlink()
+        (native['ext']/'player.js').unlink()
     elif case == 'art':
         write_json(native['index'], {})
     elif case == 'art_hash':
@@ -171,6 +171,6 @@ def test_current_mechanism_roster_runtime_identities_survive_native_addition():
     before = copy.deepcopy(registry)
     registry['vol4:fig-native-test'] = dict(source_sha1='source',art_sha1='art')
     selected = {key:manifest[key] for key in keys}
-    selected['vol4:fig-native-test'] = dict(name='original-native-test',script='original-player.js',stylesheet='original-player.css',shared_player=True)
+    selected['vol4:fig-native-test'] = dict(name='original-native-test',script='player.js',stylesheet='player.css',shared_player=True)
     compiler.apply_implementations(REAL_EXT, registry, selected)
     assert {key:registry[key] for key in keys} == before

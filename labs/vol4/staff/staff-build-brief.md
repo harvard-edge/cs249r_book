@@ -36,7 +36,7 @@ In parallel with the class-kit work, return a **SmolVLA-on-UNO-Q feasibility rep
 
 ## How this becomes a course rather than one demo
 
-The first six weekly labs each own one reusable component. Andrea should complete these experiments personally and turn each test above into a student handout with a starting state, prediction, deliberate failure, measured result, and artifact that the next lab consumes.
+The first six weekly labs each own one reusable component. The station lead should complete these experiments personally and turn each test above into a student handout with a starting state, prediction, deliberate failure, measured result, and artifact that the next lab consumes.
 
 | Week | Component students master | Artifact carried forward |
 |---:|:---|:---|

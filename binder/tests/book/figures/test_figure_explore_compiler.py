@@ -71,12 +71,12 @@ def test_build_binding_accepts_original_art_without_generic_lesson_bundle(tmp_pa
     monkeypatch.setattr(compiler,'CATALOG',tmp_path/'catalog.json')
     (tmp_path/'summary.json').write_text(json.dumps({'jobs':[dict(volume=f'vol{v}',format='html',chapter=None,ok=True) for v in range(1,5)]}))
     key='vol1:fig-original'
-    entry={'volume':1,'name':'original-example','script':'original-player.js','stylesheet':'original-player.css','shared_player':True,'art_sha1':'art','art_kind':'svg'}
+    entry={'volume':1,'name':'original-example','script':'player.js','stylesheet':'player.css','shared_player':True,'art_sha1':'art','art_kind':'svg'}
     for volume in range(1,5):
         output=tmp_path/f'vol{volume}-html/output'
         assets=output/'site_libs/runtime';assets.mkdir(parents=True)
         names=['figure-explore.js','figure-views.js','figure-views.css']
-        if volume==1:names+=['original-player.js','original-player.css']
+        if volume==1:names+=['player.js','player.css']
         for name in names:(assets/name).write_bytes((compiler.EXT/name).read_bytes())
     chapter=tmp_path/'vol1-html/output/vol1/chapter.html';chapter.parent.mkdir(parents=True)
     chapter.write_text('<div id="fig-original" data-mlsys-explore="original-example" data-mlsys-explore-key="vol1:fig-original" data-mlsys-art-sha1="art" data-mlsys-art-kind="svg"></div>')
@@ -162,13 +162,13 @@ def test_specialized_implementation_rejects_unselected_and_missing_assets(tmp_pa
 
 
 def test_specialized_shared_player_is_part_of_runtime_identity(tmp_path):
-    for name in ('demo.js','demo.css','original-player.js','original-player.css'):
+    for name in ('demo.js','demo.css','player.js','player.css'):
         (tmp_path/name).write_text(name)
     manifest={'selected':dict(name='demo',script='demo.js',stylesheet='demo.css',shared_player=True)}
     registry={'selected':{}}
     compiler.apply_implementations(tmp_path, registry,manifest)
     original=registry['selected']['runtime_sha1']
     assert registry['selected']['shared_player'] is True
-    (tmp_path/'original-player.js').write_text('new shared runtime')
+    (tmp_path/'player.js').write_text('new shared runtime')
     compiler.apply_implementations(tmp_path, registry,manifest)
     assert registry['selected']['runtime_sha1']!=original

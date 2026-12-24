@@ -58,7 +58,7 @@ def package(build, output, origin):
         names = {'figure-explore.js', 'figure-views.js', 'figure-views.css'}
         names.update(entry[f] for f in ('script', 'stylesheet', 'bundle') if entry.get(f))
         if entry.get('shared_player'):
-            names.update(('original-player.js', 'original-player.css'))
+            names.update(('player.js', 'player.css'))
         assets = {}
         for name in names:
             matches = []

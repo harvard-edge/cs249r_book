@@ -8,7 +8,7 @@ import runpy
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[3]
-DATA = runpy.run_path(str(ROOT/'books/_extensions/mlsysbook-ext/figure-explore/original-quantization.calc.py'))['calculate']()
+DATA = runpy.run_path(str(ROOT/'books/_extensions/mlsysbook-ext/figure-explore/players/vol1/quantization.calc.py'))['calculate']()
 
 
 def check(url, engine):

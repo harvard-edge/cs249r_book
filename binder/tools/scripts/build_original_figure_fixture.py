@@ -75,7 +75,7 @@ def build(args):
     relative = chapter.parent.relative_to(site).as_posix()
     base_url = args.base_url.rstrip('/')
     soup.head.insert(0, soup.new_tag('base', href=f'{base_url}/_build/fixture-sources/{link_id}/{quote(relative)}/'))
-    for filename in ['figure-views.css', 'original-player.css', implementation['stylesheet']]:
+    for filename in ['figure-views.css', 'player.css', implementation['stylesheet']]:
         if not (EXT / filename).is_file():
             raise FileNotFoundError(EXT / filename)
         soup.head.append(soup.new_tag('link', rel='stylesheet', href=f'/_extensions/mlsysbook-ext/figure-explore/{quote(filename)}'))
@@ -86,7 +86,7 @@ def build(args):
     if implementation.get('bundle'):
         data_scripts.insert(0, implementation['bundle'])
     data_scripts = list(dict.fromkeys(data_scripts))
-    for filename in ['figure-views.js', 'original-player.js', *data_scripts, implementation['script']]:
+    for filename in ['figure-views.js', 'player.js', *data_scripts, implementation['script']]:
         if not (EXT / filename).is_file():
             raise FileNotFoundError(EXT / filename)
         soup.head.append(soup.new_tag('script', src=f'/_extensions/mlsysbook-ext/figure-explore/{quote(filename)}', defer=True))

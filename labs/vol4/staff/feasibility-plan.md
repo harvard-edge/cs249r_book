@@ -1,6 +1,6 @@
 # Postdoc Pre-Flight Implementation & Qualification Guide
 
-**Audience:** Postdoctoral Researcher (Andrea, ETH Zurich) & Lab Staff
+**Audience:** Postdoctoral researcher & Lab Staff
 **Status:** Canonical Engineering Implementation Checklist & Qualification Plan
 **Target Platform:** Arduino UNO Q ("Unikue" QRB2210 Linux + STM32U585 MCU) · Seeed Studio SO-101 6-DoF Arm · Hugging Face LeRobot · SmolVLA & ACT Models
 **Reference Curriculum:** [Course Homepage](https://mlsysbook.ai/courses/physical-ai/eth-spring-2027/) · [Course Syllabus](https://mlsysbook.ai/courses/physical-ai/eth-spring-2027/syllabus.html) · [Staff Master Plan (Sep–Dec 2026)](staff-implementation-plan.md) · [12-Competency Matrix](../curriculum/student-competencies.md) · [Capstone Project](../labs/capstone.md)
@@ -9,7 +9,7 @@
 
 ## 1. Executive Mandate: Prove the Bench Before Teaching It
 
-Andrea, your primary mission before the semester begins is to **build, verify, and qualify one "Golden Reference Station"** from raw hardware to untethered physical AI execution. You must act as **"Student Zero"** across all 7 labs and the capstone, verifying that every exercise functions deterministically, producing the gold-standard artifacts, and isolating hardware failure modes before students arrive.
+Your primary mission before the semester begins is to **build, verify, and qualify one "Golden Reference Station"** from raw hardware to untethered physical AI execution. You must act as **"Student Zero"** across all 7 labs and the capstone, verifying that every exercise functions deterministically, producing the gold-standard artifacts, and isolating hardware failure modes before students arrive.
 
 Students should finish this course with an autonomous embodied system that **senses physical reality via vision, uses a learned model to propose multi-joint action chunks, delegates safety authority to an on-board microcontroller to permit or clamp motion, measures true kinematic outcomes, and revises its next decision from closed-loop feedback**.
 
@@ -116,7 +116,7 @@ Before publishing student labs or ordering additional stations, you must success
 
 ## 4. Phase 2: "Student Zero" Lab Qualification Runs (Labs 1–7)
 
-For each lab in the 13-week curriculum, Andrea must execute the student protocol end-to-end, identify potential pitfalls, and prepare the "Gold Standard" starter assets. The [lab template](../LAB_TEMPLATE.md) describes the full lab structure. The current lab skeletons carry each lab's objectives, implementation steps, and deliverables; staff write the instructions and set the thresholds from the Student Zero run.
+For each lab in the 13-week curriculum, the station lead must execute the student protocol end-to-end, identify potential pitfalls, and prepare the "Gold Standard" starter assets. The [lab template](../LAB_TEMPLATE.md) describes the full lab structure. The current lab skeletons carry each lab's objectives, implementation steps, and deliverables; staff write the instructions and set the thresholds from the Student Zero run.
 
 ![Thirteen-week student timeline: seven labs, each due at the end of the following week, the Easter break after week 4, and the capstone in weeks 9–13.](../labs/labs_gantt.png)
 
@@ -132,7 +132,7 @@ For each lab in the 13-week curriculum, Andrea must execute the student protocol
 | **Sim-trained VLA checkpoint** (SmolVLA or ACT, trained on simulated demonstrations of the course arm) | Lab 4, week 4 | The simulated camera should match the real one. Fallback: a suitable public SO-101 checkpoint, if one exists. |
 | **Fallback artifacts** for each lab | Each lab | A reference IK solver, reference IK firmware, reference checkpoints, and a reference governor, handed to a team that did not finish the previous lab. |
 
-| Lab & Parts | Pre-Flight Tasks for Andrea ("Student Zero") | Required Staff Deliverables for Students |
+| Lab & Parts | Pre-Flight Tasks for the Station Lead ("Student Zero") | Required Staff Deliverables for Students |
 |:---|:---|:---|
 | **[Lab 1: Forward Kinematics](../labs/lab1.md)** (week 1) | • Run teleoperation, record and replay, and a motor-power cut under the baseline governor.<br>• Measure the body's limits on the reference station.<br>• Derive forward kinematics from the URDF and track the pose on the MCU. | • Baseline governor firmware<br>• Body-limits procedure<br>• Kinematics primer, digital twin (URDF) |
 | **[Lab 2: The Safety Governor](../labs/lab2.md)** (week 2) | • Program the stop mechanism and measure its trigger latency.<br>• Program the governor; run the MCU-vs-Linux placement test.<br>• Program the watchdog; inject freezes, dropouts, and corrupted packets.<br>• Prove zero stale-command execution on resume. | • Governor firmware project<br>• `fault_injection_suite.py`, `recovery_verification.py`<br>• Reference governor (fallback) |
@@ -180,7 +180,7 @@ If specific technical blockers arise during bench bring-up, apply these pre-auth
 
 ---
 
-## 7. Weekly Reporting Protocol for Andrea
+## 7. Weekly Reporting Protocol for the Station Lead
 
 At the conclusion of each lab qualification pass, send a structured report to the teaching team containing:
 

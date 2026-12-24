@@ -209,9 +209,9 @@ def bind_current_build(catalog_data, registry, outputs, build_root, native_keys=
                 continue
             assets.update(entry[field] for field in ('script', 'stylesheet', 'bundle') if entry.get(field))
             if entry.get('shared_player'):
-                assets.update(('original-player.js', 'original-player.css'))
+                assets.update(('player.js', 'player.css'))
         for name in sorted(assets):
-            matches=list(output.rglob(name))
+            matches=list(output.rglob(Path(name).name))
             require(len(matches)==1,f'{build}: expected exactly one emitted {name}')
             expected=outputs[EXT/name].encode('utf-8') if EXT/name in outputs else (EXT/name).read_bytes()
             require(matches[0].read_bytes()==expected,f'{build}: stale emitted {name}')

@@ -16,7 +16,7 @@ from typing import Any, Mapping, MutableMapping, Optional
 
 ENROLLMENT = re.compile(r'\s+data-explore(?:-key)?="[^"]*"')
 _PLAYER_FIELDS = {"name", "script", "stylesheet", "bundle", "scope", "question", "shared_player"}
-_SHARED_PLAYER = ("original-player.js", "original-player.css")
+_SHARED_PLAYER = ("player.js", "player.css")
 
 
 def sha1(data: bytes) -> str:
@@ -84,7 +84,7 @@ def _player_files(folder: Path, key: str, player: Mapping[str, Any]) -> list[byt
     if set(player) - _PLAYER_FIELDS:
         raise ValueError(f"{key}: unknown implementation manifest field")
     for field in ("name", "script", "stylesheet"):
-        if not _is_file_name(player.get(field)):
+        if not _is_file_name(player.get(field)) or (field == "name" and "/" in player[field]):
             raise ValueError(f"{key}: invalid implementation {field}")
     contents = []
     for field in ("script", "stylesheet", "bundle"):
@@ -105,4 +105,5 @@ def _player_files(folder: Path, key: str, player: Mapping[str, Any]) -> list[byt
 
 
 def _is_file_name(value: object) -> bool:
-    return isinstance(value, str) and bool(value) and "/" not in value and "\\" not in value
+    """Accept ``name.js``, or a player's file such as ``players/vol4/thermal-hysteresis.js``."""
+    return isinstance(value, str) and re.fullmatch(r"(?:players/vol[1-4]/)?[^/\\]+", value) is not None

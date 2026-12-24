@@ -6,14 +6,16 @@ website, for all four volumes. The code that readers run is in
 
 | Folder | Holds |
 |---|---|
-| `original-*/` | One figure each: its lesson, calculations, checks, and two reviews |
+| `vol1/` to `vol4/` | One folder per figure: its lesson, calculations, checks, and two reviews |
 | `animation-catalog/` | The list of every figure considered, and the review evidence |
-| `original-art-catalog/` | The builder and data for the review page |
+| `art-catalog/` | The builder and data for the review page |
 | `figure-plan/` | The plan and proofs for static figures added in October 2026 |
 | `learner-study/` | The kit for the moderated reader pilot |
-| `diagram-life/`, `original-figure-life/`, and the loose HTML files | Early previews, kept for reference |
+| `diagram-life/`, `figure-life/`, and the loose HTML files | Early previews, kept for reference |
 
-This folder was `books/_prototypes/vol1-web-animations/` until December 2026.
+Until December 2026 this folder was `books/_prototypes/vol1-web-animations/`, and
+`vol4/thermal-hysteresis/` was `original-v4-13-thermal-hysteresis/`. Figures keep that
+older name as their ID in chapters and players.
 The review records name files by that path and are bound by hash, so do not
 rewrite them; the tools in `binder/tools/scripts/` map the earlier path.
 

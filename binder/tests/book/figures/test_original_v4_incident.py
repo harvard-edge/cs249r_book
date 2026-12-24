@@ -16,10 +16,10 @@ def test_incident_and_training_copies_have_separate_lifetimes():
         browser = p.chromium.launch()
         page = browser.new_page(reduced_motion="reduce")
         page.set_content('<div id="outer" data-mlsys-movement-ms="5000" data-mlsys-reading-pause-ms="100"><div id="root"></div></div>')
-        page.add_style_tag(path=str(EXT / "original-player.css"))
-        page.add_style_tag(path=str(EXT / (NAME + ".css")))
-        page.add_script_tag(path=str(EXT / "original-player.js"))
-        page.add_script_tag(path=str(EXT / (NAME + ".js")))
+        page.add_style_tag(path=str(EXT / "player.css"))
+        page.add_style_tag(path=str(EXT / "players/vol4/incident-evidence-lifecycle.css"))
+        page.add_script_tag(path=str(EXT / "player.js"))
+        page.add_script_tag(path=str(EXT / "players/vol4/incident-evidence-lifecycle.js"))
         page.evaluate("""async ([name, art]) => {
             const svg = new DOMParser().parseFromString(art, 'image/svg+xml').documentElement;
             window.player = await window.MLSysFigureLessons[name](document.querySelector('#root'), {

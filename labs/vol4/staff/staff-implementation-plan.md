@@ -1,7 +1,7 @@
 # Volume IV Physical AI Studio: Staff Implementation Master Plan
 ### Comprehensive 13-Week Execution Roadmap (September 21 – December 18, 2026)
 
-**Target Audience:** Postdoctoral Researcher (Andrea, ETH Zurich) & Course Instruction Staff
+**Target Audience:** Postdoctoral researcher & Course Instruction Staff
 **Course Lead:** Prof. Vijay Janapa Reddi
 **Target Semester:** Spring 2027 Studio Launch
 **Target Platform:** Arduino UNO Q ("Unikue" Qualcomm QRB2210 Linux + STM32U585 MCU) · Seeed Studio SO-101 Arm · Hugging Face LeRobot · SmolVLA & ACT
