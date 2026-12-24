@@ -4,8 +4,8 @@
 
 [![Build](https://img.shields.io/github/actions/workflow/status/harvard-edge/cs249r_book/book-validate-dev.yml?branch=dev&label=Build&logo=githubactions)](https://github.com/harvard-edge/cs249r_book/actions/workflows/book-validate-dev.yml)
 [![Website](https://img.shields.io/badge/Read-mlsysbook.ai-blue)](https://mlsysbook.ai/book/)
-[![PDF](https://img.shields.io/badge/Download-PDF-red)](https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.pdf)
-[![EPUB](https://img.shields.io/badge/Download-EPUB-green)](https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.epub)
+[![PDF](https://img.shields.io/badge/Download-PDF-red)](https://mlsysbook.ai/pdf/)
+[![EPUB](https://img.shields.io/badge/Download-EPUB-green)](https://mlsysbook.ai/pdf/)
 
 **[Read Online](https://mlsysbook.ai/book/)** | **[Volume I](https://mlsysbook.ai/vol1/)** | **[Volume II](https://mlsysbook.ai/vol2/)** | **[Binder CLI Reference](../binder/docs/BINDER.md)** | **[Architecture](../binder/docs/ARCHITECTURE.md)** | **[Build Guide](../binder/docs/BUILD.md)**
 
@@ -251,9 +251,9 @@ Each volume's website homepage is `books/vol<N>/index.qmd`. A chapter lives at `
 # Read online
 open https://mlsysbook.ai/book/
 
-# Download formats
-curl -O https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.pdf
-curl -O https://mlsysbook.ai/book/assets/downloads/Machine-Learning-Systems.epub
+# Download Volume I (all volumes: https://mlsysbook.ai/pdf/)
+curl -O https://mlsysbook.ai/vol1/assets/downloads/Machine-Learning-Systems-Vol1.pdf
+curl -O https://mlsysbook.ai/vol1/assets/downloads/Machine-Learning-Systems-Vol1.epub
 ```
 
 ### Building & Contributing
