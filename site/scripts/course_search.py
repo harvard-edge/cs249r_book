@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Find courses that teach with the book, by asking Claude to search the web.
+"""Find courses that teach with the book and propose them in one pull request.
 
-site-find-courses.yml runs this once a week. It has three steps:
+site-find-courses.yml runs this once a week. Courses come from three sources: a
+web search by Claude, the "Add your course" forms, and GitHub repositories that
+link the book (the last two from build_adopters.py courses). The web search has
+three steps:
   1. Claude searches the web and opens pages, then writes up what it found.
   2. A second, short request turns that write-up into fields.
   3. This script checks each course itself: it opens the page and keeps the
@@ -12,8 +15,8 @@ Web pages are untrusted, so the model is given no access to the repository.
 It returns text; this script checks, trims, and writes it. A person decides
 whether to merge.
 
-adopters_discover.py is the other finder. It searches GitHub every six hours
-and publishes strong matches without review.
+The pull request also says which schools are new on the list of readers. That
+list updates by itself; the note is only for information.
 
   ANTHROPIC_API_KEY=... python3 site/scripts/course_search.py --body pr.md
 """
@@ -42,10 +45,11 @@ PRICE = {"input_tokens": 2.00, "output_tokens": 10.00,
 PRICE_SEARCH = 0.01
 MAX_DOLLARS = 5.00   # checked each time the API pauses, so a run can end a little over
 MAX_ROUNDS = 12
-MAX_SEARCHES = 45
-MAX_PAGES = 45
+MAX_SEARCHES = 60
+MAX_PAGES = 60
 UA = "Mozilla/5.0 (compatible; course-list-check/1.0)"
 
+MAYBES = "### Not added, worth a look"
 NAMES_BOOK = re.compile(r"mlsysbook|cs249r_book|janapa\s+redd[iy]", re.I)
 DOMAIN = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
 
@@ -63,9 +67,11 @@ Companions: TinyTorch, MLSys-im, StaffML, the Hardware Kits.
 not evidence. "Designing Machine Learning Systems" by Chip Huyen is a different book.
 
 HOW TO SEARCH
-- Run at least 25 varied searches: the book's links; its titles with the author's name; and words such as \
-syllabus, module reading list, required reading, reference books, lecture, seminar, workshop, bootcamp, with \
-the current and previous academic years.
+- Run at least 40 varied searches: the book's links; its titles with the author's name, including the common \
+misspellings Reddy and Janappa; and words such as syllabus, module reading list, required reading, references, \
+lecture, seminar, workshop, bootcamp, with the current and previous academic years.
+- Try the course titles schools use, such as Machine Learning Systems, Systems for Machine Learning, TinyML, \
+Embedded Machine Learning, Edge AI, MLOps, and AI Hardware, together with the author's name.
 - Search in other languages too, including Spanish, Portuguese, French, German, Chinese, Korean, Japanese, \
 Arabic, Turkish, Indonesian, and Vietnamese, and on university sites around the world.
 - Open every promising page. A search snippet is never enough.
@@ -153,10 +159,12 @@ def text_of(message) -> str:
     return "".join(b.text for b in message.content if b.type == "text")
 
 
-def research(client, known: list[str], hidden: list[str], today: date) -> tuple[str, float]:
+def research(client, known: list[str], hidden: list[str], today: date, leads: list[str] = ()) -> tuple[str, float]:
     """The write-up and what it cost. The API pauses long turns; sending the reply back continues them."""
     prompt = (f"Today is {today:%B} {today.day}, {today.year}. Look for courses that are not in this list yet.\n\n"
               "Already listed:\n" + "\n".join(f"- {k}" for k in known)
+              + ("\n\nMaybes from earlier weeks. Look at each again and see whether it can be settled:\n"
+                 + "\n".join(f"- {u}" for u in leads) if leads else "")
               + ("\n\nNever propose:\n" + "\n".join(f"- {h}" for h in hidden) if hidden else ""))
     messages = [{"role": "user", "content": prompt}]
     tools = [
@@ -166,7 +174,7 @@ def research(client, known: list[str], hidden: list[str], today: date) -> tuple[
     spent, report, extra = 0.0, "", {}
     for _ in range(MAX_ROUNDS):
         reply = ask(client, max_tokens=64_000, system=INSTRUCTIONS, messages=messages, tools=tools,
-                    output_config={"effort": "medium"}, cache_control={"type": "ephemeral"}, **extra)
+                    output_config={"effort": "high"}, cache_control={"type": "ephemeral"}, **extra)
         spent += dollars(reply.usage)
         report += text_of(reply)
         print(f"  {reply.stop_reason}, about ${spent:.2f} so far", file=sys.stderr)
@@ -234,7 +242,8 @@ def check(found: dict, known_urls: set[str], hidden: set[str], confirm=names_boo
             continue
         seen.add(norm(url))
         item = {k: clean(c[k]) for k in ("school", "city", "country", "course", "use", "passage")}
-        item |= {"url": url, "passage_url": proof or url, "domain": domain, "term": clean(c["term"] or "", 60),
+        item |= {"source": "Web search", "url": url, "passage_url": proof or url, "domain": domain,
+                 "term": clean(c["term"] or "", 60),
                  "latlon": [round(c["latitude"], 4), round(c["longitude"], 4)]}
         if not DOMAIN.match(domain) or not all(item[k] for k in ("school", "city", "country", "course")):
             why = "some details are missing"
@@ -251,8 +260,39 @@ def check(found: dict, known_urls: set[str], hidden: set[str], confirm=names_boo
             url = web_address(m["url"])
             if url and norm(url) not in seen:
                 seen.add(norm(url))
-                out[key].append({"name": clean(m["name"]), "url": url, "missing": clean(m.get("missing", ""), 240)})
+                missing = clean(m.get("missing", ""), 240)
+                if key == "maybe" and not confirm(url):
+                    missing += " This script's own copy of the page does name the book."
+                out[key].append({"name": clean(m["name"]), "url": url, "missing": missing})
     return out
+
+
+def from_other_sources(courses: list[dict], known_urls: set[str], known_titles: set[tuple[str, str]],
+                       proposed: set[str], hidden: set[str], confirm=names_book) -> list[dict]:
+    """New courses from the forms and GitHub, in the shape check() returns."""
+    out = []
+    for s in courses:
+        for c in s["courses"]:
+            url, form = web_address(c.get("url") or ""), s.get("issue", "")
+            domain, title = s["domain"].lower(), clean(c["title"])
+            if ((url and (norm(url) in known_urls or url in hidden)) or domain in hidden or form in proposed
+                    or (domain, title.lower()) in known_titles or not DOMAIN.match(domain)):
+                continue
+            known_titles.add((domain, title.lower()))
+            known_urls |= {norm(url)} if url else set()
+            why = confirm(url) if url else "no public page was given"
+            out.append({"source": "Add your course form" if form else "GitHub", "form": form, "url": url,
+                        "passage_url": url, "domain": domain, "school": clean(s["name"]), "city": clean(s["city"]),
+                        "country": clean(s["country"]), "latlon": s["latlon"], "course": title,
+                        "term": clean(c.get("term") or "", 60), "use": "", "passage": "",
+                        "note": f"Please check this one by hand: {why}." if why else "The page names the book."})
+    return out
+
+
+def new_readers(before: dict, now: dict) -> list[str]:
+    """Schools on the reader list now that were on neither list before."""
+    had = {s["domain"] for s in before.get("readers", []) + before.get("teaching", [])}
+    return [clean(s["name"]) for s in now.get("readers", []) if s["domain"] not in had] if had else []
 
 
 def scalar(value: str) -> str:
@@ -268,7 +308,7 @@ def add_course(text: str, c: dict) -> str:
     """adopters.yml with one more course, every other line and comment untouched."""
     course = [f"      - title: {scalar(c['course'])}"]
     course += [f"        term: {scalar(c['term'])}"] if c["term"] else []
-    course += [f"        url: {scalar(c['url'])}"]
+    course += [f"        url: {scalar(c['url'])}"] if c["url"] else []
     lines = text.rstrip("\n").split("\n")
     at = next((i for i, l in enumerate(lines) if l.strip() == f"domain: {c['domain']}"), None)
     if at is None:
@@ -295,31 +335,50 @@ def md(value: str) -> str:
     return re.sub(r"([\\`*_\[\]#|~!])", r"\\\1", value).replace("@", "@\u200b")
 
 
-def body(result: dict, cost: float) -> str:
-    out = ["A weekly web search found these courses that use the book. The script opened each page and confirmed "
-           "that it names or links the book. Please open the links before merging.", ""]
+def body(result: dict, cost: float, readers: list[str] = (), notes: list[str] = ()) -> str:
+    out = ["These courses appear to use the book and are not on the site yet. Please open each link before merging.", ""]
     for c in result["strong"]:
-        out += [f"### {md(c['school'])}", f"- Course: {md(c['course'])}" + (f" ({md(c['term'])})" if c["term"] else ""),
-                f"- Page: <{c['url']}>", f"- Use: {md(c['use'])}", f"- Shown by: \"{md(c['passage'])}\""
-                + (f" on <{c['passage_url']}>" if c["passage_url"] != c["url"] else ""), ""]
+        out += [f"### {md(c['school'])}", f"- Course: {md(c['course'])}" + (f" ({md(c['term'])})" if c["term"] else "")]
+        out += [f"- Page: <{c['url']}>"] if c["url"] else []
+        out += [f"- Found through: {c['source']}"]
+        out += [f"- Form: <{c['form']}>"] if c.get("form") else []
+        out += [f"- Use: {md(c['use'])}"] if c["use"] else []
+        out += [f"- Shown by: \"{md(c['passage'])}\"" + (f" on <{c['passage_url']}>" if c["passage_url"] != c["url"] else "")
+                ] if c["passage"] else []
+        out += [f"- {md(c['note'])}"] if c.get("note") else []
+        out += [""]
     if result["maybe"]:
-        out += ["### Not added, worth a look"]
-        out += [f"- {md(m['name'])}, <{m['url']}>. {md(m['missing'])}" for m in result["maybe"]] + [""]
+        out += [MAYBES] + [f"- {md(m['name'])}, <{m['url']}>. {md(m['missing'])}" for m in result["maybe"]] + [""]
     if result["mentions"]:
-        out += ["### Other mentions of the book"]
-        out += [f"- {md(m['name'])}, <{m['url']}>" for m in result["mentions"]] + [""]
-    out += [f"Merging lists the courses on the site. To turn one down, close this pull request; the search skips "
-            f"links it has proposed before. This search cost about ${cost:.2f}."]
+        out += ["### Other mentions of the book"] + [f"- {md(m['name'])}, <{m['url']}>" for m in result["mentions"]] + [""]
+    if readers:
+        more = f", and {len(readers) - 40} more" if len(readers) > 40 else ""
+        out += [f"### New schools reading the book: {len(readers)}",
+                "For information only. The site adds these by itself.", "", md("; ".join(readers[:40])) + more, ""]
+    if notes:
+        out += ["### Not used"] + [f"- {md(clean(n, 240))}" for n in notes[:15]] + [""]
+    out += ["Merging lists the courses on the site at its next refresh. To leave one out, delete its lines from "
+            "`site/community/adopters.yml` in this pull request before merging. A course that was proposed once is "
+            f"not proposed again. The web search cost about ${cost:.2f}."]
     return "\n".join(out) + "\n"
+
+
+def section(text: str, heading: str) -> str:
+    return "\n".join(part.split("\n### ")[0] for part in text.split(heading)[1:])
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--body", type=Path, required=True, help="write the pull request text here")
     ap.add_argument("--earlier", type=Path, help="text of earlier pull requests; links in it are skipped")
+    ap.add_argument("--courses", type=Path, help="courses from build_adopters.py courses")
+    ap.add_argument("--readers-before", type=Path, help="adopters.json as it was at the last pull request")
     args = ap.parse_args()
 
     import anthropic  # only a real search needs it
+
+    def read_json(path: Path | None) -> dict:
+        return json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
 
     text = ADOPTERS.read_text(encoding="utf-8")
     try:
@@ -327,16 +386,24 @@ def main() -> int:
     except OSError:
         published = ""
     known = known_courses(text, published)
+    schools = yaml.safe_load(text)["schools"]
+    titles = {(s["domain"].lower(), clean(c["title"]).lower()) for s in schools for c in s.get("courses") or []}
     hidden = [str(h) for h in yaml.safe_load(text).get("hidden") or []]
-    earlier = args.earlier.read_text(encoding="utf-8") if args.earlier else ""
+    earlier = args.earlier.read_text(encoding="utf-8").replace("\r", "") if args.earlier else ""
     # Only the courses an earlier pull request proposed, not the maybes, which may firm up later.
-    proposed = re.findall(r"^- Page: <([^>]+)>", earlier, re.M)
+    proposed = re.findall(r"^- (?:Page|Form): <([^>]+)>", earlier, re.M)
+    leads = list(dict.fromkeys(re.findall(r"^- .*?<(https?://[^>]+)>", section(earlier, MAYBES), re.M)))[:10]
     skip = {norm(u) for u in re.findall(r"\((https?://\S+)\)$", "\n".join(known), re.M) + proposed}
 
+    other = read_json(args.courses)
+    listed = from_other_sources(other.get("courses", []), skip, titles, set(proposed), set(hidden))
     client = anthropic.Anthropic(timeout=1800)
-    report, cost = research(client, known + [f"Turned down or waiting: {u}" for u in proposed], hidden, date.today())
+    report, cost = research(client, known + [f"Already proposed: {u}" for u in proposed]
+                            + [f"{c['school']}: {c['course']} ({c['url']})" for c in listed],
+                            hidden, date.today(), leads)
     found, more = to_fields(client, report)
     result = check(found, skip, set(hidden))
+    result["strong"] = listed + result["strong"]
     for c in result["strong"]:
         text = add_course(text, c)
     domains = [s["domain"] for s in yaml.safe_load(text)["schools"]]
@@ -344,8 +411,10 @@ def main() -> int:
         raise SystemExit("adopters.yml would list a school twice")
     if result["strong"]:
         ADOPTERS.write_text(text, encoding="utf-8")
-    args.body.write_text(body(result, cost + more), encoding="utf-8")
-    print(f"{len(result['strong'])} new courses, {len(result['maybe'])} maybes, about ${cost + more:.2f}")
+    readers = new_readers(read_json(args.readers_before), json.loads(published or "{}"))
+    args.body.write_text(body(result, cost + more, readers, other.get("notes", [])), encoding="utf-8")
+    print(f"{len(result['strong'])} new courses, {len(result['maybe'])} maybes, {len(readers)} new reader schools, "
+          f"about ${cost + more:.2f}")
     return 0
 
 

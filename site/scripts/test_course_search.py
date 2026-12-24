@@ -103,3 +103,51 @@ def test_a_costly_or_broken_search_stops(monkeypatch, answer):
     monkeypatch.setattr(cs, "ask", lambda client, **kw: answer)
     with pytest.raises(SystemExit):
         cs.research(None, [], [], date(2026, 12, 24))
+
+
+def outside(**changes) -> dict:
+    return {"name": "Form School", "domain": "form.edu", "city": "Town", "country": "Peru", "latlon": [1, 2],
+            "courses": [{"title": "CS 9: Edge AI", "term": "Fall 2026", "url": None}]} | changes
+
+
+def other(*courses, urls=(), titles=(), proposed=(), hidden=(), confirm=lambda url: ""):
+    return cs.from_other_sources(list(courses), set(urls), set(titles), set(proposed), set(hidden), confirm)
+
+
+FORM = "https://github.com/o/r/issues/7"
+
+
+def test_a_form_without_a_page_is_proposed_and_asks_for_a_check():
+    found = other(outside(issue=FORM))
+    text = cs.body({"strong": found, "maybe": [], "mentions": []}, 0)
+    assert f"- Form: <{FORM}>" in text and "check this one by hand" in text and "- Page:" not in text
+    assert yaml.safe_load(cs.add_course(LISTED, found[0]))["schools"][-1]["courses"] == [
+        {"title": "CS 9: Edge AI", "term": "Fall 2026"}]
+
+
+def test_known_proposed_and_hidden_courses_are_not_proposed_again():
+    page = outside(courses=[{"title": "CS 9: Edge AI", "url": "https://form.edu/cs9"}])
+    assert len(other(page, page)) == 1
+    assert not other(page, urls=[cs.norm("https://form.edu/cs9")])
+    assert not other(page, titles=[("form.edu", "cs 9: edge ai")])
+    assert not other(outside(issue=FORM), proposed=[FORM])
+    assert not other(page, hidden=["form.edu"])
+
+
+def test_new_reader_schools_are_reported_for_information():
+    school = lambda d: {"domain": d, "name": d.upper()}  # noqa: E731
+    before = {"readers": [school("a.edu")], "teaching": [school("b.edu")]}
+    now = {"readers": [school("a.edu"), school("b.edu"), school("c.edu")]}
+    assert cs.new_readers(before, now) == ["C.EDU"]
+    assert cs.new_readers({}, now) == []    # with nothing to compare, say nothing
+    text = cs.body({"strong": [], "maybe": [], "mentions": []}, 0, ["C.EDU"])
+    assert "New schools reading the book: 1" in text
+
+
+def test_an_earlier_pull_request_gives_back_its_maybes_but_not_its_courses():
+    result = run(lead())
+    result["maybe"] = [{"name": "Maybe U", "url": "https://maybe.edu/x", "missing": "unclear"}]
+    result["mentions"] = [{"name": "Blog", "url": "https://blog.example/x"}]
+    text = cs.body(result, 0)
+    maybes = cs.section(text, cs.MAYBES)
+    assert "https://maybe.edu/x" in maybes and "example.edu/cs1" not in maybes and "blog.example" not in maybes

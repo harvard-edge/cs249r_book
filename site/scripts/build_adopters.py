@@ -15,6 +15,9 @@ Two sources, two lists:
 Usage:
   build_adopters.py gather    refresh the reader list into config/adopters-cache.json
                               (network; run by the refresh workflow, not by renders)
+  build_adopters.py courses OUT
+                              write the courses found in forms and on GitHub, for the
+                              weekly pull request (course_search.py)
   build_adopters.py json OUT  write the published JSON alone (the refresh workflow)
   build_adopters.py           post-render: write _build/adopters.json and embed the
                               same data in the landing ticker and community/index.html
@@ -172,19 +175,17 @@ def refresh_icons() -> int:
     return 0
 
 
-def teaching(extra: list[dict] | None = None) -> list[dict]:
+def teaching() -> list[dict]:
     """Schools that teach from the book, one entry per domain.
 
-    The curated schools in adopters.yml come first; `extra` adds the courses
-    the scheduled refresh found on its own (self-reported submissions and
-    strong-evidence GitHub finds). Entries sharing a domain merge, courses
-    dedupe by link, and anything under `hidden:` is dropped.
+    Entries sharing a domain merge, courses dedupe by link, and anything under
+    `hidden:` is dropped.
     """
     hide = hidden()
     curated = yaml.safe_load(DATA.read_text(encoding="utf-8"))["schools"]
     out: list[dict] = []
     by_domain: dict[str, dict] = {}
-    for s in curated + list(extra or []):
+    for s in curated:
         if s["domain"].lower() in hide:
             continue
         courses = [{"title": c["title"], "term": str(c["term"]) if c.get("term") else None,
@@ -196,8 +197,6 @@ def teaching(extra: list[dict] | None = None) -> list[dict]:
             prev["courses"] += [c for c in courses if c.get("url") not in urls]
             if prev["kind"] == "acknowledged" and s["kind"] != "acknowledged":
                 prev["kind"] = s["kind"]
-            continue
-        if s.get("source") and not courses:
             continue
         logo = LOGO_DIR / f"{s['domain']}.png"
         out.append({
@@ -249,6 +248,41 @@ def previous_readers() -> tuple[list[dict], str]:
     return readers, data.get("readers_updated") or data.get("generated", "")
 
 
+def candidates() -> dict:
+    """Courses from the "Add your course" forms and from GitHub, for the weekly pull request.
+
+    Nothing here is published: course_search.py proposes the new ones and a
+    person merges them. A source that fails adds a note instead.
+    """
+    sys.path.insert(0, str(Path(__file__).parent))
+    import adopters_discover as ad
+    import adopters_intake as ai
+    import affiliations
+    import build_institutions as bi
+
+    bi.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    hipo = bi.load_hipo()
+    matcher = affiliations.Matcher(list({id(u): u for u in hipo.values()}.values()))
+    geo = json.loads(GEO_CACHE.read_text(encoding="utf-8")) if GEO_CACHE.exists() else {}
+    ctx = dict(known={s["domain"]: s for s in teaching()}, matcher=matcher, geo=geo, geocode=geocode)
+    courses, notes = [], []
+    token = affiliations._token()
+    try:
+        found, lines = ai.submissions(lambda path: ad.api(token, path), affiliations.REPO, hipo=hipo, **ctx)
+        courses += found
+        notes += [f"Form {line}" for line in lines if not line.endswith((": ok", "skipped"))]
+    except Exception as exc:  # noqa: BLE001 - the other sources still count
+        notes.append(f"The course forms could not be read ({exc}).")
+    try:
+        found, lines = ad.discovered(os.environ.get("DISCOVERY_TOKEN") or token, **ctx)
+        courses += found
+        # Repositories with no identifiable school would fill every pull request.
+        notes += [line for line in lines if not line.endswith("no identifiable school")]
+    except Exception as exc:  # noqa: BLE001
+        notes.append(f"GitHub could not be searched ({exc}).")
+    return {"courses": courses, "notes": notes}
+
+
 def gather() -> int:
     sys.path.insert(0, str(Path(__file__).parent))
     import affiliations
@@ -284,37 +318,8 @@ def gather() -> int:
 
     # The Hipo list can file a school under a different domain than
     # adopters.yml does (iisc.ernet.in vs iisc.ac.in), so match names too.
-    # Courses the refresh lists on its own: self-reported submissions (the
-    # "Add your course" issues) and strong-evidence GitHub finds. Each source
-    # fails soft; a failure keeps the previous run's courses.
-    import adopters_discover as ad
-    import adopters_intake as ai
     geo_all = json.loads(GEO_CACHE.read_text(encoding="utf-8")) if GEO_CACHE.exists() else {}
-    known = {s["domain"]: s for s in teaching()}
-    prev_extra = (json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}).get("extra", [])
-    extra: list[dict] = []
-    ctx = dict(known=known, matcher=matcher, geo=geo_all, geocode=geocode)
-    try:
-        tok = affiliations._token()
-        subs, sub_log = ai.submissions(lambda path: ad.api(tok, path), affiliations.REPO,
-                                       hipo=hipo_by_domain, **ctx)
-        extra += subs
-        log(f"submissions: {len(subs)} listed" + (f" ({'; '.join(sub_log)})" if sub_log else ""))
-    except Exception as exc:  # noqa: BLE001
-        log(f"! submissions unavailable ({exc}); keeping previous")
-        extra += [e for e in prev_extra if e.get("source") == "self-reported"]
-    try:
-        disc_tok = os.environ.get("DISCOVERY_TOKEN") or affiliations._token()
-        found, notes = ad.discovered(disc_tok, **ctx)
-        extra += found
-        log(f"discovered: {len(found)} listed" + (f"; {len(notes)} note(s)" if notes else ""))
-        for n in notes[:12]:
-            log(f"  {n}")
-    except Exception as exc:  # noqa: BLE001
-        log(f"! discovery unavailable ({exc}); keeping previous")
-        extra += [e for e in prev_extra if e.get("source") == "discovered"]
-
-    taught = {s["domain"] for s in teaching(extra)}
+    taught = {s["domain"] for s in teaching()}
     taught_names = {affiliations.norm(s[k]) for s in teaching() for k in ("name", "short") if s.get(k)}
     geo = geo_all
     readers, used = [], {}
@@ -342,7 +347,6 @@ def gather() -> int:
     CACHE.write_text(json.dumps({
         "generated": now,
         "readers_updated": readers_updated,
-        "extra": extra,
         "readers": readers,
     }, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     log(f"adopters cache: {len(readers)} reader schools at >= {MIN_READERS}")
@@ -355,7 +359,7 @@ def gather() -> int:
 
 def payload() -> dict:
     cache = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}
-    t = teaching(cache.get("extra"))
+    t = teaching()
     taught = {s["domain"] for s in t}
     hide = hidden()
     readers = [r for r in cache.get("readers", []) if r["domain"] not in taught and r["domain"].lower() not in hide]
@@ -468,6 +472,9 @@ if __name__ == "__main__":
         sys.exit(gather())
     if args == ["icons"]:
         sys.exit(refresh_icons())
+    if len(args) == 2 and args[0] == "courses":
+        Path(args[1]).write_text(json.dumps(candidates(), ensure_ascii=False) + "\n", encoding="utf-8")
+        sys.exit(0)
     if len(args) == 2 and args[0] == "json":
         Path(args[1]).write_text(json.dumps(payload(), ensure_ascii=False) + "\n", encoding="utf-8")
         sys.exit(0)
