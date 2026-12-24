@@ -25,6 +25,7 @@ from ...physics.communication import (calc_ring_allreduce_data_factor, calc_ring
                                       calc_ring_collective_data_factor, calc_ring_tree_crossover_size,
                                       calc_tree_allreduce_time)
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 
 class AllReduceAlgorithmModel(ForwardModel):
@@ -576,7 +577,7 @@ class OverlapBudgetModel(ForwardModel):
         """
         layers = workload.layers
         grad = (workload.size_in_bytes(bytes_per_value) / layers).to("MB")
-        buckets = math.ceil((grad / bucket_size).to_base_units().magnitude)
+        buckets = ceil_count((grad / bucket_size).to_base_units().magnitude)
         comm = buckets * time_per_bucket
         backward = layers * backward_per_layer
         sequential = backward + layers * comm

@@ -2,7 +2,7 @@ import warnings
 
 import typer
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 import yaml
 from mlsysim.cli.context import OUTPUT_FORMAT_HELP, resolve_output_format
 from mlsysim.core.exceptions import SLAViolation
@@ -10,6 +10,7 @@ from mlsysim.core.loader import _UniqueKeyLoader
 from mlsysim.cli.schemas import ConstraintsConfig, MlsysPlanSchema
 from mlsysim.cli.exceptions import ExitCode, exit_with_code, error_shield
 from mlsysim.cli.renderers import print_error, render_optimization
+from mlsysim.engine.evaluation import SystemEvaluator
 from mlsysim.solvers import ParallelismOptimizer, BatchingOptimizer, PlacementOptimizer
 
 optimize_app = typer.Typer(
@@ -72,6 +73,7 @@ def optimize_parallelism(
                 seq_len=schema.workload.seq_len,
                 precision=schema.hardware.precision,
                 efficiency=schema.hardware.efficiency,
+                overlap_comm=False,  # as in 'mlsysim eval', so both commands report the same step time
                 **options,
             )
 
@@ -135,9 +137,10 @@ def optimize_placement(
     ctx: typer.Context,
     config_file: Path = typer.Argument(..., help="Path to the mlsys.yaml configuration file"),
     carbon_tax: float = typer.Option(100.0, "--carbon-tax", min=0.0, help="Carbon tax penalty in $/ton"),
+    region: Optional[List[str]] = typer.Option(None, "--region", help="Grid to consider; repeat for several (default: every registered grid)"),
     output: Optional[str] = typer.Option(None, "--output", "-o", help=OUTPUT_FORMAT_HELP),
 ):
-    """Find the optimal datacenter region to minimize TCO and carbon footprint."""
+    """Find the datacenter region with the lowest total cost, including a carbon tax."""
     output_format = resolve_output_format(ctx, output, supported={"text", "json", "markdown", "html"})
     
     with error_shield(output_format=output_format):
@@ -147,13 +150,30 @@ def optimize_placement(
             raise ValueError("Placement optimization requires a fleet with total accelerators > 1.")
             
         duration = schema.ops.duration_days if schema.ops else 30.0
-            
+
+        # Power follows the utilization that the job reaches, not the efficiency of
+        # one busy accelerator. 'mlsysim eval' bills the same way.
+        mfu = schema.hardware.efficiency
+        if schema.model_obj is not None:
+            mfu = SystemEvaluator.evaluate(
+                scenario_name=schema.name,
+                model_obj=schema.model_obj,
+                hardware_obj=schema.hardware_obj,
+                batch_size=schema.workload.batch_size,
+                precision=schema.hardware.precision,
+                efficiency=schema.hardware.efficiency,
+                fleet_obj=schema.fleet_obj,
+                nodes=schema.total_accelerators,
+                seq_len=schema.workload.seq_len,
+            ).performance.metrics["mfu"]
+
         optimizer = PlacementOptimizer()
         result = optimizer.solve(
             fleet=schema.fleet_obj,
             duration_days=duration,
             carbon_tax_per_ton=carbon_tax,
-            mfu=schema.hardware.efficiency
+            regions=region or None,
+            mfu=mfu,
         )
         
         render_optimization(f"Global Placement (Tax: ${carbon_tax}/ton)", result, output_format, objective_label="Total cost with carbon tax (USD)")

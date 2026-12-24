@@ -12,7 +12,6 @@ beyond what it states.
 
 from __future__ import annotations
 
-import math
 
 from ..results import (
     BulkheadAdmissionResult,
@@ -36,6 +35,7 @@ from ...physics.tool_calls import (
     calc_jitter_expected_arrivals,
     calc_layered_retry_attempts,
 )
+from mlsysim.core._rounding import floor_count
 
 
 def _tokens_usd(tokens: int, price: Quantity) -> Quantity:
@@ -152,7 +152,7 @@ class RepairBreakEvenModel(ForwardModel):
             expected_cost=exp_usd,
             time_saved_fraction=1 - _ratio(exp_t / back_t),
             cost_saved_fraction=1 - _ratio(exp_usd / back_usd),
-            one_in=math.floor(1 / max(p_t, p_usd)),
+            one_in=floor_count(1 / max(p_t, p_usd)),
         )
 
 

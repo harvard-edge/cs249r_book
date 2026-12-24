@@ -253,14 +253,15 @@ Mixed-precision Adam requires `16 bytes/param` (`2 B` FP16 weights + `2 B` FP16 
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
-The first row gives the highest modeled useful MFU among the feasible layouts
-tested. Its step time includes communication and the pipeline bubble. Data
+The best layout is **TP=4, PP=16, DP=1**, with an MFU of `0.364` and a step time of
+`19268.1 ms`. It is the highest modeled useful MFU among the feasible layouts tested.
+Its step time includes communication and the pipeline bubble. Data
 parallelism replicates the optimizer state; only tensor and pipeline
 sharding reduce its per-device share in this example. A layout that passes
 the static state check can still exceed device capacity when the solver adds
 live activations and buffers. Tensor parallelism stays within a node to use
-the faster local links. Compare the first two rows to see how pipeline depth
-changes the balance between communication and idle stages.
+the faster local links. The first two rows tie at three digits: halving the pipeline depth and training two
+replicas gives almost the same MFU. Both layouts with TP=8 fall to `0.340`.
 
 </details>
 
@@ -415,8 +416,10 @@ GPUs the budget buys.
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
-Compare the cost per million completed requests among the fleets that pass
-the budget and memory checks. Each request pays the prefill time once and
+The **B200 fleet is cheapest, at `$39.98` per million requests**, against `$57.71` for the
+H100 fleet and `$97.94` for the A100 fleet. All three pass the budget and memory checks.
+The newest accelerator wins here because its speed outweighs its price. A higher
+B200 price could reverse the order, so try one. Each request pays the prefill time once and
 then one interval for each remaining token. Averaging the annual bill over
 decode-only throughput would give a different quantity. Idle periods,
 partial batches, and queueing would also change the cost per request.
@@ -620,12 +623,14 @@ to a whole number of nodes before comparing annual costs and emissions.
 <details>
 <summary><strong>Expected Answer</strong></summary>
 
-The single H100 has room for the packed INT4 workload in this example.
-The printed node count assumes that every batch is full. Reserving an
+FP16 weights do not fit on one H100. The packed INT4 model does, with a batch of 32. If
+every batch is full, one GPU serves `8.60 requests/s`, so the load needs **117 GPUs, or 15
+whole nodes**. Reserving an
 additional node provides aggregate capacity for a single-node outage
 if traffic can move between sites. Of the tested placements, the split
-with the most nodes in Quebec has the lowest modeled operational emissions.
-Compare the printed totals with the annual budget and emissions limits.
+with the most nodes in Quebec has the lowest modeled operational emissions: `65.9t` of CO2
+for 5 US and 11 Quebec nodes, against `134.9t` for the reverse. The three totals differ by
+about `$1,000`, so location decides the carbon and hardly touches the cost.
 Operating throughout a whole-region outage would require enough capacity
 in the surviving region to handle the entire request rate.
 

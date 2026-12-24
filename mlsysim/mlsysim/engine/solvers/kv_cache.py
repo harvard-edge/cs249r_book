@@ -378,7 +378,9 @@ class ChunkedPrefillModel(ForwardModel):
         def step(n):
             return calc_weight_only_step_time(n_params, n, sustained_rate, weight_read_time)
 
-        t_decode, t_mono = step(decodes), step(prompt_tokens)
+        t_mono = step(prompt_tokens)
+        # With nobody decoding there is no decode step to pay for.
+        t_decode = step(decodes) if decodes else 0 * t_mono
         gap = t_decode + t_mono
         full_chunks, remainder = divmod(prompt_tokens, chunk_tokens)
         t_iter = step(min(prompt_tokens, chunk_tokens) + decodes)

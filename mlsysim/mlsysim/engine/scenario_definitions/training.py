@@ -4,7 +4,6 @@ Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 """
 
 from __future__ import annotations
-import math as _math
 from typing import Dict, List, Optional
 from ...core.types import Quantity
 from ...core.units import Q_
@@ -16,6 +15,7 @@ from ...physics.memory import FLASH_ATTENTION_ROW_STATISTICS
 from ...physics.layers import calc_separable_cost_fraction as _separable_fraction
 from .base import BaseScenario
 from .optimization import SelfContainedReplicaScenario
+from mlsysim.core._rounding import floor_count
 
 
 class TrainingRunScenario(BaseScenario):
@@ -3136,7 +3136,7 @@ class TrainingStateFitScenario(BaseScenario):
         """Integer floor of the continuous resident-batch limit, without clamping infeasible values.
 
         Equation: ``_math.floor(resident_batch_limit)``."""
-        return _math.floor(self.resident_batch_limit)
+        return floor_count(self.resident_batch_limit)
 
     @property
     def checkpoint(self) -> Quantity:

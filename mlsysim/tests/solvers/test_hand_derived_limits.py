@@ -176,3 +176,105 @@ def test_context_beyond_the_model_limit_warns():
     assert model.context_length
     with pytest.warns(UserWarning, match="exceeds"):
         ServingModel().solve(model, Hardware.Cloud.H100, seq_len=model.context_length + 1)
+
+
+def test_uneven_pipeline_charges_each_layer_once():
+    """GPT-2 Small runs 12 layers three times over, so 1 ms per launch adds 36 ms on any stage count."""
+    from mlsysim import Models, Systems
+    from mlsysim.solvers import DistributedModel
+
+    def step(overhead, stages):
+        return DistributedModel().solve(
+            Models.Language.GPT2_Small, Systems.Clusters.Lab_64_H100, batch_size=8, pp_size=stages,
+            seq_len=128, layer_overhead_ms=overhead).step_latency_total.m_as("ms")
+
+    for stages in (1, 4, 8):
+        assert step(1, stages) - step(0, stages) == pytest.approx(36)
+
+
+def test_small_partial_node_does_not_warn():
+    """228 devices are 28.5 nodes; charging 29 would move the failure rate by under 2%."""
+    import warnings
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import SeriesFailureModel
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        SeriesFailureModel().solve(228, 8, {"nic": Q_(100_000, "hour")}, {"nic": 1})
+
+
+def test_bidirectional_attention_cannot_reuse_a_prefix():
+    from mlsysim import Hardware, Models
+    from mlsysim.solvers import ServingModel
+
+    for reuse in ({"cached_prefix_len": 1500}, {"prefill_chunk_tokens": 512}):
+        with pytest.raises(ValueError, match="causal"):
+            ServingModel().solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, seq_len=3000, causal=False, **reuse)
+
+
+def test_prefill_with_nobody_decoding_causes_no_gap():
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import ChunkedPrefillModel
+
+    r = ChunkedPrefillModel().solve(Q_("1000 param"), Q_("1 GFLOP/s"), Q_("1 ms"), 0, 16, 16)
+    assert r.decode_step.m_as("ms") == 0
+    assert r.monolithic_gap.m_as("ms") == pytest.approx(1)
+
+
+def test_counts_at_exact_boundaries_do_not_round_up():
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import AdaptationPaybackModel, ChunkReplacementModel, ConformalInsetModel, SamplingModel
+
+    # Three of six equal tokens hold half the mass; 90 of 100 hold nine tenths.
+    assert SamplingModel().solve([0.0] * 6, 1.0, 0.5, 0.5).nucleus_size == 3
+    assert SamplingModel().solve([0.0] * 100, 1.0, 0.5, 0.9).nucleus_size == 90
+    # $3 invested, 120 microdollars saved per task.
+    base = dict(steps=2, input_tokens=100, output_tokens=10, input_price=Q_("1 USD/Mtoken"), output_price=Q_("2 USD/Mtoken"))
+    payback = AdaptationPaybackModel().solve(base, dict(base, steps=1), *[Q_("1 USD")] * 3, 1000, 100)
+    assert payback.breakeven_whole == 25_000
+    # 300 us of latency over a 100 us renewal.
+    stages = ("0.1 ms", "0.2 ms", "0.1 ms", "0.05 ms", "0.1 ms", "1 ms", "0.1 ms")
+    assert ChunkReplacementModel().solve(*map(Q_, stages)).requests_in_flight == 3
+    # (1 - alpha) / alpha = 15624 for alpha = 1/15625.
+    inset = ConformalInsetModel().solve(0.000064, 15624)
+    assert inset.min_count == inset.rank == 15624
+
+
+def test_target_mask_and_model_call_reject_impossible_counts():
+    from mlsysim.core.units import Q_
+    from mlsysim.solvers import ModelCallModel, TargetMaskModel
+
+    with pytest.raises(ValueError, match="first token"):
+        TargetMaskModel().solve(0, 0, 0, 4, 0, 0)
+    with pytest.raises(ValueError, match="output_tokens"):
+        ModelCallModel().solve(Q_("1 ms"), Q_("2 ms"), 10, -1, 5)
+
+
+def test_engine_names_the_registry_when_given_a_string():
+    from mlsysim import Engine, Hardware
+
+    with pytest.raises(TypeError, match="Models.Vision.ResNet50"):
+        Engine.solve("ResNet50", Hardware.Cloud.H100)
+
+
+@pytest.mark.parametrize("qps,deadline_s,prompt,reply", [(20, 10, 1500, 300), (5, 5, 6000, 300), (50, 5, 500, 200)])
+def test_capacity_plan_holds_on_a_simulated_continuous_batching_server(qps, deadline_s, prompt, reply):
+    """Requests take any free slot and run at full-batch speed; the plan's P99 must cover them."""
+    import heapq
+    import random
+    from mlsysim import Hardware, Models
+    from mlsysim.solvers import ServingCapacityModel
+
+    plan = ServingCapacityModel().solve(
+        Models.Language.Llama3_8B, Hardware.Cloud.H100, qps=qps, target_p99_latency_ms=1000 * deadline_s,
+        max_seq_len=prompt + reply, output_tokens=reply, max_batch_size=64)
+    run = plan.base_request_latency.m_as("s")
+    slots = [0.0] * (plan.required_replicas * plan.active_batch_size)
+    rng, now, latency = random.Random(1), 0.0, []
+    for _ in range(40_000):
+        now += rng.expovariate(qps)
+        start = max(heapq.heappop(slots), now)
+        heapq.heappush(slots, start + run)
+        latency.append(start + run - now)
+    simulated = sorted(latency[4_000:])[int(0.99 * 36_000)]
+    assert run <= simulated <= plan.estimated_p99_latency.m_as("s") <= deadline_s

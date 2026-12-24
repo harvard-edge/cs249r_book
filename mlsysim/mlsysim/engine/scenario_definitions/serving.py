@@ -13,6 +13,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from ...datasets.types import DatasetProfile
 from .base import BaseScenario
+from mlsysim.core._rounding import ceil_count, floor_count
 
 
 class DecodeScenario(BaseScenario):
@@ -907,7 +908,7 @@ class LittlesLawScenario(BaseScenario):
 
         Equation: _math.ceil((self.arrival_rate / self.replica_throughput).to('').magnitude)
         """
-        return _math.ceil((self.arrival_rate / self.replica_throughput).to("").magnitude)
+        return ceil_count((self.arrival_rate / self.replica_throughput).to("").magnitude)
 
     @property
     def replicas_needed(self) -> int:
@@ -915,7 +916,7 @@ class LittlesLawScenario(BaseScenario):
 
         Equation: _math.ceil((self.arrival_rate / (self.utilization_target * self.replica_throughput)).to('').magnitude)
         """
-        return _math.ceil((self.arrival_rate / (self.utilization_target * self.replica_throughput)).to("").magnitude)
+        return ceil_count((self.arrival_rate / (self.utilization_target * self.replica_throughput)).to("").magnitude)
 
     @property
     def executing_positions(self) -> int:
@@ -3395,14 +3396,14 @@ class MM1CapacityPlanScenario(BaseScenario):
         """Integer accelerator count rounded up from the capacity requirement.
 
         Equation: ``_math.ceil(accelerators_exact)``."""
-        return _math.ceil(self.accelerators_exact)
+        return ceil_count(self.accelerators_exact)
 
     @property
     def accelerators_planned(self) -> int:
         """Integer planned fleet after applying the multiplicative headroom factor and rounding up.
 
         Equation: ``_math.ceil(accelerators * headroom)``."""
-        return _math.ceil(self.accelerators * self.headroom)
+        return ceil_count(self.accelerators * self.headroom)
 
     @property
     def utilization_after_failure(self) -> float:
@@ -3427,14 +3428,14 @@ class MM1CapacityPlanScenario(BaseScenario):
         """Integer fleet count using batched throughput and the same utilization ceiling.
 
         Equation: ``_math.ceil((peak_rate / (max_utilization * batched_rate)).to('').magnitude)``."""
-        return _math.ceil((self.peak_rate / (self.max_utilization * self.batched_rate)).to("").magnitude)
+        return ceil_count((self.peak_rate / (self.max_utilization * self.batched_rate)).to("").magnitude)
 
     @property
     def batched_accelerators_planned(self) -> int:
         """Batched fleet count with multiplicative headroom and upward rounding.
 
         Equation: ``_math.ceil(batched_accelerators * headroom)``."""
-        return _math.ceil(self.batched_accelerators * self.headroom)
+        return ceil_count(self.batched_accelerators * self.headroom)
 
     def cost_per_million(self, accelerators) -> Quantity:
         """USD per million requests at peak load for the supplied accelerator count.
@@ -3965,7 +3966,7 @@ def _batch_floor(estimate: float, budget: Quantity, required: Callable[[int], Qu
     """
     candidate = round(estimate)
     if candidate < 0:
-        return _math.floor(estimate)
+        return floor_count(estimate)
     if required(candidate).m_as(budget.units) <= budget.magnitude:
         return candidate
     return candidate - 1

@@ -1,11 +1,11 @@
 """Physical-machine scenarios for learning."""
 
 from __future__ import annotations
-import math as _math
 from typing import Any, Optional
 from ....core.types import Quantity
 from ....core.units import Q_
 from ..base import BaseScenario
+from mlsysim.core._rounding import floor_count
 
 
 class DiscountHorizonScenario(BaseScenario):
@@ -432,7 +432,7 @@ class TrialCampaignScenario(BaseScenario):
 
         Equation: int(_math.floor((self.seeded_budget / (self.rollout + self.automated_reset)).to('').magnitude))
         """
-        return int(_math.floor((self.seeded_budget / (self.rollout + self.automated_reset)).to("").magnitude))
+        return int(floor_count((self.seeded_budget / (self.rollout + self.automated_reset)).to("").magnitude))
 
     @property
     def seeded_reversals(self) -> int:

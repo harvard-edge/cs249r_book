@@ -75,15 +75,39 @@ def test_batching_command_uses_every_accelerator_as_a_replica(tmp_path):
     assert json.loads(r.stdout)["best_batch_size"] == many.best_batch_size
 
 
-def test_placement_command_bills_at_the_plan_efficiency(tmp_path):
-    """Energy, and so TCO, follows the plan's efficiency, not full load."""
-    from mlsysim.solvers import PlacementOptimizer
+def test_eval_optimize_and_placement_agree_on_one_plan(tmp_path):
+    """Three commands read one plan, so step time, MFU and the price of a region must match."""
+    from mlsysim import Models
+    from mlsysim.solvers import DistributedModel
 
-    path = _plan(tmp_path)
-    s = MlsysPlanSchema.model_validate(yaml.safe_load(path.read_text()))
-    want = PlacementOptimizer().solve(fleet=s.fleet_obj, duration_days=14.0, carbon_tax_per_ton=100.0, mfu=0.45)
-    r = runner.invoke(app, ["optimize", "placement", str(path), "-o", "json"])
-    assert json.loads(r.stdout)["objective_value"] == pytest.approx(want.objective_value)
+    path = str(_plan(tmp_path, workload={"name": "GPT2", "batch_size": 4096}))
+    card = json.loads(runner.invoke(app, ["eval", path, "-o", "json"]).stdout)
+    found = json.loads(runner.invoke(app, ["optimize", "parallelism", path, "-o", "json"]).stdout)
+    plan = MlsysPlanSchema.model_validate(yaml.safe_load(Path(path).read_text()))
+
+    def step(tp, pp, dp):
+        """One step with gradients sent after the backward pass, as both commands assume."""
+        return DistributedModel().solve(
+            Models.Language.GPT2, plan.fleet_obj, batch_size=4096, seq_len=128, tp_size=tp, pp_size=pp,
+            efficiency=plan.hardware.efficiency, microbatch_count=4096 // dp if pp > 1 else 1,
+        ).step_latency_total.m_as("ms")
+
+    assert card["p_step_latency"] == pytest.approx(step(1, 1, 64))
+    assert float(found["best_step_time"].split()[0]) == pytest.approx(step(**found["best_config"]))
+
+    from mlsysim.solvers import EconomicsModel, PlacementOptimizer
+    from mlsysim import Infrastructure
+
+    fleet = MlsysPlanSchema.model_validate(yaml.safe_load(Path(path).read_text())).fleet_obj
+    mfu = card["p_mfu"]
+    placed = json.loads(runner.invoke(app, ["optimize", "placement", path, "--region", "Quebec", "-o", "json"]).stdout)
+    bill = EconomicsModel().solve(fleet, 14.0, grid=Infrastructure.Grids.Quebec, mfu=mfu)
+    assert placed["objective_value"] == pytest.approx(bill.tco_usd + 100 * bill.carbon_footprint_kg / 1000)
+
+    # Without --region the search covers every registered grid, Norway included.
+    everywhere = json.loads(runner.invoke(app, ["optimize", "placement", path, "-o", "json"]).stdout)
+    assert everywhere["objective_value"] <= placed["objective_value"]
+    assert everywhere["objective_value"] == pytest.approx(PlacementOptimizer().solve(fleet, 14.0, mfu=mfu).objective_value)
 
 
 def test_audit_relative_speed_is_below_one_for_a_slower_device():

@@ -7,6 +7,7 @@ from numbers import Integral
 
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
+from mlsysim.core._rounding import ceil_count
 
 
 def calc_spatial_information_age_displacement(velocity, information_age):
@@ -711,7 +712,7 @@ def calc_octree_depth(map_edge, pitch):
     """
     validate_positive(map_edge, "map_edge")
     validate_positive(pitch, "pitch")
-    return math.ceil(math.log2(float((map_edge / pitch).to("").magnitude)))
+    return ceil_count(math.log2(float((map_edge / pitch).to("").magnitude)))
 
 
 def calc_voxel_quantization_error(pitch):

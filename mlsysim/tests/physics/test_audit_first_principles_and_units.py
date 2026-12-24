@@ -221,8 +221,9 @@ def test_sampling_preserves_small_tails_and_the_full_nucleus():
 def test_nucleus_counts_small_tokens_at_nearly_full_threshold():
     from fractions import Fraction
     from mlsysim.physics.agents import calc_nucleus
-    probs = [0.5 - 2**-53] * 2 + [2**-55] * 8
-    threshold = 1 - 2**-53
+    # Small, but far above the rounding error of the inputs.
+    probs = [0.5 - 2**-41] * 2 + [2**-43] * 8
+    threshold = 1 - 2**-42
     kept, _, _ = calc_nucleus(probs, threshold)
     assert sum(map(Fraction, probs[:kept-1])) < threshold <= sum(map(Fraction, probs[:kept]))
 

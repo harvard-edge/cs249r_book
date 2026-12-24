@@ -13,6 +13,7 @@ from ...systems.types import Fleet
 from ...datasets.types import DatasetProfile
 from .base import BaseScenario, _usd_per_hour
 from .reliability import CheckpointIntervalScenario
+from mlsysim.core._rounding import ceil_count
 
 
 class AcceleratorComparison(BaseScenario):
@@ -1520,9 +1521,8 @@ class ServingConsolidationScenario(BaseScenario):
         capacity upward.
 
         Equation: ``return math.ceil(_ratio(large_weights, device_memory))``."""
-        import math
 
-        return math.ceil(self._ratio(self.large_weights, self.device_memory))
+        return ceil_count(self._ratio(self.large_weights, self.device_memory))
 
     @property
     def large_gpus(self) -> int:

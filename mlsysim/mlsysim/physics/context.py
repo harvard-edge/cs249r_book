@@ -10,6 +10,7 @@ engine/solvers/context.py compose these.
 """
 
 import math as _math
+from mlsysim.core._rounding import ceil_count
 
 
 def calc_observation_budget(window: int, output_reserve: int, fixed_tokens: int) -> int:
@@ -242,4 +243,4 @@ def calc_compaction_cycle(trigger: int, target: int, tokens_per_turn: int) -> in
     >>> calc_compaction_cycle(100, 40, 20) == 3
     True
     """
-    return _math.ceil((trigger - target) / tokens_per_turn)
+    return ceil_count((trigger - target) / tokens_per_turn)

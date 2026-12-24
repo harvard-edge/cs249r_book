@@ -15,7 +15,6 @@ across concurrency. None models a particular provider's billing system.
 
 from __future__ import annotations
 
-import math
 from fractions import Fraction
 from numbers import Integral
 from typing import Dict, Mapping, Optional, Sequence
@@ -45,6 +44,7 @@ from ...core.types import Quantity
 from ...core.units import USD as _USD, ureg
 from ...physics.agents import calc_independent_success
 from ...physics.serving import calc_kingman_wait_ratio, calc_speculative_round_speedup
+from mlsysim.core._rounding import ceil_count
 
 
 _MTOK = 1_000_000
@@ -422,7 +422,7 @@ class CompactionPaybackModel(ForwardModel):
         # Both paths read the original context. Only the summary and its first read are extra.
         upfront = summary_charge + compact_to * fresh_rate
         saving = (ctx_at - compact_to) * cached_rate
-        n_star = 1 + math.ceil(upfront / saving)
+        n_star = 1 + ceil_count(upfront / saving)
         keep_cost = input_bill(ctx_at, first_fresh, rest)
         comp_cost = input_bill(compact_to, compact_to, rest)
         net = {n: float(upfront - (n - 1) * saving) for n in range(1, turns + 1)}
@@ -1462,7 +1462,7 @@ class AdaptationPaybackModel(ForwardModel):
             investment=invest,
             saving_per_task=delta,
             breakeven_tasks=n_star,
-            breakeven_whole=math.ceil(n_star),
+            breakeven_whole=ceil_count(n_star),
             payback_months=n_star / monthly_volume,
             payback_months_low=n_star / low_volume,
             input_saving_share=(input_saving / delta).to("").magnitude,

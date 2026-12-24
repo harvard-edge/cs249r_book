@@ -10,7 +10,6 @@ situation (added 2026-10-20).
 
 from __future__ import annotations
 
-import math
 from typing import Optional
 
 
@@ -36,7 +35,7 @@ from ...physics.robotics.control import (
 )
 from .base import ForwardModel
 from .embodied import StoppingBudgetModel
-from mlsysim.core._rounding import floor_count
+from mlsysim.core._rounding import ceil_count, floor_count
 
 _MS = ureg.millisecond
 _US = ureg.microsecond
@@ -607,7 +606,7 @@ class SharedDramReadModel(ForwardModel):
         ceil_dead = (execution_ceiling - unloaded).to(_US)
 
         def count(room):
-            return int(math.floor(((room - own) / wait).to("").magnitude))
+            return int(floor_count(((room - own) / wait).to("").magnitude))
 
         def end(n):
             return (unloaded + own + n * wait).to(_US)
@@ -742,8 +741,8 @@ class ThermalThrottleModel(ForwardModel):
             overrun_ratio=float((overrun / deadline).to("").magnitude),
             junction_quiet=quiet.to(ureg.degC), junction_loaded=loaded.to(ureg.degC), loaded_rise=rise,
             time_to_trip=t_trip, recovery=rec, recovery_from_loaded=rec_loaded,
-            ticks_exposed=int(math.floor((rec / tick).to("").magnitude)),
-            ticks_exposed_from_loaded=int(math.floor((rec_loaded / tick).to("").magnitude)),
+            ticks_exposed=int(floor_count((rec / tick).to("").magnitude)),
+            ticks_exposed_from_loaded=int(floor_count((rec_loaded / tick).to("").magnitude)),
             heat_capacity=(time_constant / theta).to(ureg.joule / k),
             theta_never_trips=((trip.to(k) - ambient.to(k)) / loaded_power).to(k / ureg.watt),
         )
@@ -835,7 +834,7 @@ class CommandAuthenticationModel(ForwardModel):
         """
         t_sig = (verify_cycles / clock).to(_MS)
         t_mac = (mac_blocks * mac_block_cycles / clock).to(_US)
-        n = math.floor((deadline / t_sig).to("").magnitude)
+        n = floor_count((deadline / t_sig).to("").magnitude)
         admit = ((n + 1) * t_sig).to(_MS)
         fresh = (speed * freshness_window).to(_MM)
         return CommandAuthenticationResult(
@@ -845,7 +844,7 @@ class CommandAuthenticationModel(ForwardModel):
             spare_after_freshness=(spare - fresh).to(_MM),
             deadline=deadline.to(_MS), deadline_after_admission=deadline_after_admission.to(_MS),
             forged_to_miss=n, veto_verified_at=admit,
-            forged_rate=math.ceil((1 / t_sig).to(1 / ureg.second).magnitude),
-            forged_mac_to_miss=math.floor((deadline / t_mac).to("").magnitude),
-            forged_to_miss_after_admission=math.floor((deadline_after_admission / t_sig).to("").magnitude),
+            forged_rate=ceil_count((1 / t_sig).to(1 / ureg.second).magnitude),
+            forged_mac_to_miss=floor_count((deadline / t_mac).to("").magnitude),
+            forged_to_miss_after_admission=floor_count((deadline_after_admission / t_sig).to("").magnitude),
         )

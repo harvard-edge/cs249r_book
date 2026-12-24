@@ -775,7 +775,7 @@ class DecodeBoundModel(ForwardModel):
         batch_size: int = 1,
         peak_flops: Quantity = None,
         tp_size: int = 1,
-    ):
+    ) -> DecodeBoundResult:
         """Compute a weight-only decode Roofline bound per tensor-parallel shard.
 
         Parameters

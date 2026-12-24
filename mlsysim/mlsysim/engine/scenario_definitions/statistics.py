@@ -12,6 +12,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from .base import BaseScenario
 from .reliability import AccuracyDecayScenario
+from mlsysim.core._rounding import ceil_count
 
 
 class ConfidenceRegimesScenario(BaseScenario):
@@ -1532,7 +1533,7 @@ class SequentialTestScenario(BaseScenario):
         from zero.
 
         Equation: ``_math.ceil(accept / success_increment)``."""
-        return _math.ceil(self.accept / self.success_increment)
+        return ceil_count(self.accept / self.success_increment)
 
     @property
     def false_accept_bound(self) -> float:
@@ -1874,7 +1875,7 @@ class MissionExposureScenario(BaseScenario):
         from ...core._validation import validate_positive
 
         validate_positive(self.mission, "mission")
-        return _math.ceil((self.continuous_exposure / self.mission).m_as(""))
+        return ceil_count((self.continuous_exposure / self.mission).m_as(""))
 
     @property
     def calendar_time(self) -> Quantity:
@@ -4273,7 +4274,7 @@ class BiasFeedbackScenario(BaseScenario):
 
         Equation: ``_math.ceil(crossing)``.
         """
-        return _math.ceil(self.crossing)
+        return ceil_count(self.crossing)
 
     def gap_at(self, cycles: int, factor: Optional[float] = None) -> float:
         """Disparity in percentage points after ``cycles`` under the chosen multiplicative factor.

@@ -89,8 +89,9 @@ class CheckpointModel(ForwardModel):
         come from ``engine.calibration`` and are separate from storage rates.
 
         Excludes: asynchronous overlap, filesystem metadata, serialization CPU
-        work, network contention, and checkpoint recovery. The penalty can
-        exceed one when a write takes longer than its configured interval.
+        work, network contention, and checkpoint recovery. The penalty
+        stops at one: a write that outlasts its interval leaves no time to train,
+        and the constraint trace says so.
 
         References
         ----------
@@ -539,7 +540,7 @@ class TrainingRunModel(ForwardModel):
     produces = TrainingRunResult
 
     def solve(self, model: Workload, fleet, local_efficiency: float, scaling_efficiency: float,
-              overheads: dict, precision: str = "fp16", tokens: Quantity = None):
+              overheads: dict, precision: str = "fp16", tokens: Quantity = None) -> TrainingRunResult:
         """Compose compute, scaling, and operational factors into training time.
 
         Parameters
@@ -653,7 +654,7 @@ class TrainingStateModel(ForwardModel):
     requires = ("workload",)
     produces = TrainingStateResult
 
-    def solve(self, model: Workload, tp_size: int, dp_size: int, activations: Quantity):
+    def solve(self, model: Workload, tp_size: int, dp_size: int, activations: Quantity) -> TrainingStateResult:
         """Account for mixed-precision Adam state under selected sharding choices.
 
         Parameters

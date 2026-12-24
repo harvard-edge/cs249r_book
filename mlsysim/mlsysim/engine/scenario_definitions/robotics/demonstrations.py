@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 from ....core.types import Quantity
 from ....core.units import Q_
 from ..base import BaseScenario
+from mlsysim.core._rounding import ceil_count
 
 
 class CorrelatedLogScenario(BaseScenario):
@@ -785,9 +786,8 @@ class DemonstrationCampaignScenario(BaseScenario):
 
         Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
         """
-        import math
 
-        return int(math.ceil(self.target_kept / self.retention))
+        return int(ceil_count(self.target_kept / self.retention))
 
     @property
     def campaign_time(self) -> Quantity:

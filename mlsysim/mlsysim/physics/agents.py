@@ -563,7 +563,9 @@ def calc_nucleus(probabilities, top_p: float):
             else:
                 numerator *= denominator // token_denominator
             remaining -= numerator
-            if remaining <= 0:
+            # Three tokens of probability 1/6 hold half the mass, but their floats
+            # add up to a hair less. Forgive the rounding of the inputs.
+            if remaining <= 4 * sys.float_info.epsilon * top_p * denominator:
                 break
     mass = math.fsum(ordered[:kept])
     return kept, mass, [p / mass for p in ordered[:kept]]

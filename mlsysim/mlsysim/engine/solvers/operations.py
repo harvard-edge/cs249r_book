@@ -10,7 +10,6 @@ models a particular tracing system, collector, or rollout controller.
 
 from __future__ import annotations
 
-import math
 from typing import Mapping, Sequence
 
 from ..results import SequentialCanaryResult, SpanCriticalPathResult, TraceRetentionResult
@@ -18,6 +17,7 @@ from .base import ForwardModel
 from ...core.types import Quantity
 from ...physics.agents import calc_cleanup_critical_path
 from ...physics.statistics import calc_sprt_boundaries, calc_sprt_expected_samples, calc_sprt_increments
+from mlsysim.core._rounding import ceil_count
 
 
 def _ratio(q) -> float:
@@ -306,7 +306,7 @@ class SequentialCanaryModel(ForwardModel):
         return SequentialCanaryResult(
             upper=upper, lower=lower, failure_step=failure_step, success_step=success_step,
             drift=drift, terminal=terminal, expected_samples=samples,
-            failures_to_hold=math.ceil(upper / failure_step), candidate_rate=rate,
+            failures_to_hold=ceil_count(upper / failure_step), candidate_rate=rate,
             admission_time=admission, decision_time=(admission + label_delay).to("hour"),
             pending=pending, excess_failures=(samples + pending) * gap, full_pending=full_pending,
             full_excess_failures=(samples + full_pending) * gap, exposure_share=fraction)

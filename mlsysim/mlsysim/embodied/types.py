@@ -1,6 +1,5 @@
 """Embodied AI, cyber-physical machines, and robotics platform types."""
 
-import math
 from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -10,6 +9,7 @@ from ..hardware.types import HardwareNode
 from ..sensors.types import CameraSensor, LiDARSensor, IMUSensor, SafetyLaserScanner
 from ..models.types import EmbodiedWorkload
 from ..actuators.types import WheelHubMotor
+from mlsysim.core._rounding import ceil_count, floor_count
 
 
 class EmbodiedPlatform(BaseModel):
@@ -1642,7 +1642,7 @@ class EmbodiedSiteScenario(BaseModel):
         """
         step = self.v_takeover_resolution.to(_MPS).magnitude
         ceiling = self.v_takeover_in_loop_ceiling.to(_MPS).magnitude
-        return (math.floor(ceiling / step) * step) * _MPS
+        return (floor_count(ceiling / step) * step) * _MPS
 
     @property
     def pre_trigger_window(self):
@@ -1676,7 +1676,7 @@ class EmbodiedSiteScenario(BaseModel):
         >>> bool(site.pre_trigger_window >= site.t_takeover_out_of_loop)
         True
         """
-        return math.ceil(self.t_takeover_out_of_loop.to(ureg.second).magnitude) * ureg.second
+        return ceil_count(self.t_takeover_out_of_loop.to(ureg.second).magnitude) * ureg.second
 
     @property
     def fixed_overhead(self):

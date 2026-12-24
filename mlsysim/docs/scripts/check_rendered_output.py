@@ -37,10 +37,14 @@ class CellOutput(HTMLParser):
             self.text.append(data)
 
 
-def check_pages(root):
-    """Return the number of pages read and one message per unwanted line."""
+def check_pages(root, pages=None):
+    """Return the number of pages read and one message per unwanted line.
+
+    Reads every page under ``root`` unless ``pages`` lists the ones to read.
+    """
     problems = []
-    pages = [p for p in sorted(root.rglob("*.html")) if "site_libs" not in p.relative_to(root).parts]
+    if pages is None:
+        pages = [p for p in sorted(root.rglob("*.html")) if "site_libs" not in p.relative_to(root).parts]
     for path in pages:
         page = CellOutput()
         page.feed(path.read_text(encoding="utf-8"))
@@ -52,7 +56,10 @@ def check_pages(root):
 
 def main():
     docs = Path(__file__).resolve().parents[1]
-    count, problems = check_pages(Path(os.environ.get("QUARTO_PROJECT_OUTPUT_DIR", docs / "_build")))
+    root = Path(os.environ.get("QUARTO_PROJECT_OUTPUT_DIR", docs / "_build")).resolve()
+    # Quarto names the files it just wrote. Rendering one page should not report an older page.
+    written = [Path(name).resolve() for name in os.environ.get("QUARTO_PROJECT_OUTPUT_FILES", "").splitlines()]
+    count, problems = check_pages(root, [p for p in written if p.suffix == ".html"] or None)
     if problems:
         print("Published cell output needs cleaning:\n" + "\n".join(problems), file=sys.stderr)
         return 1

@@ -76,6 +76,7 @@ from ...core._validation import (
     validate_positive,
     validate_range,
 )
+from mlsysim.core._rounding import floor_count
 
 
 def _request_latency(ttft: Quantity, itl: Quantity, output_tokens: int) -> Quantity:
@@ -331,6 +332,11 @@ class ServingModel(ForwardModel):
         validate_count(batch_size, f"batch_size ({batch_size})")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")
         validate_count(cached_prefix_len, "cached_prefix_len", minimum=0)
+        if not causal and (cached_prefix_len or prefill_chunk_tokens is not None):
+            raise ValueError(
+                "cached and chunked prefill need causal attention: with bidirectional attention, "
+                "every token's state depends on the tokens after it"
+            )
         if cached_prefix_len >= seq_len:
             raise ValueError(f"cached_prefix_len ({cached_prefix_len}) must be < seq_len ({seq_len})")
         validate_range(draft_acceptance_rate, 0.0, 1.0, "draft_acceptance_rate")
@@ -515,9 +521,15 @@ class ServingCapacityModel(ForwardModel):
     Each request runs for 3.79 s, and 99 of 100 wait less than 0.79 s. The replicas
     are 79% busy; the idle fifth is what keeps the wait short.
 
+    **The server it describes.** Continuous batching: a request starts as soon as
+    any slot is free, and every request runs at the speed of a full batch. A
+    simulation of such a server gives a P99 a little below this estimate. A server
+    that runs each batch from start to finish is slower, because a request that
+    just misses a batch waits for all of it, and it can miss a deadline planned here.
+
     **What it leaves out.** Traffic that varies over the day, imperfect load
-    balancing, and requests that join a batch midway. Size for the peak rate, not
-    for the daily average.
+    balancing, and the pauses that new prompts cause for requests already
+    decoding. Size for the peak rate, not for the daily average.
     """
 
     requires = ("workload", "hardware")
@@ -606,7 +618,7 @@ class ServingCapacityModel(ForwardModel):
         Candidate P99 adds the queue wait to T. The plan minimizes replicas
         across admitted batch sizes, preferring the larger batch on ties.
 
-        Assumptions: identical replicas, capped exponential request lengths,
+        Assumptions: identical replicas, continuous batching, capped exponential request lengths,
         Poisson arrivals, and the service-variability approximation in TailLatencyModel.
         Prefill and decode occupy the same replica in sequence. Prefill covers the
         mean length less ``output_tokens``. Decode uses the mean length throughout,
@@ -1036,7 +1048,7 @@ class ContinuousBatchingModel(ForwardModel):
             mean_request_tokens, max_seq_len, page_size_tokens=page_size
         )
         pool_blocks = int(budget_tokens // page_size)
-        paged_capacity = math.floor(pool_blocks * page_size / paged_tokens_per_request)
+        paged_capacity = floor_count(pool_blocks * page_size / paged_tokens_per_request)
         active_requests = min(paged_capacity, max_batch_size)
 
         def decode_step(n_requests: int) -> Quantity:

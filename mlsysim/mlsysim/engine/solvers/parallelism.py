@@ -20,6 +20,7 @@ from ...physics.communication import calc_ring_allreduce_data_factor, calc_ring_
 from ...physics.performance import calc_pipeline_bubble
 from ...physics.quantities import memory_from_params, transfer_time
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 
 def _adam_bytes():
@@ -169,7 +170,7 @@ class ParallelLayoutModel(ForwardModel):
         zero1 = (wg / (tp_size * pp_size) + opt / (tp_size * pp_size * dp_size)).to("GB")
         min_dev = None
         if device_memory is not None:
-            min_dev = math.ceil((state / device_memory).to("").magnitude)
+            min_dev = ceil_count((state / device_memory).to("").magnitude)
         return ParallelLayoutResult(
             n_devices=n, step_flops=step_flops, compute_time=compute, gradient_bytes=grad,
             dp_shard=shard, ring_bytes=ring, allreduce_time=comm, hidden_time=hidden,
@@ -538,7 +539,7 @@ class AlignmentMemoryModel(ForwardModel):
               if rollout_sequences else 0 * ureg.byte)
         min_dev = None
         if device_memory is not None:
-            min_dev = math.ceil((ppo / device_memory).to("").magnitude)
+            min_dev = ceil_count((ppo / device_memory).to("").magnitude)
         return AlignmentMemoryResult(
             policy_state=pol, reference_weights=ref, reward_weights=rew, value_state=val,
             ppo_total=ppo, dpo_total=dpo, dpo_reduction=((ppo - dpo) / ppo).to("").magnitude,

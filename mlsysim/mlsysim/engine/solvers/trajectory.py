@@ -314,7 +314,7 @@ class ChunkReplacementModel(ForwardModel):
         over = _ratio(latency, renewal_period)
         return ChunkReplacementResult(
             latency=latency, other_stages=(dispatch_to_admission - inference - validation).to(_MS),
-            latency_over_renewal=over, requests_in_flight=math.ceil(over),
+            latency_over_renewal=over, requests_in_flight=ceil_count(over),
             latency_beyond_lease=(latency - lease).to(_MS),
             tail_over_inference=_ratio(interference_tail, inference),
         )

@@ -339,6 +339,9 @@ class Engine:
         True
         """
         # 0. Input validation
+        for name, value, example in (("model", model, "Models.Vision.ResNet50"), ("hardware", hardware, "Hardware.Cloud.H100")):
+            if isinstance(value, str):
+                raise TypeError(f"{name} must be a registry entry such as {example}, not the string {value!r}")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")  # >0 to prevent division by zero
         validate_count(batch_size, "batch_size")
         validate_count(seq_len, "seq_len")

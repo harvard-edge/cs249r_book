@@ -6,6 +6,7 @@ path, derived from ``engine.solvers.__init__``); kept per-domain so the logic st
 
 from __future__ import annotations
 
+import math
 import warnings
 
 from ..results import (
@@ -158,7 +159,7 @@ class FailureIntervalModel(ForwardModel):
     requires = ("component_mtbf", "n_components")
     produces = FailureIntervalResult
 
-    def solve(self, component_mtbf: Quantity, n_components: int, run_duration: Quantity):
+    def solve(self, component_mtbf: Quantity, n_components: int, run_duration: Quantity) -> FailureIntervalResult:
         """Calculate the failure interval of independent identical components.
 
         Parameters
@@ -228,7 +229,7 @@ class SeriesFailureModel(ForwardModel):
     requires = ("n_devices", "devices_per_node", "component_mttf", "per_node")
     produces = SeriesFailureResult
 
-    def solve(self, n_devices: int, devices_per_node: int, component_mttf: dict, per_node: dict):
+    def solve(self, n_devices: int, devices_per_node: int, component_mttf: dict, per_node: dict) -> SeriesFailureResult:
         """Aggregate heterogeneous component hazards for a synchronous job.
 
         Parameters
@@ -236,7 +237,8 @@ class SeriesFailureModel(ForwardModel):
         n_devices : int
             Positive accelerator count in the job. Use a whole number of nodes. A job on
             part of a node is charged only that part of the node's NIC and other shared
-            components, which understates its risk, so the solver warns.
+            components, which understates its risk. The solver warns when the missing part
+            of the last node exceeds a tenth of the job.
         devices_per_node : int
             Positive accelerator count per node.
         component_mttf : dict of str to Quantity
@@ -276,7 +278,8 @@ class SeriesFailureModel(ForwardModel):
         from ..results import SeriesFailureResult
         validate_positive(n_devices, "n_devices")
         validate_positive(devices_per_node, "devices_per_node")
-        if n_devices % devices_per_node:
+        nodes = n_devices / devices_per_node
+        if math.ceil(nodes) > 1.1 * nodes:
             warnings.warn(
                 f"n_devices ({n_devices}) does not fill whole nodes of {devices_per_node}. Components shared by a "
                 "node are charged by the fraction of the node in use, so the MTBF is an upper estimate.",
@@ -314,7 +317,7 @@ class CheckpointIntervalModel(ForwardModel):
     requires = ("write_time", "mtbf")
     produces = CheckpointIntervalResult
 
-    def solve(self, write_time: Quantity, mtbf: Quantity):
+    def solve(self, write_time: Quantity, mtbf: Quantity) -> CheckpointIntervalResult:
         """Balance checkpoint write time against expected rework.
 
         Parameters
@@ -382,7 +385,7 @@ class RecoveryBudgetModel(ForwardModel):
     requires = ("checkpoint_bytes", "recovery", "failure_interval", "n_devices")
     produces = RecoveryBudgetResult
 
-    def solve(self, checkpoint_bytes: Quantity, recovery, failure_interval: Quantity, n_devices: int):
+    def solve(self, checkpoint_bytes: Quantity, recovery, failure_interval: Quantity, n_devices: int) -> RecoveryBudgetResult:
         """Price serial cold-restart phases at a given failure frequency.
 
         Parameters

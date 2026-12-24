@@ -19,6 +19,7 @@ from ..results import (
     TargetMaskResult,
 )
 from .base import ForwardModel
+from ...core._validation import validate_count
 from ...physics.agents import calc_append_only_context
 from ...physics.fine_tuning import (
     calc_example_average_share,
@@ -85,6 +86,10 @@ class TargetMaskModel(ForwardModel):
         >>> TargetMaskModel().solve(2, 1, 1, 4, 2, 1).selected_response
         3
         """
+        for name, count in (("prompt", prompt), ("task", task), ("rationale", rationale), ("observation", observation)):
+            validate_count(count, name, minimum=0)
+        if prompt + task < 1:
+            raise ValueError("give at least one prompt or task token: nothing comes before the first token to predict it")
         if not 0 <= unselected_response < response:
             raise ValueError("unselected responses must be fewer than all responses")
         stored = prompt + task + rationale + response + observation

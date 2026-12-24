@@ -337,8 +337,8 @@ class DistributedModel(ForwardModel):
             nodes, introducing 'pipeline bubbles' while saving memory.
         ep_size : int
             Expert Parallelism degree for MoE models. The replica's tokens
-            split evenly across EP ranks. Every layer routes over the fleet
-            fabric, even when the EP group could fit within a node.
+            split evenly across EP ranks. Tokens travel over the node's own links
+            when the TP x EP group fits in one node, and over the fabric otherwise.
         v_stages : int
             Number of virtual stages for interleaved pipeline schedules.
         microbatch_count : int
@@ -625,10 +625,14 @@ class DistributedModel(ForwardModel):
         # Source: Narayanan et al. (2019), "PipeDream: Efficient Pipeline Parallelism"
         # Fill/drain adds the remaining layers' collectives once per accumulation
         # schedule. DP gradients synchronize outside the pipeline.
-        t_bubble = node_perf.latency * bubble_fraction / (1 - bubble_fraction)
+        # Compute is split evenly over the stages. The fixed cost of launching a
+        # layer is not: twelve layers on eight stages make the busiest stage run
+        # two, and a microbatch still crosses twelve, not sixteen.
+        layer_tax = node_perf.latency_overhead - fleet.node.accelerator.dispatch_tax
+        t_bubble = (node_perf.latency - layer_tax) * bubble_fraction / (1 - bubble_fraction)
         other_stage_layers = total_layers - n_layers
-        fill_drain = (t_comm_tp + t_comm_ep) * other_stage_layers / (n_layers * microbatch_count * v_stages)
-        t_bubble += fill_drain * congestion_factor
+        per_layer = layer_tax + (t_comm_tp + t_comm_ep) * congestion_factor
+        t_bubble += per_layer * other_stage_layers / (n_layers * microbatch_count * v_stages)
 
         # 5. Total Latency and Scaling Efficiency
         # Apply congestion factor to all communication
@@ -1021,7 +1025,9 @@ class ParallelismOptimizer(BaseOptimizer):
         max_pp : int, optional
             Cap on pipeline-parallel degree (default: cluster size).
         overlap_comm : bool
-            Whether DP communication overlaps the backward pass.
+            Whether DP communication overlaps the backward pass. The search assumes
+            it does; ``DistributedModel`` assumes it does not. Pass the same value
+            to both before comparing their step times.
         seq_len : int
             Tokens per sample, for step FLOPs and activation memory.
         activation_recomputation : bool

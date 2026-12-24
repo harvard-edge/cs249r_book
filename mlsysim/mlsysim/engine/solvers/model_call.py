@@ -20,7 +20,7 @@ from ..results import (
     SamplingResult,
     TrajectoryResendResult,
 )
-from ...core._validation import validate_range
+from ...core._validation import validate_nonnegative, validate_range
 from ...core.types import Quantity
 from ...physics.agents import (
     _scaled_logit_gap,
@@ -360,6 +360,8 @@ class ModelCallModel(ForwardModel):
         >>> result.fresh_prefill_time < result.prefill_time
         True
         """
+        validate_nonnegative(prompt_tokens, "prompt_tokens")
+        validate_nonnegative(output_tokens, "output_tokens")
         validate_range(shared_prefix_tokens, 0, prompt_tokens, "shared_prefix_tokens")
         for stage, p in (stage_success or {}).items():
             validate_range(p, 0, 1, f"stage_success[{stage!r}]")

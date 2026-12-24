@@ -514,7 +514,7 @@ class PlacementOptimizer(BaseOptimizer):
             Operation duration in days.
         regions : List[str]
             Candidate grid names looked up on ``Infrastructure.Grids``; an
-            unknown name raises ValueError.
+            unknown name raises ValueError. ``None`` tries every registered grid.
         carbon_tax_per_ton : float
             Carbon price in USD per metric ton CO2e (default 100, a common
             mid-range social-cost-of-carbon teaching value).
@@ -551,7 +551,8 @@ class PlacementOptimizer(BaseOptimizer):
         from ...infrastructure.registry import Infrastructure
 
         if regions is None:
-            regions = ["US_Avg", "Quebec", "Iowa"]
+            regions = [name for name in dir(Infrastructure.Grids)
+                       if hasattr(getattr(Infrastructure.Grids, name), "carbon_intensity_g_kwh")]
         econ_model = EconomicsModel()
 
         candidates = []

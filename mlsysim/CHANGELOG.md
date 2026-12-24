@@ -89,10 +89,18 @@ Release body. Omit any section that has no entries for a given release.
 - `Sourced` values, and the fleets and fabrics that hold them, can be copied
   and pickled.
 - Functions that need SciPy name the `mlsysim[opt]` extra when it is missing.
+- `PlacementOptimizer.solve(regions=None)` tries every registered grid.
+- `ServingModel` rejects cached or chunked prefill with bidirectional attention;
+  `TargetMaskModel` rejects a response with no token before it; `ModelCallModel`
+  rejects negative token counts; `Engine.solve` explains a string argument.
 - `import mlsysim` parses its notation files with libyaml when available.
 
 ### CLI
 
+- `optimize placement` tries every registered grid (it tried three), accepts
+  `--region`, and bills energy at the utilization the job reaches, as `eval` does.
+- `optimize parallelism` prices communication the way `eval` does, without
+  overlap, so both commands report the same step time for one layout.
 - The text scorecard prints latency, throughput, and utilization.
 - `eval` rejects flags that a plan file would override, validation errors name
   the field, and bracketed names print as written.
@@ -136,7 +144,8 @@ These corrections change results:
 - `ThermalBurstModel` reports a zero horizon when the soaked start is already
   over the limit, and lidar timing rejects rates in rpm or rad/s.
 - Counts that divide exactly no longer round one short or one over. This
-  affects thermal off-times, replay-buffer slots, and conformal ranks.
+  affects thermal off-times, replay-buffer slots, conformal ranks and minimum
+  counts, top-p nucleus sizes, break-even counts, and requests in flight.
 - `calc_wilson_clean_runs` returns the smallest count that meets its bound.
 - `ServingCapacityModel` charges prefill for the prompt only. It used to include
   the reply, which does not exist yet, and could ask for one replica too many.
@@ -170,8 +179,11 @@ These corrections change results:
 - `ServingModel` reads the KV cache of earlier tokens during prefill, which slows
   short follow-ups to a long cached prefix and chunked prefill of long prompts. It
   warns when a request is longer than the model's context.
-- `SeriesFailureModel` warns when a job does not fill whole nodes, because it then
+- `DistributedModel` charges the per-layer launch cost of an uneven pipeline once per
+  layer. Twelve layers on eight stages used to be billed as sixteen.
+- `SeriesFailureModel` warns when a job leaves much of a node unused, because it then
   understates the risk from parts that a node shares.
+- `ChunkedPrefillModel` charges no decode step when nothing is decoding.
 - H100 PCIe has FP8 and INT8 rates; both used to return the FP16 rate.
 - `EfficiencyModel` rejects an unknown `workload_type`, `SimulationConfig` rejects
   unknown fields and impossible values, and undefined statistics say why.
@@ -180,7 +192,10 @@ These corrections change results:
 
 - The input-pipeline tutorial uses ImageNet's average image size (115 KB, was
   500 KB) and times a training step instead of a forward pass.
-- New guide, *Size a serving deployment*, with controls for the load.
+- New guide, *Size a serving deployment*, with controls for the load. It and
+  `ServingCapacityModel` say that the plan assumes continuous batching.
+- The site build fails when a page publishes a warning, a crash, or a raw object, and
+  the tests run every Python block and command that the documentation prints.
 - `examples/03_heterogeneous_cluster` is now `03_multi_node_cluster`, which is what it models.
 - The CLI reference and engineer guide examples run as written.
 
