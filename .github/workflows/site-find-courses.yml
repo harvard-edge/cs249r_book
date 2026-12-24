@@ -42,6 +42,7 @@ concurrency:
 
 env:
   TITLE: Add courses that use the book
+  LEADS_TITLE: Courses that might use the book
 
 jobs:
   search:
@@ -54,6 +55,7 @@ jobs:
       issues: read
       pull-requests: read
     outputs:
+      searched: ${{ steps.ready.outputs.go }}
       found: ${{ steps.search.outputs.found }}
       commit: ${{ steps.search.outputs.commit }}
 
@@ -84,6 +86,9 @@ jobs:
             exit 0
           fi
           jq -r 'sort_by(.createdAt) | reverse | .[].body' "$RUNNER_TEMP/prs.json" > "$RUNNER_TEMP/earlier.md"
+          gh issue list --state all --limit 20 --search "\"$LEADS_TITLE\" in:title author:app/github-actions" \
+            --json title,body > "$RUNNER_TEMP/issues.json"
+          jq -r --arg t "$LEADS_TITLE" '[.[] | select(.title == $t)][0].body // ""' "$RUNNER_TEMP/issues.json" > "$RUNNER_TEMP/leads.md"
           # The school list as it was at the last pull request, to say what is new since.
           since=$(jq -r '[.[].createdAt] | max // empty' "$RUNNER_TEMP/prs.json")
           if [ -n "$since" ]; then
@@ -123,6 +128,7 @@ jobs:
         run: |
           mkdir out
           python3 site/scripts/course_search.py --earlier "$RUNNER_TEMP/earlier.md" --body out/body.md \
+            --leads "$RUNNER_TEMP/leads.md" --leads-out out/leads.md \
             --courses "$RUNNER_TEMP/courses.json" --readers-before "$RUNNER_TEMP/readers-before.json"
           cat out/body.md >> "$GITHUB_STEP_SUMMARY"
           if ! git diff --quiet -- site/community/adopters.yml; then
@@ -131,14 +137,45 @@ jobs:
             echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: 📤 Hand the result to the next job
-        if: steps.search.outputs.found == 'true'
+      - name: 📤 Hand the result to the next jobs
+        if: steps.ready.outputs.go == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: new-courses
           path: out/
           retention-days: 7
           if-no-files-found: error
+
+  remember:
+    name: '📝 Keep the list of unconfirmed courses'
+    needs: search
+    if: needs.search.outputs.searched == 'true' && !inputs.report_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+
+    steps:
+      - name: 📥 Get the result
+        uses: actions/download-artifact@v8
+        with:
+          name: new-courses
+          path: ${{ runner.temp }}/new
+
+      - name: 📝 Update the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          leads="$RUNNER_TEMP/new/leads.md"
+          number=$(gh issue list --state all --limit 20 --search "\"$LEADS_TITLE\" in:title author:app/github-actions" \
+            --json number,title | jq -r --arg t "$LEADS_TITLE" '[.[] | select(.title == $t)][0].number // empty')
+          if [ -n "$number" ]; then
+            [ -s "$leads" ] || echo "No unconfirmed courses are left." > "$leads"
+            gh issue edit "$number" --body-file "$leads"
+          elif [ -s "$leads" ]; then
+            gh issue create --title "$LEADS_TITLE" --body-file "$leads"
+          fi
 
   propose:
     name: '📬 Open a draft pull request'

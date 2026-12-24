@@ -87,14 +87,14 @@ shared navbar configuration as the volumes.
 ## Shared data refresh
 
 The scheduled `site-refresh-stats.yml` workflow runs one entry point,
-`site/scripts/refresh_site_data.py`, every six hours. It delegates collection to
+`site/scripts/refresh_site_data.py`, once a day. It delegates collection to
 the existing metrics and adopter collectors, then exports `stats.json` and
 `adopters.json` at the site root. Course/institution data is assembled by
 `site/scripts/build_adopters.py` from curated `site/community/adopters.yml` and
 the generated `site/config/adopters-cache.json`; do not maintain another list
 or enter totals in page copy. New courses reach `adopters.yml` through one
 weekly draft pull request (`site-find-courses.yml`), which gathers them from the
-web, the "Add your course" forms, and GitHub. The six-hour refresh itself only
+web, the "Add your course" forms, and GitHub. The daily refresh itself only
 updates the schools where the book is read.
 
 The landing ticker, community page, and course directory all fetch the same

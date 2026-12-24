@@ -15,6 +15,9 @@ Web pages are untrusted, so the model is given no access to the repository.
 It returns text; this script checks, trims, and writes it. A person decides
 whether to merge.
 
+Pages that might use the book but could not be confirmed are kept in one GitHub
+issue, and looked at again every week until they are settled or ticked off.
+
 The pull request also says which schools are new on the list of readers. That
 list updates by itself; the note is only for information.
 
@@ -376,14 +379,42 @@ def body(result: dict, cost: float, readers: list[str] = (), notes: list[str] = 
     return "\n".join(out) + "\n"
 
 
-def section(text: str, heading: str) -> str:
-    return "\n".join(part.split("\n### ")[0] for part in text.split(heading)[1:])
+LEAD = re.compile(r"^- \[([ xX])\] (.{1,400}?), <(https?://[^>\s]+)>\. (.{0,600})$", re.M)
+
+
+def leads_issue(before: str, maybe: list[dict], settled: set[str]) -> str:
+    """The text of the issue that remembers unconfirmed courses, or '' with none to keep.
+
+    New ones go on top. Older ones stay until they are settled, and a ticked box
+    stays ticked, so that course is not suggested again.
+    """
+    lines, seen = [], set(settled)
+    old = {norm(url): (tick, name, url, why) for tick, name, url, why in LEAD.findall(before)}
+    ticked = {key for key, lead in old.items() if lead[0] != " "}
+    for m in maybe:
+        key = norm(m["url"])
+        if key not in seen | ticked:
+            seen.add(key)
+            lines.append(f"- [ ] {md(m['name'])}, <{m['url']}>. {md(m['missing'])}")
+    for key, (tick, name, url, why) in old.items():
+        if key not in seen:
+            seen.add(key)
+            lines.append(f"- [{'x' if tick != ' ' else ' '}] {name}, <{url}>. {why}")
+    if not lines:
+        return ""
+    return "\n".join([
+        "The weekly course search found these pages, but could not confirm that they use the book. "
+        "It looks at the open ones again every week.", "",
+        "Tick a box to stop suggesting that course. To list one, use the "
+        "[Add your course](../issues/new?template=add_course.yml) form.", "", *lines[:60]]) + "\n"
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--body", type=Path, required=True, help="write the pull request text here")
     ap.add_argument("--earlier", type=Path, help="text of earlier pull requests; links in it are skipped")
+    ap.add_argument("--leads", type=Path, help="text of the issue with unconfirmed courses")
+    ap.add_argument("--leads-out", type=Path, help="write the new text of that issue here")
     ap.add_argument("--courses", type=Path, help="courses from build_adopters.py courses")
     ap.add_argument("--readers-before", type=Path, help="adopters.json as it was at the last pull request")
     args = ap.parse_args()
@@ -405,15 +436,17 @@ def main() -> int:
     earlier = args.earlier.read_text(encoding="utf-8").replace("\r", "") if args.earlier else ""
     # Only the courses an earlier pull request proposed, not the maybes, which may firm up later.
     proposed = re.findall(r"^- (?:Page|Form): <([^>]+)>", earlier, re.M)
-    leads = list(dict.fromkeys(re.findall(r"^- .*?<(https?://[^>]+)>", section(earlier, MAYBES), re.M)))[:10]
-    skip = {norm(u) for u in re.findall(r"\((https?://\S+)\)$", "\n".join(known), re.M) + proposed}
+    unsettled = args.leads.read_text(encoding="utf-8").replace("\r", "") if args.leads else ""
+    leads = [url for tick, _, url, _ in LEAD.findall(unsettled) if tick == " "][:15]
+    dismissed = {norm(url) for tick, _, url, _ in LEAD.findall(unsettled) if tick != " "}
+    skip = dismissed | {norm(u) for u in re.findall(r"\((https?://\S+)\)$", "\n".join(known), re.M) + proposed}
 
     other = read_json(args.courses)
     listed = from_other_sources(other.get("courses", []), skip, titles, set(proposed), set(hidden))
     client = anthropic.Anthropic(timeout=1800)
     report, cost = research(client, known + [f"Already proposed: {u}" for u in proposed]
                             + [f"{c['school']}: {c['course']} ({c['url']})" for c in listed],
-                            hidden, date.today(), leads)
+                            hidden + sorted(dismissed), date.today(), leads)
     found, more = to_fields(client, report)
     result = check(found, skip, set(hidden))
     result["strong"] = listed + result["strong"]
@@ -424,6 +457,9 @@ def main() -> int:
         raise SystemExit("adopters.yml would list a school twice")
     if result["strong"]:
         ADOPTERS.write_text(text, encoding="utf-8")
+    if args.leads_out:
+        settled = (skip - dismissed) | {norm(c["url"]) for c in result["strong"] if c["url"]}
+        args.leads_out.write_text(leads_issue(unsettled, result["maybe"], settled), encoding="utf-8")
     readers = new_readers(read_json(args.readers_before), json.loads(published or "{}"))
     args.body.write_text(body(result, cost + more, readers, other.get("notes", [])), encoding="utf-8")
     print(f"{len(result['strong'])} new courses, {len(result['maybe'])} maybes, {len(readers)} new reader schools, "
