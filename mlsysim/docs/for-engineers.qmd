@@ -37,7 +37,7 @@ print(f"{profile.bottleneck}, {profile.latency.to('ms'):~.2f}")
 print(f"MFU: {profile.mfu:.1%}, Arithmetic Intensity: {profile.arithmetic_intensity:~.2f}")
 ```
 
-The returned `PerformanceProfile` reports latency, throughput, bottleneck classification, Model FLOPs Utilization (MFU), arithmetic intensity, energy, and a feasibility flag, which together support a first-pass hardware assessment.
+The returned `PerformanceProfile` reports latency, throughput, bottleneck classification, Model FLOPs Utilization (MFU), arithmetic intensity, energy, and a feasibility flag. The latency is a lower bound and the throughput an upper bound. Both assume the default `efficiency` of 0.5 and no framework overhead per layer, and a real batch-one run is slower. The [accuracy page](accuracy.qmd) compares these bounds with published measurements.
 
 ---
 
@@ -73,7 +73,7 @@ The FP16 weights alone exceed the H100's modeled `{python} f"{hardware.memory.ca
 
 ## Hardware Sweep Pattern
 
-Compare devices programmatically instead of reading datasheets:
+Compare devices in a loop. The rates printed are upper bounds at the default `efficiency` of 0.5, which is a placeholder and not a measurement. The two ResNet-50 training fits on the [accuracy page](accuracy.qmd) are both lower, so do not read this column as what a server will deliver.
 
 ```{python}
 import mlsysim
@@ -86,7 +86,7 @@ for hw in [mlsysim.Hardware.Cloud.H100,
            mlsysim.Hardware.Cloud.T4,
            mlsysim.Hardware.Edge.JetsonOrinNX]:
     p = Engine.solve(model=model, hardware=hw, batch_size=32, precision="fp16")
-    print(f"{hw.name:22s}  {p.bottleneck:10s}  {p.latency.to('ms'):>8.2f~}  {p.throughput.to('1/s').magnitude:>8.0f} img/s")
+    print(f"{hw.name:22s}  {p.bottleneck:10s}  at least {p.latency.to('ms'):>6.2f~}  at most {p.throughput.to('1/s').magnitude:>8.0f} img/s")
 ```
 
 ---
@@ -115,7 +115,7 @@ print(f"Pipeline bubble:     {result.bubble_fraction:.1%}")
 print(f"Step latency:        {result.step_latency_total.to('ms'):~.1f}")
 ```
 
-Tune `tp_size`, `pp_size`, and `microbatch_count` to find the parallelism configuration that maximizes scaling efficiency for a given cluster topology.
+Vary `tp_size`, `pp_size`, and `microbatch_count` to compare layouts on the same cluster. Set `microbatch_count` whenever `pp_size` is above one. Its default of 1 leaves most of each pipeline step idle and gives a throughput far below what a real schedule reaches.
 
 ---
 
@@ -125,7 +125,7 @@ The core solvers are designed to chain. Three common engineering workflows follo
 
 ### Serving Llama-70B on H100s within budget
 
-The H100 datasheet lists no INT4 rate, so the model stores weights and cache in four bits and computes at the FP16 rate.
+The H100 datasheet lists no INT4 rate, so the model stores weights and cache in four bits and computes at the FP16 rate. The planner prices two request lengths. The mean request (`base_request_latency`) sets how much work one replica accepts. The request at the 99th percentile of length (`tail_request_latency`) must meet the target after its queue wait is added. With these inputs no number of replicas meets a 2,500 ms target, because the long request alone runs longer than that. The example therefore uses 5,000 ms. The replica count is a best-case bound: it leaves out the time a server waits to fill a batch and the software overhead of a real engine.
 
 ```{python}
 #| warning: false
@@ -134,12 +134,12 @@ import mlsysim
 from mlsysim.solvers import EconomicsModel, ServingCapacityModel
 from mlsysim.systems.types import Fleet
 
-# Step 1: Size INT4 H100 replicas for 40 QPS under a 2,500 ms P99 SLA
+# Step 1: Size INT4 H100 replicas for 40 QPS under a 5,000 ms P99 SLA
 cap = ServingCapacityModel().solve(
     model=mlsysim.Models.Language.Llama3_70B,
     hardware=mlsysim.Hardware.Cloud.H100,
     qps=40.0,
-    target_p99_latency_ms=2500.0,
+    target_p99_latency_ms=5000.0,
     max_seq_len=4096,
     mean_request_tokens=1024,
     output_tokens=128,
@@ -149,7 +149,8 @@ cap = ServingCapacityModel().solve(
 # Price a deployment only if the planner found one that meets the SLA.
 if not cap.feasible:
     print(f"No feasible replica count for this configuration. Bottleneck: {cap.bottleneck}.")
-    print(f"Request latency before queueing: {cap.base_request_latency:~.0f}, target: {cap.target_p99_latency:~.0f}")
+    print(f"Mean request before queueing:    {cap.base_request_latency:~.0f}")
+    print(f"Long request before queueing:    {cap.tail_request_latency:~.0f} (target {cap.target_p99_latency:~.0f})")
 else:
     nodes_needed = math.ceil(cap.required_replicas / mlsysim.Systems.Nodes.DGX_H100.accelerators_per_node)
     serving_fleet = Fleet(
@@ -163,7 +164,8 @@ else:
         duration_days=365,
         kwh_price=0.08,
     )
-    print(f"Replicas needed: {cap.required_replicas} GPUs ({nodes_needed}x DGX H100 nodes)")
+    print(f"Long request before queueing:    {cap.tail_request_latency:~.0f} (target {cap.target_p99_latency:~.0f})")
+    print(f"Replicas needed (lower bound): {cap.required_replicas} GPUs ({nodes_needed}x DGX H100 nodes)")
     print(f"Annual TCO:      ${cost.tco_usd:,.0f} (CapEx ${cost.capex_usd:,.0f} + OpEx ${cost.total_opex_usd:,.0f})")
 ```
 
@@ -253,10 +255,10 @@ except Exception as err:
     print(f"{type(err).__name__}: bytes per second can never become seconds")
 ```
 
-Pint catches *physical*-dimension mismatches (bytes per second can never become
-seconds). Since 2026-06, compute work also has its **own pint dimension**, so a
-bare `.to("flop/s")` on a bandwidth raises `DimensionalityError` directly, as
-does adding a FLOP rate to a memory bandwidth:
+Pint catches mismatches of physical dimension (bytes per second can never become
+seconds). Compute work has its own Pint dimension, so converting a bandwidth with
+`.to("flop/s")` raises `DimensionalityError`, as does adding a FLOP rate to a
+memory bandwidth:
 
 ```{python}
 #| echo: true
@@ -332,6 +334,6 @@ Each MLSys·im solver maps to canonical chapters, study sheets, and lecture deck
 - **[Solver Guide](solver-guide.qmd)**: Which solver for which question
 - **[MLSys Zoo](zoo/index.qmd)**: Browse all available hardware, model, infrastructure, agent, and robotics specs
 - **[API Reference](api/index.qmd)**: Full programmatic API documentation
-- **[Accuracy & Validation](accuracy.qmd)**: How analytical bounds compare to empirical measurements
+- **[Accuracy & Validation](accuracy.qmd)**: How the bounds compare with published measurements
 - **[Math Foundations](math.qmd)**: The equations behind every solver
 - **[All Slide Decks](https://mlsysbook.ai/slides/)**: 44 Beamer lecture decks across Volumes I and II<span class="mls-unreleased"> (84 across Volumes I–IV)</span> with speaker notes and original SVG diagrams

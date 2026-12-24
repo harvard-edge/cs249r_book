@@ -6,8 +6,7 @@ subtitle: "Registry taxonomy, physical unit invariants, and ownership rules acro
 Twelve **zoos** (typed registries) plus support layers. Book calculations and
 tutorials should prefer zoos + `mlsysim.physics.*` + explicit operands.
 Measurement units live in `core/units.py`, physical constants in
-`physics/constants.py`, and domain values in registries; the former
-`core/constants.py` shim is deleted (no-backward-compat policy).
+`physics/constants.py`, and domain values in registries.
 
 This document is the *registry-level* view. The *runtime* view (how workloads,
 hardware, infrastructure, systems, and embodied platforms feed the solver layer) is the 6-layer
@@ -89,7 +88,6 @@ flowchart TB
     physics[physics.*]
   end
   Hardware --> Systems
-  Platforms --> Systems
   Infrastructure --> Systems
   Sensors --> Embodied
   Actuators --> Embodied

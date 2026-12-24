@@ -148,6 +148,11 @@ def calc_dls_joint_rate(tool_speed, singular_value, damping):
     based on vector formulations and damped least-squares methods, IEEE
     Trans. SMC 16(1); Nakamura, Y. and Hanafusa, H. (1986), ASME J. Dyn. Syst.
 
+    Buss (2004, revised 2009), "Introduction to Inverse Kinematics with Jacobian Transpose,
+    Pseudoinverse and Damped Least Squares methods," Sec. 5, Eqs. (9)-(11), and Sec. 6,
+    Eq. (14).
+    https://mathweb.ucsd.edu/~sbuss/ResearchWeb/ikmethods/iksurvey.pdf
+
     Examples
     --------
     >>> rate, share = calc_dls_joint_rate(

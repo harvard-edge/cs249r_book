@@ -238,7 +238,7 @@ COMMUNICATION = Wall(
     equation="T = 2(N-1)/N · M/β + 2(N-1)α",
     sources=[
         "Shoeybi et al. (2019), Megatron-LM",
-        "Patarasuk & Mueller (2009), Ring AllReduce",
+        "Patarasuk & Yuan (2009), Ring AllReduce",
     ],
 )
 

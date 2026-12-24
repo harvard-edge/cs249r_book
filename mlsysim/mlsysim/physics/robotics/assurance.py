@@ -54,15 +54,22 @@ def calc_empirical_testing_exposure(target_hazard_rate, confidence: float = 0.95
     For 95% confidence (C = 0.95):
         -ln(0.05) ≈ 2.99573  ==>  T ≈ 3.0 / lambda_target
 
-    Source: Littlewood and Wright, "Some Conservative Stopping Rules for
-    Testing Software", IEEE TSE, 1997; Kalbfleisch and Prentice, The Statistical
-    Analysis of Failure Time Data, Wiley, 2002.
+    Source: NIST/SEMATECH e-Handbook of Statistical Methods, Sec. 8.3.1.1 (see References).
 
     References
     ----------
     Derivation: Invert the zero-count likelihood ``exp(-rate*exposure)`` at the one-sided tail
-    probability. Existing Littlewood-Wright and Kalbfleisch-Prentice citations give
-    reliability-testing context.
+    probability.
+
+    NIST/SEMATECH e-Handbook of Statistical Methods, Sec. 8.3.1.1, "Exponential life
+    distribution (or HPP model) tests", Test Length Guide Table, row r = 0.
+    https://www.itl.nist.gov/div898/handbook/apr/section3/apr311.htm
+    (bibliography key: guthrie2020nisthandbook). The row's factors 0.693 to 3.00 at 50 to
+    95 percent confidence equal -ln(1 - C); multiply by the target mean time between
+    failures to get the test length.
+    Kalbfleisch and Prentice, The Statistical Analysis of Failure Time Data, Wiley, 2002,
+    is a general text on failure-time analysis. Littlewood and Wright (1997) state the
+    per-demand result and are cited at ``calc_zero_failure_sample_size``.
 
     Examples
     --------
@@ -125,6 +132,11 @@ def calc_clopper_pearson_zero_failure_bound(n_trials: int, confidence: float = 0
     ----------
     Derivation: For all-success binomial trials P(X=n) = ``p**n``; invert this tail at
     1-confidence, the Clopper-Pearson endpoint.
+
+    Restatement of the exact binomial limits, of which this is the k = n case:
+    NIST/SEMATECH e-Handbook of Statistical Methods, Sec. 7.2.4.1.
+    https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
+    (bibliography key: guthrie2020nisthandbook).
 
     Examples
     --------
@@ -194,6 +206,12 @@ def calc_zero_failure_sample_size(target_lower_bound: float, confidence: float =
     ----------
     Derivation: Invert the all-success binomial endpoint p_lower = ``(1-confidence)**(1/n)``,
     then round upward to a trial count.
+
+    Littlewood and Wright (1997), "Some Conservative Stopping Rules for the Operational
+    Testing of Safety-Critical Software." IEEE Transactions on Software Engineering 23(11),
+    673-683. https://doi.org/10.1109/32.637384, Introduction: 4603 failure-free demands give
+    a 99 percent bound on a probability of failure on demand of 1e-3. This function returns
+    4603 for a target of 0.999 at 0.99 confidence.
 
     Examples
     --------
@@ -303,7 +321,9 @@ def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) 
 
     Assumptions: Rare events modeled as Poisson counts over equal trial exposures.
 
-    Excludes: Exact binomial bounds, event dependence, and distribution shift.
+    Excludes: Exact binomial bounds, event dependence, and distribution shift. The exact
+    binomial bound is 1 - (1 - C)^(1/n); at n = 100 and 95 percent confidence it is 0.029513
+    against 0.029957 from this function.
 
     Under the Poisson approximation, P(0 failures) = exp(-p n); requiring it to
     stay at or above 1 - C gives p_upper = -ln(1 - C) / n. At 95 percent
@@ -316,6 +336,9 @@ def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) 
     ----------
     Derivation: Invert P(0) = ``exp(-rate*n_trials)``; Hanley and Lippman-Hand (1983) motivate
     the rounded rule-of-three approximation.
+
+    Secondary statement of the general form -ln(alpha)/n: Wikipedia, "Rule of three
+    (statistics)", section "Derivation". https://en.wikipedia.org/wiki/Rule_of_three_(statistics)
 
     Examples
     --------
@@ -383,7 +406,9 @@ def calc_clopper_pearson_lower_bound(successes: int, trials: int, confidence: fl
     fixed bisection iterations.
 
     Excludes: Dependence, changing success rates, numerical guarantees for arbitrarily
-    large counts, and safety certification.
+    large counts, and safety certification. The limit is one-sided: the whole tail
+    probability 1 - C sits below it. Two-sided statements of the same interval put alpha/2
+    in each tail, so the lower end of a two-sided 95 percent interval needs confidence 0.975.
 
     Solves P(X >= k | n, p) = 1 - C for p by bisection, X ~ Binomial(n, p). At
     k = n it reduces to (1 - C)^(1/n), the zero-failure bound.
@@ -395,6 +420,11 @@ def calc_clopper_pearson_lower_bound(successes: int, trials: int, confidence: fl
     ----------
     Derivation: Invert the binomial upper tail as in Clopper and Pearson, Biometrika
     26(4), 1934; this is a one-sided interval endpoint.
+
+    Restatement of the exact binomial limits in the two-sided form:
+    NIST/SEMATECH e-Handbook of Statistical Methods, Sec. 7.2.4.1.
+    https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm
+    (bibliography key: guthrie2020nisthandbook).
 
     Examples
     --------

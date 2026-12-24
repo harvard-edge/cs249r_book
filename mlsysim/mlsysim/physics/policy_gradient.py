@@ -41,6 +41,9 @@ def calc_group_relative_coefficients(rewards, stabilizer: float = 0.0, bessel: b
     Equation: A_i = (r_i - mean(r)) / (std(r) + stabilizer).
 
     Assumptions: Rewards share one scale; the population divisor is G unless bessel is true.
+    Shao et al. (2024) do not say which standard deviation they use and have no stabilizer.
+    The Hugging Face TRL trainer (``grpo_trainer.py``) uses the sample divisor G - 1 and adds
+    1e-4. The two conventions differ by a factor sqrt(G/(G-1)), which is 1.069 at G = 8.
 
     Excludes: Policy updates, clipping, learning dynamics, and any claim that reward
     normalization improves quality.
@@ -52,6 +55,11 @@ def calc_group_relative_coefficients(rewards, stabilizer: float = 0.0, bessel: b
     ----------
     Derivation: Center each reward and divide by its group dispersion; the sample variant
     replaces G with G - 1 in the variance denominator.
+
+    Shao et al. (2024), "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open
+    Language Models." https://arxiv.org/abs/2402.03300, Sec. 4.1.2, "Outcome Supervision RL
+    with GRPO" (bibliography key: shao2024deepseekmath). The function matches the paper's
+    group-relative advantage exactly when the stabilizer is zero.
 
     Examples
     --------
@@ -109,6 +117,8 @@ def calc_continuation_fork_tokens(turns: int, tokens_per_turn: int, branches: in
 
     Excludes: Shared generated suffixes, early termination, input prefill, and caching.
 
+    This counting model is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: Add the ``H*T`` base trajectory to m continuations of length H - k at every
@@ -164,6 +174,12 @@ def calc_binary_mean_se_bound(samples: int) -> float:
     Derivation: Bernoulli variance ``p*(1 - p)`` is maximized at p = 1/2, then divide that
     variance by the sample count and take the square root for standard error.
 
+    This function combines the binomial standard deviation with its largest value at
+    p = 1/2; the combination is this package's.
+    OpenStax, Introductory Statistics 2e, Sec. 7.3 (binomial mean np and standard deviation
+    sqrt(npq)).
+    https://openstax.org/books/introductory-statistics-2e/pages/7-3-using-the-central-limit-theorem
+
     Examples
     --------
     >>> calc_binary_mean_se_bound(4) == calc_binary_mean_se_bound(1) / 2
@@ -208,6 +224,13 @@ def calc_ratio_clip_room(probability: float, epsilon: float):
     ----------
     Derivation: Multiply the old probability by an allowed ratio and subtract the old value to
     express the increment.
+
+    This function combines the clip interval of the PPO objective with a reading of the upper
+    ratio as a probability ceiling; the paper states the clip on the ratio, and the ceiling
+    reading is this package's illustration.
+    Schulman et al. (2017), "Proximal Policy Optimization Algorithms."
+    https://arxiv.org/abs/1707.06347, Sec. 3, "Clipped Surrogate Objective", Eq. (7)
+    (bibliography key: schulman2017proximal).
 
     Examples
     --------

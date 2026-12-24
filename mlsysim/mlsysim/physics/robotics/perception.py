@@ -99,10 +99,21 @@ def calc_3dgs_memory_footprint(num_gaussians: int, bytes_per_gaussian: int = 56)
     Excludes: Optimizer state, allocator overhead, renderer workspaces, and additional
     harmonic coefficients.
 
+    This is a modeling choice of this package, not a published result. The default of
+    56 bytes is this package's assumption. It equals 14 float32 values (position 3, scale 3,
+    rotation 4, opacity 1, color 3) and omits the spherical-harmonic color coefficients. The
+    full representation in Kerbl et al. (2023), with four spherical-harmonic bands, is 59
+    floats or 236 bytes per Gaussian, about 4.2 times the default.
+
     References
     ----------
     Derivation: Count records and multiply by storage per record; the packing is an input
     convention.
+
+    The fields stored per Gaussian, and only those, come from Kerbl, Kopanas, Leimkuehler and
+    Drettakis (2023), "3D Gaussian Splatting for Real-Time Radiance Field Rendering," ACM
+    Trans. Graphics 42(4).
+    https://arxiv.org/abs/2308.04079 (bibliography key: kerbl20233d).
 
     Examples
     --------
@@ -192,6 +203,12 @@ def calc_tsdf_voxel_grid_budget(
     other full-map state. The hit rate is an assumed workload input, not a
     property of sparse allocation.
 
+    This is a modeling choice of this package, not a published result. The default
+    block of 512 voxels matches the 8 x 8 x 8 voxel block of Niessner et al. (2013). The
+    default of 4 bytes per voxel differs from the 8 bytes in that paper, which also stores
+    color. The default sparsity, block header size, voxels per ray, bytes per lookup, and
+    cache hit rate are this package's assumptions and have no published source.
+
     Equation:
         N_dense = round(V_workspace / (Delta_v)^3)
         M_dense = N_dense * B_voxel
@@ -207,6 +224,11 @@ def calc_tsdf_voxel_grid_budget(
     Derivation: Count a regular grid, round active occupancy, allocate whole blocks, and
     sum per-ray memory transactions; this is explicit byte accounting, not a claim about a
     particular mapper.
+
+    The voxel-block layout, and only that, comes from Niessner, Zollhoefer, Izadi and
+    Stamminger (2013), "Real-time 3D Reconstruction at Scale using Voxel Hashing," ACM Trans.
+    Graphics 32(6):169, Sec. 4.1 "Data Structure."
+    https://vcai.mpi-inf.mpg.de/projects/MZ/Papers/SGASIA2013_VH/paper.pdf (bibliography key: niessner2013real).
 
     Examples
     --------
@@ -303,9 +325,12 @@ def calc_target_evidence_horizon(
     Equation: horizon = (tolerance_radius - sensor_noise) / drift_velocity.
 
     Assumptions: An initial scalar error plus constant bounded drift; interpretation
-    follows the supplied allowances.
+    follows the supplied allowances. ``sensor_noise`` is subtracted as a hard bound on the
+    initial error. A standard deviation passed here gives an optimistic horizon.
 
     Excludes: Braking, fallback feasibility, clearance checks, and safety certification.
+
+    This is a modeling choice of this package, not a published result.
 
     This is not a stopping-time or stopping-distance bound. Motion admission also
     needs current clearance, total pre-brake delay, achievable deceleration, and
@@ -380,7 +405,13 @@ def calc_tracked_evidence_horizon(tolerance_radius, initial_error, slip_accelera
     References
     ----------
     Derivation: Integrate constant acceleration from zero residual velocity, then solve
-    displacement = remaining margin.
+    displacement = remaining margin. This function combines the constant-acceleration
+    displacement equation (Eq. 3.13 with zero initial velocity) with a solve for the time to
+    use up a margin; the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 3.4 "Motion with Constant
+    Acceleration," Eq. 3.13.
+    https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
 
     Examples
     --------
@@ -433,9 +464,11 @@ def calc_linear_invalidation_horizon(initial_error, error_growth_rate, error_lim
     ``calc_target_evidence_horizon`` raises an error in that case.
 
     Source: first-passage time of a linear error bound (definition of the
-    invalidation horizon, T_inv = inf{dt >= 0 : E(dt) >= E_max}); the
-    reachable-set lineage for occluded free space is Orzechowski, Meyer, and
-    Lauer 2018 (IEEE ITSC).
+    invalidation horizon, T_inv = inf{dt >= 0 : E(dt) >= E_max}). This is a
+    modeling choice of this package, not a published result. The idea of bounding
+    unseen obstacles by reachable sets that grow with time is from Orzechowski,
+    Meyer, and Lauer 2018 (IEEE ITSC, arXiv:1807.01262); that paper does not state
+    this scalar formula.
 
     References
     ----------
@@ -499,7 +532,8 @@ def calc_free_space_expiry(free_depth, loc_bound, protective_clearance, approach
     are spent up front. It is ``calc_linear_invalidation_horizon`` with
     E_0 = delta_loc, r = v_h, and E_max = d_free - delta_margin.
 
-    Source: linear invalidation horizon applied to occluded free space.
+    Source: linear invalidation horizon applied to occluded free space. This is a
+    modeling choice of this package, not a published result.
 
     To model a pedestrian, the caller can supply ISO 13855's K (1.6 m/s) if appropriate.
     The function uses the supplied speed for the entire approach.
@@ -580,6 +614,8 @@ def calc_teleop_ingestion_budget(
 
     Excludes: Compression, transport headers, indexes, replication, and storage write
     amplification.
+
+    This is a modeling choice of this package, not a published result.
 
     Equation:
         BW_rgb = num_cameras * (W_rgb * H_rgb * Bpp_rgb) * FPS_rgb
@@ -723,12 +759,21 @@ def calc_octree_depth(map_edge, pitch):
     A point query that follows a child pointer at each level makes a sequence of
     dependent reads. The depth alone cannot tell how many of them miss the cache.
 
-    Source: Hornung et al., "OctoMap," Autonomous Robots 34(3), 2013, Sec. III.
+    Source: Hornung et al., "OctoMap," Autonomous Robots 34(3), 2013, Sec. 3.1. The
+    paper gives one example (depth 16 covers a cube 655.36 m on a side at 1 cm
+    resolution), not the general formula.
 
     References
     ----------
     Derivation: After d binary subdivisions the edge is ``map_edge/2**d``; choose the least
-    integer d attaining pitch.
+    integer d attaining pitch. This function combines the octree halving rule and the worked
+    depth example of the source with a ceiling of the base-2 logarithm; the combination is
+    this package's.
+
+    Hornung, Wurm, Bennewitz, Stachniss and Burgard (2013), "OctoMap: an efficient
+    probabilistic 3D mapping framework based on octrees," Autonomous Robots 34(3):189-206,
+    Sec. 3.1 "Octrees."
+    https://www.arminhornung.de/Research/pub/hornung13auro.pdf (bibliography key: hornung2013octomap).
 
     Examples
     --------

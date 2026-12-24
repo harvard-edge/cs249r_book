@@ -74,6 +74,11 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     https://www.cs.cmu.edu/~harchol/PerformanceModeling/book.html
     (bibliography key: harchol-balter2013).
 
+    The waiting-time tail is the Erlang C result. A secondary statement of it is in Mandelbaum,
+    Service Engineering lecture notes, "Markovian Queues: Erlang-C," Technion,
+    https://serveng.technion.ac.il/files/Lectures/Lecture_Markovian_Queues_Erlang_C.pdf, section
+    "M/M/n (Erlang-C)."
+
     Examples
     --------
     >>> rho, median, tail = calc_queue_latency_mmc(1, 2, 1)
@@ -159,6 +164,8 @@ def calc_mg1_wait_ratio(utilization, service_cv):
 
     Excludes: Tail percentiles, correlated service, finite queue capacity, and multiple
     servers.
+
+    This is the Pollaczek-Khinchine mean-value formula, divided by the mean service time.
 
     References
     ----------
@@ -340,6 +347,8 @@ def calc_padding_waste_fraction(lengths) -> float:
     Excludes: Continuous replacement, variable work per token, and non-slot resource
     bottlenecks.
 
+    This is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: useful slot-time is sum(L), while fixed-membership reservation
@@ -390,8 +399,8 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
     References
     ----------
     Leviathan, Kalman, and Matias (2023), Fast Inference from Transformers
-    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html
-    (bibliography key: leviathan2023fast).
+    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html,
+    Section 3.1, Eq. (1) (bibliography key: leviathan2023fast).
 
     Examples
     --------
@@ -759,8 +768,8 @@ def calc_speculative_round_speedup(accepted_per_round: float, draft_length: int,
     References
     ----------
     Leviathan, Kalman, and Matias (2023), Fast Inference from Transformers
-    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html
-    (bibliography key: leviathan2023fast).
+    via Speculative Decoding. https://proceedings.mlr.press/v202/leviathan23a.html,
+    Section 3.3, Theorem 3.8 (bibliography key: leviathan2023fast).
 
     Examples
     --------

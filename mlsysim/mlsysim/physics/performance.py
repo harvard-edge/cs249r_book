@@ -114,6 +114,11 @@ def calc_amdahls_speedup(p, s):
     Derivation: Normalize original elapsed time to one, retain 1-p, and divide the affected p by s.
     This is Amdahl's fixed-work speedup relation.
 
+    Amdahl's paper makes the argument in prose and prints no formula. The formula in this form
+    appears in Gustafson (1988), "Reevaluating Amdahl's Law," Communications of the ACM
+    31(5):532-533, http://www.johngustafson.net/pubs/pub13/amdahl.pdf, first equation, page 532
+    (bibliography key: gustafson1988).
+
     Examples
     --------
     >>> calc_amdahls_speedup(0.5, float("inf"))
@@ -162,6 +167,9 @@ def calc_partial_slowdown_stretch(stall_fraction, slowdown):
     Derivation: Apply the fixed-fraction time decomposition of Amdahl's law, with a slowdown rather
     than a speedup.
 
+    Amdahl's paper does not state this relation. Putting a slowdown in place of the speedup in
+    his fixed-fraction split is this package's step.
+
     Examples
     --------
     >>> calc_partial_slowdown_stretch(0.5, 3) == (1 - 0.5) + 0.5 * 3
@@ -202,6 +210,11 @@ def calc_stall_share_breakeven(allowed_stretch, slowdown):
     References
     ----------
     Derivation: Solve 1 + f(S - 1) <= allowed_stretch for f and cap the physical fraction at one.
+
+    This inverts ``calc_partial_slowdown_stretch``, which rests on the fixed-fraction split of
+    Amdahl (1967), "Validity of the single processor approach to achieving large scale computing
+    capabilities." https://doi.org/10.1145/1465482.1465560 (bibliography key: amdahl1967). The
+    inversion has no separate published source; it is this package's.
 
     Examples
     --------
@@ -245,6 +258,12 @@ def calc_strong_scaling_speedup(num_devices, communication_fraction):
     References
     ----------
     Derivation: Rewrite Amdahl's 1 / [f + (1-f)/N] by multiplying numerator and denominator by N.
+
+    Gustafson (1988), "Reevaluating Amdahl's Law," Communications of the ACM 31(5):532-533,
+    http://www.johngustafson.net/pubs/pub13/amdahl.pdf, first equation, page 532
+    (bibliography key: gustafson1988). Amdahl (1967), "Validity of the single processor approach
+    to achieving large scale computing capabilities." https://doi.org/10.1145/1465482.1465560
+    (bibliography key: amdahl1967) makes the argument in prose only.
 
     Examples
     --------
@@ -408,6 +427,10 @@ def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
     Williams et al. (2009), "Roofline: An Insightful Visual Performance Model for Multicore
     Architectures." https://doi.org/10.1145/1498765.1498785 (bibliography key: williams2009).
 
+    The technical report version, UCB/EECS-2008-134,
+    https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.pdf, defines operational
+    intensity and the minimum of the compute and memory ceilings in Section 3.
+
     Examples
     --------
     >>> from mlsysim.core.units import Q_
@@ -518,11 +541,23 @@ def calc_pipeline_bubble(n_stages, n_microbatches, v_stages=1):
     Excludes: Stage imbalance, communication stalls, runtime scheduling details, and
     activation feasibility.
 
+    This function returns idle time over total time. For v = 1 that is the GPipe
+    form, (K - 1)/(M + K - 1). Megatron-LM defines the bubble time fraction as idle time over
+    ideal time, x = (p - 1)/(v m). To convert, returned = x/(1 + x) and
+    x = returned/(1 - returned). For p = 4 and m = 8 this function returns 0.2727 and the
+    Megatron-LM definition gives 0.3750.
+
     References
     ----------
     Derivation: Count p-1 fill/drain slots against ``v*m`` useful slots in the balanced pipeline
     approximation. The virtual-stage substitution summarizes interleaving; it is not an event-level
     schedule simulation.
+
+    Huang et al. (2019), "GPipe: Efficient Training of Giant Neural Networks using Pipeline
+    Parallelism," NeurIPS 2019, https://arxiv.org/abs/1811.06965, Section 2.3
+    (bibliography key: huang2019gpipe). Narayanan et al. (2021), "Efficient Large-Scale Language
+    Model Training on GPU Clusters Using Megatron-LM," SC21, https://arxiv.org/abs/2104.04473,
+    Section 2.2.1 and, for interleaving, Section 2.2.2 (bibliography key: narayanan2021).
 
     Examples
     --------
@@ -568,16 +603,26 @@ def calc_effective_flops(peak_flops, mfu, scaling_eff, goodput_ratio):
     -----
     Equation: F_effective = F_peak * mfu * scaling_eff * goodput_ratio.
 
-    Assumptions: Factors describe distinct losses; the caller must avoid charging a loss
-    twice.
+    Assumptions: Factors describe distinct losses; the caller must avoid charging a loss twice.
+    In particular, mfu must be a single-device value. PaLM defines model FLOPs utilization as
+    observed tokens per second over the theoretical maximum of the whole system at peak FLOPs,
+    so a published fleet value already contains multi-device scaling losses, and multiplying it
+    by scaling_eff counts those losses twice.
 
     Excludes: Estimating the factors, phase-dependent utilization, and changing workload
     intensity.
+
+    This is a modeling choice of this package, not a published result.
 
     References
     ----------
     Derivation: Apply successive dimensionless useful-work fractions to the same baseline rate; the
     product is valid only when the factors do not duplicate losses.
+
+    The definition of model FLOPs utilization, not this product, is from Chowdhery et al.
+    (2022), "PaLM: Scaling Language Modeling with Pathways," https://arxiv.org/abs/2204.02311,
+    Section 4.1 and Appendix B (bibliography key: chowdhery2022palm). The three-factor product
+    is this package's.
 
     Examples
     --------

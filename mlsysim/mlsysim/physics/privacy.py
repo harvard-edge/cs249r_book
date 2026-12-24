@@ -90,6 +90,11 @@ def calc_basic_composition(epsilons):
     Derivation: conditional density-ratio bounds multiply across releases;
         their logarithmic epsilon bounds therefore add.
 
+    Dwork and Roth (2014), "The Algorithmic Foundations of Differential Privacy," Foundations
+    and Trends in Theoretical Computer Science 9(3-4),
+    https://www.cis.upenn.edu/~aaroth/Papers/privacybook.pdf, Corollary 3.15; Theorem 3.16 gives
+    the form with delta terms (bibliography key: dwork2014).
+
     Examples
     --------
     >>> round(calc_basic_composition([0.1, 0.2]), 2)

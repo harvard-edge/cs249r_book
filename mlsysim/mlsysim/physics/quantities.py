@@ -211,6 +211,11 @@ def carbon_from_energy(energy, carbon_intensity):
     Derivation: Carbon intensity is emissions mass divided by energy. Multiplying consumed
     energy by the corresponding intensity cancels the energy unit and leaves emissions mass.
 
+    Lacoste, Luccioni, Schmidt, and Dandres (2019), "Quantifying the Carbon Emissions of Machine
+    Learning," https://arxiv.org/abs/1910.09700, Sections 2 and 3
+    (bibliography key: lacoste2019quantifying). The paper describes the product of energy and
+    regional emissions per kWh and has no numbered equation.
+
     Examples
     --------
     >>> from mlsysim.core.units import Q_

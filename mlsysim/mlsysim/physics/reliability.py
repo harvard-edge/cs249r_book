@@ -59,9 +59,13 @@ def calc_young_daly_interval(checkpoint_cost_s, mtbf_s):
     Excludes: Restart time, correlated failures, asynchronous checkpointing, and
     higher-order terms.
 
-    The estimate uses the Young approximation.
-    When delta >= ``2*MTBF`` it warns but still returns the first-order result;
-    the caller must not treat that out-of-regime value as an achievable schedule.
+    Despite its name, this function returns Young's first-order value, not Daly's higher-order
+    estimate. Against Daly's estimate, as reprinted in Eq. (3) of Arunagiri, Daly, and Teller
+    (2009), the returned interval is 1.3 percent longer at delta = 60 s and MTBF = 24 h,
+    7 percent longer at delta = 300 s and MTBF = 4 h, 22 percent longer at delta = 600 s and
+    MTBF = 1 h, and 44 percent longer at delta = 1,800 s and MTBF = 1 h. When delta >=
+    ``2*MTBF`` it warns but still returns the first-order result; the caller must not treat
+    that out-of-regime value as an achievable schedule.
 
     References
     ----------
@@ -70,6 +74,13 @@ def calc_young_daly_interval(checkpoint_cost_s, mtbf_s):
     Daly (2006), "A higher order estimate of the optimum checkpoint interval for restart
     dumps."
     https://doi.org/10.1016/j.future.2004.11.016 (bibliography key: daly2006).
+
+    The two papers above are named for the formula and for the comparison; this function
+    implements only Young's. Restatements that give both forms: Aupy, Robert, Vivien, and
+    Zaidouni (2013), "Checkpointing algorithms and fault prediction,"
+    https://arxiv.org/abs/1302.3752, Section 1 (Young's formula). Arunagiri, Daly, and Teller
+    (2009), "Modeling and Analysis of Checkpoint I/O Operations," UTEP TR09-09,
+    https://www.cs.utep.edu/vladik/2009/tr09-09.pdf, Eq. (3) (Daly's higher-order estimate).
 
     Examples
     --------
@@ -86,9 +97,9 @@ def calc_young_daly_interval(checkpoint_cost_s, mtbf_s):
         import warnings
 
         warnings.warn(
-            "calc_young_daly_interval: checkpoint cost delta >= 2*MTBF — the "
+            "calc_young_daly_interval: checkpoint cost delta >= 2*MTBF. The "
             "Young first-order form is out of regime here (it returns tau < "
-            "delta, which is physically impossible). Daly (2006) Sec. 5 "
+            "delta, which is physically impossible). Daly (2006) Eq. 37 "
             "prescribes tau = MTBF in this regime.",
             stacklevel=2,
         )
@@ -136,6 +147,13 @@ def calc_mtbf_cluster(component_mtbf_hours, n_components, correlation_factor=1.0
     hazards add.
     The correlation multiplier is a declared modeling adjustment, not derived from that
     independence.
+
+    NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.8.2, "Series model,"
+    https://www.itl.nist.gov/div898/handbook/apr/section1/apr182.htm (failure rates add in a
+    series system). The correlation_factor is this package's assumption and has no published
+    source. Measured hardware failures often depart from the exponential assumption: Schroeder
+    and Gibson (2007), "Disk failures in the real world," FAST 2007,
+    https://www.cs.cmu.edu/~bianca/fast07.pdf, abstract and Section 5.
 
     Examples
     --------
@@ -210,6 +228,10 @@ def calc_mtbf_node(
     Derivation: The minimum of independent exponential lifetimes has a hazard equal
     to the sum of the component hazards.
 
+    NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.8.2, "Series model,"
+    https://www.itl.nist.gov/div898/handbook/apr/section1/apr182.htm (the system failure rate is
+    the sum of the component failure rates).
+
     Examples
     --------
     >>> two = calc_mtbf_node(1000, 2, 1000, 0, 1000, 0)
@@ -277,6 +299,11 @@ def calc_availability_stacked(single_availability, n_replicas):
     ----------
     Derivation: All replicas are unavailable with probability ``(1-a)**n``; complementing
     that event gives the at-least-one-up probability.
+
+    NIST/SEMATECH e-Handbook of Statistical Methods, Section 8.1.8.3, "Parallel or redundant
+    model," https://www.itl.nist.gov/div898/handbook/apr/section1/apr183.htm. The handbook
+    multiplies component failure probabilities; this function applies the same product to
+    unavailability.
 
     Examples
     --------
@@ -469,6 +496,10 @@ def calc_checkpoint_waste(write_time, interval, mtbf):
     ----------
     Young (1974), "A first order approximation to the optimum checkpoint interval."
     https://doi.org/10.1145/361147.361115 (bibliography key: young1974).
+
+    Aupy, Robert, Vivien, and Zaidouni (2013), "Checkpointing algorithms and fault prediction,"
+    https://arxiv.org/abs/1302.3752, Section 3, Eq. (7). This function is that first-order sum
+    with downtime and recovery time set to zero.
 
     Examples
     --------
@@ -672,8 +703,12 @@ def calc_group_commit_waits(batch_timer, flush_time, batch_size):
 
     References
     ----------
-    DeWitt et al. (1984), "Implementation Techniques for Main Memory Database Systems"
-    (bibliography key: dewitt1984).
+    DeWitt et al. (1984), "Implementation Techniques for Main Memory Database Systems,"
+    SIGMOD 1984, read as UCB/ERL M84/5,
+    https://www2.eecs.berkeley.edu/Pubs/TechRpts/1984/ERL-m-84-5.pdf, Section 5.2
+    (bibliography key: dewitt1984). That paper is the source of the group commit idea, in
+    which one log write commits every transaction in the group. It forms a group by filling
+    a log page and has no timer. The timer and the three wait expressions below are this package's.
     Derivation: Divide one shared flush by record count for charged work; add
     timer and flush durations on each arrival's waiting path.
 
@@ -719,6 +754,8 @@ def calc_snapshot_write_volume(state_growth, stride, checkpoints):
 
     Excludes: Compression, deleted state, metadata, replication, and storage write
     amplification.
+
+    This is a modeling choice of this package, not a published result.
 
     References
     ----------
@@ -779,6 +816,9 @@ def calc_checkpoint_stride(pause, crash_rate, lost_turn_cost):
     https://doi.org/10.1145/361147.361115 (bibliography key: young1974).
     Derivation: Differentiate pause/k + ``crash_rate*lost_turn_cost*k/2`` with respect
     to the continuous stride k and set the derivative to zero.
+
+    No published source states the balance in this per-turn form. Measuring time in turns is
+    this package's restatement of Young's first-order balance.
 
     Examples
     --------

@@ -473,6 +473,11 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
     Derivation: Averaging over the beta density gives B(k+a,n-k+b)/B(a,b) for a particular
     sequence of outcomes. There are C(n,k) ways to place the successes.
 
+    Secondary statement of the beta-binomial distribution: Wikipedia, "Beta-binomial
+    distribution", sections "As a compound distribution" (mass function) and "Moments
+    and properties" (intra-class correlation 1/(a+b+1)).
+    https://en.wikipedia.org/wiki/Beta-binomial_distribution
+
     Examples
     --------
     >>> [round(p, 6) for p in calc_beta_binomial_pmf(2, 0.5, 0.5)]

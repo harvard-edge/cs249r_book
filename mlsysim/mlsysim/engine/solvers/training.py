@@ -54,7 +54,7 @@ class CheckpointModel(ForwardModel):
     Literature Source:
 
     1. Eisenman et al. (2022), "Check-N-Run: A Checkpointing System for
-       Training Large Language Models."
+       Training Deep Learning Recommendation Models."
     """
     requires = ("workload", "hardware")
     produces = CheckpointResult

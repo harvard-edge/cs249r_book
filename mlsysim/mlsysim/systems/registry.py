@@ -422,14 +422,18 @@ class Clusters(Registry):
 
 class Pods(Registry):
     """Reference accelerator pod envelopes (not K8s runtime)."""
+    # Chips and memory are from Jouppi et al. (2023), Table 4 (4,096 chips, 32 GiB
+    # each). The 3 MW power is an MLSysIM estimate with no published source and no
+    # recorded boundary: the chips alone draw about 0.79 MW at the paper's measured
+    # 192 W maximum, so it is not on the chips-only boundary of TPUv5p_8960 below.
     TPUv4_4096 = PodEnvelope(
         name="Cloud TPU v4 Pod (4096 chips)",
         chips=4096,
         memory=128 * TiB,
         power=3 * ureg.megawatt,
         metadata=Metadata(
-            provenance=pc.CLUSTER_TIER_CONVENTIONS,
-            description="Reference TPU pod envelope for cloud-scale system models.",
+            provenance=pc.TPU_V4_POD_ENVELOPE,
+            description="TPU v4 pod: 4,096 chips and 128 TiB of HBM from the paper; 3 MW is an MLSysIM power estimate, about 3.8 times the chips-only draw, not a published figure.",
         ),
     )
     # Chips-only envelope: memory and power are the per-chip
@@ -456,6 +460,8 @@ class Racks(Registry):
         non_accelerator_power=11.1 * kilowatt,
         # Breakdown of the 11.1 kW in pc.DGX_H100_RACK_REFERENCE. The schema validator
         # guards that the five parts sum to non_accelerator_power.
+        # These are typed conventions, not derived from Nodes.DGX_H100: the 33.5 kW
+        # rack total is below four nodes at their 10.2 kW datasheet maximum (40.8 kW).
         host_power=3.2 * kilowatt,
         switch_power=1.6 * kilowatt,
         network_power=0.8 * kilowatt,
@@ -463,7 +469,7 @@ class Racks(Registry):
         cooling_allocation_power=2.7 * kilowatt,
         metadata=Metadata(
             provenance=pc.DGX_H100_RACK_REFERENCE,
-            description="Reference 32-H100 rack profile for rack-level power and cooling models.",
+            description="Reference 32-H100 rack profile for rack-level power and cooling models. The 33.5 kW total is an MLSysIM convention, not a nameplate rating; four nodes at the 10.2 kW datasheet maximum draw 40.8 kW.",
         ),
     )
 

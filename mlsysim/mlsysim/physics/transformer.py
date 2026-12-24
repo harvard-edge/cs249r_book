@@ -62,9 +62,12 @@ def calc_transformer_training_flops(n_params, n_tokens, activation_checkpointing
     References
     ----------
     Kaplan et al. (2020), "Scaling Laws for Neural Language Models."
-    https://arxiv.org/abs/2001.08361 (bibliography key: kaplan2020scaling).
+    https://arxiv.org/abs/2001.08361, Section 2.1 and Table 1
+    (bibliography key: kaplan2020scaling).
     Hoffmann et al. (2022), "Training Compute-Optimal Large Language Models."
-    https://arxiv.org/abs/2203.15556 (bibliography key: hoffmann2022chinchilla).
+    https://arxiv.org/abs/2203.15556, Appendix F (bibliography key: hoffmann2022chinchilla).
+    Kaplan's parameter count excludes embeddings and Hoffmann's includes them. The 8 P D
+    variant is this package's accounting and appears in neither paper.
 
     Examples
     --------
@@ -104,7 +107,8 @@ def calc_transformer_decode_flops(n_params, n_tokens=1):
 
     Notes
     -----
-    Equation: F = 2 P N, using the registered Chinchilla decode coefficient.
+    Equation: F = 2 P N. The coefficient 2 is the per-token forward cost in Kaplan et al.
+    (2020), Table 1. Hoffmann et al. (2022), the Chinchilla paper, state no decode constant.
     Assumptions: dense parameter-dominated execution; each parameter contributes
     one multiply and one addition per token position.
     Excludes: attention products over the KV cache, softmax, normalization,
@@ -114,7 +118,9 @@ def calc_transformer_decode_flops(n_params, n_tokens=1):
     References
     ----------
     Kaplan et al. (2020), "Scaling Laws for Neural Language Models."
-    https://arxiv.org/abs/2001.08361 (bibliography key: kaplan2020scaling).
+    https://arxiv.org/abs/2001.08361, Section 2.1, Table 1
+    (bibliography key: kaplan2020scaling). The function keeps the 2 N term of the table's
+    per-token forward cost.
 
     Examples
     --------
@@ -168,9 +174,16 @@ def calc_attention_matmul_flops(n_layers, hidden_dim, query_tokens, key_tokens, 
 
     References
     ----------
-    Vaswani et al. (2017), "Attention Is All You Need," Section 3.2.1,
-    https://arxiv.org/abs/1706.03762 (bibliography key: vaswani2017attention).
-    The FLOP count follows the two matrix products in the attention equation.
+    Chowdhery et al. (2022), "PaLM: Scaling Language Modeling with Pathways,"
+    https://arxiv.org/abs/2204.02311, Appendix B (bibliography key: chowdhery2022palm).
+    Hoffmann et al. (2022), "Training Compute-Optimal Large Language Models,"
+    https://arxiv.org/abs/2203.15556, Appendix F (bibliography key: hoffmann2022chinchilla).
+    Both count the two attention matrix products as this function does. Kaplan et al.
+    (2020), "Scaling Laws for Neural Language Models," https://arxiv.org/abs/2001.08361,
+    Table 1 (bibliography key: kaplan2020scaling), counts one product, which is half of this
+    value. Vaswani et al. (2017), "Attention Is All You Need," Section 3.2.1, Eq. (1),
+    https://arxiv.org/abs/1706.03762 (bibliography key: vaswani2017attention), gives the
+    attention equation and no FLOP count.
 
     Examples
     --------
@@ -243,6 +256,16 @@ def calc_transformer_prefill_flops(
     multiply-adds per layer. Counting two FLOPs per multiply-add yields
     4 L H ``S**2``; the causal approximation halves that term. Parameter products
     contribute 2 P S independently.
+
+    The parts are published. The 2 P per token term is from Kaplan et al. (2020), "Scaling Laws
+    for Neural Language Models," https://arxiv.org/abs/2001.08361, Section 2.1, Table 1
+    (bibliography key: kaplan2020scaling). The attention products are counted in Chowdhery et
+    al. (2022), "PaLM: Scaling Language Modeling with Pathways,"
+    https://arxiv.org/abs/2204.02311, Appendix B (bibliography key: chowdhery2022palm), and in
+    Hoffmann et al. (2022), "Training Compute-Optimal Large Language Models,"
+    https://arxiv.org/abs/2203.15556, Appendix F (bibliography key: hoffmann2022chinchilla).
+    With a = 2 the result equals S times Kaplan's per-token forward cost at a context of S
+    tokens. Combining the parts into one prefill count is this package's.
 
     Examples
     --------
@@ -347,14 +370,16 @@ def calc_vla_inference_latency(
     ----------
     Williams et al. (2009), "Roofline: An Insightful Visual Performance Model
     for Multicore Architectures." https://doi.org/10.1145/1498765.1498785
-    (bibliography key: williams2009). The pass composition is a modeling choice.
+    (bibliography key: williams2009). That paper supplies only the maximum of compute time
+    and memory time for one pass. The pass composition and the one weight sweep per pass
+    are a modeling choice of this package, not a published result.
     Kim, Finn, and Liang (2025), "Fine-Tuning Vision-Language-Action Models:
-    Optimizing Speed and Success." https://arxiv.org/abs/2502.19645
+    Optimizing Speed and Success." https://arxiv.org/abs/2502.19645, Section IV
     (bibliography key: kim2025openvlaoft).
     Parallel action decoding motivates the parallel_decode scenario; this
     function does not reproduce that paper's measured speedup.
     Kim et al. (2024), "OpenVLA: An Open-Source Vision-Language-Action Model."
-    https://arxiv.org/abs/2406.09246 (bibliography key: kim2024openvla).
+    https://arxiv.org/abs/2406.09246, Section 3.2 (bibliography key: kim2024openvla).
     Autoregressive action-token generation motivates the serial scenario.
 
     Examples
@@ -707,11 +732,20 @@ def calc_score_matrix_intensity(head_dim, bytes_per_value):
     attention kernels that avoid materializing the score matrix. This local
     intensity is not the whole layer's arithmetic intensity.
 
+    This is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: each score is one length-H dot product, costing 2 H FLOPs.
     Writing and reading its b-byte representation costs 2 b bytes; divide work
     by traffic to obtain the score-materialization intensity.
+
+    The definition of operational intensity as operations per byte of memory traffic, not this
+    kernel, is from Williams et al. (2009), "Roofline: An Insightful Visual Performance Model
+    for Multicore Architectures," read in the technical report version UCB/EECS-2008-134,
+    https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.pdf, Section 3
+    (bibliography key: williams2009). The choice of kernel and its traffic count are this
+    package's.
 
     Examples
     --------

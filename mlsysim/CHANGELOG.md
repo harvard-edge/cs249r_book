@@ -337,6 +337,22 @@ These corrections change results.
 - `examples/03_heterogeneous_cluster` is now `03_multi_node_cluster`, which is what it models.
 - The CLI reference and engineer guide examples run as written.
 
+### Breaking Changes
+
+- `Scenarios.ResNet50Fp32AdamBatch512` is replaced by
+  `Scenarios.ResNet50Fp32AdamBatch1024`. Code that names the old scenario raises
+  `AttributeError`.
+- `Engine.solve` and `DistributedModel` now count the feature maps an image model
+  keeps for the backward pass. Training memory rises by the batch size times the
+  model's `feature_map_elements` times the bytes per value, and a batch that
+  0.3.3 reported as feasible can now fail the memory check. ResNet-50 in FP16 at
+  batch 1,024 needs about 23.9 GB, so it no longer fits a 16 GiB T4.
+- `DistributedModel` reduces `microbatch_count` to the replica's local batch,
+  with a warning. A slot with no sample did no work, yet it shortened the
+  modeled pipeline step.
+- Training estimates warn when `seq_len` exceeds the model's context. The
+  default of 2,048 tokens is above the context of BERT-Base.
+
 ### Deprecations
 
 - `Systems.Fabrics.InfiniBand_GXDR` is now `InfiniBand_GDR`, the IBTA name for

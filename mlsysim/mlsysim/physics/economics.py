@@ -43,6 +43,8 @@ def calc_monthly_egress_cost(bytes_per_sec, cost_per_gb):
 
     Excludes: Calendar-month length, free tiers, and tiered discounts.
 
+    This is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: Multiplying transferred volume by a per-volume price gives cost.
@@ -94,6 +96,9 @@ def calc_fleet_tco(unit_cost, power_w, quantity, years, kwh_price):
 
     Excludes: PUE, cooling, maintenance, discounting, and amortization. Use EconomicsModel for
     facility accounting.
+
+    This is a modeling choice of this package, not a published result. It keeps two terms of
+    total cost of ownership, capital and energy, and is not a full datacenter cost model.
 
     References
     ----------

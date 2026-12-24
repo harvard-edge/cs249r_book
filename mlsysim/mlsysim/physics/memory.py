@@ -57,8 +57,8 @@ def optimizer_state_bytes(optimizer: str):
     ----------
     Derivation: count the stored FP32 tensors per parameter. The Adam convention follows
     the model-state accounting in Rajbhandari et al. (2020), "ZeRO: Memory Optimizations
-    Toward Training Trillion Parameter Models," https://arxiv.org/abs/1910.02054
-    (bibliography key: rajbhandari2020). The SGD convention is declared here, not
+    Toward Training Trillion Parameter Models," https://arxiv.org/abs/1910.02054,
+    Section 3.1 (bibliography key: rajbhandari2020). The SGD convention is declared here, not
     inferred from every SGD implementation.
 
     Examples
@@ -218,7 +218,8 @@ def calc_activation_memory(
     References
     ----------
     Korthikanti et al. (2023), "Reducing Activation Recomputation in Large Transformer
-    Models," https://arxiv.org/abs/2205.05198 (bibliography key: korthikanti2023). The
+    Models," https://arxiv.org/abs/2205.05198, Section 4.1, Eq. (1), and Section 5
+    (bibliography key: korthikanti2023). The
     linear precision rescaling is a modeling convention.
 
     Examples
@@ -336,6 +337,12 @@ def calc_checkpoint_size(n_params, bytes_per_param=14):
     Derivation: multiply parameter count by the sum of persisted tensor widths. The
     default is 2 + 4 + 4 + 4 bytes per parameter, not a measured file size.
 
+    The parts are published: Rajbhandari et al. (2020), "ZeRO: Memory Optimizations Toward
+    Training Trillion Parameter Models," https://arxiv.org/abs/1910.02054, Section 3.1, counts
+    2 + 2 + 12 = 16 bytes per parameter for mixed-precision Adam
+    (bibliography key: rajbhandari2020). This function drops the 2-byte FP16 gradient, which a
+    checkpoint does not store, and keeps 14. That combination is this package's.
+
     Examples
     --------
     >>> calc_checkpoint_size(1000).m_as("byte") == 1000 * 14
@@ -399,6 +406,12 @@ def calc_kv_cache_size(
     ----------
     Derivation: multiply the tensor dimensions for K and V and add their
     footprints. Equal head widths give the familiar factor of two.
+
+    DeepSeek-AI (2024), "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts
+    Language Model," https://arxiv.org/abs/2405.04434, Section 2.1.4, Table 1, "KV Cache per
+    Token (# Element)" (bibliography key: deepseek2024v2). The table's per-token element counts
+    for multi-head, grouped-query, and multi-query attention equal this equation when the key
+    and value widths are equal.
 
     Examples
     --------
@@ -467,8 +480,8 @@ def calc_mla_cache_size(
     References
     ----------
     DeepSeek-AI (2024), "DeepSeek-V2: A Strong, Economical, and Efficient
-    Mixture-of-Experts Language Model," https://arxiv.org/abs/2405.04434 (bibliography
-    key: deepseek2024v2).
+    Mixture-of-Experts Language Model," https://arxiv.org/abs/2405.04434, Section 2.1.4,
+    Table 1 (bibliography key: deepseek2024v2).
 
     Examples
     --------
@@ -592,6 +605,10 @@ def calc_capped_exponential_scale(mean_tokens, max_tokens):
 
     Excludes: Discrete token effects and measured request-length distributions.
 
+    This is a modeling choice of this package, not a published result. No published source
+    states this length model for LLM requests; the capped mean is the standard
+    truncated-exponential identity.
+
     References
     ----------
     Derivation: integrate the survival function P(X > s) = exp(-s/mu) from zero to
@@ -666,13 +683,17 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     Excludes: External fragmentation, block metadata, time-varying occupancy, prefix
     sharing, and departures from the assumed length distribution.
 
+    This is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: the tail-sum identity for the integer page count gives the finite
     geometric series. Kwon et al. (2023), "Efficient Memory Management for Large
     Language Model Serving with PagedAttention," https://arxiv.org/abs/2309.06180
-    (bibliography key: kwon2023), motivates page allocation; the exponential request
-    model is an additional assumption.
+    (bibliography key: kwon2023), Section 4.1, defines the fixed-size KV blocks, and
+    Section 7.2 gives the default block size of 16 tokens. The paper gives no
+    expected-page formula; the exponential request model and this closed form are this
+    package's.
 
     Examples
     --------
@@ -792,6 +813,8 @@ def calc_kv_attention_design(heads, kv_heads=None, kv_lora_rank=None) -> str:
 
     Excludes: Architectural validity checks, cache sizing, and distinctions between
     single-head MQA and other GQA configurations.
+
+    This is a modeling choice of this package, not a published result.
 
     References
     ----------
@@ -1028,6 +1051,8 @@ def calc_update_step_traffic(weights, gradients, optimizer_state, activations):
     Excludes: Cache reuse, fused-kernel savings, temporary workspace, communication, and
     activation recomputation.
 
+    This is a modeling choice of this package, not a published result.
+
     References
     ----------
     Derivation: sum each read and write at the memory boundary exactly once for the
@@ -1079,6 +1104,10 @@ def calc_low_rank_update_params(in_dim: int, out_dim: int, rank: int) -> int:
     ----------
     Derivation: add the element counts of the two rectangular factors. This is the
     factor-size accounting used by LoRA; it does not predict adaptation quality.
+
+    Hu et al. (2021), "LoRA: Low-Rank Adaptation of Large Language Models,"
+    https://arxiv.org/abs/2106.09685, Section 4.1 (the two factors B and A) and Section 4.2 (the
+    trainable-parameter count) (bibliography key: hu2021lora).
 
     Examples
     --------

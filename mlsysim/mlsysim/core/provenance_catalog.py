@@ -273,13 +273,13 @@ HOROWITZ_ENERGY = _lit(
     url="https://ieeexplore.ieee.org/document/6757323",
 )
 # The 640 pJ 32-bit DRAM read is from the energy table of Horowitz's ISSCC 2014
-# keynote (45 nm), reproduced as Table 1 of Han et al. (2015); the ISSCC paper
+# keynote (45 nm), reproduced as Figure 1 of Han et al. (2015); the ISSCC paper
 # text itself gives 1.3-2.6 nJ per 64-bit access.
 HOROWITZ_ENERGY_TABLE_DRAM = _lit(
     "prov:horowitz-2014-energy-table-dram",
-    "Horowitz (2014) ISSCC keynote 45 nm energy table, 32-bit DRAM read 640 pJ, as reproduced in Han et al. (2015), Learning both Weights and Connections, Table 1",
+    "Horowitz (2014) ISSCC keynote 45 nm energy table, 32-bit DRAM read 640 pJ, as reproduced in Han et al. (2015), Learning both Weights and Connections, Figure 1",
     url="https://arxiv.org/abs/1506.02626",
-    verified="2026-12-17",
+    verified="2026-12-24",
     notes="640 pJ per 32-bit read; 160 pJ/B = 640 pJ / 4 B. The ISSCC 2014 paper text gives 1.3-2.6 nJ per 64-bit access (163-325 pJ/B).",
 )
 ON_CHIP_MEMORY_ACCESS_ENERGY_ANCHORS = Provenance(
@@ -1027,8 +1027,13 @@ ALOHA_BIMANUAL_DATASET = _lit(
     "prov:aloha-bimanual-dataset-2023",
     "Zhao et al. (2023), Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware",
     url="https://arxiv.org/abs/2304.13705",
-    verified="2026-09-18",
-    notes="Fine-grained bimanual teleoperated demonstration dataset for insertion, threading, and slotting.",
+    verified="2026-12-24",
+    notes=(
+        "Sec. V.B: for the six real-world tasks, 'We record 50 demonstrations for each task, except for "
+        "Thread Velcro which has 100', recorded at 50 Hz; each of the two simulated tasks has 50 scripted and "
+        "50 human demonstrations. The registry count of 100 is the Thread Velcro task alone, the largest "
+        "single-task set, not the whole collection (350 real-task demonstrations)."
+    ),
 )
 
 DEPLOYMENT_ENVELOPES = _est(
@@ -1282,6 +1287,18 @@ MEGATRON_OVERLAP = _lit(
     "prov:shoeybi-megatron-2019",
     "Shoeybi et al. (2019), Megatron-LM: Training Multi-Billion Parameter Language Models",
     url="https://arxiv.org/abs/1909.08053",
+)
+
+OVERLAP_EFFICIENCY_ASSUMPTION = _conv(
+    "prov:overlap-efficiency-assumption",
+    "Modeling assumption of this package: 85% of communication time overlaps compute. "
+    "No publication states this value; Shoeybi et al. (2019) does not contain it.",
+)
+
+COMPUTE_EFFICIENCY_DEFAULT = _conv(
+    "prov:compute-efficiency-default",
+    "Round default chosen by this package. It sits at the top of the published range: "
+    "Chowdhery et al. (2022) report 46.2% model FLOPs utilization for PaLM.",
 )
 
 SCALING_EFFICIENCY_RULE_OF_THUMB = _conv(
@@ -1538,7 +1555,9 @@ MEMORY_INTERFACE_BANDWIDTH_TIERS = _conv(
     "Representative memory-interface bandwidth tiers",
     notes=(
         "Technology-class bandwidth anchors for DDR4-3200, HBM2, HBM3, and "
-        "GDDR6X used in memory-protection and hierarchy examples."
+        "GDDR6X used in memory-protection and hierarchy examples. DDR4-3200 is one "
+        "64-bit DIMM channel: 3,200 MT/s x 8 B = 25.6 GB/s (JEDEC module name PC4-25600); "
+        "a dual-channel host has 51.2 GB/s."
     ),
 )
 
@@ -1567,7 +1586,13 @@ DGX_H100_RACK_REFERENCE = _conv(
     notes=(
         "Four DGX H100 nodes per rack, yielding 32 H100 GPUs per rack for rack-level power "
         "and cooling models; representative non-accelerator rack support load is 11.1 kW "
-        "(host CPUs/DRAM, NVSwitch, InfiniBand, power conversion, and cooling overhead)."
+        "(host CPUs/DRAM, NVSwitch, InfiniBand, power conversion, and cooling overhead). "
+        "The 11.1 kW and its five parts are MLSysIM conventions typed at the rack; they are not "
+        "derived from the node datasheet and no vendor document states them. The resulting "
+        "33.5 kW rack total is below four nodes at the DGX H100 User Guide maximum "
+        "(4 x 10.2 kW = 40.8 kW), and the NVIDIA DGX SuperPOD H100 reference architecture "
+        "says 'power consumption per rack exceeds 40 kW'. The profile is a convention, not a "
+        "nameplate rack rating (reviewed 2026-12-24)."
     ),
 )
 
@@ -1683,6 +1708,89 @@ H100_PURCHASE_PRICE_ANCHORS = _est(
     "MLSysIM H100 purchase-price anchors (one GPU about $30,000; one eight-GPU DGX H100 node about $350,000)",
     notes="Representative 2023-2024 street prices reported in industry press; NVIDIA publishes no list price. Barroso et al. (2018) predates the H100 and supports the costing method, not these prices.",
     verified="2026-12-17",
+)
+
+OPENAI_GPT2_RELEASE_2019 = _lit(
+    "prov:openai-gpt2-release-2019",
+    "Radford et al. (2019), Language Models are Unsupervised Multitask Learners, Secs. 2.2-2.3 and Table 2; Solaiman et al. (2019), Release Strategies and the Social Impacts of Language Models (OpenAI report), Appendix B",
+    url="https://cdn.openai.com/GPT_2_August_Report.pdf",
+    verified="2026-12-24",
+    notes=(
+        "Radford et al. Table 2 lists the smallest model as 117M parameters with 12 layers and d_model 768; "
+        "Sec. 2.3 gives the 50,257-token vocabulary and the 1024-token context. OpenAI's later report, "
+        "Appendix B (Release Timeline), calls the same released model 'small parameter (124M)', the count "
+        "used here. The released configuration (openai-community/gpt2 config.json: n_layer 12, n_head 12, "
+        "n_embd 768, n_positions 1024, vocab_size 50257) gives 124,439,808 parameters with tied embeddings."
+    ),
+)
+
+ACCELERATOR_UNIT_COST_ESTIMATES = _est(
+    "prov:accelerator-unit-cost-estimates",
+    "MLSysIM accelerator purchase-price estimates (Hardware.*.unit_cost and unit_cost_max)",
+    notes=(
+        "Round-number purchase-price estimates in US dollars for cost-performance examples: "
+        "T4 2,500; V100 and V100 PCIe 10,000; A100 15,000; MI300X 15,000; H100 25,000 to 30,000; "
+        "H200 35,000; B200 40,000; DGX Spark 3,000 to 5,000; Cerebras CS-3 2,000,000; "
+        "GB200 NVL72 3,000,000. The values do not come from the datasheets those entries cite: "
+        "the NVIDIA HGX and DGX Spark pages opened on 2026-12-24 print no price. No quote, date, or "
+        "list-versus-street basis was recorded when the values were entered; treat them as "
+        "order-of-magnitude estimates of roughly 2023 to 2025 street prices. The H100 range "
+        "agrees with prov:h100-purchase-price-anchors. Reviewed 2026-12-24; not checked against "
+        "a price source."
+    ),
+    verified="2026-12-24",
+)
+
+NVIDIA_HGX_H100_PCF = Provenance(
+    id="prov:nvidia-hgx-h100-pcf",
+    kind=ProvenanceKind.INDUSTRY_REPORT,
+    ref="NVIDIA, HGX H100 Product Carbon Footprint (PCF) Summary",
+    url="https://images.nvidia.com/aem-dam/Solutions/documents/HGX-H100-PCF-Summary.pdf",
+    verified="2026-12-24",
+    notes=(
+        "Cradle-to-gate footprint of one HGX H100 baseboard with eight H100 GPUs: 1,312 kg CO2e. "
+        "Hardware.Cloud.H100.embodied_carbon_kg = 1,312 / 8 = 164, which assigns the whole "
+        "baseboard footprint evenly to its eight GPUs."
+    ),
+)
+
+LUCCIONI_BLOOM_GPU_EMBODIED_2022 = _lit(
+    "prov:luccioni-bloom-gpu-embodied-2022",
+    "Luccioni, Viguier & Ligozat (2022), Estimating the Carbon Footprint of BLOOM, a 176B Parameter Language Model, Sec. 4.1",
+    url="https://arxiv.org/abs/2211.02001",
+    verified="2026-12-24",
+    notes=(
+        "Sec. 4.1: Nvidia did not disclose GPU footprints; 'recent estimates put the lower bound of this "
+        "amount at approximately 150 kg of CO2 eq' per GPU, citing Davy (2021). BLOOM trained on A100 "
+        "GPUs. Hardware.Cloud.A100.embodied_carbon_kg = 150 is this generic lower-bound estimate, not "
+        "an A100 measurement."
+    ),
+)
+
+ESP32_S3_EMBODIED_CARBON_ESTIMATE = _est(
+    "prov:esp32-s3-embodied-carbon-estimate",
+    "MLSysIM embodied-carbon estimate for an ESP32-S3 device (Hardware.Tiny.ESP32_S3.embodied_carbon_kg)",
+    notes=(
+        "5.0 kg CO2e. The Espressif ESP32-S3 product page cited by the entry gives no carbon figure, and no source or "
+        "system boundary (chip, module, or finished device) was recorded when the value was entered. "
+        "Reviewed 2026-12-24; not checked against a life-cycle assessment."
+    ),
+    verified="2026-12-24",
+)
+
+TPU_V4_POD_ENVELOPE = _est(
+    "prov:tpu-v4-pod-envelope",
+    "TPU v4 pod envelope: chips and memory from Jouppi et al. (2023), Table 4; pod power an MLSysIM estimate",
+    notes=(
+        "Table 4 gives a largest-scale configuration of 4,096 chips and 32 GiB of HBM2 per chip (128 TiB per pod). "
+        "The 3 MW pod power is not in the paper and no source was recorded for it. The paper's "
+        "measured maximum is 192 W for the ASIC and HBM, so the chips alone draw about 0.79 MW; "
+        "3 MW is about 3.8 times that, so it must cover more than the chips (hosts, networking, "
+        "power and cooling overhead), but no boundary was recorded. Systems.Pods.TPUv5p_8960 is "
+        "chips-only, so the two pod powers are on different boundaries. Reviewed 2026-12-24."
+    ),
+    url="https://arxiv.org/abs/2304.01433",
+    verified="2026-12-24",
 )
 
 CAPACITY_LEAD_TIMES = _est(

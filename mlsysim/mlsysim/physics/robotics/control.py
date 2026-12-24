@@ -78,9 +78,13 @@ def calc_action_chunk_streaming_amortization(
     ``f_waypoint_equivalent``.
 
     Assumptions: One weight read per chunk and a positive caller-supplied sustained-bandwidth
-    fraction. The default fraction is an assumption.
+    fraction. The default fraction of 0.70 is this package's assumption and has no published
+    source.
 
     Excludes: Decoder compute, KV traffic, transport, and fresh-observation frequency.
+
+    This is a modeling choice of this package, not a published result. The cited paper describes
+    action chunking only; it says nothing about memory bandwidth.
 
     References
     ----------
@@ -88,7 +92,8 @@ def calc_action_chunk_streaming_amortization(
     waypoints. The action-chunk paper motivates chunking, not the assumed efficiency.
 
     Zhao et al., "Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware",
-    arXiv:2304.13705; Volume IV Chapter 3.
+    arXiv:2304.13705, Sec. IV-A (action chunking only); Volume IV Chapter 3.
+    https://arxiv.org/abs/2304.13705
 
     Examples
     --------
@@ -184,6 +189,9 @@ def calc_chunk_renewal_schedule(
 
     Excludes: Transport delays, missed renewals, scheduling jitter, and closed-loop stability.
 
+    This is a modeling choice of this package, not a published result. The cited paper covers
+    only renewal every H steps and renewal every step.
+
     References
     ----------
     Derivation: Each renewal shifts the chunk by n steps. Only complete groups of n
@@ -191,9 +199,10 @@ def calc_chunk_renewal_schedule(
 
     action chunking and temporal ensembling from Zhao et al., "Learning
     Fine-Grained Bimanual Manipulation with Low-Cost Hardware" (ACT), RSS 2023,
-    arXiv:2304.13705, which queries its policy every step (n = 1). The
+    arXiv:2304.13705, Sec. IV-A, which queries its policy every step (n = 1). The
     renewal-on-the-grid requirement, the worst-case age, and the overlap count
     are arithmetic of this package for n > 1 (Volume IV, Brain chapter, section on action chunking).
+    https://arxiv.org/abs/2304.13705
 
     Examples
     --------
@@ -347,7 +356,13 @@ def calc_watchdog_lease_bound(
     References
     ----------
     Derivation: Integrate constant acceleration to obtain stopping distance, subtract it from
-    clearance, then divide the remaining drift distance by speed.
+    clearance, then divide the remaining drift distance by speed. This function combines the
+    constant-acceleration stopping distance (Eq. 3.14 with final speed zero) with
+    constant-speed travel (Eq. 3.10); the combination is this package's.
+
+    OpenStax (2016), "University Physics Volume 1," Sec. 3.4 "Motion with Constant
+    Acceleration," Eqs. 3.10 and 3.14.
+    https://openstax.org/books/university-physics-volume-1/pages/3-4-motion-with-constant-acceleration
 
     Examples
     --------
@@ -452,6 +467,10 @@ def calc_phase_lag_total(
     T/2 delay; phase of a pure delay). The half-sample approximation holds
     only well below the sampling frequency; it is a budget, not a stability
     proof.
+
+    How and Frazzoli (2010), "MIT 16.30/31 Feedback Control Systems," Topic 20 "Digital
+    Control Basics," slides 20-4 and 20-8 (sample and hold as a delay of half a sample).
+    https://ocw.mit.edu/courses/16-30-feedback-control-systems-fall-2010/25129dabd19249e15c1df8034335aafa_MIT16_30F10_lec20.pdf
 
     Examples
     --------
@@ -564,6 +583,12 @@ def calc_canfd_frame_bits(
     worst-case or no-dynamic-stuffing mode.
 
     Excludes: Error frames, retransmissions, arbitration waits, and measurement of an actual bus.
+    The count also excludes the second ACK slot bit that a CAN FD receiver tolerates. Ikumapayi
+    et al. (2024), Eq. (15), count 13 bits after the CRC field where this function counts 12, so
+    the "worst case" here is one nominal-rate bit below their bound for every frame (32 against
+    33 base, 56 against 57 extended). For extended frames this function is one data-rate bit
+    above their bound, because it allows a dynamic stuff bit after the last data bit. Base-frame
+    data-phase counts are identical.
 
     References
     ----------
@@ -575,6 +600,16 @@ def calc_canfd_frame_bits(
     count, fixed stuff bits); Robert Bosch GmbH, CAN with Flexible Data-Rate,
     Specification Version 1.0, 2012 (dual bit rate, CRC-17/21, fixed CRC stuff
     bits).
+
+    Ikumapayi, Olufowobi, Daily, Hu, Cibrario Bertolotti and Bloom (2024), "Work in Progress:
+    Schedulability Analysis of CAN and CAN FD Authentication," Sec. IV, Eqs. (10)-(15)
+    (worst-case frame time by format and payload size).
+    https://par.nsf.gov/servlets/purl/10498715
+
+    Hartwich (2012), "CAN with Flexible Data-Rate," Proc. 13th international CAN Conference
+    (frame format and Sec. 5 "CAN Bit Time Switching": CRC-17 up to 16 bytes, CRC-21 above,
+    fixed stuff bits, rate switch at the sample points of BRS and the CRC delimiter).
+    https://www.can-cia.org/fileadmin/resources/documents/proceedings/2012_hartwich.pdf
 
     Examples
     --------
@@ -687,14 +722,23 @@ def calc_canfd_bus_utilization(
     frame-stuffing policy.
 
     Excludes: Non-preemptive blocking, other traffic, errors, and sufficient schedulability or
-    safety certification.
+    safety certification. The ``is_schedulable`` key reports only that occupancy is at most one,
+    which is a necessary condition. Frame times inherit the one-bit differences from Ikumapayi
+    et al. (2024) described in ``calc_canfd_frame_bits``: an 8-byte base frame at 1 and 5 Mbit/s
+    takes 55.0 microseconds here against 56.0 by their Eq. (15).
 
     References
     ----------
     Derivation: Convert each bit-rate phase to time, sum frames, and divide by the available cycle.
+    This function combines the published two-rate frame time (Eq. (14) below) with a per-axis
+    frame count and a utilization ratio; the combination is this package's.
 
     frame format per ISO 11898-1:2015 and Bosch CAN FD Specification
     1.0 (2012), via ``calc_canfd_frame_bits``.
+
+    Ikumapayi, Olufowobi, Daily, Hu, Cibrario Bertolotti and Bloom (2024), "Work in Progress:
+    Schedulability Analysis of CAN and CAN FD Authentication," Sec. IV, Eq. (14).
+    https://par.nsf.gov/servlets/purl/10498715
 
     Examples
     --------
@@ -789,12 +833,21 @@ def calc_ethercat_cycle_time(
     Supply positive rates and cycle time and nonnegative overheads.
 
     Excludes: Extra frames, synchronization jitter, competing traffic, and a sufficient
-    schedulability or safety guarantee.
+    schedulability or safety guarantee. The ``is_schedulable`` key reports only that the
+    frame fits in the cycle, which is a necessary condition.
+
+    This is a modeling choice of this package, not a published result. The default hop
+    delay, header size, and bytes per axis are this package's assumptions and have no
+    published source.
 
     References
     ----------
     Derivation: Bytes become wire bits, bits divided by bit rate give serialization time, and serial
     node delays add.
+
+    The per-node forwarding delay, and only that, has a published measure: Beckhoff, "ET1100
+    Hardware Data Sheet," v2.1, Table 91 "Forwarding delays."
+    https://download.beckhoff.com/download/document/io/ethercat-development-products/ethercat_et1100_datasheet_v2i1.pdf
 
     Examples
     --------
@@ -878,6 +931,11 @@ def calc_response_time_bound(wcet, blocking, interference, deadline=None):
     2011 (response-time analysis with blocking); Sha, Rajkumar, and Lehoczky,
     "Priority Inheritance Protocols," IEEE Trans. Computers 39(9), 1990.
 
+    Audsley, Burns, Richardson, Tindell and Wellings (1993), "Applying New Scheduling Theory
+    to Static Priority Pre-emptive Scheduling," Software Engineering Journal 8(5):284-292,
+    Sec. 3, Eq. (1).
+    https://www.math.unipd.it/~tullio/RTS/2009/ABRTW-1993.pdf (bibliography key: audsley1993applying).
+
     Examples
     --------
     >>> result = calc_response_time_bound(2 * ureg.microsecond, 3 * ureg.microsecond,
@@ -942,6 +1000,15 @@ def calc_cbf_qp_orthogonal_projection(u_nom, a_vec, b_scalar):
     ----------
     Derivation: The active half-space boundary requires a dot u*=b; minimizing correction length
     makes the correction parallel to a.
+
+    Boyd and Vandenberghe (2004), "Convex Optimization," Sec. 8.1.1 "Euclidean projection on a
+    polyhedron," pp. 398-399 (projection on a halfspace).
+    https://web.stanford.edu/~boyd/cvxbook/bv_cvxbook.pdf
+
+    Ames et al. (2019), "Control Barrier Functions: Theory and Applications," Sec. II-C
+    "Optimization Based Control," problem (CBF-QP). That paper writes the constraint as
+    L_f h + L_g h u >= -alpha(h), so the caller sets a = -L_g h and b = L_f h + alpha(h).
+    https://arxiv.org/abs/1903.11199 (bibliography key: ames2019control).
 
     Examples
     --------
@@ -1053,6 +1120,8 @@ def calc_axi_fifo_contention(
     blocked only by the current transaction.
 
     Excludes: Refresh, arbitration, protocol overhead, and any AXI latency or safety guarantee.
+
+    This is a modeling choice of this package, not a published result.
 
     References
     ----------
