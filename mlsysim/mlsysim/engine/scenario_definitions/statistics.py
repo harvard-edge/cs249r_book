@@ -1,8 +1,9 @@
 """How much evidence a system needs and what it costs to collect.
 
-Start with ``FalseAlarmBudgetScenario``. A detector gets many chances to make a mistake.
-Counting those chances turns a probability per window into a number of unwanted wake-ups.
-``ZeroEventExposureScenario`` asks how long a quiet recording must last to support that rate.
+Start with ``FalseAlarmBudgetScenario.rejection_needed``. Each listening window gives the detector
+another chance to wake up by mistake. Then use ``ZeroEventExposureScenario.exposure_needed`` to
+find how much quiet recording supports the hourly target. For a detector that sleeps part of each
+day, set the budget horizon to the time it actually listens.
 
 The evaluation cases compare labelers, estimate pass rates and test competing models.
 The robot and road cases turn reliability targets into runs, operator hours and miles.
@@ -485,7 +486,8 @@ class BinShareShiftScenario(BaseScenario):
     def term(self, name: str) -> float:
         """Dimensionless PSI contribution for the named bin, selected from ``terms``.
 
-        Equation: Take the contribution at the named bin's position.
+        Equation: Compute all bin contributions and select the named one. Every share in both
+        histograms must be positive, even outside the selected bin.
         """
         return self.terms[self.bins.index(name)]
 
@@ -537,8 +539,9 @@ class TwoProportionTestScenario(BaseScenario):
     -----
     Equation: For baseline rate p, users per arm = 2p(1 - p) × (z_alpha + z_beta)² / lift².
 
-    Assumptions: Independent Bernoulli samples, equal arms, a nonzero lift, and declared normal
-    quantiles.
+    Assumptions: Each user supplies one independent binary outcome. Supply a nonzero absolute
+    change in probability as ``lift`` and the normal quantiles as ``z_alpha`` and ``z_beta``.
+    Changing ``confidence``, ``power`` or ``relative_lift`` alone leaves the count unchanged.
 
     Excludes: Sequential peeking, correlated samples, and multiplicity correction.
     ``familywise_error`` assumes independent tests.
@@ -637,7 +640,8 @@ class TwoProportionTestScenario(BaseScenario):
     def collection_time(self) -> Quantity:
         """Hours to collect enough traffic for both versions.
 
-        Equation: total users / request rate.
+        Equation: total users / arrival rate of distinct eligible users. Counting repeat requests
+        as new users understates the wait.
         """
         return (self.total / self.daily_requests).to("hour")
 
@@ -798,9 +802,10 @@ class LaplaceMeanReleaseScenario(BaseScenario):
 
     @property
     def small_group_error(self) -> Quantity:
-        """Expected absolute error for the smaller group, in original value units.
+        """Expected absolute error in the comparison mean, in the original units.
 
-        Equation: noise scale / small group size.
+        Equation: Divide the noise scale by ``small_group_size``. If omitted, the main group size
+        applies.
         """
         return self.mean_error(self.small_group_size)
 
@@ -868,8 +873,9 @@ class MeanShiftTestScenario(BaseScenario):
     -----
     Equation: The standardized mean shift is the mean difference divided by the standard error.
 
-    Assumptions: Independent samples, known reference mean, and supplied positive feature
-    standard deviation.
+    Assumptions: Samples are independent, and the reference mean and positive standard deviation
+    are known. The test treats the batch mean as normal under the reference distribution. For rare
+    binary events, small batches can give misleading tail probabilities.
 
     Excludes: Uncertainty in the reference mean and multiple-testing correction.
 
@@ -1027,8 +1033,10 @@ class CertifiedRadiusScenario(BaseScenario):
     Equation: The ball covers the box when noise spread times the normal quantile is at least
     the channel limit times the square root of the coordinate count.
 
-    Assumptions: The supplied top-class probability is a valid smoothing probability bound under
-    Gaussian noise.
+    Assumptions: Under independent Gaussian noise, the lower bound on the winning class
+    probability must exceed half and be less than one. The other classes combined then have less
+    than half the probability. The normal quantile gives the shift in standard deviations that
+    would erase this majority in the worst case.
 
     Excludes: Estimating that probability from samples or certifying a different noise
     distribution.
@@ -1281,9 +1289,11 @@ class ClosedLoopCampaignScenario(BaseScenario):
 
     @property
     def rule_of_three(self) -> float:
-        """Approximate upper bound on failure probability, independent of the confidence input.
+        """Approximate one-sided 95% upper limit on failure probability after no failures.
 
-        Equation: 3 / successful runs.
+        Equation: 3 / successful runs. For many runs, the exact limit approaches -ln(1 -
+        confidence) divided by the run count. At 95% confidence the numerator rounds to 3. Use
+        ``failure_upper`` for the configured confidence.
         """
         from ...physics.robotics.assurance import calc_rule_of_three_bound
 
@@ -1470,8 +1480,9 @@ class SequentialTestScenario(BaseScenario):
     Equation: Add the log of each outcome's probability under the acceptable rate divided by its
     probability under the unacceptable rate. Stop at either boundary.
 
-    Assumptions: Independent Bernoulli outcomes under the two fixed hypotheses and the specified
-    SPRT error budgets.
+    Assumptions: Trials are independent and each hypothesis sets a constant failure rate. A score
+    can jump past a stopping boundary. Wald’s boundaries target approximate error rates. For
+    conservative limits, use ``false_accept_bound`` and ``false_reject_bound``.
 
     Excludes: Changing hypotheses, dependent outcomes, and a guaranteed stopping-time
     distribution.
@@ -1758,7 +1769,7 @@ class HazardExposureScenario(BaseScenario):
     rig_time: Optional[Quantity] = None  # optional: needed only for rig_rate
     # Optional: operating hours each rig runs per calendar day,
     # so a fleet's failure-free exposure converts to the days a stage must run.
-    hours_per_day: Optional[Quantity] = None
+    hours_per_day: Optional[Quantity] = None  # operating rate per rig in hour/day
 
     @property
     def ln_inv_alpha(self) -> float:
@@ -1802,7 +1813,8 @@ class HazardExposureScenario(BaseScenario):
     def calendar_days(self, rate: Quantity) -> Quantity:
         """Calendar days needed at the supplied per-rig operating hours per day.
 
-        Equation: hours per rig / operating hours per day.
+        Equation: Divide operating hours per rig by ``hours_per_day``, a rate in hour/day. A
+        duration in hours would cancel the time units.
         """
         return (self.fleet_time(rate) / self.hours_per_day).to("day")
 
@@ -2034,8 +2046,9 @@ class RoadExposureScenario(BaseScenario):
     -----
     Equation: Failure-free miles = -ln(1 - confidence) / events per mile.
 
-    Assumptions: Supplied event rates and exposure-requirement tables share the stated
-    million-mile conventions.
+    Assumptions: Events follow a Poisson process at a constant rate per 100 million miles. All
+    distances are in millions of miles. Only ``recomputed_zero_failure`` uses ``confidence``. The
+    other methods read the supplied tables unchanged.
 
     Excludes: Re-estimation of precision/improvement tables, fleet-domain comparability, and an
     autonomous-driving safety claim.
@@ -2477,7 +2490,7 @@ class ConstraintAccuracyCostScenario(BaseScenario):
 
     @property
     def accuracy_cost(self) -> float:
-        """Loss in accuracy under the constraint, in percentage points.
+        """Accuracy loss on the input scale, in percentage points for percent inputs.
 
         Equation: baseline accuracy - constrained accuracy.
         """
@@ -2487,7 +2500,7 @@ class ConstraintAccuracyCostScenario(BaseScenario):
     def relative_cost(self) -> float:
         """Fraction of baseline accuracy lost under the supplied fairness constraint.
 
-        Equation: point loss / baseline accuracy.
+        Equation: accuracy loss / baseline accuracy.
         """
         return self.accuracy_cost / self.baseline_accuracy
 
@@ -2979,9 +2992,9 @@ class AutomationBiasScenario(BaseScenario):
 class BinomialIntervalsScenario(BaseScenario):
     """A benchmark reports how many tasks a system passed.
 
-    Few trials leave a wide range of plausible pass rates. Compare the Wald and Wilson intervals
-    in ``result`` near a perfect score. The Wald interval can collapse even though the next task
-    could still fail.
+    Compare the intervals in ``result`` when no tasks pass. Wald estimates the variance from the
+    observed rate, so its interval shrinks to a point. Wilson still allows positive pass rates
+    because a short run can miss every success by chance.
 
     Notes
     -----
@@ -3035,7 +3048,9 @@ class ProportionPlanningScenario(BaseScenario):
     Equation: ProportionPlanningModel.solve estimates interval widths and task counts for
     precision and comparison targets.
 
-    Assumptions: Tasks are independent and comparison arms have equal size.
+    Assumptions: Tasks are independent and comparison arms have equal size. The single-rate
+    intervals use ``confidence``. For the comparison, supply the normal quantiles ``z_alpha`` and
+    ``z_beta`` directly. Changing ``significance`` or ``power`` alone has no effect.
 
     Excludes: Paired tasks and uncertainty in the planning rate.
 
@@ -3069,7 +3084,7 @@ class ProportionPlanningScenario(BaseScenario):
         """Margins as fractions and task counts for precision and power.
 
         Equation: For pass probability p, the normal half-width is z times sqrt(p(1 - p)/n). The
-        comparison includes variance from both arms.
+        comparison needs 2p(1 - p)(z_alpha + z_beta)² / gap² tasks per arm before rounding.
         """
         from ..solvers import ProportionPlanningModel
 
@@ -3087,14 +3102,17 @@ class ProportionPlanningScenario(BaseScenario):
 class PairedComparisonScenario(BaseScenario):
     """A replacement model and the baseline try the very same tasks.
 
-    Shared wins raise both scores but leave their difference unchanged. Read ``result`` to see
-    whether the lower confidence limit clears the tolerated loss. A candidate can clear that bar
-    without proving an improvement.
+    Turning a shared failure into a shared win raises both rates equally. Adding new shared wins
+    dilutes a lead because the task count grows. Read ``result`` to see whether the candidate
+    rules out an unacceptable loss even if it cannot show an improvement.
 
     Notes
     -----
-    Equation: PairedComparisonModel.solve estimates the paired rate difference, its interval and
-    the exact McNemar p-value.
+    Equation: PairedComparisonModel.solve uses Newcombe’s interval for the difference in pass
+    rates. It combines Wilson limits for the two rates, accounting for their correlation. The
+    lower limit must exceed negative tolerance for noninferiority and zero for superiority. The
+    exact McNemar test separately asks whether either model is more likely to win when they
+    disagree.
 
     Assumptions: Task pairs are independent across tasks and outcomes match within a pair by
     task identity.
@@ -3608,9 +3626,9 @@ class ProportionSampleSizeScenario(BaseScenario):
 class SameTestSetAccuracyComparisonScenario(BaseScenario):
     """Two models report accuracy on the same test set without saying where they disagree.
 
-    A small net lead may come from a few one-sided wins or many wins in both directions. Read
-    ``max_discordant`` for the most disagreements the lead can withstand at the test threshold.
-    The scores alone cannot tell which model won each item.
+    A small lead can hide many wins in both directions. Read ``max_discordant`` for the test
+    threshold in items. If it falls below the absolute lead, no possible pattern of disagreements
+    reaches significance.
 
     Notes
     -----
@@ -3618,7 +3636,9 @@ class SameTestSetAccuracyComparisonScenario(BaseScenario):
     number of disagreements.
 
     Assumptions: Scores use the same items. The independent interval shows what would happen
-    with separate samples. The disagreement limit ignores parity and the total number of items.
+    with separate samples. The threshold ignores which counts are possible. Disagreements start at
+    the absolute lead and increase in pairs, since each extra win needs an offsetting loss. Their
+    count cannot exceed either the combined errors or the combined correct answers.
 
     Excludes: Recovering actual discordant counts from aggregate accuracies alone.
 
@@ -3715,7 +3735,7 @@ class SameTestSetAccuracyComparisonScenario(BaseScenario):
 
     @property
     def max_discordant(self) -> int:
-        """Upper limit on disagreements that still meet the test threshold, in items.
+        """Algebraic upper bound on disagreements for significance, in items.
 
         Equation: Round the squared net lead divided by the critical value down.
         """
@@ -3725,7 +3745,7 @@ class SameTestSetAccuracyComparisonScenario(BaseScenario):
 
     @property
     def max_discordant_share(self) -> float:
-        """Maximum discordant count divided by test-set count, dimensionless.
+        """Disagreement threshold as a fraction of the test set.
 
         Equation: maximum disagreements / test size.
         """
@@ -3733,10 +3753,10 @@ class SameTestSetAccuracyComparisonScenario(BaseScenario):
 
 
 class ProxyMetricLatencyScenario(BaseScenario):
-    """A search improves an offline score by widening a model.
+    """A translation system keeps more candidate sequences at each decoding step.
 
-    The wider model also takes time to run. Check ``budget_ratio`` against unity. A better score
-    can come with a missed serving deadline.
+    Wider beam search improves the offline score in this example but takes longer. A
+    ``budget_ratio`` above one means the search misses the serving deadline.
 
     Notes
     -----
@@ -3969,9 +3989,9 @@ class ArgumentConfidenceScenario(BaseScenario):
 class SubgroupEvaluationBudgetScenario(BaseScenario):
     """A team needs a precise accuracy estimate for a rare group.
 
-    Targeted collection can go straight to the group. With random sampling,
-    ``random_collection`` grows as the group becomes rarer. A gap between groups also carries
-    sampling error from both sides.
+    Read ``samples_needed`` for the group size that gives the desired precision. With random
+    sampling, rarer groups take more draws to reach the separate target in ``target_per_group``. A
+    gap between groups carries sampling error from both sides.
 
     Notes
     -----
@@ -4039,7 +4059,8 @@ class SubgroupEvaluationBudgetScenario(BaseScenario):
     def random_collection(self) -> float:
         """Expected draws to collect the target number of subgroup examples.
 
-        Equation: target group count / population share.
+        Equation: ``target_per_group`` / population share. To plan for the calculated margin,
+        divide ``samples_needed`` by the same share.
         """
         return self.target_per_group / self.group_share
 
@@ -4231,8 +4252,10 @@ class BiasFeedbackScenario(BaseScenario):
     -----
     Equation: Gap after k cycles = launch gap × (next gap / launch gap)^k.
 
-    Assumptions: One constant multiplicative factor represents each retraining cycle. Gap and
-    gate use matching percentage-point units.
+    Assumptions: The gap and gate use percentage points. For ``crossing`` and ``breach_cycle``,
+    the gap must start positive and below the gate, then grow by a constant factor greater than
+    one. A stable or shrinking gap below the gate never reaches it, so the calculation raises
+    ``ValueError``.
 
     Excludes: A causal feedback model, saturation, sampling uncertainty, and assurance that the
     fitted factor persists.
@@ -4338,8 +4361,8 @@ class ExplorationExposureScenario(BaseScenario):
     Assumptions: Exposure accounting treats slots as opportunities, with a fixed exploration
     share.
 
-    Excludes: Unique item coverage, repeat exposures, exploration quality, and individualized
-    exposure distributions.
+    Excludes: Counting distinct items, tracking how often each repeats, assessing recommendation
+    quality and comparing exposure across users.
 
     References
     ----------

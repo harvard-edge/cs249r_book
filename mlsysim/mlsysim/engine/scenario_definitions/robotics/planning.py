@@ -1,6 +1,6 @@
 """How a robot keeps moving while a new plan arrives.
 
-Start with StaleAnchorScenario. The arm keeps moving after the planner samples its pose.
+Start with ``StaleAnchorScenario``. The arm keeps moving after the planner samples its pose.
 The joint, shoulder and bridge cases ask whether the motors can execute the requested motion.
 The handoff and replacement cases track time until the controller accepts the next plan.
 The deadline, braking and mobile base cases translate time spent waiting into distance
@@ -31,8 +31,9 @@ class TwoLinkJointRateScenario(BaseScenario):
     References
     ----------
     Derivation: ``TwoLinkJointRateModel`` computes exact and damped joint rates in radians per
-    second. The Jacobian maps joint rates to tool velocity. Check the largest joint component
-    against the motor limit.
+    second. The Jacobian maps joint rates to tool velocity. ``exceeds_joint_limit`` tests the
+    faster joint. The equal split behind ``joint_rate_one_joint`` gives only a lower bound on its
+    speed.
 
     Examples
     --------
@@ -80,7 +81,8 @@ class HandoffExposureScenario(BaseScenario):
     -----
     Equation: per-handoff allowance = mission miss budget / handoff count.
 
-    Assumptions: Round mission duration times update rate to the nearest handoff.
+    Assumptions: Mission duration times update rate must round to a positive handoff count.
+    The ratio and logarithm in the diagnostics require positive miss probability and budget.
 
     Excludes: A prediction of how misses cluster.
 
@@ -136,9 +138,9 @@ class ChunkReplacementScenario(BaseScenario):
 
     References
     ----------
-    Derivation: ``ChunkReplacementModel`` computes replacement latency and time beyond the old plan
-    lifetime in milliseconds. Compare elapsed time since capture with the lease and divide by the
-    renewal period to estimate concurrency.
+    Derivation: ``ChunkReplacementModel`` computes replacement latency in milliseconds. Subtract
+    the lease to get ``latency_beyond_lease``. A negative value means time remains. Round latency
+    divided by the renewal period up to count requests in flight.
 
     Examples
     --------
@@ -165,7 +167,7 @@ class ChunkReplacementScenario(BaseScenario):
 
     @property
     def result(self):
-        """Replacement latency and time beyond the old plan lifetime in milliseconds.
+        """Replacement latency and its signed difference from the lease in milliseconds.
 
         Equation: replacement time = observation age + time from dispatch to admission.
         """
@@ -254,23 +256,24 @@ class JerkLimitedStopScenario(BaseScenario):
 class SpillLimitedStopScenario(BaseScenario):
     """A robot carries an open cup and must stop without spilling.
 
-    Braking harder tilts the surface farther up the wall. Compare ``result`` with the mechanical
-    braking constraint in free_stop. A wider cup can require a longer stop even at the same fill
-    depth.
+    Braking raises the liquid along one wall. A wider cup needs gentler braking for the same gap
+    below the rim. The stop in ``result`` uses the liquid limit directly. If it exceeds the
+    mechanical limit in ``free_stop``, the brakes cannot deliver that deceleration.
 
     Notes
     -----
     Equation: spill limit on deceleration = gravity × gap below rim / inner radius.
 
-    Assumptions: The surface follows steady acceleration and the original jerk limit applies.
+    Assumptions: The surface follows steady acceleration. Supply a clear path through
+    ``free_stop``. The main stop derives its jerk limit from entry speed and spill deceleration.
 
-    Excludes: Waves and transient sloshing.
+    Excludes: Waves, transient sloshing and the site's localization and physical margins.
 
     References
     ----------
     Derivation: ``SpillLimitedStopModel`` computes spill limit in meters per second squared and
-    stopping distance in millimeters. Use the smaller of the mechanical and liquid limits for
-    braking.
+    stopping distance in millimeters. Only ``reused_jerk_stop_distance`` keeps the original
+    jerk limit. It counts braking travel alone, without the initial delay.
 
     Examples
     --------
@@ -311,9 +314,10 @@ class TrajectoryDeadlinesScenario(BaseScenario):
     -----
     Equation: last admission = braking commitment time − controller response time.
 
-    Assumptions: The robot cruises until braking and follows the supplied stop profile.
+    Assumptions: From the blend deadline the robot cruises until braking begins, then
+    travels the supplied braking distance. The admission deadline allows for controller response.
 
-    Excludes: Moving obstacles and changes to the planned stop.
+    Excludes: Moving obstacles, the stop's separate initial delay and both site margins.
 
     References
     ----------
@@ -389,7 +393,8 @@ class SeamBridgeScenario(BaseScenario):
     -----
     Equation: mean acceleration = velocity gap / correction duration.
 
-    Assumptions: The bridge uses a fifth-degree polynomial and constant inertia.
+    Assumptions: The bridge follows a fifth-degree polynomial. Its torque, torque rate and limit
+    checks use only reflected rotor inertia. Loaded inertia affects only ``loaded_step_torque``.
 
     Excludes: Flexibility and tracking errors.
 
@@ -457,8 +462,10 @@ class ShoulderSwingScenario(BaseScenario):
     References
     ----------
     Derivation: ``ShoulderSwingModel`` computes holding torque in newton-meters and swing duration
-    in milliseconds. Subtract the holding load before using the remaining torque to accelerate the
-    joint.
+    in milliseconds. Add payload mass times reach squared to reflected motor inertia. Divide
+    torque left after supporting the load by this inertia to find lifting acceleration. Gravity
+    helps braking. The smallest of the lifting, braking and joint limits sets acceleration.
+    Torque rate divided by inertia limits jerk, so acceleration takes time to rise and fall.
 
     Examples
     --------
@@ -508,8 +515,9 @@ class ShoulderSwingScenario(BaseScenario):
 class DynamicWindowScenario(BaseScenario):
     """A mobile robot chooses its next speed on a path with limited clearance.
 
-    The drive can change speed only so far before the next update. Compare that change in ``result``
-    with the braking speed limit. A reachable speed can still leave too little room to stop.
+    In ``result``, ``half_width`` limits the change from the current speed, which you supply
+    separately. A reachable speed must also stay at or below ``admissible_speed`` to leave room
+    to stop.
 
     Notes
     -----

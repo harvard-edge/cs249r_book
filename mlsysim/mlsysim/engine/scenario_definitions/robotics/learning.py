@@ -24,9 +24,12 @@ class DiscountHorizonScenario(BaseScenario):
     Notes
     -----
     Equation: Terminal weight = discount raised to the decision count. The effective horizon
-    in steps is the reciprocal of one minus the discount.
+    sums the weights of equal rewards starting now. Each weight is the previous weight times
+    the discount, so the geometric series sums to the reciprocal of one minus the discount.
+    Rewards keep contributing beyond this horizon for any positive discount below one.
 
-    Assumptions: A fixed decision period and stationary geometric discount in its valid range.
+    Assumptions: The decision period stays constant. The discount ranges from zero to one.
+    At one, the terminal reward keeps its full weight and ``horizon_steps`` raises ValueError.
 
     Excludes: Policy quality or a causal memory horizon implied by the discount alone.
 
@@ -225,7 +228,7 @@ class IterativeDecoderBudgetScenario(BaseScenario):
         return ((budget - self.encode) / self.per_evaluation).to("").magnitude
 
     def max_evaluations(self, budget: Quantity) -> int:
-        """Whole refinements that fit, zero if encoding alone runs late.
+        """Whole refinements that fit a nonnegative budget, zero if encoding runs late.
 
         Equation: round evaluation room down and clamp at zero.
         """
@@ -255,6 +258,7 @@ class IterativeDecoderBudgetScenario(BaseScenario):
         """Whole refinements that fit before renewal with jitter.
 
         Equation: apply max_evaluations to the renewal period minus jitter.
+        If jitter exceeds the period, the negative budget raises ValueError.
         """
         return self.max_evaluations(self.renewal_less_jitter)
 
@@ -342,7 +346,8 @@ class TrialCampaignScenario(BaseScenario):
 
     Compare ``manual_time`` with ``automated_time`` to see what faster resets buy. More rigs shorten
     the calendar but leave the total number of mechanical reversals unchanged. With a simulator,
-    ``simulation_speedup`` compares equal decision counts.
+    ``simulation_speedup`` compares equal decision counts. If the policies run at different
+    rates, those decisions span different amounts of robot motion time.
 
     Notes
     -----
@@ -375,7 +380,7 @@ class TrialCampaignScenario(BaseScenario):
     farm_rigs: int
     reversals_per_trial: int
     seeded_budget: Quantity  # hardware time available after demonstrations
-    simulator: Optional[ParallelSimRunScenario] = None
+    simulator: Optional[ParallelSimRunScenario] = None  # needed for simulated_time and speedup
 
     def _wall(self, reset, rigs=1) -> Quantity:
         from ....physics.robotics.learning import calc_trial_campaign_wall_time
@@ -500,7 +505,7 @@ class ContactDeadlineScenario(BaseScenario):
     that rate to get the deadline.
 
     Assumptions: Constant approach speed until brake onset, linear contact stiffness, and fixed
-    response delay.
+    response delay. Supply ``stall`` to compute stall travel, force and force relative to the limit.
 
     Excludes: Post-onset braking dynamics, nonlinear impact, and certified safety margins.
 
@@ -674,7 +679,7 @@ class ContactDeadlineScenario(BaseScenario):
 
     @property
     def stall_travel(self) -> Quantity:
-        """Unbraked constant-speed travel in mm during the optional stall duration at guarded speed.
+        """Distance in mm traveled at guarded speed during a stall without braking.
 
         Equation: guarded speed × stall duration.
         """
@@ -814,7 +819,9 @@ class SoftContactExploitScenario(BaseScenario):
         """Arm stiffness in N/m that, in series with the plate, reaches the force-limit stiffness.
 
         Equation: arm compliance = required series compliance minus plate compliance, where
-        compliance is reciprocal stiffness.
+        compliance is reciprocal stiffness. Springs in series are softer than either spring.
+        If the plate is no stiffer than the required combination, no finite positive arm
+        stiffness works and the calculation raises ValueError.
         """
         from ....physics.robotics.learning import calc_complementary_series_stiffness
 
@@ -978,7 +985,7 @@ class OnRobotFineTuneScenario(BaseScenario):
 
     @property
     def setpoint_rate(self) -> Quantity:
-        """Setpoint frequency in Hz, the reciprocal of the integration interval.
+        """Command frequency in Hz.
 
         Equation: one cycle / command interval.
         """

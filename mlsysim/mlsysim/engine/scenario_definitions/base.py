@@ -145,7 +145,9 @@ class Scenario(BaseScenario):
             Three levels containing status, explanation, and metrics: weight/data
             feasibility, latency/SLA performance, and annual carbon/TCO estimates.
             The carbon_kg and tco_usd fields give kilograms and US dollars.
-            A FAIL level does not stop later calculations.
+            A FAIL level does not stop later calculations. For a fleet, exceeding memory on one
+            accelerator gives FAIL. A fit gives SKIPPED for memory because full distributed
+            feasibility remains unassessed.
             WARNING indicates that the profile cannot assess the requested task.
 
         Notes
@@ -317,7 +319,8 @@ class Scenario(BaseScenario):
         Returns
         -------
         bool
-            True when the implemented checks pass and the latency scope matches.
+            True when feasibility has no failure and performance passes for the requested
+            latency scope. A fleet can return True with feasibility marked SKIPPED.
 
         Raises
         ------

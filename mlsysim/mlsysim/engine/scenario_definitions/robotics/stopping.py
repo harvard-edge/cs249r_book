@@ -22,10 +22,12 @@ class StoppingBudgetScenario(BaseScenario):
     Notes
     -----
     Equation: StoppingBudgetModel adds delay travel to braking distance and compares the required
-    space with available clearance.
+    space with available clearance. Braking travel includes the extra distance the robot
+    covers while deceleration ramps up and down under a jerk limit.
 
-    Assumptions: Delay travel uses the mean of the endpoint speeds if both are given. Braking uses
-    the initial speed. Site margins add space for localization error and protection.
+    Assumptions: Supply a site or an explicit deceleration. Delay travel uses the mean of the
+    endpoint speeds if both are given. Braking uses the initial speed. Site margins allow for
+    localization error and protection.
 
     Excludes: Loss of grip, control failures and safety certification.
 
@@ -52,14 +54,14 @@ class StoppingBudgetScenario(BaseScenario):
     clear_distance: Optional[Quantity] = None  # default: the site's clear distance
     speed_at_delay_end: Optional[Quantity] = None  # second speed for delay travel only
     site: Optional[Any] = None  # EmbodiedSiteScenario
-    added_delay: Optional[Quantity] = None  # extra time evaluated at the initial speed
-    jerk: Optional[Quantity] = None  # S-curve stop jerk bound
+    added_delay: Optional[Quantity] = None  # extra time for a separate travel estimate
+    jerk: Optional[Quantity] = None  # limit on the rate of change of acceleration (m/s³)
     tracking_bound: Optional[Quantity] = None  # tracking inset
     approach_speed: Optional[Quantity] = None  # approaching person
 
     @property
     def a_brake(self) -> Quantity:
-        """Braking deceleration in m/s².
+        """Braking deceleration in the supplied units.
 
         Equation: use the explicit value if supplied, otherwise the site limit.
         """
@@ -67,7 +69,7 @@ class StoppingBudgetScenario(BaseScenario):
 
     @property
     def d_clear(self) -> Optional[Quantity]:
-        """Available clearance in meters, or None if unknown.
+        """Available clearance in the supplied units, or None if unknown.
 
         Equation: use explicit clearance first, then site clearance if available.
         """
@@ -79,8 +81,10 @@ class StoppingBudgetScenario(BaseScenario):
     def result(self):
         """Stopping distances and clearance margins in meters.
 
-        Equation: required space = reaction travel + braking travel + site margins + tracking
-        allowance + distance the person approaches.
+        Equation: required space = reaction travel + constant-deceleration braking travel
+        + jerk ramp travel (if limited) + site margins + tracking allowance + pedestrian travel
+        during reaction and braking. The solver reports speed × ``added_delay`` separately.
+        Increase ``delay`` to test whether a slower response still fits.
         """
         from ...solvers import StoppingBudgetModel
 

@@ -16,14 +16,15 @@ from mlsysim.core._rounding import floor_count
 class TakeoverBudgetScenario(BaseScenario):
     """A moving robot asks a person to take control.
 
-    The robot keeps moving while the operator responds. Braking and position uncertainty already
-    claim part of the clearance, so the full travel time is unavailable. Compare the full wait,
-    including console transport, with ``result.deadline``.
+    The robot keeps moving while the operator responds. Braking and position uncertainty consume
+    part of the clearance. Compare response plus console transport with ``result.deadline``. If
+    the robot must check the command before braking, use ``result.deadline_after_admission``
+    instead. A negative ``result.time_left_after_admission`` means the command arrives too late.
 
     Notes
     -----
-    Equation: the takeover deadline equals spare distance after the machine stop divided by
-    speed.
+    Equation: divide spare stopping distance by approach speed. Subtract the time to admit
+    the command if the robot must check it before braking.
 
     Assumptions: Speed holds until the stop starts.
 
@@ -52,7 +53,7 @@ class TakeoverBudgetScenario(BaseScenario):
 
     @property
     def result(self):
-        """The takeover deadline in ms.
+        """Time available for takeover in ms, with and without command checks.
 
         Equation: the takeover deadline equals spare distance after the machine stop divided by
         speed.
@@ -135,8 +136,9 @@ class BrakingBlendScenario(BaseScenario):
 
     Notes
     -----
-    Equation: the shortest blend time equals peak normalized ramp slope times deceleration
-    divided by the jerk limit.
+    Equation: multiply the peak slope of the normalized quintic smoothstep by full deceleration
+    and divide by the jerk limit. Integrate the ramp to get travel and exit speed, then add the
+    distance needed to stop at full deceleration from that speed.
 
     Assumptions: The smooth ramp reaches full braking before the machine stops.
 
@@ -166,8 +168,8 @@ class BrakingBlendScenario(BaseScenario):
     def result(self):
         """The blended stopping distance in meters.
 
-        Equation: the shortest blend time equals peak normalized ramp slope times deceleration
-        divided by the jerk limit.
+        Equation: add travel during the smooth ramp to braking travel at full deceleration. Only
+        the reserved time rounds up to whole ticks.
         """
         from ...solvers import BrakingBlendModel
 
@@ -366,11 +368,12 @@ class SupervisorQueueScenario(BaseScenario):
 
     Notes
     -----
-    Equation: busy load equals machine count times requests per machine per second times seconds
-    per request.
+    Equation: utilization ρ equals the fleet request rate times mean service time. Mean wait
+    equals mean service time times ρ / (1 − ρ). A burst takes longer to clear as spare capacity
+    shrinks.
 
-    Assumptions: Arrivals are stationary and service time is a mean. A fleet ceiling requires a
-    non-null utilization cap.
+    Assumptions: Machines send independent Poisson requests to one assistant. Service times are
+    independent and exponentially distributed. Utilization must be positive and below capacity.
 
     Excludes: Shift scheduling, vacations, correlated fleet incidents, and guaranteed tail
     response times.
@@ -400,8 +403,8 @@ class SupervisorQueueScenario(BaseScenario):
     def result(self):
         """Assistant utilization and wait times in seconds.
 
-        Equation: busy load equals machine count times requests per machine per second times
-        seconds per request.
+        Equation: multiply requests per machine per second by machine count and mean service
+        seconds to get ρ. Mean queue wait is ρ / (1 − ρ) times mean service time.
         """
         from ...solvers import SupervisorQueueModel
 
@@ -411,7 +414,8 @@ class SupervisorQueueScenario(BaseScenario):
     def max_machines(self) -> int:
         """Largest whole fleet within the utilization cap, in machines.
 
-        Equation: round down the utilization cap divided by the load per machine.
+        Equation: round down the utilization cap divided by the load per machine. Choose a cap
+        below full utilization so the assistant can clear a backlog.
         """
         if self.utilization_cap is None:
             raise ValueError("utilization_cap is required to compute max_machines.")
@@ -427,18 +431,20 @@ class DetectionShortfallScenario(BaseScenario):
 
     Notes
     -----
-    Equation: lost distance equals speed times extra frames divided by frame rate.
+    Equation: speed times extra frames divided by frame rate gives lost braking distance. Each
+    lost meter leaves more kinetic energy at the reference stop. Multiply mass by deceleration
+    and lost distance, capping that distance at the original braking travel.
 
-    Assumptions: The supplied group detection rates are per-frame probabilities and frame misses
-    are independent.
+    Assumptions: Each frame is an independent trial with a constant detection probability for
+    each group. No group may exceed the reference probability. Braking deceleration is constant.
 
     Excludes: Correlated detection failures, fitted group error rates, and a physical safety
     guarantee.
 
     References
     ----------
-    Derivation: ``DetectionShortfallModel`` computes lost distance and residual impact energy in
-    joules.
+    Derivation: ``DetectionShortfallModel`` computes lost distance in meters and impact energy
+    in joules.
 
     Examples
     --------
@@ -467,9 +473,10 @@ class DetectionShortfallScenario(BaseScenario):
 
     @property
     def result(self):
-        """Lost distance and residual impact energy in joules.
+        """Lost braking distance in meters and residual impact energy in joules.
 
-        Equation: lost distance equals speed times extra frames divided by frame rate.
+        Equation: impact energy equals mass times deceleration times the smaller of lost
+        distance and full braking distance.
         """
         from ...solvers import DetectionShortfallModel
 
@@ -661,9 +668,9 @@ class ExposureConcentrationScenario(BaseScenario):
 class EventRetentionScenario(BaseScenario):
     """A recorder keeps clips around events instead of the whole shift.
 
-    Longer clips preserve context at the cost of storage. Overlapping clips count twice where
-    they overlap, so frequent triggers can erase the savings. Look at ``kept_share`` for the
-    fraction of the shift recorded.
+    Longer clips preserve context at the cost of storage. Each clip counts its full duration, so
+    overlapping clips can make ``kept_share`` exceed one even when the recorder misses parts of
+    the shift.
 
     Notes
     -----

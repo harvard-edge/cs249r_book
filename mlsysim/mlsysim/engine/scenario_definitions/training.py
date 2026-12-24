@@ -41,8 +41,9 @@ class TrainingRunScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``TrainingRunModel`` divides peak time by local and scaling efficiencies, then
-    compounds the overheads.
+    Equation: ``TrainingRunModel`` estimates 6 FLOPs per active parameter per training token for the
+    forward product and both gradient products. It ignores recorded work, divides estimated work
+    by fleet peak rate and both efficiencies, then compounds the overheads.
 
     Assumptions: Efficiency stays constant throughout the run.
 
@@ -91,8 +92,9 @@ class TrainingStateScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``TrainingStateModel`` splits weights, gradients, master weights and Adam moments
-    across layer shards and can split moments further across replicas.
+    Equation: ``TrainingStateModel`` divides FP16 weights and gradients, an FP32 master copy and
+    FP32 Adam moments among layer shards. The master copy preserves small updates. Adam tracks the
+    running averages of gradients and squared gradients. Replicas can share the moments.
 
     Assumptions: Shards have equal sizes.
 
@@ -121,7 +123,8 @@ class TrainingStateScenario(BaseScenario):
     def result(self):
         """Training state and shard sizes in bytes.
 
-        Equation: Sum weights, gradients and Adam state, then divide each array among its owners.
+        Equation: Divide weights, gradients, master weights and both moments by their respective
+        owner counts.
         """
         from ..solvers import TrainingStateModel
 
@@ -359,7 +362,7 @@ class PublishedRunScenario(BaseScenario):
 
     @property
     def energy(self) -> Quantity:
-        """Device energy in GWh.
+        """Device energy in GWh, available only with explicit accelerator-hours and device power.
 
         Equation: Accelerator-hours times power per accelerator.
         """
@@ -377,20 +380,21 @@ class PublishedRunScenario(BaseScenario):
 class ParallelLayoutScenario(BaseScenario):
     """A training job splits layers, stacks them into stages and replicates the pipeline.
 
-    Dividing a layer reduces each device's work but adds exchanges. More stages can leave devices
-    waiting for a batch to arrive. Compare step time and state in ``result`` for layouts with the
-    same ``n_devices``.
+    Splitting a layer reduces the work per device. More stages can leave devices waiting for a
+    batch to arrive. Compare step time and state in ``result`` for layouts with the same
+    ``n_devices``.
 
     Notes
     -----
-    Equation: ``ParallelLayoutModel`` adds communication that cannot overlap computation and
-    accounts for idle stages when estimating step time.
+    Equation: ``ParallelLayoutModel`` divides compute time by the busy fraction of the pipeline and
+    adds exposed gradient exchange time. The time hidden is the smaller of useful compute time and
+    the requested fraction of exchange time. Idle stages cannot hide transfers.
 
-    Assumptions: Tensor, pipeline, and data parallelism form a rectangular product layout, and the
-    solver's precision and overlap inputs apply uniformly.
+    Assumptions: Each replica uses the same layout. ``precision`` sets peak throughput and
+    ``gradient_precision`` sizes transfers. Resident Adam state always uses FP16 weights and
+    gradients with an FP32 master copy and moments.
 
-    Excludes: The scenario does not independently validate physical placement or execution
-    schedules.
+    Excludes: Exchanges within split layers, transfers between stages and placement constraints.
 
     References
     ----------
@@ -418,7 +422,7 @@ class ParallelLayoutScenario(BaseScenario):
     local_efficiency: float  # share of peak before communication
     link_bandwidth: Quantity  # per-device data-parallel link
     overlap_fraction: float  # share of the AllReduce that may hide under compute
-    gradient_precision: str = "fp16"
+    gradient_precision: str = "fp16"  # gradient values sent between replicas
     window_resolution: Optional[Quantity] = None  # carry the compute window at this precision
     device_memory: Optional[Quantity] = None  # for the fewest devices that hold the state
 
@@ -459,10 +463,10 @@ class ParallelLayoutScenario(BaseScenario):
 class ActivationMemoryScenario(BaseScenario):
     """A transformer saves intermediate values for the backward pass.
 
-    Keeping attention scores saves arithmetic, but every new token adds a row and a column.
-    Selective recomputation drops those scores. Set ``checkpoint_segments`` and compare
-    ``checkpointed_activations`` with ``per_token_activations`` to see what replaying whole segments
-    saves beyond that.
+    Each new token adds a row and a column to every attention matrix. Selective replay rebuilds
+    the softmax probabilities, dropout mask and probabilities after dropout. Compare
+    ``score_activations`` with ``per_token_activations`` to see how much storage this frees and how
+    much remains.
 
     Notes
     -----
@@ -515,8 +519,8 @@ class ActivationMemoryScenario(BaseScenario):
     def per_token_bytes_coefficient(self) -> float:
         """Linear storage in bytes per hidden value.
 
-        Equation: Scale the reference token coefficient by the ratio of stored to reference element
-        widths.
+        Equation: 34 bytes per hidden value times the stored element width divided by the
+        reference width of 2 bytes.
         """
         from ...physics.memory import KORTHIKANTI_PER_TOKEN_BYTES
 
@@ -524,9 +528,11 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def score_bytes_coefficient(self) -> float:
-        """Score storage in bytes per hidden value.
+        """Attention probabilities and mask in bytes per hidden value.
 
-        Equation: Scaled score coefficient times heads times sequence length / hidden width.
+        Equation: Each query saves 5 bytes per key per head at the reference width of 2 bytes.
+        Multiply by sequence length, head count and the element width ratio. Divide by hidden
+        width to spread the bytes over the query's hidden values.
         """
         from ...physics.memory import KORTHIKANTI_SCORE_BYTES
 
@@ -535,7 +541,7 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def score_share(self) -> float:
-        """Fraction of saved bytes occupied by attention scores.
+        """Fraction of saved bytes occupied by attention probabilities and the dropout mask.
 
         Equation: Score coefficient / sum of linear and score coefficients.
         """
@@ -544,7 +550,7 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def per_sequence_activations(self) -> Quantity:
-        """Saved GB per sequence when scores are recomputed.
+        """Saved GB per sequence when attention matrices and masks are recomputed.
 
         Equation: Linear activation bytes / sequences in the microbatch.
         """
@@ -595,7 +601,8 @@ class ActivationMemoryScenario(BaseScenario):
     def checkpoint_memory_units(self, checkpoints: int) -> float:
         """Storage in layer equivalents for evenly spaced checkpoints.
 
-        Equation: Checkpoint count + layer count / checkpoint count.
+        Equation: Checkpoint count + layer count / checkpoint count. This gives a saved input and
+        a rebuilt layer equal weight. ``checkpointed_activations`` sizes them separately.
         """
         from ...physics.memory import calc_checkpoint_memory_units
 
@@ -605,7 +612,7 @@ class ActivationMemoryScenario(BaseScenario):
         """Saved activation bytes for the chosen replay strategy.
 
         Equation: Full replay saves layer inputs. Selective replay keeps the linear term. Without
-        replay, add the attention scores.
+        replay, add the attention matrices and masks.
         """
         from ...physics.memory import calc_activation_memory
 
@@ -622,7 +629,7 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def per_token_activations(self) -> Quantity:
-        """GB saved across the microbatch when scores are rebuilt.
+        """GB retained across the microbatch after discarding attention matrices and masks.
 
         Equation: Retain the linear term across all tokens and layers.
         """
@@ -630,7 +637,7 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def score_activations(self) -> Quantity:
-        """GB released by recomputing attention scores.
+        """GB released by recomputing attention matrices and masks.
 
         Equation: Storage without replay minus storage with selective replay.
         """
@@ -658,9 +665,9 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def score_activations_per_layer(self) -> Quantity:
-        """Score storage in MB per layer.
+        """Attention matrices and masks in MB per layer.
 
-        Equation: Total score bytes / layer count.
+        Equation: Total attention matrix and mask bytes / layer count.
         """
         return (self.score_activations / self.workload.layers).to("MB")
 
@@ -668,7 +675,8 @@ class ActivationMemoryScenario(BaseScenario):
     def line_items_per_layer(self) -> Quantity:
         """Named tensors in MB for one layer.
 
-        Equation: Projections + feed-forward tensor + scores + optional normalization buffer.
+        Equation: Projections + feed-forward tensor + attention matrices and masks + optional
+        normalization buffer.
         """
         norm = self.normalization_per_layer if self.normalization_per_layer is not None else Q_(0, "MB")
         return (
@@ -722,9 +730,10 @@ class ActivationMemoryScenario(BaseScenario):
 class ZeroShardingScenario(BaseScenario):
     """Replicas share the memory cost of training with Adam.
 
-    ZeRO first divides optimizer state among devices. Sharing gradients and then weights saves more
-    space, but a device may have to fetch weights before using them. Compare the stages in
-    ``result``.
+    ZeRO first divides optimizer state among devices. Sharing gradients and then weights saves
+    more space, but a device may have to fetch weights before using them. ``result.stage_state``
+    counts persistent arrays only. ``result.zero3_total_per_device`` adds local activations, which
+    count as zero unless supplied.
 
     Notes
     -----
@@ -776,10 +785,11 @@ class DataParallelScaleOutScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``DataParallelScaleOutModel`` divides single-device training time by the speedup after
-    gradient exchange.
+    Equation: ``DataParallelScaleOutModel`` divides single-device training time by speedup. Speedup
+    is the device count times the fraction of each update spent computing.
 
-    Assumptions: Replicas have the same local speed and batch size.
+    Assumptions: Replicas have equal speed and batch size. After local accumulation they exchange
+    the full gradient within nodes and then across nodes, with no overlap or startup delay.
 
     Excludes: Changes in convergence with batch size and competing network traffic.
 
@@ -813,7 +823,8 @@ class DataParallelScaleOutScenario(BaseScenario):
     def result(self):
         """Run time in hours and optional cost in dollars.
 
-        Equation: Multiply the time per update by the update count and charge for every node-hour.
+        Equation: Divide single-device hours by speedup. Multiply elapsed hours by node count and
+        the hourly node price for cost.
         """
         from ..solvers import DataParallelScaleOutModel
 
@@ -926,7 +937,8 @@ class TensorParallelLayerScenario(BaseScenario):
     Equation: ``TensorParallelLayerModel`` compares local FLOPs divided by sustained rate with
     exchange bytes divided by link bandwidth.
 
-    Assumptions: Devices split the layer evenly and use the same precision.
+    Assumptions: Devices split the layer evenly. ``precision`` sets the compute rate. Devices
+    exchange FP16 values even when they compute at another precision.
 
     Excludes: Contention from other jobs and load imbalance.
 
@@ -2448,8 +2460,9 @@ class DenseNetworkScenario(BaseScenario):
     Equation: ``DenseNetworkModel`` sums adjacent width products for the weights and counts the
     values saved for each example.
 
-    Assumptions: The layer-width sequence, batch, and precision apply to all dense layers. Optional
-    epoch size comes from dataset.training_examples.
+    Assumptions: ``flops_per_example`` counts forward matrix products. ``forward_flops_per_example``
+    adds bias and activation work. Training counts matrix products only and skips the gradient of
+    the network input. Only complete batches count toward ``steps_per_epoch``.
 
     Excludes: Attention, convolution, and architecture-specific kernel execution.
 
@@ -2633,11 +2646,12 @@ class EpochOverheadScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``EpochOverheadModel`` adds dispatch or launch time to the time spent on the batch
-    operations and sums over steps.
+    Equation: ``EpochOverheadModel`` adds dispatch time per operation on both machines and launch
+    time on the accelerator alone. Epoch time is the number of complete batches times the sum of
+    work and overhead per batch.
 
-    Assumptions: The dataset supplies an epoch size and per-operation overhead/energy inputs are
-    held fixed.
+    Assumptions: Training runs at the lower of peak throughput and memory bandwidth times forward
+    FLOPs per byte. Backward and optimizer traffic do not enter that rate.
 
     Excludes: Measured overlap, dynamic power, and training quality.
 
@@ -2659,8 +2673,8 @@ class EpochOverheadScenario(BaseScenario):
     host: HardwareNode
     accelerator: HardwareNode
     precision: str = "fp32"
-    dispatch: Quantity  # host overhead per operation
-    launch: Quantity  # accelerator overhead per operation
+    dispatch: Quantity  # dispatch time on both paths per operation
+    launch: Quantity  # additional accelerator time per operation
     dram_energy_per_byte: Quantity
     flop_energy: Quantity
 
@@ -2668,7 +2682,8 @@ class EpochOverheadScenario(BaseScenario):
     def result(self):
         """Epoch times in ms and energy ratios.
 
-        Equation: Sum work and dispatch or launch time across the steps in an epoch.
+        Equation: Divide epoch training FLOPs by the attainable rate. Add dispatch time for every
+        operation and launch time for every accelerator operation.
         """
         from ..solvers import EpochOverheadModel
 
@@ -2944,16 +2959,17 @@ class CrossEntropyScenario(BaseScenario):
 class TrainingStateFitScenario(BaseScenario):
     """A device trains every weight or keeps the base model frozen and trains adapters.
 
-    Freezing ``weights`` removes their ``gradients`` and optimizer state, but the ``weights`` still
-    occupy memory. ``fits`` checks parameter state alone. Compare ``training_total`` with capacity
-    before committing to a batch.
+    Frozen weights still occupy memory but need no gradients or optimizer state. ``fits`` checks
+    parameter state alone. Supply ``activations`` before comparing ``training_total`` with device
+    capacity.
 
     Notes
     -----
     Equation: Count all arrays for trained parameters and only weights for frozen parameters.
 
-    Assumptions: Bytes per value/state and the activation budget are supplied. Activation storage
-    scales linearly with batch.
+    Assumptions: ``training_total`` adds the supplied activation budget unchanged. ``batch_size``
+    identifies the batch that budget describes. Only ``activations_at`` rescales it for a requested
+    batch.
 
     Excludes: Runtime workspaces, allocator reserve, optimizer-specific extra temporaries, and
     capacity safety margins.
@@ -3187,7 +3203,7 @@ class TrainingStateFitScenario(BaseScenario):
 
     @property
     def frozen_share(self) -> float:
-        """Fraction of adapter training state occupied by frozen weights.
+        """Fraction of state in base weights, frozen only during adapter training.
 
         Equation: Base weight bytes / current state bytes.
         """
@@ -3222,7 +3238,7 @@ class TrainingStateFitScenario(BaseScenario):
 
     @property
     def fits(self) -> bool:
-        """Whether parameter state fits without activations.
+        """Whether the specified device holds parameter state. Missing hardware gives ``False``.
 
         Equation: Require a device with capacity at least as large as resident state.
         """
@@ -4010,8 +4026,9 @@ class ForkValueScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``ForkValueModel`` divides the change in passes by the number of endings sampled on
-    each side of the turn.
+    Equation: ``ForkValueModel`` divides the change in passes by endings per side. A change counts
+    as resolved when its magnitude reaches twice the worst-case standard error of the difference.
+    This is a rule of thumb for sampling noise.
 
     Assumptions: Both sets contain equally many independent binary trials.
 
@@ -4105,7 +4122,8 @@ class GroupCoefficientsScenario(BaseScenario):
     Equation: ``GroupCoefficientsModel`` divides centered rewards by the group standard deviation
     plus the stabilizer.
 
-    Assumptions: The variance divisor follows the selected Bessel convention.
+    Assumptions: The variance divides the sum of squared deviations by group size by default. With
+    ``bessel=True`` the divisor is group size minus one.
 
     Excludes: Comparisons across groups and clipping.
 
@@ -4192,8 +4210,9 @@ class RolloutStepBudgetScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``RolloutStepBudgetModel`` multiplies group size by task count and tokens per answer,
-    then estimates how often groups contain both outcomes.
+    Equation: ``RolloutStepBudgetModel`` multiplies group size by task count and tokens per answer.
+    For pass probability p and group size g, contrast is ``1 - p**g - (1 - p)**g``. This removes
+    groups where everyone passes or everyone fails.
 
     Assumptions: Independent answers share a pass probability and length.
 
@@ -4235,8 +4254,9 @@ class RepeatedVerificationScenario(BaseScenario):
     """A candidate must pass every repeat of a noisy check.
 
     Repeating the check filters out lucky mistakes but also rejects more correct answers. Compare
-    ``result.incorrect_accepted`` with ``result.correct_rejected``. The group calculation instead
-    checks each candidate once.
+    ``result.incorrect_accepted`` with ``result.correct_rejected``. Separately,
+    ``result.group_false_pass`` gives the chance that at least one incorrect candidate passes when
+    all candidates are wrong and each gets a single trial.
 
     Notes
     -----
@@ -4279,10 +4299,12 @@ class RepeatedVerificationScenario(BaseScenario):
 
 
 class RatioClipScenario(BaseScenario):
-    """A policy update raises the probability of a token under a ratio clip.
+    """A training objective clips the ratio of new to old token probability.
 
-    The same relative allowance buys a smaller absolute increase for a rare token. Compare
-    ``result.ceiling`` with certainty to see whether the clip binds.
+    The same relative allowance gives a rare token a smaller absolute increase. ``result.ceiling``
+    marks where the objective clips the ratio. A threshold above certainty lies beyond any
+    possible probability, so the upper clip cannot bind. The optimizer can still move past a
+    reachable threshold.
 
     Notes
     -----

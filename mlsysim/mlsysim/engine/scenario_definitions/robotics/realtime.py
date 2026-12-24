@@ -20,11 +20,12 @@ class PhaseLagBudgetScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``PhaseLagBudgetModel`` computes delays in milliseconds and phase lag in degrees.
-    Multiply crossover frequency by half a sample period plus compute and transport delays, then
-    convert cycles to degrees.
+    Equation: ``PhaseLagBudgetModel`` adds half a sample period to compute and transport delays.
+    Multiply the total in seconds by crossover frequency in hertz to get cycles, then convert
+    cycles to degrees and compare with the phase allowance.
 
-    Assumptions: A hold contributes half a period of delay.
+    Assumptions: The controller holds each command for a full sample period, so its average age
+    over that period is half a period.
 
     Excludes: Timing jitter and other sources of phase lag.
 
@@ -53,8 +54,8 @@ class PhaseLagBudgetScenario(BaseScenario):
     def result(self):
         """Delays in milliseconds and phase lag in degrees.
 
-        Equation: Multiply crossover frequency by half a sample period plus compute and transport
-        delays, then convert cycles to degrees.
+        Equation: Multiply total delay in seconds by crossover frequency in hertz, then
+        convert cycles to degrees.
         """
         from ...solvers import PhaseLagBudgetModel
 
@@ -64,7 +65,7 @@ class PhaseLagBudgetScenario(BaseScenario):
 
 
 class ResponseTimeScenario(BaseScenario):
-    """A robot must finish a permission check before its deadline.
+    """A robot must finish a permission check by its deadline.
 
     An unloaded check can finish quickly yet miss the deadline under contention. Compare the bound
     in ``result`` with the deadline. Each override replaces only the corresponding site value.
@@ -72,7 +73,8 @@ class ResponseTimeScenario(BaseScenario):
     Notes
     -----
     Equation: ``ResponseTimeModel`` computes worst-case response and deadline slack in microseconds.
-    Add worst-case execution, blocking and interference times.
+    Add worst-case execution, blocking and interference times. Equality meets the deadline
+    with no time to spare.
 
     Assumptions: The supplied bounds can occur together.
 
@@ -94,9 +96,9 @@ class ResponseTimeScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    wcet: Optional[Quantity] = None
-    blocking: Optional[Quantity] = None
-    interference: Optional[Quantity] = None
+    wcet: Optional[Quantity] = None  # worst-case time executing the check itself
+    blocking: Optional[Quantity] = None  # time waiting for a shared resource
+    interference: Optional[Quantity] = None  # time taken by competing tasks
     deadline: Optional[Quantity] = None
 
     @property
@@ -120,17 +122,19 @@ class ResponseTimeScenario(BaseScenario):
 class CanFdBusScenario(BaseScenario):
     """Several motor axes share a CAN FD bus.
 
-    Each frame spends time winning access before sending its payload. Read ``result`` for the number
+    Each frame sends arbitration bits before its payload. Read ``result`` for the number
     of axes that fit. Faster data transmission leaves the arbitration time untouched.
 
     Notes
     -----
-    Equation: ``CanFdBusModel`` computes frame time in microseconds, bus utilization and axis
-    capacity. Divide cycle duration by frames per axis times frame duration and round down.
+    Equation: ``CanFdBusModel`` divides arbitration and end bits by the nominal rate and payload
+    and associated control bits by the data rate. Both counts include framing overhead and allow
+    for worst-case bit stuffing. Add the phase times and multiply by frames per axis. Divide the
+    cycle by this time per axis and round down for capacity.
 
     Assumptions: Axes send identical frame sets each cycle.
 
-    Excludes: Retransmissions and unrelated bus traffic.
+    Excludes: Retransmissions and waiting behind competing frames.
 
     References
     ----------
@@ -152,7 +156,7 @@ class CanFdBusScenario(BaseScenario):
     frames_per_axis: int
     baud_arbitration: Quantity  # arbitration bits per second
     baud_data: Quantity  # payload bits per second
-    cycle: Quantity
+    cycle: Quantity  # time available for one control update
 
     @property
     def result(self):
@@ -175,8 +179,9 @@ class EtherCatCycleScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``EtherCatCycleModel`` computes frame travel time and cycle slack in microseconds. Add
-    serialization time for the header and all axis data to the accumulated hop delay.
+    Equation: ``EtherCatCycleModel`` divides header and axis bits by line rate for ``frame_time``,
+    the transmission time shown below. Add the drives’ combined delay, ``forward_time``, to get
+    ``occupancy``. The cycle minus occupancy gives ``unallocated``.
 
     Assumptions: Each drive adds equal payload and delay.
 
@@ -199,14 +204,14 @@ class EtherCatCycleScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     num_axes: int
     bytes_per_axis: int
-    baud_rate: Quantity
+    baud_rate: Quantity  # link bits per second
     header_bytes: int
     hop_delay: Quantity  # forwarding delay per drive
-    cycle: Quantity
+    cycle: Quantity  # time available for one control update
 
     @property
     def result(self):
-        """Frame travel time and cycle slack in microseconds.
+        """Transmission time, forwarding delay, total occupancy and slack in microseconds.
 
         Equation: Add serialization time for the header and all axis data to the accumulated hop
         delay.
@@ -219,16 +224,18 @@ class EtherCatCycleScenario(BaseScenario):
 
 
 class LeaseBudgetScenario(BaseScenario):
-    """A moving robot must stop if fresh commands stop arriving.
+    """A robot has permission to move only until its command expires.
 
-    A longer lease tolerates late renewals but lets the robot travel farther before braking. Read
-    ``result`` for the feasible lease range. Renewal and stopping can demand incompatible lifetimes.
+    The lease sets how long the command lasts. A longer lease tolerates late renewals but lets
+    the robot travel farther before braking. The bounds in ``result`` can leave no safe lease.
 
     Notes
     -----
-    Equation: ``LeaseBudgetModel`` computes lease bounds in milliseconds and travel distances in
-    millimeters. Compare the renewal gap with the delay left after reserving braking distance and
-    control delays.
+    Equation: ``LeaseBudgetModel`` subtracts localization and physical margins and braking
+    distance from clear distance. Divide the remaining distance by speed, then subtract the
+    control tick, bus delay and brake onset delay for ``lease_ceiling``. Subtract
+    capture-to-admission time for ``lease_ceiling_at_admission``. The lease must stay at or below
+    this limit and strictly exceed ``lease_floor``, the renewal period plus jitter.
 
     Assumptions: Speed stays constant until braking begins and deceleration is uniform.
 
@@ -252,14 +259,14 @@ class LeaseBudgetScenario(BaseScenario):
     site: Any  # EmbodiedSiteScenario
     speed: Quantity  # travel speed before braking
     renewal_jitter: Quantity  # extra time before a renewal arrives
-    lease: Optional[Quantity] = None
+    lease: Optional[Quantity] = None  # override the site’s command lifetime
 
     @property
     def result(self):
         """Lease bounds in milliseconds and travel distances in millimeters.
 
-        Equation: Compare the renewal gap with the delay left after reserving braking distance and
-        control delays.
+        Equation: ``fits`` requires a lease longer than the renewal gap including jitter and short
+        enough to stop within the clear distance, counting time since capture.
         """
         from ...solvers import LeaseBudgetModel
 

@@ -130,10 +130,11 @@ class PackagingCellScenario(BaseScenario):
 class ShieldCoverageBillScenario(BaseScenario):
     """A fleet logs no hazardous proposals during a trial.
 
-    Longer operation tightens the upper bound on how often a dangerous action is proposed.
-    Better screening reduces the fraction that gets through. Neither helps when a common fault
-    defeats both systems. ``result`` gives the exposure and shield tests needed for the target
-    rate.
+    More hours without a hazardous proposal lower the upper bound on the proposal rate.
+    ``result.required_coverage`` gives the fraction the shield must catch at that exposure. For
+    the supplied coverage, ``result.coverage_trials`` counts independent tests with no misses
+    and ``result.exposure_needed`` gives the fleet hours needed. The target must exceed the rate
+    of faults that bypass the shield.
 
     Notes
     -----
@@ -281,8 +282,8 @@ class LatchSeriesSpringScenario(BaseScenario):
         """Maximum added spring stiffness in N/m that realizes the effective series bound with the
         latch plate.
 
-        Equation: invert the difference between maximum combined compliance and latch
-        compliance.
+        Equation: the stiffness ceiling sets a minimum combined compliance. Subtract latch
+        compliance from that minimum and invert the remainder.
         """
         from ....physics.robotics.learning import calc_complementary_series_stiffness
 

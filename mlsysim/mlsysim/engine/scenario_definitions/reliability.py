@@ -127,10 +127,12 @@ class SeriesFailureScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``SeriesFailureModel`` computes failure rates per hour and mean time to failure in
-    hours. Sum each part count divided by its mean lifetime across all nodes.
+    Equation: For each part type, ``SeriesFailureModel`` divides its count per node by its mean
+    life in hours and by devices per node. These per-device rates form ``component_rates``. Their
+    sum times the device count gives ``system_rate``. Its reciprocal gives hours between stops.
 
-    Assumptions: Every part can stop the job independently.
+    Assumptions: Parts fail independently at constant rates. Any failure stops the job. A partial
+    node contributes only its share of the node rate.
 
     Excludes: Redundant paths and failures with a common cause.
 
@@ -157,7 +159,7 @@ class SeriesFailureScenario(BaseScenario):
     def result(self):
         """Failure rates per hour and mean time to failure in hours.
 
-        Equation: Sum each part count divided by its mean lifetime across all nodes.
+        Equation: Multiply the sum of per-device contributions by the device count.
         """
         from ..solvers import SeriesFailureModel
 
@@ -172,11 +174,12 @@ class CheckpointIntervalScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``CheckpointIntervalModel`` computes the best interval in seconds and fractions of
-    time spent writing and repeating work. Minimize write time / interval + half the interval / mean
-    time between failures.
+    Equation: ``CheckpointIntervalModel`` minimizes write time / interval + half the interval /
+    mean time between failures. A failure can strike anywhere between saves, so on average the job
+    repeats half an interval.
 
-    Assumptions: Failures strike uniformly within a save interval.
+    Assumptions: Failures are rare and uniform within an interval. Writes take a small share of
+    the interval. The estimate can exceed unity if a write takes longer than the interval.
 
     Excludes: Restart time and writes hidden behind computation.
 
@@ -199,14 +202,14 @@ class CheckpointIntervalScenario(BaseScenario):
     mtbf: Quantity  # mean time between job interruptions
     workload: Optional[Workload] = None
     bytes_per_param: Optional[Quantity] = None
-    write_bandwidth: Optional[Quantity] = None
-    write_time: Optional[Quantity] = None
+    write_bandwidth: Optional[Quantity] = None  # sustained checkpoint bytes per second
+    write_time: Optional[Quantity] = None  # overrides size and bandwidth for the interval
     # Scale the optimum interval to compare the cost of saving earlier or later.
     miss_factors: Optional[List[float]] = None
 
     @property
     def checkpoint_bytes(self) -> Quantity:
-        """Persistent checkpoint storage derived from parameter count (bytes).
+        """Checkpoint size in bytes. This requires both ``workload`` and ``bytes_per_param``.
 
         Equation: Parameters times checkpoint bytes per parameter.
         """
@@ -216,7 +219,7 @@ class CheckpointIntervalScenario(BaseScenario):
 
     @property
     def t_write(self) -> Quantity:
-        """Time to save a checkpoint in seconds.
+        """Time to save in seconds. Supply ``write_time`` or size inputs and bandwidth.
 
         Equation: Use the supplied duration if present. Otherwise divide checkpoint bytes by write
         bandwidth.
@@ -227,7 +230,7 @@ class CheckpointIntervalScenario(BaseScenario):
 
     @property
     def result(self):
-        """Best interval in seconds and fractions of time spent writing and repeating work.
+        """Best interval in seconds and estimated shares spent writing and repeating work.
 
         Equation: Minimize write time / interval + half the interval / mean time between failures.
         """
@@ -236,7 +239,7 @@ class CheckpointIntervalScenario(BaseScenario):
         return CheckpointIntervalModel().solve(self.t_write, self.mtbf)
 
     def waste_at(self, interval: Quantity) -> float:
-        """Fraction of time lost to writes and repeated work.
+        """Estimated write and rework overhead per unit of training time, without a cap.
 
         Equation: Add write time / interval to half the interval / mean time between failures.
         """
@@ -443,7 +446,9 @@ class HealthProbeScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Count the gaps between failed checks and add the final timeout.
+    Equation: The first probe can start as soon as the server fails. For N misses, the earliest
+    removal takes N minus one probe intervals plus the final timeout. A failure just after a probe
+    adds another interval. The success threshold affects only reinstatement.
 
     Assumptions: A constant-interval probe requires the stated number of misses and uses a constant
     timeout.
@@ -1265,15 +1270,16 @@ class SnapshotVolumeScenario(BaseScenario):
 
 
 class CheckpointTraceScenario(BaseScenario):
-    """A task crashes at known turns between checkpoints.
+    """A task saves its state periodically and crashes at known turns.
 
     Short gaps cost more pauses but leave fewer turns to recover. Read ``result`` for the cheapest
     tested gap. Replaying a log can make a longer gap worthwhile than rerunning tools.
 
     Notes
     -----
-    Equation: ``CheckpointTraceModel`` computes overhead in seconds by stride and the best stride in
-    turns. Add checkpoint pauses, restores and the cost of recovering turns since the last save.
+    Equation: ``CheckpointTraceModel`` charges a pause at each stride boundary and at the final
+    turn, counting each save once. Each crash costs a restore plus the time to rebuild turns since
+    the last save. A crash on a save loses no turns.
 
     Assumptions: The same crash positions apply to each schedule.
 
@@ -1321,10 +1327,11 @@ class CheckpointTraceScenario(BaseScenario):
         )
 
     def stride_overhead(self, stride: float, lost_turn_cost: Quantity) -> Quantity:
-        """Expected checkpoint and recovery time per turn in seconds.
+        """Average pause and lost work per turn in seconds, assuming uniformly timed crashes.
 
         Equation: Add pause / stride to crashes per turn times half a stride times cost per lost
-        turn.
+        turn. Only the crash count matters. Restore time drops out of stride comparisons
+        because every stride pays it equally.
         """
         from ...physics.reliability import calc_stride_overhead
 
@@ -1744,9 +1751,10 @@ class ReleaseFootprintScenario(BaseScenario):
 
     @property
     def copy_bytes(self) -> Quantity:
-        """Storage for a single model copy in bytes.
+        """Storage for one model copy. Use ``.to("byte")`` before reading a byte count.
 
-        Equation: Use registered size unless a weight width specifies bytes per parameter.
+        Equation: Keep the registered size and unit unless a width is supplied. With a width,
+        multiply parameter count by bytes per parameter.
         """
         if self.bytes_per_param is None:
             return self.model.model_size

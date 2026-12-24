@@ -25,7 +25,9 @@ class RangeFusionScenario(BaseScenario):
     Notes
     -----
     Equation: ``RangeFusionModel`` computes fused uncertainty and timing shift in mm. Shift = stereo
-    update gain × travel during the observation delay.
+    update gain × travel during the observation delay. Divide the variance left after lidar by that
+    variance plus the stereo measurement variance to get the gain. A precise camera therefore
+    passes more of its timing error into the estimate.
 
     Assumptions: The sensor errors are independent and the range update is linear.
 
@@ -82,8 +84,9 @@ class EstimatorConsistencyScenario(BaseScenario):
     Notes
     -----
     Equation: ``EstimatorConsistencyModel`` computes dimensionless consistency limits and detection
-    probabilities. The gate compares squared residuals normalized by their variance with a threshold
-    from the chi-square distribution.
+    probabilities. For a single reading, compare the squared prediction error divided by its
+    predicted variance with a chi-square cutoff in ``result.gates``. Compare the average across
+    trials with the interval from ``band_low`` to ``band_high``.
 
     Assumptions: Independent Gaussian errors justify the reference distribution.
 
@@ -342,7 +345,8 @@ class StaleTransformScenario(BaseScenario):
     Notes
     -----
     Equation: ``StaleTransformModel`` computes combined position error in mm. Total error = initial
-    error + drift over a frame + displacement from rotation.
+    error + drift over a frame + arc length swept by the camera. The arc bounds the straight-line
+    displacement and nearly equals it for small turns.
 
     Assumptions: The wrist rotates at a steady rate.
 
@@ -385,12 +389,15 @@ class FreeSpaceExpiryScenario(BaseScenario):
     """A robot sees an empty aisle as it approaches a corner.
 
     A person can enter the narrow gap beside the robot before crossing the longer clear space ahead.
-    The separate horizons in ``result`` show why a single timeout can leave the side check stale.
+    In the example, the side margins already consume the entire gap. Check
+    ``result.horizon_abreast`` separately. When supplied, the timeout is subtracted only from
+    the forward horizon to give ``timeout_refused``.
 
     Notes
     -----
     Equation: ``FreeSpaceExpiryModel`` computes time in ms until each clear region expires. Lifetime
-    = clear distance after margins / approach speed.
+    = remaining depth / walking speed. Subtract localization error and protective clearance from
+    observed depth, keeping at least zero. Robot speed affects stopping time separately.
 
     Assumptions: A person can approach immediately at walking speed.
 
@@ -418,7 +425,7 @@ class FreeSpaceExpiryScenario(BaseScenario):
     def result(self):
         """Time in ms until each clear region expires.
 
-        Equation: lifetime = clear distance after margins / approach speed.
+        Equation: observation lifetime = usable depth / pedestrian speed.
         """
         from ...solvers import FreeSpaceExpiryModel
 
@@ -642,8 +649,10 @@ class FrozenTransformScenario(BaseScenario):
 class ClearanceQueryScenario(BaseScenario):
     """A controller checks the space around a robot before allowing motion.
 
-    More spheres describe the robot more closely but leave less time to check each one. Compare the
-    read budget in ``result`` with the reads each map needs as its cells get smaller.
+    More spheres describe the robot more closely but leave less time to check each one. The
+    ``reads_budget`` in ``result`` counts distance-field cells. For an occupancy grid, divide
+    bandwidth × query time by bytes per occupancy cell before comparing with
+    ``occupancy_reads``. For an octree, account for the bytes fetched at each level.
 
     Notes
     -----

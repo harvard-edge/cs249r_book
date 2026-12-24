@@ -9,6 +9,7 @@ ask how much work failures, development and demand add, and when to move a job o
 
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
+from ...core._rounding import exceeds
 from ...core.types import Quantity
 from ...hardware.types import HardwareNode
 from ...models.types import Workload
@@ -180,14 +181,14 @@ class BatteryBudgetScenario(BaseScenario):
     -----
     Equation: runtime = stored energy / power draw.
 
-    Assumptions: The full charge is usable at constant power.
+    Assumptions: All stored energy is usable at constant power.
 
     Excludes: Conversion losses and aging.
 
     References
     ----------
-    Derivation: A constant draw consumes the same energy each hour. Divide the charge by that hourly
-    consumption.
+    Derivation: A constant draw consumes the same energy each hour. Divide watt-hours by watts to
+    get hours.
 
     Examples
     --------
@@ -221,7 +222,7 @@ class BatteryBudgetScenario(BaseScenario):
 
     @property
     def budget_ratio(self) -> float:
-        """Required charge as a multiple of available charge.
+        """Required energy as a multiple of stored energy.
 
         Equation: required energy / stored energy.
         """
@@ -342,8 +343,10 @@ class EnergyPerInferenceScenario(BaseScenario):
 class OffloadEnergyScenario(BaseScenario):
     """A device can run a model locally or send the input by radio.
 
-    Larger inputs cost more to transmit even when inference costs the same. Compare ``ratio_device``
-    with ``ratio_accelerator`` to see how counting the rest of the device changes the decision.
+    Larger inputs cost more to transmit even when inference costs the same. Compare radio energy
+    with the workload’s own estimate in ``ratio_accelerator``. For ``ratio_device``, the engine
+    estimates energy from rated power, arithmetic utilization and run time. That rating may cover
+    only part of the device.
 
     Notes
     -----
@@ -390,7 +393,7 @@ class OffloadEnergyScenario(BaseScenario):
 
     @property
     def device_energy(self) -> Quantity:
-        """Whole-device energy per input in joules.
+        """Modeled hardware energy per input in joules.
 
         Equation: batch energy / batch size.
         """
@@ -406,9 +409,9 @@ class OffloadEnergyScenario(BaseScenario):
 
     @property
     def ratio_device(self) -> float:
-        """Radio cost in equivalent device inferences.
+        """Radio cost in equivalent modeled inferences.
 
-        Equation: radio energy / device energy.
+        Equation: radio energy / modeled hardware energy.
         """
         return (self.transmit_energy / self.device_energy).to("").magnitude
 
@@ -832,8 +835,8 @@ class RepeatedWorkEnergyScenario(BaseScenario):
 class ServingCrossoverScenario(BaseScenario):
     """A deployed model answers requests every day after a one-time investment in training.
 
-    Cheaper requests delay the day serving consumes as much energy as training. Higher traffic
-    brings that day forward by the same proportion, as ``result`` shows.
+    Using less energy per request delays the day serving matches training energy. The time in
+    ``result`` varies inversely with daily traffic.
 
     Notes
     -----
@@ -876,8 +879,9 @@ class ServingCrossoverScenario(BaseScenario):
 class CascadeEnergyScenario(BaseScenario):
     """A small local model sends difficult inputs to the cloud.
 
-    Every input pays for the local pass, including those that still need a remote answer. The saving
-    in ``result`` can turn negative when too many inputs make the trip.
+    Every input pays for the local pass, including those that still need a remote answer. The
+    saving in ``result`` is relative to paying for transmission and cloud computation on every
+    input. Frequent uploads can make the cascade cost more.
 
     Notes
     -----
@@ -1182,7 +1186,8 @@ class TemporalShiftScenario(BaseScenario):
     Notes
     -----
     Equation: ``TemporalShiftModel`` computes start time in hours and net emissions in kg. Net
-    emissions = sum of energy × intensity over run intervals plus waiting emissions.
+    emissions = sum of energy × grid intensity over running and standby intervals. A delay also
+    incurs a one-time cost of ``deferral_energy`` × grid intensity at release.
 
     Assumptions: The whole run must fit in an available window.
 
@@ -1215,8 +1220,7 @@ class TemporalShiftScenario(BaseScenario):
     def result(self):
         """Start time in hours and net emissions in kg.
 
-        Equation: net emissions = sum of energy × intensity over run intervals plus waiting
-        emissions.
+        Equation: net emissions = run emissions + standby emissions + any deferral charge.
         """
         from ..solvers import TemporalShiftModel
 
@@ -1236,7 +1240,8 @@ class PeriodicInferencePowerScenario(BaseScenario):
     """A board wakes once per period to run an inference.
 
     The longer it waits, the less an improvement to inference energy changes ``average_power``.
-    Below ``crossover_duty``, waiting consumes more energy than computing.
+    Below ``crossover_duty``, waiting consumes more energy than computing. An
+    inference longer than the period has no steady state, and ``result`` raises an error.
 
     Notes
     -----
@@ -1311,12 +1316,14 @@ class PeriodicInferencePowerScenario(BaseScenario):
 
     @property
     def result(self):
-        """Mean board power in microwatts.
+        """Mean board power in microwatts for a schedule that fits the period.
 
         Equation: average power = active power × duty + idle power × idle fraction.
         """
         from ..solvers import DutyCycledPowerModel
 
+        if exceeds(self.duty, 1):
+            raise ValueError(f"inference takes {self.inference_time:.3g~P}, longer than the {self.period:~P} period")
         return DutyCycledPowerModel().solve(
             {"active": self.active_power, "idle": self.idle_power},
             {"active": self.duty, "idle": 1 - self.duty},
@@ -1341,7 +1348,7 @@ class PeriodicInferencePowerScenario(BaseScenario):
 
     @property
     def average_power(self) -> Quantity:
-        """Mean draw over a period in mW.
+        """Mean draw in mW when inference fits within the period.
 
         Equation: active contribution + idle contribution.
         """

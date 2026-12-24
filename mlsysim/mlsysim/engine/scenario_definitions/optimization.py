@@ -31,15 +31,16 @@ from mlsysim.core._rounding import at_most, ceil_count
 class AcceleratorComparison(BaseScenario):
     """A training job moves to a faster accelerator.
 
-    Compare ``peak_ratio`` with ``tdp_ratio`` to see what the extra power buys. If both rise in
-    proportion, ``efficiency_ratio`` stays flat even though the job finishes sooner.
+    Compare ``peak_ratio`` with ``tdp_ratio`` to see what the extra rated power buys. If both
+    rise in proportion, ``efficiency_ratio`` stays flat. The example uses each device's headline
+    peak, which can refer to different arithmetic formats.
 
     Notes
     -----
     Equation: Peak work per watt improves by ``peak_ratio`` / ``tdp_ratio``.
 
-    Assumptions: The same arithmetic workload runs at comparable utilization and selected precision.
-    Rated TDP supplies the power comparison.
+    Assumptions: To estimate job speedup, choose a ``precision`` both devices support and assume
+    comparable utilization. Rated TDP supplies the power comparison.
 
     Excludes: Memory limits, communication, and measured workload power.
 
@@ -100,7 +101,9 @@ class AcceleratorComparison(BaseScenario):
 
     @property
     def candidate_device_hours(self) -> float:
-        """Candidate device-hours corresponding to the scenario's baseline budget.
+        """Candidate device-hours for a supplied ``baseline_device_hours`` budget.
+
+        If the scenario has no budget, call ``equivalent_hours`` with the baseline hours.
 
         Equation: baseline device-hours / peak ratio.
         """
@@ -181,6 +184,8 @@ class ClusterTrainingTimeScenario(BaseScenario):
 
     The devices split the work, so ``training_time`` falls as their combined rate rises. At
     unchanged efficiency, adding devices saves days but leaves ``device_hours`` unchanged.
+    Supply ``tokens_per_step`` for step counts, work, time and energy, and ``hourly_price`` for
+    ``rental_cost``.
 
     Notes
     -----
@@ -194,8 +199,9 @@ class ClusterTrainingTimeScenario(BaseScenario):
 
     References
     ----------
-    Derivation: ``calc_transformer_training_flops`` converts a step's token count to work at the
-    active model size.
+    Derivation: ``calc_transformer_training_flops`` counts 6 FLOPs per active parameter per token.
+    Each weight contributes a multiply and an add in the forward pass and again for each gradient
+    (weights and inputs). This estimate omits attention between tokens and recomputation.
 
     Examples
     --------
@@ -485,13 +491,13 @@ class OffloadDeadlineScenario(BaseScenario):
 class SingleNodeInferenceScenario(BaseScenario):
     """An accelerator runs a batch of predictions.
 
-    Compare intensity with ridge to see which resource limits the batch in result. A batch that
-    shares weight reads can do more work per byte even though it takes longer to finish.
+    Compare ``intensity`` with ``ridge`` to see what limits the batch. Below the ridge, memory
+    takes longer than arithmetic. Sharing weight reads across predictions raises intensity.
 
     Notes
     -----
-    Equation: SingleNodeModel estimates inference time from the batch's arithmetic and memory
-    traffic.
+    Equation: ``SingleNodeModel`` overlaps arithmetic and memory transfers. Batch latency is
+    the longer of the two times plus overhead.
 
     Assumptions: SingleNodeModel estimates traffic for a forward pass. Optional precision and
     efficiency override its defaults.
@@ -500,8 +506,8 @@ class SingleNodeInferenceScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Dividing work by bytes and peak compute by bandwidth puts demand and capacity in
-    FLOPs per byte.
+    Derivation: Work divided by bytes gives demand in FLOPs per byte. Divide the arithmetic
+    rate after applying efficiency by bandwidth to find where the two times match.
 
     Examples
     --------
@@ -885,7 +891,7 @@ class WakeWordFleetScenario(BaseScenario):
 
     @property
     def cloud_detection_cost_per_year(self) -> Quantity:
-        """Annual cloud detection cost in USD.
+        """Cloud detection cost for the fleet in USD per year.
 
         Equation: devices × annual cloud cost per device.
         """
@@ -1390,7 +1396,7 @@ class ElasticResizeScenario(BaseScenario):
     def gpu_hours(self) -> Dict[str, float]:
         """Device-hours by policy. Step-up reserves the larger allocation during its resize pause.
 
-        Equation: sum GPUs × reserved hours across each policy's phases, including the resize pause.
+        Equation: sum GPUs × reserved hours over all phases, including the resize pause.
         """
         return {
             "start_small": self.small_gpus * self.window_h,
@@ -1418,8 +1424,9 @@ class ServingConsolidationScenario(BaseScenario):
     -----
     Equation: Saved GPUs = small model count minus the number of full tenant groups.
 
-    Assumptions: Each group fills a device. The small model count must divide evenly
-    into groups because the calculation drops any remainder.
+    Assumptions: Check that ``shared_unused`` is nonnegative before using the savings. Each
+    tenant group must fit in device memory. The small model count must divide evenly into
+    groups because the calculation drops any remainder.
 
     Excludes: Partial tenant groups, interference, latency-tail guarantees, and workspace in the
     large-model weight-only floor.
@@ -1581,8 +1588,8 @@ class ServingConsolidationScenario(BaseScenario):
 class DiurnalLendingScenario(BaseScenario):
     """Training borrows idle serving GPUs between traffic peaks.
 
-    Serving keeps a buffer for sudden demand. Only lent devices raise training capacity, so counting
-    every idle serving GPU would overstate the gain.
+    Serving keeps a buffer for sudden demand. Read ``lent`` for the GPUs training can borrow.
+    A negative result means the reservation falls short of covering average load and the buffer.
 
     Notes
     -----
@@ -1634,9 +1641,9 @@ class DiurnalLendingScenario(BaseScenario):
     def lent(self) -> int:
         """Average devices lent to training after keeping the surge buffer available.
 
-        Equation: reclaimable GPUs minus surge buffer.
+        Equation: reclaimable GPUs minus surge buffer, never below zero.
         """
-        return self.serving_reclaimable - self.surge_buffer
+        return max(0, self.serving_reclaimable - self.surge_buffer)
 
     @property
     def headroom(self) -> int:
@@ -1949,8 +1956,9 @@ class LateConstraintScenario(BaseScenario):
 class IterationBudgetScenario(BaseScenario):
     """Two teams have the same time to improve a model but different experiment speeds.
 
-    The faster team can try more ideas than it can use. Read ``final_gap`` for the difference after
-    the accuracy cap. Extra cycles stop helping once a team reaches that cap.
+    Read ``final_gap`` for the accuracy difference after both scores face the same ceiling.
+    Shorter cycles raise ``fast_possible_runs``, but only the supplied ``fast_effective_runs``
+    count toward the fast team's score. Check that these runs fit in the window.
 
     Notes
     -----
@@ -1978,10 +1986,10 @@ class IterationBudgetScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     window: Quantity  # total time available
-    slow_cycle: Quantity
+    slow_cycle: Quantity  # time per slow experiment
     slow_start: float  # initial accuracy in percent
     slow_gain: float  # percentage points per run
-    fast_cycle: Quantity
+    fast_cycle: Quantity  # time per fast experiment
     fast_start: float  # initial accuracy in percent
     fast_gain: float  # percentage points per useful run
     fast_effective_runs: int  # ideas that improve the model
@@ -2005,8 +2013,7 @@ class IterationBudgetScenario(BaseScenario):
 
     @property
     def fast_possible_runs(self) -> float:
-        """Run-equivalents permitted by the fast cycle, before limiting useful learning
-        opportunities.
+        """Fast runs that fit in the window, including fractional runs.
 
         Equation: window / fast cycle time.
         """
@@ -2053,7 +2060,7 @@ class DailyUploadScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Window share = cases × files per case × file size / (uplink rate × window duration).
+    Equation: Window share = total upload bytes / (uplink rate × window duration).
 
     Assumptions: The uplink sustains the supplied bandwidth and summaries contain one payload per
     case.
@@ -2345,7 +2352,7 @@ class KernelFusionScenario(BaseScenario):
 
     @property
     def overhead_speedup(self) -> float:
-        """Launch-overhead ratio. It is not an end-to-end execution speedup.
+        """Factor by which fusion reduces dispatch and launch time alone.
 
         Equation: separate overhead / fused overhead.
         """
@@ -2362,8 +2369,8 @@ class CompileBreakevenScenario(BaseScenario):
     -----
     Equation: Break-even count = compile time / time saved per item.
 
-    Assumptions: Steady item rates and a positive compiled speed advantage. Recompilation is charged
-    once per declared code change.
+    Assumptions: Item rates stay constant and compiled items run faster. Count every build
+    in ``recompiles``, including the initial build if it occurs during the experiment.
 
     Excludes: Warmup, cache effects, and rate changes during the experiment.
 
@@ -2445,7 +2452,7 @@ class CompileBreakevenScenario(BaseScenario):
 
     @property
     def experiment_compiled_total(self) -> Quantity:
-        """Total seconds including one compile charge per declared recompilation.
+        """Total experiment time in seconds including all charged builds.
 
         Equation: build count × compile time + compiled running time.
         """
@@ -2512,9 +2519,9 @@ class JacobianScenario(BaseScenario):
 class HostInputPipelineScenario(BaseScenario):
     """Workers prepare batches on the host and copy them to a device.
 
-    Prefetching keeps more batches ready but cannot shorten a transfer. Read ``copy_share`` to see
-    how much of a step the link alone could occupy. Raw files and prepared tensors can differ in
-    size.
+    Prefetching keeps more batches ready but cannot shorten a transfer. Read ``copy_share``
+    to compare copy time with the step budget. For the small model in the example, the copy
+    alone takes longer than the step. Raw files and prepared tensors can differ in size.
 
     Notes
     -----
@@ -2593,7 +2600,7 @@ class HostInputPipelineScenario(BaseScenario):
         return transfer_time(self.batch_bytes, self.device_memory).to("microsecond")
 
     def copy_share(self, step: str) -> float:
-        """Fraction of the named step occupied by a serial host copy.
+        """Required copy time as a multiple of the named step time.
 
         Equation: host copy time / named step time.
         """
@@ -2622,6 +2629,8 @@ class MlpTrainingStepScenario(BaseScenario):
     the work of a matrix product. The loss has a supplied cost per output score.
 
     Excludes: Cross-operator fusion, cache reuse, optimizer FLOPs, and measured utilization.
+    Biases count toward parameter storage, but the operator tables omit bias additions,
+    bias gradients and transfers of bias vectors.
 
     References
     ----------
@@ -2660,8 +2669,9 @@ class MlpTrainingStepScenario(BaseScenario):
     def op_flops(self) -> Dict[str, Quantity]:
         """Arithmetic by operator in FLOPs.
 
-        Equation: sum multiply and add counts for each matrix product and charge scalar work per
-        activation or logit.
+        Equation: count each multiply and add in a matrix product. ReLU costs one operation
+        per hidden value in each pass. Each score costs ``loss_flops_per_logit`` in the forward
+        pass and two operations for its gradient.
         """
         b, i, h, o = self.batch_size, self.input_width, self.hidden_width, self.output_width
         f = {
@@ -2681,8 +2691,10 @@ class MlpTrainingStepScenario(BaseScenario):
     def op_bytes(self) -> Dict[str, Quantity]:
         """Bytes read and written by each operator.
 
-        Equation: sum bytes read and written by each operator, including labels in the loss
-        gradient.
+        Equation: multiply the number of values read and written by their width. Each matrix
+        product reads both inputs and writes the output. ReLU reads and writes a hidden array.
+        Its backward pass also reads the saved activations. Each loss pass transfers two arrays
+        of scores or gradients. Only the backward pass adds the label bytes.
         """
         b, i, h, o = self.batch_size, self.input_width, self.hidden_width, self.output_width
         v = self._values
@@ -2830,8 +2842,9 @@ class ClusterExpansionScenario(BaseScenario):
     -----
     Equation: Break-even step speedup = original productive fraction / expanded productive fraction.
 
-    Assumptions: GPU failures are independent and constant work experiences the checkpoint solver's
-    steady-state waste.
+    Assumptions: GPUs fail independently and the work stays constant. Choose a factor that
+    gives a whole device count. Failure rates use the rounded count, but accelerator-hours
+    use the supplied factor.
 
     Excludes: Non-GPU failures, changing failure distributions, and prediction of the supplied step
     speedup.
@@ -2839,6 +2852,8 @@ class ClusterExpansionScenario(BaseScenario):
     References
     ----------
     Derivation: ``calc_mtbf_cluster`` shortens the mean time between failures as devices join.
+    A failure loses half a checkpoint interval on average. Saving more often reduces that
+    loss but spends more time writing. ``CheckpointIntervalModel`` balances the two costs.
     Divide useful work time by the fraction retained at each size.
 
     Examples
@@ -2896,7 +2911,7 @@ class ClusterExpansionScenario(BaseScenario):
     def interval(self) -> Quantity:
         """Optimal interval in seconds between checkpoints at the original size.
 
-        Equation: use the checkpoint solver's optimal interval at the original failure rate.
+        Equation: square root of twice the write time times the original mean failure interval.
         """
         return self.at(self.n_devices).result.interval
 
@@ -2904,7 +2919,7 @@ class ClusterExpansionScenario(BaseScenario):
     def expanded_interval(self) -> Quantity:
         """Optimal interval in seconds between checkpoints at the larger size.
 
-        Equation: recompute the optimal interval at the expanded failure rate.
+        Equation: square root of twice the write time times the expanded mean failure interval.
         """
         return self.at(self.expanded_devices).result.interval
 
@@ -2912,7 +2927,7 @@ class ClusterExpansionScenario(BaseScenario):
     def overhead(self) -> float:
         """Original fleet checkpoint-and-rework waste fraction.
 
-        Equation: use the checkpoint solver's wasted fraction before expansion.
+        Equation: write time / checkpoint interval + half that interval / mean time to failure.
         """
         return self.at(self.n_devices).result.waste
 
@@ -2920,7 +2935,7 @@ class ClusterExpansionScenario(BaseScenario):
     def expanded_overhead(self) -> float:
         """Expanded fleet checkpoint-and-rework waste fraction.
 
-        Equation: use the solver's wasted fraction after expansion.
+        Equation: write time / checkpoint interval + half that interval / mean time to failure.
         """
         return self.at(self.expanded_devices).result.waste
 
@@ -2958,12 +2973,11 @@ class ClusterExpansionScenario(BaseScenario):
 
     @property
     def superlinear_threshold(self) -> float:
-        """Step speedup needed for equal accelerator-hours after device-count and reliability
-        changes.
+        """Step speedup needed to keep accelerator-hours constant after the expansion.
 
-        Equation: expansion factor × break-even speedup.
+        Equation: expanded devices / original devices × break-even speedup.
         """
-        return self.factor * self.breakeven_speedup
+        return self.expanded_devices / self.n_devices * self.breakeven_speedup
 
     def run_time_change(self, step_speedup: float) -> float:
         """Fractional wall-time change for the supplied positive step speedup.
@@ -3064,9 +3078,10 @@ class ExpertWeightTrafficScenario(BaseScenario):
 class WeightReadScenario(BaseScenario):
     """A decoder reads model weights to produce the next token.
 
-    Read ``token_time`` for the cost of fetching weights and cached keys and values. Narrow weights
-    help less as the context grows. Unpacking in a separate pass adds a write and a read of the
-    wider weights.
+    Start with ``read_time`` for weights alone. Set ``context_tokens`` and ``kv_bytes_per_value``
+    to include cached keys and values in ``token_time``. Narrow weights help less as the cache
+    grows. Set ``unpacked_bytes_per_weight`` to charge a separate pass that writes and rereads
+    the wider weights in ``separate_unpack_time``.
 
     Notes
     -----
@@ -3322,8 +3337,9 @@ class ConvBnReluFusionScenario(BaseScenario):
     -----
     Equation: Traffic cut = fraction of separate kernel bytes absent from the fused convolution.
 
-    Assumptions: Batch normalization folds into dense convolution parameters and ReLU fuses before
-    the output write.
+    Assumptions: Inference uses stored means and variances, so normalization can fold into
+    the convolution. ReLU runs before the output write. All feature maps have the same size.
+    The fused kernel reads the filters without a separate charge for folded biases.
 
     Excludes: Compute work, cache hits, workspace, and measured kernel-fusion speedup.
 
@@ -3657,7 +3673,7 @@ class StagedCompressionScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Compression ratio = teacher parameter count × float width / (student parameter count ×
+    Equation: Compression ratio = teacher parameters × float width / (student parameters ×
     integer width).
 
     Assumptions: Student size, precisions, and stage accuracies are supplied inputs.
@@ -4163,9 +4179,10 @@ class PeakRatioRangeScenario(BaseScenario):
 class MatmulTileScenario(BaseScenario):
     """A matrix multiply must keep its working tiles in fast memory.
 
-    Rows of A meet columns of B to form an output tile. Larger output tiles reuse more inputs but
-    raise ``live_bytes``. Increasing the depth of each reduction step uses more space without
-    improving ``tile_intensity``.
+    Each extra output row reuses B and each extra column reuses A. Growing either dimension
+    while holding the other steady raises both ``tile_intensity`` and ``live_bytes``. A wider
+    but shorter tile can lose reuse. Deeper reduction steps take more space without improving
+    intensity.
 
     Notes
     -----
@@ -4465,7 +4482,7 @@ class MemoryRoundTripScenario(BaseScenario):
     """A layer writes a tensor to memory and the next layer reads it back.
 
     Read ``energy`` for the cost of all transfers. Keeping the intermediate on the chip can avoid
-    both transfers even when the layers still do the same arithmetic.
+    both transfers without changing the arithmetic. The example charges only a read.
 
     Notes
     -----
@@ -4514,8 +4531,9 @@ class QuantizationGridScenario(BaseScenario):
     -----
     Equation: Reconstruction = (integer code minus zero point) × scale.
 
-    Assumptions: All input values share a finite clipping range and one integer grid. The scale is
-    positive.
+    Assumptions: All values share a grid with positive spacing. Symmetric grids use the
+    larger absolute endpoint on both sides of zero. On affine grids, rounding the zero
+    point can shift both representable limits.
 
     Excludes: Learned per-channel scales and accuracy effects beyond reconstruction error.
 
@@ -4537,14 +4555,14 @@ class QuantizationGridScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     values: List[float] = []
     bits: int  # bits per integer code
-    alpha: Optional[float] = None  # lower clipping endpoint
-    beta: Optional[float] = None  # upper clipping endpoint
+    alpha: Optional[float] = None  # lower endpoint for scale selection
+    beta: Optional[float] = None  # upper endpoint for scale selection
     symmetric: bool = False
     signed: bool = False  # use signed codes on the affine grid
 
     @property
     def lo(self) -> float:
-        """Lower clipping endpoint, explicit alpha or the minimum input value.
+        """Lower endpoint used to set the scale, in input units.
 
         Equation: use alpha if supplied, otherwise the smallest input.
         """
@@ -4552,7 +4570,7 @@ class QuantizationGridScenario(BaseScenario):
 
     @property
     def hi(self) -> float:
-        """Upper clipping endpoint, explicit beta or the maximum input value.
+        """Upper endpoint used to set the scale, in input units.
 
         Equation: use beta if supplied, otherwise the largest input.
         """
@@ -4617,7 +4635,7 @@ class QuantizationGridScenario(BaseScenario):
 
     @property
     def zero_point(self) -> int:
-        """Integer code offset used to represent zero, via ``calc_zero_point``.
+        """Integer offset for zero, which can fall outside the available codes.
 
         Equation: add the rounded offset from lo to qmin for affine grids and use zero for symmetry.
         """
@@ -4672,8 +4690,8 @@ class OperationEnergyComparisonScenario(BaseScenario):
     -----
     Equation: Energy per multiply and accumulate = multiply energy + accumulator add energy.
 
-    Assumptions: Per-operation energies refer to compatible operations. One MAC includes the stated
-    multiply and accumulation add.
+    Assumptions: Supply arithmetic costs in pJ/FLOP and read energy in pJ. The registry
+    counts a multiply and its accumulation as one MAC by adding their numerical costs.
 
     Excludes: Data reuse, clock gating, and whole-device energy.
 
@@ -4702,7 +4720,7 @@ class OperationEnergyComparisonScenario(BaseScenario):
 
     @property
     def wide_mac(self) -> Quantity:
-        """Wide multiply and add cost in pJ per operation under the registry convention.
+        """Combined wide multiply and add cost in registry units of pJ/FLOP.
 
         Equation: wide multiply + wide add.
         """
@@ -4710,7 +4728,7 @@ class OperationEnergyComparisonScenario(BaseScenario):
 
     @property
     def narrow_mac(self) -> Quantity:
-        """Narrow multiply and wider add cost in pJ per operation.
+        """Combined narrow multiply and wider add cost in registry units of pJ/FLOP.
 
         Equation: narrow multiply + accumulator add.
         """
@@ -4742,8 +4760,7 @@ class OperationEnergyComparisonScenario(BaseScenario):
 
     @property
     def read_over_narrow_mac(self) -> float:
-        """Number of narrow MAC energy budgets equivalent to one memory read under the stated
-        per-operation convention.
+        """Narrow MACs that cost as much as a read under the registry's counting convention.
 
         Equation: read energy in pJ / numerical cost of a narrow MAC in pJ/FLOP.
         """
@@ -4754,8 +4771,9 @@ class QuantizedDeploymentProfileScenario(BaseScenario):
     """A team tests whether an integer model can replace a floating point model.
 
     Compare ``latency_speedup`` for individual requests with ``throughput_gain`` for large batches.
-    Faster predictions can still fail either quality check. The accuracy test uses the final score,
-    so top1_drop alone cannot decide it.
+    Accuracy measures how often the top prediction is right. Calibration error measures how
+    closely confidence matches observed correctness. The scenario checks both supplied scores.
+    A small accuracy drop alone cannot guarantee that the integer model passes.
 
     Notes
     -----

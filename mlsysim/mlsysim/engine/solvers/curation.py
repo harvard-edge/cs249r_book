@@ -226,7 +226,9 @@ class RunSplitLeakageModel(ForwardModel):
         """
         f = train_fraction
         straddle = calc_split_straddle(f, attempts)
-        majority = next(k for k in range(1, max_attempts + 1) if calc_split_straddle(f, k) > 0.5)
+        majority = next((k for k in range(1, max_attempts + 1) if calc_split_straddle(f, k) > 0.5), None)
+        if majority is None:
+            raise ValueError(f"most tasks stay whole up to {max_attempts} attempts; raise max_attempts")
         return RunSplitLeakageResult(
             whole=1 - straddle,
             straddle=straddle,

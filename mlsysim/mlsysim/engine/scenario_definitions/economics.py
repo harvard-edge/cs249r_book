@@ -674,10 +674,10 @@ class OperationalLoadScenario(BaseScenario):
     -----
     Equation: For n models, work = alerts per model × n + n ln(n) + conflict coefficient × n².
 
-    Assumptions: Common abstract work units and a capacity crossing within 1..max_models.
+    Assumptions: Work and capacity use the same units. If no count through ``max_models``
+    reaches capacity, the search raises ValueError.
 
-    Excludes: Staffing forecasts. If work never reaches capacity, the search returns the first
-    count.
+    Excludes: Staffing forecasts.
 
     References
     ----------
@@ -850,17 +850,16 @@ class RevenueRegressionScenario(BaseScenario):
     Equation: Loss is ``relative_drop*weekly_revenue*(duration/one_week)``. Shorter windows reduce
     it proportionally.
 
-    Assumptions: Constant revenue rate and a linear assumed revenue response to the metric
-    regression.
+    Assumptions: Weekly revenue and the loss fraction stay constant. Neither metric sets the loss.
 
     Excludes: Demand elasticity, recovery lag, and causal identification of the metric-revenue
     relation.
 
     References
     ----------
-    Derivation: The scenario assumes revenue falls in direct proportion to relative_drop. A constant
-    weekly revenue rate integrated over duration therefore loses relative_drop times revenue_rate
-    times duration. An earlier alert changes only the exposure window.
+    Derivation: Divide the exposure time by a week to count the weeks affected. Multiply by the
+    dollars earned in a normal week and the fraction lost. An earlier alert shortens only the
+    exposure window.
 
     Examples
     --------
@@ -872,7 +871,7 @@ class RevenueRegressionScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    weekly_revenue: Quantity  # USD per week
+    weekly_revenue: Quantity  # USD earned in a normal week
     relative_drop: float  # fraction of revenue lost while the regression lasts
     metric_before: float  # baseline score
     metric_after: float  # score during regression
@@ -1374,7 +1373,7 @@ class OwnVsRentScenario(BaseScenario):
 
     @property
     def breakeven_utilization(self) -> float:
-        """Continuous utilization where lifetime rental and ownership costs agree.
+        """Busy fraction where lifetime costs agree. Above full use, ownership cannot break even.
 
         Equation: (upfront cost / years + annual overhead) / (full rent minus variable cost at full
         use).
@@ -1927,8 +1926,9 @@ class CohortAttemptCostScenario(BaseScenario):
     -----
     Equation: CohortAttemptCostModel divides all settled charges by accepted tasks.
 
-    Assumptions: One bounded attempt per task. Every billed attempt is settled before cohort cost is
-    compared.
+    Assumptions: Each task gets one bounded attempt. Settle all bills before comparing cohorts.
+    At least one task must pass. With no successes, ``result`` raises ZeroDivisionError before
+    returning even the total bill.
 
     Excludes: Repeated retries beyond turns, outstanding charges, and observed acceptance inference.
 
@@ -1963,7 +1963,8 @@ class CohortAttemptCostScenario(BaseScenario):
     def result(self):
         """Cohort bill and cost per accepted task in USD.
 
-        Equation: (model + environment + checks + triage) / accepted tasks.
+        Equation: divide the cohort bill by accepted tasks. The bill includes model calls,
+        tools and checks for all tasks, with a separate total that adds triage for failures.
         """
         from ..solvers import CohortAttemptCostModel
 
@@ -2032,7 +2033,8 @@ class ResendCacheBillScenario(BaseScenario):
     """An agent sends its growing conversation back with each call.
 
     Old text appears on the bill repeatedly. A cache can make those reads cheaper while new text
-    still costs full price. Read ``result`` to see how much of the saving survives cache misses.
+    still costs full price. Here ``cached_fraction`` sets the share of the normal price paid on
+    a hit. Read ``result`` to see how much of the saving survives cache misses.
 
     Notes
     -----
@@ -2099,7 +2101,8 @@ class CompactionPaybackScenario(BaseScenario):
     Equation: CompactionPaybackModel compares the summary and fresh read with avoided cached reads.
 
     Assumptions: One summary replaces the prefix at the supplied turn and the declared summary
-    output cost is charged.
+    output cost is charged. All avoided reads count as cache hits, regardless of the miss
+    fraction in the nested bill.
 
     Excludes: Quality loss from compaction, repeated compactions, and provider cache implementation
     details.
@@ -2279,8 +2282,9 @@ class SpeculativeEpisodeScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Each round pays for the drafts and a verification pass. Divide that work by the
-    tokens advanced before applying the gain to model time. See
+    Derivation: Each round advances the accepted drafts plus one token from the target model.
+    In units of one target step, verification costs one step and drafting costs draft length
+    times the draft cost ratio. Divide tokens advanced by this total cost to get speedup. See
     ``mlsysim.solvers.SpeculativeEpisodeModel``.
 
     Examples
@@ -2302,7 +2306,9 @@ class SpeculativeEpisodeScenario(BaseScenario):
 
     @property
     def result(self):
-        """Model and whole-job speedup factors under each acceptance assumption.
+        """Decoding speedups and episode times in seconds for both cases.
+
+        Only the high-acceptance case also reports the whole-job speedup.
 
         Equation: episode time = unchanged time + original model time / decoding speedup.
         """
@@ -2511,7 +2517,7 @@ class DedicatedBreakEvenScenario(BaseScenario):
 
     The API bills for input as well as output. Cached prompts lower the API bill and can push the
     crossover to a higher load. Check ``result`` for the load fraction needed to cover the hourly
-    reservation.
+    reservation. Here ``cached_fraction`` is the share of input tokens that hit the cache.
 
     Notes
     -----
@@ -2575,6 +2581,9 @@ class DedicatedBreakEvenScenario(BaseScenario):
         """Break-even load fraction and hourly costs in USD.
 
         Equation: break-even load = reservation per hour / savings at full throughput before rent.
+        A negative crossing means local usage alone costs more than the API. A crossing above
+        full load requires more throughput than the machines can deliver. Equal unit costs
+        leave no savings to pay rent and raise ZeroDivisionError.
         """
         from ..solvers import DedicatedBreakEvenModel
 
@@ -2797,8 +2806,9 @@ class WorkloadLeverScenario(BaseScenario):
     Equation: WorkloadLeverModel divides expected attempt cost by acceptance probability after each
     change.
 
-    Assumptions: Input workloads declare acceptance and additive USD terms. Cached bills and token
-    multiples expand under one tariff.
+    Assumptions: Each workload supplies its acceptance probability and costs in USD. Only chat
+    multiples use this scenario's prices. A nested bill uses its own prices, and an explicit
+    model charge enters the sum directly.
 
     Excludes: Interactions between workload levers or empirical prediction of acceptance
     improvement.
@@ -2848,9 +2858,9 @@ class WorkloadLeverScenario(BaseScenario):
 
     @property
     def result(self):
-        """Savings in USD per accepted task for each workload.
+        """Baseline USD per accepted task and fractional savings for each workload.
 
-        Equation: saving = original cost per success minus cost per success after the change.
+        Equation: fraction saved = one minus new cost per acceptance / original cost per acceptance.
         """
         from ..solvers import WorkloadLeverModel
 
@@ -2910,8 +2920,8 @@ class ServiceLifecycleCostScenario(BaseScenario):
     final_run_time: Quantity  # GPU-hours per cycle
     cycles: int
     years: int
-    operations_annual: Dict[str, Quantity]  # USD per year by item
-    carbon_per_gpu_hour: Quantity  # kg per GPU-hour
+    operations_annual: Dict[str, Quantity]  # USD spent on each item in one year
+    carbon_per_gpu_hour: Quantity  # mass in kg emitted during one GPU-hour
     serving_cut: float = 0.0  # fraction of inference work saved
     training_cut: float = 0.0  # fraction of training work saved
 
@@ -3091,7 +3101,7 @@ class ServiceLifecycleCostScenario(BaseScenario):
     def training_carbon(self) -> Quantity:
         """Training emissions in kg.
 
-        Equation: GPU-hours per cycle × cycles × kg per GPU-hour.
+        Equation: count of GPU-hours per cycle × cycles × mass emitted in one GPU-hour.
         """
         return (self.cycle_gpu_hours.to("hour").magnitude * self.cycles * self.carbon_per_gpu_hour).to("kg")
 
@@ -3099,7 +3109,7 @@ class ServiceLifecycleCostScenario(BaseScenario):
     def inference_carbon(self) -> Quantity:
         """Serving emissions in kg.
 
-        Equation: lifetime inference GPU-hours × kg per GPU-hour.
+        Equation: count of lifetime inference GPU-hours × mass emitted in one GPU-hour.
         """
         return (self.inference_gpu_hours.to("hour").magnitude * self.carbon_per_gpu_hour).to("kg")
 

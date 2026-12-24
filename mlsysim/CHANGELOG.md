@@ -217,6 +217,10 @@ These corrections change results.
 - `calc_zero_failure_mission_count` counts missions from their total exposure
   under a constant hazard rate. Its rare-event approximation asked for one
   mission too few in some plans: 299 instead of 300 at 0.01 failures per hour.
+- Scenarios report no capacity instead of a negative count: the largest batch under a
+  deadline or in memory, and the GPUs lent to training. `ClusterExpansionScenario` bases
+  its speedup target on whole devices. An inference longer than its period, and a ring
+  whose vectors do not match its workers, raise an error.
 - `calc_scurve_rest_to_rest_time` says that a move which just reaches its
   acceleration limit reaches it.
 - `calc_accumulator_headroom` stops at the largest signed sum. It counted one

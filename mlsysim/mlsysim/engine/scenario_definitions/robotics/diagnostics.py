@@ -13,14 +13,15 @@ from .stopping import StoppingBudgetScenario
 class OnsetTrialScenario(BaseScenario):
     """A braking trial starts slowing down after a recorded delay.
 
-    Every extra moment before onset costs distance at the approach speed. A trial can finish
-    inside the line and still miss the onset deadline. Check ``result.distance_margin``
-    alongside the time margin.
+    Each moment before braking costs distance at the approach speed. The reference budget
+    includes reserved clearance, so a late onset can still leave a positive
+    ``result.distance_margin``. To find the gap to the stop line, subtract trial travel from
+    actual site clearance.
 
     Notes
     -----
-    Equation: subtract speed times observed delay and subsequent braking travel from the
-    reference distance.
+    Equation: trial travel equals approach speed times observed delay plus braking travel,
+    including the jerk ramp. Subtract trial travel from the reference stop’s required distance.
 
     Assumptions: Braking travel stays the same as onset varies.
 
@@ -60,8 +61,8 @@ class OnsetTrialScenario(BaseScenario):
     def result(self):
         """Onset margin in ms and distance margin in mm.
 
-        Equation: subtract speed times observed delay and subsequent braking travel from the
-        reference distance.
+        Equation: subtract observed onset from allowed onset and trial travel from the reference
+        distance including reserves.
         """
         from ...solvers import OnsetTrialModel
 
@@ -148,6 +149,9 @@ class ExponentialRareEventScenario(BaseScenario):
     Notes
     -----
     Equation: for threshold t and mean delay m, the failure probability is exp(−t/m).
+    Importance sampling draws long delays more often and weights them to recover the original
+    probability. Divide the weighted estimate’s relative variance per draw by the squared
+    relative error target to estimate the number of draws.
 
     Assumptions: Delays follow an exponential distribution.
 
@@ -208,8 +212,10 @@ class DiagnosticCoverageScenario(BaseScenario):
 
     Notes
     -----
-    Equation: the allowed missed fraction equals the target rate divided by the sum of fault
-    rates.
+    Equation: divide the target rate by the sum of fault rates to get the allowed missed
+    fraction. Its complement is required coverage c. At that coverage the probability of
+    catching all n faults is c raised to n. Choose the smallest n that makes this probability at
+    most one minus the requested confidence.
 
     Assumptions: Independent trials detect every injected fault in the demonstration.
 
@@ -239,8 +245,7 @@ class DiagnosticCoverageScenario(BaseScenario):
     def result(self):
         """Required detection fraction and fault injection counts.
 
-        Equation: the allowed missed fraction equals the target rate divided by the sum of fault
-        rates.
+        Equation: round up log(1 − confidence) / log(required coverage) for the injection count.
         """
         from ...solvers import DiagnosticCoverageModel
 

@@ -1,6 +1,6 @@
 """How training data moves, what it costs, and which examples earn their place.
 
-Start with DataStallScenario. A batch must arrive before the accelerator can use it.
+Start with ``DataStallScenario``. A batch must arrive before the accelerator can use it.
 The storage, cache, decoding and prefetch cases trace that wait back to its source.
 Checkpoint and billing cases follow the bytes that leave the training job.
 
@@ -37,7 +37,7 @@ class StorageFootprintScenario(BaseScenario):
     References
     ----------
     Derivation: ``StorageFootprintModel`` computes checkpoint traffic and retained storage in bytes.
-    Count every write but only archived copies toward retention.
+    Every save adds traffic. The archive holds the retained saves, compressed source and corpus.
 
     Examples
     --------
@@ -245,8 +245,8 @@ class DataStallScenario(BaseScenario):
 
     References
     ----------
-    Derivation: ``DataStallModel`` computes batch times in milliseconds and fractions spent waiting
-    for input. The next step needs both the current computation and the next batch to finish.
+    Derivation: ``DataStallModel`` computes batch times in the input time units and the fraction
+    spent waiting. The next step needs both the current computation and the next batch to finish.
 
     Examples
     --------
@@ -465,7 +465,8 @@ class ObjectStorageBillScenario(BaseScenario):
     -----
     Equation: egress cost = dataset bytes × complete reads × price per transferred byte.
 
-    Assumptions: Each pass reads every file.
+    Assumptions: Only egress scales with the number of reads. Requests cover one pass over
+    the files, and retrieval and restore costs cover one recovery.
 
     Excludes: Partial reads and negotiated discounts.
 
@@ -525,7 +526,8 @@ class StreamVsStageScenario(BaseScenario):
     -----
     Equation: streamed bytes per run = epochs × dataset bytes, staged transfer = dataset bytes.
 
-    Assumptions: Each run starts with an empty local copy.
+    Assumptions: Each run copies the dataset again. Local storage accrues rent all year,
+    even between runs.
 
     Excludes: Partial caching and staging delays.
 
@@ -626,21 +628,21 @@ class UtilizationLossScenario(BaseScenario):
 class SyntheticFootprintScenario(BaseScenario):
     """Generated samples carry a record of how they were made.
 
-    Each verification pass reads that record along with the sample. In ``result`` the read traffic
-    grows with every check even though the stored copy stays the same size.
+    The record takes space on disk, but verification reads only the samples. In ``result``, more
+    checks increase traffic without increasing stored size.
 
     Notes
     -----
-    Equation: stored bytes = payload × (one + provenance fraction).
+    Equation: stored bytes = payload + metadata. Verification reads = passes × payload bytes.
 
-    Assumptions: Every check reads the complete stored data.
+    Assumptions: Every check reads the entire payload and skips the provenance record.
 
     Excludes: Retries and extra copies of verified output.
 
     References
     ----------
     Derivation: ``SyntheticFootprintModel`` computes stored size and verification traffic in bytes.
-    Each verification pass adds a full read to the initial write.
+    Total traffic adds the initial write to all payload reads.
 
     Examples
     --------
@@ -660,7 +662,7 @@ class SyntheticFootprintScenario(BaseScenario):
     def result(self):
         """Stored size and verification traffic in bytes.
 
-        Equation: stored bytes = payload × (one + provenance fraction).
+        Equation: stored bytes = payload + metadata. Verification reads = passes × payload bytes.
         """
         from ..solvers import SyntheticFootprintModel
 
@@ -1335,9 +1337,9 @@ class DesignTradeoffScenario(BaseScenario):
 class AcceleratorInputFeedScenario(BaseScenario):
     """A host must keep a group of accelerators supplied with samples.
 
-    Storage carries compressed bytes while decoding expands each sample. Compare ``demand`` on
-    either side of the decoder with ``feeding_loss``. A faster disk cannot overcome a slower
-    interconnect.
+    Decoding expands each sample. Compare encoded ``demand`` with storage bandwidth and decoded
+    demand with interconnect bandwidth when decoding happens between the links. Either link can
+    starve the accelerators.
 
     Notes
     -----
@@ -1351,7 +1353,8 @@ class AcceleratorInputFeedScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Count the bytes that actually travel on each link.
+    Derivation: ``DataModel`` compares a single byte rate with both links. Use ``feeding_loss``
+    when both carry the same representation.
 
     Examples
     --------
@@ -1466,7 +1469,7 @@ class AcceleratorInputFeedScenario(BaseScenario):
         return (self.decoded_sample / self.encoded_sample).to("").magnitude
 
     def feeding_loss(self, decoded: bool = False) -> float:
-        """Fraction of throughput lost to storage or the interconnect in ``DataModel``.
+        """Fraction of throughput lost when both links carry encoded or both carry decoded data.
 
         Equation: unmet demand / demand, with the slower of storage and interconnect setting supply.
         """
@@ -1952,7 +1955,7 @@ class AllocationGrowthScenario(BaseScenario):
 
     Notes
     -----
-    Equation: allocation multiple = compute multiple raised to the allocation exponent.
+    Equation: fractional growth = (compute multiple raised to the allocation exponent) − one.
 
     Assumptions: A positive compute multiple scales an allocation by the supplied power-law
     exponent.
@@ -1974,14 +1977,14 @@ class AllocationGrowthScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    compute_multiple: float
+    compute_multiple: float  # new compute budget divided by the original budget
     exponent: float
 
     @property
     def growth(self) -> float:
-        """Allocation after scaling as a multiple of the original allocation.
+        """Fractional change in allocation relative to its original size.
 
-        Equation: compute multiple raised to the scaling exponent.
+        Equation: (compute multiple raised to the scaling exponent) − one.
         """
         from ...physics.scaling import calc_allocation_growth
 
@@ -2081,8 +2084,10 @@ class MinHashBandingScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Multiply independent row match probabilities and count matching bands in
-    expectation.
+    Derivation: Jaccard similarity is the size of the intersection of two feature sets divided by
+    the size of their union. It equals the chance that a MinHash row matches. Multiply those
+    probabilities across rows to get the chance that a whole band matches. Multiplying by the band
+    count gives the expected number of matching bands.
 
     Examples
     --------
@@ -2625,7 +2630,7 @@ class DataEchoingScenario(BaseScenario):
 
     @property
     def run_time(self) -> Quantity:
-        """Training duration in seconds at the host preparation rate.
+        """Training duration in the time unit of the host rate.
 
         Equation: epochs × examples / host rate.
         """
@@ -2633,7 +2638,7 @@ class DataEchoingScenario(BaseScenario):
 
     @property
     def echoed_rate(self) -> Quantity:
-        """Sample presentations per second with reuse.
+        """Sample presentations per unit time at the slower stage after reuse.
 
         Equation: min(host rate × echo factor, device rate).
         """
@@ -2641,7 +2646,7 @@ class DataEchoingScenario(BaseScenario):
 
     @property
     def echoed_run_time(self) -> Quantity:
-        """Training duration in seconds with sample reuse.
+        """Training duration in the time unit of the limiting rate after reuse.
 
         Equation: epochs × examples / echoed rate.
         """
@@ -2803,7 +2808,9 @@ class CurriculumScheduleScenario(BaseScenario):
     -----
     Equation: warmup share = average of the first and last fractions served.
 
-    Assumptions: Epoch counts are supplied and warmup epoch j uses j/W of a full dataset.
+    Assumptions: For a warmup of W epochs, epoch j uses j/W of the data, starting with j equal to
+    one. Both warmup properties need a positive ``warmup_epochs``. Only ``epoch_reduction`` can
+    omit it.
 
     Excludes: Predicting curriculum convergence, fractional-epoch scheduling, and data-selection
     overhead.
@@ -2855,8 +2862,8 @@ class CurriculumScheduleScenario(BaseScenario):
 class ActiveLearningRoundsScenario(BaseScenario):
     """A learner repeatedly chooses new examples to label.
 
-    Each round saves labels only if the better choices offset the cost of scoring. Read ``roi``
-    relative to active spending. A smaller label count can still produce a loss.
+    The schedule sets the label count. Buying fewer labels saves money only when those savings
+    cover the cost of scoring candidates. The ``roi`` compares net savings with active spending.
 
     Notes
     -----
@@ -3508,7 +3515,9 @@ class RunSplitLeakageScenario(BaseScenario):
     -----
     Equation: overlap probability = one − probability all train − probability all test.
 
-    Assumptions: Each attempt draws its split independently.
+    Assumptions: Each attempt draws its split independently. The solver also searches for
+    the first attempt count where overlap exceeds half. If the split is too uneven to reach
+    that point within the search limit, ``result`` raises ``StopIteration``.
 
     Excludes: Grouped splits and related tasks.
 
@@ -3528,8 +3537,8 @@ class RunSplitLeakageScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    attempts: int
-    train_fraction: float
+    attempts: int  # independent runs per task
+    train_fraction: float  # probability of assigning a run to training
     tasks: Optional[int] = None
 
     @property
@@ -3598,7 +3607,8 @@ class CorpusDenominatorsScenario(BaseScenario):
     -----
     Equation: class target share = class target tokens / total target tokens.
 
-    Assumptions: Each class has constant lengths per record.
+    Assumptions: Each class has constant lengths per record. Only ``admitted_stored_share``
+    divides by stored tokens in admitted classes. All other shares use the entire corpus.
 
     Excludes: Token weighting and repeated sampling.
 
@@ -3621,7 +3631,7 @@ class CorpusDenominatorsScenario(BaseScenario):
     # record count, stored tokens and target tokens per record
     classes: Dict[str, Tuple[int, Quantity, Quantity]]
     focus: str  # class whose shares are compared
-    admitted: List[str]  # classes admitted to training
+    admitted: List[str]  # classes in the restricted storage denominator
 
     @property
     def result(self):

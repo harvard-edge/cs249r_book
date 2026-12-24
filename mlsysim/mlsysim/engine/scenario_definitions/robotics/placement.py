@@ -18,8 +18,10 @@ class SharedDramReadScenario(BaseScenario):
 
     Notes
     -----
-    Equation: each transfer costs bytes divided by bandwidth plus row switches times switch
-    delay.
+    Equation: divide queued camera, model and telemetry bytes by bandwidth and add row-switch
+    delays. The snapshot then takes its own bytes divided by bandwidth. The sensing check
+    compares the loaded read alone with the sensing allowance. The execution checks add it to
+    sensing and computation.
 
     Assumptions: The selected channel bandwidth and row-switch penalty apply to known competing
     backlogs.
@@ -46,7 +48,7 @@ class SharedDramReadScenario(BaseScenario):
     memory_tech: Any  # MemoryTier: t_rp, t_rcd, channel_width
     sense: Quantity  # the tick's sense allowance (the snapshot read happens here)
     compute_after_sense: Quantity  # constraint check and drive-frame staging
-    tile_bytes: int
+    tile_bytes: int  # model data queued ahead of the snapshot
     camera_bytes: int
     telemetry_bytes: int
     snapshot_bytes: int
@@ -80,7 +82,7 @@ class SharedDramReadScenario(BaseScenario):
 
     @property
     def bandwidth(self) -> Quantity:
-        """Available transfer rate in bytes per second.
+        """Available transfer rate in the hardware specification’s bandwidth units.
 
         Equation: use total bandwidth or divide it by channel count for a single channel.
         """
@@ -91,8 +93,8 @@ class SharedDramReadScenario(BaseScenario):
     def result(self):
         """Loaded read time in microseconds and deadline comparison.
 
-        Equation: each transfer costs bytes divided by bandwidth plus row switches times switch
-        delay.
+        Equation: loaded read = backlog transfer time + backlog row-switch delays + snapshot
+        transfer time.
         """
         from ...solvers import SharedDramReadModel
 

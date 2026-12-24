@@ -32,8 +32,10 @@ from mlsysim.core._rounding import at_most, ceil_count, floor_count
 class DecodeScenario(BaseScenario):
     """A batch of requests generates its next tokens together.
 
-    Each request adds arithmetic, but the batch shares a read of the weights. Look at ``result`` to
-    see which takes longer. Splitting the weights across devices shortens both times.
+    Each request adds arithmetic, but the batch shares a read of the weights. Compare
+    ``result.compute_time`` with ``result.memory_time``. Splitting the weights across devices
+    shortens both times. The solver skips the capacity check, and the example's weights
+    exceed the memory of a single H100.
 
     Notes
     -----
@@ -86,9 +88,10 @@ class DecodeScenario(BaseScenario):
 class ServingScenario(BaseScenario):
     """One accelerator reads a prompt and then generates the answer.
 
-    The prompt gives the chip many tokens to process together. During generation it may spend most
-    of each step reading weights. Compare the first-token time and the gap between tokens in
-    ``result``.
+    The chip processes many prompt tokens together. During generation it can spend most of
+    each step reading weights. Check ``result.feasible`` before comparing time to first token
+    with the gap between tokens. The example exceeds device memory, so its times describe
+    what the chip could do if it had room for the model and cache.
 
     Notes
     -----
@@ -137,9 +140,14 @@ class QueueWaitScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Mean wait divided by mean service time equals load factor times variability factor.
+    Equation: Mean wait in service-time units equals the busy fraction divided by the idle
+    fraction, times the variability factor. Long jobs occupy the server longer, so arrivals
+    encounter them more often and wait longer when they do. That gives service time its squared
+    weight. Only spare capacity can clear the backlog.
 
-    Assumptions: Poisson arrivals and independent service times below saturation.
+    Assumptions: The server takes requests in arrival order and stays below saturation.
+    Arrivals are Poisson. Service times are independent draws from the same distribution
+    with finite variance.
 
     Excludes: Priority scheduling and parallel servers.
 
@@ -158,7 +166,7 @@ class QueueWaitScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     utilization: float
-    service_cv: float  # coefficient of variation of job duration
+    service_cv: float  # standard deviation of service time divided by its mean
 
     @property
     def load_factor(self) -> float:
@@ -262,9 +270,10 @@ class SchedulingSnapshotScenario(BaseScenario):
 
     @property
     def partial_hold_ceiling(self) -> float:
-        """Best complete share if every partial group fills.
+        """Upper bound on the share in complete groups at the current assignment.
 
-        Equation: complete share plus incomplete share.
+        Equation: complete share plus incomplete share equals the assigned share.
+        Reaching it requires regrouping all assigned devices without adding any.
         """
         return self.scheduling_goodput + self.incomplete_gang_share
 
@@ -273,8 +282,8 @@ class RuntimeGoodputScenario(BaseScenario):
     """A training job loses time to interruptions and slow input.
 
     Larger jobs expose more devices to failure, while the input wait stays the same in the sweep.
-    Read ``result`` for the fraction of held time that produces lasting work. Use ``crossover`` to
-    find where interruptions cost more than input stalls.
+    Read ``result.runtime_goodput`` for the fraction of held time that produces lasting work.
+    Use ``crossover`` to find where checkpointing, lost work and recovery outweigh input stalls.
 
     Notes
     -----
@@ -352,9 +361,10 @@ class RuntimeGoodputScenario(BaseScenario):
         return {n: self.at(n).result for n in sizes}
 
     def crossover(self, step: int) -> int:
-        """First sampled device count where interruption costs exceed input wait.
+        """First sampled device count where failure-related losses exceed input wait.
 
-        Equation: advance by the given step while failure cost stays at or below input wait.
+        Equation: increase the device count by step until checkpointing, rework and recovery
+        together exceed input wait. Startup and forced preemption do not enter this comparison.
         """
         if isinstance(step, bool) or not isinstance(step, Integral) or step <= 0:
             raise ValueError("step must be a positive integer number of devices")
@@ -1274,12 +1284,14 @@ class PagedAllocationScenario(BaseScenario):
 
     Notes
     -----
-    Equation: PagedAllocationModel compares the cache budget divided by reserved bytes with capacity
-    under block allocation.
+    Equation: PagedAllocationModel divides the cache budget by bytes per request under each
+    policy. A reservation covers the maximum length. For paging, add the probabilities that
+    a request needs each successive block to get the expected block count.
 
-    Assumptions: The mean final length represents demand.
+    Assumptions: Final lengths follow a capped exponential distribution fitted to the mean.
+    Even when the mean fills whole blocks, individual requests can leave a block partly empty.
 
-    Excludes: Allocator latency and a distribution of reply lengths.
+    Excludes: Allocator latency and other length distributions.
 
     References
     ----------
@@ -1361,17 +1373,19 @@ class KvForkCopyScenario(BaseScenario):
 class PrefixRebuildScenario(BaseScenario):
     """A server has lost the cached opening of a prompt.
 
-    Rebuilding the opening takes arithmetic across the entire prefix. Compare that time with the
-    cost of processing only the suffix in ``result``. On a hit, reading the weights can take longer
-    than the suffix arithmetic.
+    Rebuilding the prefix costs both dense arithmetic and causal attention. On a cache hit,
+    the server still reads the weights, which can take longer than the new text's dense
+    arithmetic. Compare the two paths in ``result.rebuild_over_hit``.
 
     Notes
     -----
-    Equation: PrefixRebuildModel divides prompt arithmetic by the node's sustained arithmetic rate.
+    Equation: PrefixRebuildModel divides prefix work by sustained compute rate. For a hit,
+    it takes the longer of the weight read and the suffix's dense computation.
 
     Assumptions: The node sustains the specified fraction of peak.
 
-    Excludes: Cache lookup and queueing delays.
+    Excludes: Weight reads during rebuild, cache lookup and queueing. The hit estimate
+    omits attention and cache reads for new tokens, so it can be low for long prefixes.
 
     References
     ----------
@@ -1411,9 +1425,9 @@ class PrefixRebuildScenario(BaseScenario):
 class ChunkedPrefillScenario(BaseScenario):
     """A long prompt arrives while other users are reading generated text.
 
-    Processing the whole prompt delays their next token. In ``result``, compare that gap with the
-    gap when the server alternates chunks and decode steps. Smaller chunks give readers more turns
-    but can require more weight reads.
+    Processing the whole prompt delays their next token. Compare that gap in ``result``
+    with a step that processes a prompt chunk and the active decode tokens together.
+    Smaller chunks deliver tokens more often but can require more reads of the weights.
 
     Notes
     -----
@@ -1579,7 +1593,9 @@ class DecodeBudgetScenario(BaseScenario):
     -----
     Equation: Sum the revised intervals and compare with shard bytes divided by bandwidth.
 
-    Assumptions: The proposed cuts apply to separate intervals.
+    Assumptions: Give nonoverlapping time shares in order of matrix multiplication,
+    attention, elementwise operations, all-reduce and launch overhead. The cuts follow
+    positions in ``baseline_shares`` regardless of the labels in ``intervals``.
 
     Excludes: Evidence that the proposed cuts are attainable.
 
@@ -1785,7 +1801,8 @@ class WeightedRoutingScenario(BaseScenario):
     """A router sends traffic to servers of different speeds.
 
     Equal request counts can overload slow servers while faster ones sit idle. Read ``utilization``
-    for the load under capacity weighting. Each server then uses the same fraction of its capacity.
+    for the ratio of offered load to capacity. Weighting equalizes this ratio across servers.
+    A ratio above one means the queue grows as long as that load persists.
 
     Notes
     -----
@@ -1830,7 +1847,7 @@ class WeightedRoutingScenario(BaseScenario):
         return self.capacity[pool] / self.total_capacity
 
     def utilization(self, pool: str) -> float:
-        """Busy fraction under weighted routing.
+        """Offered load as a multiple of server capacity under weighted routing.
 
         Equation: offered rate × server weight / server capacity.
         """
@@ -1845,7 +1862,7 @@ class WeightedRoutingScenario(BaseScenario):
         return self.offered / sum(self.servers.values())
 
     def equal_split_utilization(self, pool: str) -> float:
-        """Busy fraction under uniform routing.
+        """Offered load as a multiple of server capacity under uniform routing.
 
         Equation: equal load / server capacity.
         """
@@ -2207,7 +2224,7 @@ class FixedBatchScheduleScenario(BaseScenario):
         return sum(self.all_lengths)
 
     def request_level_spans(self) -> List[tuple]:
-        """Start and end iterations when groups run together.
+        """Start and end iterations when the waiting group starts after the initial group ends.
 
         Equation: start the waiting group at the longest initial output and add each reply length to
         its start.
@@ -2249,7 +2266,7 @@ class FixedBatchScheduleScenario(BaseScenario):
 
     @property
     def request_level_utilization(self) -> float:
-        """Busy fraction when groups run together.
+        """Fraction of slot iterations busy when groups run in sequence.
 
         Equation: useful iterations / (initial width × group schedule duration).
         """
@@ -2399,9 +2416,10 @@ class KvBlockSharingScenario(BaseScenario):
 class KvResidencyArchetypeScenario(BaseScenario):
     """A service handles conversations that share text and pause for tools.
 
-    Sharing the opening increases capacity, while keeping idle conversations resident slows
-    turnover. Read ``result`` to compare turn rates. Releasing memory during a wait can add work
-    when the user returns.
+    Sharing the opening makes room for more conversations. Holding cache space during a
+    tool call slows turnover. In ``result``, the released rates count only generation time
+    against each slot. Check the separate reload and recomputation times to see what a
+    returning user may have to wait for.
 
     Notes
     -----
@@ -2651,10 +2669,11 @@ class TransformerBlockScenario(BaseScenario):
 
     @property
     def exact_parameters(self) -> int:
-        """Parameter count for the classic decoder layout.
+        """Parameter count for a GPT-style decoder with a shared input and output token table.
 
-        Equation: count query, key, value and output maps, both feed-forward maps, biases and
-        normalizations, then add token and position tables and final normalization.
+        Equation: count full-width query, key, value and output maps regardless of
+        ``attention_projections``. Include both feed-forward maps, biases and affine layer
+        normalizations in each block. Add the token table, learned positions and final norm.
         """
         d, f = self.width, self.ffn_multiple
         per_block = (d * 3 * d + 3 * d) + (d * d + d) + (d * f * d + f * d) + (f * d * d + d) + 2 * (2 * d)
@@ -2807,9 +2826,12 @@ class TransformerBlockScenario(BaseScenario):
 
     @property
     def six_p_step_flops(self) -> Quantity:
-        """Training TFLOPs from the parameter rule.
+        """Approximate training work in TFLOPs from active parameters.
 
-        Equation: training work per token × batch size × context length.
+        Equation: each active weight costs a multiply and an add per token on the forward
+        pass. Backpropagation repeats that much work for weight gradients and again for
+        input gradients. Multiply the resulting six FLOPs by active parameters, batch size
+        and context length. This omits attention products between token pairs.
         """
         from ...physics.transformer import calc_transformer_training_flops
 
@@ -3098,9 +3120,11 @@ class ContextMemoryCrossingScenario(BaseScenario):
 
     @property
     def score_crossing(self) -> float:
-        """Tokens where one layer's scores fill memory.
+        """Sequence length in tokens where one layer's scores fill modeled device memory.
 
-        Equation: square root of device bytes / bytes per pair, with the quotient under the root.
+        Equation: take the square root of (device bytes / score bytes per token pair).
+        This uses ``hardware.memory.capacity``. The advertised capacity used by
+        ``MaterializedScoresScenario`` can differ.
         """
         return _math.sqrt((self.hardware.memory.capacity / self.score_bytes_per_pair).to("").magnitude)
 
@@ -3534,8 +3558,9 @@ class MM1CapacityPlanScenario(BaseScenario):
 class MM1ServiceSpeedupScenario(BaseScenario):
     """A server gets faster while traffic stays the same.
 
-    Each request finishes sooner and leaves a shorter line behind it. Compare ``time_gain`` with
-    ``service_gain``. Near saturation the drop in waiting time can dominate the improvement.
+    At the same arrival rate, faster service cuts both mean service time and mean wait.
+    Compare ``time_gain`` with ``service_gain``. Near saturation, most of the savings can come
+    from shorter queues.
 
     Notes
     -----
@@ -3849,7 +3874,8 @@ class BatchCapChoiceScenario(BaseScenario):
     -----
     Equation: Compare full batch rates and average the remaining arrivals needed by each position.
 
-    Assumptions: Arrivals have a steady mean rate.
+    Assumptions: Each gap within a batch averages the reciprocal of the arrival rate.
+    Requests arriving in full batches skip that wait even at the same long-run rate.
 
     Excludes: Timeouts and a backlog of ready batches.
 
@@ -4099,12 +4125,10 @@ def _batch_floor(estimate: float, budget: Quantity, required: Callable[[int], Qu
     Inverting the step equation can leave an exact fit just below an integer.
     A direct comparison distinguishes equality from a slightly smaller budget.
     """
-    candidate = round(estimate)
-    if candidate < 0:
-        return floor_count(estimate)
+    candidate = max(0, round(estimate))
     if required(candidate).m_as(budget.units) <= budget.magnitude:
         return candidate
-    return candidate - 1
+    return max(0, candidate - 1)
 
 
 class KvDecodeBatchScenario(BaseScenario):
@@ -4222,6 +4246,7 @@ class KvDecodeBatchScenario(BaseScenario):
 
         Equation: round down (deadline × bandwidth minus weights) / cache per sequence, checking
         exact fits.
+        Zero means that not even one request meets the deadline.
         """
         estimate = ((tpot * self.bandwidth - self.weights) / self.kv_per_sequence).m_as("")
         return _batch_floor(estimate, tpot, self.step_time)
@@ -4231,6 +4256,7 @@ class KvDecodeBatchScenario(BaseScenario):
         """Whole batch limit in memory.
 
         Equation: round down (capacity minus weights) / cache per sequence, checking exact fits.
+        Zero means that not even one request fits.
         """
         capacity = self.hardware.memory.capacity
         estimate = ((capacity - self.weights) / self.kv_per_sequence).m_as("")
@@ -4273,18 +4299,21 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     """A chat service runs on one accelerator.
 
     Processing prompts limits how fast requests enter, while cache space limits how many can stay.
-    In the example, the cache could turn over 1,304.88 requests per second, but prefill admits only
-    10 per second. The lower rate sets ``request_rate``. The first output arrives with prefill, so
-    only the gaps between outputs add decode time.
+    In the example, cache turnover allows 1,304.88 requests per second, but prefill admits
+    only 10 per second. The lower rate sets ``request_rate``.
+    The first output arrives with prefill, so only gaps between outputs add decode time.
+    Long replies can demand more decode bandwidth than the chip provides at that rate.
 
     Notes
     -----
     Equation: Take the smaller of prompt throughput divided by prompt length and resident requests
     divided by request duration.
 
-    Assumptions: Decode uses the final context size throughout and the cache reserve is supplied.
+    Assumptions: Each decode step reads the final context. Choose a cache reserve that
+    fits after weights and runtime allocations.
 
-    Excludes: Queueing and changes in speed with batch size.
+    Excludes: Queueing, changes in speed with batch size and competition for compute and
+    bandwidth across requests and phases.
 
     References
     ----------
@@ -4342,7 +4371,8 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     def ttft(self) -> Quantity:
         """Milliseconds to first output.
 
-        Equation: use ServingModel on the prompt alone.
+        Equation: ServingModel takes the slower of prompt arithmetic and memory transfer
+        before adding overhead.
         """
         return self._serve(self.prompt_tokens).ttft.to("ms")
 
@@ -4350,7 +4380,7 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     def weights(self) -> Quantity:
         """Resident weights in GB.
 
-        Equation: use the weight footprint from ServingModel at full length.
+        Equation: ServingModel multiplies stored parameters by bytes per weight.
         """
         return self._serve(self.total_tokens).model_weights_size
 
@@ -4431,9 +4461,10 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def resident_requests(self) -> int:
-        """Whole requests that fit.
+        """Whole requests that fit in the supplied cache reserve.
 
         Equation: round down token slots / total tokens per request.
+        The reserve is not checked against ``remaining_memory``.
         """
         return self.kv_capacity_tokens // self.total_tokens
 
@@ -4449,7 +4480,9 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     def prefill_request_rate(self) -> Quantity:
         """Requests admitted per second by prefill.
 
-        Equation: prompt token rate / prompt length.
+        Equation: supplied prompt tokens per second / tokens per prompt. Choose the rate
+        for the intended batch and hardware. Changing ``prefill_efficiency`` changes the
+        first-token estimate but leaves this input alone.
         """
         return (self.prefill_rate / self.prompt_tokens).to("1/second")
 
@@ -4465,15 +4498,16 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def request_rate(self) -> Quantity:
-        """Requests per second the service can sustain.
+        """Upper bound in requests per second from prompt processing and cache occupancy.
 
         Equation: lower of prefill and turnover rates.
+        Neither rate checks the work of decoding all active requests.
         """
         return min(self.prefill_request_rate, self.residency_request_rate)
 
     @property
     def tokens_per_hour(self) -> float:
-        """Prompt and output tokens per hour.
+        """Prompt and output tokens per hour at the request rate bound.
 
         Equation: requests per hour × total tokens per request.
         """
@@ -4481,7 +4515,7 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def cost_per_million_tokens(self) -> Quantity:
-        """Dollars per million tokens.
+        """Dollars per million tokens if the service reaches the rate bound.
 
         Equation: hourly price / millions of tokens per hour.
         """

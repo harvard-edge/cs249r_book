@@ -215,7 +215,7 @@ class ForceTailScenario(BaseScenario):
 
     @property
     def tail_over_limit(self) -> Quantity:
-        """Excess force in newtons. A negative value means the force stays below the limit.
+        """Signed p99 excess in newtons. Even a negative value allows individual overloads.
 
         Equation: Excess = p99 force − latch force limit.
         """

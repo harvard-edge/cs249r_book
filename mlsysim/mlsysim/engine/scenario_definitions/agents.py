@@ -543,20 +543,21 @@ class ProbeVsAnswerScenario(BaseScenario):
 
 
 class AllocationAxesScenario(BaseScenario):
-    """An agent can spend its output budget on depth, parallel answers or revisions.
+    """An agent writes a long answer, generates parallel answers or revises after checks.
 
-    Parallel answers share elapsed time but each pays for the prompt. Revisions wait for checks and
-    carry reports forward. Compare the bills and durations in ``result`` even when total output is
-    the same.
+    Each parallel answer costs another prompt but all run together. Revisions wait for checks
+    and carry reports forward. Compare costs and times in ``result``. For equal output work,
+    match the token totals below.
 
     Notes
     -----
     Equation: ``AllocationAxesModel`` computes tokens, seconds and dollars for each allocation.
-    Token cost = input tokens times input price plus output tokens times output price.
+    The long answer uses ``ceiling`` tokens. Multiply ``candidate_tokens`` by ``candidates`` for
+    parallel answers or by ``rounds`` for revisions. Price input and output tokens separately.
 
     Assumptions: Parallel streams can run at the stated rate.
 
-    Excludes: Quality gains from extra work.
+    Excludes: Prompt processing time and quality gains from extra work.
 
     References
     ----------
@@ -573,7 +574,7 @@ class AllocationAxesScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     floors: DecodeScenario  # device limits for prompt processing and generation
     prompt: int  # input tokens per call
-    ceiling: int  # total output tokens available
+    ceiling: int  # output tokens for the long answer
     candidates: int  # breadth: concurrent streams, each billed its own prompt
     candidate_tokens: int  # generated tokens per breadth or feedback candidate
     rounds: int  # feedback rounds
@@ -653,8 +654,9 @@ class BestOfNPoolScenario(BaseScenario):
 class VerifiedPoolScenario(BaseScenario):
     """An agent returns the first answer that passes an imperfect test.
 
-    More candidates reduce the chance of returning nothing. Check ``result`` for the chance of a
-    wrong selection. A bigger pool need not improve the quality of an answer once selected.
+    The agent pays for the whole pool before selecting in a set order. More candidates reduce
+    the chance that none pass. Among returned answers, the error fraction stays the same.
+    Compare both probabilities in ``result``.
 
     Notes
     -----
@@ -914,9 +916,9 @@ class SearchAccountsScenario(BaseScenario):
 class DeadlinePolicyScenario(BaseScenario):
     """A repair must pass its tests before a deadline.
 
-    Parallel attempts pay for their prompts up front. A revision can use the failure report but must
-    wait for it. Check ``result`` for how many rounds fit and which policies meet the spending
-    limits.
+    Parallel attempts need capacity to generate and check every answer at once. A revision
+    can use the failure report but must wait for it. Read ``result`` for rounds and costs.
+    Check token, test and concurrency limits separately. The solver ignores those fields.
 
     Notes
     -----
@@ -953,7 +955,7 @@ class DeadlinePolicyScenario(BaseScenario):
     revision_pass: float  # conditional, after a failed first candidate
     input_price: Quantity  # USD per input token
     output_price: Quantity  # USD per generated token
-    input_ceiling: Optional[int] = None  # per-decision ceilings the policies must respect
+    input_ceiling: Optional[int] = None  # input tokens per decision for comparison
     output_ceiling: Optional[int] = None  # generated tokens per decision
     check_ceiling: Optional[int] = None  # checks per decision
     concurrency: Optional[int] = None  # generator and check capacity
@@ -1045,8 +1047,9 @@ class ContextBudgetScenario(BaseScenario):
 class AttentionDilutionScenario(BaseScenario):
     """An attention head must find one relevant token in a long prompt.
 
-    Many weak matches can outweigh a strong one. Compare the target weights in ``result``. A few
-    close matches can take as much attention as many unrelated tokens.
+    Compare ``short_weight`` and ``long_weight`` in ``result``. Many weak matches can outweigh
+    a strong one. To test close matches too, supply ``unrelated_keys``, ``lookalike_keys``
+    and ``lookalike_logit``. The example leaves these unset.
 
     Notes
     -----
@@ -1108,7 +1111,8 @@ class PrefixLayoutBillScenario(BaseScenario):
     Equation: ``PrefixLayoutBillModel`` computes cached token counts and input charges in dollars.
     Bill = full price times (fresh tokens + discounted fraction times reused tokens).
 
-    Assumptions: The root stays stable and trunk edits invalidate its reuse.
+    Assumptions: Every call starts with the same root. Rewriting the next section (the trunk)
+    preserves the cached root. The final section (the leaf) changes on each call.
 
     Excludes: Eviction between calls.
 
@@ -1379,9 +1383,10 @@ class Bm25PairScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``Bm25PairModel`` computes unitless BM25 scores and length normalizers. Score = ``IDF
-    * f * (k1 + 1) / (f + length normalizer)``, where f counts matches and IDF measures term rarity
-    across documents.
+    Equation: ``Bm25PairModel`` scores f matches as ``IDF * f * (k1 + 1) / (f + K)``.
+    For n matching documents out of N, rarity is ``IDF = ln((N + 1) / (n + 0.5))``.
+    The length penalty is ``K = k1 * (1 - b + b * length / average_length)``.
+    Each extra match helps less because f also increases the denominator.
 
     Assumptions: Both files use the same corpus statistics and tokenizer.
 
@@ -1561,7 +1566,8 @@ class GraphNeighborhoodScenario(BaseScenario):
     Notes
     -----
     Equation: ``GraphNeighborhoodModel`` computes node counts and serialized lengths in tokens.
-    Layer size = children per node raised to hop count, including the seed at depth zero.
+    Starting at depth zero, layer d adds ``children ** d`` nodes. Sum all layers through d,
+    then multiply by ``node_tokens`` and add ``envelope_tokens`` once.
 
     Assumptions: Each child is new and costs the same number of tokens.
 
@@ -1591,10 +1597,9 @@ class GraphNeighborhoodScenario(BaseScenario):
 
     @property
     def result(self):
-        """Node counts and serialized lengths in tokens.
+        """Cumulative node counts and prompt lengths in tokens through each depth.
 
-        Equation: layer size = children per node raised to hop count, including the seed at depth
-        zero.
+        Equation: prompt length = envelope tokens + total nodes times tokens per node.
         """
         from ..solvers import GraphNeighborhoodModel
 
@@ -1825,7 +1830,7 @@ class BlindRetryScenario(BaseScenario):
     def duplicate_cost_per_day(self) -> Quantity:
         """Expected daily cost of duplicate changes in dollars.
 
-        Equation: expected duplicates times cost per duplicate.
+        Equation: expected duplicates times the required price per change, ``duplicate_cost``.
         """
         return (self.result.duplicates * self.duplicate_cost).to("USD")
 
@@ -1833,7 +1838,7 @@ class BlindRetryScenario(BaseScenario):
     def lookup_cost_per_day(self) -> Quantity:
         """Daily cost in dollars of checking every timeout.
 
-        Equation: expected timeouts times price per lookup.
+        Equation: expected timeouts times the required lookup price, ``status_lookup_cost``.
         """
         return (self.result.timeouts * self.status_lookup_cost).to("USD")
 
@@ -2219,7 +2224,10 @@ class SandboxPoolReserveScenario(BaseScenario):
     Notes
     -----
     Equation: ``SandboxPoolReserveModel`` computes active and spare counts, miss probability and
-    memory in GB. Mean arrivals during restore = arrival rate times restore duration.
+    memory in GB. Mean active leases equal arrival rate times mean lease duration. A request
+    misses if arrivals during the preceding restore interval used up all spares. Choose the
+
+    smallest reserve whose Poisson tail probability meets the miss target at a steady rate.
 
     Assumptions: Arrivals follow a Poisson process at a steady rate.
 
@@ -2253,7 +2261,8 @@ class SandboxPoolReserveScenario(BaseScenario):
     def result(self):
         """Active and spare counts, miss probability and memory in GB.
 
-        Equation: mean arrivals during restore = arrival rate times restore duration.
+        Equation: miss probability = P(arrivals during restore >= spares). The Poisson mean
+        is arrival rate times restore duration.
         """
         from ..solvers import SandboxPoolReserveModel
 
@@ -2551,8 +2560,8 @@ class PolicyComparisonScenario(BaseScenario):
     Notes
     -----
     Equation: ``PolicyComparisonModel`` computes harm and acceptance fractions and lost benign task
-    counts. Harm ranges from confirmed cases alone to confirmed plus unresolved cases divided by
-    attacked episodes.
+    counts. Divide confirmed harms by attacked episodes for the lower bound. For the upper
+    bound, count every unresolved episode as harmful too.
 
     Assumptions: Both policies see equal cohort sizes and unresolved outcomes are distinct from
     confirmed harm.
@@ -2582,8 +2591,8 @@ class PolicyComparisonScenario(BaseScenario):
     def result(self):
         """Harm and acceptance fractions and lost benign task counts.
 
-        Equation: harm ranges from confirmed cases alone to confirmed plus unresolved cases divided
-        by attacked episodes.
+        Equation: divide confirmed harms alone or confirmed plus unresolved cases by the
+        attacked episode count for the lower and upper bounds, respectively.
         """
         from ..solvers import PolicyComparisonModel
 
@@ -2757,8 +2766,9 @@ class TraceRetentionScenario(BaseScenario):
 class ControlledBranchScenario(BaseScenario):
     """Several strategies continue from the same saved state.
 
-    More runs narrow the uncertainty in each branch. Even a branch with no observed failures has a
-    positive upper bound. Use ``clean_runs_for_target`` to size a run of successes.
+    More runs narrow the Wilson interval at the same success fraction. A new failure can
+    widen it. Even perfect runs leave a positive upper bound on failure probability.
+    Use ``clean_runs_for_target`` to size a run of successes.
 
     Notes
     -----
@@ -2918,18 +2928,19 @@ class SequentialCanaryScenario(BaseScenario):
     """A service sends a fraction of traffic to a new policy and watches for a drop in acceptance.
 
     A larger test fraction produces evidence sooner but exposes more tasks while labels are pending.
-    Check ``result`` for the time to a decision. Faster traffic cannot remove the label delay.
+    Read ``result`` for the estimated decision time if acceptance falls to ``p_degraded``.
 
     Notes
     -----
     Equation: ``SequentialCanaryModel`` computes expected sample count, hours to a decision and
-    pending tasks. Decision time = expected samples divided by candidate arrival rate plus label
-    delay.
+    pending tasks. Wald's approximation divides the expected evidence needed to stop by the
+    mean evidence per verdict under degradation. Divide the sample count by the candidate
+    arrival rate and add the label delay. Faster traffic cannot remove that delay.
 
     Assumptions: Independent verdicts distinguish the baseline from a specified lower acceptance
     rate.
 
-    Excludes: Gradual drift and varying feedback delays.
+    Excludes: Gradual drift, variable delays and evidence beyond the stopping boundary.
 
     References
     ----------
@@ -2955,7 +2966,7 @@ class SequentialCanaryScenario(BaseScenario):
 
     @property
     def result(self):
-        """Expected sample count, hours to a decision and pending tasks.
+        """Estimated samples, hours to a decision and pending tasks under degradation.
 
         Equation: decision time = expected samples divided by candidate arrival rate plus label
         delay.
@@ -3050,8 +3061,10 @@ class PartitionScreenScenario(BaseScenario):
 
     @property
     def continuous_best(self) -> float:
-        """Optimal worker count before rounding or applying limits.
+        """Optimal worker count before rounding or limits, for positive overhead.
 
+        With parallel work and free coordination, each extra worker saves time. Use
+        ``best_workers`` for the fastest team within the limit.
         Equation: square root of (parallel fraction / overhead per extra worker).
         """
         return _math.sqrt(self.parallel_fraction / self.overhead_per_extra_worker)
@@ -3163,8 +3176,8 @@ class DelegationTokenBreakEvenScenario(BaseScenario):
     Equation: relative cost per acceptance = token multiple times single acceptance / delegated
     acceptance.
 
-    Assumptions: All tokens cost the same and the reported gain is tested as a relative acceptance
-    gain.
+    Assumptions: All tokens cost the same. Treating the score gain as a relative acceptance
+    gain would push the example's acceptance probability above certainty.
 
     Excludes: Evidence that a score gain translates into more accepted tasks.
 
@@ -3214,8 +3227,9 @@ class DelegationTokenBreakEvenScenario(BaseScenario):
 
     @property
     def cost_ratio_if_gain_is_acceptance(self) -> float:
-        """Relative cost per acceptance under the assumed gain.
+        """Hypothetical cost per acceptance relative to a single agent.
 
+        The ratio is unattainable if ``single_acceptance * acceptance_multiplier`` exceeds one.
         Equation: token multiple / acceptance multiplier.
         """
         return self.token_multiple / self.acceptance_multiplier
@@ -3653,7 +3667,8 @@ class FanoutDeadlineScenario(BaseScenario):
     Equation: the chance all finish is ``p^workers``, where p is the probability one worker finishes
     on time.
 
-    Assumptions: Workers finish independently with equal on-time probability.
+    Assumptions: Workers finish independently with equal on-time probability. Supply a new
+    probability when the deadline changes. The model has no worker timing data.
 
     Excludes: Shared outages and quality loss from missing replies.
 
@@ -3865,7 +3880,9 @@ class DelegationCohortScenario(BaseScenario):
     -----
     Equation: cost per acceptance = all token and service charges divided by accepted tasks.
 
-    Assumptions: Both policies use the same prices and outcome cutoffs.
+    Assumptions: Both policies use the same prices and outcome cutoffs. Supply counts of
+    acceptances by the cutoff and by the earlier deadline. Recount when either changes
+    because ``passes`` checks totals without inspecting timestamps.
 
     Excludes: Differences in task mix across cohorts.
 

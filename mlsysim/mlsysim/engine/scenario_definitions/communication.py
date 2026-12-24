@@ -110,9 +110,11 @@ class TensorParallelScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``TensorParallelCommModel`` computes bytes per device and communication time in
-    milliseconds per step. Multiply activation bytes by the ring traffic factor and exchanges per
-    step, then divide by bandwidth.
+    Equation: ``TensorParallelCommModel`` multiplies sequences per microbatch by tokens per
+    sequence, hidden width and two bytes per value. With N devices, each sends (N - 1)/N of that
+    tensor to combine chunks and the same amount to distribute them. ``traffic_per_device`` covers
+    one exchange. Multiply by layers and exchanges per layer, then divide by bandwidth for
+    communication time per step.
 
     Assumptions: Half-precision activations and equal exchanges across layers.
 
@@ -145,7 +147,7 @@ class TensorParallelScenario(BaseScenario):
 
     @property
     def result(self):
-        """Bytes per device and communication time in milliseconds per step.
+        """Bytes per device per exchange and communication time per step in milliseconds.
 
         Equation: Multiply activation bytes by the ring traffic factor and exchanges per step, then
         divide by bandwidth.
@@ -171,12 +173,14 @@ class GradientSyncScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``GradientSyncModel`` computes step times in seconds by link and optional energy in
-    joules. Add gradient transfer time to local compute time after speedup.
+    Equation: ``GradientSyncModel`` adds transfer time to compute time divided by speedup.
+    Multiply bits sent by ``energy_per_bit`` for joules per step and by ``steps`` again for the
+    run. Without a bit cost, both energy fields contain zero as a placeholder.
 
-    Assumptions: Ring traffic scales with the full gradient size.
+    Assumptions: In a large ring each worker sends nearly the full gradient once to sum chunks and
+    again to distribute them. Charging twice the gradient size overstates traffic in small groups.
 
-    Excludes: Overlap and link idle power.
+    Excludes: Overlap, compute energy and idle power.
 
     References
     ----------
@@ -196,13 +200,13 @@ class GradientSyncScenario(BaseScenario):
     precision: str = "fp16"
     links: Dict[str, Quantity]  # bandwidth by link
     compute_time: Quantity  # stated local compute per step, not derived
-    energy_per_bit: Optional[Quantity] = None
+    energy_per_bit: Optional[Quantity] = None  # joules per transmitted bit
     steps: int = 1
     compute_speedup: float = 1.0  # a faster accelerator divides only the compute term
 
     @property
     def result(self):
-        """Step times in seconds by link and optional energy in joules.
+        """Step times by link in seconds and synchronization energy in joules.
 
         Equation: Add gradient transfer time to local compute time after speedup.
         """
@@ -227,12 +231,16 @@ class DataParallelIntensityScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``CommunicationIntensityModel`` computes demand and capacity in bytes per operation.
-    Compare gradient bytes / training operations with link rate / peak compute rate.
+    Equation: ``CommunicationIntensityModel`` divides twice the full half-precision gradient size
+    by local training work. Each active parameter costs six floating-point operations per token
+    for the forward and backward passes. If bytes per operation exceed link bandwidth divided by
+    peak compute rate, transfer takes longer than arithmetic at peak.
 
-    Assumptions: Each sequence fills the context window.
+    Assumptions: Each worker processes full context windows and sends gradients around a large
+    ring.
 
-    Excludes: Startup and reductions in sustained compute rate.
+    Excludes: Attention score and value products, startup and reductions in sustained compute
+    rate.
 
     References
     ----------
@@ -257,7 +265,7 @@ class DataParallelIntensityScenario(BaseScenario):
     def result(self):
         """Demand and capacity in bytes per operation.
 
-        Equation: Compare gradient bytes / training operations with link rate / peak compute rate.
+        Equation: Compare bytes sent per training operation with link rate / peak compute rate.
         """
         from ..solvers import CommunicationIntensityModel
 
@@ -599,9 +607,10 @@ class TorusScenario(BaseScenario):
 
     @property
     def torus_cut_links(self) -> int:
-        """Link count crossing a minimum torus bisection (links under the regular-torus geometry).
+        """Links across a planar torus cut. An odd side length gives unequal groups.
 
-        Equation: Twice the number of endpoints on a face of the grid.
+        Equation: Each ring through a face crosses twice because it wraps around. Double the
+        number of endpoints on that face.
         """
         from ...physics.communication import calc_torus_bisection_links
 
@@ -1014,13 +1023,15 @@ class RingAttentionScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Multiply bytes per element by sustained operations per second and divide by twice the
-    link bandwidth.
+    Equation: For n tokens of width d and s bytes per element, scoring queries and applying the
+    scores to values takes about 4 n² d operations. Keys and values take 2 n d s bytes. Equating
+    compute and transfer times cancels d and leaves n = s times sustained operations per second
+    divided by twice the link bandwidth.
 
     Assumptions: The selected arithmetic peak is multiplied by a supplied local efficiency, and the
     next block travels while the current block is processed.
 
-    Excludes: Kernel scheduling, nonideal overlap, and link contention.
+    Excludes: Softmax, link startup, kernel scheduling, imperfect overlap and contention.
 
     References
     ----------
@@ -1039,12 +1050,12 @@ class RingAttentionScenario(BaseScenario):
     accelerator: HardwareNode
     precision: str = "fp16_dense"
     local_efficiency: float  # fraction of peak compute rate sustained
-    element_bytes: Quantity
+    element_bytes: Quantity  # storage per key or value element
     links: Dict[str, Quantity]  # bandwidth by link
 
     @property
     def min_chunk_tokens(self) -> Dict[str, float]:
-        """Chunk threshold in tokens for hiding key and value transfers on each link.
+        """Minimum tokens per chunk to hide the transfer. Round up to a whole token.
 
         Equation: Divide element bytes times sustained compute rate by twice the link rate.
         """
@@ -1163,8 +1174,11 @@ class AllReduceScheduleScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``AllReduceAlgorithmModel`` computes ring and tree times in seconds and crossover
-    sizes in bytes. Add startup per round to transmitted bytes divided by bandwidth.
+    Equation: ``AllReduceAlgorithmModel`` charges startup plus bytes / bandwidth each round. With
+    N workers the ring sends a message divided by N in each of 2(N - 1) rounds. The tree sends a
+    full message each round, but needs only twice the ceiling of log₂(N) rounds.
+    ``crossover_exact`` equates the times. ``crossover_estimate`` approximates that size for large
+    groups.
 
     Assumptions: Each round pays the same startup cost. The assumed saving applies to every step.
 
@@ -1253,7 +1267,7 @@ class MessageFusionScenario(BaseScenario):
 
     @property
     def crossover(self) -> Quantity:
-        """Message size at which serialization equals one startup delay (bytes).
+        """Payload that takes one startup delay to send, in bandwidth times time units.
 
         Equation: ``alpha * bandwidth``.
         """
@@ -1261,7 +1275,7 @@ class MessageFusionScenario(BaseScenario):
 
     @property
     def fused_message(self) -> Quantity:
-        """Combined payload from all small messages (bytes).
+        """Combined payload in the same unit as ``message``.
 
         Equation: ``count * message``.
         """
@@ -1374,11 +1388,13 @@ class AllToAllDispatchScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``AllToAllDispatchModel`` computes dispatch bytes and receive times in microseconds.
-    Add one startup to remote bytes / bandwidth. Compare uniform and busy receivers by bytes /
-    bandwidth.
+    Equation: ``AllToAllDispatchModel`` adds one startup to outgoing remote bytes / bandwidth.
+    Receivers pay only bytes / bandwidth. The busy receiver gets the uniform remote token count
+    times ``receive_skew``, rounded to the nearest token.
 
-    Assumptions: The baseline distributes tokens evenly across devices.
+    Assumptions: Split tokens evenly first by source and then by destination. Both divisions
+    discard remainders, so exact splits require a multiple of the device count squared. Experts
+    per device and tokens per expert also round down.
 
     Excludes: Expert computation and the return trip.
 
@@ -1399,7 +1415,7 @@ class AllToAllDispatchScenario(BaseScenario):
     total_tokens: int
     n_devices: int
     n_experts: int
-    hidden_dim: int
+    hidden_dim: int  # values per token vector
     bytes_per_element: Quantity
     alpha: Quantity  # startup delay per message
     bandwidth: Quantity
@@ -1437,8 +1453,8 @@ class RingTraceScenario(BaseScenario):
     Equation: ``RingTraceModel`` computes chunk values and owners by round. Add incoming chunks
     during reduction and copy completed chunks during gathering.
 
-    Assumptions: One equal-shaped integer vector is supplied per participant and each worker sends
-    only to its next neighbor.
+    Assumptions: Each worker supplies an integer vector with one entry per worker. Each entry
+    represents a chunk. Workers send one chunk per round to their next neighbor.
 
     Excludes: Kernel execution and network timing.
 
@@ -1485,8 +1501,9 @@ class ErrorFeedbackScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``ErrorFeedbackModel`` computes sent updates and residuals in gradient units. Round
-    the gradient plus prior error and save the difference from the sent value.
+    Equation: ``ErrorFeedbackModel`` adds the previous error to the gradient and rounds to the
+    nearest integer, breaking ties away from zero. The corrected gradient minus the integer sent
+    becomes the next error.
 
     Assumptions: A scalar stream starts with zero error.
 
@@ -1652,11 +1669,13 @@ class OverlapBudgetScenario(BaseScenario):
 
     Notes
     -----
-    Equation: ``OverlapBudgetModel`` computes sequential and overlapped backward times in the input
-    time unit. Add the final transfer and any excess transfer time per earlier overlap window to
-    backward time.
+    Equation: ``OverlapBudgetModel`` divides gradient bytes per layer by bucket capacity and
+    rounds up. Even a partial bucket costs the full bucket time. Add the last layer’s transfers to
+    backward time. For each earlier layer add only transfer time beyond the next layer’s compute
+    time.
 
-    Assumptions: Layers produce equal gradient volumes and take equal time.
+    Assumptions: Layers take equal time and produce equal amounts of data. ``time_per_bucket``
+    must account for the network and group size. Changing ``n_devices`` alone has no effect.
 
     Excludes: Bucket sharing across layers and variable link rates.
 
@@ -1677,8 +1696,8 @@ class OverlapBudgetScenario(BaseScenario):
     workload: Workload
     bytes_per_value: Quantity
     backward_per_layer: Quantity  # stated, not derived
-    bucket_size: Quantity
-    time_per_bucket: Quantity
+    bucket_size: Quantity  # maximum gradient data per transfer
+    time_per_bucket: Quantity  # transfer time for the chosen network and group size
     n_devices: int
 
     @property
@@ -1824,7 +1843,9 @@ class SensorUplinkScenario(BaseScenario):
 
     Notes
     -----
-    Equation: Divide total pixels per second times bytes per pixel by event bytes per second.
+    Equation: Multiply pixels per frame by bytes per pixel, frames per second and camera count.
+    Divide by bytes per event times ``event_rate``, the combined detection rate across all
+    cameras.
 
     Assumptions: Raw video streams have equal shape and frame rate. Event payload size and rate are
     supplied separately.

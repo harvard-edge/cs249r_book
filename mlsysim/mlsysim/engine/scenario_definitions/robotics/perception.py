@@ -13,13 +13,15 @@ from ..base import BaseScenario
 class ObservationAgeScenario(BaseScenario):
     """A robot moves while its camera frame travels to the controller.
 
-    Longer exposure collects more light but makes the image older. Waiting for a batch adds
-    delay even if the processor runs just as fast. ``result.age`` tells the controller how far
-    back in time it is looking.
+    A longer exposure collects more light but ages the image. ``result.age`` runs from the
+    exposure midpoint to dispatch. The oldest frame also waits for the rest of its batch. Use
+    ``result.batched_age`` to include that wait.
 
     Notes
     -----
-    Equation: distance traveled equals speed times frame age.
+    Equation: add half the exposure to readout, transfer, processing and dispatch times. Each
+    additional frame adds a frame period to the oldest frame’s age. Travel equals speed times
+    age.
 
     Assumptions: The camera delivers frames at a steady rate.
 
@@ -54,7 +56,7 @@ class ObservationAgeScenario(BaseScenario):
 
     @property
     def result(self):
-        """Frame age in ms and travel since capture.
+        """Frame age in ms and travel since mid-exposure in mm.
 
         Equation: distance traveled equals speed times frame age.
         """
@@ -309,7 +311,8 @@ class DelayPhaseMarginScenario(BaseScenario):
 
     Notes
     -----
-    Equation: phase loss in turns equals crossover frequency in Hz times delay in seconds.
+    Equation: angular crossover frequency in rad/s times delay in seconds gives phase loss in
+    radians. Divide the available margin in radians by that frequency for the delay ceiling.
 
     Assumptions: The crossover frequency stays constant.
 
@@ -338,7 +341,7 @@ class DelayPhaseMarginScenario(BaseScenario):
     def result(self):
         """The delay ceiling in ms and the fraction used.
 
-        Equation: phase loss in turns equals crossover frequency in Hz times delay in seconds.
+        Equation: delay ceiling in seconds = phase margin in radians / crossover in rad/s.
         """
         from ...solvers import DelayPhaseMarginModel
 
@@ -348,14 +351,14 @@ class DelayPhaseMarginScenario(BaseScenario):
 class ConformalInsetScenario(BaseScenario):
     """A robot uses past errors to choose a clearance allowance.
 
-    Higher coverage calls for an error farther up the sorted sample. The requested rank can fall
-    beyond the largest observed error, leaving no finite sample bound. Use the rank in
-    ``result`` to look up the error in the sorted sample.
+    Higher coverage moves the cutoff toward larger errors. Sort the errors from smallest to
+    largest and count from one to ``result.rank``. If the rank exceeds the sample size, the
+    sample gives no finite cutoff.
 
     Notes
     -----
-    Equation: round up desired coverage times the number of possible positions of the next
-    error.
+    Equation: with n calibration errors, the next error has n + 1 possible ranks.
+    Round up (n + 1)(1 − α), where α is the allowed miss probability.
 
     Assumptions: Calibration and future errors are exchangeable.
 
@@ -383,8 +386,8 @@ class ConformalInsetScenario(BaseScenario):
     def result(self):
         """Rank in the sorted errors and whether the sample reaches it.
 
-        Equation: round up desired coverage times the number of possible positions of the next
-        error.
+        Equation: round up (sample size + 1) × desired coverage. Subtract one for a Python
+        index.
         """
         from ...solvers import ConformalInsetModel
 

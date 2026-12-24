@@ -386,6 +386,8 @@ class RingTraceModel(ForwardModel):
         True
         """
         n = len(vectors)
+        if any(len(row) != n for row in vectors):
+            raise ValueError(f"{n} workers need vectors of {n} chunks each")
         partial = [list(row) for row in vectors]
         scatter = []
         for s in range(n - 1):

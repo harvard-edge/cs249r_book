@@ -70,16 +70,18 @@ class FreshnessProfileScenario(BaseScenario):
 class BrakingCeilingsScenario(BaseScenario):
     """A loaded robot must stop on a warehouse floor.
 
-    Stronger motors help only while the tires grip and the base stays upright. The limits in
-    ``result`` show why meeting the requested deceleration at the wheel can still leave too little
-    traction.
+    Stronger motors help only while the tires grip and the base stays upright. In the example, peak
+    torque and dry grip suffice. Without the center-of-gravity height and tipping arm,
+    ``result.a_tip`` is unknown and ``passes`` is false. The inspected floor is a separate
+    comparison.
 
     Notes
     -----
     Equation: ``BrakingCeilingsModel`` computes braking limits in meters per second squared.
     Torque-limited deceleration = wheel force / effective mass including rotating parts.
 
-    Assumptions: The wheels share the drive effort under the stated load distribution.
+    Assumptions: Dry traction uses the driven wheels’ share of the weight. The inspected-floor
+    estimate puts all the weight on those wheels.
 
     Excludes: Changing grip along the stopping path.
 
@@ -128,8 +130,10 @@ class BrakingCeilingsScenario(BaseScenario):
 class HubDriveElectricalScenario(BaseScenario):
     """A hub motor must build braking current on a low battery.
 
-    Inductance slows the rise even before the wheel moves. Compare the ramp time in ``result`` with
-    the onset allowance because winding resistance slows the rise as current builds.
+    Inductance slows the rise even before the wheel moves. The ramp estimate in ``result`` assumes
+    current keeps rising at its initial rate, bus voltage divided by inductance. This
+    understates the time because resistance slows the rise as current approaches bus voltage
+    divided by resistance.
 
     Notes
     -----
@@ -181,7 +185,8 @@ class GearedRotorScenario(BaseScenario):
     Equation: ``GearedRotorModel`` computes reflected inertia in kg m² and matching gear ratio.
     Reflected inertia = rotor inertia × ratio squared.
 
-    Assumptions: The transmission is rigid and lossless.
+    Assumptions: The transmission is rigid and lossless. Motor torque stays constant across ratios.
+    Acceleration peaks when reflected rotor inertia equals load inertia.
 
     Excludes: Gear inertia and friction.
 
@@ -285,7 +290,9 @@ class ThermalBurstScenario(BaseScenario):
     in kelvin. Burst heat input = current squared × resistance, and the thermal time constant equals
     thermal resistance × heat capacity.
 
-    Assumptions: The winding has a uniform temperature and constant resistance.
+    Assumptions: The winding has a uniform temperature and constant resistance. During rest it
+    cools toward ambient with no current. For the periodic peak, the solver rounds the rest time
+    from the average heat budget up to the next tenth of a second.
 
     Excludes: Hot copper’s increase in resistance.
 
@@ -525,13 +532,13 @@ class ZeroFailureScenario(BaseScenario):
 
     A rare failure can easily escape a short test. The exact upper bound in
     ``result.rate_upper_exact`` remains positive even with a perfect record, and higher confidence
-    raises it.
+    raises it. The simpler ``rate_upper`` approximates this bound for long runs.
 
     Notes
     -----
-    Equation: ``ZeroFailureModel`` computes upper failure probability per trial and required trial
-    count. At the upper bound, the probability of success raised to the trial count equals the
-    complement of the confidence level.
+    Equation: ``ZeroFailureModel`` computes upper failure probability per trial and a trial count
+    when given ``target_rate``. At the exact upper bound, the probability of success raised to the
+    trial count equals the complement of the confidence level.
 
     Assumptions: Trials are independent with a common failure probability.
 
@@ -557,7 +564,7 @@ class ZeroFailureScenario(BaseScenario):
 
     @property
     def result(self):
-        """Upper failure probability per trial and required trial count.
+        """Failure probability bounds per trial and, for a supplied target, trials needed.
 
         Equation: at the exact upper bound, the probability of success raised to the trial count
         equals the complement of the confidence level.

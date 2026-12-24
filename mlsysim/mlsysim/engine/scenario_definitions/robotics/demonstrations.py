@@ -28,7 +28,9 @@ class CorrelatedLogScenario(BaseScenario):
     -----
     Equation: effective count = records × (1 − correlation) / (1 + correlation).
 
-    Assumptions: Correlation decays geometrically with separation.
+    Assumptions: The mean and variance stay constant. Records k steps apart have correlation ρᵏ,
+    where ρ is the correlation between neighbors. The log lasts much longer than it takes
+    correlations to decay, so pairs near the ends have little effect on the mean’s precision.
 
     Excludes: Irregular sampling and longer memory.
 
@@ -68,7 +70,7 @@ class CorrelatedLogScenario(BaseScenario):
 
     @property
     def effective_samples(self) -> float:
-        """Independent readings with equivalent precision for the mean.
+        """Estimated independent readings with the same precision for a long log’s mean.
 
         Equation: records × (1 − correlation) / (1 + correlation).
         """
@@ -98,7 +100,9 @@ class ImitationBoundScenario(BaseScenario):
     recovery cost.
 
     Assumptions: Each step costs at most one unit. Recovery cost bounds the extra loss after a
-    mistaken action.
+    mistaken action. We use the same error rate on different sets of states. Cloning measures
+    disagreement where the expert goes. Aggregation requires that rate where the learned policy
+    goes, including after mistakes.
 
     Excludes: Measured policy performance.
 
@@ -154,7 +158,7 @@ class ImitationBoundScenario(BaseScenario):
 
     @property
     def capped_gap(self) -> float:
-        """Factor separating the capped bounds.
+        """Ratio of capped bounds, defined only for positive capped aggregation cost.
 
         Equation: capped cloning cost / capped aggregation cost.
         """
@@ -170,7 +174,7 @@ class ImitationBoundScenario(BaseScenario):
 
     @property
     def saturation_horizon(self) -> float:
-        """Steps until the cloning bound allows a mistake at every step.
+        """Steps until the cloning bound reaches the maximum episode cost for positive error.
 
         Equation: reciprocal of per-step error.
         """
@@ -363,8 +367,9 @@ class PairingLagScenario(BaseScenario):
 class TeleopLoopScenario(BaseScenario):
     """An operator watches a screen and steers a robot back on course.
 
-    The operator can react quickly and still wait for the machine. Compare ``command_issued`` with
-    ``loop`` to see which delays remain even if the operator reacts immediately.
+    The operator can react quickly and still wait for the machine. Subtract ``human`` from ``loop``
+    for an instant reaction. Subtracting ``command_issued`` also removes display delay, leaving
+    command travel and mechanical response.
 
     Notes
     -----
@@ -1080,8 +1085,8 @@ class ScenarioTableCoverageScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Compare speeds and offsets within rounding tolerance. Count each supported pair once
-    and subtract that count from the table size to find the gaps.
+    Derivation: Compare speeds and offsets within rounding tolerance. Subtract supported entries
+    from the table size to find the gaps. Repeated speeds or offsets count again.
 
     Examples
     --------

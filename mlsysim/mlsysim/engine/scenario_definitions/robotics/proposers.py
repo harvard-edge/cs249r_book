@@ -13,18 +13,20 @@ from mlsysim.core._rounding import at_most
 class VlaEvaluationScenario(BaseScenario):
     """A robot reads images and instructions to propose an action.
 
-    The processor first reads the input tokens, then produces the action. Parallel outputs can
-    save repeated weight reads while leaving the input work unchanged. ``result.t_total``
-    includes both the input pass and action generation.
+    In serial decoding, the input pass (prefill) produces the first action token. Each remaining
+    token needs another pass through the weights. Parallel decoding puts all action positions
+    into prefill. The larger pass can save enough weight reads to reduce ``result.t_total``.
 
     Notes
     -----
-    Equation: evaluation time equals prefill time plus decode time.
+    Equation: add prefill time and the time for any separate decode passes. Each pass takes the
+    longer of the arithmetic time and the time to read the weights.
 
     Assumptions: The machine supplies defaults for omitted settings. Compute utilization
     and memory efficiency stay constant.
 
-    Excludes: Queueing behind other tasks and time to move the actuators.
+    Excludes: Vision encoding, attention and cache reads during serial decode, queueing and
+    actuator motion.
 
     References
     ----------
@@ -174,7 +176,7 @@ class RateTargetScenario(BaseScenario):
 
     @property
     def token_fraction(self) -> float:
-        """Affordable fraction of the input at linear prefill cost, without clipping.
+        """Affordable share of the current prefill work, dimensionless and unclipped.
 
         Equation: prefill budget / current prefill time.
         """
@@ -182,9 +184,10 @@ class RateTargetScenario(BaseScenario):
 
     @property
     def tokens_within(self) -> float:
-        """Input tokens affordable at linear prefill cost, possibly fractional or negative.
+        """Estimated prefill positions that fit, possibly fractional or negative.
 
-        Equation: current input count × allowed prefill fraction.
+        Equation: current prefill positions × allowed prefill fraction. For parallel decoding,
+        subtract the action positions from this total to find room for input tokens.
         """
         return self.token_fraction * self.evaluation.result.prefill_tokens
 

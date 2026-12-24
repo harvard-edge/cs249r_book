@@ -182,10 +182,11 @@ class GravityBiasedJointStopScenario(BaseScenario):
         return (clearance / self.lever).to("").magnitude - self.stop_angle(self.alpha_descending)
 
     def barrier_torque_demand(self, clearance) -> Quantity:
-        """Required braking torque in N m from the stated kinetic-barrier inequality.
+        """Signed lower bound on braking torque in N m for positive descending speed.
 
-        Equation: let h be the angular margin and w the joint speed. Required torque is
-        peak torque minus (net descending torque × barrier gain × h / w).
+        Equation: subtract net descending torque × barrier gain × angular margin / joint speed
+        from peak torque. Supply a barrier gain. A negative bound permits zero braking. A bound
+        above peak exceeds the motor’s capacity.
         """
         h = self.barrier_margin(clearance)
         bound = (-self.bias + self.inertia * self.alpha_descending * (self.barrier_gain * h / self.joint_speed - 1)).to(
@@ -195,7 +196,7 @@ class GravityBiasedJointStopScenario(BaseScenario):
 
     @property
     def barrier_demands(self) -> List[Quantity]:
-        """Required braking torques in N m for every listed clearance.
+        """Signed braking torque bounds in N m, one per clearance.
 
         Equation: evaluate the braking demand in clearance order.
         """

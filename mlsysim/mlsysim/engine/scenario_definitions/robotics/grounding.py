@@ -48,7 +48,7 @@ class IntentCadenceScenario(BaseScenario):
 
     @property
     def speed(self) -> Quantity:
-        """Target speed in m/s.
+        """Target speed in the units supplied by the caller or site.
 
         Equation: use the target override or the site's conveyor speed.
         """
@@ -89,8 +89,8 @@ class DynamicReachScenario(BaseScenario):
     -----
     Equation: divide target distance by the tool speed limit.
 
-    Assumptions: Tool travel is compared at its speed ceiling against the cadence scenario's
-    evidence horizons.
+    Assumptions: The caller supplies the travel distance to a chosen interception point. The
+    model holds that distance fixed even if the part moves.
 
     Excludes: Acceleration ramps, path obstacles, and reachability certification.
 
@@ -111,7 +111,7 @@ class DynamicReachScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     cadence: IntentCadenceScenario  # observation windows and machine limits
-    target_distance: Quantity  # distance from tool to part (m)
+    target_distance: Quantity  # tool travel to the chosen interception point (m)
 
     @property
     def speed_ceiling(self) -> Quantity:
@@ -187,16 +187,17 @@ class ForwardOccupancyScenario(BaseScenario):
 class IntentLeaseExpiryScenario(BaseScenario):
     """A robot has permission to move toward a part for a limited time.
 
-    Permission may outlast the position estimate or the last chance to brake. Extending the
-    timer helps only when it expires before both physical limits. ``result.expiry_tracked``
-    gives the cutoff when tracking is available.
+    Permission ends when the timer runs out, the observation expires or the robot must start
+    stopping, whichever comes first. With tracking, read ``result.expiry_tracked``. A negative
+    stopping deadline means even an immediate stop needs more room.
 
     Notes
     -----
-    Equation: take the earliest of the lease end, evidence limit and stopping deadline.
+    Equation: divide clearance left after onset and braking travel by the speed ceiling. Take
+    the earliest of this stopping deadline, the observation deadline and the lease end.
 
-    Assumptions: The existing cadence horizons and configured stop timing constrain one
-    administrative lease.
+    Assumptions: All timers start together. The robot holds its speed until brake onset,
+    then slows at a constant rate equal to the velocity limit divided by worst-case stop time.
 
     Excludes: Actuator identification, changing braking capability, and safety certification.
 
@@ -250,11 +251,11 @@ class ReferentSetScenario(BaseScenario):
 
     Notes
     -----
-    Equation: keep a box when the fraction of the score assigned to all other boxes is at most
-    the threshold.
+    Equation: for a normalized share p, keep the box if 1 − p ≤ ``threshold_score``. The minimum
+    share ``result.threshold`` is one minus that cutoff.
 
-    Assumptions: Calibration count and score threshold are supplied, with scores interpreted by
-    ReferentSetModel.
+    Assumptions: Scores are nonnegative and sum to a positive total. The sample size and allowed
+    miss probability determine the rank. The caller supplies the cutoff.
 
     Excludes: Calibration fitting, exchangeability validation, and semantic correctness of
     retained labels.
@@ -278,14 +279,14 @@ class ReferentSetScenario(BaseScenario):
     scores: List[float]  # raw candidate weights before normalization
     calibration_count: int  # observations used to set the cutoff
     alpha: float  # allowed miss probability
-    threshold_score: float  # qhat
+    threshold_score: float  # largest allowed share assigned to other boxes
 
     @property
     def result(self):
         """Number of matching boxes and refusal decision.
 
-        Equation: keep a box when the fraction of the score assigned to all other boxes is at
-        most the threshold.
+        Equation: count shares at least as large as one minus the supplied cutoff. Refuse unless
+        exactly one qualifies.
         """
         from ...solvers import ReferentSetModel
 
@@ -304,8 +305,9 @@ class ConfidenceRegionScenario(BaseScenario):
     Equation: multiply each standard deviation by the square root of the chi-square quantile for
     the requested coverage and dimension.
 
-    Assumptions: Principal-axis errors follow the Gaussian geometry assumed by
-    ConfidenceRegionModel.
+    Assumptions: Errors along the principal axes are independent and Gaussian with zero mean.
+    Divide each error by its standard deviation. The sum of the squares of these standardized
+    errors follows a chi-square distribution.
 
     Excludes: Non-Gaussian tails, covariance estimation, and grasp-success prediction.
 
