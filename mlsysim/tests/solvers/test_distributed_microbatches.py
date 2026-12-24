@@ -82,3 +82,15 @@ def test_zero_splits_the_state_of_image_models(stages, is_lora, percent_of_weigh
             zero_stage=stage, is_lora=is_lora,
         ).node_profile.memory_footprint.m_as("byte")
         assert footprint == pytest.approx(percent / 100 * 25_557_032 * 2 / 2)
+
+
+@pytest.mark.parametrize("tp_size", [1, 2])
+def test_recommender_optimizer_state_follows_its_table_entries(tp_size):
+    # 25e9 four-byte entries. Weights and gradients take 100 GB each and Adam 12 bytes an entry.
+    fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 1})
+    profile = DistributedModel().solve(
+        Models.Recommendation.DLRM, fleet, batch_size=8, tp_size=tp_size, zero_stage=3
+    ).node_profile
+    assert profile.memory_footprint.m_as("GB") == pytest.approx((100 + 100 + 25 * 12) / 8)
+    assert profile.feasible
+    assert any("saved activations" in line for line in profile.constraint_trace)

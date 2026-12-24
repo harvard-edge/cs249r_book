@@ -177,7 +177,6 @@ def test_a_compressed_model_exactly_on_its_limits_is_accepted():
 
 
 def test_exhaustive_search_ignores_a_cost_of_minus_infinity():
-    from mlsysim.core.optimization.exhaustive_backend import ExhaustiveBackend
-
     result = ExhaustiveBackend().compile(lambda x: float("-inf") if x[0] else 3.0, [(0, 1)], 2).solve()
-    assert (result.best_configuration, result.optimal_value, result.feasible) == (0.0, 3.0, True)
+    assert (result.best_configuration["optimal_variable"], result.optimal_value) == (0.0, 3.0)
+    assert result.feasible

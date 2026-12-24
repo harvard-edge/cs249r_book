@@ -39,7 +39,20 @@ def _lora_adapter_fraction(model, tp_size=1, pp_size=1, ep_size=1):
     return 0.01  # assumed: other models have no adapter geometry to count
 
 
-def _fallback_training_state(weight_bytes, bytes_per_param, *, is_lora, zero_stage, dp_size):
+_NO_ACTIVATION_ESTIMATE = (
+    "Memory counts training state only: this kind of model has no estimate for saved activations."
+)
+
+
+def _weight_count(model, weight_bytes, bytes_per_param):
+    """Trainable values in a model. A recommender declares its table entries, not parameters."""
+    for declared in (model.parameters, model.embedding_entries):
+        if declared is not None:
+            return declared.m_as(ureg.count)
+    return (weight_bytes / bytes_per_param).m_as("dimensionless")
+
+
+def _fallback_training_state(weight_bytes, weight_count, *, is_lora, zero_stage, dp_size):
     """Frozen and trained bytes on one rank, for models with no memory model of their own.
 
     ZeRO splits the optimizer state across data-parallel ranks at stage 1, the gradients
@@ -53,7 +66,7 @@ def _fallback_training_state(weight_bytes, bytes_per_param, *, is_lora, zero_sta
         frozen = weight_bytes * 0
         weights = gradients = weight_bytes
         # Adam keeps full-precision master weights and two moments.
-        optimizer = (weight_bytes / bytes_per_param).to_base_units() * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
+        optimizer = weight_count * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
     optimizer = optimizer / (dp_size if zero_stage >= 1 else 1)
     gradients = gradients / (dp_size if zero_stage >= 2 else 1)
     kept = dp_size if zero_stage >= 3 else 1
@@ -324,6 +337,8 @@ class Engine:
             Count one forward pass and approximate backpropagation as two more,
             one for input gradients and one for weight gradients. Enable recomputation
             to rebuild discarded activations with another forward pass.
+            Models other than Transformers have no estimate for saved activations, so
+            their footprint is training state alone and the trace says so.
         activation_bytes_per_sample : Quantity, optional
             Explicit per-sample forward activation read+write bytes, overriding
             ``model.activation_traffic_bytes``. Scaled by pass count in training.
@@ -463,7 +478,8 @@ class Engine:
                     frozen_bytes, mutable_bytes = model.training_memory_pools(**memory_kwargs)
             else:
                 frozen_bytes, mutable_bytes = _fallback_training_state(
-                    graph.weight_bytes, bpp, is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size
+                    graph.weight_bytes, _weight_count(model, graph.weight_bytes, bpp),
+                    is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size,
                 )
                 memory_footprint = frozen_bytes + mutable_bytes
         else:
@@ -485,6 +501,8 @@ class Engine:
         offload_spill = None
         offload_bw = None
         constraint_trace = []
+        if is_training and not hasattr(model, "training_memory"):
+            constraint_trace.append(_NO_ACTIVATION_ESTIMATE)
         if is_training and holds_model_in_flash and is_lora:
             # Frozen weights can stay in flash. Spare flash cannot hold the
             # changing adapter state when working SRAM runs out.

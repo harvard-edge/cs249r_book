@@ -842,7 +842,7 @@ def fmt_val(quantity, default="-"):
 
     >>> fmt_val(2.0)        # "2"
     >>> fmt_val(2.5)        # "2.5"
-    >>> fmt_val(quantity)   # "80" for 80 GB; "9.5e+10" for 95 GFLOPS as TFLOPS
+    >>> fmt_val(quantity)   # "80" for 80 GB; "0.095" for 95 GFLOPs as TFLOPs
     """
     if isinstance(quantity, ureg.Quantity):
         val = quantity.magnitude

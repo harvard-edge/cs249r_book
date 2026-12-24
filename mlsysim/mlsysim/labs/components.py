@@ -32,7 +32,7 @@ def ComparisonRow(label, current, target, unit=""):
         val_t = target.m if hasattr(target, "m") else target
 
     ratio = val_t / val_c if val_c > 0 else 0
-    ratio_str = f"{ratio:,.0f}x" if ratio >= 1 else f"{ratio:.4f}x"
+    ratio_str = f"{ratio:,.0f}x" if ratio >= 100 else f"{ratio:.3g}x" if ratio >= 1 else f"{ratio:.4f}x"
 
     return f"""
     <div class="metric-row" style="border-bottom: 1px dashed #eee;">

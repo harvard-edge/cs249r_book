@@ -27,7 +27,8 @@ from ...core._validation import (
 )
 from .. import calibration as cal
 from ..engine import (
-    Engine, PerformanceProfile, _LORA_RANK, _fallback_training_state, _lora_adapter_fraction, _training_pass_policy, _training_work_per_sample,
+    Engine, PerformanceProfile, _LORA_RANK, _NO_ACTIVATION_ESTIMATE, _fallback_training_state,
+    _lora_adapter_fraction, _training_pass_policy, _training_work_per_sample, _weight_count,
 )
 from ..results import (
     DistributedResult,
@@ -124,10 +125,11 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         memory_trace = list(memory.constraint_trace or [])
     else:
         frozen, trained = _fallback_training_state(
-            weight_shard, bpp, is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size
+            weight_shard, _weight_count(model, graph.weight_bytes, bpp) / replica_accelerators,
+            is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size,
         )
         memory_footprint = (frozen + trained).to("GB")
-        memory_trace = []
+        memory_trace = [_NO_ACTIVATION_ESTIMATE]
         feasible = at_most(memory_footprint, accelerator.memory.capacity)
 
     if is_lora:
@@ -397,6 +399,8 @@ class DistributedModel(ForwardModel):
         activation_recomputation : bool
             Store all training activations when false. Full recomputation stores
             layer inputs and executes one additional forward pass when true.
+            Models other than Transformers have no estimate for saved activations, so
+            their footprint is training state alone and the trace says so.
         overlap_comm : bool
             Whether to overlap DP communication with backward pass compute.
         overlap_efficiency : float

@@ -262,7 +262,9 @@ These corrections change results.
 - LoRA training counts the adapters among the weights it reads. Splitting an image
   model across devices no longer charges it the memory of full training.
 - ZeRO stages now shrink the training state of image and other non-Transformer models.
-  They were ignored.
+  They were ignored. A recommender's optimizer state follows its declared table
+  entries, and the trace says when saved activations are not counted.
+- `ComparisonRow` shows a 1.49 times gain as `1.49x`, not `1x`.
 - In the distributed-training lab, full activation checkpointing now costs a forward
   pass, and uneven microbatches no longer retain more samples than the replica holds.
 - `ServingModel` reports no decode stall when decode runs on its own device.
