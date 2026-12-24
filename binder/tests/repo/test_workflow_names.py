@@ -3,6 +3,7 @@
 The pattern is '<emoji> <Project> · <emoji> <What it does>'. See docs/WORKFLOWS.md.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -48,3 +49,11 @@ def test_a_workflow_that_waits_for_another_names_one_that_exists(name):
     waits_for = ((triggers.get("workflow_run") or {}) if isinstance(triggers, dict) else {}).get("workflows", [])
     known = {workflow["name"] for workflow in WORKFLOWS.values()} | {"pages-build-deployment"}
     assert not set(waits_for) - known
+
+
+@pytest.mark.parametrize("name", WORKFLOWS)
+def test_the_repository_name_is_not_spelled_out(name):
+    """A rename could not reach it, so the Repository Name Sync workflow fails on it."""
+    slug = (ROOT / ".github" / "repository").read_text(encoding="utf-8").split()[-1]
+    text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+    assert not re.search(re.escape(slug) + r"(?![\w-])", text)  # cs249r_book_dev is another repository
