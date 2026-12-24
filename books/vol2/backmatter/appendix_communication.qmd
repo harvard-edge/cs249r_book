@@ -158,7 +158,7 @@ Here $\MessageStartupLatency$ is the **startup latency**\index{Alpha-beta model!
 | **RoCE v2 (`{python} CommAlphaBeta.roce_line_str`)**          |  `{python} CommAlphaBeta.roce_alpha_range_str`  |  `{python} CommAlphaBeta.roce_beta_gb_per_s_str`  | Inter-node (Ethernet clusters)   |
 | **TCP/IP (Ethernet)**                                         |    `{python} CommAlphaBeta.tcp_alpha_us_str`    |                       Varies                      | Control plane, non-RDMA fallback |
 
-: **$\MessageStartupLatency$-$\LinkBandwidth$ Parameters by Interconnect**: The model pairs effective startup latency with nominal per-direction bandwidth. Using the full link rate as sustained bandwidth gives an optimistic transfer time. $\MessageStartupLatency$ follows the convention of @tbl-interconnect-parameters in @sec-collective-communication, the effective single-hop adjacent-rank launch latency (RDMA NIC, one switch hop, and communication-library software stack; distinct from the multi-hop end-to-end cluster fabric transit in @tbl-fleet-inter-node), which is why it reaches microseconds even on NVLink. The InfiniBand NDR entry is the single anchor that every worked example in this appendix uses, and it lies inside the NDR range of @tbl-interconnect-parameters. The $\LinkBandwidth$ column uses one-way or per-direction bandwidth, so the H100 NVLink entry is half of the `{python} CommAlphaBeta.nvlink_h100_total_gb_per_s_str` bidirectional aggregate specification. NVLink and PCIe operate within a node; InfiniBand and RoCE operate between nodes. TCP latency is dominated by kernel software stack overhead. {#tbl-alpha-beta-params}
+: **$\MessageStartupLatency$-$\LinkBandwidth$ Parameters by Interconnect**: The model pairs effective startup latency with nominal per-direction bandwidth. Using the full link rate as sustained bandwidth gives an optimistic transfer time. $\MessageStartupLatency$ follows the convention of @tbl-interconnect-parameters in @sec-collective-communication, the effective single-hop adjacent-rank launch latency. It includes the communication-library software stack, which is why it reaches microseconds even on NVLink, and, for the inter-node rows, the NIC and one switch hop. It is distinct from the multi-hop end-to-end cluster fabric transit in @tbl-fleet-inter-node. The InfiniBand NDR entry is the single anchor that every worked example in this appendix uses, and it lies inside the NDR range of @tbl-interconnect-parameters. The $\LinkBandwidth$ column uses one-way or per-direction bandwidth, so the H100 NVLink entry is half of the `{python} CommAlphaBeta.nvlink_h100_total_gb_per_s_str` bidirectional aggregate specification. NVLink and PCIe operate within a node; InfiniBand and RoCE operate between nodes. TCP latency is dominated by kernel software stack overhead. {#tbl-alpha-beta-params}
 
 ### Latency-dominated vs. bandwidth-dominated regimes {#sec-appdx-comm-foundations-regimes}
 
@@ -180,7 +180,7 @@ $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\times \LinkBandwidth=$ 
 
 **Analysis**: Messages smaller than `{python} CommAlphaBeta.crossover_kb_str` are latency dominated on IB NDR. In this example, we assume per-layer gradient tensors of `{python} CommAlphaBeta.grad_layer_mb_range_str`, well above this threshold. Control messages, heartbeats, and barrier synchronizations, however, are well below it.
 
-**Systems insight**: This is why data-parallel frameworks such as PyTorch DDP fuse small gradient tensors into larger "buckets" before launching an AllReduce through NCCL or Gloo. Sending each tensor individually would pay the `{python} CommAlphaBeta.ib_ndr_alpha_us_str` startup cost hundreds of times per iteration instead of a handful.
+**Systems insight**: This is why data-parallel frameworks such as PyTorch DDP fuse small gradient tensors into larger "buckets" before launching an AllReduce through NCCL or Gloo. Reducing each tensor individually would pay the `{python} CommAlphaBeta.ib_ndr_alpha_us_str` startup cost in every schedule round of hundreds of separate collectives instead of a handful.
 
 :::
 
@@ -188,13 +188,13 @@ $\LatencyBandwidthCrossoverSize = \MessageStartupLatency\times \LinkBandwidth=$ 
 
 The $\MessageStartupLatency$-$\LinkBandwidth$ model assumes a message is a single, atomic transfer. Real networks instead pipeline messages: a sender can inject a new packet before the previous one has been fully received. The **LogGP model**\index{LogGP model} [@alexandrov1995] extends the LogP model (network latency $\LogpNetworkLatency$, per-message processor overhead, injection gap, and processor count) with a per-byte gap $\LongMessageGapPerByte$ for long messages. LogP's gap and overhead parameters are defined as follows.
 
-- **$\MessageInjectionGap$ (gap)**: The minimum interval between consecutive message injections at the sender. This interval models the NIC's injection rate limit.
-- **$\SenderOverhead$, $\ReceiverOverhead$ (overhead)**: The CPU time consumed by the processor to initiate or complete a message, during which it cannot do useful compute.
+- **$\MessageInjectionGap$ (gap)**: The minimum interval between consecutive sends or consecutive receives at a processor. This interval limits the endpoint message rate.
+- **$\SenderOverhead$, $\ReceiverOverhead$ (overhead)**: The processor time spent initiating or completing a message, during which the same execution resource cannot perform useful computation.
 
 For a long message of $\PointToPointMessageSize$ bytes, LogGP models transfer time by separating network transit from endpoint processor overhead and per-byte injection gaps:
 $$\LoggpLongMessageTime(\PointToPointMessageSize) \approx \SenderOverhead + \LogpNetworkLatency + (\PointToPointMessageSize- 1)\LongMessageGapPerByte+ \ReceiverOverhead$$
 
-Unlike the $\MessageStartupLatency$-$\LinkBandwidth$ equation, this single-message formula separates endpoint CPU overhead ($\SenderOverhead$, $\ReceiverOverhead$), network transit ($\LogpNetworkLatency$), and per-byte injection spacing ($\LongMessageGapPerByte$); the per-message injection gap $\MessageInjectionGap$ does not appear here because it bounds the interval between consecutive messages rather than the duration of one long transfer. Informal $\MessageStartupLatency$-$\LinkBandwidth$ approximations remain useful for ML profiling, but LogGP keeps these endpoint and injection parameters distinct from raw wire bandwidth.
+Unlike the $\MessageStartupLatency$-$\LinkBandwidth$ equation, this single-message formula separates endpoint processor overhead ($\SenderOverhead$, $\ReceiverOverhead$), network transit ($\LogpNetworkLatency$), and per-byte injection spacing ($\LongMessageGapPerByte$); the per-message injection gap $\MessageInjectionGap$ does not appear here because it bounds the interval between consecutive messages rather than the duration of one long transfer. Informal $\MessageStartupLatency$-$\LinkBandwidth$ approximations remain useful for ML profiling, but LogGP keeps these endpoint and injection parameters distinct from raw wire bandwidth.
 
 In most ML training scenarios, the $\MessageStartupLatency$-$\LinkBandwidth$ model is sufficient because gradient tensors are large enough that pipelining effects are secondary to raw bandwidth. The LogGP model becomes important when analyzing the overhead of many small control messages or when modeling the interaction between communication and computation overlap, situations that arise in fine-grained pipeline parallelism and asynchronous gradient updates. Whereas the $\MessageStartupLatency$-$\LinkBandwidth$ and LogGP equations describe single point-to-point transfers, the collective algorithms modeled next compose multiple point-to-point transfers, and their cost formulas derive directly from these point-to-point equations.
 
@@ -349,7 +349,7 @@ With the individual formulas in place, @tbl-collective-summary provides a compac
 | **AllToAll (Pairwise)**  |     $\frac{\DeviceCount-1}{\DeviceCount} \cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}$     |  $(\DeviceCount-1) \cdot \MessageStartupLatency$   |        MoE expert routing        |
 | **Broadcast (Tree)**     |              $\log_2 \DeviceCount\cdot \frac{\CollectivePayloadSize}{\LinkBandwidth}$             | $\log_2 \DeviceCount\cdot \MessageStartupLatency$  | Weight distribution, config sync |
 
-: **Collective Operation Cost Summary**: Bandwidth and latency terms for ring, tree, and pairwise-exchange algorithms. The bandwidth term determines cost for large messages (gradients, parameters); the latency term determines cost for small messages (scalars, barriers). $\DeviceCount$ = GPU count, $\CollectivePayloadSize$ = per-rank input payload in bytes, and $\CollectiveTensorSize$ = full tensor size in bytes for AllGather and ReduceScatter. {#tbl-collective-summary}
+: **Collective Operation Cost Summary**: Bandwidth and latency terms for ring, tree, and pairwise-exchange algorithms. The bandwidth term dominates when the chunk sent in each step is well above the crossover size $\LatencyBandwidthCrossoverSize$, and the latency term dominates when it is well below, so a large tensor can still be latency dominated in a large ring. $\DeviceCount$ = GPU count, $\CollectivePayloadSize$ = per-rank input payload in bytes, and $\CollectiveTensorSize$ = full tensor size in bytes for AllGather and ReduceScatter. {#tbl-collective-summary}
 
 Two patterns emerge from this table. First, the ring and pairwise-exchange models contain the $(\DeviceCount-1)/\DeviceCount$ factor, which approaches 1 for large $\DeviceCount$. Per-rank communication therefore approaches a constant multiple of the relevant size: about $2\CollectivePayloadSize$ for ring AllReduce, about $\CollectiveTensorSize$ for ring AllGather or ReduceScatter, and about $\CollectivePayloadSize$ for pairwise AllToAll. Aggregate traffic still scales with the number of ranks. Second, the latency term grows linearly with $\DeviceCount$ for ring algorithms but logarithmically for tree algorithms, creating the algorithm selection trade-off analyzed next.
 
@@ -543,7 +543,7 @@ Interleaved scheduling highlights a recurring theme in distributed ML: communica
 
 ::: {#psp-appendix-communication-compression-economics-matters .callout-perspective title="Why this matters"}
 
-Gradient compression promises to reduce communication volume by 10--1000$\times$. Compression, however, has overhead (encoding and decoding time), and it only helps if that overhead is smaller than the communication time it saves. A quick break-even analysis prevents wasted effort on compression schemes that will not actually speed up training.
+Gradient compression promises to reduce communication volume by 4--1000$\times$ before metadata and aggregation costs. Compression, however, has overhead (encoding and decoding time), and it only helps if that overhead is smaller than the communication time it saves. A quick break-even analysis prevents wasted effort on compression schemes that will not actually speed up training.
 
 :::
 
@@ -658,7 +658,7 @@ Compressing a `{python} CommCompression.ring_msg_gb_str` gradient tensor by `{py
 
 $$ \CompressedCommunicationTime = \CodecEncodeTime + \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) + \CodecDecodeTime $$ {#eq-compression-total}
 
-Compression is beneficial when $\CompressedCommunicationTime < \TransferTimeForPayload(\CollectivePayloadSize)$ and the reduced precision or sparsity does not slow model convergence. Rearranging this inequality yields the break-even condition in @eq-compression-breakeven:
+Compression shortens a synchronization when $\CompressedCommunicationTime < \TransferTimeForPayload(\CollectivePayloadSize)$. It shortens training only when the time saved across the run also exceeds the cost of any extra steps that slower convergence requires. Rearranging the inequality yields the break-even condition in @eq-compression-breakeven:
 
 $$ \CodecEncodeTime + \CodecDecodeTime < \TransferTimeForPayload(\CollectivePayloadSize) - \TransferTimeForPayload\!\left(\frac{\CollectivePayloadSize}{\CompressionRatio}\right) $$ {#eq-compression-breakeven}
 

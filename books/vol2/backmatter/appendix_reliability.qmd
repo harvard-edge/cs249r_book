@@ -686,7 +686,7 @@ Mixed-precision Adam checkpoint sizing (@tbl-checkpoint-size) demonstrates how s
 
 : **Checkpoint Sizes for Mixed-Precision Adam Training**: Each parameter requires about `{python} ReliabilityFoundations.ckpt_bpp_str` bytes of persistent checkpoint state (model weights, FP32 master weights, and optimizer moments); gradients are normally transient and recomputed after restore rather than serialized as durable checkpoint state. Write times assume `{python} ReliabilityStringsCkptRecap.ckpt_write_bw_gb_per_s_str` aggregate storage bandwidth. {#tbl-checkpoint-size}
 
-At frontier scale (`{python} ReliabilityFoundations.gpt3_params_b_str`+ parameters), these sizes reach the terabyte range. That multi-terabyte volume makes checkpoint write time a significant cost that directly affects the Young-Daly optimal interval. The checkpoint strategies in @sec-fault-tolerance-reliability include incremental deltas and distributed storage, which shrink the $\CheckpointWriteTime$ factor under the square root, and asynchronous checkpointing, which shortens the training pause while the durable write continues in the background.
+At frontier scale (`{python} ReliabilityFoundations.gpt3_params_b_str`+ parameters), these sizes reach the terabyte range. That multi-terabyte volume makes checkpoint write time a significant cost that directly affects the Young-Daly optimal interval. Incremental checkpoints (@sec-storage-checkpoint-retention), which save only the state that has changed, and the distributed checkpointing in @sec-fault-tolerance-reliability can shrink the $\CheckpointWriteTime$ factor under the square root, while asynchronous checkpointing shortens the training pause as the durable write continues in the background.
 
 ### Calculating the optimal checkpoint interval {#sec-appdx-reliability-foundations-worked-example}
 
@@ -847,7 +847,7 @@ class RecoveryAnatomy:
 
 : **Failure Downtime Breakdown**: Each phase contributes to the replay-inclusive outage $\TotalFailureRecoveryTime$ between failure and passing the pre-failure step (distinct from the pre-replay recovery time $\FailureRecoveryTime$ in @sec-fault-tolerance-reliability-reliability-failure-detection-recovery-0f54, which includes warmup and excludes replay). For the `{python} ReliabilityFoundations.canonical_cluster_gpus_str`-GPU, `{python} ReliabilityFoundations.gpt3_params_b_str`-model scenario, replay dominates because it recomputes work lost since the last checkpoint. {#tbl-recovery-anatomy}
 
-In this sequence, replay time $\LostWorkReplayTime$ typically dominates and is controlled directly by the checkpoint interval, since on average half the interval must be replayed. That dependence creates a reinforcing loop with the Young-Daly formula. Shorter intervals mean less replay but more checkpoint overhead, and the formula finds the minimum of this sum. The other phases offer distinct engineering levers. More aggressive heartbeat intervals shorten $\FailureDetectionTime$, at the cost of false positives. Preallocated hot spare nodes shorten $\JobRestartTime$ through the fleet orchestration policies covered in @sec-fleet-orchestration. Higher storage bandwidth or smaller checkpoints shorten $\CheckpointLoadTime$, which motivates the compression and sharding techniques discussed in @sec-fault-tolerance-reliability.
+In this sequence, replay time $\LostWorkReplayTime$ typically dominates and is controlled directly by the checkpoint interval, since on average half the interval must be replayed. That dependence creates a reinforcing loop with the Young-Daly formula. Shorter intervals mean less replay but more checkpoint overhead, and the formula finds the minimum of this sum. The other phases offer distinct engineering levers. More aggressive heartbeat intervals shorten $\FailureDetectionTime$, at the cost of false positives. Preallocated hot spare nodes shorten $\JobRestartTime$ through the fleet orchestration policies covered in @sec-fleet-orchestration. Higher storage bandwidth or smaller checkpoints shorten $\CheckpointLoadTime$, which motivates the checkpoint placement and sharding techniques discussed in @sec-fault-tolerance-reliability.
 
 ### Runtime goodput under failures {#sec-appdx-reliability-foundations-goodput}
 
@@ -911,14 +911,14 @@ Whether a fault-tolerance mechanism can pause the entire job to replay work, mus
 
 **Elastic training** allows a job to resume with fewer workers when the smaller allocation can hold its state and support its parallel decomposition. Membership changes can still require a coordinated restart and checkpoint reload; TorchElastic restarts the worker group. Workers may be added back when capacity becomes available. The recovery path must restore missing shards, preserve data coverage, and either preserve the effective batch size or validate a changed optimization policy. Elasticity can reduce waiting for replacement capacity, but does not guarantee a shorter interruption. The three strategies trade recovery latency against resource overhead and implementation complexity, and each fits a different workload (@tbl-strategy-comparison).
 
-| **Criterion**         | **Checkpoint/restart** |      **Redundancy**     |         **Elastic training**        |
-|:----------------------|:----------------------:|:-----------------------:|:-----------------------------------:|
-| **Recovery latency**  |    Minutes (replay)    | Milliseconds (failover) |     Restart and resize dependent    |
-| **Resource overhead** | ~3--13% (storage + IO) |   100--200% (replicas)  | Resize and standby policy dependent |
-| **Workload fit**      |    Training (batch)    |     Serving (online)    |       Training (long-running)       |
-| **Implementation**    |         Simple         |         Moderate        |               Complex               |
-| **State management**  |   Periodic snapshots   |  Continuous replication |     Distributed with resharding     |
-| **Failure mode**      |  Job pauses, replays   |   Transparent to user   |     Pause, restore, then resume     |
+| **Criterion**         | **Checkpoint/restart** |                   **Redundancy**                   |         **Elastic training**        |
+|:----------------------|:----------------------:|:--------------------------------------------------:|:-----------------------------------:|
+| **Recovery latency**  |    Minutes (replay)    | Milliseconds (retry) or seconds (replica failover) |     Restart and resize dependent    |
+| **Resource overhead** | ~3--13% (storage + IO) |                100--200% (replicas)                | Resize and standby policy dependent |
+| **Workload fit**      |    Training (batch)    |                  Serving (online)                  |       Training (long-running)       |
+| **Implementation**    |         Simple         |                      Moderate                      |               Complex               |
+| **State management**  |   Periodic snapshots   |               Continuous replication               |     Distributed with resharding     |
+| **Failure mode**      |  Job pauses, replays   |            Some requests fail or retry             |     Pause, restore, then resume     |
 
 : **Fault Tolerance Strategy Comparison**: The latency and overhead ranges are illustrative, not guarantees; elasticity does not by itself require spare capacity. Real-world systems often combine strategies: checkpoint/restart for training with redundancy for the metadata service and checkpoint storage layer. {#tbl-strategy-comparison}
 
@@ -1018,7 +1018,7 @@ Evaluating availability stacking with independent replicas (@tbl-availability-st
 
 Stacking independent redundant replicas achieves large availability gains. Two replicas that are each available `{python} AvailabilityProse.single_pct_str` of the time yield `{python} AvailabilityProse.two_pct_str` availability, reducing annual downtime from `{python} AvailabilityProse.down_one_str` to `{python} AvailabilityProse.down_two_str`. That downtime reduction is why inference serving systems almost universally deploy multiple replicas behind a load balancer. The extra replica pays for itself if the expected losses it prevents by reducing downtime exceed its cost.
 
-The result, however, depends on the independence assumption. Correlated failures, such as power outages affecting an entire rack, software bugs triggered by a specific input, or network partitions isolating a failure domain, defeat availability stacking. That vulnerability to correlated faults is why @sec-fault-tolerance-reliability emphasizes failure domain isolation: replicas must be placed in different racks, different power zones, and ideally different data centers to reduce shared failure modes. Placement alone does not eliminate common software, control-plane, or regional dependencies.
+The result, however, depends on the independence assumption. Correlated failures, such as power outages affecting an entire rack, software bugs triggered by a specific input, or network partitions isolating a failure domain, defeat availability stacking. That vulnerability to correlated faults is why @sec-fault-tolerance-reliability emphasizes failure domain isolation. Replicas must span independent domains for the failures the service must tolerate, such as separate racks, power zones, or data centers. Placement alone does not eliminate common software, control-plane, or regional dependencies.
 
 Even with careful failure-domain isolation, redundancy fits latency-sensitive serving rather than large-scale batch training, which still relies on checkpoint/restart. At the largest fleet scales, however, setting that checkpoint cadence requires going beyond the small-write assumption of the first-order Young-Daly model.
 
