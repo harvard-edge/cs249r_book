@@ -150,7 +150,9 @@ def test_camera_refollows_current_endpoint_on_resize(page, suffix, geometry):
       };
     }""")
     # Constructed canonical-geometry artwork isolates camera behavior from pixels.
-    art = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {geometry}"/>'
+    width, height = geometry.split()
+    art = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {geometry}">'
+           f'<image width="{width}" height="{height}"/></svg>')
     sources = {'05-action-taps':'05_data/images/svg/fig05_four_stream_action_taps.svg',
                '14-authority-handshake-fsm':'14_intervention/images/svg/fig14_authority_handshake_fsm.svg'}
     if suffix in sources:
