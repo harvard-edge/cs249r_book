@@ -35,6 +35,9 @@ _PRINCIPLES = re.compile(
 )
 
 
+_TITLE = re.compile(r'title="[^"]*"')
+
+
 def find(page: Page) -> Iterator[Finding]:
     """Report each concept that has capitals where it should not."""
     for line, state, number in LineWalker(page.text):
@@ -59,6 +62,11 @@ def find(page: Page) -> Iterator[Finding]:
 def concept_terms() -> dict[str, str]:
     """Return each concept as it is wrongly capitalized, with its lowercase form."""
     return rule_data(TERMS_FILE).get("terms") or {}
+
+
+def title_names() -> set[str]:
+    """Return the named laws that keep their capitals in a callout title."""
+    return set(rule_data(TERMS_FILE).get("title_names") or [])
 
 
 def is_named_work(text: str, term: str, end: int) -> bool:
@@ -90,6 +98,11 @@ def _is_correct(line: str, match: re.Match[str]) -> bool:
         or any(p.start() <= start and end <= p.end() for p in _PRINCIPLES.finditer(line))
         or position_in_spans(start, inline_protected_spans(line, attributes=False))
         or is_named_work(line, match[0], end)
+        or (
+            match[0] in title_names()
+            and line.lstrip().startswith(":::")
+            and any(t.start() <= start and end <= t.end() for t in _TITLE.finditer(line))
+        )
     )
 
 
