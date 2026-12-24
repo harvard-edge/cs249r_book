@@ -4537,7 +4537,7 @@ class PerExampleGradientScenario(BaseScenario):
 
         Equation: Model parameters times bytes per gradient value.
         """
-        return self.models[name].size_in_bytes(self.bytes_per_param).to("byte")
+        return self.models[name]._training_bytes(self.bytes_per_param).to("byte")
 
     def per_batch(self, name: str) -> Quantity:
         """Gradient bytes retained across the batch.

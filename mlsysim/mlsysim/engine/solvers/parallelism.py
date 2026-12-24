@@ -173,7 +173,7 @@ class ParallelLayoutModel(ForwardModel):
                             window_resolution)
         if compute.magnitude == 0:
             raise ValueError("window_resolution rounds the positive compute time to zero")
-        grad = model.size_in_bytes(gradient_precision).to("GB")
+        grad = model._training_bytes(gradient_precision).to("GB")
         shard = grad / (tp_size * pp_size)
         # Reduce-scatter and all-gather each send (DP - 1) / DP of the local shard.
         ring = (calc_ring_allreduce_data_factor(dp_size) * shard).to("GB")
@@ -284,7 +284,7 @@ class ZeroShardingModel(ForwardModel):
         if link_bandwidth is not None:
             validate_positive(link_bandwidth, "link_bandwidth")
         _, opt_bpp = _adam_bytes()
-        w = model.size_in_bytes(BYTES_FP16).to("GB")
+        w = model._training_bytes(BYTES_FP16).to("GB")
         g = w
         o = memory_from_params(model.parameters, opt_bpp).to("GB")
         n = n_devices
@@ -390,7 +390,7 @@ class DataParallelScaleOutModel(ForwardModel):
         True
         """
         n = devices_per_node * nodes
-        grad = model.size_in_bytes(precision)
+        grad = model._training_bytes(precision)
         zero = Q_(0, "ms")
         # Each ring of g participants sends 2(g - 1)/g gradient bytes per input byte.
         # The inter-node link carries the combined traffic of all local devices.

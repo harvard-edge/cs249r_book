@@ -2,15 +2,13 @@ from pytest import approx
 
 import mlsysim.engine.solvers.interconnect as subject
 from mlsysim import Q_
+from mlsysim.models.types import Workload
 
 
 def test_GradientSyncModel():
-    # Two 6 MB ring phases follow 3 ms of compute.
-    class Model:
-        def size_in_bytes(self, precision):
-            return Q_(6, "MB")
-
-    r = subject.GradientSyncModel().solve(Model(), "fp16", {"bus": Q_(2, "GB/s")}, Q_(12, "ms"), compute_speedup=4)
+    # Two 6 MB ring phases (3e6 parameters, two bytes each) follow 3 ms of compute.
+    model = Workload(name="small", architecture="dense", parameters=Q_(3e6, "count"))
+    r = subject.GradientSyncModel().solve(model, "fp16", {"bus": Q_(2, "GB/s")}, Q_(12, "ms"), compute_speedup=4)
     assert r.step_times["bus"].m_as("ms") == approx(3 + 6)
     assert r.sync_bytes.m_as("MB") == approx(12)
 

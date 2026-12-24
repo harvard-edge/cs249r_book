@@ -239,7 +239,8 @@ class Workload(BaseModel):
 
         Assumptions: all parameters use one element width. An explicit model_size
         is an authoritative footprint at the default storage format. Without any
-        of the three, the method raises NotImplementedError.
+        of the three, the method raises NotImplementedError. Training estimates count one
+        value per parameter instead of the declared footprint.
 
         Excludes: gradients, optimizer states, activations, KV caches, quantization
         scales, packing alignment, and allocator reserve.
@@ -267,6 +268,15 @@ class Workload(BaseModel):
             param_count = self.parameters.to(ureg.count).magnitude
             return param_count * width
         raise NotImplementedError("Workload must define parameters, embedding_entries, or model_size to calculate size in bytes.")
+
+    def _training_bytes(self, precision: Quantity | str = BYTES_FP16) -> Quantity:
+        """Bytes of one full set of values in training, for the weights or for their gradients.
+
+        Training holds one value per parameter, whatever size the stored file declares.
+        """
+        if self.parameters is not None:
+            return self.parameters.to(ureg.count).magnitude * _element_width(precision)
+        return self.size_in_bytes(precision)
 
     @property
     def effective_compute_parameters(self) -> Quantity:

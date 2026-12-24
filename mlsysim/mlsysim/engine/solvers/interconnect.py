@@ -264,7 +264,7 @@ class GradientSyncModel(ForwardModel):
         True
         """
         from ...literature.registry import Literature
-        sync = (float(Literature.Communication.RingAllreduceFactor) * model.size_in_bytes(precision)).to("byte")
+        sync = (float(Literature.Communication.RingAllreduceFactor) * model._training_bytes(precision)).to("byte")
         comp = (compute_time / compute_speedup).to("second")
         transfer = {k: transfer_time(sync, bw).to("second") for k, bw in links.items()}
         step = {k: (comp + t).to("second") for k, t in transfer.items()}
@@ -345,7 +345,7 @@ class CommunicationIntensityModel(ForwardModel):
         from ...literature.registry import Literature
         from ...physics.transformer import calc_transformer_training_flops
         tokens = sequences_per_worker * model.context_length
-        sent = (float(Literature.Communication.RingAllreduceFactor) * model.size_in_bytes(precision)).to("byte")
+        sent = (float(Literature.Communication.RingAllreduceFactor) * model._training_bytes(precision)).to("byte")
         # Sparse routing can skip arithmetic while the worker still sends the full gradient.
         compute_params = getattr(model, "effective_compute_parameters", model.parameters)
         flops = calc_transformer_training_flops(compute_params, tokens)

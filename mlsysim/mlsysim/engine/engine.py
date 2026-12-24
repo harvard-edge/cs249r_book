@@ -451,6 +451,7 @@ class Engine:
         )
 
         graph = model.lower(bpp)
+        weight_bytes = model._training_bytes(bpp) if is_training else graph.weight_bytes
         # Sequence training batches contain complete sequences. Other graphs
         # (for example, a CNN image) already represent one complete sample.
         if is_training:
@@ -478,14 +479,14 @@ class Engine:
                     frozen_bytes, mutable_bytes = model.training_memory_pools(**memory_kwargs)
             else:
                 frozen_bytes, mutable_bytes = _fallback_training_state(
-                    graph.weight_bytes, _weight_count(model, graph.weight_bytes, bpp),
+                    weight_bytes, _weight_count(model, weight_bytes, bpp),
                     is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size,
                 )
                 memory_footprint = frozen_bytes + mutable_bytes
         else:
             ops_multiplier = 1
             base_ops = graph.total_ops
-            memory_footprint = graph.weight_bytes
+            memory_footprint = weight_bytes
 
         footprint_bytes = _storage_bytes(memory_footprint)
         # On an execute-in-place MCU, capacity is the flash that holds the
@@ -577,7 +578,7 @@ class Engine:
         # One training step runs the network at one noise level, so only inference repeats the read.
         # Training repeats it for each microbatch that holds a sample.
         weight_passes = min(batch_size, microbatch_count) if is_training else graph.weight_passes
-        weights_read = graph.weight_bytes
+        weights_read = weight_bytes
         if is_training and is_lora:
             weights_read = weights_read * (1 + _lora_adapter_fraction(model))
         actual_memory_traffic = weights_read * weight_passes + activation_bytes
@@ -618,7 +619,7 @@ class Engine:
         else:
             if (hardware.memory.sram_capacity is not None
                     and hardware.memory.sram_bandwidth is not None
-                    and _storage_bytes(graph.weight_bytes) <= _storage_bytes(hardware.memory.sram_capacity)):
+                    and _storage_bytes(weight_bytes) <= _storage_bytes(hardware.memory.sram_capacity)):
                 effective_bw = hardware.memory.sram_bandwidth
             elif hardware.memory.flash_bandwidth is not None:
                 effective_bw = hardware.memory.flash_bandwidth

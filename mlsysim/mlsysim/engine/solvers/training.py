@@ -757,7 +757,7 @@ class TrainingStateModel(ForwardModel):
         from ...core.units import BYTES_FP16, BYTES_FP32
 
         p = model.parameters
-        weights = model.size_in_bytes(BYTES_FP16).to("GB")
+        weights = model._training_bytes(BYTES_FP16).to("GB")
         gradients = weights
         master = (p.to("count").magnitude * BYTES_FP32).to("GB")
         moment = master

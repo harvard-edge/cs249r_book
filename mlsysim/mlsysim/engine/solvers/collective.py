@@ -629,7 +629,7 @@ class OverlapBudgetModel(ForwardModel):
         True
         """
         layers = workload.layers
-        grad = (workload.size_in_bytes(bytes_per_value) / layers).to("MB")
+        grad = (workload._training_bytes(bytes_per_value) / layers).to("MB")
         buckets = ceil_count((grad / bucket_size).to_base_units().magnitude)
         comm = buckets * time_per_bucket
         backward = layers * backward_per_layer

@@ -271,6 +271,8 @@ These corrections change results.
   in-node link, though one group in four spans nodes.
 - `ParallelismOptimizer` breaks ties by step time.
 - Compression sweeps label 62.5% pruning as 62.5%, not 62%.
+- Training estimates count one weight and one gradient value per parameter, even when a
+  model also declares a stored size. Solvers used to disagree for such models.
 - A recommender's weights take its table entries times the bytes of the precision you ask
   for. `DLRM` used to be 100 GB, its FP32 size, at every precision. Evaluated at the
   default FP16 it is now 50 GB. Its `model_size` field is unchanged.

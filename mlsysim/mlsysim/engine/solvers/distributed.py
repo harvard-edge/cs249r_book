@@ -591,7 +591,7 @@ class DistributedModel(ForwardModel):
                 * ureg.byte
             )
         else:
-            gradient_size = model.size_in_bytes(precision_bytes) / (tp_size * pp_size)
+            gradient_size = model._training_bytes(precision_bytes) / (tp_size * pp_size)
         gradient_size = gradient_size * trainable_fraction
 
         # Every copy of a weight must see the same gradient. Without expert
@@ -1175,7 +1175,7 @@ class ParallelismOptimizer(BaseOptimizer):
             limit_pp = min(limit_pp, model.layers)
 
         # The 90% policy applies to static state at the requested precision.
-        weights = model.size_in_bytes(bpp)
+        weights = model._training_bytes(bpp)
         optimizer_state = Q_(_weight_count(model, weights, bpp) * cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
         static_state = 2 * weights + optimizer_state
         static_budget = fleet.node.accelerator.memory.capacity * 0.9
