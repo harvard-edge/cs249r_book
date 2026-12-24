@@ -6,11 +6,12 @@ Two sources, two lists:
   teaching  community/adopters.yml, curated. A school is listed when a public
             course page, syllabus or course repository assigns the book, or
             its instructor is named in the Vol. I acknowledgments.
-  readers   inferred, refreshed on a schedule. Schools named in GitHub
-            stargazers' profile affiliations (scripts/affiliations.py) and,
-            when GA4 credentials are present, in referrer hostnames such as
-            canvas.<school>.edu (scripts/build_institutions.py). A school is
-            listed at MIN_READERS or more.
+  readers   inferred, refreshed on a schedule. A school is added once a reader
+            arrives from its website, such as canvas.<school>.edu, as GA4
+            records it (scripts/build_institutions.py), or through a link that
+            ends in ?utm_source=<school>.edu. It then stays listed, unless it is
+            under `hidden:` in community/adopters.yml. The first schools came
+            from GitHub profiles, a source GitHub closed in July 2026.
 
 Usage:
   build_adopters.py gather    refresh the reader list into config/adopters-cache.json
@@ -64,7 +65,8 @@ BUILD = SITE_DIR / "_build"
 PUBLISHED = "https://mlsysbook.ai/adopters.json"
 
 MIN_LOGO_PX = 40   # smaller site icons read as blur at 44px; use a monogram
-MIN_READERS = 3    # public threshold for an inferred school
+MIN_READERS = 1    # one reader from a school's website lists it
+MAX_ICON_BYTES = 10_000   # icons show at 28px and travel inside adopters.json
 MAP_W, MAP_H = 1000, 470
 UA = "mlsysbook-adopters/1.0 (https://mlsysbook.ai)"
 
@@ -104,9 +106,14 @@ def refresh_icons() -> int:
     not require a full site deployment or third-party requests from visitors.
     """
     data = payload()
+    small = lambda icon: len(icon) <= MAX_ICON_BYTES * 4 / 3 + 40  # noqa: E731 - base64 adds a third
     icons = json.loads(ICON_CACHE.read_text()) if ICON_CACHE.exists() else {}
+    # The committed cache is older than the site, so reuse what the site shows.
+    icons |= {r["domain"]: r["logo"] for r in published().get("readers", []) if r.get("logo")}
+    icons = {domain: icon for domain, icon in icons.items() if small(icon)}
     domains = {s["domain"] for s in data["teaching"] + data["readers"]}
-    missing = {s["domain"] for s in data["teaching"] + data["readers"] if not s.get("logo")}
+    missing = {s["domain"] for s in data["teaching"] + data["readers"]
+               if s["domain"] not in icons and not str(s.get("logo") or "").startswith("assets/")}
 
     def encode(raw):
         mime = ("image/png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else
@@ -116,6 +123,8 @@ def refresh_icons() -> int:
                 "image/svg+xml" if b"<svg" in raw[:1024] else None)
         if not mime:
             raise ValueError("unrecognized favicon format")
+        if len(raw) > MAX_ICON_BYTES:
+            raise ValueError("favicon too large")
         return "data:" + mime + ";base64," + base64.b64encode(raw).decode("ascii")
 
     class IconLinks(HTMLParser):
@@ -129,7 +138,7 @@ def refresh_icons() -> int:
                 self.links.append(attrs["href"])
 
     def fetch(domain):
-        urls = ["https://www.google.com/s2/favicons?sz=128&domain=" + urllib.parse.quote(domain, safe=""),
+        urls = ["https://www.google.com/s2/favicons?sz=64&domain=" + urllib.parse.quote(domain, safe=""),
                 "https://www.google.com/s2/favicons?sz=64&domain=www." + urllib.parse.quote(domain, safe=""),
                 "https://icons.duckduckgo.com/ip3/" + urllib.parse.quote(domain, safe="") + ".ico"]
         for url in urls:
@@ -232,19 +241,25 @@ def geocode(query: str, cache: dict) -> list[float] | None:
     return cache[query]
 
 
+def published() -> dict:
+    """adopters.json as the site shows it now, or {}."""
+    try:
+        req = urllib.request.Request(PUBLISHED, headers={"User-Agent": UA})  # refused without one
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = json.loads(resp.read())
+        return data if data.get("readers") else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def previous_readers() -> tuple[list[dict], str]:
-    """The reader list to keep, and when it was made: the live site's, else the cache's.
+    """The readers list so far, and when it was last refreshed: the live site's, else the cache's.
 
     A scheduled run starts from the cache committed in the repository, which can
     be months older than what the site shows.
     """
-    try:
-        with urllib.request.urlopen(PUBLISHED, timeout=30) as resp:
-            data = json.loads(resp.read())
-        readers = [{k: v for k, v in r.items() if k != "logo"} for r in data["readers"]]
-    except (OSError, ValueError, KeyError):
-        data = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}
-        readers = data.get("readers", [])
+    data = published() or (json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {})
+    readers = [{k: v for k, v in r.items() if k != "logo"} for r in data.get("readers", [])]
     return readers, data.get("readers_updated") or data.get("generated", "")
 
 
@@ -284,72 +299,56 @@ def candidates() -> dict:
 
 
 def gather() -> int:
+    """Add the schools whose websites sent a reader, and keep the ones already listed."""
     sys.path.insert(0, str(Path(__file__).parent))
     import affiliations
     import build_institutions as bi
 
     bi.CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    hipo_by_domain = bi.load_hipo()
-    matcher = affiliations.Matcher(list({id(u): u for u in hipo_by_domain.values()}.values()))
+    hipo = bi.load_hipo()
+    matcher = affiliations.Matcher(list({id(u): u for u in hipo.values()}.values()))
+    readers, updated = previous_readers()
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
     signal: dict[str, int] = {}
-    kept = None  # the previous reader list, when this run cannot make a new one
-
-    try:
-        companies = affiliations.fetch_companies()
-        for dom, n in affiliations.count_schools(companies, matcher).items():
-            signal[dom] = signal.get(dom, 0) + n
-        log(f"stargazers: {len(companies):,} affiliations, {len(signal)} schools")
-    except Exception as exc:  # noqa: BLE001
-        kept = previous_readers()
-        log(f"::warning::School reader list not refreshed, keeping the one from {kept[1]}: {exc}")
-
     try:
         rows = bi.fetch_ga4_rows()
         slugs: dict[str, list[str]] = {}
-        for d in hipo_by_domain:
+        for d in hipo:
             slugs.setdefault(d.split(".")[0], []).append(d)
         for row in rows:
-            hit = bi.classify(row["host"], hipo_by_domain, slugs)
-            if hit and hit["domain"] in hipo_by_domain:
+            hit = bi.classify(row["host"], hipo, slugs)
+            if hit and (hit["domain"] in hipo or hit["domain"] in affiliations.DISPLAY):
                 signal[hit["domain"]] = signal.get(hit["domain"], 0) + row["users"]
-        log(f"GA4 referrers: {len(rows):,} rows merged")
-    except Exception as exc:  # noqa: BLE001 - credentials are optional
-        log(f"GA4 referrers skipped ({type(exc).__name__})")
+        log(f"GA4 referrers: {len(rows):,} rows merged, {len(signal)} schools")
+        updated = now
+    except Exception as exc:  # noqa: BLE001 - the schools listed so far still publish
+        print(f"::warning::School reader list not refreshed, keeping the one from {updated}: "
+              f"{type(exc).__name__}: {exc}", file=sys.stderr)
 
     # The Hipo list can file a school under a different domain than
     # adopters.yml does (iisc.ernet.in vs iisc.ac.in), so match names too.
-    geo_all = json.loads(GEO_CACHE.read_text(encoding="utf-8")) if GEO_CACHE.exists() else {}
-    taught = {s["domain"] for s in teaching()}
-    taught_names = {affiliations.norm(s[k]) for s in teaching() for k in ("name", "short") if s.get(k)}
-    geo = geo_all
-    readers, used = [], {}
-    if kept:
-        signal = {}
-    for dom, n in sorted(signal.items(), key=lambda kv: -kv[1]):
-        if n < MIN_READERS or dom in taught:
+    taught = teaching()
+    names = {affiliations.norm(s[k]) for s in taught for k in ("name", "short") if s.get(k)}
+    domains = {s["domain"] for s in taught}
+    readers = [r for r in readers if r["domain"] not in domains and affiliations.norm(r["name"]) not in names]
+    names |= {affiliations.norm(r["name"]) for r in readers}
+    domains |= {r["domain"] for r in readers}
+    before = len(readers)
+    geo = json.loads(GEO_CACHE.read_text(encoding="utf-8")) if GEO_CACHE.exists() else {}
+    for dom in sorted(signal, key=lambda d: (-signal[d], d)):
+        school = matcher.school(dom)
+        if signal[dom] < MIN_READERS or dom in domains or affiliations.norm(school["name"]) in names:
             continue
-        s = matcher.school(dom)
-        if affiliations.norm(s["name"]) in taught_names:
-            continue
-        key = f"{s['name']}, {s['country']}"
-        latlon = geocode(key, geo)
-        used[key] = latlon
-        if not latlon:
-            continue
-        readers.append({**s, "latlon": latlon})
-    # Keep every lookup: readers, submissions and finds all reuse them.
-    for key, val in geo_all.items():
-        used.setdefault(key, val)
-    GEO_CACHE.write_text(json.dumps(used, indent=1, ensure_ascii=False, sort_keys=True) + "\n",
+        latlon = geocode(f"{school['name']}, {school['country']}", geo)
+        if latlon:
+            readers.append({**school, "latlon": latlon})
+            names.add(affiliations.norm(school["name"]))
+    GEO_CACHE.write_text(json.dumps(geo, indent=1, ensure_ascii=False, sort_keys=True) + "\n",
                          encoding="utf-8")
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    readers, readers_updated = kept or (readers, now)
-    CACHE.write_text(json.dumps({
-        "generated": now,
-        "readers_updated": readers_updated,
-        "readers": readers,
-    }, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    log(f"adopters cache: {len(readers)} reader schools at >= {MIN_READERS}")
+    CACHE.write_text(json.dumps({"generated": now, "readers_updated": updated, "readers": readers},
+                                indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    log(f"adopters cache: {len(readers)} reader schools, {len(readers) - before} new")
     return 0
 
 
