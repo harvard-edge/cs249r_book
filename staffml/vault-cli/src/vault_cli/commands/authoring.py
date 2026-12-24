@@ -70,6 +70,12 @@ def _yyyymm() -> str:
     return datetime.now(UTC).strftime("%Y%m")
 
 
+def _topic_areas(vault_dir: Path) -> dict[str, str]:
+    """Map each topic in schema/taxonomy_data.yaml to its competency area."""
+    taxonomy = load_file(vault_dir / "schema" / "taxonomy_data.yaml")
+    return {topic["id"]: topic["area"] for topic in taxonomy["topics"]}
+
+
 def _slug(s: str) -> str:
     keep = "".join(c if c.isalnum() or c == "-" else "-" for c in s.lower())
     while "--" in keep:
@@ -190,6 +196,9 @@ def register(app: typer.Typer) -> None:
         track: Track = typer.Option(..., "--track"),
         level: Level = typer.Option(..., "--level"),
         zone: Zone = typer.Option(..., "--zone"),
+        area: str | None = typer.Option(
+            None, "--area", help="Competency area. Defaults to the topic's area.",
+        ),
         vault_dir: Path = typer.Option(Path("staffml/vault"), "--vault-dir"),
         no_edit: bool = typer.Option(False, "--no-edit", help="Skip $EDITOR."),
         skip_rebase: bool = typer.Option(
@@ -204,8 +213,15 @@ def register(app: typer.Typer) -> None:
         Runs ``git pull --rebase`` on the registry first to reduce collision
         rate.
         """
-        # v1.0: classification lives in YAML, filesystem uses track only.
-        # v2 ID scheme: <track>-<yyyymm>-<4hex> (see docs/ID_SCHEMES.md).
+        # Classification lives in the YAML; the path is <track>/<area>/<id>.yaml.
+        areas = _topic_areas(vault_dir)
+        if topic not in areas:
+            console.print(f"[red]error[/red]: unknown topic: {topic}")
+            raise typer.Exit(code=ExitCode.USAGE_ERROR)
+        area = area or areas[topic]
+        if area not in areas.values():
+            console.print(f"[red]error[/red]: unknown area: {area}")
+            raise typer.Exit(code=ExitCode.USAGE_ERROR)
 
         # git pull --rebase on the registry before allocation.
         if not skip_rebase:
@@ -218,11 +234,7 @@ def register(app: typer.Typer) -> None:
                 )
 
         # Build the set of existing IDs so _new_question_id can avoid collisions.
-        cell_dir = path_for_question(vault_dir, track.value, "").parent
-        cell_dir.mkdir(parents=True, exist_ok=True)
-        existing_ids: set[str] = set()
-        for p in cell_dir.glob("*.yaml"):
-            existing_ids.add(p.stem)
+        existing_ids = {p.stem for p in (vault_dir / "questions" / track.value).rglob("*.yaml")}
 
         qid, _ = _new_question_id(track.value, title, topic, existing_ids)
         now = _now()
@@ -236,6 +248,7 @@ def register(app: typer.Typer) -> None:
             "level": level.value,
             "zone": zone.value,
             "topic": topic,
+            "competency_area": area,
             "title": title,
             "status": "draft",
             "created_at": now,
@@ -260,7 +273,10 @@ def register(app: typer.Typer) -> None:
             },
         })
 
-        candidate = cell_dir / f"{qid}.yaml"
+        candidate = path_for_question(
+            vault_dir, track.value, f"{qid}.yaml", competency_area=area
+        )
+        candidate.parent.mkdir(parents=True, exist_ok=True)
         candidate.write_text(dump_str(payload), encoding="utf-8")
         _append_registry({"id": qid, "created_at": now, "created_by": author or "unknown"})
         console.print(f"created [cyan]{candidate}[/cyan] (id={qid})")
