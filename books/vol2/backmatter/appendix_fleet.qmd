@@ -8,7 +8,7 @@ format:
 
 # Fleet Foundations {#sec-appdx-fleet-foundations}
 
-Single-node performance engineering centers on memory hierarchy latencies and roofline ridge points. The moment a job spans multiple machines, network latency adds to cache latency, component failure becomes a statistical certainty, and interconnect bandwidth can limit scaling efficiency. This appendix gathers the fleet-scale constants, scaling laws, and thermal limits that underpin the book's multi-node chapters, giving readers the physical baselines needed to reason about cluster-scale infrastructure. In C³ terms, these numbers define the physical scale on which compute capacity, communication bandwidth, and coordination overhead become measurable.
+Single-node performance engineering centers on memory hierarchy latencies and roofline ridge points. When a job spans multiple machines, network transfers introduce additional latency, the probability of component failure grows with the number of machines and the duration of the job, and interconnect bandwidth can limit scaling efficiency. This appendix gathers the fleet-scale constants, scaling laws, and thermal limits that underpin the book's multi-node chapters, giving readers the physical baselines needed to reason about cluster-scale infrastructure. In C³ terms, these numbers define the physical scale on which compute capacity, communication bandwidth, and coordination overhead become measurable.
 
 ## How to Use This Appendix {.unnumbered}
 
@@ -18,7 +18,7 @@ This appendix is designed as a reference when translating fleet-scale design que
 - **When sizing GPU allocations**: Consult @sec-appdx-fleet-foundations-scaling-physics to analyze why doubling accelerator counts does not halve training time.
 - **When calculating cluster reliability**: Check @sec-appdx-fleet-foundations-numbers-to-know for mean time between failures (MTBF) tables and failure probability models.
 - **When evaluating power and cooling limits**: Consult @sec-appdx-fleet-foundations-thermal-power for power density ceilings and cooling constraints.
-- **When budgeting runtime overhead**: Use @sec-appdx-fleet-foundations-numbers-to-know for the four overhead categories that erode useful wall time.
+- **When budgeting losses in training wall time**: Use @sec-appdx-fleet-foundations-numbers-to-know for the four overhead categories that erode useful wall time.
 
 ## The Three System Paradigms {#sec-appdx-fleet-foundations-system-paradigms}
 
@@ -97,7 +97,7 @@ Five single-machine models reappear throughout the distributed chapters, each ex
 
 - **Iron law** ($\Time\approx \DataVolume/\Bandwidth + \Operations/(\PeakRate \cdot \EfficiencyHw) + \Latency$, @sec-appdx-dam-taxonomy-iron-law-mapping): At fleet scale, the data-movement term expands to include inter-node communication, and the Fleet Law replaces the single-machine sum.
 - **Roofline Model** (@sec-appdx-dam-taxonomy-roofline): At fleet scale, a third ceiling appears. **Network-bound**\index{Network-bound workload} workloads are limited by inter-node bandwidth, which the communication-computation ratio in @sec-appdx-fleet-foundations-comm-compute-ratio measures.
-- **Amdahl's law**: Caps strong-scaling speedup at $1/\SerialFraction$ for serial fraction $\SerialFraction$ [@amdahl1967]. At fleet scale, the serial fraction includes synchronization barriers, exposed collective communication, and pipeline bubbles (@sec-appdx-fleet-foundations-amdahls-fleet).
+- **Amdahl's law**: Caps strong-scaling speedup at $1/\SerialFraction$ for serial fraction $\SerialFraction$ [@amdahl1967]. At fleet scale, the serial fraction includes synchronization barriers, exposed collective communication, and pipeline bubbles to the extent that their time does not shrink as devices are added (@sec-appdx-fleet-foundations-amdahls-fleet).
 - **Training state rule** (@sec-appdx-dam-taxonomy-training-memory): Mixed-precision training with the adaptive moment estimation (Adam) optimizer holds about `{python} FleetStateRule.state_bpp_str` bytes per parameter during training and about `{python} FleetStateRule.ckpt_bpp_str` bytes per parameter in a resumable checkpoint, before activations and framework metadata. At fleet scale, this footprint determines how model state is partitioned across devices (ZeRO, tensor parallelism, pipeline parallelism).
 - **Little's law** ($\RequestConcurrency = \ArrivalRate \RequestTimeInSystem$) [@little1961]: Relates in-flight requests to arrival rate and time in system. At fleet scale, together with the concurrency each replica can sustain, it sizes the number of serving replicas behind a load balancer (@sec-appdx-inference-scale-queuing-theory-batched-inference-bbf0).
 
@@ -179,7 +179,7 @@ class FleetNumbersHighlights:
 ::: {#psp-appendix-fleet-three-numbers .callout-perspective title="Three fleet numbers that matter most"}
 
 * **Bandwidth gap**: NVLink per-direction bandwidth within a node is ~`{python} FleetNumbersHighlights.nvlink_to_ib_ratio_mult_str` faster than an InfiniBand NDR port between nodes. This ratio strongly influences where parallelism boundaries belong, typically with tensor parallelism within a node and pipeline and data parallelism across nodes.
-* **MTBF scaling**: A cluster's mean time between failures is the single-component mean time to failure (MTTF) divided by the number of components ($1/\RequiredComponentCount$ scaling). At `{python} FleetNumbersHighlights.cl_mega_str` GPUs, expect a failure every `{python} FleetNumbersHighlights.mtbf_100k_min_str`.
+* **MTBF scaling**: For identical, independent components with constant failure rates, a cluster's mean time between failures is the single-component mean time to failure (MTTF) divided by the number of components ($1/\RequiredComponentCount$ scaling). At `{python} FleetNumbersHighlights.cl_mega_str` GPUs, expect a failure every `{python} FleetNumbersHighlights.mtbf_100k_min_str`.
 * **Effective utilization**: When single-device MFU, multi-node scaling efficiency, and dedicated-cluster runtime goodput compound, a dedicated cluster with `{python} FleetNumbersHighlights.cluster_1024_gpus_str` delivers roughly `{python} FleetNumbersHighlights.eff_fraction_pct_str` of its peak FLOP/s as useful training work (@sec-appdx-fleet-foundations-weak-scaling-fleet). In this product, runtime goodput deducts only overheads outside the training step, leaving pipeline bubbles inside scaling efficiency.
 
 :::
@@ -310,7 +310,7 @@ Currently, NVLink 4.0 provides `{python} FleetInvariantNumbers.nvlink_to_ib_rati
 
 #### System MTBF scaling {.unnumbered}
 
-For $\RequiredComponentCount$ independent components under a constant-failure-rate assumption, system MTBF (@eq-fleet-mtbf-system) scales inversely with component count:
+For $\RequiredComponentCount$ independent components with identical constant failure rates, each required for continued operation, system MTBF (@eq-fleet-mtbf-system) scales inversely with component count:
 
 $$ \SystemMtbf = \frac{\ComponentMttf}{\RequiredComponentCount} $$ {#eq-fleet-mtbf-system}
 
@@ -490,7 +490,7 @@ Raw peak FLOP/s is a necessary but misleading metric for fleet capacity planning
 
 MFU measures what fraction of peak FLOP/s a training workload achieves in operations that directly advance the model. Well-optimized large-model training on current hardware achieves `{python} FleetComputationNumbers.mfu_range_str` MFU. The gap comes from memory stalls, kernel launch overhead, pipeline bubbles, and suboptimal operator fusion. These are workload-dependent reference values. Fleet-step MFU already includes in-step communication and pipeline losses; a separate scaling factor applies only to a single-device baseline that excludes those losses.
 
-Scaling efficiency ($\ScalingEfficiency$) measures how much useful computation survives as accelerators are added. Modeled scaling efficiency for the `{python} FleetQuickRef.gpt3_b_str` reference job (@tbl-fleet-scaling-efficiency) shows how per-GPU throughput erodes as cluster size grows at a fixed global batch.
+Scaling efficiency ($\ScalingEfficiency$) measures actual throughput as a fraction of ideal linear throughput as accelerators are added. Modeled scaling efficiency for the `{python} FleetQuickRef.gpt3_b_str` reference job (@tbl-fleet-scaling-efficiency) shows how per-GPU throughput erodes as cluster size grows at a fixed global batch.
 
 | **Cluster size** |    **Scaling efficiency ($\ScalingEfficiency$)**     | **Implication**                                  |
 |:-----------------|:----------------------------------------------------:|:-------------------------------------------------|
@@ -968,7 +968,7 @@ class FleetScalingCalloutRecap:
     scaling_callout_implied_eff_pct_str = fmt_percent(implied, precision=1, commas=False, style='prose')
 ```
 
-Network and synchronization costs can limit step throughput as the job grows. In this example, when a training job provisioned with `{python} FleetScalingCalloutRecap.scaling_callout_target_gpus_str` GPUs achieves only `{python} FleetScalingCalloutRecap.scaling_callout_observed_ratio_mult_str` the throughput of a `{python} FleetScalingCalloutRecap.scaling_callout_baseline_gpus_str`-GPU baseline that itself runs at `{python} FleetScalingCalloutRecap.scaling_callout_baseline_eff_pct_str` scaling efficiency, the `{python} FleetScalingCalloutRecap.scaling_callout_relative_eff_pct_str` relative step-up yields an implied overall scaling efficiency of about `{python} FleetScalingCalloutRecap.scaling_callout_implied_eff_pct_str` at the larger size. The three subsections that follow separate whether that loss comes from an unavoidable Amdahl serial fraction, an unfavorable communication-computation ratio, or a fixed-problem strong-scaling regime.
+Network and synchronization costs can limit step throughput as the job grows. In this example, when a training job provisioned with `{python} FleetScalingCalloutRecap.scaling_callout_target_gpus_str` GPUs achieves only `{python} FleetScalingCalloutRecap.scaling_callout_observed_ratio_mult_str` the throughput of a `{python} FleetScalingCalloutRecap.scaling_callout_baseline_gpus_str`-GPU baseline that itself runs at `{python} FleetScalingCalloutRecap.scaling_callout_baseline_eff_pct_str` scaling efficiency, the `{python} FleetScalingCalloutRecap.scaling_callout_relative_eff_pct_str` relative step-up yields an implied overall scaling efficiency of about `{python} FleetScalingCalloutRecap.scaling_callout_implied_eff_pct_str` at the larger size. The three subsections that follow examine how a fixed serial component limits speedup, how communication time compares with computation time, and how growing the workload with the fleet changes the scaling problem.
 
 ### Amdahl's law at fleet scale {#sec-appdx-fleet-foundations-amdahls-fleet}
 
@@ -1376,7 +1376,7 @@ class FleetThermalRecap:
 
 ## Thermal and Power Physics {#sec-appdx-fleet-foundations-thermal-power}
 
-A cluster design calling for `{python} FleetThermalRecap.tenk_gpus_str` H100 GPUs at `{python} FleetThermalRecap.h100_tdp_w_str` each represents a `{python} FleetThermalRecap.tenk_it_mw_str` GPU-only power proxy and draws `{python} FleetThermalRecap.tenk_facility_mw_typical_str` of facility power at a typical PUE of `{python} FleetThermalRecap.pue_typical_str`, the electrical load of a small town even before adding host CPUs, memory, storage, and networking inside the IT boundary. Because every watt of electrical power delivered to silicon converts to heat that must be removed, thermal and power limits govern where a cluster can be built, how densely accelerators can be packed into each rack, and what the facility will cost to operate. A cluster that is architecturally sound in software and networking but exceeds its power-delivery or heat-removal envelope cannot be deployed.
+A cluster design calling for `{python} FleetThermalRecap.tenk_gpus_str` H100 GPUs at `{python} FleetThermalRecap.h100_tdp_w_str` each represents a `{python} FleetThermalRecap.tenk_it_mw_str` GPU-only power proxy and implies `{python} FleetThermalRecap.tenk_facility_mw_typical_str` of facility power at a typical PUE of `{python} FleetThermalRecap.pue_typical_str`, the electrical load of a small town even before adding host CPUs, memory, storage, and networking inside the IT boundary. Because every watt of electrical power delivered to silicon converts to heat that must be removed, thermal and power limits govern where a cluster can be built, how densely accelerators can be packed into each rack, and what the facility will cost to operate. A cluster that is architecturally sound in software and networking but exceeds its power-delivery or heat-removal envelope cannot be deployed.
 
 ### Power density wall {#sec-appdx-fleet-foundations-power-density}
 
@@ -1473,6 +1473,6 @@ class FleetSummaryRecap:
 
 ## Summary {.unnumbered}
 
-Fleet scale changes every constraint a single machine imposes. ML fleets combine the tight coupling of high-performance computing for training with the elastic fault tolerance of warehouse-scale computing for serving, and they cannot adopt either tradition wholesale. NVLink provides about `{python} FleetSummaryRecap.nvlink_to_ib_ratio_mult_str` more per-direction bandwidth than an InfiniBand NDR port, which is why bandwidth-hungry parallelism stays inside the node. Cluster MTBF scales as $1/\RequiredComponentCount$, so at `{python} FleetSummaryRecap.n_8192_str` GPUs a GPU fails about every `{python} FleetSummaryRecap.mtbf_8192_min_str`, with `{python} FleetSummaryRecap.pfail_8192_pct_str` probability of at least one failure in 24 hours. After disjoint factors for MFU (about `{python} FleetSummaryRecap.mfu_pct_str`), scaling efficiency (about `{python} FleetSummaryRecap.scaling_pct_str`), and dedicated-cluster runtime goodput (about `{python} FleetSummaryRecap.operational_pct_str`), a dedicated `{python} FleetSummaryRecap.n_ref_gpus_str`-GPU cluster delivers about `{python} FleetSummaryRecap.eff_pct_str` of peak FLOP/s as useful work.
+Fleet scale changes every constraint a single machine imposes. ML fleets combine the tight coupling of high-performance computing for training with the elastic fault tolerance of warehouse-scale computing for serving, and they cannot adopt either tradition wholesale. NVLink provides about `{python} FleetSummaryRecap.nvlink_to_ib_ratio_mult_str` more per-direction bandwidth than an InfiniBand NDR port, which is why bandwidth-hungry parallelism usually stays inside the fastest communication domain, often a single node. Cluster MTBF scales as $1/\RequiredComponentCount$, so at `{python} FleetSummaryRecap.n_8192_str` GPUs a GPU fails about every `{python} FleetSummaryRecap.mtbf_8192_min_str`, with `{python} FleetSummaryRecap.pfail_8192_pct_str` probability of at least one failure in 24 hours. After disjoint factors for MFU (about `{python} FleetSummaryRecap.mfu_pct_str`), scaling efficiency (about `{python} FleetSummaryRecap.scaling_pct_str`), and dedicated-cluster runtime goodput (about `{python} FleetSummaryRecap.operational_pct_str`), a dedicated `{python} FleetSummaryRecap.n_ref_gpus_str`-GPU cluster delivers about `{python} FleetSummaryRecap.eff_pct_str` of peak FLOP/s as useful work.
 
 Three considerations govern the design response. The communication-computation ratio $\CommunicationComputeRatio$ indicates the potential for overlap and the pressure from communication; dependencies and available resources determine how much communication can be hidden behind computation. Weak scaling, which grows the problem with the fleet, preserves useful work per device, while strong scaling remains the right choice when the goal is to finish fixed work sooner. Rack power density, about `{python} FleetSummaryRecap.rack_ratio_mult_str` the traditional reference for current AI racks, determines the cooling design, subject to the installed heat-removal capacity rather than a universal threshold.
