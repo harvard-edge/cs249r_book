@@ -21,7 +21,7 @@ def test_bundle_precedes_alias_data_and_factory_and_is_loaded_once(tmp_path, mon
     books = tmp_path / 'books'
     extension = books / '_extensions/mlsysbook-ext/figure-explore'
     extension.mkdir(parents=True)
-    for name in ['figure-explore.js', 'figure-views.js', 'figure-views.css', 'original-player.js', 'original-player.css']:
+    for name in ['figure-explore.js', 'figure-views.js', 'figure-views.css', 'player.js', 'player.css']:
         shutil.copyfile(EXT / name, extension / name)
     (extension / 'fixture.css').write_text('')
     (extension / 'bundle.js').write_text('window.loadOrder=["bundle"];window.fixtureConstant=42;')

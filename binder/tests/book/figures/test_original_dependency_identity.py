@@ -17,7 +17,7 @@ def fixture(tmp_path):
     ext = tmp_path / 'books/_extensions/mlsysbook-ext/figure-explore'
     ext.mkdir(parents=True)
     for name in ('figure-explore.lua', 'figure-views.js', 'figure-explore.js',
-                 'figure-views.css', 'original-player.js', 'original-player.css'):
+                 'figure-views.css', 'player.js', 'player.css'):
         shutil.copyfile(EXT / name, ext / name)
     (ext / 'original-cache.js').write_text('window.originalCacheRevision=1;')
     (ext / 'original-cache.css').write_text('.original-cache { color: blue; }')
@@ -51,7 +51,7 @@ def write_registry(ext, entry):
 
 def runtime_hash(ext):
     return sha1(b'\0'.join((ext / name).read_bytes() for name in (
-        'original-cache.js', 'original-cache.css', 'original-player.js', 'original-player.css'))).hexdigest()
+        'original-cache.js', 'original-cache.css', 'player.js', 'player.css'))).hexdigest()
 
 
 def render(source):
@@ -70,7 +70,7 @@ def module_url(html):
 def test_module_byte_change_changes_emitted_url_without_shared_changes(tmp_path):
     ext, source, entry = fixture(tmp_path)
     shared = {name: (ext / name).read_bytes() for name in (
-        'original-player.js', 'original-player.css', 'figure-explore.js', 'figure-views.js', 'figure-views.css')}
+        'player.js', 'player.css', 'figure-explore.js', 'figure-views.js', 'figure-views.css')}
     entry['runtime_sha1'] = runtime_hash(ext)
     write_registry(ext, entry)
     first, _ = render(source)

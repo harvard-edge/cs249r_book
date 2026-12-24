@@ -36,10 +36,10 @@ def test_horizontal_follow_restores_position_and_leaves_manual_scroll(module):
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.set_content('<div id="outer" style="width:300px" data-mlsys-movement-ms="5000" data-mlsys-reading-pause-ms="10"><div id="root"></div></div>')
-        page.add_style_tag(path=str(EXT / 'original-player.css'))
-        page.add_style_tag(path=str(EXT / (name + '.css')))
-        page.add_script_tag(path=str(EXT / 'original-player.js'))
-        page.add_script_tag(path=str(EXT / (name + '.js')))
+        page.add_style_tag(path=str(EXT / 'player.css'))
+        page.add_style_tag(path=str(EXT / artwork['stylesheet']))
+        page.add_script_tag(path=str(EXT / 'player.js'))
+        page.add_script_tag(path=str(EXT / artwork['script']))
         source = (ROOT / 'books/vol4' / SOURCES[module]).read_text() if module in SOURCES else (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {artwork["art_width"]} {artwork["art_height"]}"/>')
         page.evaluate("""async ([name, artwork, source]) => {

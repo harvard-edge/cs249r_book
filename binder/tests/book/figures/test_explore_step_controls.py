@@ -47,9 +47,9 @@ def test_step_controls_from_explore_tab(width, touch):
                                 'data-mlsys-movement-ms="10" data-mlsys-reading-pause-ms="5000">'
                                 '<p>Static diagram</p><figcaption>Original caption</figcaption></figure>'
                                 for name in ['first', 'other']))
-        for asset in ['figure-views.css', 'original-player.css']:
+        for asset in ['figure-views.css', 'player.css']:
             page.add_style_tag(path=str(EXT / asset))
-        for asset in ['figure-views.js', 'original-player.js']:
+        for asset in ['figure-views.js', 'player.js']:
             page.add_script_tag(path=str(EXT / asset))
         page.evaluate("""() => { window.MLSysFigureLessons = {test(root, {outer}) {
             return MLSysOriginalPlayer.create({root, outer, title: 'Read a value', scope: 'One source',

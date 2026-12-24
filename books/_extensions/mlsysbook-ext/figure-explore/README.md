@@ -1,6 +1,10 @@
 # Figure Explore
 
 Opt-in Diagram / Step through views inside an existing numbered Quarto figure.
+
+Each figure's own player is in `players/volN/`, named for its topic; `player.js` holds
+the controls they share. `data-explore` in a chapter, and `name` in the registry, keep
+the longer ID that the player registers under, such as `original-v4-13-thermal-hysteresis`.
 The static figure, caption, alt text, numbering, and cross-reference anchor
 remain owned by the chapter. No post-render HTML patch is required.
 
@@ -51,7 +55,7 @@ source, artwork, and runtime freshness. Independent calculation and rendered
 production reviews remain separate requirements. The arm’s generated data is
 packaged as its existing supported data bundle; shared browser code is unchanged.
 
-Every registered lesson uses `original-player.js`. A lesson supplies its steps,
+Every registered lesson uses `player.js`. A lesson supplies its steps,
 explanations, artwork updates, and any controls for comparing cases. The player
 owns navigation, focus, timing, and expanded inspection. Convolution uses the
 same player for its worked windows and its accelerated scan.
@@ -172,7 +176,7 @@ an entire rendered site:
 
 ```sh
 python3 binder/tools/scripts/build_original_figure_fixture.py \
-  --entry books/_step-through-figures/original-v1-kv-cache-growth/entry.json
+  --entry books/_step-through-figures/vol1/kv-cache-growth/entry.json
 ```
 
 The JSON result contains the fixture path and URL. Serve `books` on port 8882,

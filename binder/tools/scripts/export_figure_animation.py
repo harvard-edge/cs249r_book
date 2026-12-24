@@ -267,7 +267,7 @@ def export(args) -> dict:
     for name in ('script', 'stylesheet'):
         if record.get(name):
             bound_paths.append(EXT / record[name])
-    bound_paths += [EXT / name for name in ('original-player.js', 'original-player.css', 'figure-explore.js', 'figure-views.js', 'figure-views.css')]
+    bound_paths += [EXT / name for name in ('player.js', 'player.css', 'figure-explore.js', 'figure-views.js', 'figure-views.css')]
     manifest = {
         'key': args.key, 'kind': 'constructed step-by-step GIF preview',
         'capture_url': args.url, 'source_url': source_url,

@@ -65,8 +65,8 @@ def run(page, expanded_screenshot=None):
       --bs-tertiary-bg:#2b3138}circle{fill:#84c6ed}}</style>
       <div data-mlsys-movement-ms="1000" data-mlsys-reading-pause-ms="500"><div id="first"></div></div>
       <div data-mlsys-movement-ms="1000" data-mlsys-reading-pause-ms="500"><div id="second"></div></div>''')
-    page.add_style_tag(path=str(EXT / 'original-player.css'))
-    page.add_script_tag(path=str(EXT / 'original-player.js'))
+    page.add_style_tag(path=str(EXT / 'player.css'))
+    page.add_script_tag(path=str(EXT / 'player.js'))
     page.evaluate(FIXTURE)
     # Resolve by visible accessible name; no rate mutation hook is needed.
     first = page.locator('#first')
@@ -311,8 +311,8 @@ def actual_mounts(args):
             browser.close()
     data = {'schema':1, 'passed':True,
             'scope':'Unmodified emitted chapter mounts: speed choices/paused diagram identity/shortcuts/restart/full-window bounds/sticky controls/Escape.',
-            'runtime_sha256':hashlib.sha256((EXT/'original-player.js').read_bytes()).hexdigest(),
-            'stylesheet_sha256':hashlib.sha256((EXT/'original-player.css').read_bytes()).hexdigest(),
+            'runtime_sha256':hashlib.sha256((EXT/'player.js').read_bytes()).hexdigest(),
+            'stylesheet_sha256':hashlib.sha256((EXT/'player.css').read_bytes()).hexdigest(),
             'chapter_links_sha256':hashlib.sha256(args.chapter_links.read_bytes()).hexdigest(), 'profiles':records}
     (args.output/'actual-report.json').write_text(json.dumps(data, indent=2)+'\n')
     print(json.dumps({'figures':len(links), 'profiles':len(records), 'passed':True}))
@@ -346,8 +346,8 @@ def main():
                 records.append({'engine':name, 'width':width, 'theme':theme, 'passed':True})
                 page.close()
             browser.close()
-    data = {'runtime_sha256':hashlib.sha256((EXT/'original-player.js').read_bytes()).hexdigest(),
-            'stylesheet_sha256':hashlib.sha256((EXT/'original-player.css').read_bytes()).hexdigest(),
+    data = {'runtime_sha256':hashlib.sha256((EXT/'player.js').read_bytes()).hexdigest(),
+            'stylesheet_sha256':hashlib.sha256((EXT/'player.css').read_bytes()).hexdigest(),
             'scope':'Synthetic deterministic movement/reading clock plus full-window dialog contract; production chapter mount/visual review separate.',
             'viewport_height':900,
             'checks':['four_rates','per_figure_defaults','no_persistence','editing_exclusion','shortcut_bounds','midflight_old_rate_charge','paused_frame_and_WAAPI_freeze','atomic_N_P','restart_retains_rate','scaled_reading_pause','reduced_motion','destroy_cleanup','dialog_viewport_bounds','dialog_pause_and_state','sticky_close_and_toolbar','Escape_focus_restore'],

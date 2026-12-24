@@ -95,13 +95,13 @@ local function enhance(el)
     scripts={{path='figure-views.js',attribs={defer=true}},{path='figure-explore.js',attribs={defer=true}}},stylesheets={'figure-views.css'}})
   if lesson.shared_player then
     local assets = ''
-    for _,filename in ipairs({'original-player.js','original-player.css'}) do
+    for _,filename in ipairs({'player.js','player.css'}) do
       local f = io.open(extension_dir .. '/' .. filename, 'rb')
       if not f then warn('missing shared original-diagram player');return nil end
       assets = assets .. f:read('*a');f:close()
     end
     quarto.doc.add_html_dependency({name='mlsys-original-player',version='0.1.0-'..pandoc.utils.sha1(assets):sub(1,12),
-      scripts={{path='original-player.js',attribs={defer=true}}},stylesheets={'original-player.css'}})
+      scripts={{path='player.js',attribs={defer=true}}},stylesheets={'player.css'}})
   end
   local scripts={{path=lesson.script,attribs={defer=true}}}
   local volume = lesson.volume and string.format('%d',lesson.volume) or ''
@@ -120,7 +120,7 @@ local function enhance(el)
     el.attributes['data-mlsys-art-kind']=lesson.art_kind
     if plot then
       el.attributes['data-mlsys-art-file']=lesson.figure_id..'.png'
-      el.attributes['data-mlsys-art-beside']=lesson.script
+      el.attributes['data-mlsys-art-beside']=pandoc.path.filename(lesson.script)
     end
   end
   return el

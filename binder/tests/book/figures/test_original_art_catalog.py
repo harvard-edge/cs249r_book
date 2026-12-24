@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
-SPEC = importlib.util.spec_from_file_location('original_art_catalog', ROOT / 'books/_step-through-figures/original-art-catalog/build.py')
+SPEC = importlib.util.spec_from_file_location('original_art_catalog', ROOT / 'books/_step-through-figures/art-catalog/build.py')
 catalog = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(catalog)
 
@@ -27,7 +27,7 @@ def project(tmp_path, monkeypatch):
     qmd.parent.mkdir(parents=True)
     qmd.write_text('::: {#fig-test fig-cap="Exact source"}\nOriginal artwork\n:::\n')
     impl = {'name': 'original-test', 'script': 'original-test.js', 'stylesheet': 'original-test.css', 'shared_player': True}
-    paths = [extension / name for name in ['original-test.js', 'original-test.css', 'original-player.js', 'original-player.css']]
+    paths = [extension / name for name in ['original-test.js', 'original-test.css', 'player.js', 'player.css']]
     for path in paths:
         path.write_text('/* ' + path.name + ' */')
     art = root / 'original.svg'

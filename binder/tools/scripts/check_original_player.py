@@ -10,8 +10,8 @@ with sync_playwright() as p:
    errors=[]
    page.on('pageerror',lambda error:errors.append(str(error)))
    page.set_content('<style>body{font:18px system-ui;margin:20px;max-width:850px}body.dark{--bs-body-bg:#202429;--bs-body-color:#eee;--bs-border-color:#63717c;--bs-secondary-color:#b0bcc7;--bs-tertiary-bg:#2b3138;background:#202429;color:#eee}svg{background:#fff}</style><div id=outer data-mlsys-movement-ms=300 data-mlsys-reading-pause-ms=100><div id=root></div></div><input id=editing>')
-   page.add_style_tag(path=str(base/'original-player.css'))
-   page.add_script_tag(path=str(base/'original-player.js'))
+   page.add_style_tag(path=str(base/'player.css'))
+   page.add_script_tag(path=str(base/'player.js'))
    page.evaluate('''theme=>{document.body.classList.toggle('dark',theme==='dark');const root=document.querySelector('#root');const outer=document.querySelector('#outer');window.player=MLSysOriginalPlayer.create({root,outer,layout:'classic',title:'Values moving through a diagram',scope:'Illustrative contributions; motion does not represent measured latency.',steps:[{label:'Ready',description:'The value remains at the source.'},{label:'Read',description:'Read the source value.'},{label:'Compute',description:'The compute stage receives the value.'},{label:'Write',description:'Commit the result to the destination.'}],render(index,{stage,details}){if(!stage.firstChild)stage.innerHTML='<svg viewBox="0 0 440 140" role="img" aria-label="Value flow"><path d="M50 70 H370" stroke="#667" stroke-width="2"/><circle cx="50" cy="70" r="18" fill="#3d7b9e"/></svg>';const c=stage.querySelector('circle');c.setAttribute('cx',50+100*index);details.textContent='Committed state: '+index;},transition({from,to,stage,animate,onFrame}){const c=stage.querySelector('circle');animate(c,[{opacity:1},{opacity:.3},{opacity:1}]);onFrame(t=>{c.setAttribute('cx',50+100*(from+(to-from)*t));root.dataset.progress=t;});}});}''',theme)
    page.evaluate('player.next()');page.wait_for_timeout(100);assert page.locator('.mlsys-original-narration').inner_text().startswith('In motion · 2 / 4 · Read');assert page.locator('#root').get_attribute('data-step')=='0';assert page.locator('.mlsys-original-controls button').first.inner_text()=='Pause';page.evaluate('player.pause()');assert page.locator('.mlsys-original-narration').inner_text().startswith('Paused · 2 / 4 · Read')
    before=page.locator('circle').get_attribute('cx');page.wait_for_timeout(150)
@@ -107,7 +107,7 @@ assert numbers('FP16 and FP32 at batch-32, B1, 1,024 and 2¹⁵') == {'32', '1,0
 print('compact intro lint self-test PASS')
 
 # Static: every module that opts into the compact layout must pass an intro.
-for module in sorted(base.glob('*.js')):
+for module in sorted([*base.glob('*.js'), *base.glob('players/*/*.js')]):
     text = module.read_text()
     if re.search(r"layout\s*:\s*['\"]compact['\"]", text):
         assert re.search(r"\bintro\s*:", text), (module.name, 'compact layout without intro')
@@ -155,8 +155,8 @@ with sync_playwright() as p:
    errors=[]
    page.on('pageerror',lambda error:errors.append(str(error)))
    page.set_content('<style>body{font:18px system-ui;margin:20px;max-width:850px}body.dark{--bs-body-bg:#202429;--bs-body-color:#eee;--bs-border-color:#63717c;--bs-secondary-color:#b0bcc7;--bs-tertiary-bg:#2b3138;background:#202429;color:#eee}svg{background:#fff}.spacer{height:1400px}</style><div class=spacer></div><div id=outer data-mlsys-movement-ms=400 data-mlsys-reading-pause-ms=120><div id=root></div></div><div class=spacer></div>')
-   page.add_style_tag(path=str(base/'original-player.css'))
-   page.add_script_tag(path=str(base/'original-player.js'))
+   page.add_style_tag(path=str(base/'player.css'))
+   page.add_script_tag(path=str(base/'player.js'))
    # Unmodified lessons inherit the diagram-first layout without invented prose.
    page.evaluate('''()=>{const root=document.createElement('div');document.body.append(root);const player=MLSysOriginalPlayer.create({root,outer:document.querySelector('#outer'),title:'Existing lesson',scope:'Existing assumptions',steps:[{label:'Start',description:'Existing explanation.'}],render(){}});window.defaultLayout=root.dataset.layout;window.defaultIntroHidden=root.querySelector('.mlsys-original-intro').hidden;player.destroy();root.remove();}''')
    assert page.evaluate("window.defaultLayout==='compact' && window.defaultIntroHidden"),'default layout must be compact without an empty intro'

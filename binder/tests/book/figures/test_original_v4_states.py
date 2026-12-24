@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from binder.tools.scripts.review_original_figure import current_name
+
 ROOT = Path(__file__).resolve().parents[4]
 EXT = ROOT / "books/_extensions/mlsysbook-ext/figure-explore"
 
@@ -28,7 +30,7 @@ def page():
 
 
 def mount(page, name, artwork):
-    page.add_script_tag(path=str(EXT / f"{name}.js"))
+    page.add_script_tag(path=str(EXT / f"players/{current_name(name)}.js"))
     page.evaluate("""async ([name, source]) => {
       const root = document.querySelector('#root');
       const art = new DOMParser().parseFromString(source, 'image/svg+xml').documentElement;
@@ -73,7 +75,7 @@ def test_hidden_film_and_inspected_floor_remain_separate_at_restricted_speed(pag
 
 def test_mug_lease_timeline_distinguishes_brake_onset_from_rest(page):
     name = "original-v4-10-mug-lease-timeline"
-    model = json.loads((ROOT / "books/_step-through-figures" / name / "data.json").read_text())
+    model = json.loads((ROOT / "books/_step-through-figures" / current_name(name) / "data.json").read_text())
     remaining = model["tolerance_mm"] - model["e0_mm"]
     expiries = (remaining / model["belt_mm_ms"], math.sqrt(2 * remaining / model["slip_mm_ms2"]))
     ages = (0, expiries[0], model["stall_ms"], expiries[1], model["inference_ms"])
@@ -139,7 +141,7 @@ CAMERA_MODULES = (
 @pytest.mark.parametrize('suffix,geometry', CAMERA_MODULES)
 def test_camera_refollows_current_endpoint_on_resize(page, suffix, geometry):
     name = 'original-v4-' + suffix
-    page.add_style_tag(path=str(EXT / f'{name}.css'))
+    page.add_style_tag(path=str(EXT / f'players/{current_name(name)}.css'))
     page.add_style_tag(content='#root {width:720px}')
     page.evaluate("""() => {
       const Observer = window.ResizeObserver;
@@ -181,10 +183,10 @@ def test_chunk_tail_stays_visible_in_real_expanded_player(page):
     name = 'original-v4-03-chunk-supply-horizon'
     page.emulate_media(reduced_motion='reduce')
     page.set_viewport_size({'width':1440, 'height':1000})
-    for sheet in ('original-player', name):
+    for sheet in ('player', f'players/{current_name(name)}'):
         page.add_style_tag(path=str(EXT / f'{sheet}.css'))
     page.add_style_tag(content='#root {width:720px;max-width:100%} dialog #root {width:100%}')
-    page.add_script_tag(path=str(EXT / 'original-player.js'))
+    page.add_script_tag(path=str(EXT / 'player.js'))
     page.evaluate("Object.assign(root.dataset, {mlsysMovementMs:'1000',mlsysReadingPauseMs:'1000'})")
     mount(page, name, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3606 2881"/>')
     page.evaluate('mountedPlayer.go(6)')
