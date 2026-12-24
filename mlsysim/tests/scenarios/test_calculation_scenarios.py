@@ -704,8 +704,8 @@ def test_framework_mlp_training_step_and_paths():
     assert m.parameters == 101770
     assert m.host.operations == 5 and m.host.launches == 9
 
-def test_framework_batch512_activation_scaling():
-    b = Scenarios.ResNet50Fp32AdamBatch512
+def test_framework_batch1024_activation_scaling():
+    b = Scenarios.ResNet50Fp32AdamBatch1024
     hi = Scenarios.ResNet50Fp32AdamBatch64HighActivations.activations_at(b.batch_size)
     assert b.training_total < b.hardware.memory.capacity < hi
 

@@ -112,27 +112,27 @@ Dense100kLayerJacobianFp32 = _st.JacobianScenario(
 
 ResNet50Fp32AdamBatch64 = ResNet50Fp32SgdMomentum.variant(
     name="ResNet-50 trained in FP32 with Adam at batch 64, low activation estimate",
-    description="Weights, gradients, two Adam values per parameter, and 8 GB of saved activations "
+    description="Weights, gradients, two Adam values per parameter, and 5 GB of saved activations "
     "for 224x224 images, against one H100's memory.",
     optimizer_bytes_per_parameter=_BYTES_ADAM_MOMENTS,
     hardware=_Hardware.Cloud.H100,
     batch_size=64,  # scenario assumption
-    activations=Q_(8, "GB"),  # scenario assumption: saved-activation estimate, low end
+    activations=Q_(5, "GB"),  # scenario assumption: low end; the layer shapes (convolution and ReLU outputs, FP32) give 5.4 GB
 )
 
 
 ResNet50Fp32AdamBatch64HighActivations = ResNet50Fp32AdamBatch64.variant(
     name="ResNet-50 trained in FP32 with Adam at batch 64, high activation estimate",
-    description="The same training state with 12 GB of saved activations.",
-    activations=Q_(12, "GB"),  # scenario assumption: saved-activation estimate, high end
+    description="The same training state with 6 GB of saved activations.",
+    activations=Q_(6, "GB"),  # scenario assumption: high end, with allocator rounding and small extra saves
 )
 
 
-ResNet50Fp32AdamBatch512 = ResNet50Fp32AdamBatch64.variant(
-    name="ResNet-50 trained in FP32 with Adam at batch 512, low activation estimate",
-    description="The batch-64 state with its saved activations scaled linearly to batch 512.",
-    batch_size=512,  # scenario assumption
-    activations=ResNet50Fp32AdamBatch64.activations_at(512),  # the batch above
+ResNet50Fp32AdamBatch1024 = ResNet50Fp32AdamBatch64.variant(
+    name="ResNet-50 trained in FP32 with Adam at batch 1024, low activation estimate",
+    description="The batch-64 state with its saved activations scaled linearly to batch 1024.",
+    batch_size=1024,  # scenario assumption
+    activations=ResNet50Fp32AdamBatch64.activations_at(1024),  # the batch above
 )
 
 
