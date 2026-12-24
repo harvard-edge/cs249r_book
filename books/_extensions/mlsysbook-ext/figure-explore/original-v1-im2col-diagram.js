@@ -40,8 +40,8 @@
 
     const steps = [
       {
-        label: 'Inspect the 2-channel input and stacked kernel',
-        description: 'Two 3 × 3 input channels hold 18 scalars (1–9 and 10–18) and two 2 × 2 filter channels stack into an 8 × 1 weight column (1–8). The 4 × 8 im2col buffer reserves 32 slots.',
+        label: 'Inspect the 2-channel input and single filter',
+        description: 'Two 3 × 3 input channels hold 18 scalars (1–9 and 10–18). The filter has one 2 × 2 kernel per input channel. Stacking both kernels forms the 8 × 1 weight column (1–8). The 4 × 8 im2col buffer reserves 32 slots.',
         evidence: { rows: 0, copies: 0, outputs: 0 }
       }
     ];
@@ -55,7 +55,7 @@
       const py = Math.floor(r / 2);
       const px = r % 2;
       steps.push({
-        label: `Unfold patch (${py}, ${px}) into row ${r}`,
+        label: `Unfold both patches at (${py}, ${px}) into row ${r}`,
         description: unfoldDescriptions[r],
         evidence: { rows: r + 1, copies: (r + 1) * 8, outputs: 0 }
       });
@@ -85,7 +85,7 @@
     svg.removeAttribute('height');
     svg.setAttribute('viewBox', '-14 -12 510 226');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'im2col patch unfolding into a 4 by 8 GEMM matrix');
+    svg.setAttribute('aria-label', 'Each row of the 4 by 8 im2col matrix combines patches at the same position in both channels. The 8 by 1 column holds the weights of a single filter.');
     svg.prepend(svgNode('rect', { x: -14, y: -12, width: 510, height: 226, fill: '#ffffff' }));
 
     // The printed examples point to fixed patches and rows. The moving outlines
@@ -183,13 +183,13 @@
         ? `Dot product (row ${i - 5}): ` + rows[i - 5].map((v, k) => `${v}×${k + 1}`).join(' + ') + ` = ${outputs[i - 5]}`
         : i >= 1
           ? `Row ${i - 1} unfolded values: [${rows[i - 1].join(', ')}] (center scalars 5 and 14 appear in all 4 rows).`
-          : 'Unfolding duplicates overlapping 2 × 2 spatial patches so all 4 outputs execute as one 4 × 8 by 8 × 1 GEMM.';
+          : 'Overlapping 2 × 2 patches share input values, so those values appear in multiple rows. A single 4 × 8 by 8 × 1 GEMM computes all 4 outputs.';
 
       outCards.forEach((c, r) => {
         const done = r < ev.outputs;
         const active = i >= 5 && r === i - 5;
         c.className = 'v1-out-cell' + (done ? '' : ' is-empty') + (active ? ' is-active' : '');
-        c.textContent = done ? `out[${r}] = ${outputs[r]}` : `out[${r}] = —`;
+        c.textContent = done ? `out[${r}] = ${outputs[r]}` : `out[${r}] = …`;
       });
 
       root.dataset.lessonState = String(i);
@@ -200,9 +200,9 @@
       root,
       outer,
       layout: 'compact',
-      intro: 'Unfold 4 overlapping 2 × 2 patches from 18 input scalars into a 4 × 8 matrix and multiply by 8 weights.',
+      intro: 'Each row of the 4 × 8 matrix joins the 2 × 2 patches from both channels at one position. Multiply the matrix by the weight column of a single filter.',
       title: 'Which input values are copied into each unfolded row?',
-      scope: 'Exact source values: channels 1–9 and 10–18; two 2 × 2 kernels stack into weights 1–8. Valid stride-one lowering creates four rows of eight values. Explicit im2col materializes the 32-slot buffer; implicit GEMM streams addresses on the fly.',
+      scope: 'The two 2 × 2 kernels are the input-channel slices of one filter (weights 1–8). In the Diagram view, the red outlines mark the blue patch for row 0 and the orange patch for row 1. Valid stride-one lowering creates four rows of eight values. Explicit im2col materializes the 32-slot buffer; implicit GEMM streams addresses on the fly.',
       steps,
       render(i, { stage, details }) {
         if (!surface.isConnected) stage.replaceChildren(surface);

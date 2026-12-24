@@ -124,7 +124,22 @@ local function inject_slides(doc)
     end
     return false
   end
-  if not after_h1(doc.blocks) then
+  -- A chapter's subtitle stays next to its title, so the line follows it.
+  local function after_subtitle(blocks)
+    for i, block in ipairs(blocks) do
+      if block.t == "Div" then
+        if block.classes:includes("chapter-subtitle") then
+          blocks:insert(i + 1, materials_line(slides, sheet))
+          return true
+        end
+        if after_subtitle(block.content) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  if not after_subtitle(doc.blocks) and not after_h1(doc.blocks) then
     doc.blocks:insert(1, materials_line(slides, sheet))
   end
   io.stderr:write("[Slides Filter] Linked " .. (slides and "slides" or "")

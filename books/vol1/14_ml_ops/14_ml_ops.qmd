@@ -7,6 +7,10 @@ notation-local: [\AccuracyDecayRate, \AccuracyPayoffPerQuery, \ArtifactVersion, 
 
 # ML Operations {#sec-ml-operations}
 
+::: {.chapter-subtitle}
+How do we keep a model reliable in production?
+:::
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -65,9 +69,108 @@ Conventional monitoring often detects crashes, latency regressions, and availabi
 
 ## Silent Failure in Production {#sec-ml-operations-introduction-machine-learning-operations-04c6}
 
-A serving cluster can return HTTP 200 on every request, stay well inside its tail-latency budget, and pass every infrastructure health check while the recommendations it serves lose relevance week after week. A **silent failure**\index{Silent failure!definition} is a production model that keeps answering every request on time, raises no error, and passes every health check while its answers grow worse. Any deployed model is exposed to it, because a model is a fit to the data it trained on and the world it serves keeps moving after training ends. @Sec-model-serving built the request path that delivers those answers, a service that meets its latency budget, holds headroom for bursts, and turns throughput into cost per inference. A benchmark establishes performance at a point in time, and serving infrastructure verifies that the required fraction of requests finishes within the latency budget. Neither check asks whether the answers are still right. Operations is the stage of the lifecycle (@sec-ml-workflow) that has no finish line. It keeps a model correct for as long as anyone relies on its decisions.
+A serving cluster can return HTTP 200 on every request, stay well inside its tail-latency budget, and pass every infrastructure health check while the recommendations it serves lose relevance week after week. A **silent failure**\index{Silent failure!definition} occurs when a production model keeps answering every request on time, raises no error, and passes every health check while its answers grow worse. Any deployed model is exposed to it, because a model is a fit to the data it trained on and the world it serves keeps moving after training ends. @Sec-model-serving built the request path that delivers those answers, a service that meets its latency budget, holds headroom for bursts, and turns throughput into cost per inference. A benchmark establishes performance at a point in time, and serving infrastructure verifies that the required fraction of requests finishes within the latency budget. Neither check asks whether the answers are still right. Operations is the stage of the lifecycle (@sec-ml-workflow) that has no finish line. It keeps a model correct for as long as anyone relies on its decisions.
 
-A team deploys a model to production, and week one looks excellent. In week two, customer behavior shifts, seasonal patterns evolve, and new item categories appear, while a model that succeeded in development often has no postdeployment owner or monitoring to notice. The root cause is an operational mismatch\index{Operational mismatch!ML vs. traditional software}. Availability-focused monitoring tracks server uptime, request latency, and request success rates, whereas ML monitoring must also track statistical health, including accuracy over time, input-distribution shift, and per-segment prediction quality.
+```{python}
+#| echo: false
+#| label: ops-running-cases-calc
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ THE CHAPTER'S TWO RUNNING CASES
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Running-case paragraph of
+# │          @sec-ml-operations-introduction-machine-learning-operations-04c6
+# │          and the chapter map table.
+# │
+# │ Goal:    Show each running case in its home regime: DLRM capacity-bound on
+# │          the reference accelerator, keyword spotting power-bound on a
+# │          microcontroller.
+# │ Show:    DLRM table placement and the flash footprint of the KWS model.
+# │ How:     Registry model sizes divided by registry device capacities.
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.core.units import GB, GiB, KB, MiB
+from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_word
+
+class OpsRunningCases:
+    """DLRM capacity footprint on the H100 and KWS footprint on a microcontroller."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    ranking = Scenarios.DlrmReleaseFootprintH100
+    spotter = Scenarios.KeywordSpotterDualBankEsp32S3
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    dlrm_bytes = ranking.copy_bytes
+    hbm = ranking.device.memory.capacity
+    dlrm_accels = ranking.accelerators_per_copy
+    kws_bytes = spotter.bank_bytes
+    flash = spotter.flash
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(dlrm_bytes > hbm, "DLRM's tables must exceed one H100's memory for the capacity-bound framing.")
+    check(dlrm_accels > 1, "The tables must span multiple accelerators.")
+    check(kws_bytes < flash, "The INT8 KWS model must fit the microcontroller's flash.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    dlrm_accels_word_str = fmt_word(dlrm_accels)
+    dlrm_gb_str = fmt_memory(dlrm_bytes, unit=GB, precision=0, commas=False)
+    hbm_gb_str = fmt_memory_capacity(hbm, unit=GiB, precision=0, commas=False)
+    kws_kb_str = fmt_memory(kws_bytes, unit=KB, precision=0, commas=False)
+    flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
+```
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ RANKING SERVICE DRIFT SCENARIO
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @sec-ml-operations-introduction-machine-learning-operations-04c6
+# │          (the ranking-service story told in the opening),
+# │          @sec-ml-operations-principle-4-observable-degradation-87a9
+# │          (degradation signatures),
+# │          @sec-ml-operations-retraining-decisions-7d3a and
+# │          @sec-ml-operations-scheduled-triggered-retraining-b51e
+# │          (retraining-interval worked example), and
+# │          @sec-ml-operations-incident-response-governance-2c9f.
+# │ Goal:    One source for the observed accuracy slide and the exponential
+# │          decay rate it implies, so the retraining math decays as fast as the
+# │          story does.
+# │ Show:    The launch and week-four accuracies and the size of the slide in
+# │          points.
+# │ How:     Fit A(t) = A0 exp(-gamma t) to the launch and week-four readings
+# │          (Scenarios.RankingServiceAccuracyDrift).
+# └─────────────────────────────────────────────────────────────────────────────
+from mlsysim import Scenarios
+from mlsysim.fmt import fmt, fmt_percent, check, fmt_word
+
+class RankingDriftScenario:
+    """Ranking service: observed accuracy slide and the implied daily decay rate."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    drift = Scenarios.RankingServiceAccuracyDrift
+    acc_initial = drift.initial_accuracy  # click-prediction accuracy at launch
+    acc_week4 = drift.later_accuracy  # accuracy measured four weeks later
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    gamma = drift.decay_rate.to("1/day").magnitude
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(0.001 < gamma < 0.005, f"A six-point slide over four weeks is a slow drift, got gamma={gamma:.4f}/day.")
+    check(round((acc_initial - acc_week4) * 100) == 6, f"Prose says accuracy slides six points, got {(acc_initial - acc_week4) * 100:.1f}.")
+    # Tolerance, not ==: 28 days is 3.999999999999999 weeks under pint 0.24 (CI lock, 2026-12-20).
+    check(abs(drift.elapsed.to("week").magnitude - 4) < 1e-9, "Prose: four-week slide")
+    check(drift.noticed.to("week").magnitude == 8, "Prose: noticed in week eight")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    elapsed_word_str = fmt_word(drift.elapsed.to("week").magnitude)
+    noticed_word_str = fmt_word(drift.noticed.to("week").magnitude)
+    acc_initial_pct_str = fmt_percent(acc_initial, precision=0, commas=False, style='prose')
+    acc_initial_num_str = fmt(acc_initial * 100, precision=0, commas=False)
+    acc_week4_pct_str = fmt_percent(acc_week4, precision=0, commas=False, style='prose')
+    acc_week4_str = fmt(acc_week4, precision=2, commas=False)
+    slide_points_str = fmt((acc_initial - acc_week4) * 100, precision=0, commas=False)
+```
+
+A ranking service, which chooses the items shown to each user, illustrates how gradually such a failure unfolds. Initial measurements show `{python} RankingDriftScenario.acc_initial_pct_str` click-prediction accuracy, p99 latency inside the service's budget, and strong performance across test segments. By week `{python} RankingDriftScenario.elapsed_word_str`, accuracy has dropped to `{python} RankingDriftScenario.acc_week4_pct_str`, but the infrastructure metrics show nothing wrong. By week `{python} RankingDriftScenario.noticed_word_str`, a product manager notices that recommended items convert poorly; investigation reveals the model has not adapted to a competitor's new promotion that shifted what users click. The model needed investigation weeks earlier, but no system was watching for this degradation. The scenario is illustrative, but the pattern is common, because a model that succeeded in development often has no postdeployment owner or monitoring to notice. The delay in detecting the decline reflects an operational mismatch\index{Operational mismatch!ML vs. traditional software}. Availability-focused monitoring tracks server uptime, request latency, and request success rates, whereas ML monitoring must also track statistical health, including accuracy over time, input-distribution shift, and per-segment prediction quality.
 
 ```{python}
 #| echo: false
@@ -121,9 +224,9 @@ class TemporalShiftDrop:
     max_drop_str = fmt(max_drop, precision=1, commas=False)
 ```
 
-The degradation is measurable. In the Wild-Time benchmark, @yao2022wildtime train a model on data from one period and test it both on held-out data from that period and on data from later years, across six real datasets that span yearbook portraits, satellite imagery, hospital records, news, and scientific papers. @Fig-temporal-shift shows the result. On every dataset the same model scores lower on the later data, by `{python} TemporalShiftDrop.min_drop_str` to `{python} TemporalShiftDrop.max_drop_str` points of accuracy or of area under the curve (AUC), although nothing about the model or its serving path changed. The loss comes entirely from the world moving away from the training data, and only monitoring that compares predictions against fresh outcomes can see it.
+The degradation is measurable. In the Wild-Time benchmark, @yao2022wildtime train a model on data from one period and test it both on held-out data from that period and on data from later years, across six prediction tasks on five real datasets that span yearbook portraits, satellite imagery, hospital records, news, and scientific papers. @Fig-temporal-shift shows the result. On every task, the model trained for that task scores lower on the later data, by `{python} TemporalShiftDrop.min_drop_str` to `{python} TemporalShiftDrop.max_drop_str` points of accuracy or of area under the curve (AUC), although nothing about the model or its serving path changed. The loss reflects changes in the data across periods, and monitoring that compares predictions against fresh outcomes measures it directly.
 
-::: {#fig-temporal-shift fig-env="figure" fig-pos="htb" fig-cap="**Measured Performance Loss over Time**: For six datasets, performance of the same trained model on held-out test data from its training period (blue circles) and on data from a later period (red squares), with error bars showing one standard deviation over three training seeds. The label gives each drop in percentage points. MIMIC mortality is scored by AUC; the others by accuracy. Data from @yao2022wildtime." fig-alt="Dumbbell chart with six rows sorted by drop size: Yearbook portraits accuracy falls from 98.0 to 79.5 percent, MIMIC mortality AUC from 90.9 to 72.9, MIMIC readmission accuracy from 73.0 to 61.3, HuffPost news from 79.4 to 70.4, arXiv papers from 53.8 to 45.9, and FMoW satellite from 58.1 to 54.1. Blue circles mark training-period performance and red squares later-period performance, each with error bars, and each row is labeled with its drop in points."}
+::: {#fig-temporal-shift fig-env="figure" fig-pos="htb" fig-cap="**Measured Performance Loss over Time**: For six prediction tasks on five datasets, performance of each task's trained model on held-out test data from its training period (blue circles) and on data from a later period (red squares), with error bars showing one standard deviation over three training seeds. The label gives each drop in percentage points. MIMIC mortality is scored by AUC; the others by accuracy. Data from @yao2022wildtime." fig-alt="Dumbbell chart with six rows sorted by drop size: Yearbook portraits accuracy falls from 98.0 to 79.5 percent, MIMIC mortality AUC from 90.9 to 72.9, MIMIC readmission accuracy from 73.0 to 61.3, HuffPost news from 79.4 to 70.4, arXiv papers from 53.8 to 45.9, and FMoW satellite from 58.1 to 54.1. Blue circles mark training-period performance and red squares later-period performance, each with error bars, and each row is labeled with its drop in points."}
 
 ```{python}
 #| echo: false
@@ -180,13 +283,30 @@ plt.close()
 
 :::
 
-The discipline that makes these invisible failures visible is **machine learning operations (MLOps)**\index{MLOps!emergence}\index{MLOps!production deployment challenges}. It inherits the automation and operations lineage of DevOps [@kreuzberger2023]\index{MLOps!DevOps comparison}\index{DevOps!MLOps extension}, but addresses a different failure mode. Conventional services can often be tested against deterministic code paths, while ML systems depend on training data distributions, learned parameters, and environmental conditions that shift continuously. Data distributions, learned parameters, slice-level evaluations, and runtime feedback loops therefore all function as release artifacts that govern production behavior, and a release extends far beyond an executable binary or code diff. Because these artifacts pass between traditionally isolated domains (data science, machine learning engineering, and systems operations [@amershi2019]), MLOps also formalizes the interfaces and responsibilities among them through continuous retraining, A/B evaluation, graduated rollout, and standardized artifact tracking that supports reproducibility and auditability.
+The discipline that detects these silent failures and keeps deployed models reliable is **machine learning operations (MLOps)**\index{MLOps!emergence}\index{MLOps!production deployment challenges}. It inherits the automation and operations lineage of DevOps [@kreuzberger2023]\index{MLOps!DevOps comparison}\index{DevOps!MLOps extension}, but addresses a different failure mode. Conventional services can often be tested against deterministic code paths, while ML systems depend on training data distributions, learned parameters, and environmental conditions that shift continuously.
 
-If benchmarking provides the *sensors* for the system, MLOps is the complete *control system*, and the degradation equation\index{Degradation equation!operational implementation} (@eq-degradation) names the quantity it controls. Accuracy falls by a fitted sensitivity $\FittedSensitivity$ times the divergence between the serving and training distributions. Data drift is the movement of live inputs away from the training data, and that divergence measures how far they have moved. Operations must therefore measure that divergence continuously and estimate $\FittedSensitivity$ from paired drift and outcome data, because divergence alone does not prove that accuracy will fall.
+At the center of MLOps is a cycle of five steps that runs on every production model for as long as it serves traffic. This cycle is the **operations loop**\index{Operations loop!definition}. It detects a change in inputs, outputs, or outcomes; diagnoses which layer of the system caused it; decides whether retraining, repair, rollback, or waiting is worth its cost; releases a replacement under controlled exposure; and recovers to a known-good version when a release misbehaves. Each step is a control that a team must build and pay for, and each consumes a concrete machine resource: telemetry bytes for detection, logged requests for diagnosis, accelerator-hours for a retraining run, and a second resident copy of the model for a safe release. The decide step spends those accelerator-hours when it approves a run, and the recover step draws on the same resident copy, because a rollback is immediate only while the previous version stays loaded.
 
-::: {.column-margin .margin-pointer}
-↩ Data drift and the statistics that measure it are established in @sec-data-engineering-detecting-responding-data-drift-509a.
-:::
+The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops-chapter-spine). The order differs from the order in which the loop runs, because an alarm is useful only to a team that can already rebuild, release, and withdraw a model. The next section describes the loop, the system it acts on, and the two workloads that carry the chapter, a ranking service with large embedding tables and a keyword spotter on small devices. Five operational principles first fix the invariants that govern versioning, layer boundaries, feature parity, observability, and retraining cost. Technical debt then explains why ML systems accumulate the hidden coupling that makes silent failure likely. Development infrastructure builds the pipeline that can rebuild a model reproducibly and trace it to its inputs, and releasing models moves a candidate onto live traffic with a tested path back. Production monitoring watches the deployed model for the evidence the loop runs on, and retraining decisions turn that evidence into a choice to retrain, roll back, or wait. Incident response and governance contain the failures that monitoring surfaces and settle in advance who may change what, operational maturity decides which control a team should add next, and two case studies carry the loop to the edge and into the clinic.
+
+| **Section**                                                                                    | **Loop step**       | **Question it answers**                                    | **Resource, check, or cost**                                                                       |
+|:-----------------------------------------------------------------------------------------------|:--------------------|:-----------------------------------------------------------|:---------------------------------------------------------------------------------------------------|
+| **The Operations Loop** (@sec-ml-operations-operations-loop)                                   | The whole loop      | What the loop acts on, and the two running workloads       | Memory of `{python} OpsRunningCases.dlrm_accels_word_str` accelerators for one copy of the model   |
+| **Five Operational Principles** (@sec-ml-operations-mlops-3ea3)                                | Rules of the loop   | Which invariants govern versioning, parity, and retraining | Artifact hashes, skew checks, and net retraining value                                             |
+| **Technical Debt** (@sec-ml-operations-technical-debt-system-complexity-2762)                  | Why the loop exists | Where hidden coupling accumulates                          | Glue code and unused features that still move bytes                                                |
+| **Development Infrastructure** (@sec-ml-operations-development-infrastructure-automation-de41) | Release (prepare)   | How a model is rebuilt and traced to its inputs            | Versioned copies of data, features, and `{python} OpsRunningCases.dlrm_gb_str` of embedding tables |
+| **Releasing Models** (@sec-ml-operations-production-operations-b76d)                           | Release, recover    | How a candidate reaches traffic and how it is withdrawn    | A second resident copy of the tables for each release control                                      |
+| **Production Monitoring** (@sec-ml-operations-production-monitoring-5e1b)                      | Detect              | Whether predictions are still right                        | Telemetry bytes per second and their retention                                                     |
+| **Retraining Decisions** (@sec-ml-operations-retraining-decisions-7d3a)                        | Decide              | Whether a new model is worth its run                       | Accelerator-hours that contend with serving                                                        |
+| **Incident Response and Governance** (@sec-ml-operations-incident-response-governance-2c9f)    | Diagnose, recover   | Which layer failed, and who acts                           | Replay and slice queries over logged requests                                                      |
+| **Operational Maturity** (@sec-ml-operations-system-design-maturity-framework-9901)            | All steps           | Which control to add next                                  | Operational spend matched to the model's value                                                     |
+| **Operations at the Edge and in the Clinic** (@sec-ml-operations-case-studies-641d)            | All steps           | How the loop changes at the edge and in the clinic         | Flash banks, radio energy, and clinician review time                                               |
+
+: **Chapter Map**: Each section develops part of the operations loop and names the resource, check, or cost it governs, on the DLRM ranking service unless the row says otherwise. {#tbl-ml-ops-chapter-spine tbl-colwidths="[24,16,30,30]"}
+
+## The Operations Loop {#sec-ml-operations-operations-loop}
+
+The operations loop is the innermost part of a longer cycle that carries a model from requirements to redesign, and MLOps is defined over the whole of it.
 
 ::: {#dfn-ml-ops-mlops .callout-definition title="MLOps"}
 
@@ -239,7 +359,15 @@ $\bullet$ Monitoring \& Triggering};
 
 :::
 
-The MLOps loop spans a model's whole life, from requirements through redesign. Inside its operations stage, a second and much faster cycle of five steps runs on every production model for as long as it serves traffic. This cycle is the **operations loop**\index{Operations loop!definition}. It detects a change in inputs, outputs, or outcomes; diagnoses which layer of the system caused it; decides whether retraining, rollback, or waiting is worth its cost; releases a replacement under controlled exposure; and recovers to a known-good version when a release misbehaves. Each step is a control that a team must build and pay for, and each consumes a concrete machine resource: telemetry bytes for detection, logged requests for diagnosis, accelerator-hours for a retraining run, and a second resident copy of the model for a safe release. The decide step spends those accelerator-hours when it approves a run, and the recover step draws on the same resident copy, because a rollback is immediate only while the previous version stays loaded.
+The MLOps loop spans a model's whole life. The five-step operations loop is the much faster cycle inside its operations stage.
+
+Benchmarking establishes performance at a point in time. MLOps tracks and controls the loss of production accuracy modeled by the degradation equation\index{Degradation equation!operational implementation} (@eq-degradation). For input shift, the equation estimates accuracy loss as a fitted sensitivity $\FittedSensitivity$ times the divergence between the serving and training distributions. Data drift is the movement of live inputs away from the training data, and that divergence measures how far they have moved. Operations must therefore measure that divergence continuously and estimate $\FittedSensitivity$ from paired drift and outcome data, because divergence alone does not prove that accuracy will fall.
+
+::: {.column-margin .margin-pointer}
+↩ Data drift and the statistics that measure it are established in @sec-data-engineering-detecting-responding-data-drift-509a.
+:::
+
+Controlling that decay changes what a release contains. Dataset versions, learned parameters, per-segment evaluations, and monitoring settings all govern production behavior, so a release extends far beyond an executable binary or code diff. Because these artifacts pass between traditionally isolated domains (data science, machine learning engineering, and systems operations [@amershi2019]), MLOps also formalizes the interfaces and responsibilities among them through automated training, A/B evaluation, staged rollout, and standardized artifact tracking that supports reproducibility and auditability.
 
 The operations loop runs on a basic operational unit, the **ML node**\index{ML node!definition}, a complete system comprising data pipelines, feature computation, model training, serving infrastructure, and monitoring for a single machine learning application. Platform operations at larger scale (managing hundreds of models, cross-model dependencies, multi-region coordination, and organization-wide ML platform engineering) constitute advanced topics that build on these single-model foundations.
 
@@ -247,130 +375,15 @@ Keeping one ML node correct decomposes into three interfaces that follow the art
 
 These three interfaces determine how operational infrastructure partitions responsibility across the lifecycle. Feature stores stabilize feature computation at the data-model boundary, and model registries (versioned stores of trained models) and deployment pipelines preserve the model-infrastructure handoff. Drift monitors, retraining triggers, and governance policies connect production evidence back to a controlled response, which shortens the window in which degradation goes unaddressed.
 
-[^fn-telemetry-mlops-pipeline]: **Telemetry**\index{Telemetry!ML observability}: The feedback path that can make model degradation visible before it becomes a business failure; crashes and error codes expose some software failures, but semantic errors can remain silent in any application. ML systems add distribution shift, which can go undetected without statistical telemetry such as feature distributions, prediction confidence, and drift indicators.
-
-```{python}
-#| echo: false
-#| label: ops-running-cases-calc
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ THE CHAPTER'S TWO RUNNING CASES
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Running-case paragraph of
-# │          @sec-ml-operations-introduction-machine-learning-operations-04c6
-# │          and the chapter map table.
-# │
-# │ Goal:    Show each running case in its home regime: DLRM capacity-bound on
-# │          the reference accelerator, keyword spotting power-bound on a
-# │          microcontroller.
-# │ Show:    DLRM table placement and the flash footprint of the KWS model.
-# │ How:     Registry model sizes divided by registry device capacities.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.core.units import GB, GiB, KB, MiB
-from mlsysim.fmt import check, fmt_memory, fmt_memory_capacity, fmt_word
-
-class OpsRunningCases:
-    """DLRM capacity footprint on the H100 and KWS footprint on a microcontroller."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    ranking = Scenarios.DlrmReleaseFootprintH100
-    spotter = Scenarios.KeywordSpotterDualBankEsp32S3
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    dlrm_bytes = ranking.copy_bytes
-    hbm = ranking.device.memory.capacity
-    dlrm_accels = ranking.accelerators_per_copy
-    kws_bytes = spotter.bank_bytes
-    flash = spotter.flash
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(dlrm_bytes > hbm, "DLRM's tables must exceed one H100's memory for the capacity-bound framing.")
-    check(dlrm_accels > 1, "The tables must span multiple accelerators.")
-    check(kws_bytes < flash, "The INT8 KWS model must fit the microcontroller's flash.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    dlrm_accels_word_str = fmt_word(dlrm_accels)
-    dlrm_gb_str = fmt_memory(dlrm_bytes, unit=GB, precision=0, commas=False)
-    hbm_gb_str = fmt_memory_capacity(hbm, unit=GiB, precision=0, commas=False)
-    kws_kb_str = fmt_memory(kws_bytes, unit=KB, precision=0, commas=False)
-    flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
-```
+[^fn-telemetry-mlops-pipeline]: **Telemetry**\index{Telemetry!ML observability}: Measurements collected automatically from a running system. Operational telemetry, such as latency and error counts, shows whether the service is running. Statistical telemetry, such as feature distributions, prediction confidence, and drift indicators, shows whether its inputs and outputs still resemble those on which the model was validated.
 
 To show how those three interfaces and their controls behave under different hardware constraints, two of the book's lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each end of the deployment spectrum. The cloud half follows a ranking service built on DLRM, the recommendation model that @sec-model-serving set against ResNet-50's compute-bound service. DLRM's home regime is capacity-bound. Its `{python} OpsRunningCases.dlrm_gb_str` of embedding tables exceed the `{python} OpsRunningCases.hbm_gb_str` of one H100, so even its smallest deployment spans `{python} OpsRunningCases.dlrm_accels_word_str` accelerators before throughput enters the calculation. Every operational control that needs a second copy of the model pays for it in memory. A ranking model is also the workload whose world moves fastest. User interests and the item catalog change daily, click labels arrive within hours, and the model's own rankings shape the clicks it later trains on.
 
 The edge half follows the keyword spotter, whose home regime is power-bound. Its `{python} OpsRunningCases.kws_kb_str` INT8 model listens continuously on a microcontroller with `{python} OpsRunningCases.flash_mb_str` of flash, where every radio transmission and flash write draws on a small energy budget. @Sec-data-engineering-data-debt-hidden-liability-3335 left that spotter six months after launch with a detection rate four percentage points below its target, and the edge sections of this chapter pick up the drop. The device cannot be reached by hand, its audio leaves it only after it wakes or through a separate consented collection, and a failed update must not disable it.
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ RANKING SERVICE DRIFT SCENARIO
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-ml-operations-introduction-machine-learning-operations-04c6
-# │          (the ranking-service story told in the opening),
-# │          @sec-ml-operations-principle-4-observable-degradation-87a9
-# │          (degradation signatures),
-# │          @sec-ml-operations-retraining-decisions-7d3a and
-# │          @sec-ml-operations-scheduled-triggered-retraining-b51e
-# │          (retraining-interval worked example), and
-# │          @sec-ml-operations-incident-response-governance-2c9f.
-# │ Goal:    One source for the observed accuracy slide and the exponential
-# │          decay rate it implies, so the retraining math decays as fast as the
-# │          story does.
-# │ Show:    The launch and week-four accuracies and the size of the slide in
-# │          points.
-# │ How:     Fit A(t) = A0 exp(-gamma t) to the launch and week-four readings
-# │          (Scenarios.RankingServiceAccuracyDrift).
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import Scenarios
-from mlsysim.fmt import fmt, fmt_percent, check, fmt_word
+Despite these opposite hardware limits, both workloads need the same discipline: detect silent failures, assess whether retraining addresses them, and validate replacement models while limiting the impact on users.
 
-class RankingDriftScenario:
-    """Ranking service: observed accuracy slide and the implied daily decay rate."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    drift = Scenarios.RankingServiceAccuracyDrift
-    acc_initial = drift.initial_accuracy  # click-prediction accuracy at launch
-    acc_week4 = drift.later_accuracy  # accuracy measured four weeks later
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    gamma = drift.decay_rate.to("1/day").magnitude
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(0.001 < gamma < 0.005, f"A six-point slide over four weeks is a slow drift, got gamma={gamma:.4f}/day.")
-    check(round((acc_initial - acc_week4) * 100) == 6, f"Prose says accuracy slides six points, got {(acc_initial - acc_week4) * 100:.1f}.")
-    # Tolerance, not ==: 28 days is 3.999999999999999 weeks under pint 0.24 (CI lock, 2026-12-20).
-    check(abs(drift.elapsed.to("week").magnitude - 4) < 1e-9, "Prose: four-week slide")
-    check(drift.noticed.to("week").magnitude == 8, "Prose: noticed in week eight")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    elapsed_word_str = fmt_word(drift.elapsed.to("week").magnitude)
-    noticed_word_str = fmt_word(drift.noticed.to("week").magnitude)
-    acc_initial_pct_str = fmt_percent(acc_initial, precision=0, commas=False, style='prose')
-    acc_initial_num_str = fmt(acc_initial * 100, precision=0, commas=False)
-    acc_week4_pct_str = fmt_percent(acc_week4, precision=0, commas=False, style='prose')
-    acc_week4_str = fmt(acc_week4, precision=2, commas=False)
-    slide_points_str = fmt((acc_initial - acc_week4) * 100, precision=0, commas=False)
-```
-
-Silent failure on that ranking service unfolds gradually in an illustrative scenario. Initial measurements show `{python} RankingDriftScenario.acc_initial_pct_str` click-prediction accuracy, p99 latency inside the service's budget, and strong performance across test segments. By week `{python} RankingDriftScenario.elapsed_word_str`, accuracy has dropped to `{python} RankingDriftScenario.acc_week4_pct_str`, but the infrastructure metrics show nothing wrong. By week `{python} RankingDriftScenario.noticed_word_str`, a product manager notices that recommended items convert poorly; investigation reveals the model has not adapted to a competitor's new promotion that shifted what users click. The model needed investigation weeks earlier, but no system was watching for this degradation. MLOps provides the framework to detect such changes, assess whether retraining addresses them, and validate replacement models while limiting the impact on users.
-
-The chapter builds the operations loop in the order a team needs it (@tbl-ml-ops-chapter-spine). Five operational principles first fix the invariants that govern versioning, layer boundaries, feature parity, observability, and retraining cost. Technical debt then explains why ML systems accumulate the hidden coupling that makes silent failure likely. Development infrastructure builds the pipeline that can rebuild and trace any model exactly, and releasing models moves a candidate onto live traffic with a tested path back. Production monitoring watches the deployed model for the evidence the loop runs on, and retraining decisions turn that evidence into a choice to retrain, roll back, or wait. Incident response and governance handle the failures that monitoring surfaces, operational maturity decides which control a team should add next, and two case studies carry the loop to the edge and into the clinic.
-
-| **Section**                          | **Loop step**       | **Question it answers**                                    | **Machine cost on the ranking service**                                                  |
-|:-------------------------------------|:--------------------|:-----------------------------------------------------------|:-----------------------------------------------------------------------------------------|
-| **Five Operational Principles**      | Rules of the loop   | Which invariants govern versioning, parity, and retraining | Artifact hashes, skew checks, and net retraining value                                   |
-| **Technical Debt**                   | Why the loop exists | Where hidden coupling accumulates                          | Glue code and unused features that still move bytes                                      |
-| **Development Infrastructure**       | Release (prepare)   | How a model is rebuilt and traced exactly                  | Versioned copies of data, features, and `{python} OpsRunningCases.dlrm_gb_str` of tables |
-| **Releasing Models**                 | Release, recover    | How a candidate reaches traffic and how it is withdrawn    | A second resident copy of the tables for each release control                            |
-| **Production Monitoring**            | Detect              | Whether predictions are still right                        | Telemetry bytes per second and their retention                                           |
-| **Retraining Decisions**             | Decide              | Whether a new model is worth its run                       | Accelerator-hours that contend with serving                                              |
-| **Incident Response and Governance** | Diagnose, recover   | Which layer failed, and who acts                           | Replay and slice queries over logged requests                                            |
-| **Operational Maturity**             | All steps           | Which control to add next                                  | Operational spend matched to the model's value                                           |
-| **Case Studies**                     | All steps           | How the loop changes at the edge and in the clinic         | Flash banks, radio energy, and clinician review time                                     |
-
-: **Chapter Map**: Each section builds one step of the operations loop and names the machine resource that step consumes on the DLRM ranking service. {#tbl-ml-ops-chapter-spine tbl-colwidths="[24,16,30,30]"}
-
-Operating this feedback path requires adding statistical controls to the release and reliability practices of DevOps. Technical debt accumulates wherever one of the three interface boundaries erodes. Feature stores, versioning, and CI/CD pipelines restore the reproducibility needed to isolate a fault at those boundaries, while monitoring, drift detection, and staged rollout protect predictive quality once inputs begin to shift. Five foundational principles decide which of these controls a given model needs and when each should act.
+Operating this feedback path requires adding statistical controls to the release and reliability practices of DevOps. Technical debt accumulates wherever one of the three interface boundaries erodes. Feature stores, versioning, and CI/CD pipelines restore the reproducibility needed to isolate a fault at those boundaries, while monitoring, drift detection, and staged rollout protect predictive quality once inputs begin to shift. Five operational principles establish the measurable invariants that these controls must preserve.
 
 ::: {.quiz type="mcq" answer="C"}
 The ranking service keeps p99 latency in budget and returns no errors, yet its recommendations get steadily worse. Which signal could have revealed the decline?
@@ -411,13 +424,13 @@ Without clear operating rules, a team cannot tell whether an accuracy drop came 
 \renewcommand{\arraystretch}{1.35}
 ```
 
-| **Principle**              | **Core Insight**            | **Key Metric**            |
-|:---------------------------|:----------------------------|:--------------------------|
-| **Reproducibility**        | Version all artifacts       | Complete artifact hash    |
-| **Separation of concerns** | Independent layer evolution | Layers touched per change |
-| **Consistency**            | Training equals serving     | Feature skew rate         |
-| **Observable degradation** | Make failures visible       | Time to detection         |
-| **Cost-aware automation**  | Optimize total cost         | Net retraining value      |
+| **Principle**              | **Core Insight**                                         | **Key Metric**            |
+|:---------------------------|:---------------------------------------------------------|:--------------------------|
+| **Reproducibility**        | Version all artifacts                                    | Complete artifact hash    |
+| **Separation of concerns** | Independent layer evolution                              | Layers touched per change |
+| **Consistency**            | Match training and serving features for identical inputs | Feature skew rate         |
+| **Observable degradation** | Make failures visible                                    | Time to detection         |
+| **Cost-aware automation**  | Optimize total cost                                      | Net retraining value      |
 
 : **MLOps Principles Summary**: Quick reference for the five foundational principles that guide all MLOps tooling and practice decisions. {#tbl-mlops-principles-summary}
 
@@ -437,7 +450,7 @@ Fixing random seeds (such as `torch.manual_seed(42)`) still fails to guarantee b
 ↩ The floating-point formats, their dynamic ranges, and where accumulated rounding error matters in training are established in @sec-model-training-mixedprecision-training-9218.
 :::
 
-[^fn-artifact-reproducibility-hashing]: **Artifact**\index{Artifact!reproducibility}: Model weights are realized training outputs; the inputs and randomness that produced them cannot generally be inferred from the parameters. Versioning only code is therefore insufficient, and even versioning code, data, configuration, and environment may not guarantee exact replay when kernels or training are nondeterministic.
+[^fn-artifact-reproducibility-hashing]: **Artifact**\index{Artifact!reproducibility}: Model weights are realized training outputs; the inputs and randomness that produced them cannot generally be inferred from the parameters. Provenance must therefore be recorded when the run executes, because a checkpoint whose dataset snapshot or configuration was not logged cannot be traced to them afterward by inspecting its weights.
 
 ### Separation of concerns {#sec-ml-operations-principle-2-separation-concerns-6f84}
 
@@ -505,7 +518,7 @@ For a system serving `{python} SkewEconomics.queries_daily_str` with `{python} S
 
 ### Observable degradation {#sec-ml-operations-principle-4-observable-degradation-87a9}
 
-Even when training and serving compute features identically, accuracy still erodes as the live population moves away from the training set. Observable degradation\index{Observable degradation!continuous measurement} requires ML systems to make silent failures\index{Silent failure!gradual degradation} visible through continuous measurement. Model accuracy degrades along a continuous statistical spectrum rather than failing as a discrete binary crash. An observed failure's time signature (an acute drop, gradual drift, or localized cohort decay) governs both the detection mechanism and the operational response. The ranking service's `{python} RankingDriftScenario.elapsed_word_str`-week slide from `{python} RankingDriftScenario.acc_initial_num_str` to `{python} RankingDriftScenario.acc_week4_pct_str` was a gradual signature, the kind that trend analysis on accuracy catches and that no uptime or latency alert can see. Making degradation observable therefore means pairing each failure signature with the telemetry that can see it and the countermeasure it calls for, as @tbl-degradation-types outlines.
+Even when training and serving compute features identically, accuracy can still erode as the live population moves away from the training set. Observable degradation\index{Observable degradation!continuous measurement} requires ML systems to make silent failures\index{Silent failure!gradual degradation} visible through continuous measurement. Model accuracy degrades along a continuous statistical spectrum rather than failing as a discrete binary crash. An observed failure's time signature (an acute drop, gradual drift, or localized cohort decay) governs both the detection mechanism and the operational response. The ranking service's `{python} RankingDriftScenario.elapsed_word_str`-week slide from `{python} RankingDriftScenario.acc_initial_num_str` to `{python} RankingDriftScenario.acc_week4_pct_str` was a gradual signature, the kind that trend analysis on accuracy catches and that no uptime or latency alert can see. Making degradation observable therefore means pairing each failure signature with the telemetry that can see it and the countermeasure it calls for, as @tbl-degradation-types outlines.
 
 ```{=latex}
 \begingroup
@@ -516,7 +529,7 @@ Even when training and serving compute features identically, accuracy still erod
 |:-------------------------|:------------------------|:---------------------------------------|
 | **Sudden accuracy drop** | Threshold alerts        | Diagnose; roll back if release-related |
 | **Gradual drift**        | Trend analysis          | Diagnose, then retrain if warranted    |
-| **Subgroup degradation** | Cohort monitoring       | Targeted data collection               |
+| **Subgroup degradation** | Cohort monitoring       | Diagnose, then collect targeted data   |
 | **Latency increase**     | Percentile tracking     | Infrastructure scaling                 |
 
 : **Degradation Detection Strategies**: Four failure signatures map to detectors and operational responses. Sudden drops require immediate diagnosis and may call for rollback, while gradual or subgroup degradation calls for diagnosis before retraining or targeted data collection. {#tbl-degradation-types}
@@ -537,7 +550,7 @@ How these principles manifest in practice depends on the workload. The ranking s
 | **Archetype**                 | **Dominant Drift Pattern**                                       | **Primary Monitoring Metric**                                          | **Example Investigation Trigger**                                                   |
 |:------------------------------|:-----------------------------------------------------------------|:-----------------------------------------------------------------------|:------------------------------------------------------------------------------------|
 | **Compute-bound (ResNet-50)** | Visual distribution shift (lighting, camera, new object classes) | Accuracy on freshly labeled production sample (ground truth available) | Accuracy drops > 2% from baseline ($\sim$monthly for stable domains)                |
-| **Bandwidth-bound (GPT-2)**   | Vocabulary drift, topic shift,  emerging entities                | Perplexity on live traffic (no ground truth needed)                    | Perplexity increases > 10%; new vocabulary detected ($\sim$weekly for news domains) |
+| **Bandwidth-bound (GPT-2)**   | Vocabulary drift, topic shift,  emerging entities                | Perplexity on live traffic (no manual labels needed)                   | Perplexity increases > 10%; new vocabulary detected ($\sim$weekly for news domains) |
 | **Capacity-bound (DLRM)**     | User behavior shift, item catalog churn, cold-start items        | CTR/CVR delta vs. historical cohorts                                   | Engagement drops > 5%; catalog refresh ($\sim$daily for e-commerce)                 |
 | **Power-bound (KWS DS-CNN)**  | Acoustic environment change  (noise floor shift)                 | Wake rate (wakeups/hour) + false  positive rate                        | False wake rate > 1%; battery drain  exceeds spec ($\sim$quarterly OTA update)      |
 
@@ -551,9 +564,24 @@ Ground-truth availability governs monitoring design across those four rows. A wo
 
 These principles respond to three recurring operational failures: concept drift[^fn-drift-adversarial-shift] (a change in how inputs relate to their correct outputs), data-quality defects [@schelter2018automating], and silent postdeployment degradation. Addressing them changes what a team versions and monitors, and who must coordinate. Data versioning,[^fn-dvc-data-versioning] model versioning, and continuous statistical monitoring extend beyond traditional software engineering. Treating datasets and pipeline state as first-class versioned artifacts alongside source code turns deployment from a linear release pipeline into a continuous, evidence-driven feedback loop.
 
-[^fn-drift-adversarial-shift]: **Concept drift**\index{Concept drift!adversarial evolution}: Concept-drift and data-stream research formalized the problem that a model's target relationship can change after deployment [@widmer1996; @gama2014]. In adversarial domains such as spam, fraud, and abuse detection, the distribution can actively adapt in response to the model, making continuous monitoring and retraining a structural requirement rather than an operational luxury.
+[^fn-drift-adversarial-shift]: **Concept drift**\index{Concept drift!adversarial evolution}: Concept-drift and data-stream research formalized the problem that a model's target relationship can change after deployment [@widmer1996; @gama2014]. In adversarial domains such as spam, fraud, and abuse detection, the distribution can actively adapt in response to the model, making continuous monitoring and recurring retraining a structural requirement rather than an operational luxury.
 
-[^fn-dvc-data-versioning]: **DVC (Data Version Control)**\index{DVC!data versioning}: DVC brings Git-like versioning to datasets and model artifacts [@dvc], closing the artifact gap that @eq-model-reproducibility formalizes. Without data versioning, the $\text{Data}_{\ArtifactVersion}$ term is unrecoverable, and no combination of code commits can reconstruct the model that was deployed.
+[^fn-dvc-data-versioning]: **DVC (Data Version Control)**\index{DVC!data versioning}: DVC brings Git-like versioning to datasets and model artifacts [@dvc], closing the artifact gap that @eq-model-reproducibility formalizes. Without data versioning or another retained record of the training inputs, the $\text{Data}_{\ArtifactVersion}$ term may be unrecoverable, even when every code commit survives.
+
+::: {#chk-ml-ops-mlops-loop .callout-checkpoint title="The MLOps loop"}
+
+The MLOps loop feeds production evidence back into design across the three interfaces of the ML node.
+
+**The feedback cycle**
+
+- [ ] **Loop closure**: Explain how production telemetry returns evidence to the model lifecycle and why an alert does not by itself authorize retraining.
+- [ ] **Retraining trigger**: Distinguish a distribution change from a measured quality regression, and explain why either requires diagnosis before selecting a remedy.
+
+**The artifacts**
+
+- [ ] **Artifact versioning**: Identify the data, code, configuration, weights, and environment versions needed to trace a deployed model, and explain why versioning alone does not guarantee exact replay.
+
+:::
 
 The five operational principles anchor reproducibility, separation of concerns, consistency, observable degradation, and cost-aware automation across the three boundaries of an ML node. When a team ships models by bypassing those boundary contracts, each iteration through the operations loop accumulates hidden dependencies that slow releases and erode accuracy.
 
@@ -615,7 +643,7 @@ A service handles `{python} SelfCheckMlops.daily_queries_str` queries per day, a
 
 A team that ships a model by copying feature scripts, skipping schema checks, and wiring predictions directly into downstream services reaches production quickly, only to spend the following year debugging silent regressions as external distributions shift and stale parameters break downstream consumers. In traditional software systems, technical debt[^fn-tech-debt-ml] represents the future rework created when expedient shortcuts replace disciplined architecture [@cunningham1992wycash]. In machine learning systems, that debt compounds across the operations loop through statistical coupling and data dependencies that code review and unit tests cannot detect [@sculley2015hidden]\index{Technical debt!ML system complexity}, which the ML Test Score rubric [@breck2017] audits in @sec-ml-operations-assessing-technical-debt-ml-test-score-0099.
 
-[^fn-tech-debt-ml]: **Technical debt**\index{Technical debt!ML compounding}: Ward Cunningham's 1992 WyCash experience report introduced the debt metaphor for expedient code and delayed consolidation [@cunningham1992wycash].
+[^fn-tech-debt-ml]: **Technical debt**\index{Technical debt!ML compounding}: Ward Cunningham's 1992 WyCash experience report introduced the debt metaphor [@cunningham1992wycash]. Cunningham did not condemn the shortcut itself. A little debt speeds development if it is repaid promptly by rewriting the code, and the danger lies in leaving it unpaid, because all later work on the imperfect code then acts as interest.
 
 ::: {#dfn-ml-ops-technical-debt-ml .callout-definition title="Technical debt in ML"}
 
@@ -762,7 +790,7 @@ When boundary erosion goes unaddressed, engineering fixes frequently trigger a *
 
 @Fig-correction-cascades-flowchart traces this failure propagation along a four-stage dependency chain (Models A through D), where each downstream component compensates for the residual errors of its predecessor. When an upstream patch alters Model A, the dashed red arcs mark every downstream correction that requires revalidation and may need retraining.
 
-::: {#fig-correction-cascades-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Correction Cascades**: Each model is trained to correct the errors of the model before it, forming a chain of dependencies. Changing an upstream model can invalidate downstream corrections, turning one local fix into revalidation across the chain and potentially several retraining cycles." fig-alt="Four model boxes in a left-to-right chain labeled Model A through Model D, each trained to correct the previous one. A red change badge on Model A and red dashed arcs reaching Model B, C, and D show an upstream change propagating downstream, with must revalidate labels beneath the downstream models."}
+::: {#fig-correction-cascades-flowchart fig-env="figure" fig-pos="htb" fig-cap="**Correction Cascades**: Model A supplies the base predictions. Each subsequent model learns to correct the residual errors of its predecessor, forming a chain of dependencies. Changing an upstream model can invalidate downstream corrections, turning one local fix into revalidation across the chain and potentially several retraining cycles." fig-alt="Four model boxes in a left-to-right chain labeled Model A through Model D, each trained to correct the previous one. A red change badge on Model A and red dashed arcs reaching Model B, C, and D show an upstream change propagating downstream, with must revalidate labels beneath the downstream models."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily, >=stealth]
@@ -942,7 +970,7 @@ A valuation forecast that directly sets home-purchase offers or a ranking model 
 
 #### Production debt patterns {#sec-ml-operations-production-debt-patterns-ffdc}
 
-Four documented cases show these patterns in production. The first pair shows coupling through model behavior. YouTube's recommendation system\index{Feedback loop!YouTube case study} learns from noisy user-behavior signals, so its ranking objectives, per-user weighting, and live A/B evaluation are part of the system design rather than offline details [@covington2016]. Its own rankings shape what users watch, which makes today's recommendations tomorrow's training signal, the feedback loop that evaluation on fixed historical logs can miss. Zillow's iBuying venture\index{Correction cascade!Zillow case study} exposes the decision-coupling version of a cascade, in which a forecast drives purchases that cannot be undone when the forecast is later corrected (war story \ref{ws-ml-ops-zillow-offers-2021}).
+Four documented cases show these patterns in production. The first pair shows coupling through model behavior. YouTube's recommendation system\index{Feedback loop!YouTube case study} learns from noisy user-behavior signals, so its ranking objectives, per-user weighting, and live A/B evaluation are part of the system design rather than offline details [@covington2016]. Its own rankings shape what users watch, which makes today's recommendations tomorrow's training signal, the feedback loop that evaluation on fixed historical logs can miss. Zillow's iBuying venture\index{Correction cascade!Zillow case study} exposes the coupling between a forecast and a decision, in which the forecast drives purchases that cannot be undone when the forecast is later corrected (war story \ref{ws-ml-ops-zillow-offers-2021}).
 
 ::: {#ws-ml-ops-zillow-offers-2021 .callout-war-story title="The Zillow Offers wind-down (2021)"}
 
@@ -964,35 +992,20 @@ In every case the remedy is structural. Mitigating technical debt requires end-t
 
 Silent interface decay, untracked consumers, and unversioned pipeline dependencies can each make a model unsafe to serve while its offline validation metrics look acceptable. @Tbl-technical-debt-summary collects the debt patterns of this section with their root causes, failure symptoms, and mitigation strategies, the catalog of failure modes that a production-readiness rubric must detect.
 
-| **Debt Pattern**               | **Primary Cause**                                               | **Key Symptoms**                                                  | **Mitigation Strategies**                                                        |
-|:-------------------------------|:----------------------------------------------------------------|:------------------------------------------------------------------|:---------------------------------------------------------------------------------|
-| **Boundary Erosion**           | Tightly coupled components, unclear interfaces                  | Changes cascade unpredictably, CACE principle violations          | Enforce modular interfaces, design for encapsulation                             |
-| **Correction Cascades**        | Sequential model dependencies, inherited assumptions            | Upstream fixes break downstream systems, escalating revisions     | Careful reuse vs. redesign trade-offs, clear versioning                          |
-| **Undeclared Consumers**       | Informal output sharing, untracked dependencies                 | Silent breakage from model updates, hidden feedback loops         | Strict access controls, formal interface contracts, usage monitoring             |
-| **Data Dependency Debt**       | Unstable or underutilized data inputs                           | Model failures from data changes, brittle feature pipelines       | Data versioning, lineage tracking, schema contracts, deprecation audits          |
-| **Feedback Loops**             | Model outputs influence future training data                    | Self-reinforcing behavior, hidden performance degradation         | Cohort-based monitoring, canary deployments, architectural isolation             |
-| **Pipeline Debt**              | Ad hoc workflows, lack of standard interfaces                   | Fragile execution, duplication, maintenance burden                | Modular design, workflow orchestration tools, shared libraries                   |
-| **Configuration Debt**         | Fragmented settings, poor versioning                            | Irreproducible results, silent failures, tuning opacity           | Version control, validation, structured formats, automation                      |
-| **Code and Architecture Debt** | Glue code, dead experimental codepaths, missing ML abstractions | Brittle library coupling, zombie features, expanded test matrices | Stable internal interfaces, deprecation schedules, feature stores and registries |
+| **Debt Pattern**               | **Primary Cause**                                               | **Key Symptoms**                                                     | **Mitigation Strategies**                                                        |
+|:-------------------------------|:----------------------------------------------------------------|:---------------------------------------------------------------------|:---------------------------------------------------------------------------------|
+| **Boundary Erosion**           | Tightly coupled components, unclear interfaces                  | Changes cascade unpredictably across components (the CACE principle) | Enforce modular interfaces, design for encapsulation                             |
+| **Correction Cascades**        | Successive models trained to correct upstream prediction errors | Upstream fixes break downstream systems, escalating revisions        | Careful reuse vs. redesign trade-offs, clear versioning                          |
+| **Undeclared Consumers**       | Informal output sharing, untracked dependencies                 | Silent breakage from model updates, hidden feedback loops            | Strict access controls, formal interface contracts, usage monitoring             |
+| **Data Dependency Debt**       | Unstable or underutilized data inputs                           | Model failures from data changes, brittle feature pipelines          | Data versioning, lineage tracking, schema contracts, deprecation audits          |
+| **Feedback Loops**             | Model outputs influence future training data                    | Self-reinforcing behavior, hidden performance degradation            | Cohort-based monitoring, canary deployments, architectural isolation             |
+| **Pipeline Debt**              | Ad hoc workflows, lack of standard interfaces                   | Fragile execution, duplication, maintenance burden                   | Modular design, workflow orchestration tools, shared libraries                   |
+| **Configuration Debt**         | Fragmented settings, poor versioning                            | Irreproducible results, silent failures, tuning opacity              | Version control, validation, structured formats, automation                      |
+| **Code and Architecture Debt** | Glue code, dead experimental codepaths, missing ML abstractions | Brittle library coupling, zombie features, expanded test matrices    | Stable internal interfaces, deprecation schedules, feature stores and registries |
 
 : **Technical Debt Patterns**: Machine learning systems accumulate distinct forms of technical debt from data dependencies, model interactions, and evolving operational contexts. Primary debt patterns, their causes, symptoms, and recommended mitigation strategies guide practitioners in recognizing and addressing these challenges systematically. {#tbl-technical-debt-summary tbl-colwidths="[21,22,28,29]"}
 
 These patterns can also be read by interface, because most of them accumulate at one of the ML node's three interfaces. Boundary erosion, correction cascades, and data dependency debt tend to form at the data-model interface, where one component's output becomes a model's input. Glue code, pipeline and configuration debt, and undeclared consumers tend to form at the model-infrastructure interface, where a trained model meets the systems that run it and read its predictions. Feedback loops tend to form at the production-monitoring interface, where live behavior returns to training. An engineer who can name the eroded interface knows which controls to inspect first.
-
-::: {#chk-ml-ops-mlops-loop .callout-checkpoint title="The MLOps loop"}
-
-The MLOps loop feeds production evidence back into design across those three interfaces.
-
-**The feedback cycle**
-
-- [ ] **Loop closure**: Explain how production telemetry returns evidence to the model lifecycle and why an alert does not by itself authorize retraining.
-- [ ] **Retraining trigger**: Distinguish a distribution change from a measured quality regression, and explain why either requires diagnosis before selecting a remedy.
-
-**The artifacts**
-
-- [ ] **Artifact versioning**: Identify the data, code, configuration, weights, and environment versions needed to trace a deployed model, and explain why versioning alone does not guarantee exact replay.
-
-:::
 
 The mitigation column of @tbl-technical-debt-summary reads as a requirements list for the rest of the chapter. Shared feature definitions, versioned artifacts, and automated pipelines are development infrastructure. Cohort monitoring belongs to production monitoring. The rubric that scores a system against the whole catalog, the ML Test Score, is taken up with operational maturity (@sec-ml-operations-assessing-technical-debt-ml-test-score-0099), once the controls it audits have been built. Development infrastructure comes first, because a fault cannot be traced to a boundary that was never versioned.
 
@@ -1045,7 +1058,9 @@ When a production model fails an accuracy check, an engineer who cannot recover 
 
 These operational components sit between the framework and the hardware and track what neither of them tracks, the data lineage and the cluster state. MLOps occupies the middle tiers of the implementation stack in @fig-ops-layers, between the models and frameworks on one side and the hardware on the other. Model orchestration, which runs from data management to serving, and operational infrastructure, which runs from job scheduling to monitoring, together bridge mathematical frameworks and physical accelerator clusters and enforce the remediations of @tbl-mlops-infrastructure-debt. The tiers say *where* a component sits in the implementation stack, while the four layers of @tbl-mlops-layers say *who* owns an operational responsibility; the rest of the chapter reasons with the layers and the three interfaces.
 
-Inside the orchestration and infrastructure tiers, four architectural mechanisms execute these operational responsibilities. At the data boundary, a feature storage and retrieval layer serves a unified schema across two disparate access patterns. Offline training uses high-throughput analytical scans over immutable columnar files, and online serving uses low-latency point lookups against key-value stores (@sec-ml-operations-feature-stores-c01c). To keep every transformation and checkpoint traceable, an artifact and lineage store records content-addressed hashes for dataset snapshots, code commits, container images, and model weights. Any live prediction can then be audited back to its exact training inputs (@sec-ml-operations-versioning-lineage-b1cf). Workflow orchestration then sequences the pipeline stages, from ingestion and validation through training and evaluation, as declared dependency graphs with retry semantics and automated triggers (@sec-ml-operations-cicd-pipelines-a9de). A compute runtime underneath schedules accelerator hardware, host memory, and processor cores across training jobs and serving endpoints under strict resource isolation (@sec-ml-operations-training-pipelines-2dcf). Specific frameworks implement pieces of this decomposition, but the underlying mechanisms and interface boundaries outlast any particular tool.
+Inside the orchestration and infrastructure tiers, four architectural mechanisms execute these operational responsibilities. At the data boundary, a feature storage and retrieval layer serves a unified schema across two disparate access patterns. Offline training uses high-throughput analytical scans over immutable columnar files, and online serving uses low-latency point lookups against key-value stores (@sec-ml-operations-feature-stores-c01c). To keep every transformation and checkpoint traceable, an artifact and lineage store records content-addressed hashes for dataset snapshots, code commits, container images, and model weights. Any live prediction can then be audited back to its exact training inputs (@sec-ml-operations-versioning-lineage-b1cf). Workflow orchestration then sequences the pipeline stages, from ingestion and validation through training and evaluation, as declared dependency graphs with retry semantics[^fn-idempotency-ml-pipeline] and automated triggers (@sec-ml-operations-cicd-pipelines-a9de). A compute runtime underneath schedules accelerator hardware, host memory, and processor cores across training jobs and serving endpoints under strict resource isolation (@sec-ml-operations-training-pipelines-2dcf). Specific frameworks implement pieces of this decomposition, but the underlying mechanisms and interface boundaries outlast any particular tool.
+
+[^fn-idempotency-ml-pipeline]: **Idempotency**\index{Idempotency!ML pipelines}: This property ensures that retrying a pipeline stage does not create duplicate externally visible effects, conflicting registrations, or repeated deployment actions. Producing identical models from identical inputs is a separate property (determinism and reproducibility), and the `training` stage may violate it due to randomness such as weight initialization. Production systems therefore combine stable run identifiers and atomic publication for idempotency with fixed random seeds, deterministic kernels, fixed library versions, and controlled data ordering for reproducibility.
 
 ::: {#fig-ops-layers fig-env="figure" fig-pos="htb" fig-cap="**MLOps Stack Layers**: Five columns organize the ML system stack: ML Models/Applications, ML Frameworks/Platforms, Model Orchestration, Infrastructure, and Hardware. MLOps spans orchestration tasks from data management through model serving and infrastructure tasks from job scheduling through monitoring, supporting automation, reproducibility, and scalable deployment." fig-alt="Layered architecture diagram. Top row: ML models, frameworks, orchestration, infrastructure, hardware. MLOps section spans orchestration tasks (data management through model serving) and infrastructure tasks (job scheduling through monitoring)."}
 
@@ -1096,13 +1111,13 @@ Box41/.style={Box4, node distance=0.5, minimum height=9mm},
 \foreach \y in{3,4}{
 \foreach \x in{1,2,3,4}{
 \pgfmathtruncatemacro{\newX}{\x + 1}
-\draw[-latex,Line](B\y\x)--(B\y\newX);
+\draw[Line](B\y\x)--(B\y\newX);
 }}
 \foreach \y in{3,4}{
-\draw[-latex,Line](B\y)--(B\y1);
+\draw[Line](B\y)--(B\y1);
 }
-\draw[-latex,Line](B35)--(B36);
-\draw[-latex,Line](B44)--(B45)coordinate(T44);
+\draw[Line](B35)--(B36);
+\draw[Line](B44)--(B45)coordinate(T44);
 
 \node[inner sep=0pt,below=0 of T44,rotate=90,align=center,font=\tiny\sffamily]{$\bullet$ $\bullet$ $\bullet$};
 %
@@ -1146,14 +1161,14 @@ Training-serving skew\index{Training-serving skew!silent accuracy degradation}\i
 \renewcommand{\arraystretch}{1.3}
 ```
 
-| **Skew Type**               | **Example**                                   | **Detection Method**                          |
-|:----------------------------|:----------------------------------------------|:----------------------------------------------|
-| **Feature preprocessing**   | Normalization uses different statistics       | Same-input replay and value comparison        |
-| **Missing data handling**   | Training fills NaN with mean; serving uses 0  | Schema validation with explicit null handling |
-| **Time-dependent features** | Features computed with different time cutoffs | Timestamp validation in feature pipelines     |
-| **Library version drift**   | NumPy or Pandas version differences           | Environment hash comparison                   |
+| **Skew Type**               | **Example**                                   | **Detection Method**                         |
+|:----------------------------|:----------------------------------------------|:---------------------------------------------|
+| **Feature preprocessing**   | Normalization uses different statistics       | Same-input replay and value comparison       |
+| **Missing data handling**   | Training fills NaN with mean; serving uses 0  | Parity replay of records with missing values |
+| **Time-dependent features** | Features computed with different time cutoffs | Timestamp validation in feature pipelines    |
+| **Library version drift**   | NumPy or Pandas version differences           | Environment hash comparison                  |
 
-: **Training-Serving Skew Categories**: Each category requires different detection and prevention strategies. Preprocessing and missing-data skew emerge from divergent transformation code and require parity validation, which shared feature logic, including a feature store where appropriate, can reduce. Time-dependent features need timestamp checks that both paths apply the same cutoff, and library version drift needs environment comparison because identical code can compute different values under different library versions. {#tbl-training-serving-skew tbl-colwidths="[23,39,38]"}
+: **Training-Serving Skew Categories**: Each category requires different detection and prevention strategies. Shared feature logic, including a feature store where appropriate, can reduce preprocessing and missing-data skew. Parity tests verify that both paths produce equivalent values for the same inputs. Time-dependent features need timestamp checks that both paths apply the same cutoff, and library version drift needs environment comparison because identical code can compute different values under different library versions. {#tbl-training-serving-skew tbl-colwidths="[23,39,38]"}
 
 ```{=latex}
 \endgroup
@@ -1163,20 +1178,21 @@ Training-serving skew\index{Training-serving skew!silent accuracy degradation}\i
 
 Two implementations of `user_session_length` are enough to break a model that no one has touched. After a later release of the ranking service's serving path, the model loses 8 percent of its accuracy despite zero alterations to model code or weights. Comparing feature distributions reveals that `user_session_length` has an empirical mean of 45 minutes in the training set but only 12 minutes in online inference. That difference starts the investigation; different user populations could produce it even with identical feature logic. Replaying the same recorded sessions through the versioned training and serving transformations, with the same available events and cutoff, reveals different durations for the same requests. Inspection of those artifacts then identifies feature-definition skew. The offline training pipeline calculated wall-clock duration from the initial event to the final event in a session, whereas the online serving path counted only foreground-active time after filtering idle periods. The model learned decision boundaries against a feature distribution that the serving infrastructure never delivers.
 
-Operationally, pinning both pipelines to the same versioned feature-definition hash closes this gap. In @lst-feature-store-consistency, training and serving explicitly assert matching schemas and definition hashes against the registry so any version drift fails CI before deployment.
+Pinning both pipelines to a shared feature definition reduces the risk of divergent transformations. In @lst-feature-store-consistency, each path loads the definitions at the version its pipeline pins, and the assertions fail when the two schemas or definition hashes differ. Comparing feature values on matched requests requires a separate check.
 
 ::: {#lst-feature-store-consistency lst-cap="**Feature Store Consistency**: Unified retrieval reduces training-serving skew by sharing versioned feature definitions across both pipelines."}
 
 ```{.python}
-feature_definitions = registry.load(version="2026-06-01")
+training_defs = registry.load(version=training_config.feature_version)
+serving_defs = registry.load(version=serving_config.feature_version)
 
-training_features = feature_definitions.materialize_historical(
+training_features = training_defs.materialize_historical(
     entities=training_entities,
     at_event_time=True,
     names=["user.session_length", "user.purchase_history"],
 )
 
-serving_features = feature_definitions.lookup_online(
+serving_features = serving_defs.lookup_online(
     entities=[{"user_id": 12345}],
     names=["user.session_length", "user.purchase_history"],
 )
@@ -1209,7 +1225,8 @@ def screen_feature_distributions(
     """Pause promotion for review if distributions diverge."""
     for feature in training_features.columns:
         ks_stat = ks_2samp(
-            training_features[feature], serving_features[feature]
+            training_features[feature], serving_features[feature],
+            nan_policy="raise",
         )
         if ks_stat.statistic > threshold:
             raise DistributionReviewRequired(
@@ -1229,13 +1246,13 @@ Replaying recorded requests to isolate skew or pausing promotion on a distributi
 
 Data versioning\index{Data versioning!reproducibility} addresses dataset mutability by retaining raw data snapshots and intermediate feature tables under content-addressable hashes, so the recorded inputs to historical runs remain retrievable. Hashes identify artifacts but cannot reconstruct missing content or remove execution nondeterminism. Model versioning\index{Model versioning!artifact tracking} registers trained weights as immutable artifacts\index{Immutable artifact!model registration} alongside training hyperparameters, evaluation metrics, and environment dependency manifests. A **model registry**\index{Model registry!definition}[^fn-model-registry-ops] is the store that holds these immutable artifacts under lifecycle states (such as staging, production, or retired) and exposes lineage graphs tracing the complete dependency chain from raw ingested records to deployed prediction endpoints [@mlflowModelRegistryDocs; @vertex_ai_model_registry].
 
-[^fn-model-registry-ops]: **Model registry**\index{Model registry!version management}: Prevents "registry bypass," the failure mode where the undocumented production model diverges from the trained artifact through different preprocessing, stale serialization formats, or manual hotfixes applied directly to the serving endpoint. Without a registry enforcing versioned, immutable artifacts with queryable metadata and state, rollbacks require locating the correct weights from an ad hoc artifact store under incident pressure.
+[^fn-model-registry-ops]: **Model registry**\index{Model registry!version management}: Guards against "registry bypass," the failure mode where the undocumented production model diverges from the trained artifact through different preprocessing, stale serialization formats, or manual hotfixes applied directly to the serving endpoint, provided the deployment path admits only registered artifacts. Without a registry enforcing versioned, immutable artifacts with queryable metadata and state, rollbacks can require locating the correct weights in an ad hoc artifact store under incident pressure.
 
 The registry is also what lets the release machinery promote, hold, or roll back the exact artifact that was evaluated\index{Model registry!centralized artifact management}. It stores immutable version tags, links evaluation metrics to artifact hashes, and governs which checkpoint each serving tier runs [@vertex_ai_model_registry]. This distinguishes a registry from an exploratory model catalog, which indexes candidate architectures for experimentation; a model enters the registry only when it becomes a versioned candidate for deployment. Experiment tracking frameworks such as MLflow[^fn-mlflow-model-registry] [@mlflow_website] and unified distributed runtimes such as Ray[^fn-ray-distributed-ml] record the surrounding execution state, training parameters, and lineage. Together, registry governance and lineage tracking turn experimental validation into controlled release, so a tested candidate can be promoted to production, monitored under live traffic, and reversed without losing provenance.
 
-[^fn-mlflow-model-registry]: **MLflow**\index{MLflow!experiment tracking}: An open-source MLOps framework that records hyperparameter runs, model binary hashes, and deployment stage transitions. The systems trade-off is centralizing lineage tracking vs. bottlenecking its metadata store during massive parallel hyperparameter sweeps.
+[^fn-mlflow-model-registry]: **MLflow**\index{MLflow!experiment tracking}: An open-source MLOps framework that records hyperparameter runs, model artifacts, and the model versions assigned to deployment. The systems trade-off is centralizing lineage tracking vs. bottlenecking its metadata store during massive parallel hyperparameter sweeps.
 
-[^fn-ray-distributed-ml]: **Ray**\index{Ray!distributed ML}: A distributed computing framework [@moritz2018ray] with a unified task and actor interface. The broader MLOps lesson is that fragmented infrastructure creates translation points where preprocessing logic, normalization constants, tokenizer versions, or artifact formats can diverge silently. Shared execution abstractions can reduce that fragmentation, but training-serving skew still requires explicit consistency checks across data, features, and serving code.
+[^fn-ray-distributed-ml]: **Ray**\index{Ray!distributed ML}: A distributed computing framework [@moritz2018ray] with one interface for both stateless functions (tasks) and stateful workers (actors). The broader MLOps lesson is that fragmented infrastructure creates translation points where preprocessing logic, normalization constants, tokenizer versions, or artifact formats can diverge silently. Shared execution abstractions can reduce that fragmentation, but training-serving skew still requires explicit consistency checks across data, features, and serving code.
 
 Together, these mechanisms construct the lineage graph of the machine learning system and establish the audit trail required to diagnose production failures: determining whether an incoming request distribution diverged from training baselines, whether upstream feature calculations changed, or whether the serving environment loaded an unvalidated weight checkpoint. Recording provenance as a required, queryable artifact gives incident triage a verifiable record against which to test root-cause hypotheses.
 
@@ -1247,17 +1264,15 @@ Feature stores and versioning systems lock down data and artifact consistency at
 
 CI/CD pipelines\index{CI/CD pipeline!ML-specific adaptation} carry that consistency from the *data* side to the *process* side, ensuring that changes flow through validated stages rather than ad hoc deployments. ML CI/CD pipelines must handle complexity absent from traditional software: data dependencies, model training workflows, and artifact versioning that couple code changes to statistical behavior changes.
 
-A typical ML CI/CD pipeline consists of coordinated stages: checking out updated code, preprocessing input data, training a candidate model, validating performance, packaging the model, and deploying to a serving environment. In some cases, pipelines also include triggers for automatic retraining based on data drift or performance degradation. Codifying these steps in CI/CD pipelines[^fn-idempotency-ml-pipeline] reduces manual intervention, enforces quality checks, and supports continuous improvement of deployed systems.
-
-[^fn-idempotency-ml-pipeline]: **Idempotency**\index{Idempotency!ML pipelines}: This property ensures that retrying a pipeline stage does not create duplicate externally visible effects, conflicting registrations, or repeated deployment actions. Producing identical models from identical inputs is a separate property (determinism and reproducibility), and the `training` stage may violate it due to randomness such as weight initialization. Production systems therefore combine stable run identifiers and atomic publication for idempotency with fixed random seeds, deterministic kernels, fixed library versions, and controlled data ordering for reproducibility.
+A typical ML CI/CD pipeline consists of coordinated stages: checking out updated code, preprocessing input data, training a candidate model, validating performance, packaging the model, and deploying to a serving environment. In some cases, pipelines also include triggers for automatic retraining based on data drift or performance degradation. Codifying these steps in CI/CD pipelines reduces manual intervention, enforces quality checks, and supports continuous improvement of deployed systems.
 
 ML CI/CD adds a second tier of tooling because a general-purpose orchestrator handles code but not data or models. A general-purpose CI/CD orchestrator (GitHub Actions [@github_actions], for example) manages version-control events and execution logic, but the ML layer must additionally version data, block promotion on model metrics, and trigger retraining. Teams therefore add an ML platform or workflow orchestrator (Kubeflow [@kubeflow], for example) that supplies higher-level abstractions for those tasks.
 
 Without this automation, model deployment degrades into a manual, error-prone process in which an engineer retrains locally, copies artifacts to a staging server, and promotes to production with no guarantee that the data, code, or hyperparameters match what was validated. The cost of such ad hoc workflows compounds with team size and deployment frequency, producing configuration drift and silent regressions that surface only after the model has served incorrect predictions.
 
-A continuous training pipeline runs seven sequential stages, from dataset ingestion, data validation, and data transformation through training, evaluation, validation, and registry promotion (@fig-ops-cicd). Driven by dedicated processing, training, and evaluation engines beneath the pipeline, the workflow coordinates with surrounding dataset, model, and metadata repositories whenever an external trigger initiates retraining.
+A continuous training pipeline runs seven sequential stages, from dataset ingestion, data validation, and data transformation through training, evaluation, model validation, and model registration (@fig-ops-cicd). Driven by dedicated processing, training, and evaluation engines beneath the pipeline, the workflow coordinates with surrounding dataset, model, and metadata repositories whenever an external trigger initiates retraining.
 
-::: {#fig-ops-cicd fig-env="figure" fig-pos="htb" fig-cap="**ML CI/CD Pipeline**: Read the enclosed stages in execution order; the retraining trigger starts a new run, while connected repositories preserve the dataset, model, metadata, and artifacts needed to reproduce and govern it. Adapted from Google Cloud's MLOps continuous delivery and automation pipeline guidance [@googleCloudMlopsPipelines]." fig-alt="Pipeline diagram labeled Continuous training pipeline. Seven stages connect dataset ingestion, data validation, data transformation, model training/tuning, model evaluation, model validation, and model registration. A dataset and feature repository connects on the left, a model repository on the right, an ML metadata and artifact repository above, and a retraining trigger above the pipeline. Three boxes below are labeled model processing engine, model training engine, and model evaluation engine."}
+::: {#fig-ops-cicd fig-env="figure" fig-pos="htb" fig-cap="**ML CI/CD Pipeline**: Read the enclosed stages in execution order; the retraining trigger starts a new run, while connected repositories preserve the dataset, model, metadata, and artifacts needed to reproduce and govern it. Adapted from Google Cloud's MLOps continuous delivery and automation pipeline guidance [@googleCloudMlopsPipelines]." fig-alt="Pipeline diagram labeled Continuous training pipeline. Seven stages connect dataset ingestion, data validation, data transformation, model training/tuning, model evaluation, model validation, and model registration. A dataset and feature repository connects on the left, a model repository on the right, an ML metadata and artifact repository above, and a retraining trigger above the pipeline. Three boxes below are labeled data processing engine, model training engine, and model evaluation engine."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\small\sffamily]
@@ -1432,7 +1447,7 @@ Box4/.style={Box, fill=RedL,draw=RedLine},
 \draw[fill=CubeColor!50] (C2) -- (B2) -- (F2) -- (G2) -- (C2);% Front Face
 \draw[fill=CubeColor!20] (A2) -- (B2) -- (F2) -- (E2) -- cycle;% Top Face
 %
-\node[align=center]at($(B2)!0.5!(G2)$){Model processing\\ engine};
+\node[align=center]at($(B2)!0.5!(G2)$){Data processing\\ engine};
 \end{scope}
 %right
 \begin{scope}[local bounding box=CUD,shift={($(BB1.south west)!0.75!(BB1.south east)+(0,-1.45)$)},scale=0.8,every node/.append style={transform shape}]
@@ -1597,11 +1612,11 @@ A **staged rollout**\index{Staged rollout!definition} carries that staging valid
 ↩ Staged rollout as the lifecycle's last validation step, extending offline evaluation to live traffic, is established in @sec-ml-workflow-offline-online-evaluation-3a6b.
 :::
 
-[^fn-shadow-deploy-ml]: **Shadow deployment**\index{Shadow deployment!inference cost}: Economically justified when its expected reduction in rollout loss exceeds the cost of shadow infrastructure for duplicated inference without serving results.
+[^fn-shadow-deploy-ml]: **Shadow deployment**\index{Shadow deployment!inference cost}: Duplicating every request means that the service pays for each inference twice, although users see only one of the two results. A shadow deployment is therefore economically justified only when its expected reduction in rollout loss exceeds the cost of the infrastructure that runs the second inference.
 
 [^fn-canary-deploy-ml]: **Canary deployment**\index{Canary deployment!statistical validation}: The ML-specific challenge is that a "failure" is statistical degradation, not a deterministic crash: detecting a small accuracy difference with high confidence can require thousands of inferences, creating a tension between decision speed and statistical power that determines minimum canary duration.
 
-[^fn-bluegreen-deploy-ml]: **Blue-green deployment**\index{Blue-green deployment!duplicate capacity}: Maintains two comparable production environments, "blue" (serving current traffic) and "green" (running the candidate), then switches traffic in a routing change once the green environment passes validation. Because rollback is a traffic flip rather than a staged drain, recovery can be faster than a gradual canary for stateless services. The trade-off is extra infrastructure during the switch, so blue-green wins over canary when brief duplicate capacity is acceptable and per-segment statistical validation is expensive.
+[^fn-bluegreen-deploy-ml]: **Blue-green deployment**\index{Blue-green deployment!duplicate capacity}: Maintains two comparable production environments, "blue" (serving current traffic) and "green" (running the candidate), then switches traffic in a routing change once the green environment passes validation. Because rollback is a traffic flip rather than a staged drain, recovery can be faster than a gradual canary for stateless services. The trade-off is extra infrastructure during the switch and potentially broader exposure to a defect at cutover. A team can combine blue-green deployment with a canary when it needs evidence from a limited share of live traffic before switching everyone.
 
 ```{python}
 #| echo: false
@@ -1666,7 +1681,7 @@ class ReleaseControlFootprint:
     flash_mb_str = fmt_memory_capacity(flash, unit=MiB, precision=0, commas=False)
 ```
 
-In a canary release, the router exposes the candidate to an initial slice of live traffic [@martin_fowler_canary] while telemetry pipelines monitor inference latency, system stability, and prediction distributions. On the ranking service, a candidate receives `{python} ReleaseControlFootprint.canary_pct_str` of live queries while the team compares click-through rate, p99 latency, and prediction drift against the baseline model. Only after the candidate demonstrates statistical stability without latency regressions is it promoted to serve full production traffic.
+In a canary release, the router exposes the candidate to an initial slice of live traffic [@martin_fowler_canary] while telemetry pipelines monitor inference latency, system stability, and prediction distributions. On the ranking service, a candidate receives `{python} ReleaseControlFootprint.canary_pct_str` of live queries while the team compares click-through rate, p99 latency, and prediction drift against the baseline model. Only after the candidate demonstrates statistical stability without latency regressions is it promoted to serve full production traffic. Even a successful canary leaves open whether every production server received the release that passed validation.
 
 ::: {#ws-ml-ops-knight-capital-error-2012 .callout-war-story title="The Knight Capital error (2012)"}
 
@@ -1690,7 +1705,7 @@ When canary deployments reveal anomalies at elevated traffic shares (such as mem
 
 Without reliable rollback\index{Rollback!strategies, safety mechanisms}[^fn-rollback-ml-deploy] capability, teams become deployment-averse and slow their iteration velocity, so an effective rollback design plans for three distinct scenarios. The fastest tier, **immediate rollback**\index{Rollback!immediate}, addresses critical failures detected right after deployment, such as serving errors, latency spikes, or obvious prediction failures, keeping the previous model version loaded and warm to switch traffic without cold-start delay. **Rapid rollback**\index{Rollback!rapid} handles performance degradation detected through canary metrics soon after deployment and relies on model registry integration to redeploy previous versions with minimal configuration changes. Once a release has ramped to full traffic, **delayed rollback**\index{Rollback!delayed} addresses subtler regressions that surface later in business metrics or user feedback. Reverting there must also handle model-dependent data such as personalization state or cached embeddings accumulated under the new version, so each rollback tier pairs its trigger with a distinct state-handling rule (@tbl-rollback-patterns).
 
-[^fn-rollback-ml-deploy]: **Rollback (from database transaction management)**\index{Rollback!model state management}: This "undo" action for deployments is complicated in ML by model-dependent state (for example, cached embeddings), which may be incompatible between model versions. This mismatch can prolong recovery and contribute to deployment aversion and slower iteration.
+[^fn-rollback-ml-deploy]: **Rollback (from database transaction management)**\index{Rollback!model state management}: A database rollback discards the uncommitted changes of a transaction. Reverting a deployment redirects subsequent requests, but predictions already delivered may have changed user behavior or entered a training dataset. Recovery can therefore require identifying and quarantining records produced during the faulty deployment.
 
 | **Rollback Type** | **Trigger**               | **Implementation**                   | **State Handling**              |
 |:------------------|:--------------------------|:-------------------------------------|:--------------------------------|
@@ -1819,6 +1834,7 @@ Those controls establish the statistical envelope, yet ML systems add failure mo
 | **Significant improvement** | All pass       | Ship new model                                                                                                           |
 | **Significant improvement** | Some fail      | Investigate trade-offs, may need model iteration                                                                         |
 | **No significant change**   | All pass       | Evidence inconclusive; retain current model unless a prespecified equivalence or noninferiority test supports the change |
+| **No significant change**   | Some fail      | Retain the current model and investigate the guardrail violations.                                                       |
 | **Significant degradation** | N/A            | Do not ship; investigate root cause                                                                                      |
 
 : **A/B Test Decision Matrix**: Deployment decisions should consider both primary metrics and guardrails. Improvements that come at the cost of guardrail violations require careful trade-off analysis rather than automatic deployment. {#tbl-ab-test-decisions tbl-colwidths="[25,15,60]"}
@@ -1918,16 +1934,16 @@ Graceful degradation is a core operational pattern for edge AI. When thermal lim
 
 Every control in this section keeps a second version of the model alive, and for a capacity-bound model that second version, not the extra arithmetic, is the dominant cost (@tbl-ml-ops-release-control-footprint). A shadow deployment scores every request twice. A canary, an A/B test, and a blue-green switch divert traffic rather than adding work, yet each must hold the candidate's full embedding tables in accelerator memory whatever share of traffic it serves, because any request in that share can look up any row of those tables. A hot standby for immediate rollback holds the previous version for the same reason. In this example the ranking service reserves separate accelerators for each version. Its `{python} ReleaseControlFootprint.canary_pct_str` canary therefore doubles the accelerators that hold tables, from `{python} ReleaseControlFootprint.accels_per_copy_str` to `{python} ReleaseControlFootprint.accels_two_copies_str`, while it carries `{python} ReleaseControlFootprint.canary_fraction_str` of the requests. A compute-bound ResNet-50 service pays the opposite way. Its `{python} ReleaseControlFootprint.resnet_mb_str` of FP16 weights fit beside the serving copy on one accelerator, so its canary costs almost no memory and only its share of compute. The keyword spotter's dual-bank update costs flash instead of accelerator memory, a second `{python} ReleaseControlFootprint.kws_bank_kb_str` bank that brings the model's share of the device's `{python} ReleaseControlFootprint.flash_mb_str` to `{python} ReleaseControlFootprint.two_banks_kb_str`.
 
-| **Release control**                                                           | **Extra resident memory**                                                                                                                                                                                       | **Extra inference work**                         | **What it buys**                                    |
-|:------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------|:----------------------------------------------------|
-| **Shadow deployment**                                                         | Second copy of the tables (`{python} ReleaseControlFootprint.copy_gb_str`); `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s | Every request scored twice                       | Output and latency comparison with no user exposure |
-| **Canary (`{python} ReleaseControlFootprint.canary_pct_sym_str` of traffic)** | Second copy; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                                | None; a share of requests is diverted            | Live quality evidence on a bounded share of users   |
-| **A/B test**                                                                  | Second copy; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                                | None; traffic is split between variants          | A statistically valid outcome comparison            |
-| **Blue-green switch**                                                         | Full second environment; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                    | Duplicate provisioned capacity during the switch | Rollback by a single routing change                 |
-| **Hot standby**                                                               | Previous version resident; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                  | None until rollback                              | Immediate rollback without a cold start             |
-| **KWS dual-bank update**                                                      | Second flash bank (`{python} ReleaseControlFootprint.kws_bank_kb_str` in `{python} ReleaseControlFootprint.flash_mb_str` of flash)                                                                              | None                                             | Automatic revert after a failed update              |
+| **Release control**                                                           | **Extra resident memory**                                                                                                                                                                                       | **Extra inference work**                    | **What it buys**                                     |
+|:------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------|:-----------------------------------------------------|
+| **Shadow deployment**                                                         | Second copy of the tables (`{python} ReleaseControlFootprint.copy_gb_str`); `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s | Every request scored twice                  | Output and latency comparison with no user exposure  |
+| **Canary (`{python} ReleaseControlFootprint.canary_pct_sym_str` of traffic)** | Second copy; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                                | None; a share of requests is diverted       | Live quality evidence on a bounded share of requests |
+| **A/B test**                                                                  | Second copy; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                                | None; traffic is split between variants     | A statistically valid outcome comparison             |
+| **Blue-green switch**                                                         | Full second environment; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                    | None; traffic switches between environments | Rollback by a single routing change                  |
+| **Hot standby**                                                               | Previous version resident; `{python} ReleaseControlFootprint.accels_per_copy_str` $\rightarrow$ `{python} ReleaseControlFootprint.accels_two_copies_str` H100s                                                  | None until rollback                         | Immediate rollback without a cold start              |
+| **KWS dual-bank update**                                                      | Second flash bank (`{python} ReleaseControlFootprint.kws_bank_kb_str` in `{python} ReleaseControlFootprint.flash_mb_str` of flash)                                                                              | None                                        | Automatic revert after a failed update               |
 
-: **Release Controls on a Capacity-Bound Model**: Extra resident memory and inference work that each release control adds to the DLRM ranking service on H100 accelerators, and to the keyword spotter's flash. Every server-side control holds a second full copy of the embedding tables regardless of the traffic share it serves, so release safety for this model is paid in memory rather than arithmetic. {#tbl-ml-ops-release-control-footprint tbl-colwidths="[20,34,22,24]"}
+: **Release Controls on a Capacity-Bound Model**: Extra resident memory and inference work that each release control adds to the DLRM ranking service on H100 accelerators, and to the keyword spotter's flash. Every server-side control holds a second full copy of the embedding tables regardless of the traffic share it serves, so release safety for this model is paid mainly in memory; only the shadow deployment also repeats the inference work. {#tbl-ml-ops-release-control-footprint tbl-colwidths="[20,34,22,24]"}
 
 Choosing among those controls is therefore a joint memory and evidence decision. Paying for a second resident copy buys release safety only when the rollout also verifies the converted artifact, collects the outcome evidence that the chosen stage can observe, and restores compatible state on rollback.
 
@@ -2016,7 +2032,7 @@ Any canary request can look up any row, so the candidate keeps its full tables r
 
 ## Production Monitoring {#sec-ml-operations-production-monitoring-5e1b}
 
-A newly promoted ranking model can pass its canary check on Monday, only to lose five points of accuracy by Thursday when an upstream catalog migration or a competitor's promotion alters live user traffic while every HTTP and GPU gauge stays green. A deployed model loses accuracy at a rate that must be measured rather than assumed. Every decision left in the operations loop (retrain, roll back, or wait) rests on evidence that only production monitoring can supply, including the decay rate that the retraining economics of @sec-ml-operations-retraining-decisions-7d3a must fit. An ML service is correct only while its live inputs resemble the data it learned from, so as they change (the silent degradation of @sec-introduction-ml-vs-traditional-software-e19a), predictive quality may decline. Monitoring is the detect step of the operations loop and the production-monitoring interface at work, and it makes that risk observable. Paired with staged rollout, input and outcome monitoring lets teams investigate a failing version and limit its impact while the evidence accumulates.
+A newly promoted ranking model can pass its canary check on Monday, only to lose five points of accuracy by Thursday when an upstream catalog migration or a competitor's promotion alters live user traffic while every HTTP and GPU gauge stays green. A deployed model loses accuracy at a rate that must be measured rather than assumed. Every decision left in the operations loop (retrain, roll back, or wait) rests on evidence that only production monitoring can supply, including the decay rate that the retraining economics of @sec-ml-operations-retraining-decisions-7d3a must fit. As an ML service's live inputs diverge from its training data, predictive quality may decline (the silent degradation of @sec-introduction-ml-vs-traditional-software-e19a). Monitoring is the detect step of the operations loop and the production-monitoring interface at work, and it makes that risk observable. Paired with staged rollout, input and outcome monitoring lets teams investigate a failing version and limit its impact while the evidence accumulates.
 
 ### Infrastructure telemetry and hardware utilization {#sec-ml-operations-quantifying-drift-physics-psi-8c11}
 
@@ -2026,7 +2042,7 @@ The first layer, infrastructure-level monitoring, tracks CPU and GPU activity, m
 
 Power-efficiency metrics (such as inferences per joule or FLOP/s/W, depending on workload) add a cost-normalized view that enables mixed-workload scheduling. Thermal monitoring similarly informs operational scheduling, particularly under sustained high load where thermal throttling forces hardware clocks down, introducing tail-latency spikes that violate SLOs. An MLOps telemetry pipeline incorporates thermal headroom metrics to steer traffic across available accelerators before throttling occurs. Time-series engines such as Prometheus[^fn-prometheus-mlops-monitoring] [@prometheus], Grafana [@grafana], and Elastic [@elastic] collect and visualize these operational metrics across the serving fleet.
 
-[^fn-prometheus-mlops-monitoring]: **Prometheus**\index{Prometheus!monitoring trade-off}: Prometheus periodically scrapes targets and stores time series for aggregation. Scrape and rule-evaluation intervals jointly affect alert latency and may miss short excursions. Monitoring per-accelerator thermals allows precise workload routing at higher data cost, while server-level aggregates can mask component-level throttling.
+[^fn-prometheus-mlops-monitoring]: **Prometheus**\index{Prometheus!monitoring trade-off}: Prometheus periodically reads metrics exposed by monitored services and stores the samples as time series. A temperature spike that begins and ends between readings can go unrecorded. The intervals between readings and between evaluations of alert rules jointly affect how quickly an alert fires. Monitoring per-accelerator thermals allows precise workload routing at higher data cost, while server-level aggregates can mask component-level throttling.
 
 Hardware counters locate a bottleneck inside the accelerator, but a latency regression often originates elsewhere on the request path. Request scheduling, batching, and runtime selection belong to the serving system, and @sec-model-serving-latency-budget-ef40 shows that model inference is only one slice of end-to-end latency, and often not the largest (principle \ref{pri-latency-budget}). Operations uses that decomposition as a diagnostic instrument\index{Latency budget!end-to-end analysis}. When p99 regresses, per-stage timings for network, feature retrieval, parsing, inference, and serialization tell the on-call engineer which stage moved, and therefore which fix and which team the incident needs. Without stage-level tracing, every latency regression looks like a model problem, and the reflexive responses of rolling back or quantizing further cannot recover time lost in a feature store or a network hop (principle \ref{pri-amdahl}).
 
@@ -2040,14 +2056,14 @@ Even when stage-level tracing isolates a slowdown to the model-inference stage, 
 ↩ The analytical model separating compute-bound execution from memory-bandwidth saturation across arithmetic intensities is established in @sec-hardware-acceleration-roofline-model-42ff.
 :::
 
-Distinguishing compute execution from memory or pipeline stalls requires measuring achieved arithmetic throughput alongside memory bandwidth and I/O saturation. @Tbl-gpu-utilization-patterns gives illustrative screening patterns. Here GPU utilization is kernel-active time; measured FLOP rate, execution traces, and relevant stall counters are needed to test the proposed bottleneck.
+Distinguishing compute execution from memory or pipeline stalls requires measuring achieved arithmetic throughput alongside memory bandwidth and I/O saturation. @Tbl-gpu-utilization-patterns gives illustrative screening patterns. Here GPU utilization is kernel-active time; measured FLOP rate, execution traces, and relevant stall counters are needed to test the proposed bottleneck. The batch-starved row describes a server whose requests arrive too unevenly to fill a batch, so both readings swing between short bursts of work and idle gaps.
 
-| **Pattern**                  |   **GPU Util**   | **Memory bandwidth util.** | **Optimization Strategy**                                             |
-|:-----------------------------|:----------------:|:--------------------------:|:----------------------------------------------------------------------|
-| **Possible compute limit**   |       >85%       |            <70%            | Check achieved FLOP rate; evaluate faster kernels or compute capacity |
-| **Possible bandwidth limit** |      50–85%      |            >85%            | Check traffic and stalls; evaluate quantization or memory access      |
-| **Possible input limit**     |       <50%       |            <50%            | Trace input starvation before changing prefetch or storage            |
-| **Batch-starved**            | Variable (spiky) |          Variable          | Dynamic batching, request queuing on single server                    |
+| **Pattern**                  |    **GPU Util**   | **Memory bandwidth util.** | **Optimization Strategy**                                             |
+|:-----------------------------|:-----------------:|:--------------------------:|:----------------------------------------------------------------------|
+| **Possible compute limit**   |        >85%       |            <70%            | Check achieved FLOP rate; evaluate faster kernels or compute capacity |
+| **Possible bandwidth limit** | High (often >85%) |            >85%            | Check traffic and stalls; evaluate quantization or memory access      |
+| **Possible input limit**     |        <50%       |            <50%            | Trace input starvation before changing prefetch or storage            |
+| **Batch-starved**            |  Variable (spiky) |          Variable          | Dynamic batching, request queuing on single server                    |
 
 : **GPU Utilization Patterns**: Illustrative utilization signatures suggest hypotheses, not unique diagnoses. High kernel-active time does not establish compute saturation. Confirm candidates with achieved arithmetic throughput, memory traffic, stall counters, and an execution trace before choosing an optimization. {#tbl-gpu-utilization-patterns tbl-colwidths="[15,15,23,47]"}
 
@@ -2079,11 +2095,11 @@ A quality comparison groups predictions by serving period and version, then eval
 
 A mature, well-covered quality metric can still hide a slow decline, because gradual long-term degradation evades coarse detection thresholds. Small day-to-day changes in a quality metric compound into material degradation over a year without tripping monthly alerts. Seasonal patterns compound this complexity; a model trained in summer may perform well through autumn but fail in winter conditions it never observed. Detecting such gradual degradation requires multi-timescale monitoring: performance baselines across multiple time horizons (daily, weekly, quarterly), sliding window comparisons that detect slow trends, and seasonal profiles that account for cyclical variation.
 
-Operational monitoring partitions the three distribution shifts established in @sec-data-engineering-detecting-responding-data-drift-509a along one observability axis: what can be detected without ground-truth labels versus what requires delayed outcomes. Covariate shift (changes in $\InputDistribution$) and label shift surface in live input and prediction-score distributions without waiting for labels, though proxy signals such as confidence or entropy trade false-alarm rate for detection speed. Concept drift\index{Concept drift!changing relationships} (changes in $\ConditionalDistribution$ while inputs look normal) cannot be confirmed without labeled outcomes, which in domains such as medical diagnosis or fraud detection can lag by days or months\index{Drift detection delay!label latency}; the degradation equation (@eq-degradation) captures both axes by comparing training-time ($\TrainingDistribution$) and serving-time ($\CurrentDistribution$) distributions.
+Operational monitoring partitions the three distribution shifts established in @sec-data-engineering-detecting-responding-data-drift-509a along one observability axis: what can be detected without ground-truth labels versus what requires delayed outcomes. Covariate shift (changes in $\InputDistribution$) and label shift surface in live input and prediction-score distributions without waiting for labels, though proxy signals such as confidence or entropy trade false-alarm rate for detection speed. Concept drift\index{Concept drift!changing relationships} (changes in $\ConditionalDistribution$ while inputs look normal) cannot be confirmed without labeled outcomes, which in domains such as medical diagnosis or fraud detection can lag by days or months\index{Drift detection delay!label latency}; the degradation equation (@eq-degradation) covers only input shift, because it compares training-time ($\TrainingDistribution$) and serving-time ($\CurrentDistribution$) input distributions and does not register a changed input-output relationship when the inputs stay the same.
 
 Operations adds one distinction that the definitions alone do not make. **Model decay**\index{Model decay!definition} is the observed decline in prediction quality over time while the model code stays unchanged, and data drift is only one possible cause of it, alongside concept drift and changes in the surrounding pipeline. Monitoring model outputs alone can miss input drift or mistake a benign output change for quality loss, so operations also tracks the input feature statistics behind the divergence $\StatisticalDivergence$, using the distance measures of feature distribution monitoring (@sec-ml-operations-data-quality-monitoring-c6b6). These statistics can warn earlier than labeled performance because ground-truth feedback is often delayed.
 
-The signature of data drift in live telemetry is a feature distribution that moves in step with a quality metric, and three synchronized telemetry tiers aligned over time expose how covariate shift erodes model performance (@fig-data-drift). Across the top panel, discrete request samples transition from predominantly green (online sales) to orange (in-store sales). The figure's "online store" and "offline store" labels name sales channels, not the feature-store tiers of @sec-ml-operations-feature-stores-c01c. The middle panel charts this shift as an expanding offline area in the sales_channel feature distribution, directly matching the steep decline of the model accuracy curve in the bottom panel. This temporal alignment motivates comparing input feature distributions with outcome metrics; their co-movement supplies a diagnostic hypothesis rather than establishing the cause by itself.
+Data drift appears in live telemetry as a change in the input distribution. In the example in @fig-data-drift, the share of offline sales increases over the same interval in which model accuracy declines. Across the top panel, discrete request samples transition from predominantly green (online sales) to orange (in-store sales). The figure's "online store" and "offline store" labels name sales channels, not the feature-store tiers of @sec-ml-operations-feature-stores-c01c. The middle panel shows a steadily increasing share of offline sales in the sales_channel feature distribution. In the bottom panel, model accuracy changes little at first and declines more rapidly later in the interval. This temporal alignment motivates comparing input feature distributions with outcome metrics; their co-movement supplies a diagnostic hypothesis rather than establishing the cause by itself.
 
 ::: {#fig-data-drift fig-env="figure" fig-pos="htb" fig-cap="**Data Drift Impact**: In this illustrative scenario, incoming samples shift from predominantly online to increasingly offline sales while model accuracy declines over the same interval. Monitoring inputs and outcomes together helps determine whether the distribution shift is associated with the loss in accuracy." fig-alt="Three horizontally aligned panels over time. The top panel shows incoming samples as green and orange blocks. The middle panel shows the sales_channel feature distribution changing from a green Online store region to an expanding orange Offline store region. The bottom panel shows a green model-accuracy curve declining from left to right."}
 
@@ -2354,7 +2370,7 @@ schema.require_mean_between(
 
 :::
 
-[^fn-schema-validation-ml]: **Schema validation**\index{Schema validation!data quality}: The rules in @lst-ops-schema-validation prevent silent data contract violations, such as a feature column changing from an integer to a float. Without this input-level guardrail, downstream model monitoring cannot distinguish a data quality error from a true performance regression, masking the root cause. A schema mismatch in a critical feature can invalidate an otherwise well-formed prediction batch.
+[^fn-schema-validation-ml]: **Schema validation**\index{Schema validation!data quality}: The rules in @lst-ops-schema-validation detect data contract violations such as a missing user identifier column or a timestamp column with an incompatible data type. Without this input-level guardrail, downstream model monitoring cannot distinguish a data quality error from a true performance regression, masking the root cause. A schema mismatch in a critical feature can invalidate an otherwise well-formed prediction batch.
 
 ##### Feature distribution monitoring {#sec-ml-operations-feature-distribution-monitoring-b8a0}
 
@@ -2484,14 +2500,14 @@ $$\text{Monitoring Cost} = \MonitoringIngestionCost+ \MonitoringStorageCost+ \Mo
 
 The four $\MonitoringCostComponent$ terms are cost components over the same accounting window: data ingestion, retained storage, query or dashboard compute, and alert-rule evaluation. Separating them matters because each scales with a different operational lever (@tbl-monitoring-cost-components).
 
-| **Component**        | **Illustrative Unit Cost**          | **Scaling Factor**                                           |
-|:---------------------|:------------------------------------|:-------------------------------------------------------------|
-| **Metric Ingestion** | \$0.10–0.50 per million data points | $\text{Number of metrics} \times \text{sample rate}$         |
-| **Log Storage**      | \$0.50–2.00 per GB/month            | $\text{Log verbosity} \times \text{retention period}$        |
-| **Query Compute**    | \$0.01–0.05 per query               | $\text{Dashboard refresh rate} \times \text{users}$          |
-| **Alert Evaluation** | \$0.001–0.01 per evaluation         | $\text{Number of alert rules} \times \text{check frequency}$ |
+| **Component**           | **Illustrative Unit Cost**          | **Scaling Factor**                                                                                            |
+|:------------------------|:------------------------------------|:--------------------------------------------------------------------------------------------------------------|
+| **Metric Ingestion**    | \$0.10–0.50 per million data points | $\text{Number of metrics} \times \text{sample rate}$                                                          |
+| **Time-Series Storage** | \$0.50–2.00 per GB/month            | $\text{Series count} \times \text{sample rate} \times \text{bytes per sample} \times \text{retention period}$ |
+| **Query Compute**       | \$0.01–0.05 per query               | $\text{Dashboards} \times \text{users} \times \text{refresh rate}$                                            |
+| **Alert Evaluation**    | \$0.001–0.01 per evaluation         | $\text{Number of alert rules} \times \text{check frequency}$                                                  |
 
-: **Monitoring Cost Components**: Illustrative scenario unit costs used for the worked example. Costs scale differently across components: metric ingestion scales with cardinality (number of unique metric series), storage scales with retention, and query costs scale with dashboard usage patterns. {#tbl-monitoring-cost-components tbl-colwidths="[24,38,38]"}
+: **Monitoring Cost Components**: Illustrative scenario unit costs, of which the worked example applies those for ingestion, storage, and queries. Costs scale differently across components: metric ingestion scales with cardinality (number of unique metric series), storage scales with retention, and query costs scale with dashboard usage patterns. {#tbl-monitoring-cost-components tbl-colwidths="[24,38,38]"}
 
 Applying those unit rates to one production model alongside its canary and staging variants turns the scaling drivers into a concrete monthly baseline (napkin math \ref{nbk-ml-ops-single-model-monitoring-budget}).
 
@@ -2678,10 +2694,10 @@ ML monitoring has several layers. The prompts in this checklist test whether eac
 
 - [ ] **Infrastructure utilization**: Explain why a GPU reporting high kernel-active time can still be memory-bound, and which measurements (achieved FLOP rate, memory traffic, stall counters) would confirm it before choosing a remedy.
 - [ ] **Telemetry sampling**: Explain what retaining one request trace in `{python} ObservabilitySampling.sampling_ratio_str` preserves for trend monitoring, and what short-lived anomalies it can miss.
-- [ ] **Data freshness**: Detect stale feature ingestion pipelines before plausible predictions mask obsolete real-world states.
-- [ ] **Data drift**: Evaluate PSI or KL divergence metrics to detect when serving inputs diverge from the training baseline.
-- [ ] **Model accuracy**: Account for delayed ground-truth labels when interpreting real-time task performance alerts.
-- [ ] **Cohort bias**: Apply stratified cohort analysis to detect subgroup degradation hidden by aggregate top-level accuracy.
+- [ ] **Data freshness**: Explain how a stale feature can pass schema and distribution checks, and name the check and the fallback that contain it.
+- [ ] **Data drift**: Explain what a PSI above its paging threshold establishes about the serving inputs, and what it leaves open about accuracy.
+- [ ] **Model accuracy**: Explain why an accuracy alert can arrive long after the predictions that caused it, and what limits how quickly a drop can be confirmed.
+- [ ] **Cohort bias**: Explain how aggregate accuracy can hold steady while one subgroup degrades, and which measurement would reveal the loss.
 
 :::
 
@@ -2784,7 +2800,7 @@ The operating choice among these strategies depends on four physical and operati
 
 The economic and validation constraints become executable in @lst-ops-triggered-retraining. The decision function schedules a run only when the estimated recovered value exceeds the total cost of a run (compute, validation, deployment, and the expected cost of a bad rollout, the four terms that @eq-retrain-cost formalizes below). It also schedules a run only when fresh validation data are available.
 
-::: {#lst-ops-triggered-retraining lst-cap="**Triggered Retraining Decision**: The decision combines quality loss, feature drift, prediction shift, and the cost of a run so automatic retraining fires only when the expected benefit exceeds that total cost."}
+::: {#lst-ops-triggered-retraining lst-cap="**Triggered Retraining Decision**: The decision combines quality loss, feature drift, prediction shift, and the cost of a run so automatic retraining fires only when the expected benefit exceeds that total cost and fresh validation data are available."}
 
 ```{.python}
 quality_loss = baseline_accuracy - current_accuracy
@@ -2816,7 +2832,7 @@ To turn the trigger rule of @lst-ops-triggered-retraining into a concrete schedu
 
 [^fn-entropy-model-decay]: **System entropy**\index{System entropy!model decay}: A name for the silent degradation of @sec-introduction-ml-vs-traditional-software-e19a, in which quality decays while code and weights stay unchanged. The fitted decay rate $\AccuracyDecayRate$ measures how fast it proceeds. That rate can differ substantially across deployments and must be estimated from outcome data. A shorter decay timescale demands more responsive monitoring, but it does not by itself require continuous training; label delay, validation risk, retraining cost, and rollback capacity determine the operational cadence.
 
-[^fn-half-life-model]: **Half-life**\index{Half-life!model decay} (from nuclear physics, where it measures the time for half of a radioactive sample to decay): In ML operations, the metaphor is a convenient approximation, not a universal law. For the exponential fit in @eq-accuracy-decay, derived below, the half-life is $\ln(2)/\AccuracyDecayRate$. Retraining cadence also depends on traffic, value, retraining cost, and risk; seasonal, abrupt, or adversarial change requires a richer drift process.
+[^fn-half-life-model]: **Half-life**\index{Half-life!model decay} (from nuclear physics, where it measures the time for half of a radioactive sample to decay): In ML operations, the metaphor is a convenient approximation, not a universal law. For the exponential fit assumed in @eq-accuracy-decay, the half-life is $\ln(2)/\AccuracyDecayRate$. Retraining cadence also depends on traffic, value, retraining cost, and risk; seasonal, abrupt, or adversarial change requires a richer drift process.
 
 ```{python}
 #| echo: false
@@ -2903,7 +2919,7 @@ RetrainingInterval.Q_grp = RetrainingInterval._Q_grp
 Model accuracy can degrade over time, creating a staleness cost\index{Staleness cost!accuracy decay model}. For economic planning, a team may fit the observable impact over a stable local regime as an exponential decay process. Here $\AccuracyDecayRate$ is a temporal decay rate under the assumption that measured degradation accumulates steadily; it is not determined by distribution divergence alone. The exponential model is a simplification that enables closed-form economic analysis. Let $\AccuracyAfterDeployment(\DeploymentAge)$ represent accuracy at time $\DeploymentAge$ (in days) since last training, and $\InitialAccuracy$ represent initial accuracy. @Eq-accuracy-decay captures this fitted scenario, where the rate $\AccuracyDecayRate$ depends on domain volatility and observed outcomes:
 $$\AccuracyAfterDeployment(\DeploymentAge) = \InitialAccuracy \cdot e^{-\AccuracyDecayRate \DeploymentAge}$$ {#eq-accuracy-decay}
 
-This temporal model is a time-domain summary of the degradation equation (@eq-degradation), which predicts accuracy from divergence, $\AccuracyAfterDeployment(\DeploymentAge) \approx \InitialAccuracy - \FittedSensitivity \cdot \StatisticalDivergence$, where $\StatisticalDivergence$ measures how far the current serving distribution $\CurrentDistribution$ has drifted from the training distribution $\TrainingDistribution$. If divergence grows at a roughly steady rate over an interval, that equation makes accuracy fall linearly in time at rate $\FittedSensitivity$ times the growth rate of $\StatisticalDivergence$. The exponential of @eq-accuracy-decay falls at rate $\InitialAccuracy\AccuracyDecayRate$ while $\AccuracyDecayRate \DeploymentAge$ is small. Both rates describe the same falling accuracy, so they must agree, which makes $\AccuracyDecayRate$ an empirical stand-in for how fast the input distribution moves, scaled by the fitted sensitivity $\FittedSensitivity$ and divided by $\InitialAccuracy$.
+This temporal model is a time-domain summary of the degradation equation (@eq-degradation), which predicts accuracy from divergence, $\AccuracyAfterDeployment(\DeploymentAge) \approx \InitialAccuracy - \FittedSensitivity \cdot \StatisticalDivergence$, where $\StatisticalDivergence$ measures how far the current serving distribution $\CurrentDistribution$ has drifted from the training distribution $\TrainingDistribution$. If divergence grows at a roughly steady rate over an interval, that equation makes accuracy fall linearly in time at rate $\FittedSensitivity$ times the growth rate of $\StatisticalDivergence$. The exponential of @eq-accuracy-decay falls at rate $\InitialAccuracy\AccuracyDecayRate$ while $\AccuracyDecayRate \DeploymentAge$ is small. When input shift alone causes the loss, both rates describe the same falling accuracy, so they must agree, which makes $\AccuracyDecayRate$ an empirical stand-in for how fast the input distribution moves, scaled by the fitted sensitivity $\FittedSensitivity$ and divided by $\InitialAccuracy$.
 
 The retraining interval derived here uses the time-domain $\AccuracyDecayRate$, because a schedule is set in days. The drift statistics of @sec-ml-operations-model-infrastructure-monitoring-3988 (the population stability index, the KS statistic, and KL divergence) estimate the divergence itself and alert on it directly. Steady divergence growth is an assumption rather than a law, so both forms must be checked against observed outcomes.
 
@@ -3242,7 +3258,19 @@ ax.axhline(threshold, linestyle='--', color=COLORS['RedLine'], alpha=0.5, label=
 ax.set_xlabel('Days Since Deployment')
 ax.set_ylabel('Model Accuracy')
 ax.set_ylim(0.70, 0.96)
-ax.legend(loc='lower center', ncol=3, fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6)
+ax.legend(
+    loc='lower center',
+    ncol=3,
+    columnspacing=1,
+    handlelength=1.3,
+    fontsize=9,
+    frameon=True,
+    facecolor='white',
+    framealpha=0.95,
+    edgecolor='gray',
+    fancybox=True,
+    borderpad=0.6,
+)
 plt.show()
 plt.close()
 ```
@@ -3632,11 +3660,11 @@ Three of the four suites partition production risk along the D·A·M axes\index{
 |                          | All hyperparameters are tuned                           | Automated hyperparameter optimization with tracked results |
 |                          | Model staleness is measured and bounded                 | Performance decay monitoring                               |
 | **Infrastructure Tests** | Training is reproducible                                | Fixed seeds, versioned data, locked dependencies           |
-|                          | Model can be rolled back to previous version            | Model registry with versioning                             |
+|                          | Model can be rolled back to previous version            | Versioned model registry and rehearsed rollback            |
 |                          | The full ML pipeline is integration tested              | End-to-end pipeline tests from raw data to served model    |
 |                          | Model quality is validated before serving               | Automated validation checks in CI/CD                       |
-| **Monitoring Tests**     | Dependency changes result in alerts                     | Data schema monitoring                                     |
-|                          | Data invariants hold in training and serving            | Distribution comparison tests                              |
+| **Monitoring Tests**     | Dependency changes result in alerts                     | Upstream change notices and schema monitoring              |
+|                          | Data invariants hold in training and serving            | Schema checks on training and serving inputs               |
 |                          | Training and serving features are not skewed            | Training-serving skew detection                            |
 |                          | Model staleness is monitored                            | Alerts and evidence-based retraining review                |
 
@@ -3660,7 +3688,7 @@ At the lowest level, workflows are ad hoc. Training runs manually on local works
 | **Repeatable**     | Automated training pipelines, basic CI/CD, centralized model storage, some monitoring   | Improved reproducibility, limited scalability          |
 | **Scalable**       | Fully automated workflows, integrated observability, infrastructure-as-code, governance | High reliability, rapid iteration, production-grade ML |
 
-: **Maturity Progression**: Machine learning operational practices evolve from manual, fragile workflows toward fully integrated, automated systems, impacting reproducibility and scalability. Key characteristics and outcomes at each maturity level emphasize architectural cohesion and lifecycle integration for building maintainable learning systems. {#tbl-maturity-levels tbl-colwidths="[25,42,33]"}
+: **Maturity Progression**: Machine learning operational practices evolve from manual, fragile workflows toward fully integrated, automated systems, impacting reproducibility and scalability. Architectural cohesion and lifecycle integration, which make learning systems maintainable, increase from each level to the next. {#tbl-maturity-levels tbl-colwidths="[25,42,33]"}
 
 Consider how the ranking service evolves across these maturity levels:
 
@@ -3761,7 +3789,7 @@ A circuit breaker\index{Circuit breaker pattern!cascade failure prevention} auto
 
 Similarly, bulkhead patterns\index{Bulkhead pattern!resource isolation}[^fn-bulkhead-ml-isolation] isolate candidate or canary models from primary serving paths. For the ranking service, the bulkhead must reserve a canary's full copy of the tables, `{python} ReleaseControlFootprint.copy_gb_str` across `{python} ReleaseControlFootprint.accels_per_copy_word_str` accelerators (@tbl-ml-ops-release-control-footprint), rather than a slice proportional to its traffic share. On multi-tenant accelerator hardware, an unconstrained experimental model suffering an out-of-memory abort, memory leak, or thread-pool exhaustion can crash the shared serving runtime or stall the PCIe bus. Containerized memory limits, isolated worker queues, and supported hardware partitions can contain specific resource failures. Shared memory bandwidth, interconnects, and device-level faults still require explicit isolation analysis and testing.
 
-[^fn-bulkhead-ml-isolation]: **Bulkhead pattern**\index{Bulkhead pattern!failure containment}: This pattern partitions system resources to contain failures within isolated zones. In ML serving, a bulkhead allocates fixed accelerator memory, host RAM, and worker thread pools to experimental model versions, so a canary's resource exhaustion is less likely to terminate the primary serving path; the protection depends on the process and hardware isolation actually enforced.
+[^fn-bulkhead-ml-isolation]: **Bulkhead pattern**\index{Bulkhead pattern!failure containment}: The name comes from the watertight partitions that divide a ship's hull, so that one breached compartment does not flood the rest. The pattern likewise partitions system resources to contain failures within isolated zones, and it protects the primary serving path only as far as the process and hardware isolation is actually enforced.
 
 Redundancy has a hard limit in ML serving. Replicating a model across workers protects against crash faults but not against wrong answers, because replicas trained on the same data with the same architecture share the same blind spots and fail together and silently. Circuit breakers, bulkheads, and replication therefore strengthen an MLOps implementation only when each is applied to the failure class it can actually detect.
 
@@ -3938,7 +3966,7 @@ A breaker guards invariants whose violation means broken inputs or outputs, then
 :::
 :::
 
-## Case Studies {#sec-ml-operations-case-studies-641d}
+## Operations at the Edge and in the Clinic {#sec-ml-operations-case-studies-641d}
 
 A cloud MLOps playbook fails immediately if applied unmodified to a battery-powered voice trigger that cannot stream audio off the device, or to a clinical decision-support loop where an unreviewed weight update can harm a patient. The chapter's keyword spotter operates under a milliwatt-scale power budget, kilobytes of on-device memory, and telemetry that must leave the device as aggregates rather than audio. In contrast, regulated AI-enabled medical devices require evidence and change controls appropriate to their intended use. FDA guidance for predetermined change control plans describes planned modifications, validation methods, and impact assessment [@fda2025pccp]. These contrasting environments dictate how engineering teams manage data pipelines, model artifacts, and hardware execution across the lifecycle. Edge architectures devote most engineering effort to bridging the hardware gap between high-throughput cloud training clusters and microcontrollers, whereas clinical systems devote it to provenance tracking, cohort monitoring, and human-in-the-loop validation reviews.
 
@@ -3948,7 +3976,7 @@ The edge case in @sec-ml-operations-oura-ring-case-study-2444 follows the keywor
 |:---------------------------|:----------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------|
 | **Reproducibility**        | Versioned audio datasets, DSP front end, and firmware alongside model weights     | Audit trails, decision provenance                                                            |
 | **Separation of concerns** | Independent data, training, and serving layers with an edge-specific OTA pipeline | Distinct clinical validation and deployment stages with regulatory compliance isolation      |
-| **Consistency**            | One feature-extraction kernel shared by training and on-device inference          | Standardized clinical data pipelines ensuring training-serving parity                        |
+| **Consistency**            | One feature-extraction kernel shared by training and on-device inference          | Standardized clinical data pipelines supporting training-serving parity                      |
 | **Observable degradation** | Aggregate on-device proxies (wake rate, false-wake reports, duty cycle)           | Cohort-specific monitoring, outcome tracking                                                 |
 | **Cost-aware automation**  | Updates held until accuracy gain outweighs radio energy, flash wear, rollout risk | Automated model updates with human-in-the-loop review balancing update cost and patient risk |
 
@@ -3956,7 +3984,7 @@ The edge case in @sec-ml-operations-oura-ring-case-study-2444 follows the keywor
 
 ### Keyword spotting at the edge {#sec-ml-operations-oura-ring-case-study-2444}
 
-Six months after launch, the keyword spotter's detection rate had fallen four percentage points below target because of three silent changes in @sec-data-engineering-data-debt-hidden-liability-3335. These were a new microphone revision with a different frequency response, evaluation labels revised under new guidelines, and an unannounced change to the device metadata schema. Operations inherits that failure on the chapter's power-bound case. The fix must reach devices that no one can touch, the evidence must be gathered without uploading audio, and a bad update must be reversible without disabling the device.
+Six months after launch, the keyword spotter's detection rate had fallen four percentage points below target because of three silent changes in @sec-data-engineering-data-debt-hidden-liability-3335. These were a new microphone revision with a different frequency response, evaluation labels revised under new guidelines, and an unannounced change to the device metadata schema. Operations inherits that failure on the chapter's power-bound case. The fix must reach devices that no one can touch, routine monitoring must rely on aggregate telemetry without uploading audio, and a bad update must be reversible without disabling the device.
 
 #### Context and motivation {#sec-ml-operations-context-motivation-df0a}
 
@@ -3980,7 +4008,7 @@ The keyword spotter shows how milliwatts, kilobytes, and radio bandwidth dictate
 
 In regulated medical care, an unreviewed model update or an uncalibrated sensor stream in a blood-pressure monitoring system can recommend an unsafe dose before a physician sees the chart. In continuous therapeutic monitoring (CTM)\index{Continuous therapeutic monitoring!healthcare AI},[^fn-ctm-clinical-ops] wearable sensors stream physiological telemetry to guide personalized medical interventions. General-purpose MLOps frameworks provide lifecycle automation (orchestrating pipelines, tracking artifacts, and monitoring availability). Clinical use adds intended-use-specific evidence, oversight, and authorization requirements because predictions may influence treatment. General-purpose MLOps can incorporate human review steps; a clinical operations framework makes their responsibilities explicit. The case is read here as an operations loop with clinicians inside it, specifying who may change a model, on what evidence, and how a change is reversed. Whether the objectives such a system pursues, and their effects on patients, are the right ones is a question of responsibility that @sec-responsible-engineering develops.
 
-[^fn-ctm-clinical-ops]: **Continuous therapeutic monitoring (CTM)**\index{Continuous therapeutic monitoring!human oversight}: Healthcare approach using wearable sensors for real-time physiological data collection and personalized treatment adjustments. CTM forces MLOps to confront constraints absent in typical deployments: feedback loops require oversight appropriate to the intended use, training labels need clinical validation, and model changes must follow applicable authorization and change-control requirements. These constraints reshape every MLOps principle, making CTM a stress test for operational maturity.
+[^fn-ctm-clinical-ops]: **Continuous therapeutic monitoring (CTM)**\index{Continuous therapeutic monitoring!human oversight}: In CTM, a clinician's approval of a treatment recommendation records clinical judgment, but whether the treatment achieved its intended effect becomes observable only through subsequent patient outcomes. A training pipeline must keep these records distinct, because a model trained to predict clinician approval may learn a different task from one trained to predict treatment benefit.
 
 The proposed ClinAIOps\index{ClinAIOps!healthcare ML operations} framework [@chen2023] adapts MLOps principles to these constraints by formalizing the boundaries between algorithmic inference and clinical authority. Rather than treating human oversight as an external obstacle, ClinAIOps builds multi-party feedback loops directly into the serving architecture. The framework partitions operational control across three actors (patients, clinicians, and machine learning engineers), each operating on distinct timescales with explicit approval steps.
 
@@ -3988,7 +4016,7 @@ The proposed ClinAIOps\index{ClinAIOps!healthcare ML operations} framework [@che
 
 Three interlocking feedback loops organize the proposed integration of machine learning into clinical practice; their effectiveness and safety require validation in the intended setting. @Fig-clinaiops models these three interlocking feedback loops as a triangular protocol among the patient, clinician, and AI developer. Each pair of actors exchanges different information in both directions. The patient streams wearable sensor telemetry and receives clinician-approved therapy alerts. The AI developer provides longitudinal monitoring summaries while accepting physician-defined dosing bounds. The clinician directly governs patient therapy regimens while establishing safety boundaries for algorithmic actuation. Color-matched inner clockwise arcs and outer counterclockwise arcs trace the two directions of each stakeholder pair's exchange.
 
-::: {#fig-clinaiops fig-env="figure" fig-pos="htb" fig-cap="**ClinAIOps Feedback Loops**: The cyclical framework coordinates patients, clinicians, and AI developers to support continuous model improvement and safe clinical integration. Patients and clinicians use AI outputs in care workflows, while AI developers receive feedback from both groups to refine models and operations. Source: [@chen2023]." fig-alt="Circular three-node diagram with Patient at top, Clinician at lower left, and AI developer at lower right. Paired arrows connect every stakeholder pair. Labels identify continuous monitoring data and health reports paired with alerts for clinician-approved therapy updates, therapy regimens paired with health challenges and goals, and therapy-modification alerts and monitoring summaries paired with limits and approvals for therapy regimens."}
+::: {#fig-clinaiops fig-env="figure" fig-pos="htb" fig-cap="**ClinAIOps Feedback Loops**: The cyclical framework coordinates patients, clinicians, and AI developers to support continuous model improvement and safe clinical integration. Patients and clinicians use AI outputs in care workflows, while AI developers receive feedback from both groups to refine models and operations. In the diagram, the AI developer vertex also stands for the deployed AI system, which issues the alerts and monitoring summaries. Source: [@chen2023]." fig-alt="Circular three-node diagram with Patient at top, Clinician at lower left, and AI developer at lower right. Paired arrows connect every stakeholder pair. Labels identify continuous monitoring data and health reports paired with alerts for clinician-approved therapy updates, therapy regimens paired with health challenges and goals, and therapy-modification alerts and monitoring summaries paired with limits and approvals for therapy regimens."}
 
 ```{.tikz}
 \scalebox{0.85}{%
@@ -4119,8 +4147,8 @@ Alerts for therapy\\ modifications and\\ monitor summaries};
 \draw[-{Triangle[width=12pt,length=8pt]}, line width=5pt,CPU!40] (105:0.5*\ra)
 arc[radius=0.5*\ra, start angle=105, end angle= 185]node[left=0.2,pos=0.5,
                 align=center,font=\footnotesize\sffamily,text=black]{Health challenges\\ and goals};
-\draw[-{Triangle[width=12pt,length=8pt]}, line width=5pt,red!40] (232:0.5*\ra)
-arc[radius=0.5*\ra, start angle=232, end angle= 305]node[below=0.11,pos=0.5,
+\draw[-{Triangle[width=12pt,length=8pt]}, line width=5pt,red!40] (235:0.5*\ra)
+arc[radius=0.5*\ra, start angle=235, end angle= 305]node[below=0.11,pos=0.5,
                 align=center,font=\footnotesize\sffamily,text=black]{
 Limits and approvals \\of therapy regimens};
 %
@@ -4158,9 +4186,9 @@ Research systems estimate blood pressure indirectly from wearable pulse signals 
 
 The hypertension workflow labels each of its three panels by the two parties in the exchange (@fig-interactive-loop). These are the same three pairs as in @fig-clinaiops, except that the AI party is runtime inference rather than the out-of-band developer, so the panels do not line up one-to-one with the three operational loops named in @sec-ml-operations-feedback-loops-3cdd. The patient-AI panel is the patient treatment loop, the clinical-AI panel is the clinician oversight loop, and the patient-clinical panel is the coordination those two loops produce together. The developer feedback loop operates out of band, as described in @sec-ml-operations-feedback-loops-3cdd, and does not appear.
 
-Across the top of the figure, the two AI-assisted loops operate concurrently. The patient-AI panel (upper left) captures continuous blood-pressure telemetry and issues recommendations for bounded dose titrations, while the clinical-AI panel (upper right) alerts the physician to severe hypertensive excursions and accepts updated titration boundaries. Below them, the patient-clinical panel captures the resulting clinical relationship, where routine telemetry offloaded to the AI loop frees consultation appointments for longitudinal trend review, adverse-event evaluation, and shared lifestyle goal setting.
+Across the top of the figure, the two AI-assisted loops operate concurrently. The patient-AI panel (upper left) captures continuous blood-pressure telemetry and issues recommendations for bounded dose titrations, while the clinical-AI panel (upper right) alerts the physician to severe hypertension or hypotension and accepts updated titration boundaries. Below them, the patient-clinical panel captures the resulting clinical relationship, where routine telemetry offloaded to the AI loop frees consultation appointments for longitudinal trend review, adverse-event evaluation, and shared lifestyle goal setting.
 
-::: {#fig-interactive-loop fig-env="figure" fig-pos="htb" fig-cap="**Hypertension Management Loops**: The three panels, labeled patient-AI, clinical-AI, and patient-clinical, each carry a two-way exchange. In this proposed workflow, the AI issues bounded dose recommendations within validated, authorized clinician-set limits and escalates severe readings, which leaves the patient-clinical panel for trend review, adverse-event checks, and treatment decisions. The developer feedback loop of ClinAIOps is not among them and is discussed in the prose. Source: [@chen2023]." fig-alt="Three-panel diagram arranged with Patient-AI and Clinical-AI loops across the top and a Patient-clinical loop below. Each panel shows paired arrows between two icons and text boxes describing blood-pressure monitoring, dose recommendations, clinician limits, risk alerts, trend review, adverse-event checks, and lifestyle factors."}
+::: {#fig-interactive-loop fig-env="figure" fig-pos="htb" fig-cap="**Hypertension Management Loops**: The three panels, labeled patient-AI, clinical-AI, and patient-clinical, each carry a two-way exchange. In this proposed workflow, the AI issues bounded dose recommendations within validated, authorized clinician-set limits and escalates severe readings, which leaves the patient-clinical panel for discussion of blood-pressure trends and therapy effectiveness, adverse-event checks, and patient-specific factors such as diet and exercise. The developer feedback loop of ClinAIOps is not among them and is discussed in the prose. Source: [@chen2023]." fig-alt="Three-panel diagram arranged with Patient-AI and Clinical-AI loops across the top and a Patient-clinical loop below. Each panel shows paired arrows between two icons and text boxes describing blood-pressure monitoring, dose recommendations, clinician limits, risk alerts, trend review, adverse-event checks, and lifestyle factors."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\small\sffamily]
@@ -4390,7 +4418,7 @@ Healthcare deployments such as the hypertension case differ operationally from s
 
 : **Clinical AI Operations**: General-purpose MLOps supplies technical lifecycle controls; ClinAIOps extends them with clinical workflows, evidence, human oversight, and accountability. {#tbl-clinical_ops tbl-colwidths="[18,39,43]"}
 
-The table's central distinction is that clinical deployment alters risk ownership. Statistical accuracy is a prerequisite, but it does not protect against liability when an erroneous prediction drives a medical intervention. The ClinAIOps framework therefore changes the governing constraint from device efficiency to clinical accountability. The model participates in care delivery, but it cannot own clinical decisions. Every recommendation and subsequent clinician action must be traceable to the underlying sensor inputs, model version, and inference metadata; otherwise the system cannot support regulatory audit or retrospective incident analysis. Separation of concerns shifts from an architectural preference to a safety invariant: sensor ingestion, inference scoring, clinical diagnosis, and parameter updates must be decoupled by explicit software interfaces and human approval steps.
+The table's central distinction is that clinical deployment alters risk ownership. Statistical accuracy is a prerequisite, but it does not protect against liability when an erroneous prediction drives a medical intervention. The ClinAIOps framework therefore extends the governing concern from reliable ML operations to clinical accountability. The model participates in care delivery, but it cannot own clinical decisions. Every recommendation and subsequent clinician action must be traceable to the underlying sensor inputs, model version, and inference metadata; otherwise the system cannot support regulatory audit or retrospective incident analysis. Separation of concerns shifts from an architectural preference to a safety invariant: sensor ingestion, inference scoring, clinical diagnosis, and parameter updates must be decoupled by explicit software interfaces and human approval steps.
 
 The same accountability requirement transforms monitoring. Standardized clinical data pipelines support training-serving parity, but clinical validation requires evaluating model recommendations against standard-of-care outcomes and cohort-specific effects. Observable degradation extends beyond statistical loss and latency to clinical metrics: blood pressure control rates, adverse events, clinician overrides, and subgroup disparities. In this regime, multi-tier feedback loops are not unwanted operational latency; they are deliberate architectural controls that balance automated edge adaptation against legal and ethical accountability. Cost-aware automation operates strictly inside those approval limits. Model refreshes occur only when validated clinical benefits outweigh validation costs and patient risks, and low-confidence predictions trigger deterministic fallback to human clinical review.
 
@@ -4527,7 +4555,7 @@ Each response available to the operations loop then consumes a resource determin
 ::: {.callout-takeaways title="Perfectly available, perfectly wrong"}
 
 * **Every production model runs an operations loop**: Detect, diagnose, decide, release, and recover each carry a concrete machine cost, and debt accumulates wherever the data-model, model-infrastructure, or production-monitoring interface erodes.
-* **ML systems fail silently without outcome monitoring**: Model quality may degrade as distributional divergence $\StatisticalDivergence$ grows, although divergence alone does not determine accuracy loss. Because a serving host can maintain perfect uptime while predictions fail, tracking ground-truth outcomes is essential rather than relying on server health checks alone. Labeled outcomes arrive late, so they bound how fast drift can be confirmed, and every drift signal needs an owner with a deadline.
+* **ML systems fail silently without outcome monitoring**: Model quality may degrade as distributional divergence $\StatisticalDivergence$ grows, although divergence alone does not determine accuracy loss. Because a serving host can maintain perfect uptime while predictions fail, tracking ground-truth outcomes is essential rather than relying on server health checks alone. Labeled outcomes arrive late, so they bound how fast a loss of predictive quality can be confirmed, and every drift signal needs an owner with a deadline.
 * **Training-serving skew corrupts inference without crashing**: Feature stores mitigate skew by unifying feature definitions and transformations across environments, but parity is proven only by replaying recorded inputs through both versioned transformations and comparing values per request ID, because marginal distribution screens can miss swapped values.
 * **Reproducibility makes incidents traceable and releases exact**: Freezing code, data, configuration, and environment with deterministic kernels allows exact replay, content-addressed lineage traces an incident to its inputs, and a model registry of immutable versions lets release machinery promote or roll back the exact evaluated artifact.
 * **Deploy through graduated rollout with pretested rollback**: Canary, blue-green, and shadow deployments partition release risk across production traffic, backed by tiered rollback procedures that must be verified through regular operational drills. For a capacity-bound model, each of these controls holds a full second copy of the model in memory, whatever share of traffic it serves.

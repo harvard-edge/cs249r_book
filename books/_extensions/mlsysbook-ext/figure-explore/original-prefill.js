@@ -27,30 +27,34 @@
     if(!verifiedArtwork||!window.MLSysOriginalPlayer)throw new Error('Original prefill artwork and shared player are required.');
     root.classList.add('mlsys-original-prefill');
     const svg=verifiedArtwork.cloneNode(true);svg.removeAttribute('width');svg.removeAttribute('height');
-    svg.setAttribute('role','img');svg.setAttribute('aria-label','Original prefill and decode diagram: prompt tokens, model passes, generated tokens, and retained key/value entries.');
+    svg.setAttribute('role','img');svg.setAttribute('aria-label','Prefill and decode diagram with prompt tokens, model passes, and generated tokens. A gap separates solid orange prompt entries from light orange decode entries in the KV cache.');
  // The printed phase captions beneath the cache slots are groups of glyphs in this artwork.
  for (const firstGlyph of svg.querySelectorAll('g > use:first-child[y]')) {
    if (Number(firstGlyph.getAttribute('y')) > 172) firstGlyph.parentElement.setAttribute('data-mlsys-keep', '');
  }
-    const originalBox=svg.getAttribute('viewBox'),PREFILL_VIEW='-1 -1 202 217.59',DECODE_VIEW='254 -1 303 217.59';
+    const originalBox=svg.getAttribute('viewBox');
     // Keep glyph and clip references private to this instance of the original SVG.
     const ids=new Map();svg.querySelectorAll('[id]').forEach((el,i)=>{const old=el.id,id=`${outer.id}-prefill-art-${i}`;ids.set(old,id);el.id=id;});
     svg.querySelectorAll('*').forEach(el=>{for(const attr of [...el.attributes]){let value=attr.value;ids.forEach((id,old)=>{if(value===`#${old}`)value=`#${id}`;else value=value.replaceAll(`url(#${old})`,`url(#${id})`);});if(value!==attr.value)el.setAttributeNS(attr.namespaceURI,attr.name,value);}});
     const paths=[...svg.querySelectorAll('path')];
     const rectangles=paths.filter(p=>p.getAttribute('d')?.includes(' Z M ')&&p.hasAttribute('stroke'));
     const green=paths.filter(p=>p.getAttribute('fill')==='rgb(90.116882%, 99.450684%, 75.567627%)');
-    // Seven shaded cache cells, light to dark. The drawing paints a plain copy of each one underneath.
-    const orange=rectangles.filter(p=>p.getAttribute('stroke')==='rgb(90.194702%, 47.059631%, 9.020996%)'&&!['none',p.getAttribute('stroke')].includes(p.getAttribute('fill')));
-    const cache=orange.slice(-7),shades=cache.map(p=>p.getAttribute('fill'));
+    // TikZ draws the solid orange prompt cells first, then the light orange decode cells.
+    const cache=rectangles.filter(p=>p.getAttribute('stroke')==='rgb(90.194702%, 47.059631%, 9.020996%)'&&!['none',p.getAttribute('stroke')].includes(p.getAttribute('fill')));
+    const shades=cache.map(p=>p.getAttribute('fill'));
     const headers=rectangles.filter(p=>p.getAttribute('fill')==='rgb(39.99939%, 39.99939%, 39.99939%)');
     const passes=rectangles.filter(p=>p.getAttribute('fill')==='rgb(100%, 100%, 100%)');
     const prompt=rectangles.filter(p=>p.getAttribute('fill')==='rgb(87.371826%, 96.705627%, 100%)');
-    if(green.length!==6||cache.length!==7||new Set(shades).size!==7||headers.length!==3||passes.length!==4||prompt.length!==4)throw new Error('Prefill artwork changed: review the object mapping.');
+    const grouped=shades[0]!==shades[prompt.length]&&shades.every((shade,i)=>shade===shades[i<prompt.length?0:prompt.length]);
+    if(green.length!==6||cache.length!==7||!grouped||headers.length!==3||passes.length!==4||prompt.length!==4)throw new Error('Prefill artwork changed: review the object mapping.');
     const bounds=path=>{const d=path.getAttribute('d').match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi).map(Number),m=new DOMMatrix(path.getAttribute('transform')||undefined);const pts=[0,2,4,6].map(i=>new DOMPoint(d[i],d[i+1]).matrixTransform(m));return{x:Math.min(...pts.map(p=>p.x)),y:Math.min(...pts.map(p=>p.y)),w:Math.max(...pts.map(p=>p.x))-Math.min(...pts.map(p=>p.x)),h:Math.max(...pts.map(p=>p.y))-Math.min(...pts.map(p=>p.y))};};
     const gb=green.map(bounds),cb=cache.map(bounds),body=passes.map(bounds),ib=prompt.map(bounds);
     // A decode pass is its white box together with the step number above it.
     const hb=headers.map(bounds),pb=body.map((b,i)=>i?{...b,y:hb[i-1].y,h:b.y+b.h-hb[i-1].y}:b);
     const center=b=>({x:b.x+b.w/2,y:b.y+b.h/2});
+    // The cache annotations affect the artwork width. Include both panel borders in their respective views.
+    const {width,height}=svg.viewBox.baseVal;
+    const PREFILL_VIEW=`-1 -1 ${2*center(pb[0]).x+2} ${height+2}`,DECODE_VIEW=`${width+1-303} -1 303 ${height+2}`;
     const layer=make('g',{'data-prefill-overlay':''}),motion=make('g',{'aria-hidden':'true'});svg.append(layer,motion);
     const tokens=['the','mat','mat','today','today','[end]'],retained=['The','cat','sat','on','the','mat','today'];
     const tokenLabels=gb.map((b,i)=>{const g=make('g',{'data-token':tokens[i]});g.append(make('rect',{x:b.x+.5,y:b.y+.5,width:b.w-1,height:b.h-1,fill:'#dcfda6'}));const label=make('text',{x:center(b).x,y:center(b).y,'dominant-baseline':'middle','text-anchor':'middle',fill:'#151515','font-size':8.5,'font-family':'sans-serif'},tokens[i]);g.append(label);layer.append(g);return{g,label};});
@@ -63,7 +67,7 @@
     const inset=document.createElement('section');inset.className='prefill-cache-inset';inset.setAttribute('aria-label','Detail of the same retained KV cache');
     const insetTitle=document.createElement('strong');insetTitle.textContent='Cache detail: the same retained entries';
     const insetCells=document.createElement('div');insetCells.className='prefill-cache-cells';inset.setAttribute('data-mlsys-keep','');
-    const insetNodes=retained.map(token=>{const n=document.createElement('span');n.textContent=token;insetCells.append(n);return n;});
+    const insetNodes=retained.map((token,i)=>{const n=document.createElement('span');n.textContent=token;n.style.setProperty('--cache-fill',shades[i]);if(i===prompt.length)n.classList.add('decode-start');insetCells.append(n);return n;});
     const insetOperation=document.createElement('p');inset.append(insetTitle,insetCells,insetOperation);
     const cacheStatus=document.createElement('p');cacheStatus.className='prefill-cache-status';cacheStatus.setAttribute('aria-live','off');
     let current=0,stage;
@@ -87,7 +91,7 @@
       insetNodes.forEach((n,i)=>{n.dataset.retained=String(i<count);n.classList.toggle('is-read',kind==='read'&&i<count);n.textContent=i<count?retained[i]:'·';});
       insetOperation.textContent=kind==='release'?'The empty slots are available for another request.':kind==='read'?`Read all ${count} earlier entries into the highlighted pass. These entries remain stored.`:kind==='append'?`Append the consumed input “${retained[count-1]}.” Earlier entries stay unchanged.`:'The newly predicted output is not a cache entry until a later pass consumes it.';
       compareDecodeFocus.style.visibility=index===15?'visible':'hidden';
-      cacheStatus.textContent=kind==='release'?'The request has released its cache and now holds zero KV entries.':count?`Retained KV entries (${count}): ${retained.slice(0,count).join(' · ')}. Each labeled cell stands for that token’s keys and values across the model.`:'Retained KV entries: none. Orange cells mark available places in this illustrative request cache.';
+      cacheStatus.textContent=kind==='release'?'The request has released its cache and now holds zero KV entries.':count?`Retained KV entries (${count}): ${retained.slice(0,count).join(' · ')}. Each labeled cell stands for that token’s keys and values across the model.`:'Retained KV entries: none. Orange outlines mark empty slots. Prompt entries appear in solid orange on the left and decode entries in light orange on the right.';
       root.dataset.prefillState=String(index);root.dataset.cacheCount=String(count);updateView();motion.replaceChildren();
     }
     const trajectory=(from,to,bend=0)=>t=>({x:from.x+(to.x-from.x)*t,y:from.y+(to.y-from.y)*t-bend*4*t*(1-t)});

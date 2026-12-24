@@ -65,9 +65,15 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  bar.append(wSeg,aSeg);traffic.append(html('p','rb-traffic-title','Bytes moved per call (FP16): weights are fixed, activations grow with the batch'),bar,tNote);
  const maxMb=Math.max(...D.states.map(s=>s.weight_mb+s.act_mb));
  const small=window.matchMedia('(max-width: 700px)');
- function sizes(){const k=small.matches?2.3:1;dot.setAttribute('r',R.dot*k);halo.setAttribute('r',R.halo*k);halo.setAttribute('stroke-width',4*k);}
+ // Keep the mobile halo clear of the two-line classifier label as the marker passes it.
+ let distance=0;
+ function sizes(){
+  const k=small.matches?Math.min(2.3,Math.max(1,distance/(R.halo+R.dot))):1;
+  dot.setAttribute('r',R.dot*k);halo.setAttribute('r',R.halo*k);halo.setAttribute('stroke-width',4*k);
+ }
  function moveTo([x,y]){dot.setAttribute('cx',x);dot.setAttribute('cy',y);halo.setAttribute('cx',x);halo.setAttribute('cy',y);
-  const away=Math.hypot(x-gx,y-gy)>R.dot;fade.style.visibility=ghost.style.visibility=away?'visible':'hidden';}
+  distance=Math.hypot(x-gx,y-gy);sizes();
+  const away=distance>R.dot;fade.style.visibility=ghost.style.visibility=away?'visible':'hidden';}
  function paintPanel(s,title){const t=s.text;lines[0].textContent=title;lines[1].textContent=`${t.ai} FLOP/byte`;lines[2].textContent=`${t.attainable} TFLOP/s (${t.pct}% of peak)`;lines[3].textContent=s.bound==='compute'?'Right of ridge · compute bound':'Left of ridge · bandwidth bound';}
  function commit(i){
   const s=L[i].s,t=s.text;committed=i;moveTo(s.xy);panel.classList.remove('is-pending');paintPanel(s,`Classifier · batch ${t.batch}`);
@@ -84,7 +90,7 @@ window.MLSysFigureLessons[NAME]=async(root,{outer,verifiedArtwork})=>{
  // Mid-move the player shows the target step's own text under a "Next ·" heading; the plate and
  // readout keep the committed endpoint until arrival.
  const steps=L.map(({label,text})=>({label,description:text}));
- small.addEventListener?.('change',sizes);sizes();
+ small.addEventListener?.('change',sizes);
  return window.MLSysOriginalPlayer.create({root,outer,title:'Where does batching move the classifier on the H100 roofline?',
   scope:`H100 values from MLSysIM: ${D.h100.text.bw} TB/s HBM bandwidth, ${D.h100.text.peak} TFLOP/s dense FP16 peak, FP16 ridge ${D.h100.text.ridge} FLOP/byte. ResNet-50 classifier head, ${D.head.inputs.toLocaleString('en-US')} inputs to ${D.head.outputs.toLocaleString('en-US')} outputs, FP16 weights and activations, one read of input and weights and one write of output per call (the chapter's batch-intensity equation and dense-layer notebook). Only this marker moves; every other printed point, both ceilings, and both ridges stay as printed. The INT8 ceiling is not used for this FP16 marker. Attainable throughput is the roofline bound, not a measured rate, and motion speed represents no time.`,
   steps,

@@ -141,7 +141,7 @@
       const frameStroke = row === 0 ? (i % 2 === 1 ? '#CB202D' : '#006395') : (i === 12 ? '#E67817' : '#008F45');
       rowFrame.setAttribute('x', '662');
       rowFrame.setAttribute('y', String(row === 0 ? 118 : 1198));
-      rowFrame.setAttribute('width', String(row === 0 ? 2768 : 1100));
+      rowFrame.setAttribute('width', String(row === 0 ? 2768 : Math.round(2768 * 19 / 80)));
       rowFrame.setAttribute('height', '466');
       rowFrame.setAttribute('stroke', frameStroke);
 
@@ -153,7 +153,8 @@
       cursor.setAttribute('stroke', frameStroke);
 
       const px = Math.max(680, Math.min(3030, cx - 235));
-      const py = row === 0 ? 610 : 1084;
+      // Keep the eager time marker below the dispatch and launch bracket and its label.
+      const py = row === 0 ? 954 : 1084;
       timePillBg.setAttribute('x', px.toFixed(1));
       timePillBg.setAttribute('y', String(py));
       timePillBg.setAttribute('stroke', frameStroke);

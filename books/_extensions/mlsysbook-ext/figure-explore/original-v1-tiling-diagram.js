@@ -32,13 +32,13 @@ const spec={packetSize:.0175,packetWidth:.055,packetHeight:.026,title:'What stay
  a.box(ar,'#f0fbdc','#17242b');a.box(br,'#f4d9d6','#17242b');a.box([.795,.18,.11,.34],'white');a.box([.18,.935,.16,.065],'white');
  const ax=ar[0]+s.slab*ar[2]/3,by=br[1]+s.slab*br[3]/3;
  for(let i=0;i<2;i++)a.cells([ax,ar[1]+i*ar[3]/2,ar[2]/3,ar[3]/2],Array.from({length:2},(_,j)=>A[i][s.slab*2+j]),'#dfffaa',.017);
- for(let k=0;k<2;k++)a.cells([br[0],by+k*br[3]/6,br[2],br[3]/6],Array.from({length:2},(_,j)=>B[s.slab*2+k][j]),'#f1c9c5',.017);
+ for(let k=0;k<2;k++)a.cells([br[0],by+k*br[3]/6,br[2],br[3]/6],Array.from({length:2},(_,j)=>B[s.slab*2+k][j]),'#ebafad',.017);
  a.line([[ax,.95],[ax,.96],[ax+ar[2]/3,.96],[ax+ar[2]/3,.95]],'#17242b',.001);const kLabel=a.text(ax+ar[2]/6,.982,'K tile (2)',.015);if(s.phase==='A')a.keep(kLabel);
  a.line([[.669,.519],[.669,.529],[.791,.529],[.791,.519]],'#17242b',.001);a.text(.73,.55,'N tile',.015);
  a.box([.04,.40,.45,.145],'white');a.text(.25,.115,'Resident C accumulators',.020,'#005f8e');for(let i=0;i<2;i++)a.cells([resident[0],resident[1]+i*resident[3]/2,resident[2],resident[3]/2],s.partial[i].map(v=>s.ledger.residentAccumulator?v:'·'),'#d1f2ff',.022);
  a.text(.25,.39,s.ledger.residentAccumulator?'retained in fast storage':'released after write',.016,'#005f8e');
  a.text(.15,.415,'Staged A'+(s.slab+1),.016);a.text(.35,.415,'Staged B'+(s.slab+1),.016);
- for(let i=0;i<2;i++){a.cells([aw[0],aw[1]+i*aw[3]/2,aw[2],aw[3]/2],Array.from({length:2},(_,j)=>s.ledger.aResident?A[i][s.slab*2+j]:'·'),'#dfffaa',.017);a.cells([bw[0],bw[1]+i*bw[3]/2,bw[2],bw[3]/2],Array.from({length:2},(_,j)=>s.ledger.bResident?B[s.slab*2+i][j]:'·'),'#f1c9c5',.017);}
+ for(let i=0;i<2;i++){a.cells([aw[0],aw[1]+i*aw[3]/2,aw[2],aw[3]/2],Array.from({length:2},(_,j)=>s.ledger.aResident?A[i][s.slab*2+j]:'·'),'#dfffaa',.017);a.cells([bw[0],bw[1]+i*bw[3]/2,bw[2],bw[3]/2],Array.from({length:2},(_,j)=>s.ledger.bResident?B[s.slab*2+i][j]:'·'),'#ebafad',.017);}
 
  a.box(cr,'#d1f2ff','#17242b');for(let i=0;i<2;i++)a.cells([cr[0],cr[1]+i*cr[3]/2,cr[2],cr[3]/2],s.partial[i].map(v=>s.ledger.written?v:'·'),'#d1f2ff',.017);
  focusOf(s).forEach(r=>a.focus(r));

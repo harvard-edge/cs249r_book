@@ -7,6 +7,10 @@ notation-local: [\BoxMaximumHorizontalCoordinate, \BoxMaximumVerticalCoordinate,
 
 # Data Engineering {#sec-data-engineering}
 
+::: {.chapter-subtitle}
+How does raw data become training data?
+:::
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -181,108 +185,25 @@ class LabelingComputeRatio:
     effort_minority_pct_str = fmt_percent(effort_minority_pct / 100, precision=0, commas=False, style='prose')
 ```
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DATASET SIZE LANDMARKS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Opening of Data as Code and @fig-dataset-size-growth.
-# │ Goal: Show selected training-data scales without pooling incompatible units.
-# │ Show: Image-corpus sizes and language-model training tokens separately.
-# │ How: Source-resolved landmarks in data/dataset_size_landmarks.csv; no fit.
-# │ Provenance: Published paper values, not a census or measured growth rate.
-# └─────────────────────────────────────────────────────────────────────────────
-import numpy as np
-from mlsysim import viz
-from mlsysim.fmt import check, fmt_int
+Before a model can be trained, its training set has to be built. The raw recordings, images, or records come from several sources in different formats. They must be collected, checked, labeled, and converted into the numerical inputs a model reads, and the finished dataset must then reach the accelerator as fast as training consumes it. Data engineering is the work of building that dataset and delivering it. In the lifecycle that @sec-ml-workflow lays out, the work of building that training set is Stage 2, which ends by handing a versioned dataset to model development; every later stage inherits what that dataset contains and what it lacks.
 
-class DatasetGrowth:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Each row carries its unit, source, and counting convention.
-    rows = viz.load_series("vol1/04_data_engineering/data/dataset_size_landmarks.csv").entries
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Retain publication years and counts without fitting across units.
-    years = np.array([r["year"] for r in rows])
-    model_count = len(rows)
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    # Unlike units must remain in separate panels.
-    check({r["unit"] for r in rows} == {"images", "tokens"}, "Landmarks require separate image and token panels.")
-    check(
-        all(r["count"] > 0 and r["source_url"] and r["counting_convention"] for r in rows),
-        "Every landmark needs a positive count and source semantics.",
-    )
-    check(sorted(r["model"] for r in rows if r["unit"] == "images") == ["AlexNet", "LeNet-5", "ViT-22B", "ViT-G/14"], "Prose: image panel roster")
-    check(sorted(r["model"] for r in rows if r["unit"] == "tokens") == ["Chinchilla", "DeepSeek-V3", "GPT-3", "Qwen3"], "Prose: token panel roster")
-    check(max(r["count"] for r in rows if r["unit"] == "images") >= 1e9, "Prose: billions of images")
-    check(1e11 <= min(r["count"] for r in rows if r["unit"] == "tokens") < 1e12, "Prose: hundreds of billions at low end")
-    check(1e12 <= max(r["count"] for r in rows if r["unit"] == "tokens") < 1e15, "Prose: trillions at high end")
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Prose count derives from the selected rows.
-    model_count_str = fmt_int(model_count)
-```
+Because a machine learning system learns its behavior from data, the trained model is a compressed summary of its training set. It can represent only the evidence that data contains, and it treats the data's labels as the definition of a correct answer. The bitter lesson (@sec-introduction-bitter-lesson-79c7) explains why this dependence on data has grown rather than shrunk. Methods that learn from data at scale have repeatedly overtaken methods built on hand-encoded knowledge, so the knowledge that engineers once wrote into programs must now arrive through data.
 
-A missing accent in a speech corpus, a mislabeled class, or a feature computed one way in training and another in serving becomes a defect in system behavior with no line of code to point to. Because a machine learning system learns its behavior from data, the trained model is a compressed summary of its training set. It can represent only the evidence that data contains, and it treats the data's labels as the definition of a correct answer. In the lifecycle that @sec-ml-workflow lays out, the work of building that training set is Stage 2, which ends by handing a versioned dataset to model development; every later stage inherits what that dataset contains and what it lacks.
+Data as code (principle \ref{pri-data-as-code}) turns the model's dependence on its data into an engineering rule. Changing a dataset changes the trained model just as changing source code changes a program, even when no line of algorithmic code is touched. The pipeline that produces a dataset is therefore the system's build, and every retraining is a rebuild.
 
-The bitter lesson (@sec-introduction-bitter-lesson-79c7) explains why this dependence on data has grown rather than shrunk. Methods that learn from data at scale have repeatedly overtaken methods built on hand-encoded knowledge, so the knowledge that engineers once wrote into programs must now arrive through data. The `{python} DatasetGrowth.model_count_str` selected models in @fig-dataset-size-growth illustrate the resulting range of training-data scales. The image corpora extend from handwritten digits to billions of images, while the language models process hundreds of billions to trillions of tokens. These counts describe different units and counting conventions, so they cannot establish a common doubling time or a common storage requirement.
+Errors in this build are hard to see. A missing accent in a speech corpus, a mislabeled class, or a feature computed one way in training and another in serving becomes a defect in system behavior with no line of code to point to. Each stage between raw input and an ML-ready dataset (acquisition, ingestion and validation, labeling, and processing) can also introduce a defect that no later stage detects. Even a sound dataset ages, because the world it describes keeps changing after deployment while the dataset stands still.
 
-::: {#fig-dataset-size-growth fig-env="figure" fig-pos="htb" fig-cap="**Training Data Scales of Selected Models**: The top panel shows image-corpus sizes; the bottom shows tokens processed during language-model pre-training, which can include repeated text. Both vertical axes are logarithmic, and the panels have different publication-year ranges. These selected landmarks illustrate scale, not a representative sample or fitted growth rate. The dotted line marks the ImageNet-1k training split used by this chapter's ResNet-50 workload. Counts come from the model papers [@lecun1998; @krizhevsky2012imagenet; @zhai2022scaling; @dehghani2023scaling; @brown2020language; @hoffmann2022chinchilla; @deepseek2025v3; @yang2025qwen3]." fig-alt="Two vertically stacked scatter plots with logarithmic vertical axes. The upper panel plots image counts for LeNet-5, AlexNet, ViT-G/14, and ViT-22B against publication year, with a dotted ImageNet-1k reference line. The lower panel plots training-token counts for GPT-3, Chinchilla, DeepSeek-V3, and Qwen3 against publication year. Every point is labeled; no fitted lines connect the points."}
+Data constrains the machine as well as the model. Every training step reads its examples from storage, decodes them, and moves them to the accelerator, and an accelerator waiting on input computes nothing however fast it is. Datasets measured in terabytes also have physical mass. They are slow and expensive to move, and they spend energy at every level of the memory hierarchy they cross. Data therefore occupies two of the pairwise overlaps of the D·A·M taxonomy at once, the ones labeled *what to learn from* and *how to move information* in @fig-ai-triad. Toward the algorithm, it bounds what the model can learn; toward the machine, it bounds how fast learning can proceed.
 
-```{python}
-#| echo: false
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ DATASET SIZE LANDMARKS (FIGURE)
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @fig-dataset-size-growth.
-# │ Goal: Preserve the historical scale comparison with explicit counting units.
-# │ Show: Selected image corpora above; processed training tokens below.
-# │ How: DatasetGrowth and ResNetTrainingScenario; separate axes and no fit.
-# │ Provenance: Measured corpus image counts and pre-training token counts from
-# │   primary model papers in data/dataset_size_landmarks.csv, with ImageNet-1K
-# │   reference split from mlsysim.Datasets.ImageNet.
-# └─────────────────────────────────────────────────────────────────────────────
-from binder.tools.figures import style as book_style
+Both bounds are expensive to meet. Cleaning and organizing data was the most common answer to where data scientists spend their time in the practitioner survey that @sec-ml-workflow presents [@crowdflower2016data]. In the image-classification cost comparison later in this chapter, labeling a dataset costs roughly `{python} LabelingComputeRatio.ratio_low_round_mult_str` to `{python} LabelingComputeRatio.ratio_high_round_mult_str` as much as one training run on it. Data bounds both capability and throughput and often dominates cost, so it requires the same engineering discipline as the model and the machine: acquisition systems, validation checks, labeling workflows, storage layouts, and governance.
 
-fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 5.8))
-ax.remove()
-axes = fig.subplots(2, 1)
-_D = DatasetGrowth
-_offsets = {
-    "LeNet-5": (-15, 9, "left"),
-    "AlexNet": (16, 10, "right"),
-    "ViT-G/14": (18, 10, "right"),
-    "ViT-22B": (-16, -16, "left"),
-    "GPT-3": (-14, 8, "left"),
-    "Chinchilla": (-19, -16, "left"),
-    "DeepSeek-V3": (25, 8, "right"),
-    "Qwen3": (-15, 8, "left"),
-}
-for ax, unit, color, marker, xlim, ylim in (
-    (axes[0], "images", COLORS["BlueLine"], "s", (1996, 2027), (1e4, 1e11)),
-    (axes[1], "tokens", COLORS["RedLine"], "o", (2019.5, 2026.7), (1e11, 3e14)),
-):
-    for year, row in zip(_D.years, _D.rows):
-        if row["unit"] != unit:
-            continue
-        ax.scatter(year, row["count"], s=35, color=color, marker=marker, zorder=3)
-        dx, dy, ha = _offsets[row["model"]]
-        ax.annotate(row["model"], (year, row["count"]), xytext=(dx, dy), textcoords="offset points", ha=ha, fontsize=9)
-    ax.set_yscale("log")
-    ax.set_xlim(*xlim)
-    ax.set_ylim(*ylim)
-    ax.set_xlabel("Publication year")
-    ax.set_ylabel("Images in corpus" if unit == "images" else "Training tokens processed")
-axes[0].axhline(ResNetTrainingScenario.train_images, color=COLORS["secondary"], lw=0.8, ls=":", zorder=1)
-axes[0].text(1997, ResNetTrainingScenario.train_images * 1.5, "ImageNet-1k reference", fontsize=9, va="bottom", color=COLORS["secondary"])
-fig.tight_layout(h_pad=1.2)
-plt.show()
-plt.close()
-```
+Two of the book's recurring lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each bound. Keyword spotting (KWS), the always-on wake-word detector behind phrases such as "Alexa" and "OK Google," carries the question of what the data must contain. It takes over from the diabetic retinopathy screening case of @sec-ml-workflow because its data problems span both a cloud training pipeline and a microcontroller-class device. The model must recognize a few words across accents, microphones, and rooms, stay silent through months of ordinary speech, and fit within a few hundred kilobytes on a TinyML-class device or low-power core. Its reference corpus, the Multilingual Spoken Words Corpus [@mazumder2021multilingual], is real; the smart-speaker requirements and data budget that this chapter sets for it are an illustrative scenario. ResNet-50 image classification on one accelerator carries the question of how fast data must arrive, because image examples are large enough to stress storage, decoding, and transfer in ways that one-second audio clips do not.
 
-:::
+Like a build, the pipeline that produces a dataset runs in stages, and the chapter follows them in the order of the two bounds. The capability half, which works the Data–Algorithm overlap, comes first, because a dataset must exist before it can be delivered. It begins with the disciplines that a dataset borrows from code (@sec-data-engineering-dataset-as-build) and the ways data fails when they are missing, which four pillars (quality, reliability, scalability, and governance) are meant to prevent (@sec-data-engineering-four-pillars-framework-4ef1). The requirements of the keyword spotter then set targets (@sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9), and acquisition (@sec-data-engineering-strategic-data-acquisition-418f), ingestion and validation (@sec-data-engineering-data-pipeline-architecture-b527), labeling (@sec-data-engineering-data-labeling-6836), and processing (@sec-data-engineering-systematic-data-processing-aebc) build a dataset to meet them and settle what the model can learn. A release step records exactly what was built (@sec-data-engineering-dataset-release-7c4e). The throughput half works the Data–Machine overlap. The physics of moving datasets sets the cost of every byte (@sec-data-engineering-physics-data-cdcb), and storage and delivery (@sec-data-engineering-strategic-storage-architecture-1a6b) must move those bytes fast enough to keep the accelerator fed. An acceptance test then checks the keyword-spotting pipeline against its detection, false-wake, and device targets (@sec-data-engineering-accepting-the-kws-pipeline), and operation keeps both bounds true after deployment (@sec-data-engineering-data-debt-hidden-liability-3335).
 
-At that scale, data constrains the machine as well as the model. Every training step reads its examples from storage, decodes them, and moves them to the accelerator, and an accelerator waiting on input computes nothing however fast it is. Datasets measured in terabytes also have physical mass. They are slow and expensive to move, and they spend energy at every level of the memory hierarchy they cross. Data therefore occupies two of the pairwise overlaps of the D·A·M taxonomy at once, the ones labeled *what to learn from* and *how to move information* in @fig-ai-triad. Toward the algorithm, it bounds what the model can learn; toward the machine, it bounds how fast learning can proceed.
+## Defining Data Engineering {#sec-data-engineering-dataset-as-build}
 
-Both bounds are expensive to meet. Cleaning and organizing data was the most common answer to where data scientists spend their time in the practitioner survey that @sec-ml-workflow presents [@crowdflower2016data]. In the image-classification cost comparison later in this chapter, labeling a dataset costs roughly `{python} LabelingComputeRatio.ratio_low_round_mult_str` to `{python} LabelingComputeRatio.ratio_high_round_mult_str` as much as one training run on it. Each stage between raw input and an ML-ready dataset (acquisition, ingestion and validation, labeling, and processing) can also introduce a defect that no later stage detects. Data bounds both capability and throughput and often dominates cost, so it requires the same engineering discipline as the model and the machine: acquisition systems, validation checks, labeling workflows, storage layouts, and governance.
+Treating data as code means giving a dataset the disciplines that code already has. Its lineage, the record of what produced each version, must be immutable. Its checks must run as executable validation suites, its versions must ship as named releases, and a regression must be debugged by comparing one version against another. These disciplines cover the whole path from source to model.
 
 ::: {#dfn-data-engineering-data-engineering .callout-definition title="Data engineering"}
 
@@ -298,11 +219,7 @@ Both bounds are expensive to meet. Cleaning and organizing data was the most com
 ↩ The iron law of ML systems, whose data-movement term this chapter governs, is established in @sec-introduction-iron-law-ml-systems-c32a.
 :::
 
-Two of the book's recurring lighthouse workloads (@sec-introduction-lighthouse-models-9b1c) carry the chapter, one for each bound. Keyword spotting (KWS), the always-on wake-word detector behind phrases such as "Alexa" and "OK Google," carries the question of what the data must contain. It takes over from the diabetic retinopathy screening case of @sec-ml-workflow because its data problems span both a cloud training pipeline and a microcontroller-class device. The model must recognize a few words across accents, microphones, and rooms, stay silent through months of ordinary speech, and fit within a few hundred kilobytes on a TinyML-class device or low-power core. Its reference corpus, the Multilingual Spoken Words Corpus [@mazumder2021multilingual], is real; the smart-speaker requirements and data budget that this chapter sets for it are an illustrative scenario. ResNet-50 image classification on one accelerator carries the question of how fast data must arrive, because image examples are large enough to stress storage, decoding, and transfer in ways that one-second audio clips do not.
-
-Across both workloads, data as code (principle \ref{pri-data-as-code}) turns the model's dependence on its data into an engineering rule. Changing a dataset changes the trained model just as changing source code changes a program, even when no line of algorithmic code is touched. The pipeline that produces a dataset is therefore the system's build, and every retraining is a rebuild.
-
-A dataset then needs the disciplines code already has. Its lineage, the record of what produced each version, must be immutable. Its checks must run as executable validation suites, its versions must ship as named releases, and a regression must be debugged by comparing one version against another. Code also keeps its tests apart from what they test, and a dataset needs the same trust boundary between its splits. The training set is allowed to shape parameters; the validation set is allowed to shape modeling and pipeline choices; the test set is reserved for estimating generalization after those choices have been made.
+Code also keeps its tests apart from what they test, and a dataset needs the same trust boundary between its splits. The training set is allowed to shape parameters; the validation set is allowed to shape modeling and pipeline choices; the test set is reserved for estimating generalization after those choices have been made. Evidence that crosses from one split into another breaks that boundary.
 
 ::: {#dfn-data-engineering-data-leakage .callout-definition title="Data leakage"}
 
@@ -315,8 +232,6 @@ A dataset then needs the disciplines code already has. Its lineage, the record o
 :::
 
 Definition \ref{dfn-data-engineering-data-leakage} governs every boundary in the pipeline, from dataset splitting through feature normalization (@sec-data-engineering-ensuring-trainingserving-consistency-c683) and point-in-time feature joins (@sec-data-engineering-feature-stores-bridging-training-serving-55c8). The keyword spotter shows the split boundary at work before any model exists. Assigning each speaker's utterances to a single split keeps evaluation from rewarding a model that memorizes speaker-specific vocal-tract resonances, so it measures generalization to speakers the model has never heard. The general rule is to assign whole groups to a split rather than individual examples, keyed by whatever unit could carry information across the boundary: a speaker, a household, or the source record behind several modified copies of it.
-
-Like a build, the pipeline that produces a dataset runs in stages, and the chapter follows them in the order of the two bounds. The capability half, which works the Data–Algorithm overlap, comes first. After the ways data fails and the requirements of the keyword spotter, acquisition, ingestion and validation, labeling, and processing build the dataset and settle what the model can learn, and a release step records exactly what was built. The throughput half works the Data–Machine overlap. The physics of moving datasets sets the cost of every byte, and storage and delivery must move those bytes fast enough to keep the accelerator fed. An acceptance test then checks both halves against the targets they started with, and operation keeps both bounds true after deployment.
 
 ::: {.quiz type="mcq" answer="B"}
 A team keeps training, validation, and test splits as trust boundaries. Which split may it use to choose between two feature pipelines?
@@ -343,19 +258,29 @@ A speaker on both sides lets the model be scored on a voice it already memorized
 :::
 :::
 
-## How Data Fails {#sec-data-engineering-four-pillars-framework-4ef1}
+## Data Failures and the Four Pillars {#sec-data-engineering-four-pillars-framework-4ef1}
 
-Unlike a broken software build, which fails loudly at compile or test time, a broken data build often finishes cleanly and fails in production. A credit scoring model starts rejecting every applicant from one region after an upstream database migration silently changes how ZIP codes are typed; a wake-word detector misses more and more spoken commands for months after a device maker changes the microphone in its new models; a fraud detection system misses a new attack vector because its training data was six months stale. Each failure traces to a different root cause (schema drift, distribution shift, data staleness), yet all share a common pattern: a data defect entered early, every later stage treated the data as trustworthy, and the failure surfaced only after deployment. The **four pillars framework**\index{Four pillars framework!definition} of quality, reliability, scalability, and governance gives the checklist that catches them before they ship.
+Unlike a broken software build, which fails loudly at compile or test time, a broken data build often finishes cleanly and fails in production. A credit scoring model starts rejecting every applicant from one region after an upstream database migration silently changes how ZIP codes are typed; a wake-word detector misses more and more spoken commands for months after a device maker changes the microphone in its new models; a fraud detection system misses a new attack vector because its training data was six months stale. Each failure traces to a different root cause (schema drift, distribution shift, data staleness), yet all share a common pattern: the system continued to run, and the failure surfaced only through degraded behavior in production. The **four pillars framework**\index{Four pillars framework!definition} of quality, reliability, scalability, and governance guides both pre-release checks for data defects and production monitoring for shifts.
 
 ### Data cascades {#sec-data-engineering-data-cascades-systematic-foundations-matter-2efe}
 
-The pattern those three failures share is a data cascade, in which poor data quality in an early stage amplifies through every later stage of the pipeline [@sambasivan2021]. Some invalid inputs trigger immediate software errors, but data can also pass schemas and tests while degrading learned behavior silently until quality issues become severe enough to require expensive investigation, rework, or retraining. In the lifecycle progression sequenced in @fig-cascades, early defects in problem framing and collection bypass intermediate validation and surface only at evaluation and deployment.
+An upstream defect can produce a data cascade, in which poor data quality in an early stage amplifies through later stages of the pipeline [@sambasivan2021]. Some invalid inputs trigger immediate software errors, but data can also pass schemas and tests while degrading learned behavior silently until quality issues become severe enough to require expensive investigation, rework, or retraining. In the lifecycle progression sequenced in @fig-cascades, early defects in problem framing and collection bypass intermediate validation and surface only at evaluation and deployment.
+
+::: {#dfn-data-engineering-data-cascade .callout-definition title="Data cascade"}
+
+***Data cascade***\index{Data cascade!definition}\index{Pipeline!cascading failures} is an ML systems failure mode in which upstream data quality problems propagate through collection, labeling, feature engineering, training, evaluation, and deployment, amplifying into downstream model failures or user harm.
+
+1.  **Significance**: Remediation cost scales with the number of downstream artifacts that consumed the corrupted data: feature tables must be regenerated, models retrained, evaluation metrics recomputed, and deployed systems rolled back or patched, so one bad field can invalidate a whole training run and every experiment derived from it.
+2.  **Distinction**: Unlike an isolated data quality bug, a data cascade is defined by propagation and amplification. Each pipeline stage treats its input as trustworthy and converts the defect into new derived state, which hides the root cause as the system moves farther from collection.
+3.  **Common pitfall**: A frequent misconception is that ordinary software tests catch cascades. Corrupted data can satisfy schemas, pass unit tests, and produce successful training jobs while teaching the model the wrong signal, so prevention requires lineage, validation, contracts, and monitoring tied to model behavior.
+
+:::
 
 ::: {.column-margin .margin-pointer}
 ↩ The compounding cost of late-stage data rework builds directly on the constraint propagation principle established in @sec-ml-workflow-decisions-cascade-system-98f4.
 :::
 
-::: {#fig-cascades fig-env="figure" fig-pos="htb" fig-cap="**Data Quality Cascades**: The colored arcs trace upstream defects that surface at evaluation or deployment. The dashed paths show two possible consequences: a team may abandon the project during collection or return to problem framing after a failure in deployment. Adapted from @sambasivan2021." fig-alt="Timeline from problem statement to deployment. Colored arcs connect earlier stages to evaluation and deployment. A dashed arrow from collection leads to Abandon project. A second dashed arrow returns from deployment to the problem statement."}
+::: {#fig-cascades fig-env="figure" fig-pos="htb" fig-cap="**Data Quality Cascades**: The colored arcs trace upstream defects that surface at evaluation or deployment. Conflicting reward systems are misaligned incentives among the people who collect and use the data, not reward signals in reinforcement learning. The dashed paths show two possible consequences: a team may abandon the project during collection or return to problem framing after a failure in deployment. Adapted from @sambasivan2021." fig-alt="Timeline from problem statement to deployment. Colored arcs connect earlier stages to evaluation and deployment. A dashed arrow from collection leads to Abandon project. A second dashed arrow returns from deployment to the problem statement."}
 
 ```{.tikz}
 % ============================================================
@@ -553,16 +478,6 @@ The pattern those three failures share is a data cascade, in which poor data qua
 
 :::
 
-::: {#dfn-data-engineering-data-cascade .callout-definition title="Data cascade"}
-
-***Data cascade***\index{Data cascade!definition}\index{Pipeline!cascading failures} is an ML systems failure mode in which upstream data quality problems propagate through collection, labeling, feature engineering, training, evaluation, and deployment, amplifying into downstream model failures or user harm.
-
-1.  **Significance**: Remediation cost scales with the number of downstream artifacts that consumed the corrupted data: feature tables must be regenerated, models retrained, evaluation metrics recomputed, and deployed systems rolled back or patched, so one bad field can invalidate a whole training run and every experiment derived from it.
-2.  **Distinction**: Unlike an isolated data quality bug, a data cascade is defined by propagation and amplification. Each pipeline stage treats its input as trustworthy and converts the defect into new derived state, which hides the root cause as the system moves farther from collection.
-3.  **Common pitfall**: A frequent misconception is that ordinary software tests catch cascades. Corrupted data can satisfy schemas, pass unit tests, and produce successful training jobs while teaching the model the wrong signal, so prevention requires lineage, validation, contracts, and monitoring tied to model behavior.
-
-:::
-
 Silence\index{Data cascade!silent failure} is what makes a cascade expensive. A software crash raises a stack trace and pages someone; a data-induced model error produces valid-looking outputs that are simply less accurate. By the time downstream metrics reflect the failure, corrupted predictions may already have contaminated historical data stores, forcing expensive rollbacks and data re-ingestion. Each stage the defect passes adds artifacts that must be rebuilt, so prevention belongs at the source, where one check can stop what later takes a round of rebuilds.
 
 ::: {#exmp-data-engineering-pipeline-jungle .callout-example title="The pipeline jungle"}
@@ -579,7 +494,7 @@ Silence\index{Data cascade!silent failure} is what makes a cascade expensive. A 
 
 The ZIP-code failure crossed several concerns at once: the values were wrong (quality), the transform broke silently instead of rejecting the record (reliability), and no contract recorded what the field meant (governance). Preventing failures like it means balancing four competing operational priorities (@fig-four-pillars). Each feeds the ML data system, and each pulls against its neighbors: stricter validation costs throughput, keeping every stored copy of the data in agreement costs coordination that grows with each added machine, privacy constraints cost performance, and bias mitigation can shrink the usable training set.
 
-::: {#fig-four-pillars fig-env="figure" fig-pos="htb" fig-cap="**The Four Pillars of Data Engineering**: Quality, Reliability, Scalability, and Governance form the foundational framework for ML data systems. Each pillar contributes essential capabilities (solid arrows), while trade-offs between pillars (dashed lines) mark where strengthening one pillar stresses its neighbor." fig-alt="Four boxes labeled quality, reliability, scalability, and governance surround a central ML data system circle. Solid arrows connect each box to center showing contributions; dashed lines between boxes indicate trade-offs."}
+::: {#fig-four-pillars fig-env="figure" fig-pos="htb" fig-cap="**The Four Pillars of Data Engineering**: Quality, Reliability, Scalability, and Governance form the foundational framework for ML data systems. Each pillar contributes essential capabilities (solid arrows), while trade-offs between pillars (dashed lines) mark where strengthening one pillar stresses its neighbor." fig-alt="Four boxes labeled quality, reliability, scalability, and governance surround a central ML data system circle. Solid arrows point from each box to the center. Bidirectional dashed arrows indicate trade-offs between pillars."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily]
@@ -613,7 +528,7 @@ The ZIP-code failure crossed several concerns at once: the values were wrong (qu
     LineA/.style={
       violet!50,
       line width=4.0pt,
-      {{Triangle[width=1.5*6pt,length=2.0*5pt]}-{Triangle[width=1.5*6pt,length=2.0*5pt]}},
+      {-{Triangle[width=1.5*6pt,length=2.0*5pt]}},
       shorten <=1pt,
       shorten >=1pt
     },
@@ -816,7 +731,7 @@ The ZIP-code failure crossed several concerns at once: the values were wrong (qu
     node[below,Text] {Performance vs.\\ privacy constraints} (B4);
 
   % ----------------------------------------------------------
-  % Bidirectional links to the central ML data system
+  % Contributions to the central ML data system
   % ----------------------------------------------------------
   \draw[LineA,draw=green!70!black] (B1.south east) --
     node[below left,Text1,green!60!black] {High-quality\\ training data} (CI1);
@@ -902,7 +817,7 @@ A wake-word detector answers to two numbers at once. It must catch nearly every 
 
 In the wake-word interaction sequenced in @fig-keywords, an always-on detector traps "Alexa..." before the smart speaker acknowledges the utterance and opens the command channel for "dim the lights." Behind that brief exchange sits the data pipeline this chapter builds: the recordings the detector learned from, how they were labeled and checked, and how the result was verified before it shipped.
 
-::: {#fig-keywords fig-env="figure" fig-pos="htb" fig-cap="**Keyword Spotting in Action**: An Amazon Echo Dot exchange shows the user saying “Alexa,” the device acknowledging the wake word, and the user issuing “dim the lights.” A lightweight, always-on wake-word detector listens continuously and triggers the main voice assistant only after the keyword is spoken." fig-alt="Amazon Echo Dot smart speaker on the left. On the right, three speech bubbles illustrate a short exchange: the user says 'Alexa...' (wake word), the device replies 'Hi, VJ!', and the user follows with 'dim the lights' as a command."}
+::: {#fig-keywords fig-env="figure" fig-pos="htb" fig-cap="**Keyword Spotting in Action**: An Amazon Echo Dot exchange shows the user saying “Alexa,” the device acknowledging the wake word, and the user issuing “dim the lights.” A lightweight, always-on wake-word detector listens continuously and activates the main voice assistant when it detects the wake word." fig-alt="Amazon Echo Dot smart speaker on the left. On the right, three speech bubbles illustrate a short exchange: the user says 'Alexa...' (wake word), the device replies 'Hi, VJ!', and the user follows with 'dim the lights' as a command."}
 
 ![](images/png/data_engineering_kws.png){width="65%"}
 
@@ -945,7 +860,7 @@ class KWSProblemTargets:
     kws_latency_limit_ms_str = fmt_time(kws_latency_limit_ms, 'millisecond', precision=0, commas=False)
 ```
 
-Turning that brief exchange into an engineering specification requires targets that reflect how the device actually listens. Overall accuracy is the wrong target, because almost every second of audio contains no wake word, and a detector that never fires would score nearly perfectly. The scenario therefore sets a **keyword detection rate**\index{Keyword detection rate!definition}\index{Keyword spotting!detection rate} of `{python} KWSProblemTargets.kws_accuracy_target_pct_str`, the fraction of spoken wake words the detector catches, measured at a detection threshold that keeps false wakes within the budget the next napkin math box derives. It also requires a response within `{python} KWSProblemTargets.kws_latency_limit_ms_str` and a model small and frugal enough for the device.
+Turning that brief exchange into an engineering specification requires targets that reflect how the device actually listens. Overall accuracy is the wrong target, because almost every second of audio contains no wake word, and a detector that never fires would score nearly perfectly. The scenario therefore sets a **keyword detection rate**\index{Keyword detection rate!definition}\index{Keyword spotting!detection rate} of `{python} KWSProblemTargets.kws_accuracy_target_pct_str`, the fraction of spoken wake words the detector catches, measured at a detection threshold that keeps false wakes within a monthly budget, which napkin math \ref{nbk-data-engineering-false-positive-targets} converts into a per-window false positive rate. It also requires a response within `{python} KWSProblemTargets.kws_latency_limit_ms_str` and a model small and frugal enough for the device.
 
 ```{python}
 #| echo: false
@@ -1038,7 +953,7 @@ Evaluation therefore reports the two rates together, as a detection/error trade-
 
 The device sets hard boundaries on any design that meets those targets. Memory limitations require lightweight models, typically tens to a few hundred kilobytes [@zhang2017hello], to fit in the always-on island of the system-on-chip (SoC).[^fn-soc-always-on] This budget must accommodate both model weights and the feature extraction buffers and preprocessing state. Limited computational capabilities (often a few hundred MHz of clock speed) demand aggressive model optimization. On phones and wearables the detector runs from a battery, and even a plugged-in smart speaker must keep its idle power low. KWS systems therefore target sub-milliwatt consumption during continuous listening.
 
-[^fn-soc-always-on]: **SoC always-on island**\index{SoC!always-on island}: Modern system-on-chip designs partition power domains so a low-power "always-on" island (typically achieving sub-milliwatt draw) monitors for wake triggers while the main processor sleeps. The critical constraint is that this island must hold both the model weights *and* the audio preprocessing code within its dedicated SRAM, unlike a bare microcontroller that stores weights in flash. That shared SRAM budget forces KWS architectures to optimize for total footprint, not just parameter count.
+[^fn-soc-always-on]: **SoC always-on island**\index{SoC!always-on island}: Modern system-on-chip designs partition power domains so a low-power "always-on" island (typically achieving sub-milliwatt draw) monitors for wake triggers while the main processor sleeps. In many designs this island must hold both the model weights *and* the audio preprocessing code and state within its dedicated SRAM, unlike a bare microcontroller that stores weights in flash. Such a shared SRAM budget forces KWS architectures to optimize for total footprint, not just parameter count.
 
 Data quality and diversity determine whether these targets can be met inside those limits. The dataset must cover speakers of different accents, ages, and genders, the many ways people pronounce the same wake word, and background conditions from quiet bedrooms to noisy kitchens. The model cannot grow to compensate for missing coverage, so on this device the data carries the burden that a larger model would carry in a data center.
 
@@ -1198,16 +1113,16 @@ Doubling the sampling rate of a wake-word recording from `{python} KWSDesignSpac
 
 One row of the table uses mel-frequency cepstral coefficients (MFCCs)\index{MFCC!audio features}[^fn-mfcc-audio-features] [@davis1980comparison], which reduce each frame of roughly `{python} MfccFrameSamples.frame_length_ms_str` of audio to `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` to `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` numbers that emphasize the frequencies speech uses. The coefficient count sets the size of the model's input and how much acoustic detail it keeps; @sec-data-engineering-systematic-data-processing-aebc shows how they are extracted.
 
-[^fn-mfcc-audio-features]: **MFCC (mel-frequency cepstral coefficients)**\index{MFCC!dimensionality reduction}: Mel-scale filtering gives this representation its compactness and noise resistance by emphasizing the frequencies humans use to distinguish speech. MFCC extraction reduces the hundreds of raw samples in a short window (`{python} MfccFrameSamples.samples_per_frame_str` in `{python} MfccFrameSamples.frame_length_ms_str` at `{python} MfccFrameSamples.sample_rate_khz_str`) to `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`–`{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` coefficients, so each frame fits inside an always-on, kilobyte-scale memory budget. A parameter mismatch between training and serving gives the model inputs unlike those it learned from, which can degrade accuracy.
+[^fn-mfcc-audio-features]: **MFCC (mel-frequency cepstral coefficients)**\index{MFCC!dimensionality reduction}: Mel-scale filtering gives this representation its compactness by emphasizing the frequencies humans use to distinguish speech. MFCC extraction reduces the hundreds of raw samples in a short window (`{python} MfccFrameSamples.samples_per_frame_str` in `{python} MfccFrameSamples.frame_length_ms_str` at `{python} MfccFrameSamples.sample_rate_khz_str`) to `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`–`{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` coefficients, so each frame fits inside an always-on, kilobyte-scale memory budget. A parameter mismatch between training and serving gives the model inputs unlike those it learned from, which can degrade accuracy.
 
-| **Design Choice**                                                                                                                                            | **Quality Impact**                                                                       |                                                       **Latency Impact**                                                      |                                                                          **Cost Impact**                                                                          |                                   **Memory Impact**                                    |
-|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------:|
-| **`{python} KWSDesignSpaceTradeoffs.baseline_rate_str` $\rightarrow$ `{python} MfccFrameSamples.sample_rate_khz_str` sampling**                              | +`{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_pct_str` detection rate        |                   `{python} KWSDesignSpaceTradeoffs.sampling_processing_mult_str` input-processing workload                   |                                           `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage                                          |   `{python} KWSDesignSpaceTradeoffs.sampling_feature_size_mult_str` raw-audio window   |
-| **`{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` MFCC coefficients**             | +`{python} KWSDesignSpaceTradeoffs.mfcc_accuracy_gain_pct_str` detection rate            |                       `{python} KWSDesignSpaceTradeoffs.mfcc_feature_compute_mult_str` model-input size                       |                                                                              Minimal                                                                              |     `{python} KWSDesignSpaceTradeoffs.mfcc_feature_memory_mult_str` feature memory     |
-| **`{python} KWSDesignSpaceTradeoffs.baseline_examples_m_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.alternative_examples_m_str` training examples** | +`{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_pct_str` detection rate     |                      `{python} KWSDesignSpaceTradeoffs.data_volume_training_time_mult_str` training time                      |                                        `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` labeling cost                                        |        `{python} KWSDesignSpaceTradeoffs.data_volume_storage_mult_str` storage         |
-| **Clean $\rightarrow$ noisy training data**                                                                                                                  | +`{python} KWSDesignSpaceTradeoffs.noisy_accuracy_gain_pct_str` real-world               |                                                            Minimal                                                            |                                         `{python} KWSDesignSpaceTradeoffs.noisy_collection_cost_mult_str` collection cost                                         |                                        Minimal                                         |
-| **Cloud $\rightarrow$ local inference**                                                                                                                      | up to `{python} KWSDesignSpaceTradeoffs.local_accuracy_risk_pct_str` detection-rate risk | `{python} KWSDesignSpaceTradeoffs.cloud_latency_ms_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_latency_ms_str` | `{python} KWSDesignSpaceTradeoffs.cloud_inference_cost_usd_per_query_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_inference_cost_usd_per_query_str` | cloud-scale $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_model_memory_kb_str` |
-| **Real only $\rightarrow$ added synthetic augmentation**                                                                                                     | +`{python} KWSDesignSpaceTradeoffs.synthetic_robustness_gain_pct_str` robustness         |                                                            Minimal                                                            |                            `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` cheaper per example than real collection                            |                                        Minimal                                         |
+| **Design Choice**                                                                                                                                            | **Quality Impact**                                                                        |                                                       **Latency Impact**                                                      |                                                                          **Cost Impact**                                                                          |                                   **Memory Impact**                                    |
+|:-------------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------:|
+| **`{python} KWSDesignSpaceTradeoffs.baseline_rate_str` $\rightarrow$ `{python} MfccFrameSamples.sample_rate_khz_str` sampling**                              | +`{python} KWSDesignSpaceTradeoffs.sampling_accuracy_gain_pct_str` detection rate         |                   `{python} KWSDesignSpaceTradeoffs.sampling_processing_mult_str` input-processing workload                   |                                           `{python} KWSDesignSpaceTradeoffs.sampling_storage_mult_str` raw-audio storage                                          |   `{python} KWSDesignSpaceTradeoffs.sampling_feature_size_mult_str` raw-audio window   |
+| **`{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` MFCC coefficients**             | +`{python} KWSDesignSpaceTradeoffs.mfcc_accuracy_gain_pct_str` detection rate             |                       `{python} KWSDesignSpaceTradeoffs.mfcc_feature_compute_mult_str` model-input size                       |                                                                              Minimal                                                                              |     `{python} KWSDesignSpaceTradeoffs.mfcc_feature_memory_mult_str` feature memory     |
+| **`{python} KWSDesignSpaceTradeoffs.baseline_examples_m_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.alternative_examples_m_str` training examples** | +`{python} KWSDesignSpaceTradeoffs.data_volume_accuracy_gain_pct_str` detection rate      |                      `{python} KWSDesignSpaceTradeoffs.data_volume_training_time_mult_str` training time                      |                                        `{python} KWSDesignSpaceTradeoffs.data_volume_labeling_cost_mult_str` labeling cost                                        |        `{python} KWSDesignSpaceTradeoffs.data_volume_storage_mult_str` storage         |
+| **Clean $\rightarrow$ noisy training data**                                                                                                                  | +`{python} KWSDesignSpaceTradeoffs.noisy_accuracy_gain_pct_str` real-world detection rate |                                                            Minimal                                                            |                                         `{python} KWSDesignSpaceTradeoffs.noisy_collection_cost_mult_str` collection cost                                         |                                        Minimal                                         |
+| **Cloud $\rightarrow$ local inference**                                                                                                                      | up to `{python} KWSDesignSpaceTradeoffs.local_accuracy_risk_pct_str` detection-rate risk  | `{python} KWSDesignSpaceTradeoffs.cloud_latency_ms_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_latency_ms_str` | `{python} KWSDesignSpaceTradeoffs.cloud_inference_cost_usd_per_query_str` $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_inference_cost_usd_per_query_str` | cloud-scale $\rightarrow$ `{python} KWSDesignSpaceTradeoffs.local_model_memory_kb_str` |
+| **Real only $\rightarrow$ added synthetic augmentation**                                                                                                     | +`{python} KWSDesignSpaceTradeoffs.synthetic_robustness_gain_pct_str` robustness          |                                                            Minimal                                                            |                            `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` cheaper per example than real collection                            |                                        Minimal                                         |
 
 : **KWS Data Engineering Design Space**: Illustrative scenario inputs price each design choice along four axes (quality, latency, cost, and memory); the entries are not measurements from one system and should not be combined as additive effects. Each row moves from a baseline (left of the arrow) to an alternative, and every entry gives the effect of that move; quality changes are in percentage points. Doubling the sampling rate doubles raw-audio storage and input-processing work, while more training examples multiply labeling and storage requirements. Actual quality and latency must be measured on the target pipeline. {#tbl-kws-design-space tbl-colwidths="[30,22,16,16,16]"}
 
@@ -1494,7 +1409,7 @@ The scenario combines these choices with `{python} KWSDesignSpaceTradeoffs.basel
 | **Inference**         | Local, reduced precision                                                             | Reduced precision can lower footprint; the final `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` fit requires the quantization analysis in @sec-model-compression-quantization-precision-cd46                                                                                                                                |
 | **Augmentation**      | Heavy synthetic                                                                      | Illustrative `{python} KWSDesignSpaceTradeoffs.synthetic_cost_savings_mult_str` per-example cost advantage; total generation and review costs require validation                                                                                                                                                                            |
 
-: **KWS Candidate Configuration**: This scenario uses the computed real-label budget and records the remaining sampling, augmentation, and deployment choices for measurement against the quality and memory targets. {#tbl-data-engineering-kws-configuration tbl-colwidths="[16,20,64]"}
+: **KWS Candidate Configuration**: This scenario uses the computed real-label budget and records the remaining sampling, augmentation, and deployment choices for measurement against the quality and memory targets. The detection-rate change is in percentage points. {#tbl-data-engineering-kws-configuration tbl-colwidths="[16,20,64]"}
 
 ```{=latex}
 \endgroup
@@ -1647,13 +1562,13 @@ Paying for custom voice recordings of words and accents that a public benchmark 
 
 Preexisting datasets from repositories such as Kaggle, UCI [@uci_repo], and ImageNet\index{ImageNet!benchmark dataset}[^fn-imagenet-data-scale] are the first test. They offer speed and comparability when the deployment distribution resembles the benchmark enough to make reuse meaningful. For KWS, a curated speech corpus can establish the baseline model and reveal which words, languages, and acoustic conditions are already covered. A baseline corpus does not guarantee operational coverage, but it makes the remaining distribution gaps measurable.
 
-[^fn-imagenet-data-scale]: **ImageNet**\index{ImageNet!data scale}: The 2009 paper reported 3.2 million images across 5,247 synsets; the full database later reached about `{python} KWSAcquisitionScale.full_images_million_str` images across 21,841 synsets, whereas the challenge used a `{python} KWSAcquisitionScale.challenge_classes_str`-class subset [@deng2009; @russakovsky2015; @imagenet_website]. Its value as a benchmark is inseparable from its data engineering: Fei-Fei Li's\index{Li, Fei-Fei!ImageNet creation} team built labeling infrastructure that later teams could reuse. The catch is sensitivity to annotation procedures and modest distribution shifts: models tuned to ImageNet's distribution can underperform on related but shifted test sets [@recht2019imagenet; @beyer2020we].
+[^fn-imagenet-data-scale]: **ImageNet**\index{ImageNet!data scale}: The 2009 paper reported 3.2 million images across 5,247 synsets (sets of synonyms, each naming one concept); the full database later reached about `{python} KWSAcquisitionScale.full_images_million_str` images across 21,841 synsets, whereas the challenge used a `{python} KWSAcquisitionScale.challenge_classes_str`-class subset [@deng2009; @russakovsky2015; @imagenet_website]. Its value as a benchmark is inseparable from its data engineering: Fei-Fei Li's\index{Li, Fei-Fei!ImageNet creation} team built labeling infrastructure that later teams could reuse. The catch is sensitivity to annotation procedures and modest distribution shifts: models tuned to ImageNet's distribution can underperform on related but shifted test sets [@recht2019imagenet; @beyer2020we].
 
 Whether an external dataset is safe to reuse depends on how well it is documented. Without records of sensor calibration, recording environments, and filtering rules, a team cannot reproduce an external dataset's conditions or check whether they match deployment [@pineau2021improving; @henderson2018]. Good documentation states how the data was collected, how each label was defined, and what baseline error rates were found, so another team can validate the corpus independently. Once ingestion reaches millions of examples from varied sources, hidden label errors also multiply past what humans can inspect by hand [@gudivada2017data], so the pipeline must run automated validation checks on every batch.
 
 Reuse carries a less visible risk. Standard validation metrics can create an illusion of model readiness when the benchmark itself is unrepresentative, and when many teams train on the same repository, its blind spots do not average out across their models. They can recur across models, so five models trained on one dataset can share correlated failures (@fig-misalignment).
 
-::: {#fig-misalignment fig-env="figure" fig-pos="htb" fig-cap="**Shared Dataset Bias Propagation**: Five models (A through E) all train on a single central dataset repository, reached by a path labeled shared training data. Beneath the models, five labeled arrows (bias propagation, shared limits, blind spots, common weaknesses, and systemic issues) converge on one box, limited real-world alignment. Shared training data can propagate correlated blind spots across models; their failures need not be independent." fig-alt="A central training dataset repository at the top connects downward to five model boxes labeled A through E, with one path labeled shared training data. Below the models, five labeled arrows reading bias propagation, shared limits, blind spots, common weaknesses, and systemic issues converge on a single box labeled limited real-world alignment. A dashed boundary around the models and that box is labeled potential issues."}
+::: {#fig-misalignment fig-env="figure" fig-pos="htb" fig-cap="**Shared Dataset Bias Propagation**: Five models (A through E) all train on a single central dataset repository, reached by a path labeled shared training data. Beneath the models, five labeled paths represent bias propagation, shared limits, blind spots, common weaknesses, and systemic issues. They merge into a single arrow pointing to limited real-world alignment. Shared training data can propagate correlated blind spots across models; their failures need not be independent." fig-alt="A central training dataset repository at the top connects downward to five model boxes labeled A through E, with one path labeled shared training data. Below the models, five labeled arrows reading bias propagation, shared limits, blind spots, common weaknesses, and systemic issues converge on a single box labeled limited real-world alignment. A dashed boundary around the models and that box is labeled potential issues."}
 
 ```{.tikz}
 % ============================================================
@@ -1861,6 +1776,103 @@ This gap between benchmark and deployment is the central failure mode of static 
 
 Curated repositories and small-batch recording studies close coverage gaps one slice at a time, which stops working once a task needs millions of training instances\index{Data acquisition!scale vs. quality}. At large scale, web scraping\index{Web scraping!ML training data}, crowdsourcing, and synthetic generation provide the main routes to very large datasets. Data-acquisition scalability\index{Data acquisition!scalability} is an economic problem: unit labeling costs, ingestion throughput, and storage overhead scale along very different curves, and labeling usually dominates (@sec-data-engineering-labeling-economics-3e91). Approaches that work well at thousands of examples become impractical at millions.
 
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DATASET SIZE LANDMARKS
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: Opening of Data as Code and @fig-dataset-size-growth.
+# │ Goal: Show selected training-data scales without pooling incompatible units.
+# │ Show: Image-corpus sizes and language-model training tokens separately.
+# │ How: Source-resolved landmarks in data/dataset_size_landmarks.csv; no fit.
+# │ Provenance: Published paper values, not a census or measured growth rate.
+# └─────────────────────────────────────────────────────────────────────────────
+import numpy as np
+from mlsysim import viz
+from mlsysim.fmt import check, fmt_int
+
+class DatasetGrowth:
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    # Each row carries its unit, source, and counting convention.
+    rows = viz.load_series("vol1/04_data_engineering/data/dataset_size_landmarks.csv").entries
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Retain publication years and counts without fitting across units.
+    years = np.array([r["year"] for r in rows])
+    model_count = len(rows)
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    # Unlike units must remain in separate panels.
+    check({r["unit"] for r in rows} == {"images", "tokens"}, "Landmarks require separate image and token panels.")
+    check(
+        all(r["count"] > 0 and r["source_url"] and r["counting_convention"] for r in rows),
+        "Every landmark needs a positive count and source semantics.",
+    )
+    check(sorted(r["model"] for r in rows if r["unit"] == "images") == ["AlexNet", "LeNet-5", "ViT-22B", "ViT-G/14"], "Prose: image panel roster")
+    check(sorted(r["model"] for r in rows if r["unit"] == "tokens") == ["Chinchilla", "DeepSeek-V3", "GPT-3", "Qwen3"], "Prose: token panel roster")
+    check(max(r["count"] for r in rows if r["unit"] == "images") >= 1e9, "Prose: billions of images")
+    check(1e11 <= min(r["count"] for r in rows if r["unit"] == "tokens") < 1e12, "Prose: hundreds of billions at low end")
+    check(1e12 <= max(r["count"] for r in rows if r["unit"] == "tokens") < 1e15, "Prose: trillions at high end")
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    # Prose count derives from the selected rows.
+    model_count_str = fmt_int(model_count)
+```
+
+The `{python} DatasetGrowth.model_count_str` selected models in @fig-dataset-size-growth show how far modern training sets extend past that point. The image corpora extend from handwritten digits to billions of images, while the language models process hundreds of billions to trillions of tokens. These counts describe different units and counting conventions, so they cannot establish a common doubling time or a common storage requirement.
+
+::: {#fig-dataset-size-growth fig-env="figure" fig-pos="htb" fig-cap="**Training Data Scales of Selected Models**: The top panel shows image-corpus sizes; the bottom shows tokens processed during language-model pre-training, which can include repeated text. Both vertical axes are logarithmic, and the panels have different publication-year ranges. Each point is placed at the year its paper was first released publicly, which can precede the year of the cited version. These selected landmarks illustrate scale, not a representative sample or fitted growth rate. The dotted line marks the ImageNet-1k training split used by this chapter's ResNet-50 workload. Counts come from the model papers [@lecun1998; @krizhevsky2012imagenet; @zhai2022scaling; @dehghani2023scaling; @brown2020language; @hoffmann2022chinchilla; @deepseek2025v3; @yang2025qwen3]." fig-alt="Two vertically stacked scatter plots with logarithmic vertical axes. The upper panel plots image counts for LeNet-5, AlexNet, ViT-G/14, and ViT-22B against publication year, with a dotted ImageNet-1k reference line. The lower panel plots training-token counts for GPT-3, Chinchilla, DeepSeek-V3, and Qwen3 against publication year. Every point is labeled; no fitted lines connect the points."}
+
+```{python}
+#| echo: false
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ DATASET SIZE LANDMARKS (FIGURE)
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: @fig-dataset-size-growth.
+# │ Goal: Preserve the historical scale comparison with explicit counting units.
+# │ Show: Selected image corpora above; processed training tokens below.
+# │ How: DatasetGrowth and ResNetTrainingScenario; separate axes and no fit.
+# │ Provenance: Measured corpus image counts and pre-training token counts from
+# │   primary model papers in data/dataset_size_landmarks.csv, with ImageNet-1K
+# │   reference split from mlsysim.Datasets.ImageNet.
+# └─────────────────────────────────────────────────────────────────────────────
+from binder.tools.figures import style as book_style
+
+fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 5.8))
+ax.remove()
+axes = fig.subplots(2, 1)
+_D = DatasetGrowth
+_offsets = {
+    "LeNet-5": (-15, 9, "left"),
+    "AlexNet": (16, 10, "right"),
+    "ViT-G/14": (18, 10, "right"),
+    "ViT-22B": (-16, -16, "left"),
+    "GPT-3": (-14, 8, "left"),
+    "Chinchilla": (-19, -16, "left"),
+    "DeepSeek-V3": (25, 8, "right"),
+    "Qwen3": (-15, 8, "left"),
+}
+for ax, unit, color, marker, xlim, ylim in (
+    (axes[0], "images", COLORS["BlueLine"], "s", (1996, 2027), (1e4, 1e11)),
+    (axes[1], "tokens", COLORS["RedLine"], "o", (2019.5, 2026.7), (1e11, 3e14)),
+):
+    for year, row in zip(_D.years, _D.rows):
+        if row["unit"] != unit:
+            continue
+        ax.scatter(year, row["count"], s=35, color=color, marker=marker, zorder=3)
+        dx, dy, ha = _offsets[row["model"]]
+        ax.annotate(row["model"], (year, row["count"]), xytext=(dx, dy), textcoords="offset points", ha=ha, fontsize=9)
+    ax.set_yscale("log")
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
+    ax.set_xlabel("Publication year")
+    ax.set_ylabel("Images in corpus" if unit == "images" else "Training tokens processed")
+axes[0].axhline(ResNetTrainingScenario.train_images, color=COLORS["secondary"], lw=0.8, ls=":", zorder=1)
+axes[0].text(1997, ResNetTrainingScenario.train_images * 1.5, "ImageNet-1k reference", fontsize=9, va="bottom", color=COLORS["secondary"])
+fig.tight_layout(h_pad=1.2)
+plt.show()
+plt.close()
+```
+
+:::
+
 Web scraping reduces the cost of collecting raw examples at scale. Supervision remains a separate expense unless the source and task already supply usable labels or training targets. Foundational vision datasets such as ImageNet [@imagenet_website] and OpenImages [@kuznetsova2020] relied on automated scraping, while modern language models depend on multi-terabyte web crawls [@groeneveld2024]. Ingestion pipelines targeting domain-specific corpora, such as public code repositories [@chen2021evaluating], expand coverage at low per-sample acquisition costs. Scrapers are also fragile: page layouts change and break parsers, sites throttle crawlers, and dynamically rendered content goes missing. Raw web crawls also capture anachronistic or irrelevant samples that contaminate supervised targets.
 
 The 1914 street scene in @fig-traffic-light captures this failure mode directly. An uncurated web query for "traffic light" returned a historical Cleveland intersection where streetcars and a roadside control booth surround early manually switched signals. If an autonomous driving model trained on such samples, it would learn spurious correlations with trolley tracks, period attire, and handwritten label annotations rather than modern LED traffic lights.
@@ -1961,7 +1973,7 @@ class TrainingDataSupply:
     crossing_year_str = fmt_int(round(median_crossing_year), commas=False)
 ```
 
-Even a well-governed crawl draws on a finite supply. For the selected language models, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.gpt3_tokens_str` tokens that trained GPT-3 in `{python} TrainingDataSupply.release_year_str` to the `{python} TrainingDataSupply.qwen3_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. @Fig-running-out-of-human-data sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
+Even a well-governed crawl draws on a finite supply. For the language models plotted in @fig-running-out-of-human-data, reported pretraining token totals grew at a fitted rate of about `{python} TrainingDataSupply.growth_mult_str` per year, from the `{python} TrainingDataSupply.gpt3_tokens_str` tokens that trained GPT-3 in `{python} TrainingDataSupply.release_year_str` to the `{python} TrainingDataSupply.qwen3_tokens_str` reported for Qwen3 in 2025 [@brown2020language; @yang2025qwen3]. The figure sets that climb against the estimated stock of public human-generated text, with a modeled 2024 median of `{python} TrainingDataSupply.stock_median_str` effective tokens after adjustments for quality and repeated use [@villalobos2024will]. Holding that stock fixed, this chapter's fitted token totals reach its median around `{python} TrainingDataSupply.crossing_year_str`. This comparison does not reproduce the study's growing-stock forecast or establish exhaustion of unique text, because training-token totals can include repetitions.
 
 ::: {#fig-running-out-of-human-data fig-env="figure" fig-pos="htb" fig-cap="**Training Data Approaching the Stock of Public Text**: Reported pre-training tokens for landmark language models from 2020 to 2025 on a logarithmic axis, with a least-squares fit, against the modeled effective stock of public human-generated text in 2024 (shaded band, 95 percent interval; dotted line, median). The stock is held fixed as a reference for this chapter's extrapolation, not projected forward as in the cited study. Training-token totals can include repeated text; their crossing does not demonstrate exhaustion of unique data. Stock values are from figure 3 of @villalobos2024will; token counts from the model reports [@brown2020language; @rae2021scaling; @hoffmann2022chinchilla; @chowdhery2022palm; @touvron2023llama; @touvron2023llama2; @dubey2024llama; @qwen2024qwen25; @deepseek2025v3; @yang2025qwen3]." fig-alt="Log-scale scatter plot of training tokens against release date from 2020 to 2028. Ten labeled points rise from GPT-3 and Gopher near `{python} TrainingDataSupply.gpt3_tokens_str` tokens in 2020 and 2021 to Qwen3 near `{python} TrainingDataSupply.qwen3_tokens_str` in 2025, with a dashed fitted line that continues upward. An orange shaded band marks the fixed 2024 effective-stock estimate, with a dotted median line. The dashed fit enters the band and passes its median toward the right of the plot."}
 
@@ -2328,7 +2340,7 @@ A crowdsourced wake-word recording arrives as a stereo MP3, a synthetic one as a
 
 :::
 
-The tiers in @fig-pipeline-flow keep raw ingestion separate from the validation, transformation, and feature-engineering loops that feed training, so a slow transformation never stops records from arriving, and a check added at ingestion protects every stage after it. Two decisions shape that boundary before any record is checked: when records are taken in, and where they are transformed relative to storage.
+The tiers in @fig-pipeline-flow keep raw ingestion separate from the validation, transformation, and feature-engineering loops that feed training, so a slow transformation does not stall ingestion while the storage layer has room to buffer records. Record-level schema checks, which run at ingestion and are not drawn separately, protect every stage after it. Two decisions shape that boundary before any record is checked: when records are taken in, and where they are transformed relative to storage.
 
 ### Batch vs. streaming ingestion patterns {#sec-data-engineering-batch-vs-streaming-ingestion-patterns-e1b2}
 
@@ -2467,7 +2479,7 @@ class RealtimePerCore:
 
 :::
 
-The premium comes from this scenario's provisioning assumptions and leaves out storage, buffering, and failover, so the choice still rests on the feature freshness that inference actually needs.
+The estimated premium includes standby cores for streaming recovery but excludes storage, buffering, and the cost of handling an actual failure. The choice therefore depends on whether the required feature freshness justifies the full operating cost.
 
 The ingestion paradigm also shapes how the downstream model trains. Batch ingestion naturally pairs with periodic retraining: data accumulates in storage, an automated job retrains the model on the updated corpus, and a verified checkpoint deploys to serving. Stream ingestion makes that batch boundary less natural, raising the possibility of continuous online learning, in which model weights update directly as events arrive. Continuous updates, however, introduce operational risks that batch checkpoints avoid. Sudden distribution shifts, corrupted records, or adversarial payloads from any public-facing input path can reach the model before any validation check catches them. Most production systems therefore decouple ingestion from training: they stream data into a durable buffer while training on validated batches, reserving continuous online updates for tightly bounded, low-risk domains.
 
@@ -2489,11 +2501,11 @@ The ingestion paradigm also shapes how the downstream model trains. Batch ingest
 
 Batch or streaming decides when records arrive; the next decision is where they are transformed relative to persistent storage. If a pipeline strips out unparsed fields before writing to storage and a later model needs one of those fields, the team must replay months of upstream source logs; if it stores every raw payload first, the storage bill multiplies. Traditional extract, transform, load (ETL)[^fn-etl-quality-first] ($\text{E} \to \text{T} \to \text{L}$) transforms records in an external engine before loading them into a data warehouse, a database built for analytical queries over large tables (@sec-data-engineering-ml-storage-systems-architecture-options-67fa). Extract, load, transform (ELT)[^fn-elt-flexibility-first] ($\text{E} \to \text{L} \to \text{T}$) lands raw records in staging tables and transforms them inside the warehouse (@fig-etl-vs-elt). Where that boundary sits determines what each later schema change costs and how much raw data must be retained.
 
-[^fn-etl-quality-first]: **Extract, transform, load (ETL)**\index{ETL!reprocessing cost}: Conventional ETL validates deterministic schema constraints, whereas ML ETL must additionally monitor distributional properties using the statistical drift tests developed in @sec-data-engineering-quality-validation-monitoring-498f. A detected shift prompts investigation and validation against labeled outcomes before concluding that model quality has degraded. When feature computation logic changes, reprocessing costs depend on replay scope, windowing, and execution plans rather than requiring an unconditional full-dataset pass.
+[^fn-etl-quality-first]: **Extract, transform, load (ETL)**\index{ETL!reprocessing cost}: Because records are transformed before they are loaded, the warehouse holds only the output of whichever version of the transformation was running at the time. When feature computation logic changes, reprocessing costs depend on replay scope, windowing, and execution plans rather than requiring an unconditional full-dataset pass.
 
 [^fn-elt-flexibility-first]: **Extract, load, transform (ELT)**\index{ELT!iteration speed}: This approach stores raw data before transformation, allowing teams to revise a transformation query and rerun it over the stored input without re-ingesting from source systems. The iteration time still depends on data volume, query complexity, warehouse capacity, and materialization strategy.
 
-::: {#fig-etl-vs-elt fig-env="figure" fig-pos="htb" fig-cap="**ETL vs. ELT Architectural Paradigms**: The two paradigms differ in where the transformation boundary sits relative to storage. ETL enforces schema validation and cleaning before loading to protect warehouse quality, whereas ELT loads raw data directly into scalable storage, trading warehouse compute and footprint for flexible, repeatable re-transformations." fig-alt="Side-by-side comparison showing ETL pipeline with extract, transform, then load sequence vs. ELT pipeline with extract, load, then transform sequence within the data warehouse."}
+::: {#fig-etl-vs-elt fig-env="figure" fig-pos="htb" fig-cap="**ETL vs. ELT Architectural Paradigms**: The two paradigms differ in where the transformation boundary sits relative to storage. ETL enforces schema validation and cleaning before loading to protect warehouse quality, whereas ELT loads raw data directly into scalable storage, trading warehouse compute and footprint for flexible, repeatable re-transformations." fig-alt="ETL transforms extracted data before loading the target. ELT loads data into staging tables inside the warehouse, where arrows lead to gears labeled Transform and then to final tables."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\small\sffamily]
@@ -2573,8 +2585,9 @@ scale=1,every node/.append style={scale=1}]
 % ------------------------------------------------------------
 % Warehouse transformation gears (shared gearSolid pics)
 % ------------------------------------------------------------
-\begin{scope}[local bounding box=GEAR,shift={(-0.80,0.3)},
-scale=1,every node/.append style={scale=1}]
+\pic at (-1.70,-0.13) {tableicon={scalefac=0.36,channelcolor=cyan,picname=Stage}};
+\begin{scope}[local bounding box=GEAR,shift={(0.08,0.16)},
+scale=0.65,every node/.append style={scale=1}]
 
 \pic[shift={(-0.19,0)}] at (0,0) {
   gearSolid={
@@ -2632,23 +2645,26 @@ scale=1,every node/.append style={scale=1}]
 
 \node[draw=none,inner xsep=8,inner ysep=8,yshift=0mm,
            fill=none,fit=(GE1)(GE2)(GE3),line width=1.0pt](BB1){};
-\node[below=-2pt of BB1,align=center]{Staging\\ tables};
 \end{scope}
 
 % ------------------------------------------------------------
 % Final warehouse tables
 % ------------------------------------------------------------
-\begin{scope}[local bounding box=TAB,shift={(0.1,-0.25)},
+\begin{scope}[local bounding box=TAB,shift={(0.91,-0.16)},
 scale=1,every node/.append style={scale=1}]
-\pic at (0,0) {tableicon={scalefac=0.35,channelcolor=red,picname=T1}}coordinate(GE1);
-  \pic at (0.85,0){tableicon={scalefac=0.254,channelcolor=green,picname=T2}}coordinate(GE2);
-  \pic at (0.85,0.5){tableicon={scalefac=0.23,channelcolor=cyan,picname=T3}}coordinate(GE3);
-\pic at (0.15,0.65){tableicon={scalefac=0.18,channelcolor=orange,picname=T4}}coordinate(GE4);
+\pic at (0,0) {tableicon={scalefac=0.22,channelcolor=red,picname=T1}}coordinate(GE1);
+  \pic at (0.55,0){tableicon={scalefac=0.16,channelcolor=green,picname=T2}}coordinate(GE2);
+  \pic at (0.55,0.32){tableicon={scalefac=0.15,channelcolor=cyan,picname=T3}}coordinate(GE3);
+\pic at (0.1,0.43){tableicon={scalefac=0.12,channelcolor=orange,picname=T4}}coordinate(GE4);
 \scoped[on background layer]
-\node[draw=black!60,inner xsep=4,inner ysep=5,yshift=0.5mm,
-           fill=yellow!20,fit=(DOT1)(GOT2)(GOT3),line width=1.0pt](BB2){};
-\node[below=1pt of BB2,align=center]{Final\\ tables};
+\node[draw=black!60,inner xsep=2,inner ysep=2,
+           fill=yellow!20,fit=(DOT1)(GOT2)(GOT3)(GOT4),line width=1.0pt](BB2){};
 \end{scope}
+\draw[Line,-latex] (-0.93,0.14) -- (-0.46,0.14);
+\draw[Line,-latex] (0.59,0.14) -- (BB2.west);
+\node[anchor=north,align=center,font=\footnotesize] at (-1.34,-0.52) {Staging\\ tables};
+\node[anchor=north,font=\footnotesize] at (0,-0.52) {Transform};
+\node[anchor=north,align=center,font=\footnotesize] at (1.35,-0.52) {Final\\ tables};
 \end{scope}
 
 % ------------------------------------------------------------
@@ -2766,6 +2782,7 @@ scale=1.5,every node/.append style={scale=1}]
 \node[draw=none,inner xsep=8,inner ysep=8,yshift=0mm,
            fill=none,fit=(GE1)(GE2)(GE3),line width=1.0pt](BB1){};
 \end{scope}
+\node[below=3pt of GEAR] {Transform};
 
 % ------------------------------------------------------------
 % ETL source systems and data-flow connections
@@ -2822,7 +2839,7 @@ scale=1,every node/.append style={scale=1}]
 
 :::
 
-In machine learning systems, the ELT pattern\index{ELT!load first} separates ingestion throughput from downstream feature engineering by writing raw, immutable events directly into scalable storage. Keeping those raw events preserves unparsed fields that may later prove useful, so teams can compute new features over historical data without re-ingesting external source streams. When transformation logic changes or a bug surfaces, engineers recompute features by querying the stored raw events rather than replaying upstream logs. The price is physical and operational: raw events take more storage, shared transforms repeat their work unless their outputs are materialized, and keeping unscrubbed raw payloads makes privacy and retention rules harder to enforce. Napkin math \ref{nbk-data-engineering-cost-transformation-placement} prices these trade-offs on a daily clickstream workload and finds that the answer turns on one accounting choice, whether ELT must keep its own raw copy in the warehouse.
+In machine learning systems, the ELT pattern\index{ELT!load first} separates ingestion throughput from downstream feature engineering by writing raw, immutable events directly into scalable storage. Keeping those raw events preserves unparsed fields that may later prove useful, so teams can compute new features over historical data without re-ingesting external source streams. When transformation logic changes or a bug surfaces, engineers recompute features by querying the stored raw events rather than replaying upstream logs. The price is physical and operational: raw events take more storage, shared transforms repeat their work unless their outputs are materialized, and keeping unscrubbed raw payloads makes privacy and retention rules harder to enforce. Napkin math \ref{nbk-data-engineering-cost-transformation-placement} prices these trade-offs on a daily clickstream workload in which ELT must keep its own raw copy in the warehouse.
 
 ```{python}
 #| echo: false
@@ -2966,7 +2983,7 @@ Production ML systems rarely use one pattern exclusively. Structured tables ofte
 
 Whichever pattern lands the records, integrating diverse sources remains the core ingestion challenge. Data may originate from databases, APIs, file systems, and IoT devices, each with its own format (relational rows, JavaScript Object Notation (JSON)[^fn-json-ml-overhead] documents, binary streams), access protocol, and update frequency. The systems principle is to standardize at the ingestion boundary: normalize formats, validate schemas, and present a consistent interface to downstream processing regardless of source. This boundary standardization separates the complexity of source diversity from the complexity of feature engineering, allowing each to evolve independently.
 
-[^fn-json-ml-overhead]: **JSON (JavaScript Object Notation)**\index{JSON!storage overhead}: The schema flexibility that makes JSON a common format for APIs creates a validation bottleneck at the ingestion boundary. Unlike binary formats with predefined schemas, every JSON document requires parsing and schema validation before it can be standardized for downstream use. This per-record overhead can make ingestion slower than with binary formats such as Protobuf; the difference depends on the schema, parser, payload, and workload.
+[^fn-json-ml-overhead]: **JSON (JavaScript Object Notation)**\index{JSON!storage overhead}: The schema flexibility that makes JSON a common format for APIs creates a validation bottleneck at the ingestion boundary. Every JSON document requires text parsing and schema validation before it can be standardized for downstream use. Binary formats such as Protobuf also require parsing and validation, but their predefined field types can reduce this per-record overhead; the difference depends on the schema, parser, payload, and workload.
 
 In the keyword spotter's pipeline, backend ingestion takes in activated requests (the audio a device sends after it wakes), consented diagnostic clips, crowdsourced recordings, synthetic data, and logged device interactions that pass validation, for serving and training; always-on audio that never triggers the wake word stays on the device. Format normalization and segmentation into consistent durations run as an ETL stage before storage in training-optimized formats, while augmentation stays late-bound in the loader, where ELT's flexibility pays off, and unparsable captures route to the error-handling path of @sec-data-engineering-reliability-graceful-degradation-f83d.
 
@@ -3038,7 +3055,7 @@ class KSTest:
     sample_sizes_math = fmt_math(f"\\DriftTestSampleSize_0 = \\DriftTestSampleSize_t = {n_train}")
 ```
 
-Schema and latency alerts expose structural and timing failures, but a shift in a continuous quantity needs a statistical comparison with the training baseline. Tracking statistical properties\index{Data quality!statistical monitoring} captures whether serving data continues to reflect the training distribution. Rather than merely checking that individual values fall within predefined ranges, production systems maintain rolling statistics across operational windows. For continuous quantities such as a clip's loudness or signal-to-noise ratio, the monitoring harness computes rolling empirical distribution functions, using nonparametric evaluations like the Kolmogorov-Smirnov test[^fn-ks-test-drift] to detect when serving inputs diverge from the training baseline. Napkin math \ref{nbk-data-engineering-detecting-drift-with-k-s-test} works one example.
+Schema and latency alerts expose structural and timing failures, but a shift in a continuous quantity needs a statistical comparison with the training baseline. Tracking statistical properties\index{Data quality!statistical monitoring} captures whether serving data continues to reflect the training distribution. Rather than merely checking that individual values fall within predefined ranges, production systems maintain rolling statistics across operational windows. For continuous quantities such as a clip's loudness or signal-to-noise ratio, the monitoring harness computes rolling empirical distribution functions, using nonparametric evaluations like the Kolmogorov-Smirnov test[^fn-ks-test-drift] to detect when serving inputs diverge from the training baseline. Napkin math \ref{nbk-data-engineering-detecting-drift-with-k-s-test} applies the test to clip loudness, where the sample sizes set how large a gap between the two distributions counts as drift.
 
 [^fn-ks-test-drift]: **Kolmogorov-Smirnov (K-S) test**\index{Kolmogorov-Smirnov test!drift detection}: A nonparametric test that measures the maximum distance between two empirical cumulative distribution functions without assuming a parametric distribution family [@berger2014kolmogorov]. In ML pipelines, the K-S test is commonly used as a univariate continuous-feature drift detector, with thresholds such as `{python} KSTest.alert_math` serving as investigation triggers rather than universal failure rules. Discrete and categorical variables require tests and calibrations appropriate to their distributions.
 
@@ -3099,7 +3116,7 @@ A dataset can be mechanically perfect (no nulls, correct types) but semantically
 
 :::
 
-Once validation becomes code, expectation suites become versioned artifacts alongside training code. When training code changes, expectation updates keep data contracts evolving with it. This coupling reduces the risk of silent divergence where code assumes data properties that the upstream pipeline no longer provides; @lst-data-expectations demonstrates this pattern by defining explicit constraints on column ranges, nullability, uniqueness, and categorical sets.
+An age-range check would accept every record in the default-value failure, so the suite also needs a check on the distribution of ages across the batch. Both kinds of checks become versioned artifacts alongside training code. When training code changes, expectation updates keep data contracts evolving with it. This coupling reduces the risk of silent divergence where code assumes data properties that the upstream pipeline no longer provides; @lst-data-expectations demonstrates this pattern by defining explicit constraints on column ranges, nullability, uniqueness, and categorical sets.
 
 ::: {#lst-data-expectations lst-cap="**Data Quality Assertions**: A Great Expectations suite checks age range, identifier presence and uniqueness, and allowed country codes, then raises an error when validation fails."}
 
@@ -3155,7 +3172,7 @@ if not results.success:
 
 :::
 
-These checks catch many schema-level production data issues before they reach training, including missing values, invalid ranges, type errors, and contract violations. Rejecting bad records, however, is only half of the boundary's job; the pipeline itself must also stay up when upstream dependencies fail or formats shift mid-run.
+These checks catch many schema-level production data issues before they reach training, including missing identifiers, out-of-range values, duplicate identifiers, and unexpected category codes. Rejecting bad records, however, is only half of the boundary's job; the pipeline itself must also stay up when upstream dependencies fail or formats shift mid-run.
 
 ### Reliability through graceful degradation {#sec-data-engineering-reliability-graceful-degradation-f83d}
 
@@ -3163,7 +3180,7 @@ While validation enforces the quality pillar on individual records, the reliabil
 
 Three kinds of fault recur in ingestion pipelines. Format and encoding drift, such as that re-formatted date string, slips past type checks while breaking date-based feature logic. Schema evolution\index{Schema evolution!failures}[^fn-schema-evolution-skew] occurs when upstream producers add fields, rename columns, or re-type values without coordinating with downstream consumers. Resource exhaustion builds more slowly as data volume outgrows provisioned capacity and then causes jobs to fail during peak traffic. The defenses follow how a fault appears rather than what caused it. A brief upstream outage or a momentary capacity spike appears as transient errors, format drift and unannounced schema changes surface as individual records that fail processing, and an upstream service that stays down causes every call to it to fail.
 
-[^fn-schema-evolution-skew]: **Schema evolution**\index{Schema evolution!silent failure}: This failure mode arises from a lack of contract testing between upstream data producers and downstream ML consumers. While "loud" failures like a renamed column break explicit assumptions and cause immediate pipeline crashes, "silent" failures are more dangerous. A field changing type from integer to string can pass validation but corrupt feature logic without immediate detection.
+[^fn-schema-evolution-skew]: **Schema evolution**\index{Schema evolution!silent failure}: Incompatible changes of this kind slip through when no contract test links upstream data producers and downstream ML consumers. While "loud" failures like a renamed column break explicit assumptions and cause immediate pipeline crashes, "silent" failures are more dangerous. A field changing type from integer to string can pass a check that tests only whether the field is present, and then corrupt feature logic without immediate detection.
 
 Transient errors are retried with exponential backoff\index{Retry logic!exponential backoff} (waiting one second, then two, then four) so that retries do not flood a service that is trying to recover. Records that still fail after their retries go to a **dead-letter queue (DLQ)**\index{Dead-letter queue!definition}\index{Reliability!dead letter queues}, a side store that holds records that fail processing so they neither block the main pipeline nor disappear [@kleppmann2017designing]. Reviewing the queue regularly turns it from passive error storage into a source of diagnoses, because its contents reveal schema violations that indicate upstream changes, edge cases the model should handle, and data quality issues that need source system fixes. In the KWS pipeline, routing failed or unparsable audio captures to an analysis queue rather than discarding them exposes new hardware revisions whose audio arrives in an unexpected encoding or underrepresented acoustic conditions that need targeted collection in future model iterations.
 
@@ -3251,7 +3268,7 @@ A crowdsourced annotator mislabels a whispered "Alexa" as background noise, or t
 
 If data is the system's code, ground truth is its specification. Every later check of the trained model compares against it, so a labeling error does not stay in one stage; it redefines what counts as right. The specification also arrives late: a software project starts from its specification, whereas a data pipeline attaches ground truth only after ingestion, which is why a labeling error slips past every check that ran before it.
 
-[^fn-ground-truth-proxy]: **Ground truth**\index{Ground truth!proxy limitation}: From remote sensing, where orbital measurements are verified by sending a team to the physical location (the "ground") to establish the "truth." The etymology carries a systems warning: ML labels are proxies for reality, not reality itself. When a crowdsourced annotator labels an image as "cat," that label reflects the annotator's judgment, not an objective fact. Every downstream metric, including accuracy, is measured against this proxy, meaning label quality errors propagate silently into every evaluation of the model.
+[^fn-ground-truth-proxy]: **Ground truth**\index{Ground truth!proxy limitation}: In remote sensing, orbital measurements are verified by sending a team to the physical location (the "ground") to establish the "truth." The term carries a systems warning: ML labels are proxies for reality, not reality itself. When a crowdsourced annotator labels an image as "cat," that label reflects the annotator's judgment, not an objective fact. Every downstream measure of prediction quality, including accuracy, is computed against this proxy, meaning label quality errors propagate silently into every such evaluation of the model.
 
 Unlike automated transformations that can be parallelized across machines, labeling puts human judgment in the loop, so labels take unpredictable time and carry human mistakes. Disagreement between annotators can reflect genuine ambiguity in the input, unclear instructions, carelessness, or differences in expertise; the labeling system must separate and manage those causes rather than treating every disagreement as irreducible. The labeling infrastructure must therefore balance throughput, quality verification, cost, and provenance.
 
@@ -3317,7 +3334,7 @@ class SegmentationLabelScale:
 ```
 
 ::: {.column-margin}
-![](images/svg/vol1_data_engineering_margin_004.svg){width="100%" fig-alt="Vertical count ladder comparing about `{python} SegmentationLabelScale.mask_millions_str` million segmentation-mask labels against `{python} SegmentationLabelScale.box_entries_str` scalar bounding-box entries."}
+![](images/svg/vol1_data_engineering_margin_004.svg){width="100%" fig-alt="Two horizontal bars start at one on a logarithmic scale and compare about `{python} SegmentationLabelScale.mask_millions_str` million segmentation-mask labels with `{python} SegmentationLabelScale.box_entries_str` scalar bounding-box entries."}
 
 *Finer annotation granularity multiplies storage and processing scale.*
 :::
@@ -3560,7 +3577,7 @@ class TestSetLabelErrors:
     quickdraw_pct_str = fmt_percent(quickdraw, precision=1, style="prose")
 ```
 
-Benchmarks show how large that residue remains after careful curation. @Fig-test-set-label-errors reports the share of test-set labels that @northcutt2021pervasive found to be wrong in ten widely used datasets. About `{python} TestSetLabelErrors.imagenet_pct_str` of ImageNet validation labels are incorrect, CIFAR-100 carries a similar share, and the rate reaches `{python} TestSetLabelErrors.quickdraw_pct_str` for QuickDraw, whose labels came from a largely automated collection process. Audio fares better, but AudioSet still carries wrong labels, the same failure a crowdsourced wake-word corpus faces. These are the labels that rank published models, so an error rate of a few percent can reorder a leaderboard whose top entries differ by less than that.
+Benchmarks show how large that residue remains after careful curation. @Fig-test-set-label-errors reports the label error rates that @northcutt2021pervasive measured or estimated for ten widely used datasets, using test or validation data where designated and full datasets otherwise. About `{python} TestSetLabelErrors.imagenet_pct_str` of ImageNet validation labels are incorrect, CIFAR-100 carries a similar share, and the rate reaches `{python} TestSetLabelErrors.quickdraw_pct_str` for QuickDraw, whose labels came from a largely automated collection process. Audio fares better, but AudioSet still carries wrong labels, the same failure a crowdsourced wake-word corpus faces. These are the labels that rank published models, so an error rate of a few percent can reorder a leaderboard whose top entries differ by less than that.
 
 ::: {#fig-test-set-label-errors fig-env="figure" fig-pos="htb" fig-cap="**Label Errors in Benchmark Evaluation Sets**: Share of evaluation labels found to be wrong in ten widely used datasets, colored by modality. Solid bars count errors confirmed by human reviewers; hatched bars (QuickDraw and Amazon Reviews) extrapolate from a reviewed sample. ImageNet uses the ILSVRC 2012 validation set, and Caltech-256, QuickDraw, and Amazon Reviews reflect full-dataset audits because they lack canonical test splits. Data from @northcutt2021pervasive." fig-alt="Horizontal bar chart of label error percentages sorted from largest to smallest: QuickDraw `{python} TestSetLabelErrors.quickdraw_error_str` percent (hatched, estimated), CIFAR-100 `{python} TestSetLabelErrors.cifar100_error_str`, ImageNet validation `{python} TestSetLabelErrors.imagenet_error_str`, Amazon Reviews `{python} TestSetLabelErrors.amazon_error_str` (hatched, estimated), IMDB `{python} TestSetLabelErrors.imdb_error_str`, Caltech-256 `{python} TestSetLabelErrors.caltech256_error_str`, AudioSet `{python} TestSetLabelErrors.audioset_error_str`, 20news `{python} TestSetLabelErrors.news20_error_str`, CIFAR-10 `{python} TestSetLabelErrors.cifar10_error_str`, and MNIST `{python} TestSetLabelErrors.mnist_error_str`. Image datasets are blue, text green, and audio orange, and each bar is labeled with its percentage and error count."}
 
@@ -3600,7 +3617,7 @@ for _i, _r in enumerate(_rows):
 ax.set_yticks(range(len(_rows)))
 ax.set_yticklabels([r["dataset"] for r in _rows])
 ax.set_xlim(0, 15.2)
-ax.set_xlabel("Test-set labels found to be wrong (%)")
+ax.set_xlabel("Label error rate (%)")
 ax.legend(title="Modality", loc="lower right", fontsize=9, title_fontsize=9, frameon=True, framealpha=0.95)
 plt.show()
 plt.close()
@@ -3692,15 +3709,15 @@ Because each probability lies in $[0, 1]$, its logarithm is nonpositive (a class
 
 Pure human annotation is too slow and expensive for millions of examples, yet fully automated labeling is too unreliable for ambiguous or safety-critical cases. AI-assisted labeling\index{AI-assisted labeling!scalability} splits the work between the two: a model handles routine inputs or drafts preliminary labels, and human reviewers check the uncertain cases.
 
-When hand-labeling everything is too expensive, a pipeline can either cut the cost of direct labels or replace most of them (@fig-weak-supervision). Active learning cuts the cost: it keeps direct human labels but asks annotators only about the examples that would tell the model the most. Three alternatives to traditional supervision replace most direct labels instead. Semi-supervised learning\index{Semi-supervised learning!labeling efficiency} combines a small labeled set with structure in a larger unlabeled pool. Weak supervision[^fn-weak-supervision-cost] replaces hand labels on individual examples with programmatic rules written by domain experts. Transfer learning\index{Transfer learning!labeling alternative} starts from a model trained on a related task so fewer task-specific labels are needed. Each path changes what the pipeline pays for and what it must validate: whether the unlabeled pool matches the task, whether the labeling rules are accurate, or whether the pretrained representation transfers cleanly.
+When hand-labeling everything is too expensive, a pipeline can either cut the cost of direct labels or replace most of them (@fig-weak-supervision). Active learning cuts the cost: it keeps direct human labels but asks annotators only about the examples that would tell the model the most. Three alternatives to traditional supervision replace most direct labels instead. Semi-supervised learning\index{Semi-supervised learning!labeling efficiency} combines a small labeled set with structure in a larger unlabeled pool. Weak supervision[^fn-weak-supervision-cost] uses imperfect sources of labels, including nonexpert annotations, predictions from existing models, and programmatic rules written by domain experts. Transfer learning\index{Transfer learning!labeling alternative} starts from a model trained on a related task so fewer task-specific labels are needed. Each path changes what the pipeline pays for and what it must validate: whether the unlabeled pool matches the task, whether the labeling rules are accurate, or whether the pretrained representation transfers cleanly.
 
 ::: {.column-margin .margin-pointer}
 ↪ Semi-supervised and self-supervised learning, which draw training signal from unlabeled data, are developed in @sec-data-selection-learning-unlabeled-data-5c1e.
 :::
 
-[^fn-weak-supervision-cost]: **Weak supervision**\index{Weak supervision!cost trade-off}: A "data programming" paradigm that exchanges some manual annotation labor for the upfront effort of writing and validating programmatic labeling functions. Once written, a function can be applied cheaply at scale, but execution, conflict resolution, quality monitoring, and maintenance still incur cost; the useful comparison is workload-specific rather than literally zero marginal cost.
+[^fn-weak-supervision-cost]: **Weak supervision**\index{Weak supervision!cost trade-off}: Data programming, one form of weak supervision, exchanges some manual annotation labor for the upfront effort of writing and validating programmatic labeling functions. Once written, a function can be applied cheaply at scale, but execution, conflict resolution, quality monitoring, and maintenance still incur cost; the useful comparison is workload-specific rather than literally zero marginal cost.
 
-::: {#fig-weak-supervision fig-env="figure" fig-pos="htb" fig-cap="**AI-Augmented Labeling Decision Hierarchy**: A top-level question about obtaining labeled data branches into four paths: traditional supervision, semi-supervised learning, weak supervision, and transfer learning, with active learning as a cost-saving alternative. The branches distinguish where supervision comes from and what additional assumptions or pretrained artifacts the pipeline must validate. Adapted from @ratner2019weak." fig-alt="Hierarchical diagram with question about getting labeled data at top. Four branches: traditional supervision, semi supervised, weak supervision, and transfer learning. Active learning branches as cost-saving alternative."}
+::: {#fig-weak-supervision fig-env="figure" fig-pos="htb" fig-cap="**AI-Augmented Labeling Decision Hierarchy**: A top-level question about obtaining labeled data branches into four paths: traditional supervision, semi-supervised learning, weak supervision, and transfer learning, with active learning as a cost-saving alternative. The branches distinguish where supervision comes from and what additional assumptions or pretrained artifacts the pipeline must validate. Adapted from @ratner2019weak." fig-alt="Hierarchical diagram with question about getting labeled data at top. Four branches: traditional supervision, semi supervised, weak supervision, and transfer learning. Active learning branches from traditional supervision as a cost-saving alternative."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -3849,9 +3866,6 @@ When hand-labeling everything is too expensive, a pipeline can either cut the co
     \draw[-latex,Line] (2B4.east)--++(0:0.8)|-(3B\x);
   }
 
-  % Active-learning feedback into weak supervision
-  \draw[-latex,Line] (2B2)--++(270:1.0)--++(180:3.5)|-(B4.05);
-
   % Transfer learning to pretrained-model supervision
   \draw[-latex,Line] (B5.355)-|(2B5);
 
@@ -3951,7 +3965,7 @@ Keyword spotting sits at the automated end of that escalation. Generating millio
 
 At even `{python} KWSAutomatedLabelingScale.label_seconds_str` per label, manual annotation of that many examples would require approximately `{python} KWSAutomatedLabelingScale.label_hours_str`, roughly `{python} KWSAutomatedLabelingScale.label_years_str` of full-time effort, which makes it impractical. The pipeline staged in @fig-mswc circumvents this manual annotation bottleneck, using forced alignment\index{Forced alignment!speech labeling}\index{Speech recognition!forced alignment} [@mcauliffe2017montreal] over paired sentence audio and transcriptions to estimate word boundaries before slicing individual one-second keyword windows for classifier training.
 
-::: {#fig-mswc fig-env="figure" fig-pos="htb" fig-cap="**Multilingual Data Preparation**: Forced alignment and segmentation transform paired audio-text data into labeled `{python} KWSAutomatedLabelingScale.clip_word_str`-second segments, creating a large-scale corpus for training keyword spotting models across `{python} KWSAutomatedLabelingScale.languages_count_str`. This automated process enables scalable development of KWS systems by efficiently generating training examples from readily available read-speech resources such as Common Voice. Source: [@mazumder2021tinyml]." fig-alt="Flowchart illustrating multilingual speech data preparation: raw audio and text transcripts undergo forced alignment and word segmentation to produce labeled one-second audio clips for model training."}
+::: {#fig-mswc fig-env="figure" fig-pos="htb" fig-cap="**Multilingual Data Preparation**: Forced alignment and segmentation transform paired audio-text data into labeled `{python} KWSAutomatedLabelingScale.clip_word_str`-second segments, creating a large-scale corpus for training keyword spotting models across `{python} KWSAutomatedLabelingScale.languages_count_str`. In the lower panel, green boxes mark words kept as keywords, and white boxes mark words too short to keep. This automated process enables scalable development of KWS systems by efficiently generating training examples from readily available read-speech resources such as Common Voice. Source: [@mazumder2021tinyml]." fig-alt="Flowchart illustrating multilingual speech data preparation: raw audio and text transcripts undergo forced alignment and word segmentation to produce labeled one-second audio clips for model training."}
 
 ![](images/png/data_engineering_kws2.png)
 
@@ -4036,12 +4050,12 @@ If a training script standardizes features using the training set's mean and var
 ***Consistency imperative***\index{Consistency imperative!definition} requires equivalent transformation behavior and state across training and serving environments.
 
 1.  **Significance**: An unvalidated discrepancy between training and serving features can change the model's effective input and degrade prediction quality without a runtime error. Equivalent semantics, shared fitted state, and tested numerical tolerances therefore make preprocessing a stateful component of the model artifact itself.
-2.  **Distinction**: Unlike data quality, which focuses on the cleanliness of a single record, the consistency imperative focuses on the alignment of the entire transformation pipeline.
+2.  **Distinction**: Unlike data quality, which concerns whether the data itself is correct and representative, the consistency imperative focuses on the alignment of the entire transformation pipeline.
 3.  **Common pitfall**: A frequent misconception is that sharing code makes the two paths consistent. Identical code still diverges when each environment recomputes its own statistics, so consistency is a state synchronization problem.
 
 :::
 
-Violating the imperative produces training-serving skew silently, because the model still accepts a numerically valid vector computed under different rules, so neither exception tracking nor latency monitoring registers the failure [@sculley2015hidden; @baylor2017].
+Violating the imperative produces training-serving skew [@sculley2015hidden; @baylor2017].
 
 ::: {#dfn-model-serving-training-serving-skew .callout-definition title="Training-serving skew"}
 
@@ -4065,7 +4079,7 @@ The validation monitors in @sec-data-engineering-quality-validation-monitoring-4
 
 [^fn-data-drift-degradation]: **Statistical drift detection**\index{Data drift!degradation equation}: The means, variances, and quantiles tracked in quality monitoring are early-warning signals for the distance between the production and training distributions, the divergence term $\StatisticalDivergence$ of the degradation equation (@eq-degradation). A mean session length shifting from eight to 12 minutes over six months may indicate drift; a sudden drop to three minutes may indicate a collection fault. Outcome checks and source investigation are needed before choosing retraining or a source-system fix.
 
-Quality validation must enforce identical schemas and validation predicates across training and serving pipelines. While training environments can afford compute-intensive profiling passes over entire datasets, serving paths must execute lightweight assertion checks (such as type validation, range bounding, and required-field existence) within the request's latency budget. Mismatches between training-time validation and serving-time assertions allow corrupted inputs to reach the model undetected.
+Quality validation must enforce identical schemas and validation predicates on the inputs that training and serving share. While training environments can afford compute-intensive profiling passes over entire datasets, serving paths must execute lightweight assertion checks (such as type validation, range bounding, and required-field existence) within the request's latency budget. Mismatches between training-time validation and serving-time assertions allow corrupted inputs to reach the model undetected.
 
 ::: {.column-margin .margin-pointer}
 ↪ The cost of training-serving skew and the shared feature libraries and schema validation tests that enforce training-serving parity are developed in @sec-ml-operations-principle-3-consistency-imperative-a292.
@@ -4073,7 +4087,7 @@ Quality validation must enforce identical schemas and validation predicates acro
 
 Transformation techniques\index{Data!transformation, techniques} convert data from its raw form into a model-ready representation, but the systems risk lies in the parameters those transformations learn. Common transformation tasks include normalization\index{Normalization!feature scaling} and standardization\index{Standardization!feature scaling}, which scale numerical features to a common range or distribution. For example, square footage and room count may differ greatly in scale; normalization places them on comparable numerical ranges, though their influence still depends on the model and learned parameters [@bishop2006pattern]. Maintaining training-serving consistency requires that normalization parameters\index{Normalization!parameter persistence} computed on training data be stored and applied identically during serving. Operationally, these parameters must be persisted alongside the model itself and loaded during serving initialization.
 
-Preprocessing parameters fall under the same split-boundary rule as the data itself (@sec-data-engineering-data-engineering-dataset-compilation-0496). If the mean and variance, or a category vocabulary, are fitted on the entire dataset before it is split, statistics of the test examples flow into the transformation the model trains through, and the test score no longer measures generalization to unseen data. The pipeline therefore fits every transformation parameter on the training split alone and applies the frozen result to validation, test, and serving inputs. Example \ref{exmp-data-engineering-data-leakage} shows how violating either the group-split rule or the train-only fitting boundary inflates offline KWS accuracy into a false pass.
+Preprocessing parameters fall under the same split-boundary rule as the data itself (@sec-data-engineering-dataset-as-build). If the mean and variance, or a category vocabulary, are fitted on the entire dataset before it is split, statistics of the test examples flow into the transformation the model trains through, and the test score no longer measures generalization to unseen data. The pipeline therefore fits every such parameter on the training split alone and applies the frozen result to validation, test, and serving inputs. Example \ref{exmp-data-engineering-data-leakage} shows how violating the group-split rule and the train-only fitting boundary inflates the offline KWS detection rate into a false pass.
 
 ```{python}
 #| echo: false
@@ -4439,9 +4453,9 @@ For every recording that passes those screens, feature extraction must convert r
 
 MFCCs reach that compactness in two steps, after a short-time Fourier transform (STFT) measures how much energy each short window of audio carries at each frequency. Mel-frequency analysis pools those measurements into a few dozen bands spaced the way human hearing resolves pitch, and a final transform compresses the band energies into `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` to `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` coefficients. Each step has parameters, such as the window length, the number of bands, and the number of coefficients, that the device must reproduce exactly. For edge devices, this pipeline replaces each window's `{python} MfccFrameSamples.samples_per_frame_str` with 13 to 40 coefficients, so audio feature frames fit inside the small preprocessing-state budget that an always-on coprocessor sets aside beside its model.
 
-[^fn-spectrogram-audio-representation]: **Spectrogram**\index{Spectrogram!audio representation}: The short-time Fourier transform (STFT) computes this 2D representation by converting the one-dimensional waveform into a time-frequency image. This representation lets image-style ML models process audio, but it also creates a rigid dependency: a mismatch in STFT parameters (for example, a 25 ms vs. 30 ms window) changes the feature representation between training and serving and can degrade performance.
+[^fn-spectrogram-audio-representation]: **Spectrogram**\index{Spectrogram!audio representation}: Taking the squared magnitude of the short-time Fourier transform (STFT) converts the one-dimensional waveform into this 2D representation, a time-frequency image of signal power. This representation lets image-style ML models process audio, but it also creates a rigid dependency: a mismatch in STFT parameters (for example, a 25 ms vs. 30 ms window) changes the feature representation between training and serving and can degrade performance.
 
-::: {#fig-spectrogram-example fig-env="figure" fig-pos="t!" fig-cap="**Audio Feature Representations**: Three illustrative views show an audio waveform, its time-frequency spectrogram, and a compact MFCC approximation. The spectrogram encodes time, frequency, and signal power; the bottom panel arranges a smaller set of coefficients over time." fig-alt="Three stacked plots: a raw audio waveform (amplitude vs. time) at top, its spectrogram (frequency vs. time with power in dB as color) in the middle, and an MFCC approximation at bottom."}
+::: {#fig-spectrogram-example fig-env="figure" fig-pos="t!" fig-cap="**Audio Feature Representations**: Three illustrative views show a steady 500 Hz test tone in background noise as an audio waveform, a time-frequency spectrogram, and a compact MFCC approximation. The spectrogram encodes time, frequency, and signal power; the bottom panel arranges a smaller set of coefficients over time." fig-alt="Three stacked plots share a time axis from 0 to 2 seconds. They show a raw audio waveform (amplitude vs. time) at top, its spectrogram (frequency vs. time with power in dB as color) in the middle, and an MFCC approximation at bottom."}
 
 ![](images/png/kws_spectrogram.png){width=92%}
 
@@ -4459,7 +4473,7 @@ In practice, production systems combine both approaches\index{Feature Computatio
 
 Consistency and placement settle what a transformation produces and where it runs, which serves the quality pillar; the reliability pillar\index{Reliability!idempotency} asks whether that transformation can safely run again after a crash. If a processing stage appends transformed records to a target table and a worker fails after writing its output but before acknowledging completion, the automatic retry runs the job a second time and writes duplicate records into the training set. **Idempotency**\index{Idempotency!definition}[^fn-idempotency-retry-safety] prevents that corruption by ensuring that applying an operation repeatedly has the same effect as applying it once. This property matters whenever jobs retry after node failures, engineers reprocess historical data to fix a bug, or the same records flow through multiple paths. Determinism is a related but distinct requirement: identical inputs and captured state should produce identical outputs.
 
-[^fn-idempotency-retry-safety]: **Idempotency**\index{Idempotency!retry safety}: From Latin *idem* ("the same") + *potens* ("having power"), literally "having the same power when applied again." In ML pipelines, idempotency enables safe retries after partial failures: a nonidempotent operation (for example, appending to a log) creates duplicates on retry. An idempotent operation leaves the same resulting state after one application or repeated applications.
+[^fn-idempotency-retry-safety]: **Idempotency**\index{Idempotency!retry safety}: From Latin *idem* ("the same") + *potens* ("having power"), literally "having the same power when applied again." The mathematician Benjamin Peirce introduced the term in 1870 for an algebraic element that equals its own square, the same property that data systems require of a repeated operation.
 
 In state-machine terms, an operation $\StateOperation$ is idempotent if $\StateOperation(\StateOperation(\StoredSystemState)) = \StateOperation(\StoredSystemState)$. In storage systems, setting a register to an absolute value ($\StoredSystemState\leftarrow 1$) is idempotent, whereas incrementing a counter ($\StoredSystemState\leftarrow \StoredSystemState+ 1$) or appending a row to an unkeyed log is not: each re-execution mutates system state. Distributed data pipelines execute across preemptible workers and unreliable networks where timeouts and node crashes trigger automatic retries. Rather than appending blindly, an idempotent pipeline enforces write semantics such as deterministic keyed upserts (insert if absent, overwrite if present) or atomic directory swaps, ensuring that repeated job attempts converge to the identical final dataset.
 
@@ -4499,8 +4513,6 @@ On the offline side of that pair, time-travel queries\index{Time travel!feature 
 
 Feature stores enforce point-in-time correctness using an **as-of join**\index{As-of join!definition}\index{As-of join!point-in-time correctness} (temporal join): for every observation at timestamp $\ObservationTimestamp$, the retrieval engine joins the most recent feature record whose update timestamp satisfies $\FeatureUpdateTimestamp\le \ObservationTimestamp$. Here $\FeatureUpdateTimestamp$ must record when the feature value became available in the store rather than merely when the underlying real-world event occurred. If a user action occurred before $\ObservationTimestamp$ but arrived late over the network or entered through a later backfill, the live serving path at $\ObservationTimestamp$ could not see it. Excluding records that were not yet ingested at $\ObservationTimestamp$ ensures that timestamp ordering prevents both training-serving skew and future-information leakage across the upstream feature tables.
 
-Every processing choice in this section, from cleaning and scaling to placement, idempotency, and feature retrieval, leaves derived state that downstream training depends on. Whether features are computed in a loader, materialized in storage, or served from a feature store, those choices remain ephemeral until the build pins them into a single, immutable artifact.
-
 ::: {#chk-data-engineering-defensive-processing .callout-checkpoint title="Defensive processing"}
 
 Training-serving skew is a common cause of silent production degradation.
@@ -4511,6 +4523,8 @@ Training-serving skew is a common cause of silent production degradation.
 - [ ] **Data leakage**: Can you identify the three main leakage paths across a split boundary—group-correlated records, pre-split preprocessing fits, and temporal look-ahead joins—and name the pipeline control that blocks each one?
 
 :::
+
+Every processing choice in this section, from cleaning and scaling to placement, idempotency, and feature retrieval, leaves derived state that downstream training depends on. Whether features are computed in a loader, materialized in storage, or served from a feature store, those choices remain ephemeral until the build pins them into a single, immutable artifact.
 
 ::: {.quiz type="mcq" answer="B"}
 Training and serving share identical normalization code, but serving recomputes the mean and variance on each incoming batch. What results?
@@ -4561,7 +4575,7 @@ Each record's fields capture local provenance, while the release manifest ties t
 
 The last row of @tbl-data-engineering-kws-record, the feature configuration, exists because recording the raw audio file and label is not enough if a later change to the MFCC window function leaves the team guessing which window the shipped model trained on. Governance, the fourth pillar, closes that gap by tracking what transformations were applied, when they ran, which version of processing code executed, and what parameters were used. This **transformation lineage**\index{Transformation lineage!definition}\index{Reproducibility!lineage} is the processing part of **data lineage**\index{Data lineage!definition}\index{Data lineage!transformation tracking}, the recorded trail that links each dataset, feature, and model to the sources, code, and parameters that produced it.[^fn-data-lineage-forensics] Transformation lineage supports reproducibility, debugging, auditability, and iterative improvement when transformation bugs surface. It can supply evidence for documentation or compliance workflows, but lineage alone does not explain a model's decision or establish regulatory compliance.
 
-[^fn-data-lineage-forensics]: **Data lineage**\index{Data lineage!debugging and compliance}: When a model produces an erroneous or discriminatory prediction, lineage helps engineers determine whether the contributing problem originated in raw data, feature computation, training, or serving. The resulting trace can support incident investigation and jurisdiction-specific documentation duties, but its usefulness depends on complete instrumentation and retained history; it does not guarantee an explanation of model behavior.
+[^fn-data-lineage-forensics]: **Data lineage**\index{Data lineage!debugging and compliance}: A trace can identify the recording and feature code behind a prediction yet still leave its cause unresolved. If the pipeline recorded the code version but discarded the fitted normalization parameters, investigators cannot reconstruct the exact input the model received. Each missing link limits which explanations they can test.
 
 That trail starts with transformation versioning\index{Transformation versioning!reproducibility}, which records which version of the processing code produced each dataset. Whenever engineers change the transformation logic to fix a bug, add features, or improve quality, the version number increments, and tagging datasets with that version identifies every table or shard that must be reprocessed after a fix. Each dataset also records the Git commit hash of the code that created it. The hash alone is not enough, because identical source code can still produce slightly different floating-point outputs across different NumPy releases, runtime environment variables, or CPU instruction sets. A container image\index{Containerization!reproducible environments} stored alongside it freezes the code, dependencies, and system libraries in one immutable environment.
 
@@ -4577,7 +4591,7 @@ Lineage records how a dataset was built, but reproducing or comparing two runs a
 
 File-level versioning engines like DVC (Data Version Control)\index{DVC!git semantics} provide this link by pairing Git with content-addressed remote storage [@dvc]. Git tracks small text pointer files (`.dvc`) containing cryptographic hashes, while DVC synchronizes the underlying binary dataset to object storage (@lst-dvc-workflow). Checking out an earlier Git commit restores the historical pointers; the paired DVC retrieval step shown in the listing restores the dataset contents matched to that code state.
 
-::: {#lst-dvc-workflow lst-cap="**DVC Workflow**: DVC brings Git-like semantics to data versioning. DVC tracks large data files alongside code commits, enabling exact reproduction of any historical training dataset through paired `git checkout` and `dvc checkout` commands."}
+::: {#lst-dvc-workflow lst-cap="**DVC Workflow**: DVC brings Git-like semantics to data versioning. DVC tracks large data files alongside code commits, enabling exact reproduction of any historical training dataset through paired `git checkout` and `dvc pull` commands."}
 
 ```{.bash}
 # Add data to version control
@@ -4588,7 +4602,7 @@ dvc push  # Upload to remote storage
 
 # Later: retrieve exact data for any historical commit
 git checkout abc123
-dvc checkout  # Restores exact data from that commit
+dvc pull  # Fetches and restores the data of that commit
 ```
 
 :::
@@ -4599,15 +4613,15 @@ While file-level versioning suits bulk artifacts like images and audio, tabular 
 
 ```{.sql}
 -- Query data as it existed on a specific date
-SELECT * FROM training_data TIMESTAMP AS OF '2024-01-15'
+SELECT * FROM training_data TIMESTAMP AS OF '2024-01-15';
 
 -- Or by version number for programmatic access
-SELECT * FROM training_data VERSION AS OF 47
+SELECT * FROM training_data VERSION AS OF 47;
 ```
 
 :::
 
-Two production components work with these versioning engines to complete end-to-end reproducibility. Feature store point-in-time retrieval\index{Feature store!point-in-time retrieval} evaluates features as they existed at the observation timestamp, preventing the leakage from future observations described in @sec-data-engineering-data-engineering-dataset-compilation-0496. A model registry\index{Model registry!data artifacts}\index{Model registry!provenance tracking} records the lineage manifest for each deployed model: Git commit SHA, data version ID, training configuration, and evaluation metrics. In the keyword spotter's regression, this audit trail turns an open-ended debugging investigation into a set of controlled snapshot comparisons.
+Two production components work with these versioning engines to complete end-to-end reproducibility. Feature store point-in-time retrieval\index{Feature store!point-in-time retrieval} evaluates features as they existed at the observation timestamp, preventing the leakage from future observations described in @sec-data-engineering-dataset-as-build. A model registry\index{Model registry!data artifacts}\index{Model registry!provenance tracking} records the lineage manifest for each deployed model: Git commit SHA, data version ID, training configuration, and evaluation metrics. When a keyword-spotting release regresses, this audit trail turns an open-ended debugging investigation into a set of controlled snapshot comparisons.
 
 ::: {.column-margin .margin-pointer}
 ↪ How the model registry promotes, holds, or rolls back the exact artifact that was evaluated is developed in @sec-ml-operations-versioning-lineage-b1cf.
@@ -4642,7 +4656,7 @@ It must freeze the software environment and record the processor type, because l
 :::
 :::
 
-## Physics of Data {#sec-data-engineering-physics-data-cdcb}
+## The Cost of Data Movement {#sec-data-engineering-physics-data-cdcb}
 
 Source code is small enough to move freely, whereas a dataset has physical mass. Bandwidth limits and egress tariffs make shipping large datasets expensive, which gives rise to data gravity (principle \ref{pri-data-gravity}, @sec-ml-systems-cloud-infrastructure-scale-f0b1; transfer-time calculations in @sec-appdx-data-foundations-napkin-math-physics-data-gravity-9ae0). Lakehouse architectures[^fn-lakehouse-data-gravity] [@zaharia2021lakehouse] therefore execute queries and feature pipelines directly against shared object storage rather than copying raw corpora repeatedly. Removing redundant or uninformative records early shrinks that byte volume before delivery, while measuring each sample's learning value per unit of training compute belongs to data selection (@sec-data-selection-informationcompute-ratio-8c0b). Inside a training node, the same physical mass appears as a flow-rate problem: whether storage and host preprocessing can deliver bytes as fast as the accelerator consumes them.
 
@@ -4765,7 +4779,7 @@ For the released dataset, these physical costs come due in delivery: every train
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: PHYSICS OF DATA
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Physics of Data".
+# │ Context: Self-check questions that close "The Cost of Data Movement".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
@@ -5274,13 +5288,13 @@ ML systems use tiered storage because no single tier is both cheap and fast (@tb
 \renewcommand{\arraystretch}{1.45}
 ```
 
-| **Storage Tier**                         |                 **Cost (\$/TB/month)**                 |                    **Sequential Read** **Throughput**                   |             **Random Read** **Latency**             | **Typical ML Use Case**                       |
-|:-----------------------------------------|:------------------------------------------------------:|:-----------------------------------------------------------------------:|:---------------------------------------------------:|:----------------------------------------------|
-| **NVMe SSD (local)**                     |  `{python} KWSStorageEconomics.nvme_price_range_str`   |        `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str`        | `{python} KWSStorageEconomics.latency_range_str` μs | Training data loading, active feature serving |
-| **Object Storage (S3, GCS)**             |   `{python} KWSStorageEconomics.object_price_str`–25   | `{python} KWSStorageEconomics.stream_min_str`–500 MB/s (per connection) |                       10–50 ms                      | Data lake raw storage, model artifacts        |
-| **Data Warehouse (BigQuery, Redshift)**  |                        \$20–40                         |                         1–5 GB/s (columnar scan)                        |              100–500 ms (query startup)             | Training data queries, feature engineering    |
-| **In-Memory Cache (Redis, Memcached)**   |                       \$500–1000                       |                                20–50 GB/s                               |                       1–10 μs                       | Online feature serving, real-time inference   |
-| **Archival Storage (Glacier, Nearline)** | `{python} KWSStorageEconomics.archive_price_range_str` |                      10–50 MB/s  (after retrieval)                      |                  Hours (retrieval)                  | Historical retention, compliance archives     |
+| **Storage Tier**                                                   |                 **Cost (\$/TB/month)**                 |                    **Sequential Read** **Throughput**                   |             **Random Read** **Latency**             | **Typical ML Use Case**                       |
+|:-------------------------------------------------------------------|:------------------------------------------------------:|:-----------------------------------------------------------------------:|:---------------------------------------------------:|:----------------------------------------------|
+| **NVMe SSD (local)**                                               |  `{python} KWSStorageEconomics.nvme_price_range_str`   |        `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str`        | `{python} KWSStorageEconomics.latency_range_str` μs | Training data loading, active feature serving |
+| **Object Storage (S3, GCS)**                                       |   `{python} KWSStorageEconomics.object_price_str`–25   | `{python} KWSStorageEconomics.stream_min_str`–500 MB/s (per connection) |                       10–50 ms                      | Data lake raw storage, model artifacts        |
+| **Data Warehouse (BigQuery, Redshift)**                            |                        \$20–40                         |                         1–5 GB/s (columnar scan)                        |              100–500 ms (query startup)             | Training data queries, feature engineering    |
+| **In-Memory Cache (Redis, Memcached)**                             |                       \$500–1000                       |                                20–50 GB/s                               |             1–10 μs (excluding network)             | Online feature serving, real-time inference   |
+| **Archival Storage (S3 Glacier Flexible Retrieval, Deep Archive)** | `{python} KWSStorageEconomics.archive_price_range_str` |                      10–50 MB/s  (after retrieval)                      |                  Hours (retrieval)                  | Historical retention, compliance archives     |
 
 : **Illustrative Storage Cost-Performance Trade-Offs (2024)**: These planning ranges vary by provider, region, configuration, and workload. Training data loading requires high-throughput sequential access. Online serving needs low-latency random reads, while archival storage prioritizes cost over access speed for compliance and historical data. {#tbl-storage-performance tbl-colwidths="[26,15,19,19,21]"}
 
@@ -5288,7 +5302,7 @@ ML systems use tiered storage because no single tier is both cheap and fast (@tb
 \endgroup
 ```
 
-[^fn-nvme-gpu-utilization]: **NVMe (Non-Volatile Memory Express)**\index{NVMe!GPU utilization}: A storage protocol designed for solid-state drives, delivering `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str` sequential throughput and microsecond-scale latency. The contrast with SATA SSD (`{python} KWSStorageEconomics.sata_bw_mb_per_s_str`) is a `{python} KWSStorageEconomics.nvme_over_sata_mult_str` bandwidth gap that can bottleneck a training pipeline when storage service time exceeds compute time.
+[^fn-nvme-gpu-utilization]: **NVMe (Non-Volatile Memory Express)**\index{NVMe!GPU utilization}: A storage protocol designed for solid-state drives, delivering `{python} KWSStorageEconomics.nvme_bw_range_gb_per_s_str` sequential throughput and microsecond-scale latency. The contrast with a Serial ATA (SATA) SSD (`{python} KWSStorageEconomics.sata_bw_mb_per_s_str`) is a `{python} KWSStorageEconomics.nvme_over_sata_mult_str` bandwidth gap that can bottleneck a training pipeline when storage service time exceeds compute time.
 
 ```{python}
 #| echo: false
@@ -5652,7 +5666,10 @@ gpu_limit = DataloaderStats.gpu_limit_img_sec
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 ax.plot(workers, cpu_throughput, 'o-', color=COLORS['BlueLine'], label='DataLoader (CPU)')
 ax.axhline(gpu_limit, linestyle='--', color=COLORS['RedLine'], label='GPU Capacity')
-ax.fill_between(workers, 0, np.minimum(cpu_throughput, gpu_limit), color=COLORS['BlueL'], alpha=0.2)
+crossing = gpu_limit / DataloaderStats.worker_img_sec
+shade_workers = np.union1d(workers, [crossing])
+shade_cpu = np.interp(shade_workers, workers, cpu_throughput)
+ax.fill_between(shade_workers, 0, np.minimum(shade_cpu, gpu_limit), color=COLORS['BlueL'], alpha=0.2)
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
 ax.text(
@@ -5686,7 +5703,7 @@ plt.close()
 
 With a separate worker pool for each accelerator, eight accelerators require `{python} DataloaderStats.worker_ratio_word_str` times as many workers as one at the same per-worker rate. A shared pool can use fewer workers because it rounds up once for the combined demand. Either arrangement requires enough host capacity. The CPU throughput curve in @fig-dataloader-choke-point flattens just above the demand of one accelerator. Adding workers on that host cannot supply all eight.
 
-Asynchronous prefetching can hide preparation time behind computation, but it cannot raise the host's sustained decode rate. Moreover, parallelizing host workers obeys Amdahl's law: whenever unpartitionable stages such as sequential decompression or metadata lock acquisition stay serial, adding worker processes yields diminishing returns, so removing serial I/O takes precedence over launching more workers (@sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28). More host cores or dedicated image decoders can raise that rate. Once decoding keeps up, storage bandwidth can again limit throughput, and reducing the bytes per sample can help.
+Asynchronous prefetching can hide preparation time behind computation, but it cannot raise the host's sustained decode rate. More host cores or dedicated image decoders can raise that rate, although adding workers obeys Amdahl's law: whenever unpartitionable stages such as sequential decompression or metadata lock acquisition stay serial, more worker processes yield diminishing returns, so removing serial I/O takes precedence over launching more workers (@sec-hardware-acceleration-end-to-end-speedup-limit). Once decoding keeps up, storage bandwidth can again limit throughput, and reducing the bytes per sample can help.
 
 ::: {.column-margin .margin-pointer}
 ↪ How asynchronous prefetching and overlapping pipeline stages hide host preparation latency behind accelerator compute is developed in @sec-model-training-data-prefetching-pipeline-overlapping-e984.
@@ -5696,9 +5713,9 @@ Asynchronous prefetching can hide preparation time behind computation, but it ca
 
 Scanning a `{python} FormatEfficiency.total_cols_str`-column CSV file when the model uses only `{python} FormatEfficiency.needed_cols_str` columns wastes `{python} FormatEfficiency.wasted_fifths_str`-fifths of disk bandwidth on unused text, and opening millions of individual `{python} FeedingProblem.compressed_image_kb_str` JPEG files spends more time on filesystem seeks than on transferring bytes. File format sets the byte count and access pattern, so format selection directly scales the data term $\left(\frac{\DataVolume}{\Bandwidth}\right)$ of the iron law—and lets a single server stream multi-terabyte corpora out-of-core from disk without cluster coordination. Columnar formats like Parquet\index{Parquet!columnar format}[^fn-parquet-columnar-io] excel for tabular features by allowing column projection and pushdown filtering, whereas shard-based sequential formats like WebDataset\index{WebDataset!sequential sharding} or TFRecord\index{TFRecord!sequential sharding} pack millions of small binary objects (such as images or audio) into contiguous sequential streams. This sharding eliminates random disk seek overhead ($\Latency$), turning slow random I/O into sustained sequential storage throughput ($\StorageBandwidth$).
 
-[^fn-parquet-columnar-io]: **Parquet**\index{Parquet!I/O reduction}: A columnar storage format that organizes data by column, not by row. Where a CSV reader must parse every row in full to reach a few columns, a Parquet reader loads only the columns a computation needs. The resulting I/O reduction depends on the selected columns, encoding, compression, and workload.
+[^fn-parquet-columnar-io]: **Parquet**\index{Parquet!I/O reduction}: A columnar storage format that organizes data by column, not by row. A file is divided into row groups, and each group usually records the minimum and maximum value of every column. Pushdown filtering uses those statistics to skip any row group that cannot contain a matching record, so a filtered read avoids rows as well as columns. The resulting I/O reduction depends on the selected columns, encoding, compression, and workload.
 
-The price is shuffling. Records within a shard arrive in order, so loaders approximate a random order by shuffling the shard list and mixing records in a buffer, and too small a buffer feeds the model correlated batches. Redesigning the format and the loader together pays off at the scale of this chapter's lighthouse. One such system trains ResNet-50 on ImageNet to 75 percent accuracy in about 20 minutes on a single machine [@leclerc2023ffcv]. Quantifying the effect of format choice as *format efficiency* $(\FormatEfficiency)$ provides a multiplier on effective bandwidth.
+The price is shuffling. Records within a shard arrive in order, so loaders approximate a random order by shuffling the shard list and mixing records in a buffer, and too small a buffer feeds the model correlated batches. Redesigning the format and the loader together pays off at the scale of this chapter's lighthouse. One such system trains ResNet-50 on ImageNet to 75 percent accuracy in about 20 minutes on a single machine [@leclerc2023ffcv]. For a tabular scan that needs only a few columns, *format efficiency* $(\FormatEfficiency)$ quantifies the effect of format choice as the multiplier that converts physical bandwidth into effective bandwidth.
 
 ::: {#nbk-data-engineering-format-efficiency .callout-notebook title="Format efficiency"}
 
@@ -5784,7 +5801,7 @@ Partitioning strategies interact directly with distributed training. Range parti
 
 In multi-accelerator training, partition skew creates stragglers. If seven workers in an eight-accelerator job finish loading their batch in 12 ms but one worker reads from an oversized partition and takes 180 ms, that single slow worker, a straggler, holds up the whole job, because every worker must finish its batch before the next training step begins. Balanced partitioning that matches worker read budgets therefore keeps accelerator efficiency high.
 
-Format, compression, and partitioning complete the delivery path by cutting the bytes each sample costs to move and keeping worker shards balanced. With a storage tier sized for the accelerator, the host matched to its rate, and bytes per sample reduced, both scenarios now have every stage of the pipeline in place, and each can be checked against the targets it started with.
+Format, compression, and partitioning complete the delivery path by cutting the bytes each sample costs to move and keeping worker shards balanced. With a storage tier sized for the accelerator, the host matched to its rate, and bytes per sample reduced, the image delivery path meets its throughput target. The keyword-spotting pipeline can now be checked against its deployment targets.
 
 ::: {.quiz type="mcq" answer="C"}
 A recommendation service fetches one user's feature vector per request under a tight latency target. Which storage system fits this access pattern?
@@ -5811,15 +5828,15 @@ No. With full overlap, throughput is the minimum of the compute rate and the dat
 :::
 :::
 
-## Accepting the Pipeline {#sec-data-engineering-accepting-the-kws-pipeline}
+## Pipeline Acceptance Testing {#sec-data-engineering-accepting-the-kws-pipeline}
 
 A pipeline whose individual stages all run cleanly can still fail deployment if the trained keyword spotter misses its detection target, wakes too often on ordinary speech, or overruns the always-on island's memory when feature buffers and runtime state are added to the model weights. Evaluating the candidate design of @tbl-data-engineering-kws-configuration as a complete pipeline therefore begins with an explicit acceptance contract: the `{python} KWSDesignConstraints.kws_accuracy_target_pct_str` keyword detection target on the declared evaluation population, an expected rate of at most `{python} KWSDesignConstraints.kws_false_wake_month_str`, the `{python} KWSDesignConstraints.kws_memory_limit_design_kb_str` model limit, and the separate `{python} KWSScalabilityTargets.memory_limit_edge_kb_str` preprocessing-state budget, alongside the latency and power requirements of @sec-data-engineering-framework-application-keyword-spotting-case-study-c8e9. Model bytes alone cannot establish a device fit; peak feature buffers and runtime state must fit the device's total memory allocation.
 
 The false-wake target is a data requirement in its own right. Under a Poisson arrival model, if the true rate were three false wakes across the test window, the probability of observing zero false wakes by chance would be `{python} ListeningHours.zero_event_math`, or about `{python} ListeningHours.zero_event_pct_str`. Any higher true rate makes a zero count even less likely, so observing zero false wakes rules out, at `{python} ListeningHours.confidence_pct_str` confidence, every true rate of three or more false wakes across the window. The upper `{python} ListeningHours.confidence_pct_str` confidence bound on the true rate is therefore about three events divided by the hours listened, known as the zero-event rule of three [@hanley1983nothing]. Keeping that upper bound at or below one false wake per `{python} ListeningHours.hours_per_month_str`-hour month requires listening for `{python} ListeningHours.months_word_str` full months with zero false wakes, which takes about `{python} ListeningHours.hours_needed_str` of representative nonkeyword audio, or about `{python} ListeningHours.audio_gb_str` of recordings at `{python} ListeningHours.recording_rate_khz_str`. That requirement is as concrete as the label count. The allocation in napkin math \ref{nbk-data-engineering-optimizing-kws-design-space} never costed it, so the team must add an evaluation-collection line, because no amount of training data can stand in for these hours.
 
-To test the choice of `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` rather than `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` MFCC coefficients, both candidates use the same versioned speaker-separated data splits, label budget, and recorded training procedure. Each candidate packages its own fitted preprocessing state with its model. Validation data selects the detection threshold; a separate, untouched evaluation set then measures keyword recognition and false rejection, while representative nonkeyword streams measure false accepts per hour through the deployed detection path. The team fixes the required statistical confidence and listening duration before evaluation and accepts the false-wake claim only when the upper uncertainty bound, expressed over the same listening duration as the target, meets that target. Insufficient listening time leaves the claim unestablished even if no false wake occurs. Replaying fixed audio through the training and device preprocessing paths checks feature parity, and measurements on the target device establish peak memory, latency, and power.
+To test the choice of `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str` rather than `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str` MFCC coefficients, both candidates use the same versioned speaker-separated data splits, label budget, and recorded training procedure. Each candidate packages its own fitted preprocessing state with its model. Validation data selects each candidate's detection threshold and guides the choice between the two representations. Once that choice is fixed, a separate, untouched evaluation set measures keyword recognition and false rejection for the chosen candidate, while representative nonkeyword streams measure false accepts per hour through the deployed detection path. The team fixes the required statistical confidence and listening duration before evaluation and accepts the false-wake claim only when the upper uncertainty bound, expressed over the same listening duration as the target, meets that target. Insufficient listening time leaves the claim unestablished even if no false wake occurs. Replaying fixed audio through the training and device preprocessing paths checks feature parity, and measurements on the target device establish peak memory, latency, and power.
 
-The budget charges collection and review to the labeling allocation, and generation, retained versions, storage, and processing to their stated allocations. The labeling allocation buys only the `{python} BudgetAllocation.labeled_k_str` real examples; synthetic data must come out of the other allocations. If the `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient candidate meets every acceptance condition, the larger representation needs a measured quality benefit worth its added device cost. If the smaller candidate fails quality, the `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str`-coefficient alternative is acceptable only if it closes that gap while passing the same resource and cost checks. If neither passes, the team revises coverage, representation, or the product requirements and repeats validation; it cannot declare success from the design-space gains alone. The rest of the chapter assumes the `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient candidate passes.
+The budget charges collection and review of training examples to the labeling allocation, and generation, retained versions, storage, and processing to their stated allocations. Within the fixed budget, the team must fund evaluation recordings by reducing other spending. Any reduction in the labeling allocation reduces the number of training examples it buys at the assumed rate. The labeling allocation buys only the `{python} BudgetAllocation.labeled_k_str` real examples; synthetic data must come out of the other allocations. If the `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient candidate meets every acceptance condition, the larger representation needs a measured quality benefit worth its added device cost. If the smaller candidate fails quality on the validation data, the `{python} KWSDesignSpaceTradeoffs.alternative_mfcc_str`-coefficient alternative is acceptable only if it closes that gap while passing the same resource and cost checks. If neither passes, the team revises coverage, representation, or the product requirements and repeats validation; it cannot declare success from the design-space gains alone. The rest of the chapter assumes the `{python} KWSDesignSpaceTradeoffs.baseline_mfcc_str`-coefficient candidate passes.
 
 The ResNet-50 input pipeline must deliver prepared images as fast as the accelerator consumes them. With large sequential shards, the SATA solid-state drive can read about `{python} StorageBandwidth.sata_max_img_per_s_str` in compressed form, enough for the accelerator's sustained `{python} StorageBandwidth.sustained_img_per_s_str`. To accept the full pipeline, the team must verify that the host can decode, augment, and transfer batches to the accelerator at that rate during training. If faster kernels or a faster accelerator raise demand above the drive's sequential read rate, sustaining that gain also requires more storage bandwidth.
 
@@ -5891,7 +5908,7 @@ PSI illustrates how one such binned comparison is constructed, discretizing a co
 *Each drift type traces to the distribution component that shifted.*
 :::
 
-Because a single divergence score cannot show which part of the joint distribution moved, targeted detection and mitigation require decomposing drift into its constituent distribution components [@quinonero2009dataset]. The first case, **covariate shift**\index{Covariate shift!definition} [@shimodaira2000improving], changes the input distribution while preserving the relationship between features and labels: $\InputDistribution$ changes but $\ConditionalDistribution$ stays the same. The keyword spotter in the scenario above meets exactly this case. The words people say, and how they say them, have not changed, but audio from the new microphone has a different frequency response from anything in the training set. Detection therefore compares input feature distributions, using metrics such as PSI or KL divergence. Audio that never triggers the detector stays on the device, so for the keyword spotter the comparison runs on aggregate feature statistics the devices report, such as per-band energy histograms, rather than on the audio itself.
+Because a single divergence score cannot show which part of the joint distribution moved, targeted detection and mitigation require decomposing drift into its constituent distribution components [@quinonero2009dataset]. The first case, **covariate shift**\index{Covariate shift!definition} [@shimodaira2000improving], changes the input distribution while preserving the relationship between features and labels: $\InputDistribution$ changes but $\ConditionalDistribution$ stays the same. The microphone change illustrates covariate shift if the probability of a wake word given the observed audio features remains unchanged. The words people say, and how they say them, have not changed, but audio from the new microphone has a different frequency response from anything in the training set. Detection therefore compares input feature distributions, using metrics such as PSI or KL divergence. Audio that never triggers the detector stays on the device, so for the keyword spotter the comparison runs on aggregate feature statistics the devices report, such as per-band energy histograms, rather than on the audio itself.
 
 The second case, **label shift**\index{Label shift!definition}\index{Distribution shift!label shift} [@lipton2018detecting], changes the output distribution while preserving the relationship between labels and features: $\ProbabilityFunction(\ExampleLabel)$ changes but $\ProbabilityFunction(\ModelInput\mid \ExampleLabel)$ stays the same. Disease prevalence might change seasonally while symptoms remain consistent predictors of each disease. A recommendation system might see the same pattern when new product categories launch, changing the relative frequency of user preferences without altering what makes products appealing within each category. Detection can often begin without ground truth labels by tracking shifts in the model's prediction distribution.
 
@@ -5917,7 +5934,7 @@ The edge KWS failure contains four distinct categories of data debt. The silent 
 
 The first category is **documentation debt**\index{Documentation debt!definition}\index{Documentation debt!data provenance}: data provenance, column meanings, and collection parameters go unrecorded. When datasets omit datasheets or data cards [@gebru2021; @pushkarna2022], feature columns lack descriptions, and transformation steps stay undocumented, pipeline maintenance breaks down as soon as team members change. As @sambasivan2021 demonstrate, missing metadata and unrecorded collection practices trigger compounding data cascades across high-stakes systems. Downstream engineers must reverse-engineer feature meanings from old ingestion scripts, provenance audits fail compliance checks, and unstated assumptions, such as sensor dynamic ranges or unit conventions, cause silent prediction errors when upstream sensors change.
 
-The second category, **schema debt**\index{Schema debt!definition}\index{Schema debt!workarounds}, grows out of accumulated transformation workarounds and uncoordinated migrations. When upstream services change payload structures or field meanings, teams often apply local patches, such as regex string extraction or fallback NULL coercions, rather than updating data contracts at the producer boundary. Over time, these patches build brittle parsing layers full of version-conditional branches, duplicate timestamp parsers, and defensive type conversions. At the ingestion boundary, an unvalidated schema change can silently change the shape of the model's input, drop features, or map new category values onto codes the model has never seen. As the pipeline jungle analysis showed (@sec-data-engineering-data-cascades-systematic-foundations-matter-2efe), upstream contract violations often surface downstream as model convergence failures or serving anomalies.
+The second category, **schema debt**\index{Schema debt!definition}\index{Schema debt!workarounds}, grows out of accumulated transformation workarounds and uncoordinated migrations. When upstream services change payload structures or field meanings, teams often apply local patches, such as regex string extraction or fallback NULL coercions, rather than updating data contracts at the producer boundary. Over time, these patches build brittle parsing layers full of version-conditional branches, duplicate timestamp parsers, and defensive type conversions. At the ingestion boundary, an unvalidated schema change can silently change the shape of the model's input, drop features, or map new category values onto codes the model has never seen. As the retyped ZIP code in example \ref{exmp-data-engineering-pipeline-jungle} showed, an unenforced contract upstream can surface downstream as a silent change in the model's decisions.
 
 The third category, **quality debt**\index{Quality debt!definition}\index{Quality debt!uncorrected errors}, consists of known data defects left uncorrected to meet delivery deadlines or compute budgets. A training corpus with a 3 percent label error rate carries concrete quality debt: every training run on that corpus fits the model against corrupted targets. Quality debt compounds when model predictions feed downstream models as features or pseudo-labels (predictions reused as training labels), spreading label noise across dependent services. Warning signs include rising annotation disagreements, unaddressed demographic gaps, and unpurged near-duplicate records that inflate validation scores through data leakage.
 
@@ -5943,11 +5960,11 @@ Code-level debt can at least be approximated with code complexity metrics; data 
 | **Schema**        | Schema version branches          |              > 3               |                > 10                |
 | **Schema**        | % transformations with try/catch |             > 20%              |               > 50%                |
 | **Quality**       | Known label error rate           |              > 1%              |                > 5%                |
-| **Quality**       | Documented bias metrics          |          Not measured          |     Measured but not mitigated     |
+| **Quality**       | Documented bias metrics          |          Not measured          | Disparity found but not mitigated  |
 | **Freshness**     | Days since last retraining       |           > 90 days            |             > 365 days             |
 | **Freshness**     | PSI vs. training baseline        | ≥ `{python} PsiBands.warn_str` | > `{python} PsiBands.critical_str` |
 
-: **Data Debt Metrics**: The thresholds are illustrative triggers for detecting data debt accumulation across four categories. Warning thresholds indicate debt requiring attention in upcoming planning cycles; critical thresholds indicate debt requiring immediate remediation to prevent system degradation. The days-since-retraining row is a review trigger, not evidence of degradation. Crossing it prompts the comparison of elapsed time with the measured shift interval that freshness debt calls for. The PSI row uses common operational drift-monitoring bands, while the remaining rows should be calibrated to the risk tolerance and failure cost of the specific ML system. {#tbl-data-debt-metrics}
+: **Data Debt Metrics**: The thresholds are illustrative triggers for detecting data debt accumulation across four categories. Warning thresholds indicate debt requiring attention in upcoming planning cycles; critical thresholds indicate debt requiring immediate action to prevent system degradation. The two freshness rows are review triggers, not evidence of degradation. Crossing the days threshold prompts the comparison of elapsed time with the measured shift interval that freshness debt calls for, and crossing a PSI threshold prompts investigation and outcome checks. The PSI row uses common operational drift-monitoring bands, while the remaining rows should be calibrated to the risk tolerance and failure cost of the specific ML system. {#tbl-data-debt-metrics}
 
 ```{=latex}
 \endgroup

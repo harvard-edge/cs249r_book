@@ -41,7 +41,7 @@
     const steps = [{
       phase: 'drawing',
       label: 'The drawing in the chapter',
-      description: 'The orange 3 × 3 window in the 7 × 7 input grid determines the single violet cell in the 5 × 5 output grid above it, connected by the four blue projection lines.'
+      description: 'The orange 3 × 3 receptive field at the center of the dashed 7 × 7 input grid determines the central cell of the violet 5 × 5 output grid. Four blue lines connect corresponding corners of the receptive field and the highlighted cell.'
     }];
     for (const [index, position] of example.positions.entries()) {
       const {row, column, row_sums, output} = position;
@@ -73,15 +73,15 @@
     svg.removeAttribute('width');
     svg.removeAttribute('height');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'The original input grid, receptive field, blue connections, and output grid, animated in place.');
+    svg.setAttribute('aria-label', 'Blue lines connect each corner of the orange receptive field in the dashed input grid to the corresponding corner of a cell in the violet output grid.');
 
     const paths = [...svg.querySelectorAll('path')];
     const input = paths.filter(p => p.hasAttribute('stroke-dasharray'));
     const orange = paths.filter(p => p.getAttribute('fill') === 'rgb(100%, 50%, 0%)');
     const violet = paths.filter(p => p.getAttribute('fill') === 'rgb(89.99939%, 79.998779%, 89.99939%)');
     const links = paths.filter(p => p.getAttribute('stroke') === 'rgb(0%, 0%, 100%)');
-    const highlighted = paths.filter(p => ['rgb(75%, 50%, 75%)', 'rgb(64.99939%, 29.998779%, 64.99939%)'].includes(p.getAttribute('fill')));
-    if (input.length !== 49 || orange.length !== 9 || violet.length !== 50 || links.length !== 4 || highlighted.length !== 2) {
+    const highlighted = paths.filter(p => p.getAttribute('fill') === 'rgb(64.99939%, 29.998779%, 64.99939%)');
+    if (input.length !== 49 || orange.length !== 9 || violet.length !== 25 || links.length !== 4 || highlighted.length !== 1) {
       throw new Error('Original artwork changed. Review the convolution geometry.');
     }
 
@@ -95,7 +95,7 @@
     upper.origin = project(upper.origin);
     upper.x = scale(upper.x, outputScale);
     upper.y = scale(upper.y, outputScale);
-    const originalOutput = polygon(highlighted[1]).map(project);
+    const originalOutput = polygon(highlighted[0]).map(project);
     const box = svg.viewBox.baseVal;
     // Label and line sizes below are for a drawing 125.356 units wide.
     const unit = box.width / 125.356;
@@ -103,8 +103,10 @@
     svg.setAttribute('viewBox', `${box.x} ${top} ${box.width} ${box.y + box.height - top}`);
 
     const outputPlane = svgNode('g', {transform: `translate(${outputCenter * (1-outputScale)} ${outputBottom * (1-outputScale)}) scale(${outputScale})`});
+    // The converter can write a clipped cell's outline as its own path, so carry solid black outlines too.
+    const outlines = paths.filter(p => p.getAttribute('fill') === 'none' && p.getAttribute('stroke') === 'rgb(0%, 0%, 0%)' && !p.hasAttribute('stroke-dasharray'));
     for (const el of [...svg.children]) {
-      if ([el, ...el.querySelectorAll('path')].some(p => violet.includes(p) || highlighted.includes(p))) outputPlane.append(el);
+      if ([el, ...el.querySelectorAll('path')].some(p => violet.includes(p) || highlighted.includes(p) || outlines.includes(p))) outputPlane.append(el);
     }
     highlighted.forEach(p => { p.style.visibility = 'hidden'; });
     const windowGroup = svgNode('g', {'data-mlsys-focus': ''});
@@ -113,7 +115,7 @@
     const outputLayer = svgNode('g');
     const valueLayer = svgNode('g', {'data-values-on-diagram': ''});
     const particles = svgNode('g', {'aria-hidden': 'true'});
-    svg.append(outputPlane, outputLayer, valueLayer, particles);
+    svg.append(outputPlane, outputLayer, ...links, valueLayer, particles);
 
     const canvas = node('div', '', 'life-art');
     canvas.append(svg);
@@ -274,7 +276,7 @@
         valuesBody.append(node('p', pos ? 'Moving the window. Its values appear when it arrives.' : 'Advance to select an input window.', 'life-value-status'));
         return;
       }
-      valuesBody.append(matrix(`Orange window (${pos.row}, ${pos.column})`, pos.patch, 'life-patch'), matrix('Shared filter — unchanged', example.weights, 'life-filter'));
+      valuesBody.append(matrix(`Orange window (${pos.row}, ${pos.column})`, pos.patch, 'life-patch'), matrix('Shared filter (unchanged)', example.weights, 'life-filter'));
       if (!sumReady()) {
         valuesBody.append(node('p', movingPhase ? 'Combining the weighted inputs…' : 'Ready to multiply and sum.', 'life-value-status'));
         return;

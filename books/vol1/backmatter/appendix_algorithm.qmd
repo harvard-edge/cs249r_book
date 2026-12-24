@@ -55,12 +55,12 @@ Many dense neural networks, especially transformers and large convolutional neur
 
 ### Tensor operations and einsum notation {#sec-appdx-algorithm-foundations-tensor-operations-notation-2758}
 
-Tensor operations in deep learning contract across batch, head, sequence, and hidden dimensions at once. Einstein summation[^fn-einsum-tensor-contraction] notation writes those contractions as a single index string rather than a chain of nested loops and transposes (implemented as `torch.einsum` in PyTorch and `np.einsum` in NumPy). Matrix multiplication $\GemmOutputMatrix= \GemmLeftOperand\GemmRightOperand$ becomes:
+Tensor operations in deep learning contract some of the batch, head, sequence, and hidden dimensions while retaining others. Einstein summation[^fn-einsum-tensor-contraction] notation writes those contractions as a single index string rather than a chain of nested loops and transposes (implemented as `torch.einsum` in PyTorch and `np.einsum` in NumPy). Matrix multiplication $\GemmOutputMatrix= \GemmLeftOperand\GemmRightOperand$ becomes:
 $$ \GemmOutputEntry = \sum_k \GemmLeftOperandEntry \GemmRightOperandEntry $$
 
-[^fn-einsum-tensor-contraction]: **Einstein summation convention**\index{Einstein summation convention!definition}: Repeated indices in a product are implicitly summed over, eliminating explicit summation signs. ML frameworks adopted the convention because it concisely expresses arbitrary tensor contractions in a single string.
+[^fn-einsum-tensor-contraction]: **Einstein summation convention**\index{Einstein summation convention!definition}: In the classical convention, repeated indices in a product are implicitly summed over, eliminating explicit summation signs. When an einsum string lists output indices after the arrow, only the indices omitted from that list are summed. ML frameworks adopted the convention because it concisely expresses arbitrary tensor contractions in a single string.
 
-In einsum notation, this is `ik,kj->ij`. The same notation handles batched multi-head attention, `bhid,bhjd->bhij` (batch $\BatchAxisLabel$, head $\HeadAxisLabel$, query sequence $\QueryAxisLabel$, key sequence $\KeyAxisLabel$, and head dimension $\HeadDimensionAxisLabel$). The head dimension $\HeadDimensionAxisLabel$ appears in both inputs but not in the output, so it is the index that is summed.
+In einsum notation, this is `ik,kj->ij`. The same notation expresses the query-key dot products in batched multi-head attention, `bhid,bhjd->bhij` (batch $\BatchAxisLabel$, head $\HeadAxisLabel$, query sequence $\QueryAxisLabel$, key sequence $\KeyAxisLabel$, and head dimension $\HeadDimensionAxisLabel$). The head dimension $\HeadDimensionAxisLabel$ appears in both inputs but not in the output, so it is the index that is summed.
 
 ### The dot product as similarity {#sec-appdx-algorithm-foundations-dot-product-similarity-7957}
 
@@ -127,7 +127,7 @@ class GemmIntensityExample:
     )
 ```
 
-The arithmetic intensity\index{Arithmetic intensity!appendix refresher} ($\ArithmeticIntensity$) of GEMM scales linearly with matrix dimension. For square $\SquareGemmDimension{\times}\SquareGemmDimension$ matrices in FP16 (`{python} GemmIntensityExample.bytes_fp16_value_str` bytes/element), the ideal $\GemmAccumulatorScale=0$ bound reads $\GemmLeftOperand$ and $\GemmRightOperand$ once and writes $\GemmOutputMatrix$ once:
+The arithmetic intensity\index{Arithmetic intensity!appendix refresher} ($\ArithmeticIntensity$) of a square GEMM scales linearly with matrix dimension. For square $\SquareGemmDimension{\times}\SquareGemmDimension$ matrices in FP16 (`{python} GemmIntensityExample.bytes_fp16_value_str` bytes/element), the ideal $\GemmAccumulatorScale=0$ bound reads $\GemmLeftOperand$ and $\GemmRightOperand$ once and writes $\GemmOutputMatrix$ once:
 `{python} GemmIntensityExample.intensity_formula_math`
 
 Reading the old $\GemmOutputMatrix$ when $\GemmAccumulatorScale\ne 0$ changes the intensity to `{python} GemmIntensityExample.read_modify_math` FLOP/byte. Three consequences follow for GEMM execution:
@@ -138,7 +138,7 @@ Reading the old $\GemmOutputMatrix$ when $\GemmAccumulatorScale\ne 0$ changes th
 
 ### Sparse matrix formats {#sec-appdx-algorithm-foundations-sparse-matrix-formats-0bd0}
 
-Dense GEMM assumes every weight or feature entry carries signal, yet recommendation tables and heavily pruned weight matrices can be 90 to 99 percent zeros, where a dense tensor wastes gigabytes of memory and bandwidth storing and reading values that contribute nothing to the output. Specialized sparse storage formats avoid storing those zeros and let kernels skip them. The **compressed sparse row (CSR)**\index{Compressed sparse row!appendix refresher} format represents a sparse matrix with three arrays:
+Dense GEMM assumes every weight or feature entry carries signal, yet the sparse feature matrices of recommendation pipelines and heavily pruned weight matrices can be 90 to 99 percent zeros, where a dense tensor wastes gigabytes of memory and bandwidth storing and reading values that contribute nothing to the output. Specialized sparse storage formats avoid storing those zeros and let kernels skip them. The **compressed sparse row (CSR)**\index{Compressed sparse row!appendix refresher} format represents a sparse matrix with three arrays:
 
 - `Values`: The nonzero elements, stored in row order
 - `Col_Idx`: The column index of each nonzero element
@@ -196,7 +196,7 @@ class SparseEmbeddingExample:
     reduction_factor_mult_str = fmt_multiple(reduction_factor, precision=0, commas=False)
 ```
 
-To see the trade-off concretely, consider a vocabulary embedding matrix with `{python} SparseEmbeddingExample.vocab_size_str` rows and `{python} SparseEmbeddingExample.embed_dim_str` columns (`{python} SparseEmbeddingExample.total_elements_str` parameters):
+To see the trade-off concretely, consider a pruned vocabulary embedding matrix with `{python} SparseEmbeddingExample.vocab_size_str` rows and `{python} SparseEmbeddingExample.embed_dim_str` columns (`{python} SparseEmbeddingExample.total_elements_str` parameters):
 
 *   **Dense (FP32)**: `{python} SparseEmbeddingExample.total_elements_str` parameters $\times$ `{python} SparseEmbeddingExample.bytes_fp32_value_str` bytes each = `{python} SparseEmbeddingExample.dense_gb_str`.
 *   **Sparse** (`{python} SparseEmbeddingExample.sparsity_pct_str` density): CSR stores roughly `{python} SparseEmbeddingExample.nonzeros_str` entries $\times$ (`{python} SparseEmbeddingExample.bytes_fp32_value_str`-byte value + `{python} SparseEmbeddingExample.bytes_int32_value_str`-byte column index), plus one row pointer per row and a final pointer, totaling ≈ `{python} SparseEmbeddingExample.sparse_mb_str`.
@@ -206,7 +206,7 @@ The saving holds only at low density. Each stored nonzero carries its index, so 
 
 ### Operation cost reference {#sec-appdx-algorithm-foundations-computational-complexity-cheat-sheet-0c6c}
 
-Each common layer type reduces to matrix multiplications and elementwise operations (such as activations and normalization), so its parameter count and forward-pass FLOPs follow from its shapes (@tbl-tensor-op-ref). Given layer dimensions and input shapes, the formulas give first-order estimates of model size and compute before hardware is provisioned. The attention row is the one to watch. Sequence length contributes an $\SequenceLength^2$ term, while hidden dimension contributes $\HiddenDimension^2$ projection work, so long-context models can shift the dominant cost without changing the parameter count.
+Each common layer type reduces to matrix multiplications, elementwise operations (such as activations), and reductions (such as the means and variances in normalization), so its parameter count and forward-pass FLOPs follow from its shapes (@tbl-tensor-op-ref). Given layer dimensions and input shapes, the formulas give first-order estimates of model size and compute before hardware is provisioned. The attention row is the one to watch. Sequence length contributes an $\SequenceLength^2$ term, while hidden dimension contributes $\HiddenDimension^2$ projection work, so long-context models can shift the dominant cost without changing the parameter count.
 
 ```{=latex}
 \begingroup
@@ -234,9 +234,9 @@ The formulas in @tbl-tensor-op-ref specify *what* each layer computes and how ma
 
 ### Shapes, strides, and memory layout {#sec-appdx-algorithm-foundations-shapes-strides-1aea}
 
-Transposing or reshaping a gigabyte matrix in PyTorch returns almost instantly because no elements move in memory; instead, frameworks represent a tensor\index{Tensor!appendix refresher} as a view over a flat storage buffer, described by shape, stride, dtype, and offset metadata rather than as a multidimensional array of pointers. While its shape specifies the logical dimensions of the tensor (for example, `(3, 4)`), its stride defines how many elements to skip in storage to advance one step along each dimension, and only contiguous tensors store their logical elements in a single adjacent block.
+Transposing a gigabyte matrix in PyTorch, or reshaping it when the existing strides permit, returns almost instantly because no elements move in memory; instead, frameworks represent a tensor\index{Tensor!appendix refresher} as a view over a flat storage buffer, described by shape, stride, dtype, and offset metadata rather than as a multidimensional array of pointers. While its shape specifies the logical dimensions of the tensor (for example, `(3, 4)`), its stride defines how many elements to skip in storage to advance one step along each dimension, and only contiguous tensors store their elements in adjacent positions in logical order.
 
-Because operations like `transpose()` or `permute()` rewrite only those strides in $\mathcal{O}(1)$ time, they can leave a tensor noncontiguous and cause kernels that require contiguous data to fail. In such cases, calling `contiguous()` on a tensor of $\TensorElementCount$ elements forces an $\mathcal{O}(\TensorElementCount)$ memory copy that can dominate runtime if triggered repeatedly inside a loop.
+Because operations like `transpose()` or `permute()` rewrite only the shape and stride metadata in $\mathcal{O}(1)$ time, they can leave a tensor noncontiguous and cause kernels that require contiguous data to fail. In such cases, calling `contiguous()` on a tensor of $\TensorElementCount$ elements forces an $\mathcal{O}(\TensorElementCount)$ memory copy that can dominate runtime if triggered repeatedly inside a loop.
 
 The order of the strides is the tensor's memory layout. Row-major and column-major layouts of the same matrix differ only in which dimension has stride 1. That choice affects cache efficiency, because iterating along the stride-1 dimension touches contiguous memory locations, which is much faster than strided access.
 
@@ -325,7 +325,7 @@ Modern frameworks use reverse-mode automatic differentiation\index{Automatic dif
 
 ### The backpropagation algorithm {#sec-appdx-algorithm-foundations-backpropagation-algorithm-93f7}
 
-Backpropagation[^fn-backprop-chain-rule] implements the chain rule efficiently through two passes: forward to compute outputs, backward to compute gradients. The gradient edges retrace forward dependencies, meaning each backward step requires intermediate activations retained from the corresponding forward operation. @Fig-backprop-graph traces these dual dataflow passes across a two-layer network. Solid gray arrows stage forward activations ($\InputFeatureVector\to \HiddenActivation\to \PredictedOutput$) through weight parameters $\WeightMatrix_1$ and $\WeightMatrix_2$ to evaluate loss $\LossFunction$. Curved dashed red arrows propagate intermediate adjoints ($\frac{\partial \LossFunction}{\partial \PredictedOutput}, \frac{\partial \LossFunction}{\partial \HiddenActivation}, \frac{\partial \LossFunction}{\partial \InputFeatureVector}$) in reverse order.
+Backpropagation[^fn-backprop-chain-rule] implements the chain rule efficiently through two passes: forward to compute outputs, backward to compute gradients. The gradient edges retrace forward dependencies, so a backward step often needs values from the corresponding forward operation, which are either saved or recomputed. @Fig-backprop-graph traces these dual dataflow passes across a two-layer network. Solid gray arrows stage forward activations ($\InputFeatureVector\to \HiddenActivation\to \PredictedOutput$) through weight parameters $\WeightMatrix_1$ and $\WeightMatrix_2$ to evaluate loss $\LossFunction$. Curved dashed red arrows propagate intermediate adjoints ($\frac{\partial \LossFunction}{\partial \PredictedOutput}, \frac{\partial \LossFunction}{\partial \HiddenActivation}, \frac{\partial \LossFunction}{\partial \InputFeatureVector}$) in reverse order.
 
 [^fn-backprop-chain-rule]: **Backpropagation**\index{Backpropagation!appendix refresher}: Short for "backward propagation of errors." The algorithm was independently discovered multiple times, by @werbos1974beyond and @linnainmaa1970representation for reverse-mode differentiation and by @rumelhart1986 for neural network training. Its key insight is that computing gradients for all parameters requires one backward pass through the graph rather than one pass per parameter. @Sec-appdx-algorithm-baur-strassen derives the constant-factor work bound and a representative dense-layer cost.
 
@@ -367,12 +367,12 @@ Because $\PredictedOutput = \HiddenActivation\cdot \WeightMatrix_2$, the matrix 
 $$ \frac{\partial \LossFunction}{\partial \WeightMatrix_2} = \HiddenActivation^T \cdot \frac{\partial \LossFunction}{\partial \PredictedOutput} \qquad \text{(weight gradient—used to update } \WeightMatrix_2\text{)} $$
 $$ \frac{\partial \LossFunction}{\partial \HiddenActivation} = \frac{\partial \LossFunction}{\partial \PredictedOutput} \cdot \WeightMatrix_2^T \qquad \text{(input gradient—passed backward to the previous layer)} $$
 
-Computing $\frac{\partial \LossFunction}{\partial \WeightMatrix_2}$ requires cached activation $\HiddenActivation$ from the forward pass. Activations must remain resident in memory because every layer's weight gradient depends directly on that layer's input.
+Computing $\frac{\partial \LossFunction}{\partial \WeightMatrix_2}$ requires cached activation $\HiddenActivation$ from the forward pass. Unless they are recomputed, activations must remain resident in memory because every layer's weight gradient depends directly on that layer's input.
 
 Continuing backward to the first layer, the linear relationship $\HiddenActivation= \InputFeatureVector\cdot \WeightMatrix_1$ produces:
 $$ \frac{\partial \LossFunction}{\partial \WeightMatrix_1} = \InputFeatureVector^T \cdot \frac{\partial \LossFunction}{\partial \HiddenActivation} $$
 
-Each backward step requires two operands: the gradient flowing in from downstream layers $\left(\frac{\partial \LossFunction}{\partial \HiddenActivation}\right)$ and that layer's cached input ($\InputFeatureVector$). Consequently, the backward pass requires roughly `{python} TrainingWork.backward_ratio_mult_str` the forward pass FLOPs: each layer executes two matrix multiplications (one for the parameter gradient, one for the upstream activation gradient) rather than one. @Sec-neural-computation-gradient-computation-backpropagation-dacf teaches the algorithm step by step on a running network. The cached inputs that every backward step needs are the reason training memory exceeds model size, which the next section quantifies.
+Each weight gradient requires two operands: the gradient flowing in from downstream layers $\left(\frac{\partial \LossFunction}{\partial \HiddenActivation}\right)$ and that layer's cached input ($\InputFeatureVector$). Consequently, the backward pass requires roughly `{python} TrainingWork.backward_ratio_mult_str` the forward pass FLOPs: each layer executes two matrix multiplications (one for the parameter gradient, one for the upstream activation gradient) rather than one. @Sec-neural-computation-gradient-computation-backpropagation-dacf teaches the algorithm step by step on a running network. The cached inputs that the weight gradients need are one reason training memory exceeds model size, which the next section quantifies.
 
 ### Training memory {#sec-appdx-algorithm-foundations-true-cost-training-memory-e54e}
 
@@ -556,7 +556,7 @@ Per-layer retained activations for this quick estimate are approximately `{pytho
 
 While weights are fixed ($\mathcal{O}(\Parameters)$), activations grow linearly with batch size and at least linearly with sequence length; implementations that materialize attention scores add an $\mathcal{O}(\SequenceLength^2)$ component. As the worked example above shows, activation memory can quickly exceed the room left after model state. Gradient checkpointing[^fn-gradient-checkpointing-memory] reduces this pressure by storing only selected activations and recomputing the rest during backpropagation [@chen2016training], and FlashAttention removes the quadratic term by tiling attention [@dao2022]. The same decomposition provides a quick feasibility check: sum the per-parameter model state, add the activation term implied by batch size and sequence length, and compare the total against the accelerator's capacity. @Sec-model-training-optimization-algorithms-c6a9 applies the model-state terms to optimizer choice, and @sec-model-training-backpropagation-mechanics-0b64 develops the activation term, with @sec-model-training-activation-checkpointing-2ee1 teaching the recomputation trade-off for the training loop.
 
-[^fn-gradient-checkpointing-memory]: **Gradient checkpointing**\index{Gradient checkpointing!appendix refresher}: Trades compute for memory. Instead of storing all activations, only a subset (checkpoints) is kept, and the missing ones are recomputed during the backward pass. This reduces memory usage from storing every layer activation to roughly the square root of the layer count at the cost of ~33 percent more compute [@chen2016training].
+[^fn-gradient-checkpointing-memory]: **Gradient checkpointing**\index{Gradient checkpointing!appendix refresher}: Trades compute for memory. Instead of storing all activations, only a subset (checkpoints) is kept, and the missing ones are recomputed during the backward pass. With suitably spaced checkpoints, activation memory grows roughly with the square root of the layer count rather than with the layer count itself, at the cost of ~33 percent more compute [@chen2016training].
 
 ### Computational graphs and optimization {#sec-appdx-algorithm-foundations-computational-graphs-optimization-ab43}
 
@@ -574,7 +574,7 @@ Fusion combines consecutive operations into a single kernel that reads the input
 
 FlashAttention\index{FlashAttention!appendix refresher} is fusion applied to attention. It computes the score, softmax, and value-product stages in SRAM tiles without materializing the full attention matrix in HBM, which reduces auxiliary attention memory from $\mathcal{O}(\SequenceLength^2)$ to $\mathcal{O}(\SequenceLength)$ for a fixed head dimension [@dao2022]. @Sec-appdx-algorithm-flash-attention derives the traffic bound step by step, and @sec-model-training-flash-attention-ioaware-attention-optimization-3da0 applies the algorithm to training.
 
-Fused and tiled kernels keep results exact while moving fewer bytes. The softmax at the end of the forward pass raises a different question, whether its results stay finite at all.
+Fused and tiled kernels compute the same mathematical result while moving fewer bytes. The softmax at the end of the forward pass raises a different question, whether its results stay finite at all.
 
 ### Logits and numerical stability {#sec-appdx-data-foundations-logits-numerical-stability-13e2}
 
@@ -758,15 +758,15 @@ Softmax: `{python} LogSumExp.sm_math`
 
 ## Derivations {#sec-appdx-algorithm-foundations-derivations-4b1d}
 
-The book's chapters rely on three algorithmic bounds without proof: that reverse-mode differentiation costs a small constant multiple of a forward pass rather than scaling with parameter count, that tiled attention can normalize across blocks without materializing an $\SequenceLength \times \SequenceLength$ matrix in HBM, and that a fixed training compute budget splits predictably between model parameters and dataset tokens. Earlier sections of this appendix drew on the first two. Each derivation below proves one of the three bounds and states its systems consequence.
+The book's chapters rely on three algorithmic bounds without proof: that reverse-mode differentiation costs a small constant multiple of a forward pass, with a multiplier that does not grow with parameter count, that tiled attention can normalize across blocks without materializing an $\SequenceLength \times \SequenceLength$ matrix in HBM, and that a fixed training compute budget splits predictably between model parameters and dataset tokens. Earlier sections of this appendix drew on the first two. Each derivation below proves one of the three bounds and states its systems consequence.
 
 ### Cost of reverse-mode differentiation {#sec-appdx-algorithm-baur-strassen}
 
-Perturbing each of $\FunctionInputDimension$ parameters one by one to measure its effect on the loss requires $\FunctionInputDimension$ forward evaluations, yet backpropagation computes all $\FunctionInputDimension$ partial derivatives of a scalar loss in a small constant multiple of a single forward pass, whether $\FunctionInputDimension$ is a thousand or a hundred billion. Baur and Strassen proved in 1983 that this dimension-free ratio holds for any scalar function on a computational graph: computing a function together with its full gradient takes at most four times the operations of the function alone when every operation counts, and at most three times when only multiplications and divisions count [@baur1983complexity]. The per-operation accounting below is simpler than their construction and proves the looser constant of five.
+Perturbing each of $\FunctionInputDimension$ parameters one by one to measure its effect on the loss requires $\FunctionInputDimension$ forward evaluations, yet backpropagation computes all $\FunctionInputDimension$ partial derivatives of a scalar loss in a small constant multiple of a single forward pass, whether $\FunctionInputDimension$ is a thousand or a hundred billion. Baur and Strassen proved in 1983 that this dimension-free ratio holds for any rational function computed with arithmetic operations: computing a function together with its full gradient takes at most four times the operations of the function alone when every operation counts, and at most three times when only multiplications and divisions count [@baur1983complexity]. The per-operation accounting below is simpler than their construction and proves the looser constant of five.
 
 #### Statement {#sec-appdx-algorithm-baur-strassen-statement}
 
-Let $\ScalarGraphFunction: \mathbb{R}^{\FunctionInputDimension}\to \mathbb{R}$ be a multivariate scalar-valued function represented as a computational graph $\ComputationalGraph= (\GraphNodeSet, \GraphEdgeSet)$ consisting of $\ElementaryOperationCount(\ScalarGraphFunction)$ elementary operations (additions, subtractions, multiplications, divisions, and unary functions such as $\exp, \ln, \sin, \sqrt{\cdot}$).
+Let $\ScalarGraphFunction: \mathbb{R}^{\FunctionInputDimension}\to \mathbb{R}$ be a multivariate scalar-valued function represented as a computational graph $\ComputationalGraph= (\GraphNodeSet, \GraphEdgeSet)$ consisting of $\ElementaryOperationCount(\ScalarGraphFunction)$ elementary operations (additions, subtractions, multiplications, divisions, and the unary functions $\exp, \ln, \sin, \sqrt{\cdot}$).
 
 ::: {#thrm-appendix-algorithm-baur-strassen .callout-theorem title="Cheap-gradient bound"}
 If a scalar function $\ScalarGraphFunction: \mathbb{R}^{\FunctionInputDimension}\to \mathbb{R}$ can be computed in $\ElementaryOperationCount(\ScalarGraphFunction)$ elementary operations, then the full gradient vector $\nabla \ScalarGraphFunction(\FunctionInputVector) = \left(\frac{\partial \ScalarGraphFunction}{\partial \FunctionInputElement_1}, \frac{\partial \ScalarGraphFunction}{\partial \FunctionInputElement_2}, \dots, \frac{\partial \ScalarGraphFunction}{\partial \LastFunctionInputComponent}\right)^T \in \mathbb{R}^{\FunctionInputDimension}$ can be evaluated in total work $\text{Work}_{\text{Reverse}}(\ScalarGraphFunction, \nabla \ScalarGraphFunction)$ satisfying:
@@ -808,7 +808,7 @@ We bound the backward cost one operation type at a time:
    - For $\TraceIntermediateVariable_j = \exp(\TraceIntermediateVariable_i)$, $\PrimitiveOperation'(\TraceIntermediateVariable_i) = \TraceIntermediateVariable_j$, requiring 1 multiplication + 1 addition = 2 OPs.
    - For $\TraceIntermediateVariable_j = \ln(\TraceIntermediateVariable_i)$, $\PrimitiveOperation'(\TraceIntermediateVariable_i) = 1/\TraceIntermediateVariable_i$, requiring 1 division + 1 addition = 2 OPs.
 
-Summing across all primitive nodes in $\ComputationalGraph$, every forward operation generates at most 4 backward operations:
+Sine and square root obey the same bound with three backward operations each. Sine needs a cosine, a multiplication, and an addition, and square root needs a doubling of the cached output, a division, and an addition. Summing across all primitive nodes in $\ComputationalGraph$, every forward operation generates at most 4 backward operations:
 $$ \text{Work}_{\text{Backward}}(\nabla \ScalarGraphFunction) \le 4 \cdot \ElementaryOperationCount(\ScalarGraphFunction) $$
 
 Adding the forward pass work $\ElementaryOperationCount(\ScalarGraphFunction)$ yields the total work bound:
@@ -870,7 +870,7 @@ Reverse mode achieves this constant factor by keeping the forward pass's interme
 
 ### Tiled attention and online softmax {#sec-appdx-algorithm-flash-attention}
 
-Standard self-attention in transformers requires materializing an $\SequenceLength\times \SequenceLength$ attention score matrix in HBM, creating an $\mathcal{O}(\SequenceLength^2)$ memory bandwidth bottleneck. FlashAttention [@dao2022] reduces this bottleneck by tiling query, key, and value matrices and recomputing attention using an online softmax recurrence without materializing intermediate scores to HBM. @Sec-model-training-flash-attention-ioaware-attention-optimization-3da0 applies the algorithm to training. This subsection proves the online softmax recurrence it relies on and then its memory-traffic bound.
+Standard implementations of self-attention in transformers materialize an $\SequenceLength\times \SequenceLength$ attention score matrix in HBM, creating an $\mathcal{O}(\SequenceLength^2)$ memory bandwidth bottleneck. FlashAttention [@dao2022] reduces this bottleneck by tiling query, key, and value matrices and recomputing attention using an online softmax recurrence without materializing intermediate scores to HBM. @Sec-model-training-flash-attention-ioaware-attention-optimization-3da0 applies the algorithm to training. This subsection proves the online softmax recurrence it relies on and then its memory-traffic bound.
 
 #### Memory traffic of standard attention {#sec-appdx-algorithm-flash-attention-hbm-bottleneck}
 
@@ -1074,7 +1074,7 @@ where:
 
 #### Constrained optimization {#sec-appdx-algorithm-chinchilla-lagrange}
 
-The total floating-point operations required to train a transformer with $\Parameters$ parameters for $\DatasetSize$ tokens is given by
+The total floating-point operations required to train a transformer with $\Parameters$ parameters for $\DatasetSize$ tokens is approximated by
 `{python} TrainingWork.budget_display_math`
 where `{python} TrainingWork.forward_budget_math` accounts for the forward pass and `{python} TrainingWork.backward_budget_math` accounts for the backward pass.
 

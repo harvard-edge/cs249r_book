@@ -10,6 +10,10 @@ engine: jupyter
 # Introduction {#sec-introduction .unlisted}
 :::
 
+::: {.chapter-subtitle}
+What is machine learning systems engineering?
+:::
+
 <!-- Calculation stencil: PIPO (Purpose → Input → Process → Output).
      Markdown uses only *_str or *_math variables. -->
 
@@ -68,7 +72,7 @@ Machine learning systems have a physics. Data moves through memory hierarchies g
 
 :::
 
-## The AI Systems Moment {#sec-introduction-ai-moment-37f1}
+## Machine Learning as a Systems Problem {#sec-introduction-ai-moment-37f1}
 
 ```{python}
 #| echo: false
@@ -107,15 +111,19 @@ class AIMomentStats:
     google_search_b_str = fmt_params(searches_per_day, scale="B", precision=1)
 ```
 
-A spoken question to a smartphone voice assistant sets off a chain of learned components. One model converts the audio to text, another infers what the user wants, a retrieval service gathers relevant information, and a generative model composes the reply, all within a few seconds and across a phone, a network, and a data center. Each stage runs under its own memory, latency, and energy budget, and a delay or error at any stage reaches the user. The same structure runs through search engines that rank results, recommendation systems that decide what people see, lending models that assess risk, and driver-assistance systems that detect hazards. In each case, a prediction feeds a larger decision that can affect attention, money, access, or safety, and the model is only one component of the system that must deliver that decision reliably.
+A spoken question to a smartphone voice assistant sets off a chain of learned components. One model converts the audio to text, another infers what the user wants, a retrieval service gathers relevant information, and a generative model composes the reply, all within a few seconds and across a phone, a network, and a data center. Each stage runs under its own memory, latency (response time), and energy budget, and a delay or error at any stage reaches the user. The same structure runs through search engines that rank results, recommendation systems that decide what people see, lending models that assess risk, and driver-assistance systems that detect hazards. In each case, a prediction feeds a larger decision that can affect attention, money, access, or safety, and the model is only one component of the system that must deliver that decision reliably.
 
 Modern AI systems became practical when three forces converged: digital services generated large datasets, learning algorithms extracted predictive structure from those examples, and parallel hardware made the resulting computation feasible. Yet the most consequential change was conceptual. Data stopped being merely an input to software; it became a mechanism defining program behavior. Instead of hand-coding every decision rule, engineers build a training process through which examples shape the behavior a system learns.
 
-This convergence creates a **dual mandate**\index{Dual mandate!definition}. Every ML system must establish that its learned behavior is trustworthy and that the machine can produce that behavior within the available time, memory, energy, and cost. A model that is accurate but too slow is unusable; a fast model trained on unrepresentative data is wrong at machine speed. At scale, both obligations span the entire stack. Conversational services coordinate pools of GPUs[^fn-gpu-parallel-execution] while managing memory, networks, and cooling, whereas driver-assistance systems must fuse sensor streams within milliseconds. A search service processing more than `{python} AIMomentStats.google_search_b_str` queries per day [@srinivasan2025ai] must likewise meet strict latency targets. These systems succeed only when learned behavior and physical execution are engineered together.
+Learning behavior from examples raises two difficulties. Because the decision rules were never written down, engineers cannot read them to find out what the system will do with a new input, and a system trained on unrepresentative examples can return wrong answers without reporting an error. Producing the behavior also takes a great deal of computation, first to train on a large dataset and then to answer each request, so the available machine limits which models can be used at all.
 
-To establish that discipline, this chapter first traces how software moved from hand-written rules to behavior learned from data and how four historical bottlenecks pushed computation to the center. It then defines the Data-Algorithm-Machine (D·A·M) taxonomy that diagnoses modern ML systems and formalizes the three quantitative relationships that govern AI engineering (the degradation equation for silent quality loss, the iron law of execution, and return on compute).
+These two difficulties create a **dual mandate**\index{Dual mandate!definition}. Every machine learning (ML) system must establish that its learned behavior is trustworthy and that the machine can produce that behavior within the available time, memory, energy, and cost. A model that is accurate but too slow is unusable; a fast model trained on unrepresentative data is wrong at machine speed. At scale, both obligations span the entire stack. Conversational services coordinate pools of GPUs[^fn-gpu-parallel-execution] while managing memory, networks, and cooling, whereas driver-assistance systems must fuse sensor streams within milliseconds. A search service processing more than `{python} AIMomentStats.google_search_b_str` queries per day [@srinivasan2025ai] must likewise meet strict latency targets. These systems succeed only when learned behavior and physical execution are engineered together.
 
 [^fn-gpu-parallel-execution]: **GPU (graphics processing unit)**\index{GPU!etymology}: Originally designed to render graphics by performing many calculations in parallel. Neural networks also require large numbers of similar arithmetic operations, especially matrix multiplications, making this hardware useful for training. Keeping those operations supplied with data remains a separate engineering challenge.
+
+The chapter begins with the origin of each half of the mandate. It first traces how software moved from hand-written rules to behavior learned from data, and what testing can still establish once the rules are no longer written down (@sec-introduction-datacentric-paradigm-shift-4eca). It then follows the history of AI research through four bottlenecks, each relieved only to expose the next (@sec-introduction-ai-paradigm-evolution-ae2b), and explains why general methods that use more computation kept overtaking hand-built knowledge (@sec-introduction-bitter-lesson-79c7). With both halves in view, an ML system can be defined by its data, its algorithm, and its machine, the three axes of the Data-Algorithm-Machine (D·A·M) taxonomy, so that the source of a failure can be sought in each of the three and in how they interact (@sec-introduction-defining-ml-systems-d4af).
+
+The taxonomy shows where to look, and three relationships then supply the measurements. One estimates how prediction quality falls when the world no longer resembles the training examples, even while the software runs without error (@sec-introduction-ml-vs-traditional-software-e19a). A second divides execution time among moving data, doing arithmetic, and the fixed delays around them, and five recurring workloads show how that balance differs from one model to the next (@sec-introduction-iron-law-ml-systems-c32a). The same three axes show where efficiency can come from, and a third relationship weighs a gain in accuracy against the cost of the computation that buys it (@sec-introduction-efficiency-framework-8dd4). These measurements come together in the discipline of AI engineering, which manages a system over its whole life and in the setting where it runs (@sec-introduction-defining-ai-engineering-19ce), and which the rest of the book develops (@sec-introduction-book-organization-0b64).
 
 ::: {.quiz type="mcq" answer="B"}
 Which conceptual change set modern AI systems apart from earlier software?
@@ -146,15 +154,17 @@ dual mandate. Learned behavior must be trustworthy and delivered within time, me
 
 In traditional software engineering, a programmer encodes domain logic directly into source code: a tax calculator applies statutory brackets line by line, and an early email filter blocks messages that match a list of forbidden keywords. That rule-based approach works when the specification is closed, but it breaks as soon as attackers rephrase their messages or disguise trigger words faster than engineers can patch the rules. Rather than encoding those decision rules by hand, an ML team pairs historical emails with binary spam labels and runs an optimization procedure that adjusts millions of numerical weights[^fn-model-weights-inference] until the model's predictions align with the labels.
 
-Andrej Karpathy[^fn-karpathy-software-two] framed this transition from code-defined logic to data-defined behavior as the shift from **Software 1.0**\index{Software 1.0!definition} to **Software 2.0**\index{Software 2.0!definition} [@karpathy2017software]. In Software 1.0, people write the instructions; in Software 2.0, a training procedure adjusts the model's weights until its outputs match the examples (@tbl-software-1-vs-2). That procedure is usually stochastic gradient descent, which nudges the weights a small step at a time toward predictions that match the labels. Inference[^fn-inference-serving-deployment] then applies the trained weights to new messages whose labels are unknown, and a separate test set, held back from training, checks whether the model also works on examples it has never seen.
+Andrej Karpathy[^fn-karpathy-software-two] framed this transition from code-defined logic to data-defined behavior as the shift from **Software 1.0**\index{Software 1.0!definition} to **Software 2.0**\index{Software 2.0!definition} [@karpathy2017software]. In Software 1.0, people write the instructions; in Software 2.0, a training procedure adjusts the model's weights until its outputs match the examples (@tbl-software-1-vs-2). That procedure is usually stochastic gradient descent,[^fn-sgd-stochastic-sampling] which nudges the weights a small step at a time toward predictions that match the labels. Inference[^fn-inference-serving-deployment] then applies the trained weights to new messages whose labels are unknown, and a separate test set, held back from training, checks whether the model also works on examples it has never seen.
 
 [^fn-model-weights-inference]: **Model weights**\index{Model weights!definition}: The learned numerical parameters of a neural network. They must be stored and accessed during execution, so their number and numerical representation affect memory use, data movement, and cost.
 
 [^fn-inference-serving-deployment]: **Inference**\index{Inference!deployment}: Applying a trained model to inputs, whether during evaluation or deployment. Interactive serving often imposes a response-time limit, whereas offline inference may prioritize the total number of examples processed per second. These workloads can require different execution choices even for the same model (see @sec-model-serving).
 
+[^fn-sgd-stochastic-sampling]: **Stochastic gradient descent (SGD)**\index{Stochastic gradient descent!systems trade-off}: A training algorithm, descended from the stochastic approximation method of @robbins1951stochastic, that repeatedly adjusts model parameters using small, randomly sampled groups of examples, called batches, rather than processing the entire dataset for each update.
+
 Software 2.0 does not eliminate traditional software engineering. Engineers still write the code that collects and prepares data, the program that runs training, and the services that deliver predictions to users. The decisions themselves, however, no longer live in human-readable control flow. They live in millions of numerical weights shaped by data, so static analysis and manual code review cannot reveal what the system will decide for a new input. Learned systems add a distinct failure mode in which predictive accuracy falls silently even when source code, compiler binaries, and execution environments remain unchanged.
 
-[^fn-karpathy-software-two]: **Andrej Karpathy**\index{Karpathy, Andrej!Software 2.0}: A founding member of OpenAI and former director of AI at Tesla. His "Software 2.0" essay described neural network weights as a new form of "source code" [@karpathy2017software]. The analogy shifts debugging attention toward the examples that shaped those weights and the conditions under which the model is evaluated.
+[^fn-karpathy-software-two]: **Andrej Karpathy**\index{Karpathy, Andrej!Software 2.0}: A founding member of OpenAI and former director of AI at Tesla. His "Software 2.0" essay compared the dataset and network architecture to source code and the trained network to a compiled program [@karpathy2017software]. The analogy shifts debugging attention toward the examples that shaped the learned weights and the conditions under which the model is evaluated.
 
 | **Feature**      | **Software 1.0 (Traditional)** | **Software 2.0 (Machine Learning)**         |
 |:-----------------|:-------------------------------|:--------------------------------------------|
@@ -188,9 +198,7 @@ Production data is therefore not a passive input. It is a measurement of the wor
 
 :::
 
-In Google Flu Trends, predictive quality deteriorated while the software kept operating, because both the input distribution (the kinds of inputs and how often each occurs) and the relationship between the proxy and its target had changed. The code stayed the same, so the change in behavior came from the data. The **data-as-code principle**\index{Data-as-code principle!definition} names this property. Training data does not merely enter a fixed program; it helps determine the operational logic that the model implements. Engineers still write the optimization procedure, but the examples shape the model weights through stochastic gradient descent[^fn-sgd-stochastic-sampling] and related methods. Changing the dataset can therefore change system behavior as surely as changing source code.
-
-[^fn-sgd-stochastic-sampling]: **Stochastic gradient descent (SGD)**\index{Stochastic gradient descent!systems trade-off}: A training algorithm, descended from the stochastic approximation method of @robbins1951stochastic, that repeatedly adjusts model parameters using small, randomly sampled groups of examples, called batches, rather than processing the entire dataset for each update.
+In Google Flu Trends, predictive quality deteriorated while the software kept operating, because both the input distribution (the kinds of inputs and how often each occurs) and the relationship between the proxy and its target had changed. The code stayed the same, so the change in behavior came from the data. The **data-as-code principle**\index{Data-as-code principle!definition} names this property. Training data does not merely enter a fixed program; it helps determine the operational logic that the model implements. Engineers still write the optimization procedure, but the examples shape the model weights through stochastic gradient descent and related methods. Changing the dataset can therefore change system behavior as surely as changing source code.
 
 If data defines behavior, improving the data is a direct way to improve the system. Data-defined behavior is a property of machine learning; *data-centric* AI is a development strategy that treats improving the data as an explicit route to better predictions [@ng2021datacentric]\index{Data-centric AI}.
 
@@ -325,7 +333,7 @@ This disparity does not make evaluation futile; it changes what testing can esta
 *Test coverage is a vanishing fraction of the input space.*
 :::
 
-Because a machine learning claim is statistical and its population keeps moving, robustness cannot mean immunity to change. It means instrumenting the system to detect when production evidence no longer supports the model, and acting on that evidence.
+Because a machine learning claim is statistical and its population keeps moving, robustness cannot mean immunity to change. Robustness describes how well a model maintains predictive quality under specified changes in operating conditions. Engineers must monitor that quality and intervene when production evidence no longer supports the model.
 
 Debugging an ML system therefore starts with inspecting datasets and pipeline transformations rather than tracing Python call stacks alone. Version control must record dataset snapshots and feature configurations alongside source-code commits, and evaluation harnesses must measure statistical distribution shifts and subpopulation outcomes rather than branch coverage. These practices establish reproducibility and provenance, even though they cannot transform empirical sampling into formal verification.
 
@@ -389,11 +397,11 @@ The score is statistical evidence from a tiny sample of possible inputs, not pro
 
 When Alan Turing[^fn-turing-imitation-outputs] proposed evaluating machine intelligence through observable responses [@turing1950], computing machinery had little memory or processing capacity, and every early attempt to build intelligent behavior ran into a structural ceiling. Early researchers pursued two contrasting paths: Frank Rosenblatt's Perceptron\index{Perceptron!early neural computation} (1958) [@rosenblatt1958] attempted to learn weights directly from sensory inputs, whereas Joseph Weizenbaum's ELIZA[^fn-eliza-pattern-brittleness] [@weizenbaum1966] executed hand-coded pattern substitutions. Both soon met hard limits. A single-layer perceptron could separate categories of input, such as two kinds of image, only by drawing a straight line (or flat plane) between them [@minsky1969perceptrons], and practical methods for training deeper networks remained out of reach. ELIZA's scripts broke whenever inputs strayed from their hand-written templates. Across the decades that followed, four overlapping eras (symbolic AI, expert systems, statistical learning, and deep learning) each relaxed one limiting constraint only to expose the next.
 
-[^fn-turing-imitation-outputs]: **Alan Turing**\index{Turing, Alan!Imitation Game}: His "Imitation Game" approached machine intelligence through observable responses rather than a definition of its internal nature [@turing1950]. It provides an early example of evaluating a system through what it does.
+[^fn-turing-imitation-outputs]: **Alan Turing**\index{Turing, Alan!Imitation Game}: In his "Imitation Game," an interrogator exchanges typed messages with a person and a machine and tries to tell which is which [@turing1950]. Because only the written replies are available, appearance and voice cannot influence the judgment.
 
 [^fn-eliza-pattern-brittleness]: **ELIZA**\index{ELIZA!brittleness}: A natural-language program whose scripts could store selected inputs and reuse them in later responses [@weizenbaum1966]. This limited memory was programmed explicitly rather than learned from conversations. Extending its coverage required changing the scripts, even when the existing program ran correctly.
 
-@Fig-ai-timeline traces attention to AI across seven decades of published literature and shades two "AI winter" intervals (1974--1980 and 1987--1993) marked by funding cuts and unmet expectations.[^fn-ai-winters-systems] These setbacks reflected recurring gaps between promised generality and what contemporary algorithms, datasets, and hardware could actually sustain.
+@Fig-ai-timeline traces attention to AI across seven decades of published literature and shades two "AI winter" intervals (1974--1980 and 1987--1993) marked by funding cuts and unmet expectations.[^fn-ai-winters-systems] The curve falls through the second interval but rises slowly through the first, so publication attention is not a direct measure of funding or progress. Both setbacks reflected recurring gaps between promised generality and what contemporary algorithms, datasets, and hardware could actually sustain.
 
 [^fn-ai-winters-systems]: **AI winters as systems failures**\index{AI winters!systems failure}: The first AI winter (1974--1980) unfolded amid funding cuts; the 1973 Lighthill Report criticized the gap between AI promises and delivered results [@lighthill1973artificial]. The second winter (1987--1993) involved a market and funding collapse around expert systems and specialized Lisp machines as general-purpose workstations undercut their economics [@hendler2008avoiding]. These episodes involved technical limitations, unmet expectations, and economics; hardware capacity alone does not explain them.
 
@@ -462,12 +470,12 @@ ax.plot(years_ng, pct_ng, color=COLORS["RedLine"], linewidth=2.0, zorder=3, labe
 
 milestones = [
     (1950, pct_by_year[1950], (1949.0, 0.000258), "left", "1950: Turing paper"),
-    (1956, pct_by_year[1956], (1952.5, 0.000180), "left", "1956: Dartmouth"),
-    (1958, pct_by_year[1958], (1956.5, 0.000108), "left", "1958: Perceptron"),
+    (1956, pct_by_year[1956], (1955.5, 0.000190), "left", "1956: Dartmouth"),
+    (1958, pct_by_year[1958], (1959.5, 0.000108), "left", "1958: Perceptron"),
     (1966, pct_by_year[1966], (1963.5, 0.000055), "left", "1966: ELIZA"),
     (1979, pct_by_year[1979], (1974.5, 0.000155), "center", "1979: Stanford Cart"),
     (1981, pct_by_year[1981], (1982.5, 0.000024), "left", "1981: Fifth-Gen AI"),
-    (1997, pct_by_year[1997], (1999.5, 0.000232), "center", "1997: Deep Blue"),
+    (1997, pct_by_year[1997], (1994.5, 0.000073), "center", "1997: Deep Blue"),
     (2005, pct_by_year[2005], (2005.5, 0.000166), "center", "2005: DARPA Challenge"),
     (2011, pct_by_year[2011], (2009.0, 0.000030), "center", "2011: IBM Watson"),
 ]
@@ -483,7 +491,15 @@ for yr, y_anchor, text_xy, ha, label in milestones:
         va="center",
         color=COLORS["primary"],
         bbox=dict(boxstyle="round,pad=0.22", facecolor="white", edgecolor=COLORS["BlueLine"], linewidth=0.7, alpha=0.95),
-        arrowprops=dict(arrowstyle="-", color=COLORS["BlueLine"], linestyle="--", linewidth=0.8, shrinkA=2, shrinkB=3),
+        arrowprops=dict(
+            arrowstyle="-",
+            color=COLORS["BlueLine"],
+            linestyle="--",
+            linewidth=0.8,
+            relpos=(0.1, 0.5) if yr < 1966 else (0.5, 0.5),
+            shrinkA=2,
+            shrinkB=3,
+        ),
         zorder=5,
     )
 
@@ -517,7 +533,7 @@ plt.close()
 
 :::
 
-### Rule-based approaches: Logic and knowledge bottlenecks {#sec-introduction-prelearning-era-logic-knowledge-bottlenecks-f312}
+### Rule-based systems and the knowledge bottleneck {#sec-introduction-prelearning-era-logic-knowledge-bottlenecks-f312}
 
 Before data-driven training became practical, engineers sought to construct intelligent behavior the same way they built conventional software: by writing explicit rules. That effort unfolded in two waves, moving from general-purpose formal reasoning to narrowly scoped domain expertise.
 
@@ -621,12 +637,12 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
 ::: {#fig-alexnet fig-env="figure" fig-pos="H" fig-cap="**AlexNet Architecture**: `{python} AlexNetBreakthrough.gpu_count_cap_str` parallel GPU streams process `{python} VerificationGap.input_size_math` input images through convolutional layers (green blocks) that extract spatial features at decreasing resolutions, converging through three fully connected layers to `{python} VerificationGap.classes_str` output classes. Because each stream holds half of the network, the figure also shows how the model was partitioned across `{python} AlexNetBreakthrough.gpu_count_word_str` GPUs. Adapted from @krizhevsky2012imagenet." fig-alt="3D diagram of AlexNet with `{python} AlexNetBreakthrough.gpu_count_word_str` parallel GPU streams. Green blocks show convolutional layers decreasing from `{python} VerificationGap.input_dimensions_str` input. Red kernels overlay green blocks. Right side shows three dense layers converging to `{python} VerificationGap.classes_plain_str` outputs."}
 
 ```{.tikz}
-\begin{tikzpicture}[line join=round,font=\sffamily\small]
+\begin{tikzpicture}[line join=round,font=\sffamily\fontsize{13.5pt}{15pt}\selectfont,inner xsep=2pt,inner ysep=3pt]
 
   % ----------------------------------------------------------
   % Clipping region
   % ----------------------------------------------------------
-\clip (-11.2,-1.7) rectangle (15.5,9.5);
+\clip (-11.8,-2.5) rectangle (16,11.8);
 %\draw[red](-11.2,-1.7) rectangle (15.5,5.5);
 
   % ----------------------------------------------------------
@@ -635,7 +651,7 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
   \tikzset{%
     LineD/.style={
       line width=0.7pt,
-      black!50,
+      black!65,
       dashed,
       dash pattern=on 3pt off 2pt
     },
@@ -651,6 +667,8 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       line width=0.75pt,
       BrownLine,
       -latex,
+      font=\sffamily\small,
+      inner sep=3pt,
       text=black
     }
   }
@@ -731,34 +749,34 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       \FillCube{4VD}{0.8}{3}{2}
     \end{scope}
     % Small volume
-    \begin{scope}[shift={(-0.10,0.4)},line width=0.5pt]
-      \SmallCube{4MD}{0.4}{3}{0.6}
+    \begin{scope}[shift={(-0.10,0.26)},line width=0.5pt]
+      \SmallCube{4MD}{0.56}{3}{0.6}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{3}
+        (A\nc) -- (B\nc) -- node[left=6pt,text=black]{3}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{4VD}
       \draw[LineG]
         (A\nc) -- node[below,text=black]{192} (B\nc) --
-        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1,pos=0.18]{13} (A\nc)
+        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1,pos=0.145]{13} (A\nc)
         (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
-        (D\nc) -- node[right,text=black,text opacity=1,pos=0.62]{13} (H\nc);
+        (D\nc) -- node[right,text=black,text opacity=1,pos=0.52,xshift=14pt]{13} (H\nc);
     \end{scope}
   \end{scope}
   % Upper row
-  \begin{scope}[shift={(0,3.5)}]
+  \begin{scope}[shift={(0,5.8)}]
     % Main volume
     \begin{scope}
       \FillCube{4VG}{0.8}{3}{2}
     \end{scope}
     % Small volume
     \begin{scope}[shift={(-0.18,0.55)}]
-      \SmallCube{4MG}{0.4}{3}{0.6}
+      \SmallCube{4MG}{0.56}{3}{0.6}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{3}
+        (A\nc) -- (B\nc) -- node[left=6pt,text=black]{3}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{4VG}
       \draw[LineG]
@@ -779,34 +797,34 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       \FillCube{5VD}{0.8}{3}{2}
     \end{scope}
     % Small volume
-    \begin{scope}[shift={(-0.10,1.25)}]
-      \SmallCube{5MD}{0.4}{3}{0.6}
+    \begin{scope}[shift={(-0.10,0.84)}]
+      \SmallCube{5MD}{0.56}{3}{0.6}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{3}
+        (A\nc) -- (B\nc) -- node[left=6pt,text=black]{3}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{5VD}
       \draw[LineG]
         (A\nc) -- node[below,text=black]{192} (B\nc) --
         (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1,pos=0.80]{13} (A\nc)
         (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
-        (D\nc) -- node[right,text=black,text opacity=1,pos=0.68]{13} (H\nc);
+        (D\nc) -- node[right,text=black,text opacity=1,pos=0.52,xshift=14pt]{13} (H\nc);
     \end{scope}
   \end{scope}
   % Upper row
-  \begin{scope}[shift={(4.15,3.5)}]
+  \begin{scope}[shift={(4.15,5.8)}]
     % Main volume
     \begin{scope}
       \FillCube{5VG}{0.8}{3}{2}
     \end{scope}
     % Small volume
     \begin{scope}[shift={(-0.08,0.28)}]
-      \SmallCube{5MG}{0.4}{3}{0.6}
+      \SmallCube{5MG}{0.56}{3}{0.6}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{3}
+        (A\nc) -- (B\nc) -- node[left=6pt,text=black]{3}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{5VG}
       \draw[LineG]
@@ -826,58 +844,52 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       \FillCube{3VD}{1.5}{2.33}{3}
     \end{scope}
     % Lower small volume
-    \begin{scope}[shift={(-0.10,0.45)}]
-      \SmallCube{3MDI}{0.4}{2.33}{0.6}
+    \begin{scope}[shift={(-0.06,0.15)}]
+      \SmallCube{3MDI}{0.56}{2.33}{0.6}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{3}
+        (A\nc) -- (B\nc) -- node[left=6pt,text=black]{3}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
     \end{scope}
     % Upper small volume
-    \begin{scope}[shift={(-0.12,2.23)}]
-      \SmallCube{3MDII}{0.4}{2.33}{0.6}
+    \begin{scope}[shift={(-0.12,1.84)}]
+      \SmallCube{3MDII}{0.56}{2.33}{0.6}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{3}
+        (A\nc) -- (B\nc) -- node[left=6pt,text=black]{3}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{3VD}
       \draw[LineG]
         (A\nc) -- node[below,text=black]{128} (B\nc) --
-        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1,pos=0.4]{27} (A\nc)
+        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1,pos=0.475]{27} (A\nc)
         (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
-        (D\nc) -- node[right,text=black,text opacity=1]{27} (H\nc);
+        (D\nc) -- node[right,xshift=15pt,text=black,text opacity=1]{27} (H\nc);
     \end{scope}
   \end{scope}
   % Upper row
-  \begin{scope}[shift={(-3.75,3.5)}]
+  \begin{scope}[shift={(-3.75,5.8)}]
     % Main volume
     \begin{scope}
       \FillCube{3VG}{1.5}{2.33}{3}
     \end{scope}
     % Lower small volume
-    \begin{scope}[shift={(-0.42,0.75)}]
-      \SmallCube{3MGI}{0.4}{2.33}{0.6}
+    \begin{scope}[shift={(-0.22,1.84)}]
+      \SmallCube{3MGI}{0.56}{2.33}{0.6}
       \draw[LineR]
         (A\nc) -- (B\nc) -- node[left,text=black]{}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
-      \def\nc{3VG}
-      \draw[GreenLine,line width=0.75pt]
-        (A\nc) -- node[below,text=black]{128} (B\nc) --
-        (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1]{} (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
-        (D\nc) -- node[right,text=black,text opacity=1]{} (H\nc);
     \end{scope}
     % Upper small volume
-    \begin{scope}[shift={(-0.06,0.18)}]
-      \SmallCube{3MGII}{0.4}{2.33}{0.6}
+    \begin{scope}[shift={(-0.06,0.32)}]
+      \SmallCube{3MGII}{0.56}{2.33}{0.6}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{3}
+        (A\nc) -- (B\nc) -- node[left=6pt,text=black]{3}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{3} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=6pt,text=black]{3} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{3VG}
       \draw[LineG]
@@ -897,38 +909,38 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       \FillCube{2VD}{2}{1.3}{3.8}
     \end{scope}
     % Small volume
-    \begin{scope}[shift={(-0.2,2.5)}]
-      \SmallCube{2MD}{0.4}{1.3}{1}
+    \begin{scope}[shift={(-0.2,2.24)}]
+      \SmallCube{2MD}{0.56}{1.3}{1}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{5}
+        (A\nc) -- (B\nc) -- node[left=5pt,text=black]{5}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{5} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=5pt,text=black]{5} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{2VD}
       \draw[LineG]
         (A\nc) -- node[below,text=black]{48} (B\nc) --
         (C\nc) -- (D\nc) -- node[pos=0.6,right,text=black,text opacity=1]{55} (A\nc)
         (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
-        (D\nc) -- node[pos=0.26,right,text=black,text opacity=1]{55} (H\nc);
+        (D\nc) -- node[pos=0.5,xshift=2pt,right,text=black,text opacity=1]{55} (H\nc);
     \end{scope}
   \end{scope}
   % Upper row
-  \begin{scope}[shift={(-6.8,3.5)}]
+  \begin{scope}[shift={(-6.8,5.8)}]
     % Main volume
     \begin{scope}
       \FillCube{2VG}{2}{1.3}{3.8}
     \end{scope}
     % Small volume
     \begin{scope}[shift={(-0.1,0.5)}]
-      \SmallCube{2MG}{0.4}{1.3}{1}
+      \SmallCube{2MG}{0.56}{1.3}{1}
       \draw[LineR]
-        (A\nc) -- (B\nc) -- node[left,text=black]{5}
+        (A\nc) -- (B\nc) -- node[left=5pt,text=black]{5}
         (C\nc) -- (D\nc) -- (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left,text=black]{5} (C\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=5pt,text=black]{5} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{2VG}
       \draw[LineG]
-        (A\nc) -- node[above,text=black]{48} (B\nc) --
+        (A\nc) -- node[below,text=black]{48} (B\nc) --
         (C\nc) -- (D\nc) -- node[right,text=black,text opacity=1]{} (A\nc)
         (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- (C\nc)
         (D\nc) -- node[right,text=black,text opacity=1]{} (H\nc);
@@ -945,11 +957,11 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
     \end{scope}
     % Lower small volume
     \begin{scope}[shift={(-0.25,0.5)}]
-      \SmallCube{1MDI}{0.8}{0.15}{1.7}
+      \SmallCube{1MDI}{1.18}{0.15}{1.7}
       \draw[LineR]
         (A\nc) -- (B\nc) --
-        (C\nc) -- (D\nc) -- node[left=-2pt,text=black,pos=0.4]{11} (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=3pt,text=black,pos=0.9]{11} (C\nc)
+        (C\nc) -- (D\nc) -- node[left=1.5pt,text=black,pos=0.32]{11} (A\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=-3.5pt,text=black,pos=0.5,yshift=-17pt]{11} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{1VD}
       \draw[LineG]
@@ -960,12 +972,12 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
         (D\nc) -- (H\nc);
     \end{scope}
     % Upper small volume
-    \begin{scope}[shift={(-0.75,3.4)}]
-      \SmallCube{1MDII}{0.8}{0.15}{1.7}
+    \begin{scope}[shift={(-0.44,3.15)}]
+      \SmallCube{1MDII}{1.18}{0.15}{1.7}
       \draw[LineR]
         (A\nc) -- (B\nc) --
-        (C\nc) -- (D\nc) -- node[left=-2pt,text=black,pos=0.4]{11} (A\nc)
-        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=3pt,text=black,pos=0.9]{11} (C\nc)
+        (C\nc) -- (D\nc) -- node[left=1.5pt,text=black,pos=0.32]{11} (A\nc)
+        (A\nc) -- (E\nc) -- (H\nc) -- (G\nc) -- node[left=-3.5pt,text=black,pos=0.5,yshift=-17pt]{11} (C\nc)
         (D\nc) -- (H\nc);
       \def\nc{1VD}
       \draw[LineG]
@@ -988,10 +1000,10 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
       \path
         (A6VD) -- node[right]{13} (D6VD);
       \path
-        (D6VD) -- node[right]{13} (H6VD);
+        (D6VD) -- node[right,xshift=14pt]{13} (H6VD);
     \end{scope}
     % Upper row
-    \begin{scope}[shift={(0,3.5)}]
+    \begin{scope}[shift={(0,5.8)}]
       \FillCube{6VG}{0.8}{2.0}{2}
       \path
         (A6VG) -- node[below]{128} (B6VG);
@@ -1001,9 +1013,9 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
   % ----------------------------------------------------------
   % Dense-layer box helper
   % ----------------------------------------------------------
-  \newcommand\Boxx[3]{
-    \node[draw,LineG,fill=green!10,rectangle,minimum width=7mm,minimum height=#2] (#1){};
-    \node[below=2pt of #1] {#3};
+  \newcommand\Boxx[4][below]{
+    \node[draw,LineG,fill=green!10,rectangle,minimum width=7mm,minimum height=#3] (#2){};
+    \node[#1=2pt of #2] {#4};
   }
 
   % ----------------------------------------------------------
@@ -1012,14 +1024,14 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
   \begin{scope}[shift={(11.7,1.0)}]
     \Boxx{B1D}{35mm}{2048}
   \end{scope}
-  \begin{scope}[shift={(11.7,5.25)}]
-    \Boxx{B1G}{35mm}{2048}
+  \begin{scope}[shift={(11.7,7.55)}]
+    \Boxx[above]{B1G}{35mm}{2048}
   \end{scope}
   \begin{scope}[shift={(13.5,1.0)}]
     \Boxx{B2D}{35mm}{2048}
   \end{scope}
-  \begin{scope}[shift={(13.5,5.25)}]
-    \Boxx{B2G}{35mm}{2048}
+  \begin{scope}[shift={(13.5,7.55)}]
+    \Boxx[above]{B2G}{35mm}{2048}
   \end{scope}
   \begin{scope}[shift={(15.0,1.0)}]
     \Boxx{B3}{19mm}{1000}
@@ -1028,10 +1040,10 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
   % ----------------------------------------------------------
   % Pooling and stride labels
   % ----------------------------------------------------------
-  \node[right=3pt of B1VD,align=center] {Stride\ of 4};
-  \node[right=3pt of B2VD,align=center] {Max\ pooling};
-  \node[right=3pt of B3VD,align=center] {Max\ pooling};
-  \node[align=right,anchor= east] at (B1D.south west){Max pooling};
+  \node[below=3pt of B1VD,align=center,xshift=0.9cm] {Stride\\of 4};
+  \node[below=3pt,align=center,xshift=0.95cm] at (B2VD |- B1VD) {Max\\pooling};
+  \node[below=3pt,align=center,xshift=0.85cm] at (B3VD |- B1VD) {Max\\pooling};
+  \node[below=3pt,align=center,xshift=0.3cm] at (B6VD |- B1VD) {Max\\pooling};
 
   % ----------------------------------------------------------
   % Connections to column 2
@@ -1134,7 +1146,7 @@ The breakthrough was not algorithmic alone. Convolutional neural networks (CNNs)
 
 :::
 
-Hardware still shaped what could be learned. In `{python} AlexNetBreakthrough.release_year_str`, storing AlexNet's `{python} AlexNetBreakthrough.alexnet_params_m_str` `{python} AlexNetBreakthrough.parameter_bits_str`-bit parameters required roughly `{python} AlexNetBreakthrough.weights_fp32_mb_str`, well within a single card's capacity. Training needs more memory than the stored weights alone, because it also holds the intermediate results of every layer and the bookkeeping used to adjust each parameter, both developed in @sec-neural-computation. That working memory grows with the number of images processed together. Each GTX 580 offered only `{python} AlexNetBreakthrough.vram_per_gpu_gb_str` of video random-access memory (VRAM), and the original paper reports that this limit made the network too large to train on one card [@krizhevsky2012imagenet]. AlexNet therefore divided its layers between `{python} AlexNetBreakthrough.gpu_count_word_str` GPU streams that exchanged intermediate results only at selected layers, limiting traffic over the PCIe bus, the host's general-purpose peripheral interconnect. The two streams are the upper and lower rows of @fig-alexnet, and the diagonal connections crossing between rows at the middle convolutional stage and the final dense layers are those exchanges. The translucent red overlays mark the sliding convolutional filters. Layer operations shown in the diagram, such as stride and max pooling, are developed in @sec-network-architectures. Model structure and machine organization were designed together in an early model-parallel layout that foreshadowed modern multi-GPU training. Deep learning reduced the need for hand-crafted features, but it moved the limiting constraint to the infrastructure required to store data, move parameters, and coordinate computation.
+Hardware still shaped what could be learned. In `{python} AlexNetBreakthrough.release_year_str`, storing AlexNet's `{python} AlexNetBreakthrough.alexnet_params_m_str` `{python} AlexNetBreakthrough.parameter_bits_str`-bit parameters required roughly `{python} AlexNetBreakthrough.weights_fp32_mb_str`, well within a single card's capacity. Training needs more memory than the stored weights alone, because it also holds the intermediate results of every layer and the bookkeeping used to adjust each parameter, both developed in @sec-neural-computation. That working memory grows with the number of images processed together. Each GTX 580 offered only `{python} AlexNetBreakthrough.vram_per_gpu_gb_str` of video random-access memory (VRAM), and the original paper reports that this limit made the network too large to train on one card [@krizhevsky2012imagenet]. AlexNet therefore divided its layers between `{python} AlexNetBreakthrough.gpu_count_word_str` GPU streams that exchanged intermediate results only at selected layers, limiting traffic over the PCIe bus, the host's general-purpose peripheral interconnect. The two streams are the upper and lower rows of @fig-alexnet, and the diagonal connections crossing between rows at the middle convolutional stage and the final dense layers are those exchanges. The translucent red overlays mark the sliding convolutional filters, and the numbers on them give filter height and width. The numbers along the sides of the green blocks give the height and width of the input and of the layer outputs. The number beneath the input block counts its color channels, and the number beneath each later green block counts the filters computed on that GPU. The number beneath each hidden dense layer counts its outputs in that stream. Layer operations shown in the diagram, such as stride and max pooling, are developed in @sec-network-architectures. Model structure and machine organization were designed together in an early model-parallel layout that foreshadowed modern multi-GPU training. Deep learning reduced the need for hand-crafted features, but it moved the limiting constraint to the infrastructure required to store data, move parameters, and coordinate computation.
 
 ::: {.column-margin .margin-pointer}
 ↪ Model parallelism, which partitions a model across accelerators when it outgrows one device's memory, as AlexNet's `{python} AlexNetBreakthrough.gpu_count_word_str`-GPU split did, is developed in @sec-model-training-model-parallelism-c97e.
@@ -1273,7 +1285,7 @@ Once features were learned, the limit moved to infrastructure: AlexNet did not f
 
 Expert systems invested engineering effort in encoding domain knowledge; deep learning systems invest much of that effort in learning from data at scale. The **bitter lesson**\index{Bitter lesson!definition} captures the historical advantage of general methods, especially search and learning, that can make effective use of increasing computation. Richard Sutton[^fn-sutton-bitter-lesson] crystallized this insight in his 2019 essay "The Bitter Lesson"\index{bitter lesson, The} [@sutton2019bitter]. Sutton wrote, "The biggest lesson that can be read from 70 years of AI research is that general methods that leverage computation are ultimately the most effective, and by a large margin."
 
-[^fn-sutton-bitter-lesson]: [offset=-40mm] **Richard Sutton**\index{Sutton, Richard!bitter lesson}: A reinforcement learning pioneer whose essay emphasizes search and learning as methods that scale with computation [@sutton2019bitter]. The bitter lesson is about long-term progress, not a claim that domain knowledge has no engineering value.
+[^fn-sutton-bitter-lesson]: [offset=-40mm] **Richard Sutton**\index{Sutton, Richard!bitter lesson}: A pioneer of reinforcement learning, in which a system learns which actions to take from the rewards it receives. Sutton's essay emphasizes search and learning as methods that scale with computation [@sutton2019bitter]. The bitter lesson is about long-term progress, not a claim that domain knowledge has no engineering value.
 
 ```{python}
 #| echo: false
@@ -1374,7 +1386,7 @@ class AlexNetEvolutionTable:
 | **Modern Deep Learning (2020+)**                                    | Large-scale transformers [@vaswani2017] | ImageNet top-1 accuracy       | 88.55% (ViT-H/14) [@dosovitskiy2021image]                                         | Large-scale Tensor Processing Unit (TPU) pretraining                                                                                                                                                                                |
 | **Modern Deep Learning (2023)**                                     | Foundation models                       | MMLU benchmark                | 86.4% (GPT-4) [@openai2023gpt4]                                                   | Estimated ~`{python} GPT4ScaleEstimate.a100_gpu_days_million_str` (on the order of `{python} GPT4ScaleEstimate.a100_class_gpu_count_str` reference GPUs run for `{python} GPT4ScaleEstimate.training_days_str`) [@semianalysisGPT4] |
 
-: **AI Performance Evolution Across Paradigms**: Representative systems illustrate the growth in computational scale across eras. GPT-4 training details are estimated reference anchors rather than official disclosures. {#tbl-ai-evolution-performance tbl-colwidths="[16,15,16,23,30]"}
+: **AI Performance Evolution Across Paradigms**: Representative systems illustrate the growth in computational scale across eras. The reference GPU in the last row is the NVIDIA A100. GPT-4 training details are estimated reference anchors rather than official disclosures. {#tbl-ai-evolution-performance tbl-colwidths="[16,15,16,23,30]"}
 
 Digit recognition, ImageNet classification, and Massive Multitask Language Understanding (MMLU) measure different capabilities under separate metrics, so @tbl-ai-evolution-performance does not compare methods on one task. Its later rows reflect newer model families: transformers are attention-based networks developed in @sec-network-architectures, vision transformer (ViT) models such as ViT-H/14 apply that design to images, and foundation models are large models trained on broad data and then adapted to many tasks. The table shows instead that the computational scale behind representative systems grew by orders of magnitude, from single-node CPU routines to multi-megawatt accelerator clusters. Testing Sutton's lesson, whether general methods powered by raw computation surpass hand-engineered representations, requires holding the task fixed and comparing competing approaches within one domain.
 
@@ -1620,7 +1632,7 @@ The relevant constraint is the one whose relaxation improves the end-to-end resu
 
 An operational diagnosis earns confidence only when an intervention validates it, that is, when relaxing the identified constraint improves full-system behavior. Resolving one bottleneck frequently migrates the limiting constraint across an adjacent edge of @fig-dam-axis-triad-intro, so interventions rarely end the optimization process. Upgrading to faster accelerators (Machine) leaves execution units idling if storage I/O cannot stream input batches quickly enough (Data). Conversely, expanding dataset volume (Data) exposes model architectures that lack the expressive capacity to absorb new patterns (Algorithm). Scaling model capacity to close that gap (Algorithm) soon exceeds accelerator memory, triggering out-of-memory faults or expensive paging across the PCIe bus (Machine). Engineering an ML system therefore requires identifying the current limiting constraint while anticipating where the bottleneck will migrate once that constraint is relaxed.
 
-While the triad separates the three axes to simplify initial diagnosis, practical systems operate at their boundaries. Data formats govern memory traffic, model architectures dictate hardware functional unit utilization, and deployment budgets reshape both data representation and algorithmic design. @Fig-ai-triad partitions these interfaces into a three-set Venn diagram whose pairwise overlaps each pose one question: what the system can learn from ($\text{D} \cap \text{A}$), how information moves ($\text{D} \cap \text{M}$), and how computation executes efficiently ($\text{A} \cap \text{M}$). Each overlap also lists, in smaller type, techniques such as mixed precision and active learning together with the later chapters that develop them, while this chapter uses only the three questions.
+While the triad separates the three axes to simplify initial diagnosis, practical systems operate at their boundaries. Data formats govern memory traffic, model architectures dictate hardware functional unit utilization, and deployment budgets reshape both data representation and algorithmic design. @Fig-ai-triad partitions these interfaces into a three-set Venn diagram whose pairwise overlaps each pose one question: what the system can learn from ($\text{D} \cap \text{A}$), how information moves ($\text{D} \cap \text{M}$), and how computation executes efficiently ($\text{A} \cap \text{M}$). Lines connect the pairwise overlaps to boxes that list techniques such as mixed precision and active learning and identify the later chapters that develop them. This chapter focuses on the three questions.
 
 ::: {#fig-ai-triad fig-env="figure" fig-pos="H" fig-cap="**The D·A·M Intersection Landscape**: Each circle lists the concerns that belong to one axis, and each pairwise overlap is titled with the question that axis pair must answer jointly. The central region, where all three circles overlap, is labeled ML systems engineering." fig-alt="Three-circle Venn diagram labeled Data, Algorithm, and Machine. Data lists storage formats, data quality, distribution properties, and labeling. Algorithm lists loss functions, architectures, optimization mathematics, and gradients. Machine lists silicon, memory hierarchy, peak FLOP/s, and power envelope. The Data–Algorithm overlap is titled What to Learn From, the Data–Machine overlap is titled How to Move Information, and the Algorithm–Machine overlap is titled How to Execute Efficiently. The central overlap is labeled ML systems engineering."}
 
@@ -2040,7 +2052,7 @@ Relieving the Machine limit exposed a Data limit: input streaming now sets the e
 :::
 :::
 
-## When ML Systems Fail Silently {#sec-introduction-ml-vs-traditional-software-e19a}
+## Silent Degradation in ML Systems {#sec-introduction-ml-vs-traditional-software-e19a}
 
 ```{python}
 #| echo: false
@@ -2048,7 +2060,7 @@ Relieving the Machine limit exposed a Data limit: input streaming now sets the e
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ PEDESTRIAN RECALL DRIFT
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Opening of "When ML Systems Fail Silently" and the pitfall
+# │ Context: Opening of "Silent Degradation in ML Systems" and the pitfall
 # │          "Treating ML systems as traditional software"
 # │
 # │ Goal: Keep the recall drop and the miss-rate comparison consistent.
@@ -2088,7 +2100,7 @@ class PedestrianRecallDrift:
     frames_per_window_str = fmt_int(frames_per_window, commas=False)
 ```
 
-In an automotive driver-assistance system, diagnostic trouble codes and hardware watchdog timers expose hardware or communication faults, yet they do not measure how often a perception model detects pedestrians. When seasonal conditions introduce low-angle winter sunlight, heavy precipitation, or bulky clothing underrepresented in training, pedestrian recall can decline from `{python} PedestrianRecallDrift.recall_before_pct_str` to `{python} PedestrianRecallDrift.recall_after_pct_str` even while the accelerator processes images at full frame rate without raising a hardware fault.
+In an automotive driver-assistance system, diagnostic trouble codes and hardware watchdog timers expose hardware or communication faults, yet they do not measure how often a perception model detects pedestrians. When seasonal conditions introduce low-angle winter sunlight, heavy precipitation, or bulky clothing underrepresented in training, pedestrian recall (the fraction of actual pedestrians detected) can decline from `{python} PedestrianRecallDrift.recall_before_pct_str` to `{python} PedestrianRecallDrift.recall_after_pct_str` even while the accelerator processes images at full frame rate without raising a hardware fault.
 
 In this example, the miss rate triples, from `{python} PedestrianRecallDrift.misses_before_str` in `{python} PedestrianRecallDrift.frames_per_window_str` pedestrian frames to `{python} PedestrianRecallDrift.misses_after_str` in `{python} PedestrianRecallDrift.frames_per_window_str`. That is a substantial change in detection quality, but it does not imply a tripling of vehicle-level safety risk, because other parts of the vehicle's system also shape how a missed detection affects a driving decision. Correct execution and predictive quality are separate properties, and an ML system must be engineered and monitored for both.
 
@@ -2104,7 +2116,7 @@ Input distributions can drift as environmental conditions, user behavior, or sen
 
 Outcome measurements establish whether predictive quality has fallen; distribution-divergence signals can prompt investigation before those outcomes arrive. When both are observed, model degradation can be approximated locally as a function of distribution shift. The shift is summarized by a statistical divergence, a single number that grows as two distributions look less alike. Several formulas, called divergence measures, can produce that number; the equation below needs only the number, so the choice of measure is left open here.
 
-The equation compares two distributions. $\TrainingDistribution$ is the training distribution, and $\CurrentDistribution$ is the production distribution once the model has been deployed for time $\DeploymentAge$. Applying a divergence measure $\DivergenceMeasure(\cdot \lVert \cdot)$ to the two gives the divergence value $\StatisticalDivergence$ at that same deployment age, which is how time enters the equation. In this notation, data drift means $\CurrentDistribution$ differs from $\TrainingDistribution$, and the divergence value grows as production inputs move away from the training distribution. Let $\InitialAccuracy$ denote the baseline accuracy at deployment, and let $\FittedSensitivity$ denote the sensitivity of accuracy to the divergence value, fitted locally from the range of shifts and outcomes observed so far. The accuracy $\AccuracyAfterDeployment(\DeploymentAge)$ at deployment age $\DeploymentAge$ then follows the **degradation equation**\index{Degradation equation!definition} (@eq-degradation):
+The equation compares two distributions. $\TrainingDistribution$ is the training distribution, and $\CurrentDistribution$ is the production distribution once the model has been deployed for time $\DeploymentAge$. Applying a divergence measure $\DivergenceMeasure(\cdot \lVert \cdot)$ to the two gives the divergence value $\StatisticalDivergence$ at that same deployment age, which is how time enters the equation. In this notation, data drift means $\CurrentDistribution$ differs from $\TrainingDistribution$, and the divergence value grows as production inputs move away from the training distribution. Let $\InitialAccuracy$ denote the fitted baseline accuracy at zero divergence from the training distribution, and let $\FittedSensitivity$ denote the sensitivity of accuracy to the divergence value, fitted locally from the range of shifts and outcomes observed so far. The accuracy $\AccuracyAfterDeployment(\DeploymentAge)$ at deployment age $\DeploymentAge$ then follows the **degradation equation**\index{Degradation equation!definition} (@eq-degradation):
 $$ \AccuracyAfterDeployment(\DeploymentAge) \approx \InitialAccuracy - \FittedSensitivity \cdot \StatisticalDivergence $$ {#eq-degradation}
 
 This approximation describes a local trend fitted from observed inputs and labeled outcomes; it is not a universal law of accuracy loss. A shift can reduce inference quality even when the model and execution environment remain unchanged, but the shift alone does not establish a quality loss, and large changes may fall outside the range where the fitted relationship holds. @Sec-ml-operations returns to the equation as the statistical drift diagnostic.
@@ -2154,15 +2166,15 @@ The degradation equation is a local fitted trend, and a shift alone does not est
 :::
 :::
 
-## Iron Law of ML Systems {#sec-introduction-iron-law-ml-systems-c32a}
+## The Iron Law of ML Systems {#sec-introduction-iron-law-ml-systems-c32a}
 
-Computational scale has a physical cost, and it shows up as two familiar failures. A training job stalls when storage cannot feed an accelerator; an inference path misses its deadline when model state moves too slowly through memory or across the network. Their symptoms differ, but both are governed by how the three D·A·M axes combine to consume wall-clock time. Across Data (D), Algorithm (A), and Machine (M), every ML task completes by processing a set of samples (examples in vision or tabular workloads, tokens in language models) through an algorithm's operations on hardware. By dimensional cancellation, total execution time $\Time$ (seconds) is the product of these three factors (@eq-intro-dam-iron-law):
+Computational scale has a physical cost, and it shows up as two familiar failures. A training job stalls when storage cannot feed an accelerator; an inference path misses its deadline when model state moves too slowly through memory or across the network. Their symptoms differ, but both are governed by how the three D·A·M axes combine to consume wall-clock time. Across Data (D), Algorithm (A), and Machine (M), every ML task completes by processing a set of samples (examples in vision or tabular workloads, tokens in language models) through an algorithm's operations on hardware. Expressing operations per sample and realized time per operation as averages over the task yields an identity for total execution time $\Time$ (seconds) (@eq-intro-dam-iron-law):
 $$\Time = \underbrace{\left(\frac{\text{Samples}}{\text{Task}}\right)}_{\text{Data}} \times \underbrace{\left(\frac{\text{FLOPs}}{\text{Sample}}\right)}_{\text{Algorithm}} \times \underbrace{\left(\frac{\text{Seconds}}{\text{FLOP}}\right)}_{\text{Machine}}$$ {#eq-intro-dam-iron-law}
 
-The same equation governs both training and inference because only the definition of the task and the scale of each factor change. The product of the first two factors sets the total arithmetic work $\Operations$ (FLOPs), while the third factor ($\text{Seconds/FLOP}$) is the realized time the machine takes per operation:
+The same equation governs both training and inference because only the definition of the task and the scale of each factor change. The product of the first two factors sets the total arithmetic work $\Operations$ in floating-point operations (FLOPs), while the third factor ($\text{Seconds/FLOP}$) is the realized time the machine takes per operation:
 
--   **Training**: A task is a training run (or an optimization step). Here $\text{Samples/Task}$ is the corpus token budget $\DatasetSize$ (billions to trillions of tokens), and $\text{FLOPs/Sample}$ spans the forward and backward passes (`{python} GPT3Scale.training_per_token_math` FLOPs per token for a dense language model, giving `{python} GPT3Scale.training_compact_math`). Because large training batches (groups of examples processed together) reuse model weights across thousands of tokens per step, the machine amortizes memory transfers and dispatch overhead, keeping realized $\text{Seconds/FLOP}$ low, within a small factor of the best the hardware can deliver.
--   **Inference**: A task is serving a request or generating a response. Here $\text{Samples/Task}$ shrinks to a small request batch ($\BatchSize$) or a stream of generated tokens, and $\text{FLOPs/Sample}$ covers only the forward pass (`{python} GPT3Scale.decode_per_token_math` FLOPs per token). With far fewer samples per invocation to amortize weight reads and orchestration, realized $\text{Seconds/FLOP}$ rises sharply as memory bandwidth and fixed latency overtake arithmetic.
+-   **Training**: A task is a training run or an optimization step. For a single step, $\text{Samples/Task}$ counts the tokens in the batch. For a full training run, it is the corpus token budget $\DatasetSize$ (billions to trillions of tokens), and $\text{FLOPs/Sample}$ spans the forward and backward passes (`{python} GPT3Scale.training_per_token_math` FLOPs per token for a dense language model with $\Parameters$ parameters, giving `{python} GPT3Scale.training_compact_math`). Because large training batches (groups of examples processed together) reuse model weights across thousands of tokens per step, the machine amortizes memory transfers and dispatch overhead, keeping realized $\text{Seconds/FLOP}$ low, within a small factor of the best the hardware can deliver.
+-   **Inference**: A task can be a single decoding step for a dense language model. With a batch of $\BatchSize$ requests, each generating a token, $\text{Samples/Task}$ is $\BatchSize$ tokens, and $\text{FLOPs/Sample}$ covers only the forward pass (`{python} GPT3Scale.decode_per_token_math` FLOPs per token). With far fewer samples per invocation to amortize weight reads and orchestration, realized $\text{Seconds/FLOP}$ rises sharply as memory bandwidth and fixed latency overtake arithmetic.
 
 A real machine does not achieve the datasheet minimum of $1/\PeakRate$ seconds per FLOP because physical execution requires moving data across memory and interconnect buses, driving arithmetic units at some realized utilization, and paying fixed control overheads. Assuming these three physical costs occur sequentially, the **iron law of ML systems**\index{Iron law of ML systems!definition}\index{Iron law of ML systems!equation}\index{DAM taxonomy@D·A·M taxonomy!iron law factoring} unpacks total execution time $\Time$ (seconds) into their sum (@eq-intro-iron-law):
 $$\Time = \underbrace{\frac{\DataVolume}{\Bandwidth}}_{\text{Memory Time}} + \underbrace{\frac{\Operations}{\PeakRate \cdot \EfficiencyHw}}_{\text{Compute Time}} + \underbrace{\Latency}_{\text{Latency Overhead}}$$ {#eq-intro-iron-law}
@@ -2291,13 +2303,13 @@ Suppose large-batch training sustains `{python} IronLawCoupling.training_utiliza
 
 :::
 
-The additive form assumes sequential execution. When movement and computation overlap, the critical-path lower bound replaces the sum in @eq-intro-iron-law-pipelined:
+The additive form in @eq-intro-iron-law assumes sequential execution. When movement and computation overlap, the pipelined execution time $\PipelinedExecutionTime$ satisfies a critical-path lower bound (@eq-intro-iron-law-pipelined):
 $$\PipelinedExecutionTime\ge \max\left(\frac{\DataVolume}{\Bandwidth}, \frac{\Operations}{\PeakRate \cdot \EfficiencyHw}\right) + \Latency$$ {#eq-intro-iron-law-pipelined}
-This max-based formulation reflects hardware that transfers the next block of data while computing on the current one, so the slower of the two stages hides the faster. Equality requires ideal overlap and assumes that $\Latency$ remains outside the overlapped phases.
+This max-based formulation reflects hardware that transfers the next block of data while computing on the current one, so the slower of the two stages hides the faster. Equality requires ideal overlap and assumes that $\Latency$ remains outside the overlapped phases. @Sec-appdx-dam-taxonomy-dam-coordination-sum-max-92bb presents the refined treatment, including the pipelining and overlap techniques that bring execution close to this max-based formulation in practice.
 
-Even as a sum, the iron law identifies which physical constraint dominates before any optimization begins. Amdahl's law\index{Amdahl's law!diagnostic analogy} [@amdahl1967] plays the same role for speedups. Accelerating only part of a task leaves the untouched remainder in place, and that remainder caps the whole task's speedup however fast the accelerated part becomes. @Sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28 states that cap as a bound on overall speedup. @Sec-appdx-dam-taxonomy-dam-coordination-sum-max-92bb presents the refined treatment, including pipelining and overlap techniques that transform the additive model into the max-based formulation used in practice.
+In either form, the iron law identifies which physical constraint dominates before any optimization begins. Amdahl's law\index{Amdahl's law!diagnostic analogy} [@amdahl1967] plays the same role for speedups. Accelerating only part of a task leaves the untouched remainder in place, and that remainder caps the whole task's speedup however fast the accelerated part becomes. @Sec-hardware-acceleration-end-to-end-speedup-limit states that cap as a bound on overall speedup.
 
-Whether the memory term or the compute term dominates depends on the workload's arithmetic intensity\index{Arithmetic intensity!first use} $(\ArithmeticIntensity = \Operations/\DataVolume)$, the operations it performs per byte it moves. A workload that performs few operations per byte, relative to what the machine's arithmetic units could process in the time each byte takes to arrive, waits on memory; one that performs many waits on computation. Improving the smaller of the two terms yields a limited end-to-end gain, while overhead $(\Latency)$ sits outside this comparison and can dominate small requests. The single-accelerator estimate below describes a workload that waits on memory, whose movement term outweighs its compute term.
+Whether the memory term or the compute term dominates depends on the workload's arithmetic intensity\index{Arithmetic intensity!first use} $(\ArithmeticIntensity = \Operations/\DataVolume)$, the operations it performs per byte it moves. A workload that performs few operations per byte, relative to what the machine's arithmetic units could process in the time each byte takes to arrive, waits on memory; one that performs many waits on computation. Improving the smaller of the two terms yields a limited end-to-end gain, while overhead $(\Latency)$ sits outside this comparison and can dominate small requests. Deciding which rate to improve first therefore requires calculating both terms for the workload at hand, as napkin math \ref{nbk-introduction-local-execution} does for a single accelerator.
 
 ::: {.column-margin .margin-pointer}
 ↪ The Roofline Model, which bounds attainable throughput by arithmetic intensity and locates the ridge point, is developed in @sec-hardware-acceleration-roofline-model-42ff.
@@ -2423,7 +2435,7 @@ class ReferenceTables:
     size_word_str = MarkdownStr(f"{'a' if hundreds == 1 else fmt_word(hundreds)} hundred")
 ```
 
-### Lighthouse models put the iron law into practice {#sec-introduction-lighthouse-models-9b1c}
+### Lighthouse models and the iron law {#sec-introduction-lighthouse-models-9b1c}
 
 Each term of the iron law suggests a corresponding engineering intervention. Moving fewer bytes or increasing effective bandwidth reduces the memory term, performing fewer operations or using arithmetic units more effectively reduces the compute term, and streamlining orchestration and communication reduces the latency term. The equation alone, however, does not say which intervention a system needs; that depends on its measured workload and whether the required data fits in memory.
 
@@ -2435,7 +2447,7 @@ Concrete workloads answer that question. Five recurring **lighthouse models**\in
 - **Mobile vision (MobileNetV2)**\index{MobileNetV2!definition} [@sandler2018] probes compute throughput within a power envelope. Its efficient operators cut arithmetic far enough that a phone-class processor can classify frames in real time while sharing a battery and thermal budget with other applications.
 - **Keyword spotting (KWS)**\index{Keyword spotting!definition} probes the power envelope, because an always-on microcontroller[^fn-microcontroller-tinyml-memory] must listen continuously for a wake word within a milliwatt budget and kilobytes of memory [@zhang2017hello].
 
-[^fn-microcontroller-tinyml-memory]: **Microcontrollers**\index{Microcontroller!TinyML substrate}: Single-chip computers integrating a processor, memory, and interfaces to sensors or other devices. The keyword-spotting lighthouse has a kilobyte-scale memory budget and a milliwatt-scale power budget. A candidate model must fit those limits as well as meet its prediction-quality requirement.
+[^fn-microcontroller-tinyml-memory]: **Microcontrollers**\index{Microcontroller!TinyML substrate}: Single-chip computers integrating a processor, memory, and interfaces to sensors or other devices. The model weights are typically stored in on-chip flash memory, which retains data without power, while intermediate results share a smaller working memory with the rest of the program. A candidate model must fit both memories as well as meet its prediction-quality requirement.
 
 These five are deliberately not the newest models. Each marks a point where the field turned and isolates one limiting constraint in its cleanest form. ResNet-50 made deep convolutional training on accelerators routine and became a reference workload of the MLPerf training benchmark [@mattson2020mlperf]. GPT-2 showed that scaling a decoder-only language model changes what it can do. DLRM represents the recommendation models that accounted for most AI inference cycles in Facebook's data centers when it was introduced [@gupta2020architectural]. MobileNetV2 showed that careful operator design could bring accurate vision to phone-class processors [@sandler2018], and keyword spotting showed that useful inference could run continuously on a microcontroller [@zhang2017hello]. Later models grow in scale, but the same terms of the iron law govern them, so the analysis in this book should transfer to models that do not yet exist.
 
@@ -2473,7 +2485,7 @@ The lighthouse models supply the book's recurring workloads; the deployment para
 # ┌─────────────────────────────────────────────────────────────────────────────
 # │ SELF-CHECK NUMBERS: IRON LAW OF ML SYSTEMS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Self-check questions that close "Iron Law of ML Systems".
+# │ Context: Self-check questions that close "The Iron Law of ML Systems".
 # │ Goal: Keep the questions and answers consistent with the chapter.
 # │ Show: The values the questions below print.
 # │ How: Apply each question's premises to the chapter's scenarios.
@@ -2732,9 +2744,9 @@ class EfficiencyGainsMetrics:
     algo_halving_months_str = fmt_time(round(algo_halving_months), "month", precision=0, commas=False, style="word")
 ```
 
-Algorithmic efficiency has the clearest measured history. @hernandez2020measuring held accuracy fixed at the AlexNet level and asked how much training computation successive architectures needed to reach it. Because they counted operations rather than seconds, hardware speed does not enter the measurement. Between AlexNet in `{python} AlexNetBreakthrough.release_year_str` and EfficientNet-B0 in 2019, the required compute fell by `{python} EfficiencyGainsMetrics.algo_efficiency_max_mult_str`, and a least-squares exponential fit across the `{python} EfficiencyGainsMetrics.frontier_count_word_str` efficiency-frontier architectures halves required compute roughly every `{python} EfficiencyGainsMetrics.algo_halving_months_str` (@fig-algo-efficiency). `{python} EfficiencyGainsMetrics.comparison_count_word_str` widely adopted comparison architectures (VGG-11, ResNet-18, DenseNet-121, and MobileNetV2) sit below that frontier because they traded training efficiency at AlexNet accuracy for higher peak capacity or simpler building blocks. Comparing this algorithmic reduction with hardware progress would require a matching measure of useful throughput or energy efficiency; Moore's law describes transistor integration,[^fn-moores-law-baseline] which alone does not determine either quantity.
+Algorithmic efficiency has the clearest measured history. @hernandez2020measuring held accuracy fixed at the AlexNet level and asked how much training computation successive architectures needed to reach it. Because they counted operations rather than seconds, hardware speed does not enter the measurement. Between AlexNet in `{python} AlexNetBreakthrough.release_year_str` and EfficientNet-B0 in 2019, the required compute fell by `{python} EfficiencyGainsMetrics.algo_efficiency_max_mult_str`, and a least-squares exponential fit across the `{python} EfficiencyGainsMetrics.frontier_count_word_str` efficiency-frontier architectures halves required compute roughly every `{python} EfficiencyGainsMetrics.algo_halving_months_str` (@fig-algo-efficiency). `{python} EfficiencyGainsMetrics.comparison_count_word_str` widely adopted comparison architectures (VGG-11, ResNet-18, DenseNet-121, and MobileNetV2) sit below that frontier. Their positions measure only the training compute needed to reach AlexNet-level accuracy and do not show how the architectures compare at higher accuracy targets. Comparing this algorithmic reduction with hardware progress would require a matching measure of useful throughput or energy efficiency; Moore's law describes transistor integration,[^fn-moores-law-baseline] which alone does not determine either quantity.
 
-::: {#fig-algo-efficiency fig-env="figure" fig-pos="htb" fig-cap="**Algorithmic Efficiency Trajectory**: Each point shows how much less training compute an ImageNet architecture needed than AlexNet to reach AlexNet-level accuracy, isolating algorithmic progress from hardware speed. Solid red circles mark the `{python} EfficiencyGainsMetrics.frontier_count_word_str` efficiency-frontier models from @hernandez2020measuring, and open gray diamonds mark `{python} EfficiencyGainsMetrics.comparison_lower_str` widely taught comparison architectures (VGG-11, ResNet-18, DenseNet-121, and MobileNetV2) that sit off the AlexNet-level efficiency frontier. The dashed line is a least-squares exponential fit to the `{python} EfficiencyGainsMetrics.frontier_count_word_str` frontier models, matching the doubling time of roughly `{python} EfficiencyGainsMetrics.algo_halving_months_str` reported by @hernandez2020measuring." fig-alt="Scatter plot of training efficiency factors relative to AlexNet from 2012 to 2020. `{python} EfficiencyGainsMetrics.frontier_cap_str` solid red circles trace efficiency-frontier architectures from AlexNet at 1x to EfficientNet-B0 at about `{python} EfficiencyGainsMetrics.efficiency_alt_str`, `{python} EfficiencyGainsMetrics.comparison_lower_str` open gray diamonds mark off-frontier comparison models including VGG-11 below 1x, and a dashed exponential trend line fit to the `{python} EfficiencyGainsMetrics.frontier_count_word_str` frontier models doubles roughly every `{python} EfficiencyGainsMetrics.algo_halving_months_str`."}
+::: {#fig-algo-efficiency fig-env="figure" fig-pos="htb" fig-cap="**Algorithmic Efficiency Trajectory**: Each point shows the training compute AlexNet needed divided by the training compute an ImageNet architecture needed to reach the same AlexNet-level accuracy, which isolates algorithmic progress from hardware speed. Points above AlexNet needed less compute than AlexNet, and VGG-11, which falls below it, needed more. Solid red circles mark the `{python} EfficiencyGainsMetrics.frontier_count_word_str` efficiency-frontier models from @hernandez2020measuring, and open gray diamonds mark `{python} EfficiencyGainsMetrics.comparison_lower_str` widely taught comparison architectures (VGG-11, ResNet-18, DenseNet-121, and MobileNetV2) that sit off the AlexNet-level efficiency frontier. The dashed line is a least-squares exponential fit to the `{python} EfficiencyGainsMetrics.frontier_count_word_str` frontier models, matching the doubling time of roughly `{python} EfficiencyGainsMetrics.algo_halving_months_str` reported by @hernandez2020measuring." fig-alt="Scatter plot of training efficiency factors relative to AlexNet from 2012 to 2020. `{python} EfficiencyGainsMetrics.frontier_cap_str` solid red circles trace efficiency-frontier architectures from AlexNet at 1x to EfficientNet-B0 at about `{python} EfficiencyGainsMetrics.efficiency_alt_str`, `{python} EfficiencyGainsMetrics.comparison_lower_str` open gray diamonds mark off-frontier comparison models including VGG-11 below 1x, and a dashed exponential trend line fit to the `{python} EfficiencyGainsMetrics.frontier_count_word_str` frontier models doubles roughly every `{python} EfficiencyGainsMetrics.algo_halving_months_str`."}
 
 ```{python}
 #| echo: false
@@ -2905,7 +2917,7 @@ class TrainingComputeGrowthFigure:
     doubling_months_str = fmt_int(doubling_months, commas=False)  # caption says "every N months"; whole months
 ```
 
-::: {#fig-ai-training-compute-growth fig-env="figure" fig-pos="htb" fig-cap="**The Era of Scale**: Each point plots a published or Epoch AI estimated training-compute budget (FLOPs) for one of `{python} TrainingComputeGrowthFigure.landmark_count_str` curated landmark models against its integer publication year on a logarithmic scale. Blue circles mark deep-learning-era runs and red squares mark large-scale-era runs following the taxonomy of @sevilla2022 (which places AlphaGoZero and subsequent foundation-scale runs in the large-scale era). The dashed line is a least-squares fit to this `{python} TrainingComputeGrowthFigure.landmark_count_str`-landmark subset and doubles every `{python} TrainingComputeGrowthFigure.doubling_months_str` months. From AlexNet (`{python} AlexNetBreakthrough.release_year_str`) to GPT-4-class training scale (2023), compute requirements increased by roughly `{python} TrainingComputeGrowthFigure.compute_growth_order_str` orders of magnitude (about `{python} TrainingComputeGrowthFigure.compute_growth_m_str` times). This curated landmark trajectory complements broader multi-hundred-model trend studies [@amodei2018aicompute; @sevilla2022] and motivates the specialized infrastructure studied throughout this book. Data from Epoch AI's Notable AI Models database [@epochai2026notable]." fig-alt="Scatter plot of training-compute estimates on a logarithmic vertical axis from 2012 to 2025 across `{python} TrainingComputeGrowthFigure.landmark_count_str` landmark models. Blue circles mark deep-learning-era runs, red squares mark large-scale-era runs starting with AlphaGoZero and T5-11B through Grok-3, and a dashed least-squares fit line doubles roughly every `{python} TrainingComputeGrowthFigure.doubling_months_str` months."}
+::: {#fig-ai-training-compute-growth fig-env="figure" fig-pos="htb" fig-cap="**The Era of Scale**: Each point plots a published or Epoch AI estimated training-compute budget (FLOPs) for one of `{python} TrainingComputeGrowthFigure.landmark_count_str` curated landmark models on a logarithmic vertical axis against its integer publication year. Blue circles mark deep-learning-era runs and red squares mark large-scale-era runs following the taxonomy of @sevilla2022 (which places AlphaGoZero and subsequent foundation-scale runs in the large-scale era). The dashed line is a least-squares fit to this `{python} TrainingComputeGrowthFigure.landmark_count_str`-landmark subset and doubles every `{python} TrainingComputeGrowthFigure.doubling_months_str` months. From AlexNet (`{python} AlexNetBreakthrough.release_year_str`) to GPT-4-class training scale (2023), compute requirements increased by roughly `{python} TrainingComputeGrowthFigure.compute_growth_order_str` orders of magnitude (about `{python} TrainingComputeGrowthFigure.compute_growth_m_str` times). This curated landmark trajectory complements broader multi-hundred-model trend studies [@amodei2018aicompute; @sevilla2022] and motivates the specialized infrastructure studied throughout this book. Data from Epoch AI's Notable AI Models database [@epochai2026notable]." fig-alt="Scatter plot of training-compute estimates on a logarithmic vertical axis from 2012 to 2025 across `{python} TrainingComputeGrowthFigure.landmark_count_str` landmark models. Blue circles mark deep-learning-era runs, red squares mark large-scale-era runs starting with AlphaGoZero and T5-11B through Grok-3, and a dashed least-squares fit line doubles roughly every `{python} TrainingComputeGrowthFigure.doubling_months_str` months."}
 
 ```{python}
 #| echo: false
@@ -3044,7 +3056,7 @@ class EfficiencyParadoxBridge:
     compute_growth_order_str = fmt(compute_growth_order, precision=0, commas=False)
 ```
 
-The two plots show how efficiency gains can coexist with growth in training scale. @Fig-algo-efficiency reports a `{python} EfficiencyParadoxBridge.algo_efficiency_max_mult_str` reduction in compute for a fixed accuracy target, while @fig-ai-training-compute-growth illustrates roughly `{python} EfficiencyParadoxBridge.compute_growth_order_str` orders of magnitude of growth in selected training runs. They measure different quantities and include contextual estimates, so they do not by themselves establish an economic cause.
+The two plots show how efficiency gains can coexist with growth in training scale. @Fig-algo-efficiency reports a `{python} EfficiencyParadoxBridge.algo_efficiency_max_mult_str` reduction in compute for a fixed accuracy target, while @fig-ai-training-compute-growth illustrates roughly `{python} EfficiencyParadoxBridge.compute_growth_order_str` orders of magnitude of growth in selected training runs. They measure different quantities and include contextual estimates, so they do not by themselves show that the efficiency gains caused that growth.
 
 ::: {#psp-introduction-efficiency-paradox .callout-perspective title="The efficiency paradox"}
 
@@ -3054,12 +3066,12 @@ The two plots show how efficiency gains can coexist with growth in training scal
 
 Whether reinvestment pays is an economic question. The same physical terms that determine time and energy also determine cost: every byte moved, operation executed, and millisecond of latency consumes infrastructure budget. The test is whether added compute buys enough model improvement to justify the expenditure.
 
-### Return on compute: Weighing accuracy against cost {#sec-introduction-roc-invariant}
+### Return on compute {#sec-introduction-roc-invariant}
 
 A model upgrade that raises accuracy by 1 percentage point can still be the wrong choice if it requires a 10$\times$ increase in $\Operations$ (total operations) whose cost exceeds the application's budget or the gain's value. **Return on compute (RoC)**\index{Return on compute!definition} measures the incremental accuracy gain per added dollar of infrastructure investment, in accuracy points per dollar (@eq-intro-roc):
 $$ \text{RoC} = \frac{\FiniteChange\text{Accuracy}}{\FiniteChange\text{Compute Cost}} $$ {#eq-intro-roc}
 
-The RoC test compares that ratio against what each point of accuracy is worth to the application. Each alternative is compared against the same baseline, and the ratio is defined only when the added cost is positive.
+The RoC test compares that ratio with the break-even rate, the reciprocal of the dollar value the application assigns to each accuracy point. Each alternative is compared against the same baseline, and the ratio is defined only when the added cost is positive.
 
 ```{python}
 #| echo: false
@@ -3203,7 +3215,7 @@ Break-even is `{python} SelfCheckEfficiencyFramework.break_even_points_str` poin
 
 ## AI Engineering as a Discipline {#sec-introduction-defining-ai-engineering-19ce}
 
-A cloud service may optimize throughput across racks of accelerators, while an edge device must remain within a strict battery and thermal envelope, so the same model can be efficient in one setting and unusable in another. An engineer who must hold predictive quality and resource cost to one specification across such different operating budgets needs to combine three quantitative tools. The degradation equation judges predictive quality in both settings, the iron law judges execution time and points toward energy, and return on compute judges whether the cost of improving either is worth paying.
+A cloud service may optimize throughput across racks of accelerators, while an edge device must remain within a strict battery and thermal envelope, so the same model can be efficient in one setting and unusable in another. Engineers combine three quantitative tools to assess predictive quality and resource cost against the requirements of each deployment. In both settings, the degradation equation estimates how predictive quality changes as inputs drift, the iron law judges execution time and points toward energy, and return on compute judges whether a gain in accuracy is worth the added compute cost.
 
 Applying these three tools draws on computer science, electrical engineering, statistics, and established software and systems engineering practice. Combining these fields resembles the earlier convergence of computing and electrical engineering in computer engineering.[^fn-computer-engineering-lineage] In this book's usage, AI engineering names the discipline and its shared principles, while ML systems engineering names the work of applying them to build and operate a specific system under its deployment constraints.
 
@@ -3229,7 +3241,7 @@ In every deployment context, the model eventually meets inputs its evaluation ne
 
 Deployment also places predictions in front of the people they affect, so beyond predictive accuracy and latency, deployed systems must satisfy fairness, interpretability, and privacy requirements across data, models, and governance. Training sets can encode societal biases, regulated fields such as healthcare and finance require decisions that auditors and clinicians can interpret, and inference attacks[^fn-inference-attack-privacy] can leak sensitive information from trained weights. Meeting these technical, operational, and governance obligations across all four deployment regimes sets the structure of the book that follows.
 
-[^fn-inference-attack-privacy]: **Inference attack**\index{Inference attack!privacy risk}: An attempt to deduce sensitive information about training data from a model's outputs. Memorization can expose information, but the risk depends on the data, training procedure, and access available to the attacker.
+[^fn-inference-attack-privacy]: **Inference attack**\index{Inference attack!privacy risk}: An attempt to deduce sensitive information about training data from a model's outputs or, when the attacker can obtain them, from its trained weights. Memorization can expose information, but the risk depends on the data, training procedure, and access available to the attacker.
 
 ::: {.quiz type="fill"}
 Code tests check the program, but a requirement such as pedestrian recall of at least 95 percent over a stated population needs ____ evidence.
@@ -3374,7 +3386,7 @@ class AmdahlsPitfall:
 
 **Pitfall**: *Optimizing individual components without considering system interactions.*
 
-Amdahl's law, which holds that the untouched share of a task caps the speedup of the whole, explains why improving inference alone may produce a small end-to-end gain. Consider a team that reduces model inference from `{python} AmdahlsPitfall.t_inference_ms_str` to `{python} AmdahlsPitfall.t_inf_new_ms_str`, expecting proportional improvement. Preprocessing still consumes `{python} AmdahlsPitfall.t_pre_ms_str` and postprocessing adds `{python} AmdahlsPitfall.t_post_ms_str`, so total latency drops only from `{python} AmdahlsPitfall.total_ms_str` to `{python} AmdahlsPitfall.new_total_ms_str`. That is a `{python} AmdahlsPitfall.improv_pct_str` improvement in total latency rather than the `{python} AmdahlsPitfall.naive_p_pct_str` improvement of the inference stage alone. Most of the request path was untouched. Measuring the whole request prevents a component speedup from being mistaken for a system speedup; @sec-hardware-acceleration-ai-hardware-acceleration-fundamentals-9b28 formalizes the bound on overall speedup from the share of time a component occupies and its local gain.
+Amdahl's law (@sec-introduction-iron-law-ml-systems-c32a) explains why improving inference alone may produce a small end-to-end gain, because the untouched share of a task caps the speedup of the whole. Consider a team that reduces model inference from `{python} AmdahlsPitfall.t_inference_ms_str` to `{python} AmdahlsPitfall.t_inf_new_ms_str`, expecting proportional improvement. Preprocessing still consumes `{python} AmdahlsPitfall.t_pre_ms_str` and postprocessing adds `{python} AmdahlsPitfall.t_post_ms_str`, so total latency drops only from `{python} AmdahlsPitfall.total_ms_str` to `{python} AmdahlsPitfall.new_total_ms_str`. That is a `{python} AmdahlsPitfall.improv_pct_str` improvement in total latency rather than the `{python} AmdahlsPitfall.naive_p_pct_str` improvement of the inference stage alone. Most of the request path was untouched. Measuring the whole request prevents a component speedup from being mistaken for a system speedup; @sec-hardware-acceleration-end-to-end-speedup-limit formalizes the bound on overall speedup from the share of time a component occupies and its local gain.
 
 :::
 
