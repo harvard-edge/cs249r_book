@@ -410,7 +410,7 @@ def transform_sentence_case(text: str, is_callout: bool = False) -> str:
 
 
 def _capitalize_names(text: str) -> str:
-    """Write each of ``named_terms`` as listed: ``The iron law`` becomes ``The Iron Law``."""
+    """Write each of ``named_terms`` as listed: ``The fleet law`` becomes ``The Fleet Law``."""
     for name in rule_data("heading_rules.yaml").get("named_terms") or []:
         text = re.sub(rf"\b{re.escape(name)}\b", name, text, flags=re.IGNORECASE)
     return text
