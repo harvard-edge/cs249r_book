@@ -64,3 +64,21 @@ def test_lora_costs_do_not_depend_on_the_layout():
         extra = profile(stages, True).latency_memory - profile(stages, False).latency_memory
         assert extra.m_as("ms") == pytest.approx(0.01 * weights / stages / 3.35e12 * 1e3, rel=1e-6)
         assert profile(stages, True).memory_footprint.m_as("byte") == pytest.approx(1.1 * weights / stages)
+
+
+@pytest.mark.parametrize("stages", [1, 2])
+@pytest.mark.parametrize(
+    "is_lora, percent_of_weights",
+    # Full training: weights 100, gradients 100, Adam 600 at two bytes a weight.
+    # LoRA: frozen weights 100, adapters 1, their gradients 1, their optimizer state 8.
+    [(False, (800, 100 + 100 + 600 / 4, 100 + 700 / 4, 800 / 4)), (True, (110, 102 + 8 / 4, 101 + 9 / 4, 110 / 4))],
+)
+def test_zero_splits_the_state_of_image_models(stages, is_lora, percent_of_weights):
+    # Two devices share each replica's weights, so eight devices hold four replicas.
+    fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 1})
+    for stage, percent in enumerate(percent_of_weights):
+        footprint = DistributedModel().solve(
+            Models.Vision.ResNet50, fleet, batch_size=8, pp_size=stages, tp_size=2 // stages,
+            zero_stage=stage, is_lora=is_lora,
+        ).node_profile.memory_footprint.m_as("byte")
+        assert footprint == pytest.approx(percent / 100 * 25_557_032 * 2 / 2)

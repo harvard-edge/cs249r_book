@@ -261,6 +261,8 @@ These corrections change results.
   pipelines look too fast. `Engine.solve` takes `microbatch_count` for the same purpose.
 - LoRA training counts the adapters among the weights it reads. Splitting an image
   model across devices no longer charges it the memory of full training.
+- ZeRO stages now shrink the training state of image and other non-Transformer models.
+  They were ignored.
 - In the distributed-training lab, full activation checkpointing now costs a forward
   pass, and uneven microbatches no longer retain more samples than the replica holds.
 - `ServingModel` reports no decode stall when decode runs on its own device.

@@ -27,7 +27,7 @@ from ...core._validation import (
 )
 from .. import calibration as cal
 from ..engine import (
-    Engine, PerformanceProfile, _LORA_RANK, _lora_adapter_fraction, _training_pass_policy, _training_work_per_sample,
+    Engine, PerformanceProfile, _LORA_RANK, _fallback_training_state, _lora_adapter_fraction, _training_pass_policy, _training_work_per_sample,
 )
 from ..results import (
     DistributedResult,
@@ -104,6 +104,10 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         if model.parameters is not None
         else None
     )
+    if sharded_params is not None:
+        weight_shard = sharded_params.to(ureg.count).magnitude * bpp.to(ureg.byte).magnitude * ureg.byte
+    else:
+        weight_shard = graph.weight_bytes / replica_accelerators
     if is_transformer:
         memory = TrainingMemoryModel().solve(
             model, accelerator, batch_size=batch_size, seq_len=seq_len,
@@ -119,22 +123,13 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         feasible = memory.feasible
         memory_trace = list(memory.constraint_trace or [])
     else:
-        if is_lora:
-            # Same allowance as Engine: frozen weights plus 10% for adapters and their state.
-            memory_footprint = (graph.weight_bytes * 1.1 / replica_accelerators).to("GB")
-        elif sharded_params is not None:
-            shard_weight_bytes = sharded_params.to(ureg.count).magnitude * bpp.to(ureg.byte).magnitude * ureg.byte
-            optimizer_state = sharded_params.to(ureg.count).magnitude * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
-            memory_footprint = (shard_weight_bytes * 2 + optimizer_state).to("GB")
-        else:
-            memory_footprint = ((graph.weight_bytes * 2) / replica_accelerators).to("GB")
+        frozen, trained = _fallback_training_state(
+            weight_shard, bpp, is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size
+        )
+        memory_footprint = (frozen + trained).to("GB")
         memory_trace = []
         feasible = at_most(memory_footprint, accelerator.memory.capacity)
 
-    if sharded_params is not None:
-        weight_shard = sharded_params.to(ureg.count).magnitude * bpp.to(ureg.byte).magnitude * ureg.byte
-    else:
-        weight_shard = graph.weight_bytes / replica_accelerators
     if is_lora:
         weight_shard = weight_shard * (1 + _lora_adapter_fraction(model, tp_size, pp_size, ep_size))
     act_traffic = (
@@ -422,7 +417,7 @@ class DistributedModel(ForwardModel):
         moe_routing_imbalance_factor : float
             Balanced routing uses 1.0. Higher factors multiply the experts reached
             per token, up to the expert count when known. Only payload grows.
-            The trace prints the requested factor even when the cap binds.
+            The trace prints the inflation that results.
         gradient_accumulation_steps : int
             Sequential accumulation microsteps in the supplied global batch.
             Each repeats the pipeline schedule; the optimizer update synchronizes gradients once.

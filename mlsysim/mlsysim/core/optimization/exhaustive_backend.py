@@ -117,7 +117,7 @@ class ExhaustiveBackend(OptimizerProtocol):
             lo, hi = self.ranges[0]
             grid = np.linspace(lo, hi, self.grid_size)
             values = np.array([self.objective_fn(np.array([x])) for x in grid], dtype=float)
-            best_idx = int(np.argmin(np.where(np.isnan(values), np.inf, values)))
+            best_idx = int(np.argmin(np.where(np.isfinite(values), values, np.inf)))
             best_val = float(grid[best_idx])
             optimal_obj = float(values[best_idx])
         else:
@@ -125,7 +125,7 @@ class ExhaustiveBackend(OptimizerProtocol):
             mesh = np.meshgrid(*axes, indexing="ij")
             flat_points = np.column_stack([m.ravel() for m in mesh])
             values = np.array([self.objective_fn(pt) for pt in flat_points], dtype=float)
-            best_idx = int(np.argmin(np.where(np.isnan(values), np.inf, values)))
+            best_idx = int(np.argmin(np.where(np.isfinite(values), values, np.inf)))
             best_val = [float(v) for v in flat_points[best_idx]]
             optimal_obj = float(values[best_idx])
 

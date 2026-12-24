@@ -39,6 +39,27 @@ def _lora_adapter_fraction(model, tp_size=1, pp_size=1, ep_size=1):
     return 0.01  # assumed: other models have no adapter geometry to count
 
 
+def _fallback_training_state(weight_bytes, bytes_per_param, *, is_lora, zero_stage, dp_size):
+    """Frozen and trained bytes on one rank, for models with no memory model of their own.
+
+    ZeRO splits the optimizer state across data-parallel ranks at stage 1, the gradients
+    as well at stage 2, and the weights as well at stage 3. Saved activations are not counted.
+    """
+    if is_lora:
+        frozen = weight_bytes
+        weights = gradients = weight_bytes * _lora_adapter_fraction(None)
+        optimizer = weight_bytes * 0.1 - weights - gradients  # 10% allowed for all adapter state
+    else:
+        frozen = weight_bytes * 0
+        weights = gradients = weight_bytes
+        # Adam keeps full-precision master weights and two moments.
+        optimizer = (weight_bytes / bytes_per_param).to_base_units() * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
+    optimizer = optimizer / (dp_size if zero_stage >= 1 else 1)
+    gradients = gradients / (dp_size if zero_stage >= 2 else 1)
+    kept = dp_size if zero_stage >= 3 else 1
+    return frozen / kept, weights / kept + gradients + optimizer
+
+
 def _training_work_per_sample(model, reference_ops, seq_len, include_attention_flops):
     """Forward FLOPs and tokens per complete training sample, before partitioning."""
     if isinstance(model, TransformerWorkload):
@@ -288,7 +309,7 @@ class Engine:
             state-space work and activation traffic, and Transformer activation
             storage. State-space capacity accounts only for model state.
         zero_stage : int, default: 0
-            ZeRO stage 0, 1, 2, or 3, passed to Transformer training memory.
+            ZeRO stage 0, 1, 2, or 3. Splits training state across data-parallel ranks.
         dp_size : int, default: 1
             Positive data-parallel count used for ZeRO state sharding. Does
             not add distributed execution or communication to this solver.
@@ -441,19 +462,10 @@ class Engine:
                     # Local to this rank: ZeRO-3 shards the frozen base too.
                     frozen_bytes, mutable_bytes = model.training_memory_pools(**memory_kwargs)
             else:
-                # Without a workload memory model, count weights and gradients
-                # at the same width. Adam also keeps master weights and moments.
-                # This fallback has no estimate for saved activations.
-                if is_lora:
-                    memory_footprint = graph.weight_bytes * 1.1
-                    # The heuristic keeps the base weights frozen and charges
-                    # the extra 10% to adapter state the step writes.
-                    frozen_bytes = graph.weight_bytes
-                    mutable_bytes = memory_footprint - frozen_bytes
-                else:
-                    n_params = (graph.weight_bytes / bpp).to_base_units()
-                    opt_state = n_params * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
-                    memory_footprint = graph.weight_bytes * 2 + opt_state
+                frozen_bytes, mutable_bytes = _fallback_training_state(
+                    graph.weight_bytes, bpp, is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size
+                )
+                memory_footprint = frozen_bytes + mutable_bytes
         else:
             ops_multiplier = 1
             base_ops = graph.total_ops
