@@ -1,12 +1,12 @@
-"""
-Context engineering: the equations behind what one agent request carries.
+"""How much of an agent's history fits in a request and how much the device reads again.
 
-Pure arithmetic on serialized token counts (added 2026-10-20). A request is
-budgeted by role against the window, laid out in zones ordered by change rate
-so a serving engine can reuse its prefix, compacted between two watermarks,
-and edited when a write supersedes an observation. One attention head's
-softmax gives the first-order cost of every admitted token. The solvers in
-engine/solvers/context.py compose these.
+Start with ``calc_observation_budget`` and ``calc_turns_that_fit``. A cached prefix still
+occupies space in the window. ``calc_zoned_prefill_tokens`` counts only the tokens that need
+fresh computation. Use ``calc_compaction_cycle`` to find how many turns pass before the history
+needs shortening again.
+
+The attention functions ask a separate question. A fact can fit in the window and still receive
+little weight when many other keys compete with it.
 """
 
 import math as _math
@@ -15,6 +15,9 @@ from mlsysim.core._rounding import ceil_count
 
 def calc_observation_budget(window: int, output_reserve: int, fixed_tokens: int) -> int:
     """Return the token budget remaining for observations.
+
+    The reply needs space even before the model generates it. A negative balance means the
+    request is already too large without any observations.
 
     Parameters
     ----------
@@ -53,6 +56,8 @@ def calc_observation_budget(window: int, output_reserve: int, fixed_tokens: int)
 def calc_turns_that_fit(observation_budget: int, tokens_per_turn: int) -> int:
     """Return the number of complete observation turns that fit.
 
+    Any space left after the last complete turn is too small for the next observation.
+
     Parameters
     ----------
     observation_budget : int
@@ -88,10 +93,14 @@ def calc_turns_that_fit(observation_budget: int, tokens_per_turn: int) -> int:
 def calc_softmax_target_weight(target_logit: float, competitors) -> float:
     """Return a target key's softmax weight against grouped competitors.
 
+    Each key adds its own exponential to the denominator. Many weak matches can draw as much
+    attention away from the target as a single strong match. With a target logit of 1000 and
+    3 competing keys at the same score, the target gets 0.25 of the attention.
+
     Parameters
     ----------
     target_logit : float
-        Dimensionless target score; its exponential must be representable.
+        Finite dimensionless target score.
     competitors : iterable of tuple
         Pairs of nonnegative key counts and dimensionless logits.
 
@@ -104,7 +113,8 @@ def calc_softmax_target_weight(target_logit: float, competitors) -> float:
     -----
     Equation: a = exp(z_t) / (exp(z_t) + sum_j n_j exp(z_j)).
 
-    Assumptions: Competitor keys in each group share a fixed logit; there is one target key, and logits are shifted by the maximum score to prevent overflow.
+    Assumptions: Competitor keys in each group share a fixed logit; there is one target key, and
+    logits are shifted by the maximum score to prevent overflow.
 
     Excludes: Learned changes to logits and multihead aggregation.
 
@@ -112,7 +122,8 @@ def calc_softmax_target_weight(target_logit: float, competitors) -> float:
 
     References
     ----------
-    Derivation: Expand the softmax denominator by repeated equal-logit terms; each group contributes n_j exp(z_j).
+    Derivation: Expand the softmax denominator by repeated equal-logit terms; each group
+    contributes n_j exp(z_j).
 
     Examples
     --------
@@ -123,6 +134,7 @@ def calc_softmax_target_weight(target_logit: float, competitors) -> float:
     if any(n < 0 for n, _ in groups):
         raise ValueError("competitor key counts must be nonnegative")
     t_val = float(target_logit)
+    # An empty group must not shift every active exponential down to zero.
     active_logits = [t_val] + [z for n, z in groups if n > 0]
     max_logit = max(active_logits)
     target = _math.exp(t_val - max_logit)
@@ -132,6 +144,9 @@ def calc_softmax_target_weight(target_logit: float, competitors) -> float:
 
 def calc_equivalent_key_count(count: int, logit: float, reference_logit: float) -> float:
     """Return an equal-normalizer count at a reference logit.
+
+    Imagine replacing a group of keys with keys that all have the reference score. The
+    replacement must contribute the same total weight before normalization.
 
     Parameters
     ----------
@@ -170,6 +185,10 @@ def calc_equivalent_key_count(count: int, logit: float, reference_logit: float) 
 def calc_zoned_prefill_tokens(turns: int, root: int, trunk: int, leaf: int, trunk_rewrites: int) -> int:
     """Count uncached input tokens in a root-trunk-leaf trajectory.
 
+    The cache matches tokens from the start of the request. Changing the middle (the trunk)
+    forces the device to process everything after it (the leaf) again, even if the leaf text
+    stays the same.
+
     Parameters
     ----------
     turns : int
@@ -190,15 +209,17 @@ def calc_zoned_prefill_tokens(turns: int, root: int, trunk: int, leaf: int, trun
 
     Notes
     -----
-    Equation: total = root + trunk + leaf + ``R*(trunk`` + leaf) + (H - 1 - ``R)*leaf``.
+    Equation: total = ``root + trunk + leaf + R*(trunk + leaf) + (H - 1 - R)*leaf``.
 
-    Assumptions: The first call is cold; matching root and trunk prefixes remain cached for subsequent calls.
+    Assumptions: The first call is cold; matching root and trunk prefixes remain cached for
+    subsequent calls.
 
     Excludes: Eviction, cache lookup overhead, output tokens, and partial trunk-prefix reuse.
 
     References
     ----------
-    Derivation: Partition calls into one cold call, R trunk rewrites, and H - 1 - R leaf-only updates.
+    Derivation: Partition calls into one cold call, R trunk rewrites, and H - 1 - R leaf-only
+    updates.
 
     Examples
     --------
@@ -211,6 +232,9 @@ def calc_zoned_prefill_tokens(turns: int, root: int, trunk: int, leaf: int, trun
 
 def calc_compaction_cycle(trigger: int, target: int, tokens_per_turn: int) -> int:
     """Return turns between two context-compaction watermarks.
+
+    Compaction runs after a turn. The turn that takes the history past the trigger counts toward
+    the cycle.
 
     Parameters
     ----------

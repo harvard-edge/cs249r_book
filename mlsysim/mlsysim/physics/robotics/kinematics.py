@@ -1,4 +1,9 @@
-"""Manipulator kinematics: the Jacobian's conditioning and damped inverse kinematics (added 2026-10-20)."""
+"""How the bend of an arm limits the speed of its tool.
+
+Read ``calc_two_link_singular_values`` first. Its smaller value gives the tool speed per unit of
+joint speed in the hardest direction. ``calc_dls_joint_rate`` shows how much motion the
+controller gives up to keep joint rates down.
+"""
 
 import math
 
@@ -8,6 +13,9 @@ from ...core._validation import validate_nonnegative, validate_positive
 
 def calc_two_link_singular_values(upper_arm, forearm, elbow_angle):
     """Calculate planar two-link Jacobian singular values.
+
+    Near full extension, rotating either joint moves the tool mostly sideways. Even fast joint
+    motion then produces little speed along the arm.
 
     Parameters
     ----------
@@ -37,19 +45,23 @@ def calc_two_link_singular_values(upper_arm, forearm, elbow_angle):
     to zero as the elbow straightens: the singular pose. A tool speed v in the
     weakest direction needs a joint-rate vector of norm v / sigma_min.
 
-    Assumptions: A rigid planar two-revolute-joint arm; shoulder rotation changes orientation but not singular values.
+    Assumptions: A rigid planar two-revolute-joint arm; shoulder rotation changes orientation
+    but not singular values.
 
     Excludes: Joint limits, compliance, collision geometry, and safety certification.
 
     References
     ----------
-    Derivation: Compute the two eigenvalues of the symmetric matrix J.T J from its trace and determinant, clipping roundoff below zero.
+    Derivation: The trace of J.T J gives the sum of squared singular values.
+    Their product is the absolute determinant of J. Divide that product by the larger
+    singular value to avoid subtracting nearly equal numbers near full extension.
 
     Lynch, K. M. and Park, F. C., Modern Robotics (2017), ch. 5.
 
     Examples
     --------
-    >>> largest, smallest = calc_two_link_singular_values(1 * ureg.meter, 1 * ureg.meter, 0 * ureg.radian)
+    >>> largest, smallest = calc_two_link_singular_values(
+    ...     1 * ureg.meter, 1 * ureg.meter, 0 * ureg.radian)
     >>> bool(largest > smallest and smallest == 0 * ureg.meter)
     True
     """
@@ -89,6 +101,9 @@ def _two_link_spectrum(upper_arm, forearm, elbow_angle):
 def calc_dls_joint_rate(tool_speed, singular_value, damping):
     """Calculate damped joint rate along one Jacobian singular direction.
 
+    Damping puts a cost on fast joint motion. Near a straight elbow the controller accepts a
+    larger speed error to avoid demanding extreme joint rates.
+
     Parameters
     ----------
     tool_speed : Quantity
@@ -105,7 +120,8 @@ def calc_dls_joint_rate(tool_speed, singular_value, damping):
 
     Notes
     -----
-    Equation: qdot = v ``sigma/(sigma**2`` + ``damping**2)``; motion fraction = ``sigma**2/(sigma**2`` + ``damping**2)``.
+    Equation: ``qdot = v*sigma/(sigma**2 + damping**2)``. The fraction of requested motion
+    is ``sigma**2/(sigma**2 + damping**2)``.
 
     Damped least squares minimizes ||J qdot - v||^2 + lambda^2 ||qdot||^2;
     along a singular direction with value sigma its gain is
@@ -116,13 +132,16 @@ def calc_dls_joint_rate(tool_speed, singular_value, damping):
     sigma^2 / (sigma^2 + lambda^2) of the requested tool motion. With
     ``damping`` zero the gain is the exact inverse, 1 / sigma.
 
-    Assumptions: One singular direction and a nonzero denominator; valid nonnegative inputs are caller responsibilities.
+    Assumptions: One singular direction and a nonzero denominator; the function rejects negative
+    singular values and damping.
 
-    Excludes: Joint saturation, full inverse-kinematics iteration, obstacle avoidance, and safety certification.
+    Excludes: Joint saturation, full inverse-kinematics iteration, obstacle avoidance, and
+    safety certification.
 
     References
     ----------
-    Derivation: Differentiate the scalar regularized least-squares objective to obtain the damped inverse gain.
+    Derivation: Differentiate the scalar regularized least-squares objective to obtain the
+    damped inverse gain.
 
     Wampler, C. W. (1986), Manipulator inverse kinematic solutions
     based on vector formulations and damped least-squares methods, IEEE
@@ -130,7 +149,8 @@ def calc_dls_joint_rate(tool_speed, singular_value, damping):
 
     Examples
     --------
-    >>> rate, share = calc_dls_joint_rate(1 * ureg.meter / ureg.second, 1 * ureg.meter, 1 * ureg.meter)
+    >>> rate, share = calc_dls_joint_rate(
+    ...     1 * ureg.meter / ureg.second, 1 * ureg.meter, 1 * ureg.meter)
     >>> bool(rate.to("radian/second").magnitude == share)
     True
     """

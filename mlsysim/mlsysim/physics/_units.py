@@ -1,4 +1,9 @@
-"""Shared unit helpers for physics formulas."""
+"""How a formula gets inputs in the units it expects.
+
+Call ``_ensure_unit`` before reading a quantity's magnitude. A bare number takes the formula's
+default unit. A quantity carries its own unit, so the helper checks what it measures before
+converting it.
+"""
 
 from __future__ import annotations
 
@@ -14,10 +19,8 @@ def _ensure_unit(val, expected_unit, param_name="Value"):
     """
     Attach a unit to a raw number, or validate and convert a Pint quantity.
 
-    Returning the *converted* quantity (audit fix 2026-06-06; previously the
-    quantity was returned unconverted) makes a downstream ``.magnitude`` read
-    safe: a caller that passes ``Q_("120 1/minute")`` where Hz is expected now
-    yields magnitude 2.0, not a silent 60x misread.
+    Conversion must happen while the unit is still attached. Reading the magnitude first
+    would give the same number for a rate per minute and the same count per second.
     """
     if isinstance(val, bool):
         raise TypeError(f"Expected a numeric scalar or Pint Quantity for {param_name}, got bool")

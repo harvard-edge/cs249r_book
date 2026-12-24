@@ -1,14 +1,21 @@
-"""Test-time deliberation solvers: spending more work on one decision with the weights fixed.
+"""What extra attempts at the same task cost and how often they produce a usable answer.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on stated token counts, pass rates, check error rates, and
-the per-token decode floor of a ``DecodeScenario``: how one output ceiling
-turns into different latencies and bills as depth, breadth, or feedback; what a
-pool of independent candidates holds and what a fallible check lets through;
-how argmax selection concentrates scoring error; how a step check bounds a
-search tree; and what flat sampling, beam search, and feedback policies spend
-under one deadline. None models queueing, batching, prefill, or serving
-overhead unless a scenario states it.
+Start with ``AllocationAxesModel``. A model writes successive tokens in order,
+but separate attempts can run at the same time. Both attempts appear on the
+bill even when the user waits only as long as the slower one takes.
+
+- ``ProbeVsAnswerModel`` compares generation with running a prepared test.
+- ``BestOfNPoolModel`` counts pools that contain a pass. ``VerifiedPoolModel``
+  asks whether the selected answer is valid. ``ArgmaxNoiseModel`` explains
+  why the highest score can mislead.
+- ``ScopedRevisionModel`` and ``PrunedSearchTreeModel`` count work avoided by
+  keeping parts of a plan or abandoning branches early.
+- ``SearchAccountsModel`` prices search with limited parallelism.
+  ``DeadlinePolicyModel`` compares attempts that can finish in time.
+
+Supply the time per generated token and the relevant success rates. The
+solvers do not infer quality from length. They can charge for reading a
+prompt even though they omit the time to process it.
 """
 
 from __future__ import annotations
@@ -27,7 +34,7 @@ from ..results import (
     SearchAccountsResult,
     VerifiedPoolResult,
 )
-from ...core._validation import validate_at_least, validate_nonnegative, validate_positive, validate_range
+from ...core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range
 from ...core.types import Quantity
 from ...core.units import Q_, USD
 from ...physics.agents import (
@@ -54,12 +61,15 @@ def _ratio(a, b) -> float:
 
 
 class ProbeVsAnswerModel(ForwardModel):
-    """
-    A generated explanation of ``K`` tokens against a prepared test of ``T_probe``.
+    """Time and output cost of an explanation compared with the runtime of a prepared test.
 
-    Generation time is ``K * tau_decode`` at the weight-transfer floor; the
-    charge is ``K`` output tokens at the output price. Prefill, queueing, and
-    test preparation are excluded.
+    **The question.** How long would the user wait for an explanation relative
+    to running a test that already exists?
+
+    Each new token depends on the preceding text. Multiply the length by the
+    time per token and divide by the test duration to compare the waits.
+    Preparing the test takes no time here. If someone must write it first,
+    the comparison understates the wait for evidence.
     """
 
     requires = ()
@@ -84,7 +94,8 @@ class ProbeVsAnswerModel(ForwardModel):
         Returns
         -------
         ProbeVsAnswerResult
-            Answer and token duration in seconds, output charge in USD, and dimensionless answer/probe time ratio.
+            Answer and token duration in seconds, output charge in USD, and dimensionless
+            answer/probe time ratio.
 
         Notes
         -----
@@ -104,7 +115,8 @@ class ProbeVsAnswerModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> ProbeVsAnswerModel().solve(Q_("1 ms"), 10, Q_("1 s"), Q_("1 USD/token")).answer_time.m_as("ms") == 10
+        >>> ProbeVsAnswerModel().solve(Q_("1 ms"), 10, Q_("1 s"),
+        ...     Q_("1 USD/token")).answer_time.m_as("ms") == 10
         True
         """
         token_time = decode_per_token.to("second")
@@ -118,15 +130,25 @@ class ProbeVsAnswerModel(ForwardModel):
 
 
 class AllocationAxesModel(ForwardModel):
-    """
-    One output ceiling spent three ways: depth, breadth, and feedback.
+    """Time and token bills for a longer answer, parallel attempts, and feedback.
 
-    Depth generates the whole ceiling in one chain. Breadth runs ``N``
-    concurrent candidates, each billed its own copy of the ``S``-token prompt,
-    so it re-reads ``(N - 1) S`` tokens. Feedback runs ``H`` rounds of a
-    candidate plus a check; each later request appends the earlier candidates
-    and reports, so input is ``H S + (K + R) H (H - 1) / 2``. Times are
-    generation at the decode floor plus checks; bills count model tokens only.
+    **The question.** Where does the time go when the same amount of generated
+    text takes different paths?
+
+    **The tradeoff.** A long answer reads the prompt once. Parallel attempts
+    each read it again but can write at the same time. A revision waits for
+    the check and reads both the earlier answer and the report. Each round
+    therefore adds more input than the last.
+
+    **A worked case.** Start with a 10-token prompt and generate 20 tokens
+    at 1 ms each. A single answer takes 20 ms. Two concurrent answers of
+    10 tokens take 10 ms and read 20 input tokens in total. With a 1 ms
+    check after each answer and a 2-token report, two successive rounds take
+    22 ms and read 32 input tokens. The last report has no later reader.
+
+    Only depth uses ``ceiling``. Choose lengths and counts that give equal
+    output if that is the comparison you want. The parallel time assumes a
+    free slot for every attempt. No policy gets credit for a better answer.
     """
 
     requires = ()
@@ -146,7 +168,7 @@ class AllocationAxesModel(ForwardModel):
         output_price: Quantity,
         context_growth: Optional[int] = None,
     ) -> AllocationAxesResult:
-        """One output ceiling spent three ways: depth, breadth, and feedback.
+        """Compare depth, breadth, and feedback at the supplied lengths.
 
         Parameters
         ----------
@@ -176,13 +198,16 @@ class AllocationAxesModel(ForwardModel):
         Returns
         -------
         AllocationAxesResult
-            Per-policy input/output token counts, duration in seconds, USD bills, and dimensionless latency/cost ratios.
+            Per-policy input/output token counts, duration in seconds, USD bills, and
+            dimensionless latency/cost ratios.
 
         Notes
         -----
-        Equation: Depth output = ceiling; breadth output = N K; feedback input = H S + (K + R) H (H - 1) / 2.
+        Equation: Depth output = ceiling; breadth output = N K; feedback input = H S + (K + R) H
+        (H - 1) / 2.
 
-        Assumptions: Breadth executes concurrently; feedback executes serially; each request pays its full prompt.
+        Assumptions: Breadth executes concurrently; feedback executes serially; each request pays
+        its full prompt.
 
         Excludes: Prefill, queueing, resource contention, and effectiveness of reasoning.
 
@@ -196,7 +221,8 @@ class AllocationAxesModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> AllocationAxesModel().solve(Q_("1 ms"), 10, 20, 2, 10, 2, 2, Q_("1 ms"), Q_("1 USD/token"), Q_("1 USD/token")).breadth_output == 20
+        >>> AllocationAxesModel().solve(Q_("1 ms"), 10, 20, 2, 10, 2, 2, Q_("1 ms"),
+        ...     Q_("1 USD/token"), Q_("1 USD/token")).breadth_output == 20
         True
         """
         t = decode_per_token.to("second")
@@ -237,15 +263,22 @@ class AllocationAxesModel(ForwardModel):
 
 
 class BestOfNPoolModel(ForwardModel):
-    """
-    A parallel pool of ``N`` independent candidates against sequential retry.
+    """The chance of a pass and the work saved by stopping at the first success.
 
-    pass@N is ``1 - (1 - p)^N``. A parallel pool always generates ``N``
-    candidates; retrying one at a time and stopping at the first pass (capped
-    at ``N``) generates ``[1 - (1 - p)^N] / p`` on average, ``1 / p`` per
-    success. A mixed workload whose tasks pass at different rates must apply
-    pass@N per task before averaging; averaging ``p`` first overstates it.
-    The selector is assumed to return a passing member whenever one exists.
+    **The question.** What does it cost to launch every attempt before learning
+    whether the first one passed?
+
+    **The method.** A pool fails only if all attempts fail. A serial retry
+    reaches each attempt only if all earlier ones failed. Add those chances
+    to get the expected number of attempts, including runs that never pass.
+
+    **A worked case.** At a 50% pass rate, 4 independent attempts give a
+    93.75% chance of a pass. A retry loop with the same limit generates
+    1.875 candidates on average. The pool always generates 4.
+
+    This assumes the selector recognizes a pass. When tasks differ in difficulty,
+    compute the pool probability for each task before averaging. Averaging first gives hard tasks
+    the benefit of easier attempts they never get.
     """
 
     requires = ()
@@ -270,13 +303,15 @@ class BestOfNPoolModel(ForwardModel):
         Returns
         -------
         BestOfNPoolResult
-            Pass probabilities by pool size, candidate counts per success, and equally weighted mixture comparisons.
+            Pass probabilities by pool size, candidate counts per success, and equally weighted
+            mixture comparisons.
 
         Notes
         -----
         Equation: pass@n = 1 - (1 - p)^n; capped retry work = pass@n / p.
 
-        Assumptions: Independent trials and a selector that recognizes any passing member; equal easy/hard mixture.
+        Assumptions: Independent trials and a selector that recognizes any passing member; equal
+        easy/hard mixture.
 
         Excludes: Correlated candidates, selector errors, and generation latency.
 
@@ -295,6 +330,7 @@ class BestOfNPoolModel(ForwardModel):
         """
         p = pass_rate
         pass_at = {n: calc_independent_success(p, n) for n in pool_sizes}
+        # The caller chooses the comparison pool by placing it last.
         n_max = pool_sizes[-1]
         pass_max = pass_at[n_max]
         parallel = n_max / pass_max
@@ -317,17 +353,23 @@ class BestOfNPoolModel(ForwardModel):
 
 
 class VerifiedPoolModel(ForwardModel):
-    """
-    First-passing selection from a fixed pool of ``n`` under a fallible check.
+    """The chance and cost of returning an invalid answer after a check.
 
-    Each candidate is valid with rate ``v``; the check rejects valid ones with
-    ``eps_FR`` and passes invalid ones with ``eps_FA``, so a candidate passes
-    with ``q = v (1 - eps_FR) + (1 - v) eps_FA``. Passing-set precision is
-    ``v (1 - eps_FR) / q``, one minus the Bayes posterior of a defect given a
-    pass (``CheckerPosteriorModel`` with ``defect_rate = 1 - v``). The pool
-    selects with ``1 - (1 - q)^n`` and otherwise abstains; a selection is
-    defective with ``1 - precision``. An incident loss prices
-    each defective selection; the output bill prices the whole pool.
+    **The question.** When the first passing answer wins, how often does a
+    faulty check let a bad answer reach the user?
+
+    **The distinction.** Count passes from valid and invalid answers separately.
+    The invalid share of passes gives the risk conditional on returning an
+    answer. A larger independent pool makes abstention less likely without
+    changing that share. Multiply the risk by the chance of returning anything
+    to price incidents per task.
+
+    **A worked case.** With 4 candidates, 50% validity, no false rejections,
+    and a 10% false acceptance rate, 18.55% of pools contain a false pass.
+    Only 8.72% return one. An earlier valid pass can win first.
+
+    The bill includes every candidate. Correlated errors or ranking the passes
+    by score can change the risk.
     """
 
     requires = ()
@@ -365,13 +407,16 @@ class VerifiedPoolModel(ForwardModel):
         Returns
         -------
         VerifiedPoolResult
-            Selection/defect probabilities, expected passing counts, USD incident loss and output bill, and their ratio.
+            Selection/defect probabilities, expected passing counts, USD incident loss and output
+            bill, and their ratio.
 
         Notes
         -----
-        Equation: q = v (1 - false_reject_rate) + (1 - v) false_accept_rate; precision = v (1 - false_reject_rate) / q.
+        Equation: q = v (1 - false_reject_rate) + (1 - v) false_accept_rate; precision = v (1 -
+        false_reject_rate) / q.
 
-        Assumptions: Independent candidates, constant checker error rates, and q > 0; the entire pool is billed.
+        Assumptions: Independent candidates, constant checker error rates, and q > 0; the entire
+        pool is billed.
 
         Excludes: Checker runtime, correlated failures, and adaptive stopping charges.
 
@@ -385,7 +430,8 @@ class VerifiedPoolModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> VerifiedPoolModel().solve(2, 0.5, 0.0, 0.0, Q_("10 token"), Q_("1 USD/token"), Q_("10 USD")).precision == 1.0
+        >>> VerifiedPoolModel().solve(2, 0.5, 0.0, 0.0, Q_("10 token"), Q_("1 USD/token"),
+        ...     Q_("10 USD")).precision == 1.0
         True
         """
         n, v = pool_size, valid_rate
@@ -395,6 +441,7 @@ class VerifiedPoolModel(ForwardModel):
         precision = valid_pass / q
         defect = 1 - precision
         any_sel = 1 - (1 - q) ** n
+        # An earlier valid pass can prevent a false pass from reaching the user.
         wrong = any_sel * defect
         bill = (n * tokens_per_candidate * output_price).to(USD)
         loss = incident_loss.to(USD)
@@ -420,13 +467,17 @@ class VerifiedPoolModel(ForwardModel):
 
 
 class ArgmaxNoiseModel(ForwardModel):
-    """
-    Argmax over ``N`` equally good candidates whose scores carry independent noise.
+    """Expected scoring error in the highest score among equally good answers.
 
-    The winner's expected scoring error is the expected maximum of ``N``
-    standard normals (in units of the noise's spread), below the large-``N``
-    asymptote ``sqrt(2 ln N)``. A loophole present in a fraction ``g`` of
-    single samples appears in a pool of ``N`` with ``1 - (1 - g)^N``.
+    **The question.** How far can the winning score rise without any improvement
+    in the answers?
+
+    A lucky error lifts a score above its neighbors. More draws give a larger
+    positive error more chances to win. Take the expected maximum of independent
+    normal errors and report it in units of their standard deviation.
+
+    The separate loophole probability counts pools containing an answer that
+    exploits the scorer. It says nothing about whether that answer wins.
     """
 
     requires = ()
@@ -438,7 +489,7 @@ class ArgmaxNoiseModel(ForwardModel):
         Parameters
         ----------
         pool_sizes : Sequence[int]
-            Nonempty positive candidate counts; the final entry is the comparison pool.
+            Positive candidate counts for the noise estimates.
         large_pool : int
             Positive candidate count for the exploit-presence calculation.
         exploit_rate : float
@@ -447,13 +498,15 @@ class ArgmaxNoiseModel(ForwardModel):
         Returns
         -------
         ArgmaxNoiseResult
-            Expected winner noise in standard-deviation units and dimensionless exploit-presence probabilities.
+            Expected winner noise in standard-deviation units and dimensionless exploit-presence
+            probabilities.
 
         Notes
         -----
         Equation: Expected winner noise = E[max(Z_1,...,Z_n)]; exploit presence = 1 - (1 - g)^N.
 
-        Assumptions: Candidates have equal underlying quality and independent standard-normal score noise.
+        Assumptions: Candidates have equal underlying quality and independent standard-normal
+        score noise.
 
         Excludes: Systematic scoring bias, dependent errors, and unequal candidate quality.
 
@@ -477,11 +530,14 @@ class ArgmaxNoiseModel(ForwardModel):
 
 
 class ScopedRevisionModel(ForwardModel):
-    """
-    Output of regenerating a whole candidate plan against only its affected nodes.
+    """Output tokens saved by rewriting only the affected parts of a plan.
 
-    Equal-sized nodes; only replaced nodes are generated. Input processing,
-    checks, and physical effects are excluded.
+    **The question.** How much text must the model write again after a change?
+
+    Assume every node takes the same number of tokens. The fraction of nodes
+    replaced is then the fraction of output generated again. Include dependent
+    steps in the replacement count. The solver cannot discover that a changed
+    step invalidates a later one or price the checks needed to find out.
     """
 
     requires = ()
@@ -506,7 +562,8 @@ class ScopedRevisionModel(ForwardModel):
 
         Notes
         -----
-        Equation: Full output = total_nodes times tokens_per_node; scoped output = replaced_nodes times tokens_per_node.
+        Equation: Full output = total_nodes times tokens_per_node; scoped output = replaced_nodes
+        times tokens_per_node.
 
         Assumptions: Nodes have equal generation length and unchanged nodes need no regeneration.
 
@@ -530,12 +587,21 @@ class ScopedRevisionModel(ForwardModel):
 
 
 class PrunedSearchTreeModel(ForwardModel):
-    """
-    Size of a search tree whose step check rejects each child with probability ``r``.
+    """How many nodes a search proposes and how many leaves survive pruning.
 
-    The effective branching factor is ``b (1 - r)``; above ``r = 1 - 1/b`` the
-    expected frontier shrinks and the tree dies out on its own. Rejecting a
-    parent removes its whole subtree, so the node saving exceeds ``r``.
+    **The question.** How early must a check stop a branch to save work?
+
+    A check sees a child only after the model proposes it. Rejecting that child
+    saves its descendants. Multiply the children per parent by the chance each
+    survives to find how many parents reach the next level on average.
+
+    **A worked case.** Propose 2 children per parent for 2 levels and reject
+    50% independently. The search proposes 4 nodes on average instead of 6.
+    Only 1 leaf survives on average. Rejecting a leaf saves no generation
+    because the search ends there.
+
+    The count excludes the root and the cost of checking. An expensive check
+    near the leaves can take longer than the generation it saves.
     """
 
     requires = ()
@@ -558,7 +624,7 @@ class PrunedSearchTreeModel(ForwardModel):
         rejection_rate : float
             Independent rejection probability per child, in [0, 1].
         depth : int
-            Nonnegative count of tree expansion levels.
+            Positive count of expansion levels.
         wide_branching : Optional[int]
             Optional positive branching factor for an unpruned comparison tree.
         wide_depth : Optional[int]
@@ -567,21 +633,23 @@ class PrunedSearchTreeModel(ForwardModel):
         Returns
         -------
         PrunedSearchTreeResult
-            Expected frontier and node counts, critical rejection probability, and node-saving fraction.
+            Proposed nodes, surviving leaves, critical rejection rate, and savings
+            relative to expanding every branch.
 
         Notes
         -----
         Equation: Effective branching = b (1 - r); frontier at depth d = [b (1 - r)]^d.
 
-        Assumptions: Independent child rejection and uniform branching; expected counts may be fractional.
+        Assumptions: Independent child rejection and uniform branching; expected counts may be
+        fractional.
 
         Excludes: Checker cost, mistaken rejection, and correctness of surviving nodes.
 
         References
         ----------
         Derivation: A parent contributes b children, each retained with
-        probability 1-r, giving expected branching b(1-r). Summing expected level
-        sizes yields explored nodes; comparing with the unpruned geometric series
+        probability 1-r, giving expected branching b(1-r). Multiply retained parents by b
+        to count proposals. Comparing with the unpruned geometric series
         also counts descendants removed with each rejected parent.
 
         Examples
@@ -589,6 +657,7 @@ class PrunedSearchTreeModel(ForwardModel):
         >>> PrunedSearchTreeModel().solve(2, 0.5, 2).effective_branching == 1.0
         True
         """
+        validate_count(depth, "depth")
         b_eff = branching * (1 - rejection_rate)
         unpruned, pruned = calc_pruned_tree_nodes(branching, rejection_rate, depth)
         return PrunedSearchTreeResult(
@@ -605,17 +674,25 @@ class PrunedSearchTreeModel(ForwardModel):
 
 
 class SearchAccountsModel(ForwardModel):
-    """
-    Flat best-of-N against beam search, kept as separate accounts.
+    """Time and token charges for complete samples and beam search.
 
-    Flat: ``N`` complete candidates of ``L`` segments of ``s`` tokens, each
-    request billed the task prompt. Beam: each retained prefix proposes ``e``
-    extensions per stage and the best ``w`` survive; every extension request
-    resends the prompt plus its prefix, and the scorer reads each full prefix.
-    Generation runs in waves of the stated concurrency at the decode floor;
-    scoring and final tests add fixed allowances. No prefix-reuse discount.
-    The break-even input share is the input price fraction at which the beam's
-    output saving, net of scoring, pays for its repeated input.
+    **The question.** Does dropping weak starts save enough generation to pay
+    for reading and scoring the surviving prefixes again?
+
+    **The method.** Flat sampling writes each answer to completion. A beam
+    keeps a limited set of partial answers. Each proposes extensions, then
+    scoring decides which survive. Count batches of work that fit in the
+    available slots separately at each stage. A free slot cannot start the
+    next stage before the scores arrive.
+
+    **A worked case.** Compare 8 answers of 2 segments each with a beam that
+    keeps 2 prefixes and tries 2 extensions per prefix. At 10 tokens per segment
+    and a 5-token prompt, output falls from 160 to 60 tokens. Prompt and prefix
+    input rises from 40 to 70 tokens. The scorer reads another 100 tokens.
+
+    The break-even share scales the extra input charge until it equals the
+    output savings after scoring. Cached prefixes can change that balance.
+    The model does not predict which search gives better answers.
     """
 
     requires = ()
@@ -674,15 +751,19 @@ class SearchAccountsModel(ForwardModel):
         Returns
         -------
         SearchAccountsResult
-            Frontier counts, generated/scored token totals, elapsed seconds, USD charges, and the input-price break-even ratio.
+            Frontier counts, generated/scored token totals, elapsed seconds, USD charges, and the
+            input-price break-even ratio.
 
         Notes
         -----
-        Equation: Each beam frontier is retained times extensions; generation waves = ceil(frontier / slots); bills sum input, output, and scorer tokens.
+        Equation: Each beam frontier is retained times extensions; generation waves =
+        ceil(frontier / slots); bills sum input, output, and scorer tokens.
 
-        Assumptions: Fixed-length segments and fixed concurrency; scoring is serially additive and all prefixes are resent.
+        Assumptions: Fixed-length segments and fixed concurrency; scoring is serially additive and
+        all prefixes are resent.
 
-        Excludes: Prefix reuse, queueing, prefill, candidate quality, and contention; input-premium denominator must be nonzero.
+        Excludes: Prefix reuse, queueing, prefill, candidate quality, and contention;
+        input-premium denominator must be nonzero.
 
         References
         ----------
@@ -695,7 +776,9 @@ class SearchAccountsModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> SearchAccountsModel().solve(Q_("1 ms"), 2, 10, 5, 2, 2, 2, 2, 2, Q_("1 ms"), Q_("1 ms"), Q_("1 USD/token"), Q_("1 USD/token"), Q_("1 USD/token")).beam_segments == 6
+        >>> SearchAccountsModel().solve(Q_("1 ms"), 2, 10, 5, 2, 2, 2, 2, 2, Q_("1 ms"),
+        ...     Q_("1 ms"), Q_("1 USD/token"), Q_("1 USD/token"),
+        ...     Q_("1 USD/token")).beam_segments == 6
         True
         """
         t = decode_per_token.to("second")
@@ -705,6 +788,7 @@ class SearchAccountsModel(ForwardModel):
             expanded = retained * extensions
             frontier.append(expanded)
             beam_prompt += expanded * (prompt_tokens + (depth - 1) * segment_tokens)
+            # The generator sees the old prefix. The scorer also sees the new segment.
             scorer += expanded * depth * segment_tokens
             beam_waves += math.ceil(expanded / generation_slots)
             retained = min(beam_width, expanded)
@@ -751,16 +835,23 @@ class SearchAccountsModel(ForwardModel):
 
 
 class DeadlinePolicyModel(ForwardModel):
-    """
-    Three deliberation policies for one task under one deadline.
+    """Pass rates and expected bills for a single try, parallel tries, and a revision by a deadline.
 
-    A: one candidate and one check. B: ``N`` independent candidates generated
-    and checked in parallel, pass@N. C: feedback; a failed first candidate
-    plus its failure report feeds one revision that passes with the
-    conditional rate. The model admits at most two rounds, and only starts a
-    round if it can finish by the deadline. A round is a candidate at the
-    decode floor plus a check. Bills count
-    model tokens; per-pass figures divide by the pass probability.
+    **The question.** Can a failed attempt leave enough time to use its report?
+
+    **The method.** Admit a round only if generation and checking both fit.
+    Policy A tries once. Policy B starts all attempts together and pays for
+    each. Policy C pays for a revision only after failure and only if another
+    round fits. The revision reads the prompt, failed answer, and diagnostic.
+
+    **A worked case.** A 10-token answer at 1 ms per token and a 1 ms check
+    leave room for 2 rounds in 22 ms. With a 50% initial pass rate, two
+    independent parallel attempts pass 75% of the time. If a revision repairs
+    75% of failures, feedback passes 87.5% of the time and takes 16.5 ms on
+    average. The longest path still takes 22 ms.
+
+    The deadline covers generation and checks. If reading the longer revision
+    prompt takes appreciable time, the second round may miss the deadline.
     """
 
     requires = ()
@@ -814,7 +905,8 @@ class DeadlinePolicyModel(ForwardModel):
         Returns
         -------
         DeadlinePolicyResult
-            Policy success probabilities, expected input/output tokens, durations in seconds, USD bills, and cost per pass.
+            Policy success probabilities, expected input/output tokens, durations in seconds, USD
+            bills, and cost per pass.
 
         Notes
         -----
@@ -846,7 +938,8 @@ class DeadlinePolicyModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> DeadlinePolicyModel().solve(Q_("1 ms"), 10, 10, 2, 2, 2, Q_("1 s"), Q_("1 ms"), 0.5, 1.0, Q_("1 USD/token"), Q_("1 USD/token")).c_pass == 1.0
+        >>> DeadlinePolicyModel().solve(Q_("1 ms"), 10, 10, 2, 2, 2, Q_("1 s"), Q_("1 ms"), 0.5,
+        ...     1.0, Q_("1 USD/token"), Q_("1 USD/token")).c_pass == 1.0
         True
         """
         for name, value, minimum in (
@@ -866,6 +959,7 @@ class DeadlinePolicyModel(ForwardModel):
 
         t = decode_per_token.to("second")
         p_in, p_out = _per_token(input_price), _per_token(output_price)
+        # Keep exact durations until admission so a round ending on the deadline fits.
         round_seconds = output * _time_fraction_seconds(decode_per_token) + _time_fraction_seconds(check_time)
         deadline_seconds = _time_fraction_seconds(deadline)
         rounds = min(2, max_rounds, deadline_seconds // round_seconds)

@@ -1,10 +1,19 @@
-"""Spatial-memory solvers: state estimation, estimator consistency, drift, and belief expiry (added 2026-10-20).
+"""How long a robot can trust what its sensors saw.
 
-Domain implementations behind ``mlsysim.solvers``. The equations live in
-``physics/robotics/estimation.py``, ``physics/robotics/perception.py``,
-``physics/robotics/sensing.py``, and ``physics/statistics.py``; these models
-compose them for one stated estimator, sensor, benchmark, or belief, so a
-chapter, a slide deck, and a lab read the same arithmetic.
+A camera records a target at exposure time. By the time the gripper moves, the target may have
+moved too. Even a precise measurement can put the fingers in the wrong place if the controller
+uses the wrong wrist pose.
+
+Start with RangeFusionModel to see how a filter weighs a reading. Then follow the estimate to
+BeliefExpiryModel to see how much error can accumulate before use.
+
+- EstimatorConsistencyModel tests the uncertainty the filter reports. ReplayBufferModel sizes
+  the history needed to revisit an old reading.
+- InertialCoastModel, OdometryDriftModel and SensorBiasDriftModel track errors that build up
+  without a correction.
+- EpochGapModel, StaleTransformModel and FrozenTransformModel distinguish the time of
+  observation from the time a pose arrives.
+- FreeSpaceExpiryModel applies the same idea to a path that was clear when last seen.
 """
 
 from __future__ import annotations
@@ -47,15 +56,24 @@ def _ratio(a, b) -> float:
 
 
 class RangeFusionModel(ForwardModel):
-    """
-    One scalar predict and two updates of a range, and the same second update misdated.
+    """How much a second range reading narrows the estimate and how far a timing error shifts it.
 
-    Prediction adds ``(sigma_v dt)^2``; each update applies
-    ``calc_scalar_kalman_update``. A reading paired with the wrong pose is
-    off by ``misdating_bias``; the update moves the estimate ``g b`` while the
-    reported spread, which uses only the modeled noise, is unchanged. Its
-    innovation's NIS has mean ``1 + b^2 / S``. ``comparison_scale`` reruns the
-    second update with that sensor's spread scaled.
+    **The question.** Can the filter report a tighter range while moving the estimate away from
+    the target?
+
+    **The method.** During prediction, uncertain speed adds uncertainty in distance. The filter
+    adds independent errors in variance units. Each reading then pulls the prediction toward the
+    sensor by a fraction called the gain. The more precise the sensor, the larger the pull. A
+    timestamp error moves the reading but leaves its stated precision unchanged.
+
+    **A worked case.** Start with a spread of 2 mm and a speed uncertainty of 1 mm/s. After 1 s,
+    take independent readings with a spread of 1 mm each. The first brings the spread to 0.913 mm
+    and the second to 0.674 mm. If the second reading belongs to a pose 1 mm farther away along
+    the line of sight, the estimate shifts by 0.455 mm. The filter still reports 0.674 mm.
+
+    **What it leaves out.** The solver takes the range bias as input. To get it from a clock
+    offset, account for motion along the line of sight. Sensors that share a calibration error can
+    also agree more closely than their accuracy warrants.
     """
     requires = ("prior_sigma", "speed_sigma", "interval", "first_sigma", "second_sigma")
     produces = RangeFusionResult
@@ -63,7 +81,7 @@ class RangeFusionModel(ForwardModel):
     def solve(self, prior_sigma: Quantity, speed_sigma: Quantity, interval: Quantity,
               first_sigma: Quantity, second_sigma: Quantity, misdating_bias: Quantity,
               comparison_scale: float = 2.0) -> RangeFusionResult:
-        """One scalar predict and two updates of a range, and the same second update misdated.
+        """Predict range uncertainty and compare aligned and misdated sensor updates.
 
         Parameters
         ----------
@@ -91,16 +109,16 @@ class RangeFusionModel(ForwardModel):
 
         See Also
         --------
-        calc_scalar_kalman_update : Composed numerical primitive.
+        calc_scalar_kalman_update : Find the gain and remaining variance.
 
         Notes
         -----
         Equation: Prediction adds ``(sigma_v dt)^2``; each update applies
         ``calc_scalar_kalman_update``. A reading paired with the wrong pose is
-        off by ``misdating_bias``; the update moves the estimate ``g b`` while the
+        off by bias b. The gain g moves the estimate by ``g b`` while the
         reported spread, which uses only the modeled noise, is unchanged. Its
-        innovation's NIS has mean ``1 + b^2 / S``. ``comparison_scale`` reruns the
-        second update with that sensor's spread scaled.
+        innovation has variance S and mean normalized squared error ``1 + b^2 / S``.
+        ``comparison_scale`` reruns the second update with that sensor's spread scaled.
 
         Assumptions: Scalar linear observations with independent Gaussian noises; velocity
         uncertainty contributes independent variance during prediction.
@@ -118,7 +136,14 @@ class RangeFusionModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import RangeFusionModel
-        >>> result = RangeFusionModel().solve(prior_sigma=Q_('2 mm'), speed_sigma=Q_('1 mm/s'), interval=Q_('1 s'), first_sigma=Q_('1 mm'), second_sigma=Q_('1 mm'), misdating_bias=Q_('1 mm'))
+        >>> result = RangeFusionModel().solve(
+        ...     prior_sigma=Q_('2 mm'),
+        ...     speed_sigma=Q_('1 mm/s'),
+        ...     interval=Q_('1 s'),
+        ...     first_sigma=Q_('1 mm'),
+        ...     second_sigma=Q_('1 mm'),
+        ...     misdating_bias=Q_('1 mm'),
+        ... )
         >>> bool(result.second_gain > 0)
         True
         """
@@ -127,6 +152,7 @@ class RangeFusionModel(ForwardModel):
         p_pred = (prior_sigma.to(_MM) ** 2 + process ** 2).to(mm2)
         g1, p1 = calc_scalar_kalman_update(p_pred, first_sigma.to(_MM) ** 2)
         r2 = second_sigma.to(_MM) ** 2
+        # The reading and prediction both contribute noise to their difference.
         s2 = (p1 + r2).to(mm2)
         g2, p2 = calc_scalar_kalman_update(p1, r2)
         fused = p2 ** 0.5
@@ -143,20 +169,27 @@ class RangeFusionModel(ForwardModel):
 
 
 class EstimatorConsistencyModel(ForwardModel):
-    """
-    The band a campaign's mean NEES or NIS must fall in, and what single-update gates catch.
+    """Expected limits for average estimation error and the chance of catching a biased reading.
 
-    ``calc_chi2_mean_band`` gives the band for ``runs`` statistics of
-    dimension ``dimension``; each gate is ``calc_chi2_gate`` at its confidence,
-    and a biased update with mean NIS ``nis_expected`` exceeds it with
-    ``calc_noncentral_gate_detection`` (noncentrality ``nis_expected - dimension``).
+    **The question.** Does the scatter across runs agree with the uncertainty the filter reports?
+
+    Divide squared errors by their predicted variances. For a state estimate compared with ground
+    truth, the resulting statistic is the normalized estimation error squared (NEES). For a
+    reading compared with its prediction, it is the normalized innovation squared (NIS). With
+    several correlated components the covariance sets the scale in each direction.
+
+    **Two tests.** A chi-square interval describes the average over independent runs. A gate tests
+    a single reading. Raising its threshold rejects fewer good readings but lets more biased ones
+    through. The excess of expected NIS over the dimension sets the bias strength for this
+    calculation. Consecutive errors from the same drive may be correlated, making the average look
+    more precise than it is.
     """
     requires = ("runs", "dimension", "confidence", "nis_expected")
     produces = EstimatorConsistencyResult
 
     def solve(self, runs: int, dimension: int, confidence: float, gate_confidences: Sequence[float],
               nis_expected: float) -> EstimatorConsistencyResult:
-        """The band a campaign's mean NEES or NIS must fall in, and what single-update gates catch.
+        """Compute a confidence interval for the mean and detection probabilities for each gate.
 
         Parameters
         ----------
@@ -179,9 +212,9 @@ class EstimatorConsistencyModel(ForwardModel):
 
         See Also
         --------
-        calc_chi2_gate : Composed numerical primitive.
-        calc_chi2_mean_band : Composed numerical primitive.
-        calc_noncentral_gate_detection : Composed numerical primitive.
+        calc_chi2_gate : Set a threshold for one reading.
+        calc_chi2_mean_band : Bound the mean across independent runs.
+        calc_noncentral_gate_detection : Find the chance a biased reading fails the gate.
 
         Notes
         -----
@@ -206,7 +239,13 @@ class EstimatorConsistencyModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import EstimatorConsistencyModel
-        >>> result = EstimatorConsistencyModel().solve(runs=100, dimension=1, confidence=0.95, gate_confidences=[0.95], nis_expected=2)
+        >>> result = EstimatorConsistencyModel().solve(
+        ...     runs=100,
+        ...     dimension=1,
+        ...     confidence=0.95,
+        ...     gate_confidences=[0.95],
+        ...     nis_expected=2,
+        ... )
         >>> bool(result.band_low < result.band_high)
         True
         """
@@ -221,12 +260,19 @@ class EstimatorConsistencyModel(ForwardModel):
 
 
 class ReplayBufferModel(ForwardModel):
-    """Slots of a rewind buffer sampled at ``sample_rate`` that reach back ``horizon``: ``ceil(horizon / dt)``."""
+    """How many sample intervals a replay buffer must retain for a late reading.
+
+    **The question.** How far back must the filter rewind to apply a reading at capture time?
+
+    Divide the delay horizon by the sample period and round up. Even a fraction of a period
+    reaches into the preceding interval. If the implementation stores states at both ends, allow
+    space for the starting state too. Irregular sampling can change the count.
+    """
     requires = ("horizon", "sample_rate")
     produces = ReplayBufferResult
 
     def solve(self, horizon: Quantity, sample_rate: Quantity) -> ReplayBufferResult:
-        """Count slots of a rewind buffer sampled at ``sample_rate`` that reach back ``horizon``: ``ceil(horizon / dt)``.
+        """Count sample intervals needed to cover the replay horizon.
 
         Parameters
         ----------
@@ -242,7 +288,7 @@ class ReplayBufferModel(ForwardModel):
 
         Notes
         -----
-        Equation: Slots of a rewind buffer sampled at ``sample_rate`` that reach back ``horizon``: ``ceil(horizon / dt)``.
+        Equation: Round up ``horizon * sample_rate`` to cover the last partial interval.
 
         Assumptions: Periodic sampling at a constant rate and a horizon measured from the
         newest sample, whose state the estimator holds separately. The slots count past
@@ -270,12 +316,17 @@ class ReplayBufferModel(ForwardModel):
 
 
 class InertialCoastModel(ForwardModel):
-    """
-    An IMU integrated open loop for ``duration``, with the heading offset seen at ``target_range``.
+    """Heading and position errors while a robot relies on inertial sensors alone.
 
-    ``calc_inertial_coast_errors`` gives the four terms; the heading offset
-    moves a point at range sideways by ``calc_lever_arm_error``. The position
-    offset is priced against ``reference`` (a localization bound).
+    **The question.** How far can the robot drift between external position updates?
+
+    Random errors partly cancel. A steady gyro bias adds the same heading error each second, so a
+    distant target appears to move farther sideways than a near one. An accelerometer bias first
+    changes velocity. That velocity error keeps growing as the robot integrates it into position.
+
+    The solver compares position bias with both random position error and the supplied
+    localization bound. It treats heading and position separately. A tilt error that makes gravity
+    look like horizontal acceleration needs a coupled model.
     """
     requires = ("duration", "target_range", "reference")
     produces = InertialCoastResult
@@ -283,7 +334,7 @@ class InertialCoastModel(ForwardModel):
     def solve(self, gyro_noise_density: Quantity, gyro_bias: Quantity, accel_noise_density: Quantity,
               accel_bias: Quantity, duration: Quantity, target_range: Quantity,
               reference: Quantity) -> InertialCoastResult:
-        """An IMU integrated open loop for ``duration``, with the heading offset seen at ``target_range``.
+        """Estimate heading and position drift without external corrections.
 
         Parameters
         ----------
@@ -311,14 +362,14 @@ class InertialCoastModel(ForwardModel):
 
         See Also
         --------
-        calc_inertial_coast_errors : Composed numerical primitive.
-        calc_lever_arm_error : Composed numerical primitive.
+        calc_inertial_coast_errors : Separate random drift from bias.
+        calc_lever_arm_error : Convert a small rotation to lateral error.
 
         Notes
         -----
         Equation: ``calc_inertial_coast_errors`` gives the four terms; the heading offset
         moves a point at range sideways by ``calc_lever_arm_error``. The position
-        offset is priced against ``reference`` (a localization bound).
+        offset is divided by ``reference`` (a localization bound).
 
         Assumptions: Constant gyro and accelerometer biases, white independent noise, and
         small-angle lever-arm displacement during open-loop integration.
@@ -337,7 +388,15 @@ class InertialCoastModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import InertialCoastModel
-        >>> result = InertialCoastModel().solve(gyro_noise_density=Q_('0.01 rad/s**0.5'), gyro_bias=Q_('0.01 rad/s'), accel_noise_density=Q_('0.01 m/s**1.5'), accel_bias=Q_('0.01 m/s**2'), duration=Q_('1 s'), target_range=Q_('1 m'), reference=Q_('1 mm'))
+        >>> result = InertialCoastModel().solve(
+        ...     gyro_noise_density=Q_('0.01 rad/s**0.5'),
+        ...     gyro_bias=Q_('0.01 rad/s'),
+        ...     accel_noise_density=Q_('0.01 m/s**1.5'),
+        ...     accel_bias=Q_('0.01 m/s**2'),
+        ...     duration=Q_('1 s'),
+        ...     target_range=Q_('1 m'),
+        ...     reference=Q_('1 mm'),
+        ... )
         >>> bool(result.bias_over_reference > 0)
         True
         """
@@ -352,12 +411,17 @@ class InertialCoastModel(ForwardModel):
 
 
 class OdometryDriftModel(ForwardModel):
-    """
-    A benchmark's return error over its path as a drift rate, before and after calibration.
+    """How far and how long a robot can drive before odometry drift reaches a limit.
 
-    The rate ``eps = E / L`` spends a bound ``delta`` after ``delta / eps`` of
-    travel, which takes ``delta / (eps v)`` at the operating speed; over a
-    segment of length ``s`` the error is ``eps s``.
+    **The question.** How much farther can the robot go between corrections after calibration?
+
+    Drive a loop and compare the reported endpoint with the start. Divide the miss by the path
+    length to estimate error per distance traveled. Divide the allowed error by that rate, then
+    divide the distance by operating speed to get time.
+
+    **When to doubt it.** Errors on opposite turns can cancel by the end of a loop. The solver
+    reports how operating speed compares with test speed but assumes the same drift per meter.
+    Wheel slip can change that rate.
     """
     requires = ("return_error_uncalibrated", "return_error_calibrated", "path_length", "bound")
     produces = OdometryDriftResult
@@ -365,7 +429,7 @@ class OdometryDriftModel(ForwardModel):
     def solve(self, return_error_uncalibrated: Quantity, return_error_calibrated: Quantity,
               path_length: Quantity, bound: Quantity, speed: Quantity, segment: Quantity,
               test_speed: Quantity) -> OdometryDriftResult:
-        """A benchmark's return error over its path as a drift rate, before and after calibration.
+        """Project return errors onto a new route before and after calibration.
 
         Parameters
         ----------
@@ -411,7 +475,15 @@ class OdometryDriftModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import OdometryDriftModel
-        >>> result = OdometryDriftModel().solve(return_error_uncalibrated=Q_('2 mm'), return_error_calibrated=Q_('1 mm'), path_length=Q_('1 m'), bound=Q_('10 mm'), speed=Q_('1 m/s'), segment=Q_('1 m'), test_speed=Q_('1 m/s'))
+        >>> result = OdometryDriftModel().solve(
+        ...     return_error_uncalibrated=Q_('2 mm'),
+        ...     return_error_calibrated=Q_('1 mm'),
+        ...     path_length=Q_('1 m'),
+        ...     bound=Q_('10 mm'),
+        ...     speed=Q_('1 m/s'),
+        ...     segment=Q_('1 m'),
+        ...     test_speed=Q_('1 m/s'),
+        ... )
         >>> bool(result.calibration_gain > 1)
         True
         """
@@ -433,15 +505,22 @@ class OdometryDriftModel(ForwardModel):
 
 
 class BeliefExpiryModel(ForwardModel):
-    """
-    A belief's error bound ``E(dt) = E_0 + v dt + a dt^2 / 2``, its invalidation horizon, and an admission check.
+    """How old a stored estimate can be before its error bound exceeds a tolerance.
 
-    The horizon is ``calc_quadratic_invalidation_horizon``; dropping the
-    acceleration term gives the constant-velocity horizon, at which the true
-    bound has already overrun the tolerance. With ``use_age``, the consumer's
-    age bound is ``use_age + age_bound`` (the clock-conversion bound), and the
-    belief is admitted if the error there is within tolerance; the latest
-    admissible use age is the horizon less ``age_bound``.
+    **The question.** Can the gripper still use the last target position when it closes?
+
+    **The method.** Start with the error at capture. Let the bound grow at the supplied rate. If
+    that rate increases, the extra distance is the triangular area under the increase in rate over
+    time. The horizon is when the bound reaches tolerance. Clock uncertainty counts against the
+    time left because the reading could be older than its timestamp suggests.
+
+    **A worked case.** Start at 1 mm with a tolerance of 3 mm. At 1 mm/s the bound reaches
+    tolerance in 2 s. With acceleration of 2 mm/s² it takes only 1 s. A reported age of 900 ms
+    looks acceptable until a clock allowance of 150 ms brings the upper age to 1050 ms. The latest
+    acceptable reported age is 850 ms.
+
+    The result gives margins for the caller to check. Their meaning depends on the growth bounds
+    holding throughout the interval. A sudden impact can invalidate them.
     """
     requires = ("initial_error", "growth_rate", "tolerance")
     produces = BeliefExpiryResult
@@ -449,7 +528,7 @@ class BeliefExpiryModel(ForwardModel):
     def solve(self, initial_error: Quantity, growth_rate: Quantity, tolerance: Quantity,
               growth_acceleration: Optional[Quantity] = None, use_age: Optional[Quantity] = None,
               age_bound: Optional[Quantity] = None) -> BeliefExpiryResult:
-        """A belief's error bound ``E(dt) = E_0 + v dt + a dt^2 / 2``, its invalidation horizon, and an admission check.
+        """Find the expiry horizon and optional error margin at use time.
 
         Parameters
         ----------
@@ -470,21 +549,22 @@ class BeliefExpiryModel(ForwardModel):
         -------
         BeliefExpiryResult
             Initial error and tolerance in millimeters, growth rates in millimeters
-            per second, expiry times in milliseconds, and dimensionless overshoot.
+            per second and millimeters per second squared, expiry times in milliseconds,
+            and dimensionless overshoot.
             Use-time fields remain absent when use_age is None.
 
         See Also
         --------
-        calc_belief_error_bound : Composed numerical primitive.
-        calc_quadratic_invalidation_horizon : Composed numerical primitive.
+        calc_belief_error_bound : Evaluate the error at a given age.
+        calc_quadratic_invalidation_horizon : Find when the bound reaches tolerance.
 
         Notes
         -----
         Equation: The horizon is ``calc_quadratic_invalidation_horizon``; dropping the
-        acceleration term gives the constant-velocity horizon, at which the true
-        bound has already overrun the tolerance. With ``use_age``, the consumer's
+        acceleration term gives the constant-velocity horizon, which matches the full
+        horizon when acceleration is zero. With ``use_age``, the consumer's
         age bound is ``use_age + age_bound`` (the clock-conversion bound), and the
-        belief is admitted if the error there is within tolerance; the latest
+        margin is tolerance minus error at that age. The latest
         admissible use age is the horizon less ``age_bound``.
 
         Assumptions: Nonnegative error-growth terms bound the full interval; optional
@@ -503,13 +583,18 @@ class BeliefExpiryModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import BeliefExpiryModel
-        >>> result = BeliefExpiryModel().solve(initial_error=Q_('1 mm'), growth_rate=Q_('1 mm/s'), tolerance=Q_('2 mm'))
+        >>> result = BeliefExpiryModel().solve(
+        ...     initial_error=Q_('1 mm'),
+        ...     growth_rate=Q_('1 mm/s'),
+        ...     tolerance=Q_('2 mm'),
+        ... )
         >>> bool(result.horizon.to("s").magnitude == 1)
         True
         """
         a = growth_acceleration if growth_acceleration is not None else 0 * _MM / ureg.second ** 2
         horizon = calc_quadratic_invalidation_horizon(initial_error, growth_rate, a, tolerance)
         t_lin = calc_quadratic_invalidation_horizon(initial_error, growth_rate, 0 * a, tolerance)
+        # Keep acceleration in the error to expose the cost of waiting too long.
         e_lin = calc_belief_error_bound(initial_error, growth_rate, t_lin, a)
         extra = {}
         if use_age is not None:
@@ -527,25 +612,29 @@ class BeliefExpiryModel(ForwardModel):
 
 
 class StaleTransformModel(ForwardModel):
-    """
-    A cached sensor-to-target edge, one ``interval`` old, composed with the current wrist pose.
+    """How far the fingers can miss when a cached target pose meets a newer wrist pose.
 
-    The finger error is the initial error, plus the unobserved drift over the
-    interval under the supplied belief envelope, plus the lever-arm swing of the rotation
-    the cached edge never saw. Composing the edge with the wrist pose of its
-    own epoch removes the lever term and leaves the belief's own bound.
+    **The question.** What error comes from combining poses recorded at different times?
+
+    The camera locates the target relative to the wrist. If the wrist turns before the controller
+    uses that offset, the controller rotates the old offset along with it. A longer lever arm
+    sweeps a longer arc for the same turn.
+
+    Use the wrist pose from capture time as the baseline. Its error still grows according to
+    BeliefExpiryModel. Adding the swing to that bound allows both errors to point the same way.
+    The solver does not reconstruct the wrist path.
     """
     requires = ("belief", "lever", "angular_rate", "interval")
     produces = StaleTransformResult
 
     def solve(self, belief: BeliefExpiryResult, lever: Quantity, angular_rate: Quantity,
               interval: Quantity) -> StaleTransformResult:
-        """A cached sensor-to-target edge, one ``interval`` old, composed with the current wrist pose.
+        """Compare a cached target pose with and without intervening wrist rotation.
 
         Parameters
         ----------
         belief : BeliefExpiryResult
-            Previously computed belief with error, growth rate, and tolerance quantities.
+            BeliefExpiryModel result with error, growth rate, and tolerance quantities.
         lever : Quantity
             Nonnegative distance from rotation axis, length.
         angular_rate : Quantity
@@ -561,7 +650,7 @@ class StaleTransformModel(ForwardModel):
 
         See Also
         --------
-        calc_lever_arm_error : Composed numerical primitive.
+        calc_lever_arm_error : Convert a small rotation to lateral error.
 
         Notes
         -----
@@ -586,7 +675,12 @@ class StaleTransformModel(ForwardModel):
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import StaleTransformModel
         >>> from mlsysim.engine.solvers.estimation import BeliefExpiryModel
-        >>> result = StaleTransformModel().solve(belief=BeliefExpiryModel().solve(Q_('1 mm'), Q_('1 mm/s'), Q_('10 mm')), lever=Q_('1 m'), angular_rate=Q_('0.01 rad/s'), interval=Q_('1 s'))
+        >>> result = StaleTransformModel().solve(
+        ...     belief=BeliefExpiryModel().solve(Q_('1 mm'), Q_('1 mm/s'), Q_('10 mm')),
+        ...     lever=Q_('1 m'),
+        ...     angular_rate=Q_('0.01 rad/s'),
+        ...     interval=Q_('1 s'),
+        ... )
         >>> bool(result.total > result.same_epoch_error)
         True
         """
@@ -603,12 +697,18 @@ class StaleTransformModel(ForwardModel):
 
 
 class FreeSpaceExpiryModel(ForwardModel):
-    """
-    Occluded free space eroding inward at the approach speed ``v_h``, ahead and abreast of an occluder.
+    """How long a hidden stretch of floor can still count as clear.
 
-    Each horizon is ``calc_free_space_expiry``; the observation age spends
-    part of it before memory receives the frame. A walker approaching during a
-    stop at ``speed`` covers ``v_h (tau_delay + v / a_brake)``.
+    **The question.** Can a person reach the robot's path before the next view around a corner?
+
+    Reserve room for localization error and protective clearance. Divide the remaining visible
+    depth by the person's approach speed. The view ahead and the view alongside the obstruction
+    can have very different depths, so a common timeout may discard useful space or retain it too
+    long.
+
+    The dispatch calculation subtracts observation age from the forward horizon only. A negative
+    remainder means the view already expired. A separate calculation lets the person keep walking
+    through the brake delay and stop. Neither calculation predicts which way the person will turn.
     """
     requires = ("depth_ahead", "depth_abreast", "loc_bound", "protective_clearance", "approach_speed")
     produces = FreeSpaceExpiryResult
@@ -617,7 +717,7 @@ class FreeSpaceExpiryModel(ForwardModel):
               protective_clearance: Quantity, approach_speed: Quantity, observation_age: Quantity,
               frame_period: Quantity, speed: Quantity, braking: Quantity, pre_brake_delay: Quantity,
               uniform_timeout: Optional[Quantity] = None) -> FreeSpaceExpiryResult:
-        """Occluded free space eroding inward at the approach speed ``v_h``, ahead and abreast of an occluder.
+        """Estimate when free space expires ahead of and alongside an obstruction.
 
         Parameters
         ----------
@@ -653,7 +753,7 @@ class FreeSpaceExpiryModel(ForwardModel):
 
         See Also
         --------
-        calc_free_space_expiry : Composed numerical primitive.
+        calc_free_space_expiry : Convert clear depth to time.
 
         Notes
         -----
@@ -678,7 +778,18 @@ class FreeSpaceExpiryModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import FreeSpaceExpiryModel
-        >>> result = FreeSpaceExpiryModel().solve(depth_ahead=Q_('2 m'), depth_abreast=Q_('1 m'), loc_bound=Q_('10 mm'), protective_clearance=Q_('10 mm'), approach_speed=Q_('1 m/s'), observation_age=Q_('1 ms'), frame_period=Q_('10 ms'), speed=Q_('1 m/s'), braking=Q_('1 m/s**2'), pre_brake_delay=Q_('10 ms'))
+        >>> result = FreeSpaceExpiryModel().solve(
+        ...     depth_ahead=Q_('2 m'),
+        ...     depth_abreast=Q_('1 m'),
+        ...     loc_bound=Q_('10 mm'),
+        ...     protective_clearance=Q_('10 mm'),
+        ...     approach_speed=Q_('1 m/s'),
+        ...     observation_age=Q_('1 ms'),
+        ...     frame_period=Q_('10 ms'),
+        ...     speed=Q_('1 m/s'),
+        ...     braking=Q_('1 m/s**2'),
+        ...     pre_brake_delay=Q_('10 ms'),
+        ... )
         >>> bool(result.horizon_ahead > result.horizon_abreast)
         True
         """
@@ -686,7 +797,7 @@ class FreeSpaceExpiryModel(ForwardModel):
         abreast = calc_free_space_expiry(depth_abreast, loc_bound, protective_clearance, approach_speed)
         left = (ahead - observation_age).to(_MS)
         stop = (speed / braking).to(ureg.second)
-        def certified(depth):  # free depth left after the up-front terms, floored at zero
+        def certified(depth):
             return max((depth - loc_bound - protective_clearance).to(_MM), 0 * _MM)
 
         return FreeSpaceExpiryResult(
@@ -702,19 +813,21 @@ class FreeSpaceExpiryModel(ForwardModel):
 
 
 class EpochGapModel(ForwardModel):
-    """
-    Travel across the gap between two acquisition epochs, ``speed x |t2 - t1|``.
+    """Travel between sensor exposures and the separation available to absorb it.
 
-    With ``separation``, the slack is the separation less the ``committed``
-    terms (localization bound and protective clearance), which the travel
-    across the gap must fit inside.
+    **The question.** Can readings from different times describe the same clearance closely
+    enough?
+
+    Multiply speed by the absolute time gap. Either sensor can lead. Subtract distances already
+    reserved for other errors from the separation, then compare that remainder with travel. The
+    solver returns both lengths separately. Use a speed bound if motion varies between exposures.
     """
     requires = ("first_epoch", "second_epoch", "speed")
     produces = EpochGapResult
 
     def solve(self, first_epoch: Quantity, second_epoch: Quantity, speed: Quantity,
               separation: Optional[Quantity] = None, committed: Sequence[Quantity] = ()) -> EpochGapResult:
-        """Travel across the gap between two acquisition epochs, ``speed x |t2 - t1|``.
+        """Compare travel between exposures with the available separation.
 
         Parameters
         ----------
@@ -756,7 +869,11 @@ class EpochGapModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import EpochGapModel
-        >>> result = EpochGapModel().solve(first_epoch=Q_('1 s'), second_epoch=Q_('2 s'), speed=Q_('1 m/s'))
+        >>> result = EpochGapModel().solve(
+        ...     first_epoch=Q_('1 s'),
+        ...     second_epoch=Q_('2 s'),
+        ...     speed=Q_('1 m/s'),
+        ... )
         >>> bool(result.travel.to("m").magnitude == 1)
         True
         """
@@ -772,12 +889,20 @@ class EpochGapModel(ForwardModel):
 
 
 class SensorBiasDriftModel(ForwardModel):
-    """A bias drifting at ``drift_rate`` for ``span`` under a steady ``reading``: the true value is the reading less the shift."""
+    """How much a drifting sensor can hide behind a steady reading.
+
+    **The question.** If the display holds steady while the bias rises, how much has the quantity
+    fallen?
+
+    The display adds bias to the quantity it measures. Subtract the drift accumulated over the
+    interval to recover the value under the assumption that the sensor started calibrated. An
+    unknown starting offset remains unknown.
+    """
     requires = ("reading", "drift_rate", "span")
     produces = SensorBiasDriftResult
 
     def solve(self, reading: Quantity, drift_rate: Quantity, span: Quantity) -> SensorBiasDriftResult:
-        """A bias drifting at ``drift_rate`` for ``span`` under a steady ``reading``: the true value is the reading less the shift.
+        """Infer the value behind a steady reading under constant bias drift.
 
         Parameters
         ----------
@@ -796,7 +921,7 @@ class SensorBiasDriftModel(ForwardModel):
 
         Notes
         -----
-        Equation: A bias drifting at ``drift_rate`` for ``span`` under a steady ``reading``: the true value is the reading less the shift.
+        Equation: Subtract ``drift_rate * span`` from the steady reading.
 
         Assumptions: A constant signed bias-drift rate acts for the supplied span while
         the observed reading remains steady and nonzero.
@@ -813,7 +938,11 @@ class SensorBiasDriftModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import SensorBiasDriftModel
-        >>> result = SensorBiasDriftModel().solve(reading=Q_('10 mm'), drift_rate=Q_('1 mm/s'), span=Q_('1 s'))
+        >>> result = SensorBiasDriftModel().solve(
+        ...     reading=Q_('10 mm'),
+        ...     drift_rate=Q_('1 mm/s'),
+        ...     span=Q_('1 s'),
+        ... )
         >>> bool(result.true_value.to("mm").magnitude == 9)
         True
         """
@@ -823,18 +952,23 @@ class SensorBiasDriftModel(ForwardModel):
 
 
 class FrozenTransformModel(ForwardModel):
-    """
-    A last transform republished every ``republish_period`` with fresh stamps while the object moves.
+    """How far a target can move while a publisher keeps sending the same pose.
 
-    Every copy passes a publish-time ``freshness_threshold``; the object has
-    moved ``speed x window`` from the frozen pose.
+    **The question.** Can a pose pass a freshness check after the target has left tolerance?
+
+    The publisher gives each copy a new timestamp. The freshness test compares the interval
+    between copies with the threshold. The position error grows with speed over the entire time
+    since capture. Publishing faster can satisfy the first test without reducing the error.
+
+    The comparison assumes regular delivery. A consumer that checks the acquisition timestamp can
+    detect the stale pose directly.
     """
     requires = ("speed", "window", "tolerance", "republish_period", "freshness_threshold")
     produces = FrozenTransformResult
 
     def solve(self, speed: Quantity, window: Quantity, tolerance: Quantity, republish_period: Quantity,
               freshness_threshold: Quantity) -> FrozenTransformResult:
-        """A last transform republished every ``republish_period`` with fresh stamps while the object moves.
+        """Compare timestamp freshness with position error since capture.
 
         Parameters
         ----------
@@ -857,12 +991,12 @@ class FrozenTransformModel(ForwardModel):
 
         See Also
         --------
-        calc_belief_error_bound : Composed numerical primitive.
+        calc_belief_error_bound : Evaluate the error at a given age.
 
         Notes
         -----
-        Equation: Every copy passes a publish-time ``freshness_threshold``; the object has
-        moved ``speed x window`` from the frozen pose.
+        Equation: Freshness requires ``republish_period < freshness_threshold``.
+        Position error is ``speed * window``.
 
         Assumptions: One acquired pose stays frozen while its timestamp is refreshed;
         the target moves at constant speed over the acquisition window.
@@ -879,7 +1013,13 @@ class FrozenTransformModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.estimation import FrozenTransformModel
-        >>> result = FrozenTransformModel().solve(speed=Q_('1 mm/s'), window=Q_('10 s'), tolerance=Q_('1 mm'), republish_period=Q_('1 ms'), freshness_threshold=Q_('2 ms'))
+        >>> result = FrozenTransformModel().solve(
+        ...     speed=Q_('1 mm/s'),
+        ...     window=Q_('10 s'),
+        ...     tolerance=Q_('1 mm'),
+        ...     republish_period=Q_('1 ms'),
+        ...     freshness_threshold=Q_('2 ms'),
+        ... )
         >>> bool(result.passes_freshness and result.exceeds_tolerance)
         True
         """

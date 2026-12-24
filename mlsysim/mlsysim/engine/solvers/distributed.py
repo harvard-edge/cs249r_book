@@ -1,7 +1,19 @@
-"""Distributed training, routing, topology, and parallelism search solvers.
+"""How long a training step takes when accelerators share the work.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ``DistributedModel``. A replica holds a complete model, even when its
+weights span several devices. Data parallelism (DP) gives each replica different
+samples. Before updating the weights, the replicas must agree on a gradient.
+
+Inside a replica, tensor parallelism (TP) divides a layer, pipeline parallelism
+(PP) divides the stack of layers, and expert parallelism (EP) divides the experts
+that process selected tokens. Each split changes what the devices must exchange.
+
+- ``MoERoutingModel`` follows tokens to their experts for a single dispatch.
+- ``TopologyModel`` estimates how much traffic can cross the middle of a network.
+- ``ParallelismOptimizer`` tries layouts and ranks them with ``DistributedModel``.
+
+The routing and network estimates stand alone. The training solver computes its
+own traffic from the layout and fleet.
 """
 
 from __future__ import annotations
@@ -58,7 +70,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
                      gradient_accumulation_steps: int,
                      layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
                      include_attention_flops: bool = False, use_flash_attention: bool = False) -> PerformanceProfile:
-    """Roofline profile of ONE model-parallel replica for one training step."""
+    """Roofline profile of one model-parallel replica for one training step."""
     accelerator = fleet.node.accelerator
     replica_accelerators = tp_size * pp_size * ep_size
     is_transformer = isinstance(model, TransformerWorkload)
@@ -78,17 +90,16 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
     peak_flops = accelerator.peak_for_precision(precision)
     graph = model.lower(bpp)
 
-    # 1. Step compute shared across the replica's accelerators.
     sample_ops, tokens_per_sample = _training_work_per_sample(
         model, graph.total_ops, seq_len, include_attention_flops
     )
     ops_multiplier, checkpoint_strategy = _training_pass_policy(activation_recomputation)
+    # Replaying activations keeps the hardware busy without advancing the model.
     model_ops = sample_ops * 3 * local_batch
     hardware_ops = sample_ops * ops_multiplier * local_batch
     effective_flops = peak_flops * efficiency
     compute_time = (hardware_ops / (effective_flops * replica_accelerators)).to("ms")
 
-    # 2. Per-accelerator training state (validates ep_size > 1 on non-MoE workloads).
     sharded_params = (
         model.sharded_parameter_count(tp_size=tp_size, pp_size=pp_size, ep_size=ep_size)
         if model.parameters is not None
@@ -118,7 +129,6 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         memory_trace = []
         feasible = at_most(memory_footprint, accelerator.memory.capacity)
 
-    # 3. Memory ceiling on one accelerator of the replica.
     if sharded_params is not None:
         weight_shard = sharded_params.to(ureg.count).magnitude * bpp.to(ureg.byte).magnitude * ureg.byte
     else:
@@ -169,7 +179,6 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         hardware_ops / replica_accelerators, memory_traffic, effective_flops, effective_bw
     )
 
-    # 4. Latency, utilization, and energy for the replica step.
     dispatch_tax = accelerator.dispatch_tax
     layers_per_stage = math.ceil((getattr(model, "layers", None) or 1) / pp_size)
     launches_per_layer = gradient_accumulation_steps * microbatch_count * ops_multiplier
@@ -237,7 +246,7 @@ def _gradient_sync_time(fleet: Fleet, gradient: Quantity, ranks: int, *, ranks_p
     if ranks == 1 or not gradient.magnitude:
         return Q_("0 ms")
     ranks_per_node = max(1, ranks_per_node)
-    # Round up: 12 ranks on nodes of 8 span two nodes and do use the fabric.
+    # Even a partly occupied last node requires a trip over the fabric.
     nodes = math.ceil(ranks / ranks_per_node)
     local, fabric = _node_links(fleet), _fabric_links(fleet)
     if nodes == 1:
@@ -252,15 +261,34 @@ def _gradient_sync_time(fleet: Fleet, gradient: Quantity, ranks: int, *, ranks_p
 
 
 class DistributedModel(ForwardModel):
-    """
-    Resolves fleet-wide communication, synchronization, and pipelining constraints.
+    """Step time, throughput, and scaling efficiency for a distributed training run.
 
-    This model analyzes the constraints of distributed scale for distributed training. It
-    decomposes a workload across a cluster using 3D Parallelism (DP, TP, PP)
-    and calculates the resulting communication overheads and idle times
-    (bubbles) that determine the Model FLOPs Utilization (MFU).
+    **The question.** How much of the time saved by dividing the work goes back
+    into moving data and waiting for other devices?
+
+    **The tension.** More replicas give each device fewer samples to process.
+    The gradient still has an entry for every trainable weight. Splitting layers
+    instead makes each device hold less state, but the devices must combine
+    partial results before the next layer can use them.
+
+    **The method.** Time the replica with the largest batch. Its arithmetic and
+    memory transfers can run together, so the slower sets the pace. Add the
+    exchanges within layers and the idle time as a pipeline fills and drains.
+    Only the last backward computation can hide the gradient exchange because
+    earlier microbatches still have gradients to contribute.
+
+    **A worked case.** Train ``BERT_Base`` on ``Research_256`` with the defaults.
+    A batch of 256 takes 10.37 ms, or 24,685 samples per second. At 1,024 samples
+    the step takes 16.78 ms, yet throughput reaches 61,036 samples per second.
+    Each replica now does more work between gradient exchanges.
+
+    **What it leaves out.** Pipeline stages wait for their first inputs, but the
+    model charges no time to send those inputs between stages. Slow links between
+    stages can make the estimate optimistic. Check ``node_profile.feasible`` before
+    using the time. A result can describe a layout that exceeds device memory.
 
     Literature Source:
+
     1. Shoeybi et al. (2019), "Megatron-LM: Training Multi-Billion Parameter
        Language Models Using Model Parallelism." (3D Parallelism Framework)
     2. Narayanan et al. (2019), "PipeDream: Efficient Pipeline Parallelism for
@@ -269,17 +297,18 @@ class DistributedModel(ForwardModel):
        for Clusters of Workstations." (Ring All-Reduce)
 
     Formula contract:
-    - split total accelerators into TP * PP * EP model-parallel groups and DP
+
+    - Split total accelerators into TP * PP * EP model-parallel groups and DP
       replicas; the split must be exact.
-    - local step time is one model-parallel replica's training step on the
+    - Local step time is one model-parallel replica's training step on the
       per-DP local batch (``_replica_profile``): step FLOPs shared across the
       replica's TP * PP * EP accelerators, with per-accelerator sharded
       training state deciding feasibility.
-    - exposed communication = DP gradient collective + TP activation
+    - Exposed communication = unhidden DP gradient time + TP activation
       collectives (2 forward and 2 backward AllReduces per layer per
       microbatch, plus 2 for full forward recomputation) + EP dispatch and
       return AllToAlls on each pass. Only DP can overlap with compute.
-    - total step latency = local compute + exposed communication + pipeline
+    - Total step latency = replica latency + exposed communication + pipeline
       bubble, adjusted by explicit congestion and straggler multipliers.
     """
     requires = ("workload", "fleet")
@@ -385,7 +414,7 @@ class DistributedModel(ForwardModel):
             Sequential accumulation microsteps in the supplied global batch.
             Each repeats the pipeline schedule; the optimizer update synchronizes gradients once.
         seq_len : int
-            Sequence length for memory calculation.
+            Tokens per sequence for transformer work, memory, and activation traffic.
         layer_overhead_ms : float, default: cal.FRAMEWORK_LAYER_TAX_MS
             Nonnegative extra time per layer in milliseconds, for work that the
             compute, memory and communication terms do not cover, such as host
@@ -424,7 +453,8 @@ class DistributedModel(ForwardModel):
         Assumptions: homogeneous accelerators, ideal model partitioning, analytic
         collective traffic, and declared overlap/congestion factors. Transformer LoRA
         synchronizes rank-16 adapters on four square projections per layer, as in
-        the gradient-memory model; other LoRA workloads synchronize 1% of parameters. Attention adapters replicate across EP and
+        the gradient-memory model. Other LoRA workloads synchronize 1% of parameters.
+        Attention adapters replicate across EP and
         partition across TP and PP. DP synchronization is outside the pipeline schedule.
         Shared weights and adapters synchronize across every DP and EP rank, routed
         experts across DP ranks only. An EP group that fits in a node with its TP lanes
@@ -439,7 +469,8 @@ class DistributedModel(ForwardModel):
         pipeline stages. ``fabric.bandwidth`` is read as the share of one accelerator;
         ``node.nics_per_node`` does not divide it, so pass a fabric with the shared
         bandwidth when accelerators share a NIC.
-        ``topology_override`` is reserved: it warns and does not alter the calculation. Inspect ``node_profile.feasible``;
+        ``topology_override`` issues a warning and leaves the calculation unchanged.
+        Inspect ``node_profile.feasible``;
         a latency returned for spilled state is not an in-HBM deployment claim.
 
         References
@@ -458,7 +489,6 @@ class DistributedModel(ForwardModel):
         >>> isclose((result.effective_throughput * result.step_latency_total).m_as(""), 256)
         True
         """
-        # 0. Input validation
         validate_count(seq_len, "seq_len")
         validate_count(v_stages, "v_stages")
         validate_zero_stage(zero_stage)
@@ -475,7 +505,6 @@ class DistributedModel(ForwardModel):
         validate_at_least(moe_routing_imbalance_factor, 1.0, "moe_routing_imbalance_factor")
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
 
-        # 1. 3D/4D Parallelism Decomposition
         n_accelerators = fleet.total_accelerators
         parallel_group_size = tp_size * pp_size * ep_size
 
@@ -497,7 +526,6 @@ class DistributedModel(ForwardModel):
         if topology_override is not None:
             warnings.warn("topology_override is reserved and does not change the result.", stacklevel=2)
 
-        # 2. Replica Performance (Computation)
         # Global batch is divided by DP size (TP/PP/EP split the model, not the batch).
         # Synchronous DP is gated by the largest local batch when the split is uneven.
         local_batch = math.ceil(batch_size / dp_size)
@@ -528,7 +556,6 @@ class DistributedModel(ForwardModel):
             use_flash_attention=use_flash_attention,
         )
 
-        # 3. Communication Overhead (Network)
         precision, precision_bytes = resolve_precision(precision)
         # Each rank holds sharded_parameter_count(tp_size, pp_size, ep_size)
         # parameters (shared MoE weights divide by TP * PP, routed experts by
@@ -586,7 +613,7 @@ class DistributedModel(ForwardModel):
         activation_bytes = local_batch * seq_len * hidden_dim * precision_bytes / (ep_size * launches)
 
         if tp_size > 1:
-            # Select bandwidth: NVLink if TP fits within a node, IB if it spans nodes
+            # A group spanning nodes runs at the speed of its slower links.
             tp_in_node = tp_size <= fleet.node.accelerators_per_node
             tp_bw, tp_lat = _node_links(fleet) if tp_in_node else _fabric_links(fleet)
             collectives_per_layer = TP_ALLREDUCES_PER_LAYER_TRAINING
@@ -622,7 +649,6 @@ class DistributedModel(ForwardModel):
         else:
             t_comm_ep = Q_("0 ms")
 
-        # 4. Pipeline Parallelism (PP) Bubble
         # Source: Narayanan et al. (2019), "PipeDream: Efficient Pipeline Parallelism"
         # Fill/drain adds the remaining layers' collectives once per accumulation
         # schedule. DP gradients synchronize outside the pipeline.
@@ -635,8 +661,6 @@ class DistributedModel(ForwardModel):
         per_layer = layer_tax + (t_comm_tp + t_comm_ep) * congestion_factor
         t_bubble += per_layer * other_stage_layers / (n_layers * microbatch_count * v_stages)
 
-        # 5. Total Latency and Scaling Efficiency
-        # Apply congestion factor to all communication
         t_comm_dp = t_comm_dp * congestion_factor
         t_comm_tp = t_comm_tp * congestion_factor
         t_comm_ep = t_comm_ep * congestion_factor
@@ -700,13 +724,22 @@ class DistributedModel(ForwardModel):
         )
 
 class MoERoutingModel(ForwardModel):
-    """
-    Models first-order MoE routing imbalance and expert-parallel all-to-all cost.
+    """How much work and network traffic uneven expert routing adds to a layer.
 
-    Sparse models decouple memory from compute, but routing is rarely perfectly
-    balanced. This model keeps the abstraction small: a single imbalance factor
-    inflates the effective active experts and the routed-token communication
-    volume. It does not simulate a router or token dispatcher.
+    **The question.** How many copies of each token's hidden vector leave its
+    device when a mixture of experts routes tokens unevenly?
+
+    **The method.** A busy expert can keep the rest of the group waiting. Treat
+    that extra work as if each token visited more experts, up to the number
+    available. Only expert weights grow in this estimate. Each destination needs
+    a vector, but a local expert can read its copy without a network transfer.
+
+    **A worked case.** For ``Mixtral_8x7B``, a single sequence of 128 tokens visits
+    2 experts per token. With 4 devices and uniform placement, the group sends
+    1.573 MB in one dispatch. The return trip costs extra.
+
+    This approximation cannot tell whether a busy expert queues or drops tokens.
+    Use it to vary the load, not to predict which tokens finish.
     """
     requires = ("workload",)
     produces = MoERoutingResult
@@ -729,7 +762,8 @@ class MoERoutingModel(ForwardModel):
         expert count). Each additional expert contributes its share of
         the normally inactive weights. Shared parameters execute once.
         The routed payload per step is
-        ``batch * seq_len * hidden_dim * bytes_per_element * effective_experts`` bytes, of which the fraction ``(ep_size - 1) / ep_size``
+        ``batch * seq_len * hidden_dim * bytes_per_element * effective_experts`` bytes.
+        The fraction ``(ep_size - 1) / ep_size``
         crosses ranks (a token's target expert is local with probability
         1/ep_size under uniform placement).
 
@@ -759,7 +793,7 @@ class MoERoutingModel(ForwardModel):
         -------
         MoERoutingResult
             Effective active experts/parameters, the dispatch volume (MB),
-            and the all-to-all latency (ms) when a fleet is provided.
+            and latency (ms) when a fleet is supplied and the group spans devices.
 
         Notes
         -----
@@ -784,7 +818,8 @@ class MoERoutingModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim.models.types import SparseTransformerWorkload
-        >>> model = SparseTransformerWorkload(name="example", architecture="transformer", parameters=Q_(1000, "count"),
+        >>> model = SparseTransformerWorkload(name="example", architecture="transformer",
+        ...     parameters=Q_(1000, "count"),
         ...     active_parameters=Q_(250, "count"), experts=4,
         ...     active_experts_per_token=1, layers=1, hidden_dim=16, heads=1)
         >>> result = MoERoutingModel().solve(model, batch_size=1, seq_len=8)
@@ -820,8 +855,9 @@ class MoERoutingModel(ForwardModel):
         if fleet is not None and ep_size > 1:
             in_node = ep_size <= fleet.node.accelerators_per_node
             bandwidth, latency = _node_links(fleet) if in_node else _fabric_links(fleet)
+            # The exchange takes one sender's buffer and discounts local traffic itself.
             all_to_all_latency = calc_all_to_all_time(
-                message_bytes=routing_payload_bytes / ep_size,  # calc_all_to_all_time takes one rank's send buffer
+                message_bytes=routing_payload_bytes / ep_size,
                 n_gpus=ep_size,
                 bandwidth_bytes_s=bandwidth,
                 latency_s=latency,
@@ -848,15 +884,24 @@ class MoERoutingModel(ForwardModel):
         )
 
 class TopologyModel(ForwardModel):
-    """
-    Models bisection bandwidth for different network topologies (Wall 10).
+    """Bandwidth across an even network split and the average distance between nodes.
 
-    This model calculates the effective bandwidth available to collective
-    communication operations based on the physical network topology. Different
-    topologies trade cost against bisection bandwidth — the minimum bandwidth
-    across any cut that divides the network in half.
+    **The question.** If half the nodes send to the other half, how much of
+    each link's rated bandwidth can they use?
+
+    **The limit.** A ring grows by adding links, but traffic between contiguous
+    halves still shares the same pair of links. Compare the links crossing the
+    split with those of a full fat-tree. Limit each sender to its own link rate
+    and divide by the fabric's oversubscription ratio.
+
+    **A worked case.** An 8-node ring on ``InfiniBand_HDR`` has 50% of the
+    fat-tree cut capacity. The effective rate per sender is 12.5 GB/s.
+
+    The hop estimate is separate. It adds no startup delay, so bandwidth alone
+    cannot tell how quickly a short message arrives.
 
     Literature Source:
+
     1. Leiserson (1985), "Fat-Trees: Universal Networks for Hardware-Efficient
        Supercomputing." (Fat-tree bisection bandwidth.)
     2. Kim et al. (2008), "Technology-Driven, Highly-Scalable Dragonfly Topology."
@@ -874,7 +919,6 @@ class TopologyModel(ForwardModel):
         "dragonfly": 0.85,
     }
 
-    # Average hop counts (normalized to diameter)
     TOPOLOGY_HOPS = {
         "fat_tree": 4,       # 2 up + 2 down in 3-level fat-tree
         "dragonfly": 3,      # Local + global + local
@@ -906,7 +950,7 @@ class TopologyModel(ForwardModel):
         the bisection bandwidth is ``link_bandwidth * beta * (num_nodes / 2) / oversubscription``.
         Beta is the number of links that an even split cuts, divided by the ``N/2``
         links of a full fat-tree. A ring's split cuts 2 links, so beta is ``4/N``. A
-        three-dimensional torus's cuts ``2*N**(2/3)``, so beta is ``4*N**(-1/3)``.
+        three-dimensional torus cuts ``2*N**(2/3)``, so beta is ``4*N**(-1/3)``.
         A small torus can cut more links than the fat-tree (beta above 1), but one
         node pair still gets at most the link rate.
         Assumptions: positive node count and oversubscription, homogeneous links,
@@ -932,7 +976,6 @@ class TopologyModel(ForwardModel):
         if topology not in known:
             raise ValueError(f"Unknown topology {topology!r}. Choose one of: {', '.join(known)}.")
 
-        # Compute bisection bandwidth fraction β.
         # Links across an even split, over the N/2 links of a full fat-tree.
         # Both rings and tori wrap around, so a split cuts each ring twice.
         if num_nodes < 2:
@@ -950,7 +993,6 @@ class TopologyModel(ForwardModel):
         effective_bw = (link_bw * min(beta, 1.0) / oversubscription).to("GB/s")
         bisection_bw = (link_bw * beta * num_nodes / 2 / oversubscription).to("GB/s")
 
-        # Average hops
         fixed_hops = self.TOPOLOGY_HOPS.get(topology)
         if fixed_hops is not None:
             hops_avg = fixed_hops
@@ -973,14 +1015,26 @@ class TopologyModel(ForwardModel):
         )
 
 class ParallelismOptimizer(BaseOptimizer):
-    """
-    Searches for the optimal 3D/4D parallelism split (DP, TP, PP, EP).
+    """The training layout with the highest modeled utilization among those that fit.
 
-    Given a model architecture and a cluster size, this optimizer sweeps
-    the integer design space of parallelism degrees to find the
-    configuration that maximizes Model FLOPs Utilization (MFU).
+    **The question.** How much of the model should each device hold?
+
+    **The tradeoff.** Splitting the model makes room for training state. It also
+    adds exchanges within layers or leaves stages waiting for work. Try powers
+    of two for tensor and pipeline parallelism. Use the remaining devices for
+    replicas. Screen the weights, gradients, and optimizer state first, then
+    time each surviving layout with ``DistributedModel`` and check its memory use.
+
+    **A worked case.** For ``BERT_Base`` on ``Research_256`` at batch 256, cap
+    both degrees at 2. All 4 layouts fit. Pure data parallelism wins at 11.93%
+    model FLOPs utilization, the share of fleet peak spent on useful training
+    work. The search allows gradient overlap by default.
+
+    Expert placement and microbatch size stay outside the search. A pipeline
+    that needs larger microbatches to run efficiently can rank too low.
 
     Literature Source:
+
     1. Narayanan et al. (2021), "Efficient Large-Scale Language Model
        Training on GPU Clusters Using Megatron-LM."
     """
@@ -1034,7 +1088,7 @@ class ParallelismOptimizer(BaseOptimizer):
         use_flash_attention : bool, default: False
             Use tiled attention saved-state accounting when testing candidates.
         accept : callable, optional
-            Limits on the layout. Called with each candidate's ``config``, ``mfu``,
+            Limits on the layout. Receives a single dictionary with ``config``, ``mfu``,
             ``throughput``, and ``step_time``; the search ranks those it returns True for.
 
         Returns
@@ -1063,7 +1117,7 @@ class ParallelismOptimizer(BaseOptimizer):
         underlying distributed solver's communication and memory approximations.
         Excludes: non-power-of-two layouts, EP search, measured scheduling, and
         allocator workspace. A feasible winner is feasible only under this model;
-        the weight/gradient pre-screen is followed by full modeled-state checking.
+        the static-state check is followed by full modeled-state checking.
 
         References
         ----------
@@ -1146,10 +1200,8 @@ class ParallelismOptimizer(BaseOptimizer):
             if not candidates:
                 raise SLAViolation(f"None of the {total} layouts that fit in memory meets the limits.")
 
-        # 2. Find best
         best = max(candidates, key=lambda x: x["mfu"])
 
-        # Sort candidates for top list
         top_n = sorted(candidates, key=lambda x: x["mfu"], reverse=True)[:5]
 
         return ParallelismOptimizerResult(

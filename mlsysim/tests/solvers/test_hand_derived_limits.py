@@ -471,3 +471,17 @@ def test_inputs_outside_the_model_are_rejected():
     with pytest.raises(ValueError):
         calc_passive_compliance_stiffness_bound(Q_("10 N"), Q_("1 N"), Q_("1 m/s"), Q_("-1 s"), Q_("1 m/s**2"))
     assert calc_octree_depth(Q_("1 m"), Q_("4 m")) == 0
+
+
+def test_edges_that_used_to_crash():
+    from mlsysim.core.units import Q_
+    from mlsysim.physics.privacy import calc_membership_tpr_ceiling
+    from mlsysim.solvers import KingmanQueueModel, PrunedSearchTreeModel
+
+    assert calc_membership_tpr_ceiling(0.5, 1000) == 1.0
+    # Regular arrivals and equal jobs: nobody waits, and load still sets the ratio (3 / 1).
+    queue = KingmanQueueModel().solve(Q_("1 s"), 0.0, 0.0, 0.5, 0.75, 1.0)
+    assert queue.wait_high.m_as("s") == 0
+    assert queue.wait_ratio == pytest.approx(3.0)
+    with pytest.raises(ValueError, match="depth"):
+        PrunedSearchTreeModel().solve(2, 0.5, 0)

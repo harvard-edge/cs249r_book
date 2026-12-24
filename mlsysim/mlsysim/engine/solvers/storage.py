@@ -1,9 +1,19 @@
-"""Storage solvers: what a training fleet reads, saves, and pays to move.
+"""How much data a training fleet moves, how long it waits, and what it pays.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
-Each model is a bandwidth or rate bound: it counts bytes and divides by a
-stated rate, and leaves queueing, contention, and protocol overheads out.
+Start with StorageFootprintModel. A job can read its training data once and still write
+much more than it reads. Each checkpoint saves enough state to resume training.
+TieredCheckpointModel follows that state from each node to shared storage.
+CheckpointStormModel shows what happens when replicas save duplicate copies.
+
+For the other direction, start with InputDemandModel. It gives the average rate the
+loader must sustain. DataStallModel translates delivery time into idle time.
+PrefetchDepthModel and TieredCacheModel explain why an occasional slow read matters even
+when the average rate looks adequate. HostIoCpuModel counts the host work behind those
+reads.
+
+SyntheticFootprintModel counts traffic from generating and checking data. For costs,
+compare the storage bill (ObjectStorageBillModel), the choice to keep a local copy
+(StreamVsStageModel), and the value of lost compute time (UtilizationLossModel).
 """
 
 from __future__ import annotations
@@ -37,16 +47,22 @@ def _ratio(a, b) -> float:
 
 
 class StorageFootprintModel(ForwardModel):
-    """
-    The bytes a training run reads once and the bytes it saves again and again.
+    """Bytes read, written, and kept after a training run.
 
-    A resumable checkpoint holds ``bytes_per_param`` for every parameter and is
-    written once per save interval, so a run of duration ``D`` saves
-    ``D / interval`` times. Against a corpus read once, the written bytes can
-    exceed the read bytes by orders of magnitude. The corpus is packaged into
-    shards of ``shard_bytes``; the archive keeps every ``archive_every``-th
-    checkpoint (and the final one when the count is not a multiple) plus the
-    source and the tokenized corpus.
+    **The question.** Does the input corpus or the stream of checkpoints account for more
+    traffic?
+
+    A checkpoint includes the state the optimizer needs to continue learning. Multiply the
+    parameter count by the bytes of state per parameter. Each complete save interval adds
+    another copy to the write traffic, even if the archive later discards it.
+
+    **A worked case.** A 13-hour run saves 12 GB every 2 hours. It writes 6 checkpoints, or
+    72 GB, against a single read of 60 GB. Keeping every fourth save and the last leaves 2
+    checkpoints. With 30 GB of source data and the tokenized corpus, the archive holds 114
+    GB.
+
+    The model adds no save for a partial interval. Include a separate shutdown write if the
+    trainer always saves on exit.
     """
     requires = (
         "parameters", "bytes_per_param", "corpus_bytes", "source_bytes",
@@ -119,6 +135,7 @@ class StorageFootprintModel(ForwardModel):
         ckpt = memory_from_params(parameters, bytes_per_param)
         saves = _time_fraction_seconds(run_duration) // _time_fraction_seconds(save_interval)
         written = ckpt * saves
+        # Keep the last save even when it falls between scheduled archive copies.
         archived = saves // archive_every + int(saves % archive_every != 0)
         return StorageFootprintResult(
             checkpoint_bytes=ckpt,
@@ -133,13 +150,18 @@ class StorageFootprintModel(ForwardModel):
 
 
 class TieredCheckpointModel(ForwardModel):
-    """
-    A checkpoint staged on each node's local storage, then drained to a durable tier.
+    """The training pause and background copy time for a checkpoint.
 
-    Each node writes its shard (``checkpoint / nodes``) to local storage and
-    training pauses only for that write. The durable copy proceeds in the
-    background at the shared tier's aggregate bandwidth, which is the same
-    time as each node's shard at its per-node share of that bandwidth.
+    **The question.** How soon can training resume if each node saves locally first?
+
+    The nodes split the checkpoint evenly and write in parallel. Training waits for a local
+    shard. Shared storage still has to accept the entire checkpoint before the durable copy
+    is complete.
+
+    **A worked case.** Split 12 GB across 4 nodes. Each writes 3 GB at 1 GB/s, so training
+    pauses for 3 s. The shared tier takes 6 s at 2 GB/s. If it drains more slowly than
+    checkpoints arrive, local copies pile up. The pause estimate assumes space remains
+    available.
     """
     requires = ("checkpoint_bytes", "nodes", "local_bandwidth", "durable_bandwidth", "save_interval")
     produces = TieredCheckpointResult
@@ -205,12 +227,13 @@ class TieredCheckpointModel(ForwardModel):
 
 
 class CheckpointStormModel(ForwardModel):
-    """
-    Synchronized saves when every replica writes its own copy of the state.
+    """The slowdown when replicas save identical copies together.
 
-    ``replicas`` copies of the full resumable state cross one shared ingest
-    bandwidth; writing one logical copy, split across the ranks that own it,
-    moves the state once. The ratio is the replica count.
+    **The question.** How much sooner would a single shared checkpoint finish?
+
+    Every duplicate crosses the same storage link. Divide the combined bytes by its
+    bandwidth, then compare with writing the state once. The slowdown equals the replica
+    count only if a single copy can also fill that link.
     """
     requires = ("state_bytes", "replicas", "ingest_bandwidth")
     produces = CheckpointStormResult
@@ -268,12 +291,14 @@ class CheckpointStormModel(ForwardModel):
 
 
 class InputDemandModel(ForwardModel):
-    """
-    The input bandwidth a fleet draws: consumers x busy fraction x batch bytes / compute time.
+    """Average input bandwidth for a fleet of training workers.
 
-    Each consumer reads a distinct batch of ``samples_per_step`` samples of
-    ``bytes_per_sample`` every ``step_time`` of compute; ``busy_fraction`` is
-    the share of wall-clock time spent computing.
+    **The question.** How fast must storage deliver distinct batches to keep workers busy?
+
+    Each worker consumes a batch per compute step. Multiply samples by bytes per sample,
+    divide by compute time, then scale by worker count and the fraction of time spent
+    computing. Workers that start together can demand much more than this average during a
+    read.
     """
     requires = ("consumers", "samples_per_step", "bytes_per_sample", "step_time")
     produces = InputDemandResult
@@ -333,12 +358,18 @@ class InputDemandModel(ForwardModel):
 
 
 class DataStallModel(ForwardModel):
-    """
-    Input wait per step when delivery and compute run in sequence or overlap.
+    """Step time and the fraction spent waiting for input.
 
-    In sequence a step costs delivery plus compute; overlapped, the loader
-    fetches the next batch during compute, so a step costs the longer of the
-    two. The stall is the share of the step not spent computing.
+    **The question.** How much of the next read can the accelerator hide behind the current
+    step?
+
+    A loader that waits for compute to finish adds the entire read to the step. A loader
+    that starts early has until compute ends to deliver the next batch. Once the pipeline
+    fills, the slower stage sets the pace.
+
+    **A worked case.** With 40 ms of compute and 60 ms of delivery, a sequential step takes
+    100 ms. Overlap cuts it to 60 ms. The accelerator still waits for a third of each step.
+    The first batch has no earlier step to hide its read.
     """
     requires = ("compute_time", "io_time")
     produces = DataStallResult
@@ -394,12 +425,15 @@ class DataStallModel(ForwardModel):
 
 
 class PrefetchDepthModel(ForwardModel):
-    """
-    Ready batches a prefetch queue needs to cover a tier's tail read latency.
+    """Ready batches needed to cover a slow read and memory for a chosen queue depth.
 
-    One read at a tier's tail latency spans ``latency / compute_time`` compute
-    windows, so the queue needs the ceiling of that many ready batches. A
-    deeper safety depth costs ``depth x batch`` of host memory per consumer.
+    **The question.** How far ahead must the loader read to keep the accelerator busy?
+
+    Each buffered batch buys one compute step. Divide the slow read time by the step time
+    and round up because a partial batch cannot start a step. The memory estimate uses the
+    depth you choose for every consumer, even if a tier needs more.
+
+    A queue can absorb a delay only if faster reads refill it between delays.
     """
     requires = ("compute_time", "tail_latencies", "batch_bytes", "safety_depth", "consumers_per_node")
     produces = PrefetchDepthResult
@@ -452,6 +486,7 @@ class PrefetchDepthModel(ForwardModel):
         ...     Q_(10, "MB"), 3, 2)
         >>> assert r.buffer_per_node == r.buffer_per_consumer * 2
         """
+        # An exact ratio keeps a whole number of steps from rounding up to an extra batch.
         window = _time_fraction_seconds(compute_time)
         spans = {k: _time_fraction_seconds(t) / window for k, t in tail_latencies.items()}
         per = safety_depth * batch_bytes
@@ -463,13 +498,16 @@ class PrefetchDepthModel(ForwardModel):
 
 
 class TieredCacheModel(ForwardModel):
-    """
-    Mean service of a two-tier cache: E[T] = h T_hit + (1 - h) T_miss.
+    """Mean read time relative to a cache hit and the resulting throughput.
 
-    With service times in units of one hit, ``E[T] = h + (1 - h) x penalty``,
-    and the delivered rate is ``1 / E[T]`` of the all-hit rate. Given tier
-    bandwidths, the penalty is their ratio and the delivered rate is the hot
-    bandwidth times that fraction (time per byte averaged over the mix).
+    **The question.** Can a small share of misses consume most of the read time?
+
+    Count time per byte. A slow miss occupies the read path longer than a hit. Weight each
+    time by its share of bytes, then invert the mean to get bandwidth.
+
+    **A worked case.** With 90% hits and misses that take 11 times as long as hits, the
+    average read takes twice as long as a hit. Throughput falls to 50% of the all-hit rate.
+    Independent reads on both tiers can overlap, which this calculation leaves out.
     """
     requires = ()
     produces = TieredCacheResult
@@ -532,12 +570,14 @@ class TieredCacheModel(ForwardModel):
 
 
 class HostIoCpuModel(ForwardModel):
-    """
-    Host CPU time spent issuing and completing I/O requests.
+    """CPU cores occupied by host I/O at a given request rate.
 
-    Each request costs a stated CPU service time on the host; at a request
-    rate ``r`` the host spends ``r x service`` CPU-seconds per second, the
-    number of cores kept busy by data movement alone.
+    **The question.** How much processor time would a different I/O path free up?
+
+    Multiply requests per second by the CPU seconds each request consumes. Each CPU second
+    spent per second occupies a full core. Time waiting for a disk counts only if the
+    processor stays busy polling it. The result describes demand even if the host lacks
+    enough cores.
     """
     requires = ()
     produces = HostIoCpuResult
@@ -588,12 +628,16 @@ class HostIoCpuModel(ForwardModel):
 
 
 class ObjectStorageBillModel(ForwardModel):
-    """
-    The object-storage bill beyond capacity: egress per read, GET requests, archive retrieval.
+    """Separate charges for storage, transfers, requests, and archive recovery.
 
-    Capacity is billed per byte-month; every read that leaves the region or
-    provider pays egress per byte; each file read pays a GET fee; an archive
-    restore pays a retrieval fee and then egress for one read.
+    **The question.** Which costs grow when a job rereads the same dataset?
+
+    Stored bytes accrue charges over time. Each full transfer out incurs another egress fee.
+    Supply the total count of billed requests in ``files``, including repeats. Splitting
+    data into smaller objects can raise that count without changing the bytes transferred.
+
+    The restore estimate includes retrieval and one transfer out. Adding retrieval again
+    would count it twice. Provider discounts can change the comparison.
     """
     requires = ()
     produces = ObjectStorageBillResult
@@ -669,13 +713,17 @@ class ObjectStorageBillModel(ForwardModel):
 
 
 class StreamVsStageModel(ForwardModel):
-    """
-    Streaming every epoch from remote object storage against staging once per run.
+    """The epoch count at which a local copy pays for itself.
 
-    Both options keep the dataset in object storage as the source of truth.
-    Streaming pays egress for every epoch of every run; staging adds a year of
-    local capacity and pays egress once per run. They break even where the
-    streaming egress per run equals staging's extra cost per run.
+    **The question.** When is it cheaper to copy the dataset before training?
+
+    An epoch is a pass through the data. Streaming pays to transfer every pass. Staging pays
+    for one transfer per run and local space all year. Both keep the remote original, so its
+    rent cancels. Divide annual local rent plus staging transfers by the cost of streaming
+    one epoch across all runs.
+
+    The comparison assumes each run starts without a local copy. Reusing a copy across runs
+    makes staging cheaper.
     """
     requires = ()
     produces = StreamVsStageResult
@@ -749,12 +797,13 @@ class StreamVsStageModel(ForwardModel):
 
 
 class UtilizationLossModel(ForwardModel):
-    """
-    Dollars of accelerator time idled when utilization falls from one level to another.
+    """The rental value of accelerator time lost to lower utilization.
 
-    A fleet of ``n_devices`` billed at ``device_hour_rate`` costs its full rate
-    every day whether it computes or waits; a drop in the busy fraction wastes
-    that share of the daily cost.
+    **The question.** What does a drop in the busy fraction cost over a training run?
+
+    The fleet costs the same per hour while it waits. Multiply its daily bill by the drop in
+    utilization and then by the days affected. This values lost work. It cannot tell how
+    much of the wait storage caused or whether the rental bill would fall.
     """
     requires = ("n_devices", "device_hour_rate", "healthy_utilization", "degraded_utilization", "duration")
     produces = UtilizationLossResult
@@ -813,12 +862,13 @@ class UtilizationLossModel(ForwardModel):
 
 
 class SyntheticFootprintModel(ForwardModel):
-    """
-    Generated training data at rest and in motion.
+    """Storage and traffic for generated data and its verification.
 
-    Each sample carries provenance metadata (a fraction of its payload) at
-    rest; the pipeline writes payload and metadata once and reads the payload
-    once per verification pass.
+    **The question.** How much data moves before a generated sample is ready for training?
+
+    The first write includes the sample and a record of how it was made. Each verification
+    pass reads the sample again without adding another stored copy. If a verifier also reads
+    that record or writes intermediate results, the traffic estimate runs low.
     """
     requires = ()
     produces = SyntheticFootprintResult

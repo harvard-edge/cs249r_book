@@ -1,4 +1,16 @@
-"""Robotics and Physical AI physics models organized by engineering domain."""
+"""How sensing, computation, and motion limit what a robot can do in time.
+
+Start with ``calc_safe_stopping_distance``. While the controller waits for a command, the robot
+keeps moving. The functions collected here let you examine each part of that delay and its
+consequences.
+
+- Sensing, spatial perception, and state estimation describe what the robot knows and how long
+  that information stays useful.
+- Policy learning and control account for generating actions and sending them to the actuators.
+- Kinematics maps joint motion to tool motion. Stopping and contact mechanics describe how the
+  robot slows down and what happens if it hits something.
+- Assurance relates the failures observed in tests to bounds on risk.
+"""
 
 from .actuation import (
     calc_alpha_power_gate_delay_stretch,

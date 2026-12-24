@@ -1,4 +1,12 @@
-"""Differential privacy and information-leakage formulas (added 2026-10-20)."""
+"""How a privacy budget limits noise choices and membership tests.
+
+Start with ``calc_laplace_scale`` for a single release. Use ``calc_basic_composition`` for
+repeated releases and pass the combined budget to ``calc_membership_tpr_ceiling`` to bound how
+often a test can detect a member at a chosen false alarm rate.
+
+``calc_level_bits`` counts the information in a reported choice. Bits alone do not tell you
+whether that choice reveals anyone's membership.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +15,9 @@ import math
 
 def calc_laplace_scale(sensitivity, epsilon):
     """Calculate the noise scale for a scalar Laplace mechanism.
+
+    A larger change from a single record makes neighboring datasets easier to distinguish.
+    Spreading the noise over a wider range makes their output distributions overlap more.
 
     Parameters
     ----------
@@ -48,6 +59,9 @@ def calc_laplace_scale(sensitivity, epsilon):
 def calc_basic_composition(epsilons):
     """Sum pure-DP budgets for sequential releases on the same data.
 
+    An observer can combine evidence across releases. The bounds on likelihood ratios multiply,
+    so their logarithms add.
+
     Parameters
     ----------
     epsilons : iterable of float
@@ -84,6 +98,10 @@ def calc_basic_composition(epsilons):
 def calc_membership_tpr_ceiling(fpr, epsilon):
     """Bound membership-test sensitivity under pure differential privacy.
 
+    Privacy limits how much more often a test can say “member” when a record is present. It also
+    limits how much more often the test can say “absent” when the record is missing. The tighter
+    bound depends on the false alarm rate.
+
     Parameters
     ----------
     fpr : float
@@ -98,8 +116,7 @@ def calc_membership_tpr_ceiling(fpr, epsilon):
 
     Notes
     -----
-    Equation: TPR <= ``min(exp(epsilon)*FPR``,
-        ``1-exp(-epsilon)*(1-FPR))``.
+    Equation: TPR <= ``min(exp(epsilon)*FPR, 1-exp(-epsilon)*(1-FPR))``.
 
     Assumptions: The member/nonmember hypotheses are neighboring datasets under
         the release's pure-DP definition.
@@ -117,11 +134,15 @@ def calc_membership_tpr_ceiling(fpr, epsilon):
     >>> round(calc_membership_tpr_ceiling(0.1, 0), 2)
     0.1
     """
-    return min(math.exp(epsilon) * fpr, 1 - math.exp(-epsilon) * (1 - fpr))
+    # Beyond 700 the first bound is far above 1, and exp would soon overflow.
+    return min(math.exp(min(epsilon, 700.0)) * fpr, 1 - math.exp(-epsilon) * (1 - fpr))
 
 
 def calc_level_bits(levels):
     """Calculate the information in an equiprobable finite choice.
+
+    Each extra bit can double the number of distinguishable choices. The logarithm reverses that
+    count.
 
     Parameters
     ----------

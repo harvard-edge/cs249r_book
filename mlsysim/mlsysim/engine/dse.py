@@ -129,10 +129,14 @@ class DSE:
         current = self._lookup(evaluation, metric_path)
         if current is None or isinstance(current, bool):
             return None
+        unit = getattr(current, "units", None)
+        first = self._units.setdefault(metric_path, unit)
+        if (unit is None) != (first is None):
+            raise ValueError(f"{metric_path} has a unit for some candidates and none for others")
         try:
             # Rank 900 ms ahead of 1 s: hold each metric to its first unit.
-            if hasattr(current, "units"):
-                current = current.to(self._units.setdefault(metric_path, current.units))
+            if unit is not None:
+                current = current.to(first)
             val = getattr(current, "magnitude", current)
             if val is None or isinstance(val, bool):
                 return None
@@ -193,7 +197,7 @@ class DSE:
         ascending for minimize and descending for maximize.
 
         Use quantities throughout a metric or plain numbers throughout. The search
-        compares bare numbers directly with converted magnitudes if mixed. Constraint
+        raises ValueError if a metric has a unit for only some candidates. Constraint
         expressions have the form ``<metric> <op> <number> [unit]``, separated by spaces.
 
         The method does not provide continuous optimization, uncertainty, or causal

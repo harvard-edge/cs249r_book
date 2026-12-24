@@ -1,11 +1,20 @@
-"""Trajectory-planning solvers: joint rates, handoff deadlines, seams, swings, and jerk-limited stops.
+"""How much time and space a robot needs to change plans or stop.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The equations live in
-``physics.robotics`` (the two-link Jacobian and damped least squares, the
-S-curve and polynomial stops, the seam torque step, the spill bound); these
-models compose them for one stated arm, joint, base, or mission, so a chapter,
-a slide deck, and a lab read the same arithmetic (added 2026-10-20).
+A controller follows a short sequence of commands while the planner prepares the next one. The
+old commands keep moving the machine during that wait. Even after the controller decides to
+stop, the brakes take time to build force.
+
+Start with JerkLimitedStopModel. It separates the distance traveled while waiting from the
+distance traveled while braking. TrajectoryDeadlinesModel puts that stop on the same clock as
+the next plan.
+
+- ChunkReplacementModel and HandoffExposureModel connect the cost of one replacement to
+  overlapping requests and missed deadlines across a mission.
+- StaleAnchorModel and SeamBridgeModel describe what happens when the plans disagree about
+  position or velocity.
+- TwoLinkJointRateModel and ShoulderSwingModel check what the arm asks of its motors.
+- DynamicWindowModel gives a simple braking test. SpillLimitedStopModel and BrakingBlendModel
+  explore limits from the payload and the controller.
 """
 
 from __future__ import annotations
@@ -60,15 +69,22 @@ def _ratio(a, b) -> float:
 
 
 class TwoLinkJointRateModel(ForwardModel):
-    """
-    Joint rates a tool speed asks of a planar two-link arm, exact and damped.
+    """Joint speeds needed to move a two-link arm in its weakest direction.
 
-    The weakest direction of the Jacobian at elbow angle q2 has singular value
-    sigma_min; a tool speed v along it needs a joint-rate vector of norm
-    v / sigma_min, and with two joints at least one component is that norm
-    divided by sqrt(2). Damped least squares with damping lambda commands
-    v sigma / (sigma^2 + lambda^2), never more than v / (2 lambda), and
-    delivers the fraction sigma^2 / (sigma^2 + lambda^2) of the tool motion.
+    **The question.** Can the tool keep its requested speed as the elbow straightens?
+
+    **The tension.** Near full extension, turning either joint mostly sweeps the tool sideways. A
+    small outward speed can require very fast joints. Damping limits that demand by giving up some
+    tool speed.
+
+    **The method.** The Jacobian maps joint rates to tool velocity. Its smallest singular value
+    tells how much speed a unit of joint motion buys in the weakest direction. Divide the
+    requested speed by that value to get the combined joint rate. The limit applies to each motor,
+    so the solver checks the larger component for both the exact and damped motions.
+
+    This is an instantaneous calculation at a bent elbow. At full extension the exact outward
+    motion is impossible. Even away from that pose the motors may lack torque to reach the
+    requested rates.
     """
 
     requires = ("upper_arm", "forearm", "elbow_angle", "tool_speed", "joint_speed_limit", "damping")
@@ -115,10 +131,10 @@ class TwoLinkJointRateModel(ForwardModel):
         -----
         Equation: For the smaller Jacobian singular value sigma, the exact joint-rate norm is
         v/sigma; at least one of two components is at least that norm/sqrt(2). The damped rate
-        is ``v*sigma/(sigma**2`` + ``damping**2)``.
+        is ``v*sigma/(sigma**2 + damping**2)``.
 
         Assumptions: A rigid planar two-link arm; motion lies in its weakest singular direction.
-        Damping is fixed and positive.
+        Damping stays constant and positive.
 
         Excludes: Joint acceleration, torque, obstacles, tracking dynamics, and other
         tool-motion directions.
@@ -127,7 +143,7 @@ class TwoLinkJointRateModel(ForwardModel):
         ----------
         Derivation: The singular-value decomposition reduces inverse kinematics along one
         direction to scalar division. Adding a squared-rate penalty replaces 1/sigma with
-        ``sigma/(sigma**2`` + ``damping**2)``.
+        ``sigma/(sigma**2 + damping**2)``.
 
         Examples
         --------
@@ -146,8 +162,10 @@ class TwoLinkJointRateModel(ForwardModel):
         """
         s_max, s_min, component = _two_link_spectrum(upper_arm, forearm, elbow_angle)
         norm = (tool_speed / s_min).to(1 / ureg.second).magnitude * _RAD_S
+        # Equal rates give the smallest possible maximum. Test the actual split below.
         one = norm / math.sqrt(2)
         damped, realized = calc_dls_joint_rate(tool_speed, s_min, damping)
+        # The damped rate peaks when the singular value equals the damping.
         ceiling = (tool_speed / (2 * damping)).to(1 / ureg.second).magnitude * _RAD_S
         return TwoLinkJointRateResult(
             reach=(upper_arm + forearm).to(ureg.meter), sigma_max=s_max, sigma_min=s_min,
@@ -158,13 +176,23 @@ class TwoLinkJointRateModel(ForwardModel):
 
 
 class HandoffExposureModel(ForwardModel):
-    """
-    A per-handoff deadline budget read across a mission of K handoffs.
+    """The chance of an on-time mission and the deadline budget for each handoff.
 
-    With independent misses at probability p, all K handoffs are on time with
-    probability (1 - p)^K and p K are late on average. Holding a mission budget
-    eps_M by the union bound leaves each handoff eps_M / K, the quantile
-    1 - eps_M / K, deeper than p by the ratio p K / eps_M.
+    **The question.** How rarely can a replacement plan arrive late if the whole mission must stay
+    on schedule?
+
+    Multiply mission duration by the replanning rate and round to the nearest handoff. For
+    independent arrivals, multiply the chances of being on time across all handoffs. To budget for
+    misses even when they cluster, use the union bound. The chance of any miss cannot exceed the
+    sum of the individual miss probabilities.
+
+    **A worked case.** At 2 Hz for 10 s there are 20 handoffs. With independent misses at
+    probability 0.01 each, the chance that all arrive on time is 0.818. To keep the chance of any
+    miss at or below 0.1, equal shares allow 0.005 per handoff. That calls for the 0.995 quantile
+    of latency.
+
+    A shared overload can make deadlines fail together. The budget still applies, but the product
+    estimate then loses its justification.
     """
 
     requires = ("mission_time", "replan_rate", "late_probability", "mission_budget")
@@ -235,13 +263,18 @@ class HandoffExposureModel(ForwardModel):
 
 
 class ChunkReplacementModel(ForwardModel):
-    """
-    Replacement latency, capture to admission, against the renewal period and the lease.
+    """Time to replace a plan, requests in flight, and time beyond the old plan's lease.
 
-    L = observation age at dispatch + the dispatch-to-admission allocation; the
-    inference pass and whole-plan validation sit inside the allocation. Admitting
-    one plan every renewal period with L longer than that period keeps
-    ceil(L / T_renew) requests in flight.
+    **The question.** Can the controller accept a new plan before its authority to use the old one
+    expires?
+
+    Start the clock at observation, then add the time from dispatch to acceptance. Inference and
+    validation already occupy part of that second interval. Subtract them to see what remains for
+    other work. The interference delay is compared with inference separately.
+
+    A new request can start before the last one finishes. Divide total latency by the renewal
+    period and round up to count overlapping requests. This assumes regular starts and enough
+    capacity to sustain them. A growing queue breaks that assumption.
     """
 
     requires = ("observation_age", "dispatch_to_admission", "renewal_period")
@@ -283,7 +316,7 @@ class ChunkReplacementModel(ForwardModel):
         ceil(L/renewal_period). Other stages equal the allocation minus inference and
         validation.
 
-        Assumptions: Requests arrive periodically and experience the stated fixed
+        Assumptions: Requests arrive periodically and experience the stated constant
         capture-to-admission latency.
 
         Excludes: Queue dynamics, probabilistic interference, admission rejection, and
@@ -321,19 +354,24 @@ class ChunkReplacementModel(ForwardModel):
 
 
 class JerkLimitedStopModel(ForwardModel):
-    """
-    A delayed jerk-limited (S-curve) stop, beside the constant and polynomial stops it replaces.
+    """Stopping distance after a delay and the fastest entry speed that fits the available space.
 
-    The machine travels ``v tau`` during the pre-brake delay, then stops along
-    the double-S profile with deceleration bound a and jerk bound j
-    (``calc_scurve_stop_distance``): above the plateau speed a^2 / j the stop is
-    v^2 / (2 a) of braking plus v a / (2 j) of cruise over half a jerk ramp.
-    Without a stated jerk bound, j is the peak jerk of the reference C2
-    polynomial stop (``calc_c2_stop_suffix``) at ``jerk_reference_speed`` (the
-    entry speed by default), which stops in 0.75 v^2 / a. A localization bound
-    and a protective margin, when stated, add to every required distance; the
-    speed ceiling is the fastest entry speed whose delayed S-curve stop fits,
-    with the jerk bound held fixed (``calc_scurve_max_permitted_velocity``).
+    **The question.** How much farther does the robot travel when the brakes cannot reach full
+    force immediately?
+
+    **The method.** The robot coasts during the delay. Jerk limits how fast acceleration can
+    change, so braking ramps up and then down. At high speed the robot holds peak deceleration
+    between ramps. At low speed it must start easing off before it reaches that peak. The solver
+    compares this S-curve with immediate full braking and a smooth polynomial stop.
+
+    **A worked case.** At 1 m/s a delay of 100 ms costs 100 mm. Immediate braking at 2 m/s² would
+    take 250 mm after the delay. A jerk limit of 10 m/s³ stretches the braking distance to 350 mm.
+    The robot needs 450 mm before adding any clearance margins.
+
+    **Changing speed.** Without a jerk input the solver uses the peak jerk of the polynomial stop
+    at the reference speed, which defaults to entry speed. It keeps that jerk limit while finding
+    the speed ceiling. If traction falls along the path, the assumed deceleration may be
+    unavailable.
     """
 
     requires = ("speed", "deceleration")
@@ -384,7 +422,7 @@ class JerkLimitedStopModel(ForwardModel):
         Equation: Required distance is ``speed*delay`` + S_curve_distance(speed, deceleration, jerk)
         + margins. The plateau regime begins at speed = ``deceleration**2/jerk``.
 
-        Assumptions: One-dimensional braking with a fixed positive deceleration and jerk limit,
+        Assumptions: One-dimensional braking with a constant positive deceleration and jerk limit,
         zero initial acceleration, and constant speed during delay.
 
         Excludes: Slope, slip, changing traction, sensing distributions, actuator faults, and
@@ -425,6 +463,7 @@ class JerkLimitedStopModel(ForwardModel):
         margin = 0 * m if physical_margin is None else physical_margin
         overhead = (loc + margin).to(_MM)
         required = (delay_travel + stop + overhead).to(_MM)
+        # Above the plateau speed, the ramps add v*a/(2*j) to v**2/(2*a).
         increment = (stop - braking).to(_MM)
         out = dict(
             speed=speed, deceleration=a, jerk=j, jerk_plateau_speed=plateau,
@@ -449,15 +488,18 @@ class JerkLimitedStopModel(ForwardModel):
 
 
 class SpillLimitedStopModel(ForwardModel):
-    """
-    The stop of a machine carrying an open container, whose liquid caps the deceleration.
+    """The braking limit and stopping distance for an open container of liquid.
 
-    Under steady deceleration a the free surface tilts until the liquid rises
-    R a / g at the wall; keeping it below the rim's freeboard h_f caps the
-    deceleration at g h_f / R (``calc_quasistatic_spill_acceleration``). The
-    stop at that bound keeps the stop's shape, so its jerk bound is rescaled
-    with the deceleration (the reference polynomial's peak at the entry speed);
-    the carry speed is the fastest entry speed whose delayed stop fits.
+    **The question.** How fast can a robot carry a cup if it must stop without spilling?
+
+    Braking tilts the surface. The rise at the wall grows with cup radius and deceleration. Set
+    that rise equal to the space below the rim to find the spill limit. Gentler braking leaves the
+    liquid below the rim but takes more room.
+
+    The solver uses the spill limit directly and derives a new jerk limit from the polynomial
+    stop. It uses the supplied free jerk only for a comparison. Check the brakes separately if
+    they cannot provide the spill limit. A sudden change of acceleration can also send a wave over
+    the rim before the surface settles.
     """
 
     requires = ("speed", "free_deceleration", "free_jerk", "delay", "clear_distance", "inner_radius", "freeboard")
@@ -505,7 +547,7 @@ class SpillLimitedStopModel(ForwardModel):
         braking is ``inner_radius*free_deceleration/g``. The constrained stop recomputes the
         polynomial-derived jerk at that deceleration.
 
-        Assumptions: A level open container, quasistatic free surface, fixed geometry and
+        Assumptions: A level open container, quasistatic free surface, constant geometry and
         one-dimensional stopping.
 
         Excludes: Transient sloshing, surface tension, container tilt, active stabilization, and
@@ -547,15 +589,19 @@ class SpillLimitedStopModel(ForwardModel):
 
 
 class TrajectoryDeadlinesModel(ForwardModel):
-    """
-    The deadlines a trajectory record carries, and the cruise charged before its stop begins.
+    """When a replacement must arrive and how much clearance remains after stopping.
 
-    A replacement requested ``request_delay`` after the schedule origin, with a
-    design-tail latency target and scheduling slack, is admitted at the preferred
-    admission; the full reserve adds the decision-to-onset response. The matched
-    stop must physically begin at the commitment instant, so admission closes one
-    response earlier; the arm rests one stop time after commitment. Cruise from
-    the blend deadline to commitment is charged before the stop.
+    **The question.** How long can the controller wait for a new plan and still start braking on
+    time?
+
+    Work forward from the request to find the preferred admission time. Add the latency target and
+    scheduling slack. Then work backward from commitment, the instant braking must begin. Subtract
+    the time the machine needs to respond to find the last moment to accept a plan.
+
+    **The cost of waiting.** From the blend deadline to commitment the robot cruises. Subtract
+    that travel and the supplied stopping distance from the clear path. An extra wait consumes the
+    remaining margin at cruise speed. The solver reports a possible breach without rescheduling
+    the stop or checking for moving obstacles.
     """
 
     requires = (
@@ -668,16 +714,23 @@ class TrajectoryDeadlinesModel(ForwardModel):
 
 
 class SeamBridgeModel(ForwardModel):
-    """
-    A velocity gap at a chunk seam, closed in one servo tick or by a quintic bridge.
+    """Motor torque and torque rate for joining plans that disagree on joint velocity.
 
-    Closing a gap of delta in one tick asks the reflected rotor inertia
-    N^2 J_rotor for J delta / dt of torque (``calc_seam_acceleration_torque_jump``),
-    reached in one tick, a torque rate of J delta / dt^2. The C2 bridge over T,
-    with zero boundary accelerations and an endpoint on the incoming reference,
-    is the quintic q(t) = a3 t^3 + a4 t^4 + a5 t^5 (solved from its 3x3 boundary
-    system); its acceleration peaks at 1.5 delta / T mid-bridge and its jerk at
-    6 delta / T^2 at both ends, so torque falls as 1 / T and torque rate as 1 / T^2.
+    **The question.** Can the motor close a velocity gap in a servo tick, or must the controller
+    spread the change over a longer bridge?
+
+    A quick correction requires high acceleration. The gears make the rotor appear heavier at the
+    joint because they multiply both rotor speed and the torque seen at the output. Multiply that
+    reflected inertia by the acceleration to find the torque.
+
+    **The bridge.** A polynomial correction starts at rest relative to the old plan and ends at
+    the requested velocity difference. Acceleration vanishes at both ends. Stretching the bridge
+    reduces peak torque in inverse proportion to duration and peak torque rate in inverse
+    proportion to duration squared.
+
+    The endpoint displacement assumes the average correction speed is half the gap. An arbitrary
+    position mismatch needs different boundary conditions. Optional loaded inertia affects only
+    the separate single-tick comparison.
     """
 
     requires = (
@@ -727,14 +780,14 @@ class SeamBridgeModel(ForwardModel):
 
         Notes
         -----
-        Equation: J = ``gear_ratio**2*rotor_inertia``; step torque = ``J*velocity_gap/tick``. The bridge
-        peaks at ``1.5*J*velocity_gap/T`` in torque and ``6*J*velocity_gap/T**2`` in torque rate.
+        Equation: J = ``gear_ratio**2*rotor_inertia``; step torque = ``J*velocity_gap/tick``. The
+        bridge has ``1.5*J*velocity_gap/T`` in torque and ``6*J*velocity_gap/T**2`` in torque rate.
 
-        Assumptions: Zero correction acceleration at both endpoints, fixed reflected inertia and
+        Assumptions: Zero correction acceleration at both endpoints, constant reflected inertia and
         a quintic endpoint matching velocity gap and half-gap displacement.
 
         Excludes: Gravity, friction, elasticity, actuator bandwidth, saturation response, and
-        full loaded dynamics unless loaded_inertia is supplied.
+        loaded bridge dynamics. Only the step comparison uses loaded_inertia.
 
         References
         ----------
@@ -767,11 +820,15 @@ class SeamBridgeModel(ForwardModel):
                                                  (velocity_gap / bridge_duration).to(_RAD_S2)).to(_NM)
         t = bridge_duration.to(ureg.second).magnitude
         dw = velocity_gap.to(_RAD_S).magnitude
+        # Rows set final position, velocity and acceleration of the correction.
+        # The mean correction speed is half the velocity gap.
         a_mat = np.array([[t ** 3, t ** 4, t ** 5], [3 * t ** 2, 4 * t ** 3, 5 * t ** 4], [6 * t, 12 * t ** 2, 20 * t ** 3]])
         a3, a4, a5 = (float(c) for c in np.linalg.solve(a_mat, np.array([dw * t / 2, dw, 0.0])))
         jm2 = j_refl.magnitude
+        # The endpoint jerk is the third derivative at zero, 6 * a3.
         peak_jerk = abs(6 * a3) * _RAD_S3
         rate = (jm2 * abs(6 * a3)) * _NM / ureg.second
+        # The parabolic acceleration peaks at 1.5 times its mean.
         peak = 1.5 * mean
         loaded = None
         if loaded_inertia is not None:
@@ -790,18 +847,22 @@ class SeamBridgeModel(ForwardModel):
 
 
 class ShoulderSwingModel(ForwardModel):
-    """
-    The loaded shoulder: holding torque, effective inertia, and a rest-to-rest swing.
+    """Holding torque and swing time for a shoulder lifting a payload from rest to rest.
 
-    Holding payload m at reach r costs m g r of torque; the payload and the
-    reflected rotor inertia give J = m r^2 + J_refl (link masses omitted, a lower
-    bound). Gravity, held at its horizontal value, makes the torque-limited
-    acceleration (tau_max - tau_g) / J lifting and (tau_max + tau_g) / J braking;
-    the binding acceleration is the smallest of those and the joint limit. The
-    time-optimal (bang-bang) swing of D takes 2 sqrt(D / a) and steps torque by
-    2 J a at the switch point. A torque-rate limit bounds jerk at taud / J, and
-    the jerk-limited swing is the double-S without cruise
-    (``calc_scurve_rest_to_rest_time``).
+    **The question.** How quickly can the shoulder lift a load and bring it back to rest?
+
+    A longer reach increases the torque needed just to hold the load. It also increases the
+    inertia the motor must turn. Gravity opposes lifting and helps braking. The solver uses the
+    smaller acceleration available in both directions, subject to the joint limit.
+
+    **The cost of reversing torque.** The fastest symmetric profile switches straight from
+    acceleration to braking halfway through the swing. A motor with a finite torque rate needs
+    time to make that change. Dividing torque rate by inertia gives the jerk limit for a smoother
+    swing.
+
+    Both profiles assume horizontal gravity torque and omit link mass. The solver checks both peak
+    speeds afterward. If either reaches the speed limit, the reported times do not include a
+    cruise segment at that limit.
     """
 
     requires = (
@@ -848,7 +909,8 @@ class ShoulderSwingModel(ForwardModel):
 
         Notes
         -----
-        Equation: J = ``payload*reach**2`` + reflected_inertia and gravity torque = ``payload*g*reach``.
+        Equation: J = ``payload*reach**2`` + reflected_inertia and gravity torque =
+        ``payload*g*reach``.
         Acceleration is the minimum of lifting, braking and kinematic limits; jerk =
         torque_rate_limit/J.
 
@@ -885,6 +947,7 @@ class ShoulderSwingModel(ForwardModel):
         tau_g = (payload * g0 * reach).to(_NM)
         j_eff = (payload * reach ** 2 + reflected_inertia).to(_KGM2)
         a_up = ((torque_limit - tau_g) / j_eff).to(ureg.second ** -2).magnitude * _RAD_S2
+        # Gravity adds to motor torque when slowing an upward swing.
         a_dn = ((torque_limit + tau_g) / j_eff).to(ureg.second ** -2).magnitude * _RAD_S2
         a = min(a_up, a_dn, acceleration_limit.to(_RAD_S2))
         d, am = swing.to(ureg.radian).magnitude, a.magnitude
@@ -918,14 +981,17 @@ class ShoulderSwingModel(ForwardModel):
 
 
 class DynamicWindowModel(ForwardModel):
-    """
-    The dynamic window of a base over one renewal, and the classical admissibility test.
+    """Reachable speed change over a planning window and the speed that leaves room to stop.
 
-    Speeds reachable in the next window differ from the current one by at most
-    a_max x window. The dynamic window approach admits an arc whose speed
-    satisfies v <= sqrt(2 d a_b), a constant-deceleration stop within the
-    distance d to the nearest obstacle (Fox, Burgard, and Thrun 1997, eq. 14),
-    with no pre-brake delay, jerk ramps, or margins.
+    **The question.** Does the drive's top speed leave enough clear path for braking?
+
+    Acceleration times the window gives the change in speed available in either direction.
+    Separately, solve the constant-deceleration stopping distance for speed (Fox, Burgard, and
+    Thrun 1997, eq. 14). The drive-limit check uses only this braking ceiling. The current speed
+    determines whether the drive can reach that limit during the window.
+
+    The test assumes braking starts at once. Use JerkLimitedStopModel when delay or the buildup of
+    brake force takes appreciable space.
     """
 
     requires = ("max_acceleration", "window", "clear_distance", "deceleration")
@@ -992,12 +1058,15 @@ class DynamicWindowModel(ForwardModel):
 
 
 class StaleAnchorModel(ForwardModel):
-    """
-    How far a moving reference runs past a pose sampled when a replacement was requested.
+    """The joint angle and tool travel lost by starting a new plan at an old pose.
 
-    A joint turning at omega for the replacement delay moves omega x delay; at a
-    lever arm r that is up to omega x delay x r of tool motion, the step backward
-    a plan anchored at the stale pose would command.
+    **The question.** How far back would the tool jump if the new plan began where the arm was
+    when planning started?
+
+    The joint keeps turning while the planner works. Multiply its angular speed by the delay to
+    get the missed angle in radians. Multiply that angle by reach to get the arc traveled. This
+    describes a command mismatch at constant speed. The actual tool response depends on the
+    controller.
     """
 
     requires = ("joint_speed", "delay", "lever_arm")
@@ -1028,7 +1097,7 @@ class StaleAnchorModel(ForwardModel):
         Equation: Angular gap = ``joint_speed*delay``; tool arc displacement =
         ``gap_in_radians*lever_arm``.
 
-        Assumptions: Constant angular rate about one fixed axis and a rigid lever arm.
+        Assumptions: Constant angular rate about a stationary axis and a rigid lever arm.
 
         Excludes: Other joints, translation, changing speed, full pose composition, and a
         measured tracking-error estimate.
@@ -1052,21 +1121,20 @@ class StaleAnchorModel(ForwardModel):
 
 
 class BrakingBlendModel(ForwardModel):
-    """
-    A bumpless transfer from cruise into braking, beside the step and the resident stop.
+    """Time and distance needed to ease from cruise into braking under a jerk limit.
 
-    At a change of authority the enforcer may blend the base's command from
-    cruise to the braking deceleration a with the fixed-endpoint quintic
-    smoothstep. Its slope peaks at 1.875, so under the resident stop's jerk
-    bound j the window is T = 1.875 a / j (``calc_smoothstep_blend_window``),
-    rounded up to whole permission ticks. The same change taken in one tick
-    asks a jerk of a / tick. During the blend the speed falls by a T / 2 and
-    the base travels v0 T - a T^2 / 7 (``calc_smoothstep_braking_blend``);
-    full braking follows. The blended stop is set against an ideal step
-    (v0^2 / 2a) and the resident S-curve stop; the reserve a blend uses is the
-    largest growth of travel plus resident stop over its ticks
-    (``calc_blend_reserve_use``). An arm joint's torque change under a
-    torque-rate ceiling gives its own window the same way (added 2026-10-20).
+    **The question.** How much stopping room does the controller spend by smoothing the brake
+    command?
+
+    A step asks for the entire change in acceleration in a single tick. A smooth transition starts
+    and ends with zero slope. Its middle must therefore be steeper than the average. The peak
+    slope sets the shortest window that respects the jerk limit. The scheduler reserves whole
+    ticks, but the travel calculation uses the unrounded window.
+
+    **The reserve.** At each tick, count the distance already traveled and the distance the
+    fallback stop would need from the remaining speed. The largest increase over the original
+    fallback distance is the extra room to reserve. The calculation assumes full braking after the
+    blend. It omits any further actuator lag.
     """
 
     requires = ("speed", "deceleration", "jerk", "tick")
@@ -1109,11 +1177,11 @@ class BrakingBlendModel(ForwardModel):
 
         Notes
         -----
-        Equation: T = ``1.875*deceleration/jerk``, exit speed = ``speed-deceleration*T/2``, and blend
-        travel = ``speed*T-deceleration*T**2/7``. Constant braking follows the blend.
+        Equation: T = ``1.875*deceleration/jerk``, exit speed = ``speed-deceleration*T/2``, and
+        blend travel = ``speed*T-deceleration*T**2/7``. Constant braking follows the blend.
 
-        Assumptions: A fixed-endpoint quintic smoothstep reaches the requested deceleration
-        without reversal. Reserve use is sampled at permission ticks.
+        Assumptions: A quintic smoothstep with prescribed endpoints reaches the requested
+        deceleration without reversal. Reserve use is sampled at permission ticks.
 
         Excludes: Actuator lag, changing traction, obstacles, continuous-time reserve
         maximization, and a safety guarantee.
@@ -1140,6 +1208,8 @@ class BrakingBlendModel(ForwardModel):
         m, s = ureg.meter, ureg.second
         window = calc_smoothstep_blend_window(deceleration, jerk).to(s)
         n = ceil_count((window / tick).to("").magnitude)
+        # Round only the reservation. The brakes follow the continuous profile.
+        # Integrating the blend gives exit speed v - a*T/2 and travel v*T - a*T**2/7.
         blend = calc_smoothstep_braking_blend(speed, deceleration, window)
         v1 = blend["exit_speed"]
         after = (v1 ** 2 / (2 * deceleration)).to(m)
