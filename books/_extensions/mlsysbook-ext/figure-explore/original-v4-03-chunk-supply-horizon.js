@@ -27,26 +27,30 @@ window.MLSysFigureLessons["original-v4-03-chunk-supply-horizon"]=async(root,cont
  const D={"period": 50.0, "latency": 40.0, "step": 25.0, "span": 400.0, "replacement": 90.0, "horizon": 219.08902300206645, "slip": 0.5, "initial": 3.0, "tolerance": 15.0, "min_supply": 4};
 
  const X=t=>616+(3478-616)*t/400;
+ // Match the other inference bars even when the reviewed PNG omits the last one.
+ const lastCapture=200;
+ add('rect',{x:X(lastCapture),y:1227,width:X(lastCapture+D.latency)-X(lastCapture),height:183,fill:'#EFE0D2',stroke:'#B87333','stroke-width':8});
  const cursor=add('line',{x1:X(0),x2:X(0),y1:850,y2:2410,stroke:'#007A87','stroke-width':9,'stroke-dasharray':'20 14','data-motion-object':'true'});
  const used=add('line',{x1:X(40),x2:X(40),y1:1720,y2:1720,stroke:'#1A4D3E','stroke-width':22,'data-motion-object':'true'});
  const supply=add('line',{x1:X(0),x2:X(0),y1:2080,y2:2080,stroke:'#B87333','stroke-width':17,'data-motion-object':'true'});
  // The source grid is redrawn at the same 25 ms positions to expose ownership.
- // 0..375 are the 16 predicted setpoints; the 400 ms tick is support end.
- add('rect',{x:570,y:2195,width:2950,height:210,fill:'#F4F5F8'});
+ // The last setpoint at 375 ms starts the interval ending at the dotted boundary.
+ add('rect',{x:570,y:2195,width:2950,height:210,fill:'#F4F6F9'});
  const ticks=Array.from({length:16},(_,j)=>({time:j*D.step,mark:add('rect',{x:X(j*D.step)-8,y:2207,width:16,height:190,fill:'#1A4D3E','data-setpoint':j}),slash:add('path',{d:`M ${X(j*D.step)-23} 2245 L ${X(j*D.step)+23} 2355`,stroke:'#A51C30','stroke-width':10,display:'none'})}));
- add('rect',{x:X(D.span)-8,y:2207,width:16,height:190,fill:'#4A5568','data-support-end':'true'});
+ add('line',{x1:X(D.span),x2:X(D.span),y1:2208,y2:2410,stroke:'#4A5568','stroke-width':7.5,'stroke-dasharray':'7.5 15','data-support-end':'true'});
  const handoff=dot(X(50),2290,'#B87333',27);handoff.style.display='none';
- const times=[0,D.latency,65,D.replacement,200,D.horizon,D.span];
+ const times=[0,D.latency,65,D.replacement,lastCapture,D.horizon,D.span];
  const steps=[
  ['Capture chunk 0 evidence','At capture, the dashed teal cursor starts the evidence clock with a 3.00 mm tracking error bound. The first inference bar starts here. Its setpoints become available at the far edge of that bar.'],
  ['Make chunk 0 available','At t = 40 ms, inference finishes and chunk 0 enters force. Because the 0 ms and 25 ms setpoints elapsed during the 40 ms evaluation, the setpoint lane dims both as an unavailable prefix as the tracking error bound grows to 3.40 mm.'],
  ['Execute within the replacement interval','At t = 65 ms, the dark green bar tracks active execution between 40 ms and 90 ms as the copper dot hands off the 50 ms setpoint (followed by 75 ms). Evidence age is 65 ms from capture, with a 4.06 mm error bound.'],
  ['Replace chunk 0 with its successor','At t = 90 ms (one 50 ms renewal period plus 40 ms inference), chunk 1 arrives from the t = 50 ms capture and replaces chunk 0 when its tracking error bound reaches 5.03 mm, dimming the 12 remaining setpoints in chunk 0.'],
- ['Inspect the old chunk’s still-valid evidence','Sweeping the cursor to t = 200 ms inspects chunk 0 after replacement: its slip error bound reaches 13.00 mm, still inside the 15.0 mm grasp tolerance while newer chunks command the arm.'],
+ ['Inspect the old chunk’s still-valid evidence','At t = 200 ms, inference begins for the successor to chunk 3. The slip error bound for chunk 0 reaches 13.00 mm, still within the 15.0 mm grasp tolerance.'],
  ['Reach the first evidence horizon','At t = 219.1 ms, the tracking error bound reaches the 15.00 mm grasp tolerance (red dashed line), so red slashes mark the 7 already-replaced setpoints from 225 ms to 375 ms that would lack evidence if renewal had stalled.'],
- ['Inspect the supply-only tail','At t = 400 ms, chunk 0 reaches the end of its H = 16 setpoint span with a 43.00 mm drift bound; the hatched tail beyond 219.1 ms is buffered setpoint supply for jitter, never permission to execute.']
+ ['Inspect the supply-only tail','The last of the 16 setpoints in chunk 0 falls at 375 ms. The dotted line at 400 ms marks the end of the final interval, when the drift bound reaches 43.00 mm. The hatched tail beyond 219.1 ms buffers delays in renewal without granting permission to execute.']
  ].map(([label,description])=>({label,description}));
  function frame(t){const valid=t<D.horizon,first=t<D.latency?'unavailable':t<D.replacement?'in force':'replaced',age=t,error=D.initial+.5*D.slip*(age/1000)**2*1000;
+  cursor.style.display=t===D.span?'none':'';
   cursor.setAttribute('x1',X(t));cursor.setAttribute('x2',X(t));used.setAttribute('x2',X(Math.min(D.replacement,Math.max(D.latency,t))));supply.setAttribute('x2',X(t));supply.setAttribute('stroke',valid?'#B87333':'#A51C30');
   const counts={unavailable:0,queued:0,consumed:0,replaced:0};let outsideHorizon=0;ticks.forEach(({time,mark,slash})=>{const status=t<D.latency||time<D.latency?'unavailable':time<D.replacement&&time<=t?'consumed':t>=D.replacement&&time>=D.replacement?'replaced':'queued';const expiredTail=t>=D.horizon&&time>=D.horizon;if(expiredTail)outsideHorizon++;counts[status]++;mark.dataset.status=status;mark.dataset.outsideHorizon=String(expiredTail);mark.setAttribute('fill',status==='unavailable'?'#A0AEC0':status==='consumed'?'#1A4D3E':'#B87333');mark.setAttribute('opacity',status==='replaced'?'.22':status==='queued'?'.55':'1');slash.setAttribute('display',expiredTail?'':'none');});
   handoff.style.display=counts.consumed>0&&t<D.replacement?'':'none';handoff.setAttribute('cx',X(Math.min(75,Math.max(50,Math.floor(t/D.step)*D.step))));root.dataset.setpointCounts=JSON.stringify(counts);root.dataset.outsideHorizon=String(outsideHorizon);

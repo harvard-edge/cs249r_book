@@ -111,7 +111,11 @@ local function inject_slides(doc)
   local function after_h1(blocks)
     for i, block in ipairs(blocks) do
       if block.t == "Header" and block.level == 1 then
-        blocks:insert(i + 1, materials_line(slides, sheet))
+        -- The chapter's subtitle, when it has one, stays next to its title.
+        local nxt = blocks[i + 1]
+        local has_subtitle = nxt and nxt.t == "Div"
+          and nxt.classes:includes("chapter-subtitle")
+        blocks:insert(i + (has_subtitle and 2 or 1), materials_line(slides, sheet))
         return true
       end
       if block.t == "Div" and after_h1(block.content) then

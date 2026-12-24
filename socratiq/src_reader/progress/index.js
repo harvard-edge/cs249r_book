@@ -187,7 +187,8 @@ export function mountProgress(volume, reportPDF) {
   if (!home) bar.append(map);
   bar.append(note);
   document.head.append(ui('style', '', progressStyles));
-  (main.querySelector('section.level1 > h1') || main.querySelector('h1') || main.querySelector('#title-block-header') || main.firstElementChild)?.after(bar);
+  // A chapter's subtitle stays directly under its title, so the bar follows it.
+  (main.querySelector('.chapter-subtitle') || main.querySelector('section.level1 > h1') || main.querySelector('h1') || main.querySelector('#title-block-header') || main.firstElementChild)?.after(bar);
   const panel = ui('dialog', 'sq-panel');
   panel.setAttribute('aria-label', 'My progress');
   document.body.append(panel);
