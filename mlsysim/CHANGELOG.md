@@ -264,7 +264,12 @@ These corrections change results.
 - ZeRO stages now shrink the training state of image and other non-Transformer models.
   They were ignored. A recommender's optimizer state follows its declared table
   entries, and the trace says when saved activations are not counted.
-- `ComparisonRow` shows a 1.49 times gain as `1.49x`, not `1x`.
+- `ParallelismOptimizer` sizes a recommender the same way, so it no longer skips layouts
+  that fit.
+- A plan file that gives `accelerators_per_node` without a node or accelerator count is
+  rejected. It used to run as a single device.
+- `ComparisonRow` shows a 1.49 times gain as `1.49x`, not `1x`, and calls a multiple of
+  zero undefined.
 - In the distributed-training lab, full activation checkpointing now costs a forward
   pass, and uneven microbatches no longer retain more samples than the replica holds.
 - `ServingModel` reports no decode stall when decode runs on its own device.

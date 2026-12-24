@@ -235,6 +235,10 @@ class HardwareConfig(BaseModel):
     def _validate_topology_consistency(self) -> "HardwareConfig":
         if self.node_count is not None and self.accelerators_per_node is None:
             raise ValueError("hardware.node_count requires hardware.accelerators_per_node")
+        if self.accelerators_per_node is not None and self.node_count is None and self.accelerators is None:
+            raise ValueError(
+                "hardware.accelerators_per_node requires hardware.node_count or hardware.accelerators"
+            )
 
         derived_total = None
         if self.node_count is not None and self.accelerators_per_node is not None:

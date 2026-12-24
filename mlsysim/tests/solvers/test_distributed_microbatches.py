@@ -3,7 +3,7 @@
 import pytest
 
 from mlsysim import Engine, Hardware, Models, Systems
-from mlsysim.solvers import DistributedModel, ServingModel
+from mlsysim.solvers import DistributedModel, ParallelismOptimizer, ServingModel
 
 
 @pytest.mark.parametrize("split", [{"microbatch_count": 16}, {"microbatch_count": 8, "gradient_accumulation_steps": 2}])
@@ -94,3 +94,11 @@ def test_recommender_optimizer_state_follows_its_table_entries(tp_size):
     assert profile.memory_footprint.m_as("GB") == pytest.approx((100 + 100 + 25 * 12) / 8)
     assert profile.feasible
     assert any("saved activations" in line for line in profile.constraint_trace)
+
+
+def test_layout_search_keeps_a_recommender_layout_that_fits():
+    # Split eight ways, DLRM's 500 GB of state takes 62.5 GB, under 90% of an H100's 85.9 GB.
+    best = ParallelismOptimizer().solve(
+        Models.Recommendation.DLRM, Systems.Clusters.Lab_64_H100, batch_size=64, max_pp=1
+    )
+    assert best.best_config["tp"] == 8

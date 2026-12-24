@@ -22,7 +22,7 @@ def MetricRow(label, value, sub_value=""):
     """
 
 def ComparisonRow(label, current, target, unit=""):
-    """Calculates the ratio between two values for quantitative intuition."""
+    """Show the target as a multiple of the current value. No multiple exists of zero."""
     # Convert Pint quantities to common units before comparing magnitudes
     if hasattr(current, "to") and hasattr(target, "to"):
         val_c = current.magnitude
@@ -31,8 +31,11 @@ def ComparisonRow(label, current, target, unit=""):
         val_c = current.m if hasattr(current, "m") else current
         val_t = target.m if hasattr(target, "m") else target
 
-    ratio = val_t / val_c if val_c > 0 else 0
-    ratio_str = f"{ratio:,.0f}x" if ratio >= 100 else f"{ratio:.3g}x" if ratio >= 1 else f"{ratio:.4f}x"
+    if val_c == 0:
+        ratio, ratio_str = 0, "undefined"
+    else:
+        ratio = val_t / val_c
+        ratio_str = f"{ratio:,.0f}x" if ratio >= 100 else f"{ratio:.3g}x" if ratio >= 1 else f"{ratio:.4f}x"
 
     return f"""
     <div class="metric-row" style="border-bottom: 1px dashed #eee;">

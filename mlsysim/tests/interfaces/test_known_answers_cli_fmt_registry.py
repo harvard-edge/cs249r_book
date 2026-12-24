@@ -142,6 +142,14 @@ def test_plan_rejects_a_total_that_contradicts_its_topology():
             "hardware": {"name": "H100", "node_count": 2, "accelerators_per_node": 8, "accelerators": 32}})
 
 
+def test_plan_rejects_a_node_size_with_no_count():
+    """Eight accelerators a node says nothing about how many nodes to use."""
+    with pytest.raises(ValueError, match="requires hardware.node_count or"):
+        MlsysPlanSchema.model_validate({
+            "version": "1.0", "name": "x", "workload": {"name": "Llama3_8B"},
+            "hardware": {"name": "H100", "accelerators_per_node": 8}})
+
+
 def test_out_of_memory_error_exits_with_the_physics_code():
     """The documented exit code for a memory violation is 2."""
     from mlsysim.cli.exceptions import error_shield

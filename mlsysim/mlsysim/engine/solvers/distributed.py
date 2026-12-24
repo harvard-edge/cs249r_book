@@ -1164,14 +1164,8 @@ class ParallelismOptimizer(BaseOptimizer):
             limit_pp = min(limit_pp, model.layers)
 
         # The 90% policy applies to static state at the requested precision.
-        # With no parameter count, use the model's FP16-equivalent footprint
-        # to infer the number of parameters for the Adam-state approximation.
         weights = model.size_in_bytes(bpp)
-        if model.parameters is None:
-            n_params = model.size_in_bytes().m_as("byte") / 2
-        else:
-            n_params = model.parameters.m_as("count")
-        optimizer_state = Q_(n_params * cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
+        optimizer_state = Q_(_weight_count(model, weights, bpp) * cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
         static_state = 2 * weights + optimizer_state
         static_budget = fleet.node.accelerator.memory.capacity * 0.9
 
