@@ -126,6 +126,8 @@ CANONICAL_PUBLISHERS = {
     "Institute of Mathematical Statistics",
     "Mary Ann Liebert",
     "Omnipress",
+    "Harvard Law School",
+    "Pew Research Center",
     "Thinking Machines Lab",
     "Vercel",
 }
@@ -214,6 +216,7 @@ def _journal(entry: Entry) -> _Found:
         and journal
         and not entry.has("volume")
         and not _PREPRINT.search(journal)
+        and "Transactions on Machine Learning Research" not in journal  # has no volumes
     ):
         yield (
             "warning",
