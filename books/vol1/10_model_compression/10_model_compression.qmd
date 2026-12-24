@@ -365,6 +365,7 @@ class ModelDeviceComparison:
     resnet_stream = resnet_read.read_time
     gpt2_stream = gpt2_read.read_time
     gpt2_int4_stream = gpt2_int4_read.read_time
+    dscnn_stream = dscnn_mem / phone_bw
 
     dlrm_mobile_overflow = _overflow_ratio(dlrm_mem, mobile_mem)
     dlrm_tiny_overflow = _overflow_ratio(dlrm_mem, tiny_mem)
@@ -403,6 +404,7 @@ class ModelDeviceComparison:
     resnet_gflop_str = fmt_flops(resnet.inference_flops, unit=GFLOPs, precision=1, commas=False)
     gpt2_gflop_str = fmt_flops(gpt2.inference_flops, unit=GFLOPs, precision=0, commas=False)
     dscnn_mflop_str = fmt_flops(dscnn.inference_flops, unit=MFLOPs, precision=0, commas=False)
+    dscnn_stream_ms_str = fmt_time(dscnn_stream, "millisecond", precision=3, commas=False)
     mobilenet_stream_ms_str = fmt_time(mobilenet_stream, "millisecond", precision=2, commas=False)
     mobilenet_int8_stream_ms_str = fmt_time(mobilenet_int8_stream, "millisecond", precision=2, commas=False)
     resnet_stream_ms_str = fmt_time(round(resnet_stream.to(millisecond).magnitude), "millisecond", precision=0, commas=False)
@@ -503,7 +505,7 @@ Two more lighthouses mark the ends of the memory constraint within the precision
 | **ResNet-50, FP32 (teacher)** |     `{python} ModelDeviceComparison.resnet_mb_str`     |  `{python} ModelDeviceComparison.resnet_gflop_str` per image   |     `{python} ModelDeviceComparison.resnet_stream_ms_str`     |                                 fits                                |   no (`{python} ModelDeviceComparison.resnet_tiny_overflow_mult_str`)    |
 | **GPT-2 XL, FP16**            |      `{python} ModelDeviceComparison.gpt2_gb_str`      |   `{python} ModelDeviceComparison.gpt2_gflop_str` per token    |      `{python} ModelDeviceComparison.gpt2_stream_ms_str`      |                                 fits                                |    no (`{python} ModelDeviceComparison.gpt2_tiny_overflow_mult_str`)     |
 | **GPT-2 XL, INT4**            |   `{python} ModelDeviceComparison.gpt2_int4_gb_str`    |   `{python} ModelDeviceComparison.gpt2_gflop_str` per token    |    `{python} ModelDeviceComparison.gpt2_int4_stream_ms_str`   |                                 fits                                |  no (`{python} ModelDeviceComparison.gpt2_int4_tiny_overflow_mult_str`)  |
-| **DS-CNN (KWS), INT8**        |     `{python} ModelDeviceComparison.dscnn_kb_str`      | `{python} ModelDeviceComparison.dscnn_mflop_str` per inference |                   runs on a microcontroller                   |                                 fits                                |                                   fits                                   |
+| **DS-CNN (KWS), INT8**        |     `{python} ModelDeviceComparison.dscnn_kb_str`      | `{python} ModelDeviceComparison.dscnn_mflop_str` per inference |      `{python} ModelDeviceComparison.dscnn_stream_ms_str`     |                                 fits                                |                                   fits                                   |
 | **DLRM (reference)**          |      `{python} ModelDeviceComparison.dlrm_gb_str`      |                        lookup-dominated                        |                          does not fit                         | no (`{python} ModelDeviceComparison.dlrm_mobile_overflow_mult_str`) |    no (`{python} ModelDeviceComparison.dlrm_tiny_overflow_mult_str`)     |
 
 : **Deployment Budget for the Running Cases**: Weight memory, work per result, and the time a flagship phone's `{python} ModelDeviceComparison.phone_bw_gb_per_s_str` memory bus needs to read the weights once, against the phone and TinyML memory envelopes. Work counts two FLOPs per multiply-accumulate; GPT-2 XL's work and streaming time are per generated token, and MobileNetV2 must finish each frame within the `{python} ModelDeviceComparison.frame_budget_ms_str` budget of a `{python} ModelDeviceComparison.frame_rate_str` FPS camera. DLRM represents recommendation-model embedding pressure [@naumov2019deep]; DS-CNN represents the TinyML keyword-spotting case [@zhang2017hello]. The accounting covers weights only; activations, the KV cache, workspace, and metadata are excluded, and the DLRM row is a single reference configuration whose production counterparts can be far larger. Numbers in parentheses show how many times the model exceeds device memory; each ratio divides unrounded weight bytes by the modeled binary capacity behind the column heading (about `{python} ModelDeviceComparison.mobile_budget_gb_str` for the phone and `{python} ModelDeviceComparison.tiny_budget_kb_str` for the microcontroller in decimal units). {#tbl-model-vs-device tbl-colwidths="[20,14,18,16,14,18]"}
@@ -669,7 +671,7 @@ where $\|\PrunedWeightMatrix\|_0$ is the **$\ell_0$ norm**\index{L0 norm!paramet
 
 [^fn-heuristic-magnitude-pruning]: **Heuristic**\index{Heuristic!pruning}: From Greek *heuriskein* (to discover), the same root as Archimedes' "eureka." In pruning, the dominant heuristic (larger magnitude means more important) works well empirically but creates a systems trap. Magnitude-based pruning applied globally can remove most parameters from overparameterized layers while leaving critical bottleneck layers largely intact, giving the appearance of aggressive compression while preserving much of the compute and memory cost in the layers that matter [@blalock2020state]. Iterative prune-retrain cycles with per-layer budgets are therefore often safer than naive global magnitude pruning, because each cycle lets the network redistribute importance before the next cut.
 
-::: {#lst-pruning_example lst-cap="**Magnitude-Based Pruning**: Removes weights below a threshold to create sparse matrices, reducing the number of nonzero parameters from 9 to 4 $(\NonzeroParameterBudget=4)$."}
+::: {#lst-pruning_example lst-cap="**Magnitude-Based Pruning**: Removes weights whose magnitudes fall below a threshold to create sparse matrices, reducing the number of nonzero parameters from 9 to 4 $(\NonzeroParameterBudget=4)$."}
 
 ```{.python}
 import torch
@@ -690,7 +692,7 @@ print("Pruned (4 nonzeros):", pruned_weights)
 
 :::
 
-::: {#fig-sparse-matrix fig-env="figure" fig-pos="htb" fig-cap="**Sparse Matrix Transformation**: Magnitude-based pruning replaces weights below a numerical threshold with exact zeros (white cells) while preserving salient high-magnitude connections (colored cells). The resulting sparsity cuts parameter count, but realizing hardware speedups requires translating these unstructured zero entries into sparse storage formats or specialized execution kernels." fig-alt="Two 11×11 matrices side by side. Left matrix shows every cell shaded uniformly with its weight value, including many near-zero entries. Right matrix shows sparse version with most cells white (zero) and only high-magnitude values retained in color."}
+::: {#fig-sparse-matrix fig-env="figure" fig-pos="htb" fig-cap="**Sparse Matrix Transformation**: Magnitude-based pruning replaces weights below a numerical threshold with exact zeros (white cells) while preserving salient high-magnitude connections (colored cells). The resulting sparsity cuts the nonzero parameter count, but realizing hardware speedups requires translating these unstructured zero entries into sparse storage formats or specialized execution kernels." fig-alt="Two 11×11 matrices side by side. Left matrix shows every cell shaded uniformly with its weight value, including many near-zero entries. Right matrix shows sparse version with most cells white (zero) and only high-magnitude values retained in color."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily\footnotesize]
@@ -846,7 +848,7 @@ When convolutional inference latency on commodity accelerators is the bottleneck
 
 When a model contains removable stages, **layer pruning**\index{Pruning!layer} removes entire layers from the network. Each removal eliminates all computation in that stage, but it also reduces representational depth and may change tensor shapes, residual paths, or downstream interfaces. Because the remaining layers must absorb the lost function through fine-tuning or retraining, and because graph rewrites, kernel shapes, and memory traffic still govern execution, the nominal operation saving does not guarantee proportional latency reduction and demands careful task validation and end-to-end profiling. Side by side, the two granularities differ in what they remove, since an individual filter slice contracts intermediate feature depth whereas an excised layer collapses a full computational stage (@fig-channel-layer-pruning).
 
-::: {#fig-channel-layer-pruning fig-env="figure" fig-pos="htb" fig-cap="**Channel vs. Layer Pruning**: Structural pruning operates at different architectural granularities. Channel pruning (left) removes feature map slices within convolutional layers while preserving overall network topology and dense execution, whereas layer pruning (right) eliminates entire computational stages, requiring graph rewiring and risking greater capacity loss to achieve larger per-operation savings." fig-alt="Side-by-side diagrams showing channel pruning (left) and layer pruning (right). Each shows three-stage CNN with feature maps as 3D blocks connected by dashed lines. Red highlights indicate pruned channels or layers."}
+::: {#fig-channel-layer-pruning fig-env="figure" fig-pos="htb" fig-cap="**Channel vs. Layer Pruning**: Structural pruning operates at different architectural granularities. Channel pruning (left) removes feature map slices within convolutional layers while preserving overall network topology and dense execution, whereas layer pruning (right) eliminates entire computational stages, requiring graph rewiring and risking greater capacity loss in exchange for removing more computation with each cut." fig-alt="Side-by-side diagrams showing channel pruning (left) and layer pruning (right). Each shows three-stage CNN with feature maps as 3D blocks connected by dashed lines. Red highlights indicate pruned channels or layers."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\small\sffamily]
@@ -1212,7 +1214,7 @@ Because every group of four weights uses exactly two storage slots, the weight p
 
 The regularity-compression trade-off spans three architectural granularities, from irregular connection masking to coarse-grained neuron dropping and full convolutional channel excision (@fig-structured-unstructured). Moving from left to right trades per-weight freedom for dense tensor structure that standard hardware kernels can execute directly.
 
-::: {#fig-structured-unstructured fig-env="figure" fig-pos="htb" fig-cap="**Unstructured vs. Structured Pruning**: The regularity-compression trade-off across pruning granularities. Unstructured pruning (left) removes arbitrary individual connections and requires a sparse representation and matching kernel to change execution. Structured pruning of neurons (middle) or convolutional channels (right) can produce smaller dense tensors that remain compatible with standard kernels, although realized latency depends on the resulting shapes and runtime. Source: [@qi2021]." fig-alt="Three-panel diagram. Left shows unstructured pruning with dashed connections in a neural network. Middle and right show structured pruning: a fully connected network with pruned neurons and a CNN with pruned filters shown as dashed squares."}
+::: {#fig-structured-unstructured fig-env="figure" fig-pos="htb" fig-cap="**Unstructured vs. Structured Pruning**: The regularity-compression trade-off across pruning granularities. Dashed connections, circles, and squares mark the weights, neurons, and channels that pruning removes. Unstructured pruning (left) removes arbitrary individual connections and requires a sparse representation and matching kernel to change execution. Structured pruning of neurons (middle) or convolutional channels (right) can produce smaller dense tensors that remain compatible with standard kernels, although realized latency depends on the resulting shapes and runtime. Source: [@qi2021]." fig-alt="Three-panel diagram. Left shows unstructured pruning with dashed connections in a neural network. Middle and right show structured pruning: a fully connected network with pruned neurons and a CNN with pruned filters shown as dashed squares."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\small\sffamily]
@@ -1363,7 +1365,7 @@ These categories describe deployed execution rather than mutually exclusive trai
 
 | **Aspect**                  | **Unstructured Pruning**                                                                  | **Structured Pruning**                                                         | **Dynamic Pruning**                                                                       |
 |:----------------------------|:------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------|
-| **Removed unit**            | Individual weights in the model                                                           | Entire neurons, channels, filters, or layers                                   | Adjusts pruning based on runtime conditions                                               |
+| **Removed unit**            | Individual weights in the model                                                           | Entire neurons, channels, filters, or layers                                   | Neurons, channels, or filters skipped for a particular input                              |
 | **Model structure**         | Sparse weight matrices; original architecture remains unchanged                           | Model architecture is modified; pruned layers are fully removed                | Structure adapts dynamically                                                              |
 | **Impact on memory**        | Reduces the nonzero count; storage falls only with an appropriate sparse representation   | Reduces model storage by removing entire components                            | Full model remains resident (plus controller); per-input memory traffic varies at runtime |
 | **Impact on computation**   | Dense work remains unless a supported sparse path skips zeros                             | Reduces nominal FLOPs; latency depends on resulting shapes and kernels         | Varies with routing policy and controller overhead                                        |
@@ -1859,7 +1861,7 @@ Standard pruning workflows remove weights from a fully trained dense model. The 
 
 The discovery procedure is an iterative pruning-and-rewinding loop. After training to convergence and pruning low-magnitude connections, the surviving weights reset to their initialization state $\ModelParameters_0$, which isolates a sparse subnetwork (@fig-winning-ticket). Repeating the cycle can isolate a sparse subnetwork that, in the reported settings, trains to accuracy comparable with the original network [@frankle2019lottery]. Whether the same procedure succeeds depends on architecture, scale, optimizer, and training budget.
 
-::: {#fig-winning-ticket fig-env="figure" fig-pos="htb" fig-cap="**Lottery Ticket Iteration Cycle**: The original procedure repeatedly trains, prunes low-magnitude weights, and resets surviving weights to their initial state $\ModelParameters_0$. The cycle tests whether the resulting sparse subnetwork can match the dense baseline when trained in isolation; the outcome is empirical rather than guaranteed." fig-alt="Left, a flowchart starts at randomly initialize the weights and then cycles through train the network until convergence, prune a percentage of the lowest weights, and reset weights to initial values, with the loop labeled Iterate. Right, a dense network diagram highlights in red the surviving neurons and connections, labeled as the winning lottery ticket subnetwork."}
+::: {#fig-winning-ticket fig-env="figure" fig-pos="htb" fig-cap="**Lottery Ticket Iteration Cycle**: The original procedure repeatedly trains, prunes low-magnitude weights, and resets surviving weights to their initial state $\ModelParameters_0$. The cycle tests whether the resulting sparse subnetwork can match the dense baseline when trained in isolation; the outcome is empirical rather than guaranteed." fig-alt="Left, a flowchart starts at randomly initialize the weights and then cycles through train the network until convergence, prune a percentage of the lowest-magnitude weights, and reset weights to initial values, with the loop labeled Iterate. Right, a dense network diagram highlights in red the surviving neurons and connections, labeled as the candidate winning ticket subnetwork."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\small\sffamily]
@@ -1983,7 +1985,7 @@ scale=1.0, every node/.append style={transform shape}]
 %%right
 \begin{scope}[local bounding box=PRUNE,shift={($(330: 0.5*\ra)+(0,-0.5)$)},
 scale=1.0, every node/.append style={transform shape}]
-\node[align=center](TTN) at (0,1.25){Prune a \\percentage of\\ the lowest weights};
+\node[align=center,inner xsep=0pt](TTN) at (0,1.25){Prune a percentage\\of the lowest-\\magnitude weights};
 \node[align=center](TTN1) at (0,-0.5){};
 
 \begin{scope}[local bounding box=MC,shift={($(TTN)+(-0.2,-0.5)$)},
@@ -2092,8 +2094,8 @@ at($(0,0,0)!0.7!(0,-\cubey,-\cubez)$){};
       single arrow, draw=BlueLine, fill=BlueL,
       minimum width=8pt, single arrow head extend=10pt,
       minimum height=8mm, line width=1pt] (2ST2)
-      at($(KOCKICE.east)+(2.26,-0.5)$){Remaining structure\\constitutes the winning\\
-      lottery ticket subnetwork};
+      at($(KOCKICE.east)+(2.26,-0.5)$){Remaining structure is\\the candidate winning\\
+      ticket subnetwork};
 \end{tikzpicture}
 ```
 
@@ -2303,7 +2305,7 @@ This bandwidth-compute trade-off is the memory wall at the operator level. When 
 ↪ The AI memory wall, the regime in which arithmetic throughput outpaces the memory bandwidth that feeds it, is developed in @sec-hardware-acceleration-understanding-ai-memory-wall-3ea9.
 :::
 
-::: {#fig-matrix-factorization fig-env="figure" fig-pos="htb" fig-cap="**Low-Rank Factorization**: A weight matrix $\WeightMatrix$ of size $\WeightMatrixRowCount{\times}\WeightMatrixColumnCount$ is approximated by two smaller factors, $\LowRankLeftFactor$ $(\WeightMatrixRowCount{\times}\FactorizationRank)$ and $\LowRankRightFactor^T$ $(\FactorizationRank{\times}\WeightMatrixColumnCount)$. Storage falls from $\WeightMatrixRowCount \times \WeightMatrixColumnCount$ to $\WeightMatrixRowCount \times \FactorizationRank + \FactorizationRank \times \WeightMatrixColumnCount$ parameters, while one dense operation becomes two factor operations." fig-alt="Three rectangular boxes show matrix factorization. A large W matrix of size m by n approximately equals the product of a narrower U matrix of size m by k and a wider V-transpose matrix of size k by n."}
+::: {#fig-matrix-factorization fig-env="figure" fig-pos="htb" fig-cap="**Low-Rank Factorization**: A weight matrix $\WeightMatrix$ of size $\WeightMatrixRowCount{\times}\WeightMatrixColumnCount$ is approximated by two smaller factors, $\LowRankLeftFactor$ $(\WeightMatrixRowCount{\times}\FactorizationRank)$ and $\LowRankRightFactor^T$ $(\FactorizationRank{\times}\WeightMatrixColumnCount)$. Storage falls from $\WeightMatrixRowCount \times \WeightMatrixColumnCount$ to $\WeightMatrixRowCount \times \FactorizationRank + \FactorizationRank \times \WeightMatrixColumnCount$ parameters, while one dense operation becomes two factor operations." fig-alt="Three rectangular boxes show matrix factorization. A large W matrix of size m by n approximately equals the product of a tall, narrow U matrix of size m by k and a short, wide V-transpose matrix of size k by n. The width of U equals the height of V-transpose."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -2318,12 +2320,14 @@ This bandwidth-compute trade-off is the memory wall at the operator level. When 
   },
 }
 \node[Box,fill=red!30](B1)at (0.33,0.5){$\mathbf{W}$};
-\node[Box,fill=Brown!20,minimum width=8mm,
-             right=of B1](B2){$\mathbf{U}$};
-\node[Box,fill=BlueL!90,minimum width=12mm,   minimum height=8mm,
-             right=of B2](B3){$\mathbf{V}^T$};
-\node[]at($(B1)!0.53!(B2)$){$\boldsymbol{\approx}$};
-\node[]at($(B2)!0.47!(B3)$){$\boldsymbol{\times}$};
+\node[Box,fill=Brown!20,minimum width=2.4mm,
+             right=of B1](B2){};
+\node[Box,fill=BlueL!90,minimum width=12mm,minimum height=2.4mm,inner ysep=0pt,
+             right=of B2](B3){};
+\node[above=2pt of B2]{$\mathbf{U}$};
+\node[above=2pt of B3]{$\mathbf{V}^T$};
+\node[]at($(B1.east)!0.5!(B2.west)$){$\boldsymbol{\approx}$};
+\node[]at($(B2.east)!0.5!(B3.west)$){$\boldsymbol{\times}$};
 \node[below=2pt of B1]{\textit{m $\boldsymbol{\times}$ n}};
 \node[below=2pt of B2]{\textit{m $\boldsymbol{\times}$ k}};
 \node[below=2pt of B3]{\textit{k $\boldsymbol{\times}$ n}};
@@ -2603,7 +2607,7 @@ Tensor decomposition applies to convolutional filters, attention projections, an
 | **Storage Reduction**         | Reduces storage from $\mathcal{O}(\WeightMatrixRowCount \WeightMatrixColumnCount)$ to $\mathcal{O}(\WeightMatrixRowCount \FactorizationRank+ \FactorizationRank \WeightMatrixColumnCount)$ | Depends on the decomposition and selected ranks; stores factor matrices and, for some methods, a core tensor |
 | **Inference execution**       | Replaces one dense operation with two factor operations                                                                                                                                    | Introduces tensor contractions whose latency depends on available kernels                                    |
 | **Primary Use Cases**         | Fully connected layers, embeddings, recommendation systems                                                                                                                                 | Convolutional filters, attention mechanisms, multi-modal learning                                            |
-| **Implementation Complexity** | Easier to implement, often involves direct factorization methods                                                                                                                           | More complex, requiring iterative optimization and rank selection                                            |
+| **Implementation Complexity** | Easier to implement, often involves direct factorization methods                                                                                                                           | More complex, requiring rank selection and, for some methods, iterative optimization                         |
 
 : **Matrix and Tensor Factorization**: LRMF applies to two-dimensional matrices, while tensor decompositions extend low-rank representations to multidimensional tensors; realized storage and latency depend on rank choice and kernel support. {#tbl-lrmf-tensor tbl-colwidths="[26,37,37]"}
 
@@ -2867,7 +2871,7 @@ class NASCostCalc:
 \Needspace{25\baselineskip}
 ```
 
-Discovery runs as a closed loop. The search strategy samples candidate architectures $\CandidateArchitecture\in \ArchitectureSearchSpace$ from the defined search space, and the performance estimation engine evaluates their latency or accuracy and feeds the result back to refine subsequent proposals (@fig-nas-flow). NAS[^fn-nas-hardware-aware] returns graphs that sit on the Pareto frontier under explicit resource bounds.
+Discovery runs as a closed loop. The search strategy samples candidate architectures $\CandidateArchitecture\in \ArchitectureSearchSpace$ from the defined search space, and the performance estimation engine evaluates their latency or accuracy and feeds the result back to refine subsequent proposals (@fig-nas-flow). NAS[^fn-nas-hardware-aware] seeks graphs near the Pareto frontier under explicit resource bounds.
 
 [^fn-nas-hardware-aware]: **Hardware-aware NAS**\index{NAS!hardware-aware}: Optimizes measured latency rather than FLOPs, which can diverge by 3--5$\times$ when memory access or operator support dominates. @tan2019 fed device latency into search and found architectures 1.8$\times$ faster than MobileNetV2 at higher accuracy.
 
@@ -3040,13 +3044,13 @@ Search spaces also encode hardware constraints by restricting candidate operatio
 
 Search strategies trade search cost against architectural diversity (@tbl-nas-strategies). Reinforcement learning treats search as a sequential decision in which a controller proposes architectures and receives an accuracy reward. The first such search [@zoph2017neural] found a CIFAR-10 architecture competitive with the best human-designed networks, but every reward requires training a candidate. That search evaluated roughly 12,800 architectures on `{python} NASCostCalc.gpus_str` for `{python} NASCostCalc.days_str`, a total of `{python} NASCostCalc.gpu_days_str`\index{NAS!search cost}, a cost that pushed practical NAS toward weight sharing and cheaper performance predictors. Evolutionary algorithms instead mutate and recombine a population of candidates and keep the fittest. AmoebaNet reached ImageNet accuracy competitive with top human-designed models after `{python} NASCostCalc.amoebanet_gpu_days_str` GPU-days [@real2019], a cost that needs proxy tasks, weight sharing, or extensive parallelism to control. Gradient-based methods such as DARTS (Differentiable Architecture Search) [@liu2019darts] relax the search space into weighted combinations of all operations. They optimize architecture weights and model weights jointly by gradient descent, which reduces the CIFAR-10 search cost from thousands of GPU-days to between `{python} NASCostCalc.darts_first_str` and `{python} NASCostCalc.darts_second_str`, though the relaxation may miss discrete patterns that discrete search finds.
 
-| **Strategy**                | **Search Efficiency**                                                                    | **When to Use**                     | **Key Challenge**                       |
+| **Strategy**                | **Search Cost**                                                                          | **When to Use**                     | **Key Challenge**                       |
 |:----------------------------|:-----------------------------------------------------------------------------------------|:------------------------------------|:----------------------------------------|
 | **Reinforcement Learning**  | `{python} NASCostCalc.gpu_days_str`                                                      | Novel domains, unconstrained search | High computational cost                 |
 | **Evolutionary Algorithms** | `{python} NASCostCalc.amoebanet_gpu_days_str` GPU-days                                   | Parallel infrastructure available   | Requires large populations              |
 | **Gradient-Based (DARTS)**  | `{python} NASCostCalc.darts_first_str`--`{python} NASCostCalc.darts_second_str` GPU-days | Limited compute budget              | May converge to suboptimal local minima |
 
-: **NAS Search Strategy Comparison**: Representative trade-offs between search efficiency, use cases, and limitations for different NAS approaches. The costs are method-specific results from early reinforcement-learning and evolutionary searches and from DARTS, not universal ranges for each strategy [@zoph2017neural; @real2019; @liu2019darts]. {#tbl-nas-strategies tbl-colwidths="[23,18,34,25]"}
+: **NAS Search Strategy Comparison**: Representative trade-offs between search cost, use cases, and limitations for different NAS approaches. The costs are method-specific results from early reinforcement-learning and evolutionary searches and from DARTS, not universal ranges for each strategy [@zoph2017neural; @real2019; @liu2019darts]. {#tbl-nas-strategies tbl-colwidths="[23,18,34,25]"}
 
 Hardware-aware NAS optimizes execution metrics on target silicon rather than FLOP counts, which correlate poorly with latency when memory bandwidth or launch overheads dominate. Under the arithmetic intensity law (principle \ref{pri-arithmetic-intensity}), an operation with few FLOPs but low arithmetic intensity (few operations per byte moved) can run slower than a higher-FLOP operation that saturates compute. MnasNet addresses this divergence by measuring each candidate's latency directly on a mobile phone and folding it into the reward, which combines accuracy and latency through a weighted product:
 $$
@@ -3099,7 +3103,7 @@ Transformer backbones apply the same exit mechanism block by block. Each block t
 ↪ The latency-throughput trade-offs of batching under production request streams, including service-level objective (SLO) violations, are developed in @sec-model-serving-dynamic-batching-latencythroughput-tradeoffs-986d.
 :::
 
-::: {#fig-early-exit-transformers fig-env="figure" fig-pos="htb" fig-cap="**Early Exit Architecture**: Transformer layers dynamically adjust computation by classifying each layer's output and enabling early termination if sufficient confidence is reached, reducing average latency and power when many inputs can exit before the final layer. Source: [@xin2021]." fig-alt="Flowchart with input feeding transformer layers 1 through N sub L in sequence. Each layer connects to a classifier, confidence estimator, and exit point. Arrows show continue paths for low confidence."}
+::: {#fig-early-exit-transformers fig-env="figure" fig-pos="htb" fig-cap="**Early Exit Architecture**: Transformer layers dynamically adjust computation by classifying each layer's output and enabling early termination if sufficient confidence is reached, which can reduce average latency and energy when many inputs exit before the final layer. Source: [@xin2021]." fig-alt="Flowchart with input feeding transformer layers 1 through N sub L in sequence. Each layer connects to a classifier, confidence estimator, and exit point. Arrows show continue paths for low confidence."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -3465,11 +3469,11 @@ Cutting a tensor from 32 bits to 16 or 8 bits can still overflow on large activa
 | **INT4 (4-bit Integer)**         |                     4-bit                     |                         `{python} FormatThroughput.int4_ratio_mult_str` smaller                          |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Weight-only LLM inference, memory-constrained and ultra-low-power edge AI |
 | **Binary/Ternary (1-bit/2-bit)** |                    1–2-bit                    | `{python} FormatThroughput.ternary_ratio_str`--`{python} FormatThroughput.binary_ratio_mult_str` smaller |                                  Hardware- and workload-dependent                                 | Hardware- and workload-dependent | Extreme efficiency (binary/ternary neural networks)                       |
 
-: **Numerical Precision Formats**: Storage ratios reflect raw value width; compute speed and power effects depend on hardware support and workload behavior. {#tbl-numerics tbl-colwidths="[15,12,13,18,18,24]"}
+: **Numerical Precision Formats**: Storage ratios reflect raw value width; compute speed and power effects depend on hardware support and workload behavior. The FP16 and FP8 speed entries are stated relative to the TF32 and FP16 peaks named in their cells, not relative to FP32. {#tbl-numerics tbl-colwidths="[15,12,13,18,18,24]"}
 
 At 16 bits, FP16 and BF16 halve memory storage relative to FP32 while targeting dedicated matrix execution units (such as NVIDIA Tensor Cores and Google TPUs) to accelerate arithmetic throughput. The range-versus-precision trade between them is established with mixed-precision training in @sec-model-training-mixedprecision-training-9218, and @fig-3float shows the bit layouts that set it. BF16 keeps FP32's 8-bit exponent and therefore its dynamic range, whereas FP16 spends more bits on the fraction and caps finite values at `{python} FormatThroughput.fp16_max_str`. For inference, the same range limits decide whether activations with large outliers survive the narrower format. TensorFloat-32 (TF32) adopts a hybrid compromise. It retains the 8-bit exponent of FP32 and the 10-bit fraction of FP16, executing on Tensor Cores to accelerate matrix multiplication while storing values in standard 32-bit memory.
 
-::: {#fig-3float fig-env="figure" fig-pos="htb" fig-cap="**Floating-Point Bit Layouts**: Bit allocation trades dynamic range against significand precision. FP32 uses 8 exponent and 23 fraction bits. BF16 retains FP32's 8-bit exponent and therefore a similar numerical range, but reduces the fraction to 7 bits. FP16 uses 5 exponent and 10 fraction bits, providing more significand precision than BF16 but a narrower range that can require loss scaling during training." fig-alt="Three horizontal bit-layout diagrams. FP32 shows 1 sign bit, 8 exponent bits, and 23 fraction bits. FP16 shows 1 sign bit, 5 exponent bits, and 10 fraction bits. BF16 shows 1 sign bit, 8 exponent bits, and 7 fraction bits."}
+::: {#fig-3float fig-env="figure" fig-pos="htb" fig-cap="**Floating-Point Bit Layouts**: Bit allocation trades dynamic range against significand precision. FP32 uses 8 exponent and 23 fraction (mantissa) bits. BF16 retains FP32's 8-bit exponent and therefore a similar numerical range, but reduces the fraction to 7 bits. FP16 uses 5 exponent and 10 fraction bits, providing more significand precision than BF16 but a narrower range that can require loss scaling during training." fig-alt="Three horizontal bit-layout diagrams. FP32 shows 1 sign bit, 8 exponent bits, and 23 fraction bits. FP16 shows 1 sign bit, 5 exponent bits, and 10 fraction bits. BF16 shows 1 sign bit, 8 exponent bits, and 7 fraction bits."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -3721,7 +3725,7 @@ Together, DLRM (lighthouse \ref{lhs-model-compression-dlrm-embedding-quantizatio
 
 Casting trained FP32 weights and activations straight to narrow integers without fitting their range clips outlier channels and rounds small values to zero, so practical quantization methods differ in how much calibration or retraining they spend to keep that error small. Post-training quantization, quantization-aware training, and extreme low-bit formats differ chiefly in the training and validation cost they require. Representation choices, such as selecting INT8 versus INT4, mixing bit widths across sensitive layers, or choosing per-tensor versus per-channel ranges, are orthogonal options evaluated *within* these workflows. Ordered by the engineering effort each requires, the deployment sequence moves from fast post-training range calibration through quantization-aware retraining to custom low-bit pipelines (@fig-quantization-roadmap).
 
-::: {#fig-quantization-roadmap fig-env="figure" fig-pos="htb" fig-cap="**Quantization Engineering Workflow**: The tiers order deployment paths by engineering and validation effort, not by format or guaranteed accuracy. PTQ serves as the initial candidate because it operates over frozen weights with zero retraining cost; QAT introduces simulated quantization into the training loop when quality recovery demands backpropagation; specialized sub-4-bit and binary formats require custom kernel execution and extensive hardware-specific validation. Representation choices such as INT8 versus INT4, per-channel scaling, and mixed precision apply across these stages rather than defining separate maturity levels." fig-alt="Tiered diagram with three levels ordered by engineering effort: post-training calibration without retraining, quantization-aware retraining for accuracy recovery, and specialized sub-4-bit formats requiring custom execution support."}
+::: {#fig-quantization-roadmap fig-env="figure" fig-pos="htb" fig-cap="**Quantization Engineering Workflow**: The tiers order deployment paths by engineering and validation effort, not by format or guaranteed accuracy. PTQ serves as the initial candidate because it operates over frozen weights with zero retraining cost; QAT introduces simulated quantization into the training loop when quality recovery demands backpropagation; specialized sub-4-bit and binary formats require custom kernel execution and extensive hardware-specific validation. Representation choices such as INT8 versus INT4, per-channel scaling, and mixed precision apply across these stages rather than defining separate maturity levels." fig-alt="Tiered diagram with three levels ordered by engineering effort: post-training calibration without retraining, quantization-aware retraining that can recover lost accuracy, and specialized sub-4-bit formats requiring custom execution support."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily]
@@ -3891,7 +3895,7 @@ pics/brick/.style = {
 \draw[LineA](S1.240)--++(200:2.15)coordinate(MA);
  \node[Box,anchor=north](FO)at(MA){\textbf{Post-Training (PTQ)}\\ Calibration Without Retraining\\ Fast Validation Path};
  \draw[LineA](S2.240)--++(200:2.15)coordinate(ST);
- \node[Box,anchor=north](PR)at(ST){\textbf{Quantization-Aware (QAT)}\\ Retraining With Simulated Noise\\ Recovers Discretization Loss};
+ \node[Box,anchor=north](PR)at(ST){\textbf{Quantization-Aware (QAT)}\\ Retraining With Simulated Noise\\ Can Recover Lost Accuracy};
  \draw[LineA](S3.240)--++(200:2.15)coordinate(ST1);
  \node[Box,anchor=north](RE)at(ST1){\textbf{Specialized \& Extreme}\\ Custom Kernels \& Hardware Co-design\\ Sub-4-Bit \& Non-Standard Formats};
 %
@@ -3961,9 +3965,9 @@ print(
 
 :::
 
-Rounding to a uniform grid introduces an error with a precise bound. A uniform quantizer maps each value to the nearest of evenly spaced levels separated by a step size $\QuantizationScale$ (range calibration derives $\QuantizationScale$ from the tensor's clipping range in @eq-quant-scale, later in this section). For any value inside the clipping range, rounding to the nearest level misses by at most half a step, so within-range error is bounded by $[-\QuantizationScale/2, \QuantizationScale/2]$. Aggregated across many tensors, most error concentrates inside that bound, while the tails carry the larger distortion that comes from saturation clipping and from mixing tensors that use different step sizes (@fig-quantization-error-dist). Many CNNs tolerate INT8 well, whereas large transformers often need outlier-aware or mixed-precision schemes because a few activation channels carry extreme values. Selecting the appropriate numerical precision therefore requires balancing accuracy constraints, hardware support, and efficiency gains.
+Rounding to a uniform grid introduces an error with a precise bound. A uniform quantizer maps each value to the nearest of evenly spaced levels separated by a step size $\QuantizationScale$ (range calibration derives $\QuantizationScale$ from the tensor's clipping range in @eq-quant-scale, later in this section). For any value inside the clipping range, rounding to the nearest level misses by at most half a step, so within-range error is bounded by $[-\QuantizationScale/2, \QuantizationScale/2]$. When residuals from multiple tensors are pooled, each tensor contributes rounding errors bounded by half its own step size. The resulting distribution can have broad tails because of differences in step size, saturation clipping, or both (@fig-quantization-error-dist). Many CNNs tolerate INT8 well, whereas large transformers often need outlier-aware or mixed-precision schemes because a few activation channels carry extreme values. Selecting the appropriate numerical precision therefore requires balancing accuracy constraints, hardware support, and efficiency gains.
 
-::: {#fig-quantization-error-dist fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Aggregate Quantization Residuals**: Illustrative aggregate residual distribution across heterogeneous scales and clipped values. Within one unclipped uniform quantizer, rounding error is bounded by $[-\QuantizationScale/2, \QuantizationScale/2]$ for step size $\QuantizationScale$; the displayed tails represent clipping or aggregation across different step sizes." fig-alt="Illustrative histogram of aggregate quantization residuals centered near zero, with tails representing clipping or aggregation across values that use different quantization step sizes."}
+::: {#fig-quantization-error-dist fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Aggregate Quantization Residuals**: Illustrative aggregate residual distribution across heterogeneous scales and clipped values. The horizontal axis uses arbitrary relative units, not multiples of the step size. Within one unclipped uniform quantizer, rounding error is bounded by $[-\QuantizationScale/2, \QuantizationScale/2]$ for step size $\QuantizationScale$; the displayed tails represent clipping or aggregation across different step sizes." fig-alt="Illustrative histogram of aggregate quantization residuals centered near zero, with tails representing clipping or aggregation across values that use different quantization step sizes."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -4325,7 +4329,7 @@ plt.close()
 
 Once calibration identifies clipping boundaries $[\ClippingRangeLowerBound, \ClippingRangeUpperBound]$, the range must be mapped onto integer endpoints, and two mapping schemes dominate (@fig-calibration-ranges). A **symmetric**\index{Quantization!symmetric} mapping uses a zero-centered range with zero-point zero, forcing real zero to integer zero by mapping $[-1, 1]$ directly onto $[-127, 127]$. An **asymmetric**\index{Quantization!asymmetric} mapping keeps one scale but a generally nonzero zero-point $\QuantizationZeroPoint$, which accommodates skewed activation intervals such as $[-0.5, 1.5]$ across $[-128, 127]$.
 
-::: {#fig-calibration-ranges data-explore="original-v1-calibration-ranges" data-explore-key="vol1:fig-calibration-ranges" fig-env="figure" fig-pos="htb" fig-cap="**Calibration Range Selection**: Symmetric vs. asymmetric affine quantization mappings. Symmetric quantization (left) forces real zero to map to integer zero, using equal-magnitude negative and positive clipping bounds at the expense of wasted dynamic range for skewed activation distributions; asymmetric quantization (right) uses an explicit zero-point offset $\QuantizationZeroPoint$ to map non-centered ranges $[\ClippingRangeLowerBound, \ClippingRangeUpperBound]$ efficiently." fig-alt="Two side-by-side mapping diagrams. Left shows symmetric calibration with range from -1 to 1 mapping to -127 to 127 with zero aligned. Right shows asymmetric calibration with range -0.5 to 1.5 mapping to -128 to 127 with a shifted zero point."}
+::: {#fig-calibration-ranges data-explore="original-v1-calibration-ranges" data-explore-key="vol1:fig-calibration-ranges" fig-env="figure" fig-pos="htb" fig-cap="**Calibration Range Selection**: Symmetric vs. asymmetric affine quantization mappings. Green dots mark zero on each axis, so an arrow joins them only in the symmetric panel. Symmetric quantization (left) forces real zero to map to integer zero, using equal-magnitude negative and positive clipping bounds at the expense of wasted dynamic range for skewed activation distributions; asymmetric quantization (right) uses an explicit zero-point offset $\QuantizationZeroPoint$ to map non-centered ranges $[\ClippingRangeLowerBound, \ClippingRangeUpperBound]$ efficiently." fig-alt="Two side-by-side mapping diagrams. Left shows symmetric calibration with range from -1 to 1 mapping to -127 to 127 with zero aligned. Right shows asymmetric calibration with range -0.5 to 1.5 mapping to -128 to 127 with a shifted zero point."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\large\sffamily]
@@ -4537,7 +4541,7 @@ Applying @eq-quantize element-wise maps each floating-point entry to an integer 
 
 Assigning a single scale and zero-point to an entire tensor works only when its entries share a similar range; in convolutional filters or transformer projection matrices, weight magnitudes often vary widely from one channel to the next, so sharing a single scale factor across an entire tensor can collapse small-magnitude channels to zero or clip wider channels. Quantization granularity governs how broadly scale factors and zero-points are shared across a tensor. It balances representation resolution against metadata overhead and kernel complexity. Across convolutional channels (filters 1 through $\LayerOutputWidth$), a global layerwise threshold spans the widest distribution at the cost of resolution in narrower filters. Per-channel clipping boundaries, by contrast, adapt tightly to each filter's dynamic range at the cost of tracking additional scale vectors during matrix multiplication (@fig-quantization-granularity).
 
-::: {#fig-quantization-granularity fig-env="figure" fig-pos="H" fig-cap="**Quantization Range Variation**: Different convolutional filters can have different weight ranges, motivating per-filter quantization to reduce quantization error. The differing clipping scales illustrate the choice between one layerwise range and separate channelwise ranges. Source: [@gholami2022]." fig-alt="Four rows showing CNN filters with Gaussian weight distributions. Each filter has different clipping ranges shown as red and blue dashed lines. Layer-wise clipping uses same range; channel-wise uses per-filter ranges."}
+::: {#fig-quantization-granularity fig-env="figure" fig-pos="H" fig-cap="**Quantization Range Variation**: Different convolutional filters can have different weight ranges, motivating per-filter quantization to reduce quantization error. Dashed vertical lines mark the clipping bounds. In the layerwise column, every filter shares the red bounds set by the widest distribution; in the channelwise column, the blue bounds fit each filter separately. Source: [@gholami2022]." fig-alt="Four rows showing CNN filters with Gaussian weight distributions. Each filter has different clipping ranges shown as red and blue dashed lines. Layer-wise clipping uses same range; channel-wise uses per-filter ranges."}
 
 ```{.tikz}
 \resizebox{.8\textwidth}{!}{%
@@ -4760,16 +4764,16 @@ Box/.style={inner xsep=2pt,
 
 Quantization granularity trades calibration and metadata overhead against representation error. More local ranges can preserve information when channels differ, but they do not improve accuracy automatically and may lack an efficient kernel path. Each additional scale also has to be stored, loaded, and applied at the granularity supported by the backend. Four levels are common, from one shared layer range to local ranges within a filter (@tbl-quantization-granularity).
 
-| **Level**                                               | **Range sharing**                  | **Trade-off**                                                                                     |
-|:--------------------------------------------------------|:-----------------------------------|:--------------------------------------------------------------------------------------------------|
-| **Layerwise**\index{Quantization!layerwise}             | One range per layer                | Simple but suboptimal when filter ranges vary widely                                              |
-| **Groupwise**\index{Quantization!groupwise}             | Filters grouped with shared ranges | Used in Q-BERT [@shen2020] for transformer attention layers                                       |
-| **Channelwise**\index{Quantization!channelwise}         | One range per filter               | Common default; balances quantization error against scale metadata and implementation overhead    |
-| **Sub-channelwise**\index{Quantization!sub-channelwise} | Ranges within each filter          | More local ranges can reduce quantization error but increase metadata and implementation overhead |
+| **Level**                                               | **Range sharing**                  | **Trade-off**                                                                                                                                                  |
+|:--------------------------------------------------------|:-----------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Layerwise**\index{Quantization!layerwise}             | One range per layer                | Simple but suboptimal when filter ranges vary widely                                                                                                           |
+| **Groupwise**\index{Quantization!groupwise}             | Filters grouped with shared ranges | Fewer scales than channelwise, but filters in a group with different ranges still lose resolution; used in Q-BERT [@shen2020] for transformer attention layers |
+| **Channelwise**\index{Quantization!channelwise}         | One range per filter               | Common default; balances quantization error against scale metadata and implementation overhead                                                                 |
+| **Sub-channelwise**\index{Quantization!sub-channelwise} | Ranges within each filter          | More local ranges can reduce quantization error but increase metadata and implementation overhead                                                              |
 
 : **Quantization Granularity Levels**: Granularity trades calibration and metadata overhead against representation error, from a single per-layer range to per-filter sub-ranges. {#tbl-quantization-granularity tbl-colwidths="[15,29,56]"}
 
-Channelwise quantization preserves accuracy over layerwise quantization when channel dynamic ranges differ, at the cost of storing one scale per output filter. The extra rescaling is cheap, because each output channel is an independent dot product accumulated into its own 32-bit register, so its scale is applied once per output element after the sum finishes. Sub-channelwise (per-group) quantization, common in 4-bit weight compression for large language models, gives each block of 32 to 128 weights along the summed dimension its own scale, which lowers error further but forces the kernel to rescale partial sums during the sum rather than once at the end. Beyond scale granularity, execution efficiency depends on the distinction between static weights and dynamic activations, which impose different memory and latency constraints on the deployment system.
+Channelwise quantization preserves accuracy over layerwise quantization when channel dynamic ranges differ, at the cost of storing one scale per output filter. The extra rescaling is cheap, because each output channel is an independent dot product accumulated into its own 32-bit register, so its scale is applied once per output element after the sum finishes. Sub-channelwise quantization, common in 4-bit weight compression for large language models, gives each block of 32 to 128 weights along the summed dimension its own scale, which lowers error further but forces the kernel to rescale partial sums during the sum rather than once at the end. Beyond scale granularity, execution efficiency depends on the distinction between static weights and dynamic activations, which impose different memory and latency constraints on the deployment system.
 
 ##### Weights vs. activations {#sec-model-compression-weights-vs-activations-5efb}
 
@@ -4781,7 +4785,7 @@ The ratio $\RequantizationScale$ follows from what the integers stand for. Ignor
 ↪ How a single Tensor Core matrix instruction takes low-precision input tiles into higher-precision accumulator registers is developed in @sec-hardware-acceleration-tensor-cores-771f.
 :::
 
-::: {#fig-weight-activations-quantization data-explore="original-quantization" data-explore-key="vol1:fig-weight-activations-quantization" fig-env="figure" fig-pos="H" fig-cap="**Quantized Matrix Multiplication Pipeline**: Floating-point weights and activation inputs are quantized to INT8 (violet), fed into integer SIMD/Tensor Core matrix multiplication (blue), accumulated in 32-bit registers (red), and requantized back to INT8 (green) before non-linear activation. From the HarvardX TinyML course." fig-alt="Matrix multiplication diagram. Violet boxes quantize floating-point activations and weights to INT8 before matrix multiplication, a blue block performs the multiplication, a red box shows the INT32 intermediate output, a green block requantizes before activation (with an inset showing labeled ReLU, sigmoid, and tanh curves), and a green box shows the final INT8 output."}
+::: {#fig-weight-activations-quantization data-explore="original-quantization" data-explore-key="vol1:fig-weight-activations-quantization" fig-env="figure" fig-pos="H" fig-cap="**Quantized Matrix Multiplication Pipeline**: Floating-point weights and activation inputs are quantized to INT8 (violet), fed into integer SIMD/Tensor Core matrix multiplication (blue), accumulated in 32-bit registers (red), and requantized back to INT8 (green) before non-linear activation. The inset below the activation stage plots three common choices for that function: ReLU, sigmoid, and tanh. From the HarvardX TinyML course." fig-alt="Matrix multiplication diagram. Violet boxes quantize floating-point activations and weights to INT8 before matrix multiplication, a blue block performs the multiplication, a red box shows the INT32 intermediate output, a green block requantizes before activation (with an inset showing labeled ReLU, sigmoid, and tanh curves), and a green box shows the final INT8 output."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -4814,7 +4818,7 @@ Box/.style={inner xsep=2pt,
 \draw[line width=0.45pt, dashed, GrayLine!80] (0,1.4)--(2.95,1.4);
 \draw[line width=0.45pt, dashed, GrayLine!80] (0,-1.4)--(-2.95,-1.4);
 \draw[line width=0.5pt] (-0.1,1.4)node[left]{1}--(0,1.4);
-\draw[line width=0.5pt] (-0.1,0.7)node[left]{0.5}--(0.1,0.7);
+\draw[line width=0.5pt] (-0.1,0.7)node[left,fill=white,inner sep=1.5pt,yshift=4pt]{0.5}--(0.1,0.7);
 \draw[line width=0.5pt] (-0.1,-0.7)--(0.1,-0.7)node[right]{–0.5};
 \draw[line width=0.5pt] (-0.1,-1.4)--(0,-1.4)node[right]{–1};
 % Mathematically exact curves (1 math unit = 1.4 vertical TikZ units)
@@ -4872,7 +4876,7 @@ PTQ is limited because it freezes the trained weights. Calibration can move clip
 
 Quantization-aware training (QAT) supplies that weight adaptation by incorporating numerical rounding noise directly into the optimization graph (@sec-model-compression-training-mathematics-699e), retraining or fine-tuning a checkpoint on the training dataset so its parameters adjust to low-precision discretization error (@fig-qat). Throughout that training, the optimizer updates master weights, the full-precision copy of each weight, and the quantized values are recomputed from them on every forward pass.
 
-::: {#fig-qat fig-env="figure" fig-pos="htb" fig-cap="**Quantization-Aware Training Pipeline**: QAT inserts fake-quantization nodes into the forward graph to simulate low-precision clipping and rounding errors during training. Backpropagation updates floating-point master weights using straight-through estimators (STE), allowing network parameters to adapt to numerical noise before exporting fixed integer scales for inference." fig-alt="Vertical flowchart showing the quantization-aware training pipeline. A pretrained model enters an insert fake quantization step, which combines with training data to fine-tune floating-point master weights using straight-through estimators (STE), and then exports the final quantized model."}
+::: {#fig-qat fig-env="figure" fig-pos="htb" fig-cap="**Quantization-Aware Training Pipeline**: QAT inserts fake-quantization nodes into the forward graph to simulate low-precision clipping and rounding errors during training. Backpropagation updates floating-point master weights using straight-through estimators (STE), allowing network parameters to adapt to numerical noise before the quantized model is exported for inference." fig-alt="Vertical flowchart showing the quantization-aware training pipeline. A pretrained model enters an insert fake quantization step, which combines with training data to fine-tune floating-point master weights using straight-through estimators (STE), and then exports the final quantized model."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\footnotesize\sffamily]
@@ -5374,7 +5378,7 @@ class IllustrativeInt8Storage:
 
 Vision networks show the same split between bytes and time. Across three convolutional classifiers benchmarked in LiteRT on a single Google Pixel 2 big-core ARM CPU (MobileNet v1, MobileNet v2, and Inception v3), 8-bit quantization contracts serialized model size by about `{python} IllustrativeInt8Storage.size_cut_mult_str` (`{python} IllustrativeInt8Storage.inception_fp32_mb_str` to `{python} IllustrativeInt8Storage.inception_int8_mb_str` on Inception v3), whereas full-integer INT8 inference speedup spans `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on layer geometry and kernel efficiency (@fig-quantization-impact) [@litert2024quantization; @jacob2018].
 
-::: {#fig-quantization-impact fig-env="figure" fig-pos="htb" fig-cap="**Measured Quantization Impact on CNN Size and Latency**: Paired bars compare FP32 baselines against full-integer INT8 models on a single Google Pixel 2 big-core ARM CPU across MobileNet v1, MobileNet v2, and Inception v3. Serialized FlatBuffer size (right) shrinks uniformly by roughly fourfold (`{python} IllustrativeInt8Storage.min_size_cut_mult_str` to `{python} IllustrativeInt8Storage.max_size_cut_mult_str`), whereas CPU inference latency (left, log scale) improves by `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on operator structure and integer kernel overhead. Data from @litert2024quantization." fig-alt="Two side-by-side paired bar charts compare FP32 and full-integer INT8 across MobileNet v1, MobileNet v2, and Inception v3 on a Google Pixel 2 CPU. The left chart plots inference time in milliseconds on a logarithmic axis, falling from 124 to 64 milliseconds for MobileNet v1, 89 to 54 milliseconds for MobileNet v2, and 1,130 to 543 milliseconds for Inception v3. The right chart plots serialized model size in megabytes, falling nearly fourfold from 16.9 to 4.3 megabytes, 14.0 to 3.6 megabytes, and 95.7 to 23.9 megabytes."}
+::: {#fig-quantization-impact fig-env="figure" fig-pos="htb" fig-cap="**Measured Quantization Impact on CNN Size and Latency**: Paired bars compare FP32 baselines against full-integer INT8 models produced by quantization-aware training on a single Google Pixel 2 big-core ARM CPU across MobileNet v1, MobileNet v2, and Inception v3. Serialized FlatBuffer size (right) shrinks uniformly by roughly fourfold (`{python} IllustrativeInt8Storage.min_size_cut_mult_str` to `{python} IllustrativeInt8Storage.max_size_cut_mult_str`), whereas CPU inference latency (left, log scale) improves by `{python} IllustrativeInt8Storage.min_speedup_mult_str` to `{python} IllustrativeInt8Storage.max_speedup_mult_str` depending on operator structure and integer kernel overhead. Data from @litert2024quantization." fig-alt="Two side-by-side paired bar charts compare FP32 and full-integer INT8 across MobileNet v1, MobileNet v2, and Inception v3 on a Google Pixel 2 CPU. The left chart plots inference time in milliseconds on a logarithmic axis, falling from 124 to 64 milliseconds for MobileNet v1, 89 to 54 milliseconds for MobileNet v2, and 1,130 to 543 milliseconds for Inception v3. The right chart plots serialized model size in megabytes, falling nearly fourfold from 16.9 to 4.3 megabytes, 14.0 to 3.6 megabytes, and 95.7 to 23.9 megabytes."}
 
 ```{python}
 #| echo: false
@@ -5450,7 +5454,7 @@ plt.close()
 ::: {.column-margin}
 ![](images/svg/model_compression_quantization_roofline.svg){width="100%" fig-alt="Mini roofline with one workload dot on the memory-bound slope labeled Memory `{python} GPT2DecodeQuantization.speedup_mult_str` and one workload dot on the compute-bound ceiling labeled Compute `{python} H100Int8Speedup.int8_speedup_mult_str`."}
 
-*Quantization speedup depends on whether memory bandwidth or compute throughput is the limit.*
+*Quantization speedup depends on the limit: memory bandwidth (FP16 to INT4 example) or compute throughput (FP16 to INT8 example).*
 :::
 
 Activation-aware methods such as **activation-aware weight quantization (AWQ)**\index{Quantization!activation-aware weight (AWQ)}[^fn-awq-salient-weights] target weight traffic in large language model (LLM) inference. This approach serves exactly the regime of GPT-2 XL decoding on the phone, where loading model weights limits the token rate. Storing the most sensitive 1 percent of weights in FP16 while quantizing the remaining 99 percent to INT4 would preserve accuracy, but mixing bit widths inside a weight matrix breaks contiguous memory access and slows down vector kernels.
@@ -5938,7 +5942,7 @@ Structured patterns resolve the break-even problem by constraining where zeros o
 
 A sparse pattern earns hardware speedup only when it is regular enough for kernels to predict. Two formats make that regularity explicit: block sparse matrices and N:M sparsity patterns. Block sparse matrices group nonzeros into dense submatrices, so operations on the large sparse matrix become a smaller number of dense operations on submatrices. In the illustrated representation, $3\times 3$ dense sub-blocks are indexed by an auxiliary coordinate array, so sub-block kernels can bypass the empty tiles (@fig-block-sparse-gemm) [@nvidia_cusparse_block]. The block size is a teaching choice. Actual speedup requires a block shape, layout, datatype, and kernel supported by the target library and hardware; regular blocks alone do not guarantee aligned memory transactions or Tensor Core execution.
 
-::: {#fig-block-sparse-gemm data-explore="original-v1-block-sparse-gemm" data-explore-key="vol1:fig-block-sparse-gemm" fig-env="figure" fig-pos="htb" fig-cap="**Block Sparse Representation**: Grouping non-zero weights into dense sub-blocks and storing an auxiliary index array lets matching kernels skip empty blocks. The $3\times3$ tiles illustrate the representation; efficient GPU execution depends on supported block shapes, layouts, and kernels. Adapted from NVIDIA cuSPARSE documentation [@nvidia_cusparse_block]." fig-alt="Grid of 3×3 matrix blocks with varying shades indicating dense submatrices. Adjacent index array shows non zero block positions. Gray blocks represent zeros, colored blocks represent dense submatrices stored separately."}
+::: {#fig-block-sparse-gemm data-explore="original-v1-block-sparse-gemm" data-explore-key="vol1:fig-block-sparse-gemm" fig-env="figure" fig-pos="htb" fig-cap="**Block Sparse Representation**: Grouping non-zero weights into dense sub-blocks and storing an auxiliary index array lets matching kernels skip empty blocks. The $3\times3$ tiles illustrate the representation; efficient GPU execution depends on supported block shapes, layouts, and kernels. Adapted from NVIDIA cuSPARSE documentation [@nvidia_cusparse_block]." fig-alt="Grid of 3×3 matrix blocks with varying shades indicating dense submatrices. The one-based block-column indices are 1 and 2, 1 and 3, and 2 and 3 for successive rows. Red outlines mark the first packed weight row and its indices, the first six entries of the first input column, and the first output cell. Gray blocks represent zeros, colored blocks represent dense submatrices stored separately."}
 
 ```{.tikz}
 \scalebox{0.6}{\begin{tikzpicture}[line join=round,font=\sffamily]
@@ -6488,8 +6492,12 @@ Line/.style={line width=1.0pt,black!50,text=black},
     (\columns*\cellsize+0.5*\cellsize,-\rows*\cellheight-0.5*\cellheight);
 \end{scope}
 \end{scope}
+\foreach \row/\first/\second in {A3/1/2,B3/1/3,C3/2/3}{
+    \node at (cell-1-1\row) {\first};
+    \node at (cell-2-1\row) {\second};
+}
 \node[below=0.2 of BL2,align=center](NZ){Non-zero\\ data values};
-\node[below=0.2 of BL3,align=center](BI){Block\\ indices};
+\node[below=0.2 of BL3,align=center](BI){Block indices\\(1-based)};
 \scoped[on background layer]
 \node[draw=none,inner xsep=0mm,inner ysep=0mm,
 yshift=0mm,fill=none,fit=(NZ)(BI),line width=0.75pt](BB1){};
@@ -6547,11 +6555,11 @@ yshift=0mm,fill=none,fit=(NZ)(BI),line width=0.75pt](BB1){};
 \end{scope}
 \node[below=0.2 of BL4,align=center](OA){Output\\ activations};
 
-\node[draw=red,inner xsep=1.5mm,inner ysep=1.5mm,outer sep=0pt,
+\node[draw=red,inner sep=-1pt,outer sep=0pt,
 yshift=0mm,fill=none,fit=(cell-1-1A4),line width=3.5pt](BB2){};
 \draw[red,line width=1.5pt](BB2)--++(135:2)node[above left]{Dot Product};
-\node[draw=red,inner xsep=1.5mm,inner ysep=1.5mm,outer sep=0pt,
-yshift=0mm,fill=none,fit=(cell-1-1A5)(cell-1-9A5),line width=3.5pt](BB3){};
+\node[draw=red,inner sep=-1pt,outer sep=0pt,
+yshift=0mm,fill=none,fit=(cell-1-1A5)(cell-1-6A5),line width=3.5pt](BB3){};
 %
 \node[single arrow, draw=black,thick, fill=VioletL,
       minimum width = 20pt, single arrow head extend=3pt,
@@ -6674,17 +6682,17 @@ When the chapter's phone decodes GPT-2 XL, its FP16 weights and KV cache claim `
 
 The three primary optimization levers target different levels of the system stack. Distillation alters the algorithmic architecture by training a compact dense student to emulate a larger teacher, executing efficiently on standard hardware without specialized runtime support. Pruning modifies tensor topology and operation patterns, but yields wall-clock acceleration only when the resulting sparsity aligns with hardware execution units, such as 2:4 structured sparse matrix cores or channel-aligned sub-matrices. Quantization alters data representation by reducing numerical bit width, directly lowering memory bus traffic and cache footprint while engaging higher-throughput integer datapaths. Their first-order trade-offs, with representative ranges for common choices, sit side by side in @tbl-optimization-tradeoffs.
 
-| **Technique**              | **Systems gain**                                                                                                                    | **Typical impact**                        | **Training cost**                   | **Hardware dependency**                       | **Region** |
-|:---------------------------|:------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------|:------------------------------------|:----------------------------------------------|:----------:|
-| **Kernel fusion**          | 10–30% latency reduction                                                                                                            | No accuracy loss                          | None                                | The compiler must recognize the pattern       |     1      |
-| **FP32 → BF16**            | `{python} FormatThroughput.bf16_ratio_mult_str` memory, ~2$\times$ throughput                                                       | $<0.1\%$ accuracy drop                    | None for inference                  | A native BF16 path                            |     1      |
-| **FP16 → INT8**            | `{python} FormatThroughput.half_to_int8_ratio_mult_str` memory, up to 2$\times$ throughput                                          | Quantization error, 0.5–1% accuracy drop  | Low for PTQ; higher for QAT         | INT8 kernels for a runtime speedup            |     2      |
-| **50% pruning**            | ~`{python} TheoryPracticeSpeedup.pruning_ratio_mult_str` smaller model                                                              | Capacity loss, 0.5–1% accuracy drop       | Usually includes fine-tuning        | Structured shapes or supported sparse kernels |     2      |
-| **Knowledge distillation** | 2--10$\times$ smaller student                                                                                                       | Capability ceiling, 1–3% accuracy drop    | Teacher inference and a student run | Low; the student is an ordinary dense model   |     2      |
-| **FP16 → INT4**            | `{python} FormatThroughput.half_to_int4_ratio_mult_str` memory (`{python} FormatThroughput.single_to_int4_ratio_mult_str` vs. FP32) | Significant error, 2–5% accuracy drop     | Low for PTQ; higher for QAT         | Low-bit kernels with fused dequantization     |    2–3     |
-| **90% pruning**            | ~10$\times$ smaller model                                                                                                           | Severe capacity loss, 5–15% accuracy drop | Iterative fine-tuning               | Sparse kernels past the break-even point      |     3      |
+| **Technique**              | **Systems gain**                                                                                                                             | **Typical impact**                        | **Training cost**                   | **Hardware dependency**                       | **Region** |
+|:---------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------|:------------------------------------|:----------------------------------------------|:----------:|
+| **Kernel fusion**          | 10–30% latency reduction                                                                                                                     | No accuracy loss                          | None                                | The compiler must recognize the pattern       |     1      |
+| **FP32 → BF16**            | `{python} FormatThroughput.bf16_ratio_mult_str` smaller weights, ~2$\times$ throughput                                                       | $<0.1\%$ accuracy drop                    | None for inference                  | A native BF16 path                            |     1      |
+| **FP16 → INT8**            | `{python} FormatThroughput.half_to_int8_ratio_mult_str` smaller weights, up to 2$\times$ throughput                                          | Quantization error, 0.5–1% accuracy drop  | Low for PTQ; higher for QAT         | INT8 kernels for a runtime speedup            |     2      |
+| **50% pruning**            | ~`{python} TheoryPracticeSpeedup.pruning_ratio_mult_str` smaller model                                                                       | Capacity loss, 0.5–1% accuracy drop       | Usually includes fine-tuning        | Structured shapes or supported sparse kernels |     2      |
+| **Knowledge distillation** | 2--10$\times$ smaller student                                                                                                                | Capability ceiling, 1–3% accuracy drop    | Teacher inference and a student run | Low; the student is an ordinary dense model   |     2      |
+| **FP16 → INT4**            | `{python} FormatThroughput.half_to_int4_ratio_mult_str` smaller weights (`{python} FormatThroughput.single_to_int4_ratio_mult_str` vs. FP32) | Significant error, 2–5% accuracy drop     | Low for PTQ; higher for QAT         | Low-bit kernels with fused dequantization     |    2–3     |
+| **90% pruning**            | ~10$\times$ smaller model                                                                                                                    | Severe capacity loss, 5–15% accuracy drop | Iterative fine-tuning               | Sparse kernels past the break-even point      |     3      |
 
-: **Optimization Trade-Offs**: Systems gain, quality impact, training cost, and hardware dependency for common compression choices. Region 1 marks little or no quality loss, region 2 a moderate trade, and region 3 steep quality loss. The ranges are representative engineering values synthesized from published work on inference runtimes, quantization, pruning, low-bit LLM quantization, and distillation [@nvidia2024tensorrt; @jacob2018; @han2015deep; @lin2023awq; @hinton2015distilling]; actual results vary with architecture, task, range-calibration data, and implementation quality. The rows identify first-order candidates, not guaranteed outcomes, and the hardware dependency decides whether pruning or quantization changes latency at all. {#tbl-optimization-tradeoffs tbl-colwidths="[17,19,20,15,20,9]"}
+: **Optimization Trade-Offs**: Systems gain, quality impact, training cost, and hardware dependency for common compression choices. Accuracy drops are absolute differences in percentage points. Region 1 marks little or no quality loss, region 2 a moderate trade, and region 3 steep quality loss. The ranges are representative engineering values synthesized from published work on inference runtimes, quantization, pruning, low-bit LLM quantization, and distillation [@nvidia2024tensorrt; @jacob2018; @han2015deep; @lin2023awq; @hinton2015distilling]; actual results vary with architecture, task, range-calibration data, and implementation quality. The rows identify first-order candidates, not guaranteed outcomes, and the hardware dependency decides whether pruning or quantization changes latency at all. {#tbl-optimization-tradeoffs tbl-colwidths="[17,19,20,15,20,9]"}
 
 ### The accuracy-efficiency frontier {#sec-model-compression-balancing-tradeoffs-6ae3}
 
@@ -6782,7 +6790,7 @@ class SmallestCapableModel:
 
 The frontier itself also moves: the model size needed to reach a given accuracy falls over time, as the record of language models shows. @Fig-smallest-capable-model follows the smallest dense model reported to score at least `{python} SmallestCapableModel.threshold_pct_str` on the Massive Multitask Language Understanding (MMLU) benchmark [@hendrycks2021mmlu] at each point in time. That size fell from `{python} SmallestCapableModel.first_params_str` parameters for Gopher at the end of `{python} SmallestCapableModel.first_year_str` to `{python} SmallestCapableModel.last_params_str` for `{python} SmallestCapableModel.last_model_str` in `{python} SmallestCapableModel.last_year_str`, about `{python} SmallestCapableModel.shrink_mult_str` smaller in `{python} SmallestCapableModel.span_years_str` years [@epochai2026benchmarks; @yang2025qwen3]. Better training data, longer training, and distillation from larger models all contributed, so the decline is not compression alone, but it shows that a capability first reached at frontier scale can later fit a far smaller deployment budget.
 
-::: {#fig-smallest-capable-model fig-env="figure" fig-pos="htb" fig-cap="**Smallest Model Reaching a Fixed Score**: Parameter counts of dense language models against release date on a logarithmic axis, with models scoring at least 60 percent on the MMLU benchmark in blue and the rest in gray. The red step line tracks the smallest model at or above that score released up to each date. Scores are as reported by each source, and parameter counts come from model names, so the line is a lower envelope of reported results rather than a controlled comparison. Data from @epochai2026benchmarks, with 2025 models from their technical reports [@yang2025qwen3]." fig-alt="Scatter plot of parameters on a logarithmic axis from about 10 to the 8.7 to 10 to the 11.7 against release dates from mid-2020 to mid-2025. Blue points mark models at or above 60 percent MMLU and gray points those below. A red step line descends from Gopher `{python} SmallestCapableModel.first_billions_str`B in late `{python} SmallestCapableModel.first_year_str` through several smaller record holders, including Chinchilla `{python} SmallestCapableModel.chinchilla_billions_str`B, Llama 2 `{python} SmallestCapableModel.llama_billions_str`B, Mistral `{python} SmallestCapableModel.mistral_billions_str`B, Phi-3-mini, and Qwen2.5-Coder-`{python} SmallestCapableModel.coder_billions_str`B, to `{python} SmallestCapableModel.last_model_str` in May `{python} SmallestCapableModel.last_year_str`."}
+::: {#fig-smallest-capable-model fig-env="figure" fig-pos="htb" fig-cap="**Smallest Model Reaching a Fixed Score**: Parameter counts of dense language models against release date on a logarithmic axis, with models scoring at least 60 percent on the MMLU benchmark in blue and the rest in gray. The red step line tracks the smallest model at or above that score reported up to each date, including Llama 2 34B, whose results were published although the model was not released. Scores are as reported by each source, and parameter counts come from model names, so the line is a lower envelope of reported results rather than a controlled comparison. Data from @epochai2026benchmarks, with 2025 models from their technical reports [@yang2025qwen3]." fig-alt="Scatter plot of parameters on a logarithmic axis from about 10 to the 8.7 to 10 to the 11.7 against release dates from mid-2020 to mid-2025. Blue points mark models at or above 60 percent MMLU and gray points those below. A red step line descends from Gopher `{python} SmallestCapableModel.first_billions_str`B in late `{python} SmallestCapableModel.first_year_str` through several smaller record holders, including Chinchilla `{python} SmallestCapableModel.chinchilla_billions_str`B, Llama 2 `{python} SmallestCapableModel.llama_billions_str`B, Mistral `{python} SmallestCapableModel.mistral_billions_str`B, Phi-3-mini, and Qwen2.5-Coder-`{python} SmallestCapableModel.coder_billions_str`B, to `{python} SmallestCapableModel.last_model_str` in May `{python} SmallestCapableModel.last_year_str`."}
 
 ```{python}
 #| echo: false
@@ -7015,7 +7023,7 @@ class CameraCompressionWaterfall:
     int8_byte_cut_mult_str = fmt_multiple(int8_byte_cut, precision=0, commas=False)
 ```
 
-::: {#fig-compression-waterfall fig-env="figure" fig-pos="htb" fig-cap="**Compression Waterfall for the Camera Pipeline**: MobileNetV2 weight memory (left) and frame time (right) after each model change, against the `{python} ModelDeviceComparison.frame_budget_ms_str` budget of a `{python} ModelDeviceComparison.frame_rate_str` FPS camera. Weight memory follows from the parameter counts. The FP32 frame time is the running case's illustrative value, and the hatched bars scale the running case's frame times by the share of arithmetic the pruned network keeps. Channel pruning to width `{python} MobileNetWidthMultiplier.width_str` keeps `{python} CameraCompressionWaterfall.flop_fraction_pct_str` of the arithmetic but leaves the frame near `{python} CameraCompressionWaterfall.pruned_cpu_frame_ms_str` on the CPU. INT8 cuts the weights by `{python} CameraCompressionWaterfall.int8_byte_cut_mult_str` and moves the model onto the integer accelerator, which brings the frame to about `{python} CameraCompressionWaterfall.pruned_int8_frame_ms_str`. Folding and fusion, applied at compile time, are not modeled." fig-alt="Two bar panels side by side over three stages labeled FP32 on CPU, channel-pruned on CPU, and pruned INT8 on accelerator. The left panel shows weight memory in megabytes falling at each stage, with the largest drop at INT8. The right panel shows frame time in milliseconds against a dashed red frame-budget line; the first two bars sit far above the line and the third falls below it. The second and third frame-time bars are hatched."}
+::: {#fig-compression-waterfall fig-env="figure" fig-pos="htb" fig-cap="**Compression Waterfall for the Camera Pipeline**: MobileNetV2 weight memory (left) and frame time (right) after each model change, against the `{python} ModelDeviceComparison.frame_budget_ms_str` budget of a `{python} ModelDeviceComparison.frame_rate_str` FPS camera. Weight memory follows from the parameter counts. The FP32 frame time is the running case's illustrative value, and the hatched bars scale the running case's frame times by the share of arithmetic the pruned network keeps. Channel pruning to width `{python} MobileNetWidthMultiplier.width_str` keeps `{python} CameraCompressionWaterfall.flop_fraction_pct_str` of the arithmetic but leaves the frame near `{python} CameraCompressionWaterfall.pruned_cpu_frame_ms_str` on the CPU. INT8 cuts the weights by `{python} CameraCompressionWaterfall.int8_byte_cut_mult_str` and moves the model onto the integer accelerator, which brings the frame to about `{python} CameraCompressionWaterfall.pruned_int8_frame_ms_str`. Batch-normalization folding and the remaining fusions are not modeled." fig-alt="Two bar panels side by side over three stages labeled FP32 on CPU, channel-pruned on CPU, and pruned INT8 on accelerator. The left panel shows weight memory in megabytes falling at each stage, with the largest drop at INT8. The right panel shows frame time in milliseconds against a dashed red frame-budget line; the first two bars sit far above the line and the third falls below it. The second and third frame-time bars are hatched."}
 
 ```{python}
 #| echo: false
@@ -7174,7 +7182,7 @@ ax.set_yticks([-5, -4, -3, -2, -1, 0])
 ax.set_yticklabels([f"{t}%" for t in [-5, -4, -3, -2, -1, 0]])
 ax.set_xlabel("Model size ratio after compression")
 ax.set_ylabel("Top-5 accuracy change")
-ax.legend(handles=_handles, loc="lower right", fontsize=9, frameon=True, framealpha=0.95)
+ax.legend(handles=_handles, loc="center", bbox_to_anchor=(0.46, 0.47), fontsize=9, frameon=True, framealpha=0.95)
 plt.show()
 plt.close()
 ```
@@ -7223,7 +7231,7 @@ export the calibrated graph and metadata as one reproducible artifact
 
 Pruning tools implement the mask-then-export boundary of @sec-model-compression-pruning-practice-8059. A mask-based API keeps the dense weight tensor $\WeightMatrix$ and a binary mask $\PruningMask$ of the same shape during recovery training, computing $\PrunedWeightMatrix= \PruningMask\odot \WeightMatrix$ in the forward pass so the existing dense kernels and gradient updates keep working. An export pass then finalizes the transformation, either slicing away pruned channels or encoding the nonzeros in a sparse format the target's kernels accept. What must be recorded along the way, so that the compressed model can be reproduced, is short but not optional (@lst-pytorch_pruning).
 
-::: {#lst-pytorch_pruning lst-cap="**Pruning Artifact Boundary**: Applies unstructured or structured removal rules, then records the mask and fine-tuning context needed to reproduce the compressed model."}
+::: {#lst-pytorch_pruning lst-cap="**Pruning Artifact Boundary**: Applies unstructured or structured removal rules, fine-tunes the result, and exports the weights, masks, sparsity pattern, and calibration evidence."}
 
 ```{.text}
 choose pruning granularity: individual weights, channels, blocks, or attention heads
@@ -7374,7 +7382,7 @@ class AmdahlCompression:
 ::: {.column-margin}
 ![](images/svg/vol1_model_compression_margin_004.svg){width="100%" fig-alt="A horizontal stacked bar has a narrow orange segment at the left, labeled Model `{python} AmdahlCompression.model_share_value_str`% above it, and a wide slate-gray segment labeled Other `{python} AmdahlCompression.other_share_value_str`% filling the rest."}
 
-*Non-model work dominates latency, so compression caps speedup at `{python} AmdahlCompression.max_speedup_mult_str`.*
+*Non-model work dominates latency and caps the speedup from compression at `{python} AmdahlCompression.max_speedup_mult_str`.*
 :::
 
 Translating layer-level profiling metrics into end-to-end system speedup requires accounting for the complete serving pipeline. In production serving systems, model execution frequently represents only a fraction of total latency, with the remainder consumed by image decoding, tokenization, remote procedure call (RPC) deserialization, or network transfer. How much a faster model shortens the whole request therefore depends on the share of latency that model execution accounts for, a share that @sec-benchmarking-endtoend-vs-component-latency-9952 measures end to end.
@@ -7541,7 +7549,7 @@ When the ResNet-50 candidate's confidence calibration drifted to `{python} ResNe
 
 Visual diagnostics expose those internal perturbations before deployment. Quantization error histograms show whether error is broadly distributed or concentrated in outliers, while activation visualizations help detect clipping, overflow, and saturation. In a grid of first-layer convolutional filters, the top rows show distinct edge, color, and frequency detectors, while the bottom row shows uniform-looking filters that appear redundant at a glance but require measured activation tracing before they can be pruned safely (@fig-color-mapping). Framework observers and debuggers can expose quantization ranges and tensor error, while compiler or runtime inspectors can show the graph and kernels that the exported model actually executes.
 
-::: {#fig-color-mapping fig-env="figure" fig-pos="htb" fig-cap="**First-Layer Convolutional Filter Patterns**: An $8\times5$ grid groups stylized kernels into edge, color, frequency, mixed, and uniform-looking patterns. Appearance alone does not establish inactivity; pruning requires measured activation or importance evidence in addition to low weight variance." fig-alt="Grid of 40 stylized first-layer convolutional filters, arranged in eight columns and five rows. The final row appears nearly uniform but is labeled as requiring activation evidence rather than being classified as inactive from appearance alone."}
+::: {#fig-color-mapping fig-env="figure" fig-pos="htb" fig-cap="**First-Layer Convolutional Filter Patterns**: An $8\times5$ grid groups stylized kernels into edge, color, frequency, mixed, and uniform-looking patterns. Appearance alone does not establish inactivity; pruning requires measured activation or importance evidence in addition to low weight variance." fig-alt="Grid of 40 stylized first-layer convolutional filters, arranged in eight columns and five rows. The first four rows show oriented edges and bars, color discs, repeated stripes and checkerboards, and mixed center-surround patterns. The final row appears nearly uniform but is labeled as requiring activation evidence rather than being classified as inactive from appearance alone."}
 
 ```{.tikz}
 \begin{tikzpicture}[x=13mm,y=13mm,line join=round,font=\sffamily\footnotesize]
@@ -7753,50 +7761,50 @@ Visual diagnostics expose those internal perturbations before deployment. Quanti
 \Tile{1*\S}{4*\S}{white}{\HalfV{cGreen1}{red!65!black}}
 \Tile{2*\S}{4*\S}{white}{\DiagLR{cBlue2}{cOrange2}}
 \Tile{3*\S}{4*\S}{white}{\DiagRL{cPurple3}{cGreen2}}
-\Tile{4*\S}{4*\S}{cBlue2}{\SquareC{cBlue2}{yellow!60!red!40}}
-\Tile{5*\S}{4*\S}{cBlue4!90}{\StripeHtwoI{cBlue4!90}{siva1}}
-\Tile{6*\S}{4*\S}{cOrange1}{\CircleCC{cOrange1}{cOrange33}}
-\Tile{7*\S}{4*\S}{cBlue4}{\CircleCC{cBlue4}{blue1}}
+\Tile{4*\S}{4*\S}{cBlue2}{\StripeV{cBlue2}{yellow!60!red!40}}
+\Tile{5*\S}{4*\S}{cBlue4!90}{\StripeHI{cBlue4!90}{siva1}}
+\Tile{6*\S}{4*\S}{cOrange1}{\fill[cOrange2!40] (0,0.25) -- (0.75,1) -- (1,1) -- (1,0.75) -- (0.25,0) -- (0,0) -- cycle;}
+\Tile{7*\S}{4*\S}{cBlue4}{\fill[cBlue3] (0,0.75) -- (0.75,0) -- (1,0) -- (1,0.25) -- (0.25,1) -- (0,1) -- cycle;}
 
 %------------------------------------------------
 % Row 2
 %------------------------------------------------
-\Tile{0*\S}{3*\S}{cGray1}{\StripeH{cGray1}{cPurple1}}
-\Tile{1*\S}{3*\S}{cBrown2}{\StripeHV{brown!40!white}{cBrown22}}
-\Tile{2*\S}{3*\S}{cGreen3}{\TriDown{cGreen3}{green11}}
-\Tile{3*\S}{3*\S}{cBrown4}{\DonutC{cBrown4}{khaki!50!white}{cBrown11}}
-\Tile{4*\S}{3*\S}{cBlue5!70!gray}{\StripeVtwoI{cBlue55}{cBlue44}}
-\Tile{5*\S}{3*\S}{cBrown3}{\DiagLR{cBrown5}{cBrown3}}
-\Tile{6*\S}{3*\S}{cBlue3}{\StripeHII{cBlue3}{cBlue1}}
+\Tile{0*\S}{3*\S}{cGray1}{\CircleCC{cGray1}{cPurple1}}
+\Tile{1*\S}{3*\S}{cOrange1}{\CircleCC{cOrange1}{cOrange33}}
+\Tile{2*\S}{3*\S}{cGreen3}{\CircleCCC{cGreen3}{green11}}
+\Tile{3*\S}{3*\S}{cBrown4}{\CircleC{cBrown4}{khaki!50!white}}
+\Tile{4*\S}{3*\S}{cBlue4}{\CircleCC{cBlue4}{blue1}}
+\Tile{5*\S}{3*\S}{rose1}{\CircleC{rose1}{rose2}}
+\Tile{6*\S}{3*\S}{cBlue5}{\CircleCCC{cBlue5}{cBlue3}}
 \Tile{7*\S}{3*\S}{khaki!45}{\CircleCC{khaki1}{olive1}}
 
 %------------------------------------------------
 % Row 3
 %------------------------------------------------
-\Tile{0*\S}{2*\S}{cBrown2}{\HalfHI{cBrown2}{cBrown3}}
-\Tile{1*\S}{2*\S}{cBlue4}{\TriDown{cBlue4}{cBlue3}}
-\Tile{2*\S}{2*\S}{rose1}{\CircleC{rose1}{rose2}}
+\Tile{0*\S}{2*\S}{cBrown2}{\StripeH{cBrown2}{cBrown11}}
+\Tile{1*\S}{2*\S}{cBlue4}{\StripeHV{cBlue4}{cBlue3}}
+\Tile{2*\S}{2*\S}{rose1}{\StripeHtwoI{rose1}{rose2}}
 \Tile{3*\S}{2*\S}{cGreen3}{\FourQ{cGreen3}{cGreen4}}
-\Tile{4*\S}{2*\S}{cPurple2}{\StripeHI{cPurple2}{cPurple44}}
-\Tile{5*\S}{2*\S}{cBlue5}{\CircleCCC{cBlue5}{cBlue3}}
-\Tile{6*\S}{2*\S}{cOrange2!75}{\DiagRL{cOrange2!75}{cOrange4}}
-\Tile{7*\S}{2*\S}{cBrown5}{\StripeV{cBrown5}{cBrown44}}
+\Tile{4*\S}{2*\S}{cPurple2}{\foreach \i in {0,2,4,6}{\fill[cPurple44] (0,\i/8) rectangle (1,{(\i+1)/8});}}
+\Tile{5*\S}{2*\S}{cBlue5}{\foreach \i in {0,2,4,6}{\fill[cBlue3] (\i/8,0) rectangle ({(\i+1)/8},1);}}
+\Tile{6*\S}{2*\S}{cOrange2!75}{\foreach \i in {0,2,...,10}{\fill[cOrange1] (0,\i/12) rectangle (1,{(\i+1)/12});}}
+\Tile{7*\S}{2*\S}{cBrown5}{\foreach \i in {0,1,2,3}{\foreach \j in {0,1,2,3}{\begin{scope}[shift={(\i/4,\j/4)},scale=0.25]\FourQ{cBrown5}{cBrown44}\end{scope}}}}
 
 %------------------------------------------------
 % Row 4
 %------------------------------------------------
 \Tile{0*\S}{1*\S}{cBrown4!55}{\SquareC{cBrown4!55}{cBrown4}}
-\Tile{1*\S}{1*\S}{cBlue1}{\DiagRL{cBlue11}{cBlue2!50}}
-\Tile{2*\S}{1*\S}{cGreen2!55!gray}{\HalfH{cGreen2!55!gray}{cGreen2!35}}
+\Tile{1*\S}{1*\S}{cBlue1}{\DiagRL{cBlue11}{cBlue2!50}\CircleC{cBlue1}{cBlue4}}
+\Tile{2*\S}{1*\S}{cGreen2!55!gray}{\HalfH{cGreen2!55!gray}{cGreen2!35}\SquareC{cGreen2}{cGreen1}}
 \Tile{3*\S}{1*\S}{cBlue3!80}{\CircleC{cBlue3!80}{cBlue4!70}}
-\Tile{4*\S}{1*\S}{cBrown5!80}{\TriUp{cBrown5!80}{cBrown3}}
-\Tile{5*\S}{1*\S}{cGreen5}{\HalfV{cGreen1}{cGreen5}}
-\Tile{6*\S}{1*\S}{cPurple4}{\StripeVtwoI{cPurple4}{cPurple3}}
-\Tile{7*\S}{1*\S}{cBlue3}{\StripeHIII{cBlue3}{cBlue1}}
+\Tile{4*\S}{1*\S}{cBrown4}{\DonutC{cBrown4}{khaki!50!white}{cBrown11}}
+\Tile{5*\S}{1*\S}{cGreen5}{\HalfV{cGreen1}{cGreen5}\CircleCC{cGreen5}{green11}}
+\Tile{6*\S}{1*\S}{cPurple4}{\StripeVtwoI{cPurple4}{cPurple3}\CircleC{cPurple4}{cPurple1}}
+\Tile{7*\S}{1*\S}{cBlue3}{\StripeHIII{cBlue3}{cBlue1}\SquareC{cBlue3}{cBlue4}}
 %------------------------------------------------
 % Red 5 (gray row)
 %------------------------------------------------
-\Tile{0*\S}{0*\S}{cGray1}{\SquareC{cGray1}{cGray3}}
+\Tile{0*\S}{0*\S}{cGray1}{}
 \Tile{1*\S}{0*\S}{cGray4}{}
 \Tile{2*\S}{0*\S}{cGray5}{}
 \Tile{3*\S}{0*\S}{cGray2}{}
@@ -7832,7 +7840,7 @@ Visual diagnostics expose those internal perturbations before deployment. Quanti
 
 Sparsity diagnostics identify candidate layers for sparse execution. The layer-wise schematic in @fig-sparse-heat-map spans convolutional, fully connected, and transformer layer types and is not a measurement from one model or pruning run. Its rows illustrate how a pruning policy might distribute zeros unevenly across architectural blocks. A real diagnostic would pair each layer's density with its storage format and target-kernel profile to determine whether those zeros reduce memory traffic or execution time. Graph viewers and sparsity inspection tools help locate the affected tensors; profiling establishes the deployment benefit.
 
-::: {#fig-sparse-heat-map fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Layer-Wise Sparsity Distribution**: This schematic combines several layer types to illustrate non-uniform parameter removal. Darker tiles indicate more zero-valued weights; their shade establishes neither task redundancy nor a runtime benefit." fig-alt="Schematic heatmap of convolutional, fully connected, attention, and MLP layer types with weight matrix blocks. Darker regions indicate higher sparsity where more weights have been removed. Lighter regions show retained weights."}
+::: {#fig-sparse-heat-map fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Layer-Wise Sparsity Distribution**: This schematic combines several layer types to illustrate non-uniform parameter removal. Each row is one layer type, and each column is one block of that layer's weight matrix. Darker tiles indicate a greater fraction of zero-valued weights within a block; their shade establishes neither task redundancy nor a runtime benefit." fig-alt="Schematic heatmap of convolutional, fully connected, attention, and MLP layer types with weight matrix blocks. Darker regions indicate higher sparsity where more weights have been removed. Lighter regions show retained weights."}
 
 ```{.tikz}
 \begin{tikzpicture}[x=13mm,y=13mm,line join=round,font=\sffamily\footnotesize]
@@ -8109,7 +8117,7 @@ node[align=left,anchor=west]{\textit{\color{black!50}Transformer layers:}\\
 
 :::
 
-The diagnostic value is the nonuniformity, not the exact shade of any one cell. Greater sparsity in later layers shows where the policy removed weights; it does not establish that those representations were redundant. Compare task quality after removing weights from a candidate layer and after recovery training, including performance on important input slices. Early-layer sparsity warrants the same checks because damaging feature extraction can propagate through subsequent layers. Only those comparisons can establish whether the observed removal pattern preserves required behavior. Each density also has a machine reading, because a layer whose zeros never cross the storage and execution break-even of @sec-model-compression-sparse-break-even-7e4a saves neither bytes nor time, however dark its tile.
+The diagnostic value is the nonuniformity, not the exact shade of any one cell. Greater sparsity in the fully connected layers shows where the policy removed the most weights; it does not establish that those representations were redundant. Compare task quality after removing weights from a candidate layer and after recovery training, including performance on important input slices. Early-layer sparsity warrants the same checks because damaging feature extraction can propagate through subsequent layers. Only those comparisons can establish whether the observed removal pattern preserves required behavior. Each density also has a machine reading, because a layer whose zeros never cross the storage and execution break-even of @sec-model-compression-sparse-break-even-7e4a saves neither bytes nor time, however dark its tile.
 
 ::: {#chk-model-compression-deployment-evidence .callout-checkpoint title="From compression claim to deployment evidence"}
 

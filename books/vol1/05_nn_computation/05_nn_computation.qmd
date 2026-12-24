@@ -215,13 +215,13 @@ Two of those stages leave per-parameter values behind. The backward pass produce
 
 The iron law of ML systems (principle \ref{pri-iron-law}) charges each stage for the bytes it moves, the operations it performs, and its fixed overhead, and @tbl-nn-computation-stage-costs shows how differently the five stages spend those terms. The loss costs almost nothing, yet it is the only signal training receives; the update does little arithmetic but touches every parameter; the backward pass cannot run without the activations (the intermediate values each layer produces) that the forward pass left behind. Training repeats the first four stages for each batch and serving repeats only the first, and that asymmetry produces the chapter's central result, the gap between what training and inference must hold in memory.
 
-| **Stage**         | **Work**                                                                            | **Data moved**                                                   | **State left behind**                     | **Usually dominant cost**                   |
-|:------------------|:------------------------------------------------------------------------------------|:-----------------------------------------------------------------|:------------------------------------------|:--------------------------------------------|
-| **Forward pass**  | One MAC per weight per example (`{python} MNISTInference.total_macs_str` per digit) | Every weight read; each layer's activations written and read     | Activations, kept until the backward pass | Bytes at small batch, operations at large   |
-| **Loss**          | A few operations per class                                                          | `{python} MNISTInference.classes_initial_str` scores per example | One number per batch                      | Negligible                                  |
-| **Backward pass** | Up to twice the forward pass                                                        | Weights and saved activations read; gradients written            | Gradients                                 | Operations or bytes, as in the forward pass |
-| **Update**        | A few operations per parameter                                                      | Every weight, gradient, and optimizer value read and written     | Optimizer state                           | Bytes                                       |
-| **Serving**       | The forward pass alone                                                              | Weights plus two short-lived activation buffers                  | Nothing beyond the weights                | Bytes and fixed overhead at small batch     |
+| **Stage**         | **Work**                                                                            | **Data moved**                                                                 | **State left behind**                     | **Usually dominant cost**                   |
+|:------------------|:------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------|:------------------------------------------|:--------------------------------------------|
+| **Forward pass**  | One MAC per weight per example (`{python} MNISTInference.total_macs_str` per digit) | Every weight read; each layer's activations written and read                   | Activations, kept until the backward pass | Bytes at small batch, operations at large   |
+| **Loss**          | A few operations per class                                                          | `{python} MNISTInference.classes_initial_str` scores and one label per example | One number per batch                      | Negligible                                  |
+| **Backward pass** | Up to twice the forward pass                                                        | Weights and saved activations read; gradients written                          | Gradients                                 | Operations or bytes, as in the forward pass |
+| **Update**        | A few operations per parameter                                                      | Every weight and optimizer value read and written; every gradient read         | Optimizer state                           | Bytes                                       |
+| **Serving**       | The forward pass alone                                                              | Weights plus two short-lived activation buffers                                | Nothing beyond the weights                | Bytes and fixed overhead at small batch     |
 
 : **Where Each Stage Spends Its Budget**: Work, data movement, and retained state for the five stages in the life of a model, for the running `{python} MNISTInference.arch_dash_str` network. Training repeats the first four stages for every batch, while serving runs only the forward pass. Later sections derive each row, and the summary returns to the table. {#tbl-nn-computation-stage-costs tbl-colwidths="[14,24,24,19,19]"}
 
@@ -275,7 +275,7 @@ To test whether a `{python} MNISTInference.image_math` image contains a particul
 
 @Fig-bio-nn2ai-nn sets the biological cell and its mathematical counterpart side by side. The left panel draws a biological cell, with branching dendrites that receive signals, a cell body that holds the nucleus, and an axon that carries the output away. The right panel draws the mathematical model. Its inputs $\LayerInputComponent_1$, $\LayerInputComponent_2$, and onward, plus a constant input of one that carries the bias, flow along weighted edges into a node. The node first forms a linear sum $\NeuronPreactivation$ and then applies an activation function $\ActivationFunction$ to emit the output $\NetworkOutput$. The column of labels between the panels pairs each biological structure with its arithmetic counterpart: dendrites with inputs, synapses with weights, the soma (cell body) with the linear sum, and axon firing with the activation.
 
-::: {#fig-bio-nn2ai-nn fig-env="figure" fig-pos="htb" fig-cap="**Biological-to-Artificial Neuron Mapping**: Each biological structure on the left has an arithmetic counterpart on the right. Read the mapping as an abstraction rather than a resemblance claim, since it keeps only what reduces to arithmetic and discards the electrochemistry that produced the behavior." fig-alt="Side-by-side comparison of biological neuron and artificial neuron. Left shows biological cell with dendrites, cell body, and axon. Right shows mathematical model with inputs x, including a constant input x0 equal to 1 whose edge carries the bias b, weights w, a linear-function node, an activation function, and output. A column of label pairs between the panels maps dendrites to inputs, synapses to weights, soma to the linear function, and axon firing to the activation."}
+::: {#fig-bio-nn2ai-nn fig-env="figure" fig-pos="htb" fig-cap="**Biological-to-Artificial Neuron Mapping**: The center column pairs selected biological structures and functions with their arithmetic counterparts. Read the mapping as an abstraction rather than a resemblance claim, since it keeps only what reduces to arithmetic and discards the electrochemistry that produced the behavior." fig-alt="Side-by-side comparison of biological neuron and artificial neuron. Left shows biological cell with dendrites, cell body, and axon. Right shows mathematical model with inputs x, including a constant input x0 equal to 1 whose edge carries the bias b, weights w, a linear-function node, an activation function, and output. A column of label pairs between the panels maps dendrites to inputs, synapses to weights, soma to the linear function, and axon firing to the activation."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily\footnotesize]
@@ -787,7 +787,7 @@ node[below,pos=0.7]{\textbf{Output}};
 Read from left to right, the right panel of @fig-bio-nn2ai-nn carries one signal through four stages, and each stage takes its name from one label pair in the column between the panels:
 
 1. **Input Reception** (Dendrites → $\LayerInputComponent_1, \LayerInputComponent_2, \dots, \LayerInputComponent_n$): The column of circles on the left of the panel is the vector of input features $\InputFeatureVector$ that the artificial neuron receives. In MNIST digit recognition, these represent pixel intensities. The dendrite analogy captures reception of many signals without claiming biological equivalence\index{Biological neuron!analogy limits}.
-2. **Weighted Modulation** (Synapses → $\ModelWeight_1, \ModelWeight_2, \dots, \ModelWeight_n$)\index{Weights!learnable parameters}: Each input is multiplied by a learnable weight $\ModelWeight_i$, just as synaptic strengths modulate biological signals. These weights act as "gain" controls, determining how much influence each feature has on the final decision. A bias term $\NeuronBias$ (shown as the top input $\LayerInputComponent_0 = 1$ in @fig-bio-nn2ai-nn) shifts the activation threshold. Across a network, learned behavior is distributed over many such parameters rather than stored in one weight.
+2. **Weighted Modulation** (Synapses → $\ModelWeight_1, \ModelWeight_2, \dots, \ModelWeight_n$)\index{Weights!learnable parameters}: Each input is multiplied by a learnable weight $\ModelWeight_i$, just as synaptic strengths modulate biological signals. These weights act as "gain" controls, determining how much influence each feature has on the final decision. The bias term $\NeuronBias$ weights the edge from the constant input $\LayerInputComponent_0 = 1$ in @fig-bio-nn2ai-nn and shifts the activation threshold. Across a network, learned behavior is distributed over many such parameters rather than stored in one weight.
 3. **Signal Aggregation** (Cell Body → Linear Function $\NeuronPreactivation$)\index{Bias!signal aggregation}: The left half of the split node, labeled $\NeuronPreactivation$, integrates the weighted signals, producing a single scalar value $\NeuronPreactivation= \sum (\LayerInputComponent_i \cdot \ModelWeight_i) + \NeuronBias$. This mirrors how a biological cell body sums incoming electrochemical signals to determine whether the neuron has received enough evidence for a particular pattern.
 4. **Nonlinear Activation** (Axon → Activation Function $\ActivationFunction$)\index{Activation function!nonlinear transformation}: In the right half of the node, labeled $\ActivationFunction$, the aggregated signal passes through an activation function $\ActivationFunction(\NeuronPreactivation)$ and leaves along the output arrow, producing the activation output $\NeuronActivation= \ActivationFunction(\NeuronPreactivation)$, the same quantity the figure labels as the output $\NetworkOutput$. This mirrors the axon's all-or-nothing firing decision, since the nonlinearity determines whether the neuron "fires" a signal to the next layer. Unlike the biological case, $\ActivationFunction$ can produce graded outputs (ReLU, for example, passes positive values through and zeroes negatives), but the principle of thresholding followed by propagation is the same.
 
@@ -915,7 +915,7 @@ $$ \PredictedOutputComponent_j = \ActivationFunction(\NeuronPreactivation_j) = \
 
 In @fig-nonlinear, a network without activation functions is constrained to a straight decision boundary (left panel) that misclassifies overlapping point clusters, whereas nonlinear activations allow curved boundaries (right panel) that separate the two classes cleanly. The plot illustrates representational capacity rather than an optimization guarantee; training dynamics and sample coverage still govern whether optimization finds that boundary.
 
-::: {#fig-nonlinear fig-env="figure" fig-pos="htb" fig-cap="**Linear vs. Nonlinear Decision Boundaries**: Two scatter plots compare the decision boundary a network draws on the same points with and without an activation function." fig-alt="Two scatter plots side by side. Left plot shows cyan and green points with straight red line failing to separate them, labeled NN without activation function. Right plot shows same points with curved red decision boundary successfully separating classes, labeled NN with activation function."}
+::: {#fig-nonlinear fig-env="figure" fig-pos="htb" fig-cap="**Linear vs. Nonlinear Decision Boundaries**: Blue and green dots mark two classes, and the red line is the decision boundary. Without an activation function (left), the boundary is straight and leaves points of both classes on the wrong side. With one (right), the boundary can curve and separates the same points." fig-alt="Two scatter plots side by side. Left plot shows cyan and green points with straight red line failing to separate them, labeled NN without activation function. Right plot shows same points with curved red decision boundary successfully separating classes, labeled NN with activation function."}
 
 ```{.tikz}
 \scalebox{0.75}{
@@ -1335,7 +1335,7 @@ Neurons run side by side in layers\index{Neural network!layers}\index{Layer!orga
 
 In the feedforward schematic of @fig-layers, the task fixes only the two ends. The input layer's width matches the four input features and the output layer's width matches the two predictions. The hidden layers between them can widen and narrow freely, which is why hidden width is a design decision rather than a property of the data. Each hidden layer applies a parameterized linear transformation followed by an element-wise nonlinearity, progressively constructing higher-level abstractions from raw input signals.
 
-::: {#fig-layers fig-env="figure" fig-pos="htb" fig-cap="**Layered Network Architecture**: Deep neural networks transform data through successive layers, enabling the extraction of increasingly complex features and patterns. Each layer applies nonlinear transformations to the outputs of the previous layer, ultimately mapping raw inputs to desired outputs." fig-alt="Neural network diagram showing a four-node input layer on the left, four hidden layers of ten, eight, twelve, and eight nodes with an ellipsis indicating more, and a two-node output layer on the right. Arrows show data flow from left to right. A brace above the hidden columns is labeled Hidden layers, with Input layer and Output layer as plain labels at the top corners."}
+::: {#fig-layers fig-env="figure" fig-pos="htb" fig-cap="**Layered Network Architecture**: Deep neural networks transform data through successive layers, enabling the extraction of increasingly complex features and patterns. Each hidden layer combines the preceding layer's outputs and applies a nonlinear activation. The output layer maps the resulting features to predictions or class scores." fig-alt="Neural network diagram showing a four-node input layer on the left, four hidden layers of ten, eight, twelve, and eight nodes with an ellipsis indicating more, and a two-node output layer on the right. Arrows show data flow from left to right. A brace above the hidden columns is labeled Hidden layers, with Input layer and Output layer as plain labels at the top corners."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily\small]
@@ -1458,7 +1458,7 @@ On the machine, a layer is one matrix multiplication over all of its neurons at 
 
 @Fig-neuron-to-machine traces the translation from neuron to machine in three steps. One neuron is a dot product of $\LayerInputWidth$ MACs. Stacking a layer's neurons and a batch of $\BatchSize$ examples (inputs processed together in one pass) turns those dot products into one matrix multiply of $\BatchSize\cdot\PreviousLayerWidth\cdot\CurrentLayerWidth$ MACs, where each neuron's input width is the previous layer's width $\PreviousLayerWidth$ and $\CurrentLayerWidth$ counts the layer's neurons (for the first MNIST layer at batch `{python} MNISTInference.batch_str`, `{python} MNISTInference.first_product_math`). The hardware executes that multiply by holding a tile of weights in an array of multiply-accumulate units while rows of inputs stream past, so each weight fetched from memory serves every example in the batch.
 
-::: {#fig-neuron-to-machine data-explore="original-v1-neuron-to-machine" data-explore-key="vol1:fig-neuron-to-machine" fig-env="figure" fig-pos="htb" fig-cap="**From Neuron to Machine**: One neuron is a dot product between an input row and a weight column. A layer applied to a batch stacks those dot products into one matrix multiply whose cost is the product of batch size, input width, and output width. On an accelerator, a tile of the weight matrix stays inside an array of multiply-accumulate units while input rows stream through, so the batch, not the neuron, sets how much arithmetic each fetched weight pays for." fig-alt="Three panels left to right. One neuron: a horizontal input bar of size 1 by d-in times a vertical weight bar of size d-in by 1, labeled a dot product of d-in MACs. One layer, one batch: matrix X of size B by d-in times W of size d-in by d-out equals Z of size B by d-out, labeled B times d-in times d-out MACs. On the machine: four input rows stream into a four-by-four grid of green multiply-accumulate cells holding a weight tile, producing Z on the right; caption says each weight is fetched once and reused by all B rows."}
+::: {#fig-neuron-to-machine data-explore="original-v1-neuron-to-machine" data-explore-key="vol1:fig-neuron-to-machine" fig-env="figure" fig-pos="htb" fig-cap="**From Neuron to Machine**: One neuron is a dot product between an input row and a weight column. A layer applied to a batch stacks those dot products into one matrix multiply whose cost is the product of batch size, input width, and output width; the diagram omits the bias and activation. On an accelerator, a tile of the weight matrix stays inside an array of multiply-accumulate units while input rows stream through, so the batch, not the neuron, sets how much arithmetic each fetched weight pays for." fig-alt="Three panels left to right. One neuron: a horizontal input bar of size 1 by d-in times a vertical weight bar of size d-in by 1, labeled a dot product of d-in MACs. One layer, one batch: matrix X of size B by d-in times W of size d-in by d-out equals Z of size B by d-out, labeled B times d-in times d-out MACs. On the machine: four input rows stream into a four-by-four grid of green multiply-accumulate cells holding a weight tile, producing Z on the right; caption says each weight is fetched once and reused by all B rows."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\sffamily\small, >=latex]
@@ -1654,7 +1654,7 @@ The canonical case studied here connects each neuron in a layer to every neuron 
 
 @Fig-connections details this dense interconnect topology on a concrete two-layer network ($3 \to 4 \to 2$ units). Layer counts in this chapter count layers of weights, not layers of units, so this network has two and the MNIST network (`{python} MNISTInference.arch_math`) has three. The figure labels every scalar weight $\NeuronConnectionWeight$ and layer bias $\NeuronBias_j$ alongside intermediate node activations. Reading the incoming edges for any single destination neuron isolates one column of the weight matrix, while evaluating all destinations in parallel forms the complete matrix-vector multiplication. The numerical values illustrate parameter placement rather than an active inference pass; the essential systems property is the matrix dimension. For layers of widths $(\LayerWidth_0, \LayerWidth_1, \LayerWidth_2)$, with $\LayerWidth_0$ the input width, the weight matrices span $\WeightMatrix^{(1)} \in \mathbb{R}^{\LayerWidth_0 \times \LayerWidth_1}$ and $\WeightMatrix^{(2)} \in \mathbb{R}^{\LayerWidth_1 \times \LayerWidth_2}$, requiring $\LayerWidth_0\LayerWidth_1+\LayerWidth_1\LayerWidth_2$ weights before biases.
 
-::: {#fig-connections fig-env="figure" fig-pos="htb" fig-cap="**Fully Connected Layers**: A two-layer network (three layers of units) connects every neuron to all neurons in the preceding layer. Labeled edges and nodes illustrate the organization of weights, biases, and activations; they are not a worked numerical forward pass." fig-alt="Network with three layers of units: three green input nodes, four blue hidden nodes, and two red output nodes. Labeled arrows show illustrative weight values on each connection. Input, hidden, and output nodes show illustrative values, and bias values are labeled at the hidden and output layers."}
+::: {#fig-connections fig-env="figure" fig-pos="htb" fig-cap="**Fully Connected Layers**: A two-layer network (three layers of units) connects every neuron to all neurons in the preceding layer. Each weight subscript gives the source unit and then the destination unit, with units counted from zero at the top of each layer. Labeled edges and nodes illustrate the organization of weights, biases, and activations; they are not a worked numerical forward pass." fig-alt="Network with three layers of units: three green input nodes, four blue hidden nodes, and two red output nodes. Labeled arrows show illustrative weight values on each connection. Input, hidden, and output nodes show illustrative values, and bias values are labeled at the hidden and output layers."}
 
 ```{.tikz}
 \scalebox{0.85}{\begin{tikzpicture}[font=\small\sffamily]
@@ -1887,7 +1887,7 @@ For the running MNIST classifier, the data format and task fix the two ends of t
 ↪ How spatial locality and weight sharing replace the parameter overhead of fully connected layers is developed as a spatial inductive bias in @sec-network-architectures-cnns-spatial-pattern-processing-5b8d.
 :::
 
-::: {#fig-mnist-topology-1 fig-env="figure" fig-pos="htb" fig-cap="**MNIST Network Topology**: Both panels draw the same network; only the form of the input changes, from a two-dimensional image in panel (a) to the flattened vector the input layer actually receives in panel (b)." fig-alt="Two panels showing MNIST digit recognition. Panel a: a digit 7 image labeled `{python} MNISTInference.image_width_str` px by `{python} MNISTInference.image_height_str` px beside a column of input-layer circles fully connected to `{python} MNISTInference.out_dim_str` output nodes, one marked 1 and the rest marked 0. Panel b: the same network with the image flattened into a `{python} MNISTInference.pixels_str`-element pixel vector that an arrow feeds into the input layer."}
+::: {#fig-mnist-topology-1 fig-env="figure" fig-pos="htb" fig-cap="**MNIST Network Topology**: Both panels draw the same network, with the hidden layers omitted and only a subset of the input units shown; only the form of the input changes, from a two-dimensional image in panel (a) to the flattened vector the input layer actually receives in panel (b)." fig-alt="Two panels showing MNIST digit recognition. Panel a: a digit 7 image labeled `{python} MNISTInference.image_width_str` px by `{python} MNISTInference.image_height_str` px beside a column of input-layer circles fully connected to `{python} MNISTInference.out_dim_str` output nodes, one marked 1 and the rest marked 0. Panel b: the same network with the image flattened into a `{python} MNISTInference.pixels_str`-element pixel vector that an arrow feeds into the input layer."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily]
@@ -2486,7 +2486,7 @@ $$ \Parameters = \sum_{\LayerIndex=1}^{\LayerCount} (\PreviousLayerWidth + 1)\,\
 
 When every hidden layer has the same width $\HiddenDimension$, the sums collapse. Parameters and operations grow as $\LayerCount\HiddenDimension^2$, linear in depth and quadratic in width, while retained activations grow as $\BatchSize\LayerCount\HiddenDimension$, linear in both. @Fig-depth-width-scaling plots the two sweeps on the running network's input and output widths. Holding the network at two hidden layers and doubling their width from `{python} DepthWidthCost.width_lo_str` to `{python} DepthWidthCost.width_hi_str` multiplies MACs per example by `{python} DepthWidthCost.width_double_mult_str`, short of four because the input and output matrices grow only linearly with width. Holding the width at `{python} DepthWidthCost.fixed_width_str` and doubling depth from `{python} DepthWidthCost.depth_lo_str` to `{python} DepthWidthCost.depth_hi_str` hidden layers multiplies MACs by `{python} DepthWidthCost.depth_double_mult_str` and retained activations by `{python} DepthWidthCost.retained_double_mult_str`.
 
-::: {#fig-depth-width-scaling fig-env="figure" fig-pos="htb" fig-cap="**Width Costs Quadratically, Depth Costs Linearly**: Forward multiply-accumulate operations (MACs) per example for fully connected networks on the MNIST input (`{python} DepthWidthCost.input_width_str`) and output (`{python} DepthWidthCost.output_width_str`) widths. Left: `{python} DepthWidthCost.hidden_layers_word_str` hidden layers whose shared width sweeps from `{python} DepthWidthCost.first_width_str` to `{python} DepthWidthCost.width_hi_str` on log-log axes; once the hidden-to-hidden matrix dominates, the curve follows the dashed slope-two guide, and the running `{python} MNISTInference.arch_dash_str` network sits near the narrow end. Right: hidden width fixed at `{python} DepthWidthCost.fixed_width_str` while depth sweeps from `{python} DepthWidthCost.first_depth_str` to `{python} DepthWidthCost.depth_hi_str` hidden layers; MACs per example (left axis) and activations retained per example for training (right axis) both rise in a straight line." fig-alt="Two panels. Left: log-log plot of MACs per example against hidden width from `{python} DepthWidthCost.first_width_str` to `{python} DepthWidthCost.last_width_plain_str`, a blue curve that steepens toward a dashed slope-two reference line, with a red marker for the MNIST `{python} MNISTInference.arch_dash_str` network near the left end. Right: linear plot against number of hidden layers from `{python} DepthWidthCost.first_depth_str` to `{python} DepthWidthCost.depth_hi_str` at width `{python} DepthWidthCost.fixed_width_str`, with a blue line of MACs per example in millions on the left axis and an orange dashed line of retained activation values per example in thousands on the right axis, both straight."}
+::: {#fig-depth-width-scaling fig-env="figure" fig-pos="htb" fig-cap="**Width Costs Quadratically, Depth Costs Linearly**: Forward multiply-accumulate operations (MACs) per example for fully connected networks on the MNIST input (`{python} DepthWidthCost.input_width_str`) and output (`{python} DepthWidthCost.output_width_str`) widths. Left: `{python} DepthWidthCost.hidden_layers_word_str` hidden layers whose shared width sweeps from `{python} DepthWidthCost.first_width_str` to `{python} DepthWidthCost.width_hi_str` on log-log axes; as the hidden-to-hidden matrix comes to dominate, the curve steepens toward the slope of the dashed slope-two guide, and the running `{python} MNISTInference.arch_dash_str` network sits near the narrow end. Right: hidden width fixed at `{python} DepthWidthCost.fixed_width_str` while depth sweeps from `{python} DepthWidthCost.first_depth_str` to `{python} DepthWidthCost.depth_hi_str` hidden layers; MACs per example (left axis) and activations retained per example for training (right axis) both rise in a straight line." fig-alt="Two panels. Left: log-log plot of MACs per example against hidden width from `{python} DepthWidthCost.first_width_str` to `{python} DepthWidthCost.last_width_plain_str`, a blue curve that steepens toward a dashed slope-two reference line, with a red marker for the MNIST `{python} MNISTInference.arch_dash_str` network near the left end. Right: linear plot against number of hidden layers from `{python} DepthWidthCost.first_depth_str` to `{python} DepthWidthCost.depth_hi_str` at width `{python} DepthWidthCost.fixed_width_str`, with a blue line of MACs per example in millions on the left axis and an orange dashed line of retained activation values per example in thousands on the right axis, both straight."}
 
 ```{python}
 #| echo: false
@@ -2975,7 +2975,7 @@ For a network with $\LayerCount$ layers, the complete forward propagation proces
 $$ \ActivationMatrix^{(\LayerCount)} = \ActivationFunction^{(\LayerCount)}\!\Big(\cdots \ActivationFunction^{(2)}\!\Big(\ActivationFunction^{(1)}(\LayerInputMatrix\WeightMatrix^{(1)} + \BiasVector^{(1)})\WeightMatrix^{(2)} + \BiasVector^{(2)}\Big)\cdots \WeightMatrix^{(\LayerCount)} + \BiasVector^{(\LayerCount)}\Big) $$ {#eq-forward-composition}
 
 ::: {.column-margin}
-![](images/svg/nn_computation_matmul_dominance.svg){width="100%" fig-alt="Horizontal bar of the forward-pass floating-point budget. An orange segment labeled MatMul over `{python} MatmulFlopShare.matmul_floor_pct_str` fills nearly the entire bar; a hairline gray sliver at the right end, marked by a leader, is labeled element-wise under `{python} MatmulFlopShare.elementwise_ceiling_pct_str`."}
+![](images/svg/nn_computation_matmul_dominance.svg){width="100%" fig-alt="Horizontal bar of the forward-pass floating-point budget. An orange segment labeled MatMul over `{python} MatmulFlopShare.matmul_floor_pct_str` fills nearly the entire bar; a hairline gray sliver at the right end, marked by a leader, is labeled other operations under `{python} MatmulFlopShare.elementwise_ceiling_pct_str`."}
 
 *Matrix multiplication is over `{python} MatmulFlopShare.matmul_floor_pct_str` of this network's forward-pass operations.*
 :::
@@ -3234,7 +3234,7 @@ class MnistFlopsCalc:
 | **Layer 3** | Bias + Softmax |                             `{python} MNISTInference.batch_output_math`                             |              ~`{python} MnistFlopsCalc.l3_bias_str` (simplified)               |
 | **Total**   |                |                                                                                                     |               **~`{python} MnistFlopsCalc.total_mops_str` MOp**                |
 
-: **MNIST Forward Pass Operation Count by Layer**: Operation-equivalent breakdown for a single forward pass through the `{python} MNISTInference.arch_dash_str` network at batch size `{python} MnistFlopsCalc.batch_size_str`. Matrix multiplication rows are FLOPs; bias, ReLU, and softmax rows are elementwise operations included to show their negligible contribution. Layer 1's matrix multiply dominates because it multiplies the 784-dimensional input against the widest weight matrix; bias and activation operations contribute under `{python} MatmulFlopShare.elementwise_ceiling_pct_str` of the total. {#tbl-nn-computation-mnist-flops tbl-colwidths="[14,20,27,39]"}
+: **MNIST Forward Pass Operation Count by Layer**: Operation-equivalent breakdown for a single forward pass through the `{python} MNISTInference.arch_dash_str` network at batch size `{python} MnistFlopsCalc.batch_size_str`. Matrix multiplication rows are FLOPs; the remaining rows count bias additions, ReLU comparisons, and softmax, and are included to show their negligible contribution. Softmax normalizes across each whole row of scores and is simplified here to one operation per output value. Layer 1's matrix multiply dominates because it multiplies the 784-dimensional input against the widest weight matrix; bias and activation operations contribute under `{python} MatmulFlopShare.elementwise_ceiling_pct_str` of the total. {#tbl-nn-computation-mnist-flops tbl-colwidths="[14,20,27,39]"}
 
 ```{=latex}
 \endgroup
@@ -3330,7 +3330,7 @@ For a single digit image, the network outputs a probability distribution over th
 
 The cross-entropy loss for this example is defined in @eq-cross-entropy:
 `{python} MNISTInference.cross_entropy_math` {#eq-cross-entropy}
-where $\PredictedOutputComponent_j$ represents the network's predicted probability for digit $\ClassIndex$. Because $\LabelVector$ is one-hot, this simplifies to @eq-cross-entropy-simplified:
+where $\PredictedOutputComponent_j$ represents the network's predicted probability for the class at position $\ClassIndex$ in the output vector. The positions follow the order of the digit labels, beginning with digit zero in the first position. Because $\LabelVector$ is one-hot, this simplifies to @eq-cross-entropy-simplified:
 $$ \LossFunction(\PredictedOutput, \LabelVector) = -\log(\CorrectClassProbability) $$ {#eq-cross-entropy-simplified}
 where $\CorrectClassIndex$ is the index of the correct class. The loss therefore depends only on the predicted probability for the correct digit; the network is penalized based on how confident it is in the right answer.
 
@@ -4274,7 +4274,7 @@ class ParameterGrowth:
 
 The running network has `{python} MnistFlopsCalc.total_params_str`. @Fig-parameter-growth plots the parameter counts of `{python} ParameterGrowth.model_count_str` notable models published since 1950. Until about 2010 the count doubled roughly every `{python} ParameterGrowth.early_doubling_str` months; after 2010, as deep learning took hold, it doubled about every `{python} ParameterGrowth.late_doubling_str` months, and the largest models now hold more than a trillion parameters. Every dense parameter carries the same three obligations as the running network's weights (it is stored, read on every forward pass, and updated during training), so the per-parameter bookkeeping counted for a small digit classifier is the arithmetic that sets the memory and bandwidth budgets of the models in later chapters. The parameter climb parallels the growth in training compute traced in @sec-introduction-efficiency-framework-8dd4.
 
-::: {#fig-parameter-growth fig-env="figure" fig-pos="htb" fig-cap="**Parameter Counts of Notable Models, 1950 to the Present**: Each point plots the total stored parameter count of one notable model (counting all subnetworks in mixture-of-experts architectures, which activate only a subset per input), colored by domain, against publication date on a logarithmic axis. Dashed lines are least-squares fits before and after 2010; the steeper second segment coincides with the rise of deep learning. Data from @epochai2026notable." fig-alt="Scatter plot of parameter counts on a logarithmic axis from about 10 to above 1 trillion against publication dates from 1950 to 2026. Gray, blue, green, and red points mark other, vision, games, and language models. A shallow dashed fit from 1950 to 2010 is labeled with its doubling time, and a steeper dashed fit from 2010 onward rises through dense clusters of red language models above 100 billion. Perceptron Mark I, LeNet-5, AlexNet, GPT-3, PaLM, and Kimi K2 are labeled."}
+::: {#fig-parameter-growth fig-env="figure" fig-pos="htb" fig-cap="**Parameter Counts of Notable Models, 1950 to the Present**: Each point plots the total stored parameter count of one notable model (counting all subnetworks in mixture-of-experts architectures, which activate only a subset per input), colored by domain, against publication date, with parameter count on a logarithmic axis. Dashed lines are least-squares fits before and after 2010; the steeper second segment coincides with the rise of deep learning. Data from @epochai2026notable." fig-alt="Scatter plot of parameter counts on a logarithmic axis from about 10 to above 1 trillion against publication dates from 1950 to 2026. Gray, blue, green, and red points mark other, vision, games, and language models. A shallow dashed fit from 1950 to 2010 is labeled with its doubling time, and a steeper dashed fit from 2010 onward rises through dense clusters of red language models above 100 billion. Perceptron Mark I, LeNet-5, AlexNet, GPT-3, PaLM, and Kimi K2 are labeled."}
 
 ```{python}
 #| echo: false
@@ -4305,11 +4305,12 @@ for _lo, _hi, _sl, _ic in (
 ):
     _xx = np.linspace(_lo, _hi, 50)
     ax.plot(_xx, 10 ** (_sl * _xx + _ic), "--", color=COLORS["primary"], lw=1.2)
-ax.text(
-    1968,
-    10 ** (_G.early_slope * 1968 + _G.early_intercept) * 10,
+ax.annotate(
     f"{_G.early_doubling_str}-month doubling",
+    xy=(1968.25, 10 ** (_G.early_slope * 1968.25 + _G.early_intercept)),
+    xytext=(1963, 6e3),
     ha="center",
+    arrowprops=dict(arrowstyle="->", color=COLORS["primary"], lw=0.8, relpos=(0.76, 0.5), mutation_scale=7),
     bbox=dict(facecolor="white", alpha=0.9, edgecolor="none", pad=0.4),
     zorder=6,
 )
@@ -4317,10 +4318,10 @@ _y_late = 10 ** (_G.late_slope * 2011.5 + _G.late_intercept)
 ax.annotate(
     f"{_G.late_doubling_str}-month doubling",
     xy=(2011.5, _y_late),
-    xytext=(2018.5, 4e2),
+    xytext=(2018.5, 1e2),
     ha="center",
     color=COLORS["primary"],
-    arrowprops=dict(arrowstyle="->", color=COLORS["primary"], lw=0.8),
+    arrowprops=dict(arrowstyle="->", color=COLORS["primary"], lw=0.8, relpos=(0.3, 0.5), connectionstyle="arc3,rad=0.09", mutation_scale=7),
     bbox=dict(facecolor="white", alpha=0.92, edgecolor="none", pad=0.3),
     zorder=6,
 )
@@ -4328,7 +4329,7 @@ _pmarks = {
     "Perceptron Mark I": ("Perceptron Mark I", (40, -34), "left"),
     "LeNet-5": ("LeNet-5", (22, -38), "right"),
     "AlexNet": ("AlexNet", (-16, 8), "right"),
-    "GPT-3 175B (davinci)": ("GPT-3 175B", (-22, -16), "right"),
+    "GPT-3 175B (davinci)": ("GPT-3 175B", (-65, -3), "right"),
     "PaLM (540B)": ("PaLM", (-26, -6), "right"),
     "Kimi K2": ("Kimi K2", (-14, 12), "right"),
 }
@@ -4501,7 +4502,7 @@ The MNIST running example and the GPT-2 lighthouse show how model scale changes 
 
 :::
 
-@Fig-model-bytes-tiers sets the three footprints against the memory that would hold them. Each dashed line marks the capacity of a larger, slower memory tier, from a microcontroller's on-chip SRAM to an accelerator's L2 cache and its high-bandwidth memory (HBM), and each tier to the right sits farther from the arithmetic.
+@Fig-model-bytes-tiers sets the three footprints against the memory that would hold them. The dashed lines mark the capacities of a microcontroller's on-chip SRAM and an accelerator's L2 cache and high-bandwidth memory (HBM). Comparing each footprint with these capacities shows which memories can hold the corresponding model state.
 
 ::: {.column-margin .margin-pointer}
 ↪ Why weights, gradients, and two Adam moments come to `{python} MnistTrainingMemoryCalc.state_bytes_per_param_str` bytes per parameter, in plain FP32 and in the mixed-precision recipe alike, is developed in @sec-model-training-optimization-algorithm-system-implications-f9f2.
@@ -4822,7 +4823,7 @@ The training memory estimate of @sec-neural-computation-memory-training-vs-infer
 
 A training job chooses a fixed batch of `{python} MnistTrainingMemoryCalc.batch_size_str` or `{python} MnistTrainingMemoryCalc.large_batch_size_str` images to keep an accelerator full and runs both passes of the graph, whereas an online digit-recognition service must run the forward pass alone on whatever requests arrive within its latency window\index{Training vs. inference!operational differences}\index{Inference!forward pass only}. In @fig-training-vs-inference, training couples large, uniform batches with a bidirectional loop in which output errors trigger a reverse gradient pass and update; inference executes a strictly unidirectional forward pass over smaller, variable batches without backward state retention. Even though the underlying network weights are identical, the execution graph changes: training-only regularizers such as dropout are stripped away, and adjacent matrix operations and activations can be fused or quantized (stored in fewer bits) into specialized serving kernels.
 
-::: {#fig-training-vs-inference fig-env="figure" fig-pos="htb" fig-cap="**Inference vs. Training Flow**: Both flows run the same fully connected network; the batch outlines (dashed and varied for inference, solid and uniform for training) mark the two operating regimes." fig-alt="Two parallel diagrams comparing inference and training. Both show stacked rectangles representing batches feeding into network layers and output nodes. Inference section shows smaller varied batch sizes with dashed outlines. Training section shows larger fixed batches with solid outlines. Network architecture identical in both with fully connected layers."}
+::: {#fig-training-vs-inference fig-env="figure" fig-pos="htb" fig-cap="**Inference vs. Training Flow**: Both flows run the same fully connected network. Training (top) processes large, uniform batches, and the error between each prediction and its true label drives a backward pass. Inference (bottom) runs only the forward pass on smaller batches of varying size, drawn with dashed outlines." fig-alt="Two parallel diagrams comparing inference and training. Both show stacked rectangles representing batches feeding into network layers and output nodes. Inference section shows smaller varied batch sizes with dashed outlines. Training section shows larger fixed batches with solid outlines. Network architecture identical in both with fully connected layers."}
 
 ```{.tikz}
 \begin{tikzpicture}[line join=round,font=\sffamily]
@@ -5123,12 +5124,12 @@ class MnistInferenceResourceLocal:
 \renewcommand{\arraystretch}{1.3}
 ```
 
-| **Characteristic**     | **Training Forward Pass**                         | **Inference Forward Pass**                       |
-|:-----------------------|:--------------------------------------------------|:-------------------------------------------------|
-| **Activation Storage** | Retains values required by the backward pass      | Retains the current input and output buffers     |
-| **Memory Pattern**     | Saves or recomputes selected intermediate states  | Reuses buffers as successive layers complete     |
-| **Computational Flow** | Same matrix products; each layer input is kept    | Same matrix products; each input freed after use |
-| **Resource Profile**   | Weights, gradients, optimizer state, saved inputs | Weights plus the largest adjacent buffer pair    |
+| **Characteristic**     | **Training Forward Pass**                                     | **Inference Forward Pass**                       |
+|:-----------------------|:--------------------------------------------------------------|:-------------------------------------------------|
+| **Activation Storage** | Retains values required by the backward pass                  | Retains the current input and output buffers     |
+| **Memory Pattern**     | Saves or recomputes selected intermediate states              | Reuses buffers as successive layers complete     |
+| **Computational Flow** | Same matrix products; each layer input is saved or recomputed | Same matrix products; each input freed after use |
+| **Resource Profile**   | Weights, gradients, optimizer state, saved inputs             | Weights plus the largest adjacent buffer pair    |
 
 : **Training vs. Inference Forward Pass**: Both phases execute the same forward equations, but they manage state differently. Training must retain or recompute the values required by the backward pass and also carries gradients and optimizer state. Inference can reuse a rolling pair of layer buffers. {#tbl-forward-pass-comparison tbl-colwidths="[18,47,35]"}
 
@@ -5303,7 +5304,7 @@ Postal digit images and the MNIST benchmark come from separate dataset histories
 
 Feeding raw envelope scans straight into a digit classifier fails because the network expects isolated, size-normalized characters rather than full addresses on textured paper, and its raw scores still need a rejection rule before they can trip a sorting gate. The composite six-stage pipeline in @fig-usps-inference-pipeline separates the work shared by postal ZIP-code research and deployed bank-check readers (rather than reconstructing a single historical machine). Upstream preprocessing first segments and normalizes the scanned digits, the neural network then scores each candidate digit, and downstream postprocessing compares those scores against confidence thresholds, passing accepted digits to the sorter while routing ambiguous ones to human review.
 
-::: {#fig-usps-inference-pipeline fig-env="figure" fig-pos="htb" fig-cap="**Document-Recognition Pipeline**: A composite six-stage flow distilled from postal ZIP-code research and deployed check-reading systems. Image acquisition and conventional preprocessing prepare handwritten digits for neural inference, and raw scores then pass through postprocessing to the final application output." fig-alt="Six-box linear pipeline: raw data and preprocessing in blue, a neural network in green, and raw output, postprocessing, and final output in purple."}
+::: {#fig-usps-inference-pipeline fig-env="figure" fig-pos="htb" fig-cap="**Document-Recognition Pipeline**: A composite six-stage flow distilled from postal ZIP-code research and deployed check-reading systems. Image acquisition and conventional preprocessing prepare handwritten digits for neural inference, and raw scores then pass through postprocessing to the final application output." fig-alt="Six boxes run from raw data and preprocessing in blue through a neural network in green to raw output, postprocessing, and final output in purple. Postprocessing sends accepted results to Final Output and low-confidence results down to Human Review."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily, >=stealth]
@@ -5469,10 +5470,10 @@ Feeding raw envelope scans straight into a digit classifier fails because the ne
 % ------------------------------------------------------------
 % Final output stage (B6)
 % ------------------------------------------------------------
-\node[Box, right= 0.75of B5](B6){};
+\node[Box, right=1.45 of B5](B6){};
 \fill[violet!05](B6.north west) rectangle ($(B6.north east)!0.6!(B6.south east)$)coordinate(B6DE);
 \fill[violet!15](B6.south east) rectangle ($(B6.north west)!0.6!(B6.south west)$)coordinate(B6LE);
-\node[Box, right=0.75of B5,draw=VioletLine]{};
+\node[Box, right=1.45 of B5,draw=VioletLine]{};
 \node[Text2]at($(B6.south west)!0.5!(B6DE)$){Final Output};
 \coordinate(Q6)at($(B6.north west)!0.5!(B6DE)$);
 \pic[shift={(0,0.05)}] at  (Q6) {
@@ -5491,10 +5492,12 @@ Feeding raw envelope scans straight into a digit classifier fails because the ne
 % ------------------------------------------------------------
 % Sequential data-flow connections
 % ------------------------------------------------------------
-\foreach \i in{1,2,3,4,5}{
+\foreach \i in{1,2,3,4}{
 \pgfmathtruncatemacro{\X}{\i + 1} %
 \draw[LineA](B\i)--(B\X);
 }
+\draw[LineA](B5)--node[above=2pt,text=black]{accepted}(B6);
+\node[Box,Text2,below=12mm of B5,minimum height=10mm,draw=VioletLine,fill=violet!15](Review){Human Review};
 
 % ------------------------------------------------------------
 % Process grouping frames and panel captions
@@ -5502,9 +5505,10 @@ Feeding raw envelope scans straight into a digit classifier fails because the ne
 \node[draw=myblue,line width=0.75pt,fit=(B1)(B2),inner ysep=3mm,inner xsep=4mm,xshift=1mm](F1){};
 \node[draw=none,fit=(B3),inner ysep=3mm,inner xsep=4mm](F2){};
 \node[draw=mypurple,line width=0.75pt,fit=(B4)(B6),inner ysep=3mm,inner xsep=4mm,xshift=-1mm](F3){};
-\node[below =0pt of F1,text=myblue]{Preprocessing};
-\node[below =0pt of F2,text=GreenD]{Deep Learning};
-\node[below =0pt of F3,text=mypurple]{Postprocessing};
+\node[above=0pt of F1,text=myblue]{Preprocessing};
+\node[above=0pt of F2,text=GreenD]{Deep Learning};
+\node[above=0pt of F3,text=mypurple]{Postprocessing};
+\draw[LineA](B5)--node[right=2pt,pos=0.62,text=black]{low confidence}(Review);
 \end{tikzpicture}
 ```
 

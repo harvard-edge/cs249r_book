@@ -368,7 +368,7 @@ The chapter follows GPT-2 XL's run from estimate to execution (@tbl-training-cha
 | **The Training Pipeline** (@sec-model-training-pipeline-architecture-81c9)                       | How data, compute, updates, and saved state flow through a step | $\EfficiencyHw$ lost between stages                                                                               | ResNet-50 input feed; GPT-2 XL step                                |
 | **Identifying Bottlenecks** (@sec-model-training-identifying-bottlenecks-f57f)                   | Which stage limits a modeled step                               | $\EfficiencyHw$, diagnosed                                                                                        | GPT-2 XL profile                                                   |
 | **Pipeline Optimizations** (@sec-model-training-pipeline-optimizations-cd9d)                     | Which technique removes the limiting term                       | $\PeakRate$ (precision), $\EfficiencyHw$ (overlap, I/O), memory (gradient accumulation, activation checkpointing) | GPT-2 XL on one H100                                               |
-| **Scaling Training Systems** (@sec-model-training-scaling-training-systems-adfd)                 | When to add accelerators, and what synchronization costs        | $\PeakRate \times \EfficiencyHw$ across devices, less communication                                               | GPT-2 XL on an `{python} ReferenceMachine.node_word_str`-H100 node |
+| **Scaling Training Systems** (@sec-model-training-scaling-training-systems-adfd)                 | When to add accelerators, and what synchronization costs        | $\PeakRate \times \EfficiencyHw$ across devices, with communication losses included in utilization.               | GPT-2 XL on an `{python} ReferenceMachine.node_word_str`-H100 node |
 
 : **Chapter Map**: Each section answers one question about the training run and names the term of the training-time law, or the memory constraint, that its techniques move. Memory does not appear in the law; it decides whether a configuration runs at all. {#tbl-training-chapter-spine tbl-colwidths="[24,28,30,18]"}
 
@@ -476,11 +476,11 @@ GPT-2 (`{python} GPT2LighthouseSpecs.params_billion_str` billion parameters) ser
 | **Property**     |                                       **Specification**                                        | **Systems Implication**                                                                                                                                        |
 |:-----------------|:----------------------------------------------------------------------------------------------:|:---------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Parameters**   |                     `{python} GPT2LighthouseSpecs.gpt2_params_b_str` (XL)                      | Requires ~`{python} GPT2LighthouseSpecs.gpt2_weights_fp16_gb_str` (FP16) or ~`{python} GPT2LighthouseSpecs.gpt2_weights_fp32_gb_str` (FP32) for weights alone. |
-| **Architecture** | `{python} GPT2LighthouseSpecs.layers_str` Layers, `{python} GPT2LighthouseSpecs.width_str` Dim | Deep pipeline creates heavy activation memory pressure.                                                                                                        |
+| **Architecture** | `{python} GPT2LighthouseSpecs.layers_str` Layers, `{python} GPT2LighthouseSpecs.width_str` Dim | Deep network creates heavy activation memory pressure.                                                                                                         |
 | **Dataset**      |               WebText (`{python} GPT2LighthouseSpecs.gpt2_dataset_size_gb_str`)                | Preprocessing, shuffling, and delivery must sustain the selected training configuration.                                                                       |
 | **Compute**      |                     ~ `{python} GPT2LighthouseSpecs.gpt2_total_flops_str`                      | Training duration depends on achieved throughput and accelerator count.                                                                                        |
 
-: **GPT-2 (`{python} GPT2LighthouseSpecs.params_billion_str` Billion Parameters) Lighthouse Model Specifications**: Parameter count, architecture depth, dataset size, and total training compute mapped to their systems implications. Each row pairs a model property with the engineering constraint it creates: memory footprint for weights, activation pressure from pipeline depth, I/O throughput requirements, and parallelization demand. {#tbl-training-gpt2-lighthouse-specs tbl-colwidths="[20,26,54]"}
+: **GPT-2 (`{python} GPT2LighthouseSpecs.params_billion_str` Billion Parameters) Lighthouse Model Specifications**: Parameter count, architecture depth, dataset size, and total training compute mapped to their systems implications. Each row pairs a model property with the engineering constraint it creates: memory footprint for weights, activation pressure from network depth, I/O throughput requirements, and training duration set by achieved throughput and accelerator count. {#tbl-training-gpt2-lighthouse-specs tbl-colwidths="[20,26,54]"}
 
 ```{=latex}
 \endgroup
@@ -1302,7 +1302,7 @@ Maintaining both moment buffers triples the parameter-plus-optimizer-state footp
 
 #### System cost of optimizer state {#sec-model-training-optimization-algorithm-system-implications-f9f2}
 
-Auxiliary state memory increases progressively from SGD (zero auxiliary state) through Momentum and RMSprop (one state vector per parameter) to Adam (two state vectors per parameter), as quantified in @tbl-optimizer-properties. These memory footprints establish a trade-off against convergence rate.[^fn-convergence-rate-bounds] Adam often achieves target loss in fewer optimization steps, but its static memory footprint restricts the batch size that fits in accelerator HBM and increases memory-bus traffic on every update. At GPT-2 scale, this overhead becomes a first-order memory constraint.
+Auxiliary state memory increases progressively from SGD (zero auxiliary state) through Momentum and RMSprop (one auxiliary value per parameter) to Adam (two auxiliary values per parameter), as quantified in @tbl-optimizer-properties. These memory footprints establish a trade-off against convergence rate.[^fn-convergence-rate-bounds] Adam often achieves target loss in fewer optimization steps, but its static memory footprint restricts the batch size that fits in accelerator HBM and increases memory-bus traffic on every update. At GPT-2 scale, this overhead becomes a first-order memory constraint.
 
 [^fn-convergence-rate-bounds]: **Convergence**\index{Convergence!time-memory trade-off}: A run reaches its stopping criterion when the selected training or validation metric no longer improves enough to justify additional work. The required steps depend on the model, data, optimizer, schedule, batch size, and target quality. Fewer steps can reduce wall-clock time and cost, but adaptive optimizers add state whose memory and traffic must be included in the system budget.
 
@@ -2199,7 +2199,6 @@ The training system divides into three subsystems. The data pipeline handles ing
         fill=none,%BlueL,
         rounded corners=2pt,
         align=center,
-        minimum height=1.4cm,
         minimum width=3.2cm,
         line width=0.75pt,
         font=\small\sffamily
@@ -2240,7 +2239,7 @@ arr/.style = {-{Triangle[length=5mm,width=2mm]}, color=#1,
     Linewidth=0.55pt}};
 
 \node[box, below=1pt of s1] (s1t) {Training Loop\\
-\footnotesize\sffamily Forward Pass, Loss,\\Backward Pass};
+\footnotesize\sffamily Forward Pass, Loss,\\\footnotesize\sffamily Backward Pass, Parameter Update};
 
 % ----------------------------------------------------------------------------
 % 2. DATA PIPELINE
@@ -2257,7 +2256,7 @@ arr/.style = {-{Triangle[length=5mm,width=2mm]}, color=#1,
     Linewidth=1pt}};
 
 \node[box, below=1pt of s2] (data) {Data Pipeline\\
-\footnotesize\sffamily Ingestion, Preprocessing,\\Batching};
+\footnotesize\sffamily Ingestion, Preprocessing,\\\footnotesize\sffamily Batching};
 
 % ----------------------------------------------------------------------------
 % 3. EVALUATION PIPELINE
@@ -2317,9 +2316,9 @@ A training step passes through four stages, a **staged system pipeline**\index{T
 
 Any of these stages that runs slower than the accelerator consumes batches creates **accelerator bubbles**\index{Accelerator!bubbles, pipeline idleness}, idle windows during which compute units stall while waiting for upstream dependencies. These bubbles stem from imbalances within the per-step pipeline. A systems engineer eliminates them through asynchronous prefetching and pipeline overlapping, staging the next batch into high-bandwidth memory before the active step completes. The first three stages form the analytical basis for the pipeline execution model in @eq-training-bottleneck, where the slowest stage dictates end-to-end iteration throughput, and @sec-model-training-identifying-bottlenecks-f57f provides the profiling methods required to isolate that bottleneck.
 
-Those per-step stages map directly onto the subsystem boundaries of @fig-training-pipeline. At the ingestion boundary, host workers decode, normalize, and augment raw records [@lecun2012] before packing dense batches for PCIe transfer, while at the validation boundary, periodic evaluation on held-out data competes for the same accelerator cores and trades monitoring resolution against training throughput. Within the accelerator itself, the training iteration forms a closed feedback loop governed by strict data and memory dependencies. @Fig-training-loop traces this cyclic sequence across three stages (predict, gradients, and update), showing how predictions, the loss, and parameter gradients feed the optimizer before returning updated weights to the next iteration.
+Those per-step stages fall within the data pipeline and training loop of @fig-training-pipeline. At the ingestion boundary, host workers decode, normalize, and augment raw records [@lecun2012] before packing dense batches for PCIe transfer, while at the validation boundary, periodic evaluation on held-out data competes for the same accelerator cores and trades monitoring resolution against training throughput. Within the accelerator itself, the training iteration forms a closed feedback loop governed by strict data and memory dependencies. @Fig-training-loop traces this cyclic sequence across three stages (predict, gradients, and update), showing how predictions, the loss, and parameter gradients feed the optimizer before returning updated weights to the next iteration.
 
-::: {#fig-training-loop fig-env="figure" fig-pos="htb" fig-cap="**The Iterative Training Loop**: Each iteration sequences forward prediction, gradient computation by backpropagation, and an optimizer update. Updated parameters return to the next forward pass while the next batch remains a separate input. Data dependencies and memory residency set the step's minimum execution time and memory floor." fig-alt="Flow diagram with three labeled steps. Step 1 Predict: Training Batch to Forward Pass (Model) to Predicted Labels. Step 2 Gradients: Predicted Labels and Ground Truth feed Loss Function (Error Calculation), which flows to Backward Pass (Chain Rule) to Parameter Gradients. Step 3 Update: Parameter Gradients to Optimizer (Adam/SGD) to Update Parameters. A dashed arrow loops from Update Parameters back to Forward Pass (Model), labeled Next Iteration."}
+::: {#fig-training-loop fig-env="figure" fig-pos="htb" fig-cap="**The Iterative Training Loop**: Each iteration sequences forward prediction, gradient computation by backpropagation, and an optimizer update. Updated parameters return to the next forward pass while the next batch remains a separate input. Dashed arrows mark the ground-truth labels entering the loss function and the updated parameters returning to the forward pass." fig-alt="Flow diagram with three labeled steps. Step 1 Predict: Training Batch to Forward Pass (Model) to Predictions (Logits). Step 2 Gradients: Predictions (Logits) and Ground Truth feed Loss Function (Error Calculation), which flows to Backward Pass (Chain Rule) to Parameter Gradients. Step 3 Update: Parameter Gradients to Optimizer (Adam/SGD) to Update Parameters. A dashed arrow loops from Update Parameters back to Forward Pass (Model), labeled Next Iteration."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily,
@@ -2366,7 +2365,7 @@ Those per-step stages map directly onto the subsystem boundaries of @fig-trainin
 % ----------------------------------------------------------------------------
 \node[box] (batch) {Training\\Batch};
 \node[box_blue, right=of batch] (forward) {Forward Pass\\(Model)};
-\node[box,right=of forward] (pred) {Predicted\\Labels};
+\node[box,right=of forward] (pred) {Predictions\\(Logits)};
 % ----------------------------------------------------------------------------
 % 03. Step 2 - Gradients (loss and backward pass)
 %     backward : computed parameter gradients
@@ -2450,7 +2449,7 @@ Keeping an accelerator's arithmetic units saturated requires streaming training 
 
 The data pipeline bridges raw storage and accelerator execution across the machine boundary. @Fig-data-pipeline partitions this data movement across three physical zones: staging raw files from persistent storage into host memory, formatting and augmenting tensors across CPU worker threads, and streaming batched inputs over the interconnect to parallel GPU accelerators.
 
-::: {#fig-data-pipeline fig-env="figure" fig-pos="htb" fig-cap="**CPU-to-GPU Data Flow**: Training data transitions through storage, CPU preprocessing, and GPU execution zones. Each stage represents a potential throughput bottleneck; disk read bandwidth, transformation latency, and PCIe host-to-device transfers must collectively sustain the GPU consumption rate to keep accelerators at peak utilization." fig-alt="Block diagram showing data flow through three zones: Storage zone with raw data, CPU preprocessing zone with format, process, and batch stages, and GPU training zone with three GPU workers."}
+::: {#fig-data-pipeline fig-env="figure" fig-pos="htb" fig-cap="**CPU-to-GPU Data Flow**: Training data transitions through storage, CPU preprocessing, and GPU execution zones. Each stage represents a potential throughput bottleneck; disk read bandwidth, transformation latency, and PCIe host-to-device transfers must collectively sustain the GPU consumption rate to keep accelerators at peak utilization." fig-alt="Block diagram showing data flow through three zones: Storage zone with raw data, CPU preprocessing zone with format, process, and batch stages, and GPU training zone with three GPU workers. An arrow labeled PCIe connects the CPU and GPU zones."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily, >=stealth]
@@ -2589,7 +2588,7 @@ Linewidth=1.0pt}};
 \draw[LineA](B\i)--coordinate[pos=0.47](SR\i)(B\x);
 }
 % Label the final data-transfer arrow.
-\node[above=2pt of SR4]{Data};
+\node[above=2pt of SR4]{PCIe};
 %
 % ============================================================================
 % 7. Processing-Zone Frames and Labels
@@ -3224,7 +3223,7 @@ Because accelerator memory (`{python} ResNetMemoryScaling.h100_capacity_str` on 
 ```
 Once backward execution populates the gradient buffers, the optimizer\index{Parameter update!optimizer step}\index{Training!weight update} consumes them and updates the persistent state defined in @algo-adam-update. The important pipeline boundary is the weight mutation: the next forward pass must observe the completed update. @Lst-param_update shows that boundary at the framework interface.
 
-::: {#lst-param_update lst-cap="**Parameter Update**: Computes gradients and applies an optimizer step to model parameters. Repeating this cycle seeks to minimize the training objective, although improvement is not guaranteed on every step or epoch."}
+::: {#lst-param_update lst-cap="**Parameter Update**: After the training loop clears previous gradients and computes the loss for the current batch, the backward pass accumulates gradients and the optimizer updates the parameters. The next forward pass uses the updated weights."}
 
 ```{.python}
 loss.backward()  # Compute gradients
@@ -3410,6 +3409,7 @@ torch.save(checkpoint, "checkpoint.pt")
 checkpoint = torch.load("checkpoint.pt")
 model.load_state_dict(checkpoint["model_state_dict"])
 optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
+start_epoch = checkpoint["epoch"] + 1
 ```
 
 :::
@@ -3773,11 +3773,11 @@ Training bottlenecks can be investigated through three categories aligned with t
 ↪ The full D·A·M diagnostic framework, with its troubleshooting matrix and scorecard, is collected for reference in @sec-appdx-dam-taxonomy.
 :::
 
-| **D·A·M Axis** | **Bottleneck** | **Symptoms**                                                                                                          | **Primary Solutions**                                                 |
-|:---------------|:---------------|:----------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------|
-| **Algorithm**  | Compute-bound  | High arithmetic-unit activity; additional bandwidth does not improve throughput; arithmetic throughput is limiting    | Reduced precision, more efficient algorithms, faster compute hardware |
-| **Machine**    | Memory-bound   | High memory-bandwidth use relative to arithmetic throughput; kernels stall on data movement                           | Kernel fusion, memory-efficient attention, reduced precision formats  |
-| **Data**       | Data-bound     | Periodic accelerator utilization drops to near-zero; CPU fully busy during gaps; pipeline cannot feed GPU fast enough | Prefetching, pipeline overlap, faster storage, DataLoader parallelism |
+| **D·A·M Axis** | **Bottleneck** | **Symptoms**                                                                                                                          | **Primary Solutions**                                                 |
+|:---------------|:---------------|:--------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------|
+| **Algorithm**  | Compute-bound  | High arithmetic-unit activity; additional bandwidth does not improve throughput; arithmetic throughput is limiting                    | Reduced precision, more efficient algorithms, faster compute hardware |
+| **Machine**    | Memory-bound   | High memory-bandwidth use relative to arithmetic throughput; kernels stall on data movement                                           | Kernel fusion, memory-efficient attention, reduced precision formats  |
+| **Data**       | Data-bound     | Periodic accelerator utilization drops to near-zero; CPU busy or waiting on storage during gaps; pipeline cannot feed GPU fast enough | Prefetching, pipeline overlap, faster storage, DataLoader parallelism |
 
 : **D·A·M Taxonomy Applied to Training Bottlenecks**: Each row associates a D·A·M axis with one common bottleneck and its characteristic symptoms. Profiling reveals the workload's limiting constraint and guides practitioners to an appropriate optimization technique. {#tbl-dam-training-bottlenecks tbl-colwidths="[12,16,40,32]"}
 
@@ -3831,7 +3831,7 @@ class GilLockedLoader:
 
 The GPU streams in @fig-tf-bottleneck-trace show brief bursts of work separated by idle intervals. To test whether the input pipeline caused a gap, follow the first kernel after it back to the operation that supplied its batch.
 
-::: {#fig-tf-bottleneck-trace fig-env="figure" fig-pos="htb" fig-cap="**Idle Intervals in a GPU Trace**: Blank intervals between colored blocks show where the recorded GPU streams have no work. The host rows below locate operations on the same clock. The dependency that delays the next kernel distinguishes a late batch from host dispatch or synchronization." fig-alt="TensorFlow trace-view screenshot with multiple device-stream rows, repeated colored compute blocks, white intervals between the blocks, and host-side TensorFlow operation rows below."}
+::: {#fig-tf-bottleneck-trace fig-env="figure" fig-pos="htb" fig-cap="**Idle Intervals in a GPU Trace**: Blank intervals between colored blocks show where the recorded GPU streams have no work. The host rows below locate operations on the same clock. The dependency that delays the next kernel distinguishes a late batch from host dispatch or synchronization." fig-alt="TensorFlow trace-view screenshot of two training steps with compute and MemcpyH2D streams, repeated colored compute blocks, white intervals between the blocks, and host-side TensorFlow operation rows below."}
 
 ![](images/png/tf_profiler.png)
 
@@ -3923,16 +3923,16 @@ Closing that utilization gap requires matching a targeted systems intervention\i
 \renewcommand{\arraystretch}{1.3}
 ```
 
-| **Bottleneck the profile shows**             | **Technique**                    | **Law term moved**                             | **Memory effect**                           | **Developed in**                                                        |
-|:---------------------------------------------|:---------------------------------|:-----------------------------------------------|:--------------------------------------------|:------------------------------------------------------------------------|
-| **Accelerator idle while input is prepared** | Prefetching and overlap          | $\EfficiencyHw$ ↑                              | Prefetch buffers ↑ in host or device memory | @sec-model-training-data-prefetching-pipeline-overlapping-e984          |
-| **Arithmetic rate at FP32**                  | Mixed precision (FP16/BF16)      | $\PeakRate$ ↑; bytes moved ↓                   | Activations ↓; static state unchanged       | @sec-model-training-mixedprecision-training-9218                        |
-| **Attention's quadratic HBM traffic**        | FlashAttention (IO-aware tiling) | $\EfficiencyHw$ ↑; same model FLOPs            | Attention scores ↓ from quadratic to linear | @sec-model-training-flash-attention-ioaware-attention-optimization-3da0 |
-| **Batch too large for memory**               | Gradient accumulation            | $\EfficiencyHw$ may ↓ at smaller micro-batches | Activations ↓ to one micro-batch            | @sec-model-training-gradient-accumulation-308f                          |
-| **Activations exceed memory**                | Activation checkpointing         | $\EfficiencyHw$ ↓ (recomputation adds work)    | Activations ↓ to segment boundaries         | @sec-model-training-activation-checkpointing-2ee1                       |
-| **Kernel launches and intermediate traffic** | Kernel fusion                    | $\EfficiencyHw$ ↑                              | Intermediates ↓                             | @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8          |
+| **Bottleneck the profile shows**             | **Technique**                    | **Law term moved**                             | **Memory effect**                                       | **Developed in**                                                        |
+|:---------------------------------------------|:---------------------------------|:-----------------------------------------------|:--------------------------------------------------------|:------------------------------------------------------------------------|
+| **Accelerator idle while input is prepared** | Prefetching and overlap          | $\EfficiencyHw$ ↑                              | Prefetch buffers ↑ in host or device memory             | @sec-model-training-data-prefetching-pipeline-overlapping-e984          |
+| **Arithmetic rate at FP32**                  | Mixed precision (FP16/BF16)      | $\PeakRate$ ↑; bytes moved ↓                   | Activations ↓; static state unchanged                   | @sec-model-training-mixedprecision-training-9218                        |
+| **Attention's quadratic HBM traffic**        | FlashAttention (IO-aware tiling) | $\EfficiencyHw$ ↑; same model FLOPs            | Stored attention activations ↓ from quadratic to linear | @sec-model-training-flash-attention-ioaware-attention-optimization-3da0 |
+| **Batch too large for memory**               | Gradient accumulation            | $\EfficiencyHw$ may ↓ at smaller micro-batches | Activations ↓ to one micro-batch                        | @sec-model-training-gradient-accumulation-308f                          |
+| **Activations exceed memory**                | Activation checkpointing         | $\EfficiencyHw$ ↓ (recomputation adds work)    | Activations ↓ to segment boundaries                     | @sec-model-training-activation-checkpointing-2ee1                       |
+| **Kernel launches and intermediate traffic** | Kernel fusion                    | $\EfficiencyHw$ ↑                              | Intermediates ↓                                         | @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8          |
 
-: **Matching Optimizations to Bottlenecks**: Each technique removes one profiled bottleneck by moving one factor of the training-time law, @eq-training-iron-law, and changes memory, which decides whether a configuration runs at all. Kernel fusion is developed with the frameworks that apply it. {#tbl-optimization tbl-colwidths="[22,18,18,20,22]"}
+: **Matching Optimizations to Bottlenecks**: Each technique targets one profiled bottleneck. The third column shows its effect on the training-time law, @eq-training-iron-law, and the fourth shows its effect on memory, which decides whether a configuration runs at all. Gradient accumulation and activation checkpointing relieve memory and can lower utilization as their cost. Kernel fusion is developed with the frameworks that apply it. {#tbl-optimization tbl-colwidths="[22,18,18,20,22]"}
 
 ```{=latex}
 \endgroup
@@ -4268,7 +4268,7 @@ Those data waits are long because in ML training, a "Read" stage is rarely a sim
 
 :::
 
-Framework data loaders such as PyTorch `DataLoader` and `tf.data` [@murray2021] eliminate those synchronous gaps by coordinating pipeline stages to execute concurrently, staging subsequent batches on background host threads while the accelerator processes the current batch. Set against the serial schedule of @fig-fetching-naive, the overlapped timeline in @fig-fetching-optimized hides host latency behind computation. Starting Train 1 as soon as Read 1 finishes hides Read 2 behind Train 1. Staging Open 2 and Read 3 behind active execution then removes the remaining idle bubbles between training blocks (Train 1 through Train 3). The two overlaps compress total wall-clock duration from approximately `{python} PipelineTimingRecap.seq_pipeline_time_min_str` down to `{python} PipelineTimingRecap.opt_pipeline_time_min_str` (a `{python} PipelineTimingRecap.pipeline_speedup_pct_str` reduction). Actual gains depend on stage balance and available concurrency.
+Framework data loaders such as PyTorch `DataLoader` and `tf.data` [@murray2021] eliminate those synchronous gaps by coordinating pipeline stages to execute concurrently, staging subsequent batches on background host workers (processes or threads) while the accelerator processes the current batch. Set against the serial schedule of @fig-fetching-naive, the overlapped timeline in @fig-fetching-optimized hides host latency behind computation. Starting Train 1 as soon as Read 1 finishes hides Read 2 behind Train 1. Staging Open 2 and Read 3 behind active execution then removes the remaining idle bubbles between training blocks (Train 1 through Train 3). The two overlaps compress total wall-clock duration from approximately `{python} PipelineTimingRecap.seq_pipeline_time_min_str` down to `{python} PipelineTimingRecap.opt_pipeline_time_min_str` (a `{python} PipelineTimingRecap.pipeline_speedup_pct_str` reduction). Actual gains depend on stage balance and available concurrency.
 
 ::: {#fig-fetching-optimized data-explore="original-v1-fetching-optimized" data-explore-key="vol1:fig-fetching-optimized" fig-env="figure" fig-pos="htb" fig-cap="**Illustrative Overlapped Data Prefetching**: File-open and read work overlaps accelerator training while preserving the same individual stage durations as the serial schedule. The schematic schedule spans approximately `{python} PipelineTimingRecap.opt_pipeline_time_min_str`, compared with `{python} PipelineTimingRecap.seq_pipeline_time_min_str` for the serial schedule." fig-alt="Illustrative Gantt chart with Open, Read, Train, and Epoch rows. The same stage durations as the serial schedule overlap, and the schedule ends at 65 minutes."}
 
@@ -4677,7 +4677,7 @@ class PrecisionLadder:
 
 Mixed precision's throughput benefit is larger than its memory benefit. @Fig-precision-ladder plots peak dense throughput by number format across four generations of data center accelerators, including TensorFloat-32 (TF32, a format that lets Tensor Cores accelerate FP32 matrix products by rounding inputs to a shorter mantissa). From V100 to B200 the FP32 rate grew `{python} PrecisionLadder.fp32_growth_mult_str`, the FP16/BF16 tensor rate grew `{python} PrecisionLadder.fp16_growth_mult_str`, and the lowest supported format, `{python} PrecisionLadder.fp4_bits_str`-bit floating point (FP4) on B200, delivers `{python} PrecisionLadder.lowest_growth_mult_str` the V100's FP16 tensor rate. Hardware gains now arrive almost entirely through tensor units built for lower precision. On B200 the FP16/BF16 tensor path is `{python} PrecisionLadder.b200_fp16_over_fp32_mult_str` faster than FP32, so a training job that stays in FP32 leaves nearly all of the chip's arithmetic idle.
 
-::: {#fig-precision-ladder fig-env="figure" fig-pos="htb" fig-cap="**Peak Throughput by Number Format**: Peak dense throughput of four generations of data center accelerators in each number format they support, on a logarithmic axis. Each step down among the tensor formats roughly doubles the peak rate on the same silicon, the first step from FP32 onto the tensor paths gains far more, and nearly all of the generational gain arrives in the 16-bit and lower formats rather than in FP32. Vendor peak specifications [@nvidia2020v100datasheet; @nvidia2021a10080gb; @nvidia2023h100; @nvidia2024blackwell]." fig-alt="Grouped bar chart on a logarithmic axis for four accelerator generations, V100, A100, H100, and B200, in release order. FP32 bars rise only from `{python} PrecisionLadder.v100_fp32_str` to `{python} PrecisionLadder.b200_fp32_str` TFLOP/s. TF32 bars run `{python} PrecisionLadder.a100_tf32_str`, `{python} PrecisionLadder.h100_tf32_str`, and `{python} PrecisionLadder.b200_tf32_str`. FP16/BF16 tensor bars run `{python} PrecisionLadder.v100_fp16_dense_str`, `{python} PrecisionLadder.a100_fp16_dense_str`, `{python} PrecisionLadder.h100_fp16_dense_str`, and `{python} PrecisionLadder.b200_fp16_dense_str`. FP8 bars are `{python} PrecisionLadder.h100_fp8_str` on H100 and `{python} PrecisionLadder.b200_fp8_str` on B200, and an FP4 bar on B200 reaches `{python} PrecisionLadder.b200_fp4_str`. Each bar is labeled with its value."}
+::: {#fig-precision-ladder fig-env="figure" fig-pos="htb" fig-cap="**Peak Throughput by Number Format**: Peak dense throughput of four generations of data center accelerators in each number format they support, on a logarithmic axis. Each step down among the tensor formats roughly doubles the peak rate on the same silicon, the first step from FP32 onto the tensor paths gains far more, and nearly all of the generational gain arrives in the 16-bit and lower formats rather than in FP32. Vendor peak specifications [@nvidia2020v100datasheet; @nvidia2021a10080gb; @nvidia2023h100; @nvidia2024blackwell]." fig-alt="Grouped bar chart on a logarithmic axis for four accelerator generations, V100, A100, H100, and B200, in release order. FP32 bars rise only from `{python} PrecisionLadder.v100_fp32_str` to `{python} PrecisionLadder.b200_fp32_str` TFLOP/s. TF32 bars run `{python} PrecisionLadder.a100_tf32_str`, `{python} PrecisionLadder.h100_tf32_str`, and `{python} PrecisionLadder.b200_tf32_str`. FP16/BF16 tensor bars (FP16 only on V100) run `{python} PrecisionLadder.v100_fp16_dense_str`, `{python} PrecisionLadder.a100_fp16_dense_str`, `{python} PrecisionLadder.h100_fp16_dense_str`, and `{python} PrecisionLadder.b200_fp16_dense_str`. FP8 bars are `{python} PrecisionLadder.h100_fp8_str` on H100 and `{python} PrecisionLadder.b200_fp8_str` on B200, and an FP4 bar on B200 reaches `{python} PrecisionLadder.b200_fp4_str`. Each bar is labeled with its value."}
 
 ```{python}
 #| echo: false
@@ -4700,7 +4700,7 @@ fig, ax, COLORS, plt = book_style.setup_plot(figsize=(6.2, 4.4))
 _labels = {
     "fp32": ("FP32 (no tensor cores)", COLORS["primary"]),
     "tf32": ("TF32 tensor", COLORS["BlueLine"]),
-    "fp16_dense": ("FP16/BF16 tensor", COLORS["GreenLine"]),
+    "fp16_dense": ("FP16/BF16 tensor (V100: FP16 only)", COLORS["GreenLine"]),
     "fp8": ("FP8 tensor", COLORS["OrangeLine"]),
     "fp4": ("FP4 tensor", COLORS["RedLine"]),
 }
@@ -4810,7 +4810,7 @@ The numerical differences between these formats shape their use cases. @Tbl-prec
 
 The choice between formats depends on model characteristics and hardware support. BF16's wider exponent range reduces overflow and underflow concerns, while FP16 provides more mantissa bits but often requires loss scaling. Framework autocast policies and fused kernels choose higher-precision accumulation for numerically sensitive operations when needed; loss reduction, softmax, normalization, and optimizer updates are common candidates, but their exact execution dtype is implementation-dependent.
 
-@Fig-mixed-precision traces this conventional FP16 execution cycle across six numbered stages. FP32 master weights are downcast to FP16 for the forward pass. Loss scaling shifts small gradient values into representable range before backpropagation, and the resulting scaled gradients are unscaled and cast back to FP32 prior to the parameter update. Modern framework implementations may store or accumulate particular tensors differently, and BF16 recipes commonly omit loss scaling because of their wider exponent range.
+@Fig-mixed-precision traces this conventional FP16 execution cycle across six numbered stages. FP32 master weights are downcast to FP16 for the forward pass. Loss scaling shifts small gradient values into representable range before backpropagation, and the resulting scaled gradients are cast back to FP32 and then unscaled prior to the parameter update. Modern framework implementations may store or accumulate particular tensors differently, and BF16 recipes commonly omit loss scaling because of their wider exponent range.
 
 ::: {#fig-mixed-precision data-explore="original-v1-mixed-precision" data-explore-key="vol1:fig-mixed-precision" fig-env="figure" fig-pos="htb" fig-cap="**Conventional FP16 Mixed-Precision Training**: A schematic six-step recipe casts FP32 master weights for lower-precision computation, scales the loss, computes scaled gradients, then unscales them for an FP32 update. Framework implementations may vary, and BF16 usually does not require this loss-scaling path." fig-alt="Schematic FP16 mixed-precision cycle in which FP32 master weights feed lower-precision computation and scaled gradients are unscaled before an FP32 update."}
 
@@ -5185,10 +5185,10 @@ Microarchitecture generation also determines whether a training recipe must run 
 ```{.python}
 import torch
 
-# Recipe policy: BF16 where the accelerator supports it, FP16 otherwise
+# Recipe policy: BF16 with native BF16 support, FP16 otherwise
 amp_dtype = (
     torch.bfloat16
-    if torch.cuda.is_bf16_supported()
+    if torch.cuda.is_bf16_supported(including_emulation=False)
     else torch.float16
 )
 
@@ -5619,24 +5619,24 @@ Both approaches require $\mathcal{O}(\SequenceLength^2 \HiddenDimension)$ asympt
 
 FlashAttention's performance gains materialize through careful exploitation of GPU memory hierarchy. Modern frameworks can dispatch eligible attention operations among fused and fallback implementations based on hardware, inputs, and layouts; profiling verifies which path ran and whether it helped. @Lst-flash-attention-comparison contrasts standard and optimized attention implementations.
 
-::: {#lst-flash-attention-comparison lst-cap="**Attention Implementation Comparison**: Standard attention materializes the full $\SequenceLength{\times}\SequenceLength$ matrix in HBM, while FlashAttention uses PyTorch's optimized implementation or the dedicated flash-attn library."}
+::: {#lst-flash-attention-comparison lst-cap="**Attention Implementation Comparison**: The explicit attention implementation materializes the full $\SequenceLength{\times}\SequenceLength$ matrix in HBM. PyTorch selects an attention backend automatically and can use FlashAttention for eligible inputs. The dedicated flash-attn library invokes FlashAttention directly."}
 
 ```{.python}
 import torch
 import torch.nn.functional as F
 
-# Standard attention (materializes n-by-n matrix)
+# Standard attention (materializes S-by-S matrix)
 def standard_attention(q, k, v):
     # q, k, v: [batch, heads, seq_len, head_dim]
     scores = torch.matmul(q, k.transpose(-2, -1)) / (
         q.size(-1) ** 0.5
     )
-    attn = F.softmax(scores, dim=-1)  # n-by-n matrix in HBM
+    attn = F.softmax(scores, dim=-1)  # S-by-S matrix in HBM
     output = torch.matmul(attn, v)
     return output
 
-# FlashAttention (no n-by-n materialization)
-def flash_attention(q, k, v):
+# PyTorch attention with automatic backend selection
+def sdpa_attention(q, k, v):
     # Can use FlashAttention when inputs and hardware are eligible
     output = F.scaled_dot_product_attention(q, k, v)
     return output
@@ -5681,7 +5681,7 @@ FlashAttention left GPT-2 XL's batch-32 step about `{python} GPT2FlashAttentionM
 
 To execute large batch training on memory-constrained accelerators, systems split an effective logical batch across smaller sequential micro-batches. Three consecutive micro-batches evaluate independent losses ($\LossFunction_1, \LossFunction_2, \LossFunction_3$) and gradients ($\MicrobatchGradient_1, \MicrobatchGradient_2, \MicrobatchGradient_3$, where $\MicrobatchGradient_j = \nabla_{\ModelParameters}\LossFunction_j$), accumulating into a single unified tensor ($\MicrobatchGradient_1 + \MicrobatchGradient_2 + \MicrobatchGradient_3$) before triggering the optimizer step (@fig-grad-accumulation).
 
-::: {#fig-grad-accumulation data-explore="original-v1-grad-accumulation" data-explore-key="vol1:fig-grad-accumulation" fig-env="figure" fig-pos="htb" fig-cap="**Gradient Accumulation**: Gradients from three successive micro-batches accumulate before one parameter update. When the three micro-batches have equal size and the objective averages over examples, each contributes one third of its mean gradient to the sum shown." fig-alt="Block diagram showing three batches computing individual losses and gradients. Arrows flow from batch 1, 2, 3 through losses to gradients boxes, then combine into a single summed gradient output."}
+::: {#fig-grad-accumulation data-explore="original-v1-grad-accumulation" data-explore-key="vol1:fig-grad-accumulation" fig-env="figure" fig-pos="htb" fig-cap="**Gradient Accumulation**: Gradients from three successive micro-batches accumulate before one parameter update. For three equal-sized micro-batches and an objective that averages over examples, each loss shown is one third of the corresponding micro-batch mean loss. The sum of the resulting gradients therefore equals the gradient of the effective batch mean." fig-alt="Block diagram showing three micro-batches computing individual losses and gradients. Arrows flow from micro-batches 1, 2, and 3 through losses to gradients boxes, then combine into a single summed gradient output."}
 
 ```{.tikz}
 % ---------------------------------------------------------------------------
@@ -5706,7 +5706,7 @@ arrows = {-Stealth[inset=0pt, length=8pt, angle'=26]}
 % 2. MIDDLE ROW AND GRADIENT ACCUMULATION OUTPUT
 %    The middle row anchors the other two rows and the final sum node.
 % ---------------------------------------------------------------------------
-\node[Box,fill=RedL,draw=RedLine](B2){Batch 2};
+\node[Box,text width=23mm,fill=RedL,draw=RedLine](B2){Micro-batch 2};
 \node[Box,right=of B2,fill=RedL,draw=RedLine](L2){$\mathcal{L}_2$};
 
 \node[Box,node distance=2.8,right=of L2](D2){$\mathbf{g}_{\mathbf{2}}$};
@@ -5717,9 +5717,9 @@ arrows = {-Stealth[inset=0pt, length=8pt, angle'=26]}
 % 3. UPPER AND LOWER BATCH/LOSS ROWS
 %    Batch 1 and Batch 3 are aligned with the central row.
 % ---------------------------------------------------------------------------
-\node[Box,above=0.3 of B2,fill=GreenL,draw=GreenLine](B1){Batch 1};
+\node[Box,text width=23mm,above=0.3 of B2,fill=GreenL,draw=GreenLine](B1){Micro-batch 1};
 \node[Box,above=0.3 of L2,fill=GreenL,draw=GreenLine](L1){$\mathcal{L}_1$};
-\node[Box,below=0.3 of B2,fill=BlueL,draw=BlueLine](B3){Batch 3};
+\node[Box,text width=23mm,below=0.3 of B2,fill=BlueL,draw=BlueLine](B3){Micro-batch 3};
 \node[Box,below=0.3 of L2,fill=BlueL,draw=BlueLine](L3){$\mathcal{L}_3$};
 %
 % ---------------------------------------------------------------------------
@@ -5848,7 +5848,7 @@ Where gradient accumulation splits the batch into sequential micro-batches, acti
 
 In this segment schedule, recomputed intermediate values remain available until their backward consumers finish; recomputing a segment afresh for each layer would add more work. For layers with comparable activation sizes and forward costs, spacing checkpoints uniformly every $\sqrt{\LayerCount}$ layers reduces peak activation memory from $\mathcal{O}(\LayerCount)$ to $\mathcal{O}(\sqrt{\LayerCount})$ at the cost of one additional forward pass of arithmetic per training step [@chen2016training]. This increases executed step computation from roughly $3\times$ to $4\times$ the forward-pass FLOPs, trading extra arithmetic operations for a substantially reduced activation footprint. The useful model FLOP count $\Operations$ is unchanged, so the additional work enters the training-time law through effective utilization $\EfficiencyHw$. Actual fit and wall-clock overhead still depend on the full memory budget and execution profile. @Sec-model-training-optimal-checkpoint-placement-strategy-4a0d derives why $\sqrt{\LayerCount}$ spacing minimizes this footprint and works out its cost for GPT-2's `{python} GPT2Compute.n_layers_gpt2_str` layers.
 
-::: {#fig-activation-checkpointing data-explore="original-activation-checkpointing" data-explore-key="vol1:fig-activation-checkpointing" fig-env="figure" fig-pos="htb" fig-cap="**Activation Checkpointing**: Trading memory usage for recomputation during backpropagation enables training deeper neural networks. By storing only a subset of activations from the forward pass and recomputing others on demand, this technique reduces peak memory requirements at the cost of increased training time." fig-alt="Two-row diagram showing activation checkpointing. Top row: forward pass with checkpointed nodes (filled) and discarded nodes (dashed). Bottom row: backward pass recomputing discarded activations from checkpoints."}
+::: {#fig-activation-checkpointing data-explore="original-activation-checkpointing" data-explore-key="vol1:fig-activation-checkpointing" fig-env="figure" fig-pos="htb" fig-cap="**Activation Checkpointing**: Trading memory usage for recomputation during backpropagation enables training deeper neural networks. Solid green circles are stored activations, dashed gray circles are activations dropped during the forward pass, and orange circles are activations recomputed for the backward pass. The leftward arrows show the order of the backward pass; each orange activation is recomputed in the forward direction from the nearest stored activation to its left. Peak memory falls at the cost of additional forward computation." fig-alt="Two-row diagram showing activation checkpointing. Top row: forward pass with checkpointed nodes (filled) and discarded nodes (dashed). Bottom row: backward pass recomputing discarded activations from checkpoints."}
 
 ```{.tikz}
 \begin{tikzpicture}[line cap=round,line join=round,font=\small\sffamily]
@@ -5937,7 +5937,7 @@ The two techniques address different terms. Gradient accumulation bounds the act
 | **One checkpoint ($\ActivationCheckpointCount=1$)** |                                $\ActivationMemory^{(\LayerIndex)} + \LayerCount \times \ActivationMemory^{(\LayerIndex)}$                               | $(\LayerCount-1)$ forward ops                          |
 | **$\ActivationCheckpointCount$ checkpoints**        | $\ActivationCheckpointCount\times \ActivationMemory^{(\LayerIndex)} + (\LayerCount/\ActivationCheckpointCount)\times \ActivationMemory^{(\LayerIndex)}$ | $(\LayerCount-\ActivationCheckpointCount)$ forward ops |
 
-: **Checkpointing Memory-Compute Trade-Offs**: Different checkpoint strategies trade memory savings against recomputation overhead. The optimal number of checkpoints balances these factors. {#tbl-checkpoint-tradeoffs}
+: **Checkpointing Memory-Compute Trade-Offs**: Different checkpoint strategies trade memory savings against recomputation overhead. Memory cost is lowest when the memory for stored checkpoints equals the memory for the one segment being recomputed. {#tbl-checkpoint-tradeoffs}
 
 The memory column counts two things, the stored checkpoints and the one segment that must be rematerialized at a time during backward, which holds $\LayerCount/\ActivationCheckpointCount$ layers of activations. The one-checkpoint row shows why both terms matter, because with a single checkpoint the only segment spans the whole network, so backward rebuilds all $\LayerCount$ layers of activations at once and the peak is no lower than storing everything. Checkpoints pay off only when they are spread out so that each recomputed segment is short. In the recompute column, which counts layer forwards, every layer that is not itself a checkpoint is run forward once more, $(\LayerCount - \ActivationCheckpointCount)$ layer forwards in all, which is nearly one full forward pass when $\ActivationCheckpointCount$ is much smaller than $\LayerCount$.
 
@@ -6098,7 +6098,7 @@ Not all operations are equally expensive to recompute, which motivates selective
 | **Feed-forward blocks** | Often dominated by expanded hidden activations                          | High and width-dependent           | Checkpoint when expanded activations dominate memory                 |
 | **Normalization**       | Small standalone outputs                                                | Low                                | Usually handled within a larger checkpointed block                   |
 
-: **Selective Checkpoint Placement**: Placement compares the state saved at a block boundary with the work required to reconstruct it. Attention and feed-forward costs depend on sequence length, width, kernel implementation, and whether memory-efficient attention is already in use. {#tbl-selective-checkpoint-placement tbl-colwidths="[18,34,18,30]"}
+: **Selective Checkpoint Placement**: Placement compares the activation memory held inside a block with the work required to recompute it from the stored block input. Attention and feed-forward costs depend on sequence length, width, kernel implementation, and whether memory-efficient attention is already in use. {#tbl-selective-checkpoint-placement tbl-colwidths="[18,34,18,30]"}
 
 #### Memory and computational benefits {#sec-model-training-memory-computational-benefits-9372}
 
@@ -6282,18 +6282,18 @@ Eight worker processes, page-locked (pinned) host memory for asynchronous DMA tr
 \renewcommand{\arraystretch}{1.3}
 ```
 
-| **Metric**                |                  **FP32 baseline**                   |                      **Optimized**                      | **Technique applied**                                                                                                                     |
-|:--------------------------|:----------------------------------------------------:|:-------------------------------------------------------:|:------------------------------------------------------------------------------------------------------------------------------------------|
-| **Static training state** |     `{python} GPT2WalkthroughCalc.static_gb_str`     |       `{python} GPT2WalkthroughCalc.static_gb_str`      | Unchanged at `{python} OptimizerScenarios.state_bytes_str` bytes per parameter                                                            |
-| **Activations per step**  |    `{python} GPT2WalkthroughCalc.act_fp32_gb_str`    |     `{python} GPT2WalkthroughCalc.act_accum_gb_str`     | FP16, FlashAttention, `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` |
-| **Total memory**          | **`{python} GPT2WalkthroughCalc.total_fp32_gb_str`** |  **`{python} GPT2WalkthroughCalc.total_accum_gb_str`**  | `{python} GPT2WalkthroughCalc.memory_reduction_mult_str` smaller                                                                          |
-| **Fits one H100**         |                          No                          |                           Yes                           | Capacity `{python} GPT2WalkthroughCalc.capacity_label_str` binary (`{python} GPT2WalkthroughCalc.capacity_gb_str` decimal)                |
-| **Accelerator busy time** |                         N/A                          |                    Whole step (ideal)                   | Prefetching, eight workers                                                                                                                |
-| **Throughput**            |                         N/A                          |     `{python} GPT2WalkthroughCalc.tokens_per_s_str`     | At the assumed utilization                                                                                                                |
-| **Run time**              |                         N/A                          |       `{python} GPT2WalkthroughCalc.run_days_str`       | One accelerator                                                                                                                           |
-| **Facility energy**       |                         N/A                          |  `{python} GPT2WalkthroughCalc.facility_energy_kwh_str` | Accelerator energy $\times$ PUE `{python} GPT2WalkthroughCalc.pue_str`                                                                    |
-| **Electricity cost**      |                         N/A                          | `{python} GPT2WalkthroughCalc.electricity_cost_usd_str` | At `{python} GPT2WalkthroughCalc.electricity_rate_usd_str`                                                                                |
-| **Carbon**                |                         N/A                          |       `{python} GPT2WalkthroughCalc.carbon_t_str`       | Average grid intensity                                                                                                                    |
+| **Metric**                    |                  **FP32 baseline**                   |                      **Optimized**                      | **Technique or basis**                                                                                                                    |
+|:------------------------------|:----------------------------------------------------:|:-------------------------------------------------------:|:------------------------------------------------------------------------------------------------------------------------------------------|
+| **Static training state**     |     `{python} GPT2WalkthroughCalc.static_gb_str`     |       `{python} GPT2WalkthroughCalc.static_gb_str`      | Unchanged at `{python} OptimizerScenarios.state_bytes_str` bytes per parameter                                                            |
+| **Peak resident activations** |    `{python} GPT2WalkthroughCalc.act_fp32_gb_str`    |     `{python} GPT2WalkthroughCalc.act_accum_gb_str`     | FP16, FlashAttention, `{python} GPT2WalkthroughCalc.micro_count_word_str` micro-batches of `{python} GPT2WalkthroughCalc.micro_batch_str` |
+| **Total memory**              | **`{python} GPT2WalkthroughCalc.total_fp32_gb_str`** |  **`{python} GPT2WalkthroughCalc.total_accum_gb_str`**  | `{python} GPT2WalkthroughCalc.memory_reduction_mult_str` smaller                                                                          |
+| **Fits one H100**             |                          No                          |                           Yes                           | Capacity `{python} GPT2WalkthroughCalc.capacity_label_str` binary (`{python} GPT2WalkthroughCalc.capacity_gb_str` decimal)                |
+| **Accelerator busy time**     |                         N/A                          |                    Whole step (ideal)                   | Prefetching, eight workers                                                                                                                |
+| **Throughput**                |                         N/A                          |     `{python} GPT2WalkthroughCalc.tokens_per_s_str`     | At the assumed utilization                                                                                                                |
+| **Run time**                  |                         N/A                          |       `{python} GPT2WalkthroughCalc.run_days_str`       | One accelerator                                                                                                                           |
+| **Facility energy**           |                         N/A                          |  `{python} GPT2WalkthroughCalc.facility_energy_kwh_str` | Accelerator energy $\times$ PUE `{python} GPT2WalkthroughCalc.pue_str`                                                                    |
+| **Electricity cost**          |                         N/A                          | `{python} GPT2WalkthroughCalc.electricity_cost_usd_str` | At `{python} GPT2WalkthroughCalc.electricity_rate_usd_str`                                                                                |
+| **Carbon**                    |                         N/A                          |       `{python} GPT2WalkthroughCalc.carbon_t_str`       | Average grid intensity                                                                                                                    |
 
 : **GPT-2 XL on One H100**: Memory figures are calculated from the model shape; the busy-time result follows from the tokenization and step-time scenario; run time, energy, cost, and carbon follow from the assumed utilization, the accelerator's thermal design power, and registry values for facility overhead, electricity price, and grid carbon intensity. The FP32 baseline does not fit, so it has no run to measure. {#tbl-training-gpt2-final-profile tbl-colwidths="[24,20,22,34]"}
 
@@ -6317,7 +6317,7 @@ The walkthrough combines memory calculations with a modeled execution profile. U
 
 :::
 
-Compute and memory deserve equal weight in any estimate of a training step, because the step that fits is not always the step that is cheapest to compute (@tbl-training-memory-compute).
+Compute and memory deserve equal weight in any estimate of a training step, because neither one predicts the other. In @tbl-training-memory-compute, the GPT-2 XL and Llama 3 8B steps require arithmetic of the same order, yet GPT-2 XL fits on one H100 once FlashAttention and micro-batches reduce its activations, whereas the static state of full Llama 3 8B fine-tuning exceeds the accelerator before any activation is stored.
 
 | **Workload (step)**                                                             |                **FLOPs per step**                |                     **Static state**                     | **Activations**                                                                                                                                            | **Fits one H100**                                                                               |
 |:--------------------------------------------------------------------------------|:------------------------------------------------:|:--------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------------|
@@ -6589,7 +6589,7 @@ The two foundational strategies partition different things. Data parallelism rep
 
 Data parallelism\index{Data parallelism!gradient synchronization}\index{Data parallelism!framework implementation} replicates the entire model on each GPU, with each processing different batches. After computing gradients locally, GPUs synchronize via gradient averaging\index{Data parallelism!gradient averaging}. Input batches split across parallel GPU workers for independent forward and backward passes, then converge into an AllReduce\index{AllReduce!definition} collective, which sums the gradients from every worker and returns the result to each of them. Each replica divides that sum by the worker count to get the average, so every replica applies the identical parameter update (@fig-train-data-parallelism).
 
-::: {#fig-train-data-parallelism fig-env="figure" fig-pos="htb" fig-cap="**Data Parallelism**: Each GPU holds a complete model copy, processes a different data shard, and synchronizes gradients. Throughput can approach linear scaling only while computation dominates synchronization, input, and imbalance costs." fig-alt="Diagram showing input data splitting into four batches, each assigned to a GPU for forward and backward computation, followed by gradient aggregation."}
+::: {#fig-train-data-parallelism fig-env="figure" fig-pos="htb" fig-cap="**Data Parallelism**: Each GPU holds a complete model copy, processes a different data shard, and synchronizes gradients. The single Model Update box stands for the identical update that every GPU applies to its own copy after AllReduce returns the summed gradients. Throughput can approach linear scaling only while computation dominates synchronization, input, and imbalance costs." fig-alt="Diagram showing input data splitting into four batches, each assigned to a GPU for forward and backward computation, followed by gradient aggregation."}
 
 ```{.tikz}
 % ---------------------------------------------------------------------------
@@ -7251,7 +7251,7 @@ below=4mm of B5.south,anchor= north](DT3){Loss gradient};
 
 At transformer block granularity, that layerwise split assigns contiguous groups of blocks to sequential devices. @Fig-layers-blocks stages this pipeline allocation across a four-accelerator execution chain, grouping 24 transformer blocks into contiguous six-block partitions (Blocks 1–6 through 19–24) that exchange boundary activations over the interconnect. This chain is a separate illustration, smaller than the 48-layer, three-device split of @fig-model-parallelism; both follow the same rule of giving each device one contiguous group of layers.
 
-::: {#fig-layers-blocks fig-env="figure" fig-pos="htb" fig-cap="**Layer-Wise Model Partitioning**: Distributing consecutive transformer layers across sequential devices bounds network communication to intermediate activations (forward) and boundary gradients (backward). However, sequential layer dependencies leave downstream devices idle during forward passes unless micro-batches are pipelined." fig-alt="Diagram showing transformer blocks 1 to 6 on Device 1, blocks 7 to 12 on Device 2, blocks 13 to 18 on Device 3, and blocks 19 to 24 on Device 4, with arrows labeled Activations between devices."}
+::: {#fig-layers-blocks fig-env="figure" fig-pos="htb" fig-cap="**Layer-Wise Model Partitioning**: Distributing consecutive transformer layers across sequential devices limits communication between devices to the tensors at each partition boundary. The arrows show the activations of the forward pass; the boundary gradients of the backward pass, which are not drawn, cross the same links in the opposite direction. However, sequential layer dependencies leave downstream devices idle during forward passes unless micro-batches are pipelined." fig-alt="Diagram showing transformer blocks 1 to 6 on Device 1, blocks 7 to 12 on Device 2, blocks 13 to 18 on Device 3, and blocks 19 to 24 on Device 4, with arrows labeled Activations between devices."}
 
 ```{.tikz}
 % ---------------------------------------------------------------------------

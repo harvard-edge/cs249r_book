@@ -16,12 +16,14 @@ const steps=[
   ["Finish and release 8 more requests", `Eight more requests finish. The 8 remaining histories of 8,192 tokens each use ${usedAt(5)} GB and leave ${freeAt(5)} GB free.`],
   ["Extend the 8 survivors to 16,000 tokens", `Each remaining request can extend to 16,000 tokens. Together they use ${usedAt(6)} GB of the ${capacity} GB budget, leaving ${freeAt(6)} GB free.`]
 ].map(([label,description])=>({label,description}));
-const make=(tag,cl,text)=>{const n=document.createElement(tag);if(cl)n.className=cl;if(text!=null)n.textContent=text;return n;};const plot=verifiedArtwork.cloneNode(true),ns='http://www.w3.org/2000/svg',sv=(tag,attrs={},text)=>{const n=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};const vb=plot.viewBox.baseVal,W=vb.width,H=vb.height;if(W!==3391||H!==2221)throw Error('KV plot pixel geometry changed');const layer=sv('g'),extra=sv('g',{'data-kv-extras':''}),halo=sv('circle',{r:48,fill:'#ffd669','fill-opacity':.35,stroke:'#7a5a00','stroke-width':6}),marker=sv('circle',{r:32,stroke:'#111','stroke-width':6,fill:'#ffd669'});layer.append(extra,halo,marker);plot.append(layer);
+const make=(tag,cl,text)=>{const n=document.createElement(tag);if(cl)n.className=cl;if(text!=null)n.textContent=text;return n;};const plot=verifiedArtwork.cloneNode(true),ns='http://www.w3.org/2000/svg',sv=(tag,attrs={},text)=>{const n=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!=null)n.textContent=text;return n;};const vb=plot.viewBox.baseVal,W=vb.width,H=vb.height;if(W!==3391||(H!==2221&&H!==2379))throw Error('KV plot pixel geometry changed');const layer=sv('g'),extra=sv('g',{'data-kv-extras':''}),halo=sv('circle',{r:48,fill:'#ffd669','fill-opacity':.35,stroke:'#7a5a00','stroke-width':6}),marker=sv('circle',{r:32,stroke:'#111','stroke-width':6,fill:'#ffd669'});layer.append(extra,halo,marker);plot.append(layer);
 const box=make('div','vb-plot'),budget=make('div','vb-budget'),readout=make('p','vb-readout');box.append(plot);const histories=make('div','vb-histories');
-// Axis centers in the rendered PNG, in pixels. The image origin is at the top left.
+// The legend above the axes shifts and shortens the plot. Map the original
+// pixel anchors to the new axis centers, retaining the earlier reviewed PNG.
+const plotY=y=>H===2221?y:2052-(1894-y)*(2052-297)/(1894-93);
 const position=(b,t)=>[
   381+(3264-381)*t/32000,
-  1894-(1894-93)*gb(b,t)/120
+  plotY(1894-(1894-93)*gb(b,t)/120)
 ];
 const baseDescriptions=steps.map(s=>s.description);function pending(to){steps[to].description=baseDescriptions[to];const p=root.querySelector('.mlsys-original-narration p');if(p)p.textContent=steps[to].description;}
 function plotState(i,b,t) {
@@ -39,7 +41,7 @@ function plotState(i,b,t) {
     const [x0,y0]=position(8,0),[x1,y1]=position(8,32000);
     const xAt=y=>x0+(x1-x0)*(y-y0)/(y1-y0);
     // Leave gaps over the printed growth and budget labels.
-    for(const [a,z] of [[y0,1402],[1306,1140],[1030,y1]]) {
+    for(const [a,z] of [[y0,plotY(1402)],[plotY(1306),plotY(1140)],[plotY(1030),y1]]) {
       extra.append(sv('line',{x1:xAt(a),y1:a,x2:xAt(z),y2:z,stroke:'#005f8e','stroke-width':7,'stroke-dasharray':'18 12'}));
     }
     extra.append(sv('text',{x:x1-40,y:y1-28,'text-anchor':'end','font-family':'sans-serif','font-size':48,'font-weight':'700',fill:'#005f8e'},'Batch Size 8'));
@@ -47,9 +49,9 @@ function plotState(i,b,t) {
   if(i===2) {
     const [x2,y2]=position(b,5000);
     extra.append(
-      sv('line',{x1:620,y1:973,x2,y2,stroke:'#cb202d','stroke-width':8}),
+      sv('line',{x1:620,y1:plotY(973),x2,y2,stroke:'#cb202d','stroke-width':8}),
       sv('circle',{cx:x2,cy:y2,r:14,fill:'#cb202d',stroke:'#cb202d','stroke-width':4}),
-      sv('text',{x:405,y:940,'font-family':'sans-serif','font-size':52,'font-weight':'700',fill:'#cb202d'},'5,000 rejected')
+      sv('text',{x:405,y:plotY(940),'font-family':'sans-serif','font-size':52,'font-weight':'700',fill:'#cb202d'},'5,000 rejected')
     );
   }
 }

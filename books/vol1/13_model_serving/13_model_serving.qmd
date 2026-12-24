@@ -505,13 +505,13 @@ The deployment tiers differ first in their operating envelopes (latency targets,
 
 | **Dimension**           |                                  **`{python} ResNetServingSpectrum.cloud_name_str`**                                   |                                       **`{python} ResNetServingSpectrum.mobile_name_str`**                                       |                                                                  **`{python} ResNetServingSpectrum.tiny_name_str`**                                                                 |
 |:------------------------|:----------------------------------------------------------------------------------------------------------------------:|:--------------------------------------------------------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|
-| **Model format**        |                       TensorRT FP16 engine (`{python} ResNetServingSpectrum.cloud_model_mb_str`)                       |                           TensorFlow Lite INT8 (`{python} ResNetServingSpectrum.mobile_model_mb_str`)                            |                 Not feasible (`{python} ResNetServingSpectrum.tiny_model_mb_str`); alternative: MobileNetV2 INT8 (`{python} ResNetServingSpectrum.tiny_alt_mb_str`)                 |
+| **Model format**        |                       TensorRT FP16 engine (`{python} ResNetServingSpectrum.cloud_model_mb_str`)                       |                           TensorFlow Lite INT8 (`{python} ResNetServingSpectrum.mobile_model_mb_str`)                            |           Not feasible (`{python} ResNetServingSpectrum.tiny_model_mb_str`); alternative: MobileNetV2 INT8, 96×96 input (`{python} ResNetServingSpectrum.tiny_alt_mb_str`)          |
 | **Inference (batch-1)** | `{python} ResNetServingSpectrum.cloud_inf_b1_ms_str` (batch-16: `{python} ResNetServingSpectrum.cloud_inf_b16_ms_str`) |    `{python} ResNetServingSpectrum.mobile_inf_npu_ms_str` (NPU), `{python} ResNetServingSpectrum.mobile_inf_cpu_ms_str` (CPU)    |                                                                   `{python} ResNetServingSpectrum.tiny_inf_ms_str`                                                                  |
-| **Throughput**          |                 `{python} ResNetServingSpectrum.cloud_throughput_img_per_s_str` (large-batch ceiling)                  |                        ~`{python} ResNetServingSpectrum.mobile_throughput_img_per_s_str` (single-stream)                         |                                                                ~`{python} ResNetServingSpectrum.tiny_throughput_str`                                                                |
+| **Throughput**          |                 `{python} ResNetServingSpectrum.cloud_throughput_img_per_s_str` (large-batch ceiling)                  |                      ~`{python} ResNetServingSpectrum.mobile_throughput_img_per_s_str` (NPU, single-stream)                      |                                                                ~`{python} ResNetServingSpectrum.tiny_throughput_str`                                                                |
 | **Memory**              |                           `{python} ResNetServingSpectrum.cloud_vram_gb_str` VRAM (batch-32)                           |                            `{python} ResNetServingSpectrum.mobile_mem_mb_str` peak (shared with app)                             | `{python} ResNetServingSpectrum.tiny_arena_kb_str` arena (fits in `{python} ResNetServingSpectrum.tiny_sram_kb_str` SRAM); `{python} ResNetServingSpectrum.tiny_flash_mb_str` flash |
 | **Energy/inference**    |                                                           —                                                            | `{python} ResNetServingSpectrum.mobile_energy_npu_mj_str` (NPU), `{python} ResNetServingSpectrum.mobile_energy_cpu_mj_str` (CPU) |                                                                 `{python} ResNetServingSpectrum.tiny_energy_mj_str`                                                                 |
 
-: **Image Classification Across the Serving Spectrum**: Illustrative side-by-side comparison of cloud, mobile, and TinyML serving for the same image-classification task, showing how model format, latency, throughput, memory footprint, and energy budget differ across deployment contexts. {#tbl-resnet-serving-spectrum tbl-colwidths="[20,26,27,27]"}
+: **Image Classification Across the Serving Spectrum**: Illustrative side-by-side comparison of cloud, mobile, and TinyML serving for the same image-classification task, showing how model format, latency, throughput, memory footprint, and energy budget differ across deployment contexts. The TinyML measures describe the MobileNetV2 alternative, and the dash indicates that cloud energy is not reported. {#tbl-resnet-serving-spectrum tbl-colwidths="[20,26,27,27]"}
 
 ```{=latex}
 \endgroup
@@ -544,7 +544,7 @@ If a web server invoked the accelerator synchronously every time a socket read c
 
 [^fn-inference-server-serving]: **Inference server**\index{Inference server!serving architecture}: Google's TensorFlow Serving\index{TensorFlow Serving!inference server} [@olston2017tensorflow] helped establish the separation of model logic from serving infrastructure; NVIDIA's Triton\index{Triton!inference server} [@nvidia_triton] extends this pattern across multiple model frameworks and backends. In both, a scheduler and dynamic batcher turn irregular single-request traffic into accelerator-friendly execution, improving utilization when latency budgets allow batching. Exact utilization gains depend on model, hardware, arrival rate, and the configured batching window.
 
-::: {#fig-server-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Inference Server Anatomy**: A modern inference server decouples network handling from accelerator execution through a staged pipeline. Each stage isolates a concern, from absorbing bursty traffic to forming efficient batches, so the hardware accelerator stays busy despite irregular arrival patterns." fig-alt="Flowchart showing a six-stage inference server pipeline: client to network ingress to request queue to dynamic batcher, then down to inference runner to accelerator. Arrows connect stages sequentially."}
+::: {#fig-server-anatomy fig-env="figure" fig-pos="htb" fig-cap="**Inference Server Anatomy**: A modern inference server decouples network handling from accelerator execution through a staged pipeline. The request queue absorbs bursts, and the dynamic batcher groups available requests to improve accelerator utilization within the latency budget." fig-alt="Flowchart showing a six-stage inference server pipeline: client to network ingress to request queue to dynamic batcher, then down to inference runner to accelerator. Arrows connect stages sequentially."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -816,7 +816,7 @@ filllcolor=BlueD!70!,Linewidth=0.75pt, filllcirclecolor=brown!20}};
 \node[Box2,right=0.4 of RQT](DBT){Dynamic\\Batcher};
 \draw[LineA](S4)--(DBT);
 
-\node[Box2,left=of S5,text width=26mm](IRT){Inference Runner\\(TensorRT/ONNX)};
+\node[Box2,left=of S5,text width=34mm](IRT){Inference Runner\\(TensorRT/ONNX Runtime)};
 \draw[LineA](S5)--(IRT);
 
 \draw[LineA](S6)--++(180:1.0)coordinate(AC);
@@ -1050,13 +1050,13 @@ response = {{
         for label, prob in zip(labels, top5_probs)
     ],
     "model_version": "resnet50-v2.1",  # Client-side version tracking
-    "inference_time_ms": 3.5,  # Observability for latency monitoring
+    "inference_time_ms": 3.5,  # Illustrative constant; a server reports the measured time
 }}
 {fence}""")
     payload_bytes_str = fmt_int(payload_bytes)
 ```
 
-When a single HTTP request carrying a `{python} ImageNetRequest.resolution_math` JPEG image arrives at an inference server, the server measures its share of the end-to-end latency from the arrival of the first byte at its network stack to the departure of the classification payload. Between those two boundaries, the request must be decoded on the host, copied across the interconnect, evaluated on the accelerator, and formatted into a response, with every stage drawing from the same millisecond allowance.
+When a single HTTP request carries a JPEG image that requires resizing to `{python} ImageNetRequest.resolution_math` for classification, the inference server measures its share of the end-to-end latency from the arrival of the first byte at its network stack to the departure of the classification payload. Between those two boundaries, the request must be decoded on the host, copied across the interconnect, evaluated on the accelerator, and formatted into a response, with every stage drawing from the same millisecond allowance.
 
 ### The latency budget {#sec-model-serving-latency-budget-ef40}
 
@@ -1111,7 +1111,7 @@ Under that budget, the metrics that matter expand from aggregate throughput and 
 :::
 
 ::: {.column-margin}
-![](images/svg/model_serving_latency_budget_bar.svg){width="100%" fig-alt="Horizontal stacked bar of the request latency budget: a gray preprocessing segment on the left, an orange inference segment of about the same width in the middle, and a thin gray trailing segment on the right. Inference is one slice among equals rather than the whole budget."}
+![](images/svg/model_serving_latency_budget_bar.svg){width="100%" fig-alt="In the stacked latency bar, the gray preprocessing segment is wider than the orange inference segment. A narrow gray transfer segment separates them, and a thin gray postprocessing segment follows inference."}
 
 *Inference is one slice of the latency budget; preprocessing rivals it.*
 :::
@@ -1763,21 +1763,21 @@ class DlrmLatencyCalc:
 
 **Analysis**: While ResNet-50's model stage at batch size one is dominated by host dispatch and kernel launches, DLRM's dominant model-stage cost is embedding-table memory access. End-to-end serving bottlenecks still require measuring the full path: preprocessing, inference, postprocessing, and data movement. @Tbl-model-serving-dlrm-latency-budget breaks the recommendation request down by phase.
 
-| **Phase**            | **Operation**            |                     **Time**                     |  **Bottleneck**  |
-|:---------------------|:-------------------------|:------------------------------------------------:|:----------------:|
-| **Input Parsing**    | Request parsing          |   `{python} DlrmLatencyCalc.dlrm_input_ms_str`   |       CPU        |
-| **Embedding Lookup** | Fetch 100+ dense vectors |   `{python} DlrmLatencyCalc.dlrm_embed_ms_str`   | memory bandwidth |
-| **Inference**        | MLP forward pass         |    `{python} DlrmLatencyCalc.dlrm_mlp_ms_str`    |     Compute      |
-| **Postprocessing**   | Ranking & Filtering      |   `{python} DlrmLatencyCalc.dlrm_post_ms_str`    |       CPU        |
-| **Total**            |                          | **`{python} DlrmLatencyCalc.dlrm_total_ms_str`** |                  |
+| **Phase**            | **Operation**            |                     **Time**                     | **Bottleneck** |
+|:---------------------|:-------------------------|:------------------------------------------------:|:--------------:|
+| **Input Parsing**    | Request parsing          |   `{python} DlrmLatencyCalc.dlrm_input_ms_str`   |      CPU       |
+| **Embedding Lookup** | Fetch 100+ dense vectors |   `{python} DlrmLatencyCalc.dlrm_embed_ms_str`   | memory access  |
+| **Inference**        | MLP forward pass         |    `{python} DlrmLatencyCalc.dlrm_mlp_ms_str`    |    Compute     |
+| **Postprocessing**   | Ranking & Filtering      |   `{python} DlrmLatencyCalc.dlrm_post_ms_str`    |      CPU       |
+| **Total**            |                          | **`{python} DlrmLatencyCalc.dlrm_total_ms_str`** |                |
 
-: **DLRM serving latency**: Illustrative per-phase breakdown of a recommendation request under a `{python} DlrmLatencyCalc.p99_budget_ms_str` p99 budget, contrasting DLRM's memory-bandwidth-bound embedding lookups against ResNet-50's convolution-dominated forward pass. Adding compute to the inference stage does not help once embedding-table bandwidth is the limiting constraint. {#tbl-model-serving-dlrm-latency-budget tbl-colwidths="[28,28,22,22]"}
+: **DLRM serving latency**: Illustrative per-phase breakdown of a recommendation request under a `{python} DlrmLatencyCalc.p99_budget_ms_str` p99 budget, in which embedding lookups take more time than all other phases combined. Adding compute to the inference stage shortens only that stage and leaves the embedding lookup time unchanged. {#tbl-model-serving-dlrm-latency-budget tbl-colwidths="[28,28,22,22]"}
 
 ```{=latex}
 \end{minipage}
 \vspace{-3ex}
 ```
-**Systems insight**: In DLRM, the "Inference" multilayer perceptron stage is only ~`{python} DlrmLatencyCalc.dlrm_mlp_pct_str` of the latency. The majority of time is spent in embedding lookups, retrieving 128-dimensional embedding vectors from tables that hold about `{python} DlrmLatencyCalc.dlrm_model_gb_str` in the reference model and reach terabytes in production. This is a memory-bandwidth and capacity-bound workload where adding more compute does not help unless the embedding tables can be served faster.
+**Systems insight**: In DLRM, the "Inference" multilayer perceptron stage is only ~`{python} DlrmLatencyCalc.dlrm_mlp_pct_str` of the latency. The majority of time is spent in embedding lookups, retrieving 128-dimensional embedding vectors from tables that hold about `{python} DlrmLatencyCalc.dlrm_model_gb_str` in the reference model and reach terabytes in production. This is a memory-access and capacity-bound workload where adding more compute does not help unless the embedding tables can be served faster.
 
 :::
 
@@ -1901,7 +1901,7 @@ class ServingTaxMicrosecondsCalc:
 | **Dispatch**      |  10–50 $\MicroUnitPrefix\text{s}$  | Constant per batch     | Graph Capture (single launch)  |
 | **Data Copy**     | 100–500 $\MicroUnitPrefix\text{s}$ | Linear with tensor     | Zero-Copy/Shared Memory        |
 
-: **Per-Request Overheads Outside the Model**: A representative breakdown of noninference latency sources. While individual components like serialization can be below 1 ms, they compound. The dispatch row assumes a single submission of a captured graph. The eager reference profile counts dispatch and launch costs for each kernel within the forward pass. Under the upper ends of the displayed ranges, these overheads together can rival the reference ResNet-50 forward pass. The engineering goal is to measure the actual request path and reduce the dominant costs through choices such as binary payloads, persistent connections, and fewer copies. {#tbl-serving-tax}
+: **Per-Request Overheads Outside the Model**: A representative breakdown of noninference latency sources. While individual components like serialization can be below 1 ms, they compound. The dispatch row assumes a single submission of a captured graph. The eager reference profile counts dispatch and launch costs for each kernel within the forward pass. At the upper ends of the displayed ranges, the combined overheads substantially exceed the reference ResNet-50 forward pass. Queuing alone can exceed that duration. The engineering goal is to measure the actual request path and reduce the dominant costs through choices such as binary payloads, persistent connections, and fewer copies. {#tbl-serving-tax}
 
 ```{=latex}
 \endgroup
@@ -1953,7 +1953,7 @@ Executing each request in lockstep isolation leaves specialized accelerators hea
 
 In the serial schedule in @fig-serving-pipeline-timing (A), the GPU waits while the CPU prepares the next request. In the pipelined schedule (B), the CPU prepares request 2 while the GPU runs inference for request 1. Each request still waits for its own input to be ready, but once the pipeline fills, successive requests can finish closer together.
 
-::: {#fig-serving-pipeline-timing data-explore="original-v1-serving-pipeline-timing" data-explore-key="vol1:fig-serving-pipeline-timing" fig-env="figure" fig-pos="htb" fig-cap="**Request Pipelining**: In the serial schedule, a gap separates consecutive GPU stages. In the pipelined schedule, CPU preprocessing runs one request ahead of GPU inference. The overlap keeps the GPU busy across requests and raises steady-state throughput." fig-alt="Panel A shows serial execution across aligned CPU and GPU lanes for two requests: CPU runs Pre 1 while GPU is idle, then GPU runs GPU 1 while CPU is idle, followed by Pre 2 while GPU is idle, and GPU 2 while CPU is idle. Panel B shows pipelined execution across the same CPU and GPU lanes for four requests: after an initial GPU idle slot during Pre 1, CPU runs Pre 2 through Pre 4 in parallel with GPU 1 through GPU 3, followed by GPU 4 with no idle gaps between consecutive GPU blocks."}
+::: {#fig-serving-pipeline-timing data-explore="original-v1-serving-pipeline-timing" data-explore-key="vol1:fig-serving-pipeline-timing" fig-env="figure" fig-pos="htb" fig-cap="**Request Pipelining**: In the serial schedule, a gap separates consecutive GPU stages. In the pipelined schedule, CPU preprocessing runs one request ahead of GPU inference. The blocks assume equal CPU and GPU stage times, so the overlap keeps the GPU busy across requests and raises steady-state throughput. A slower CPU stage would leave gaps between the GPU blocks." fig-alt="Panel A shows serial execution across aligned CPU and GPU lanes for two requests: CPU runs Pre 1 while GPU is idle, then GPU runs GPU 1 while CPU is idle, followed by Pre 2 while GPU is idle, and GPU 2 while CPU is idle. Panel B shows pipelined execution across the same CPU and GPU lanes for four requests: after an initial GPU idle slot during Pre 1, CPU runs Pre 2 through Pre 4 in parallel with GPU 1 through GPU 3, followed by GPU 4 with no idle gaps between consecutive GPU blocks."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\footnotesize\sffamily, scale=0.8]
@@ -2461,7 +2461,7 @@ ax.plot(utilization, mean_latency, '--', color=COLORS['BlueLine'], label='Mean L
 ax.plot(utilization, p99_latency, '-', color=COLORS['RedLine'], label='Tail Latency (p99)', linewidth=2.5)
 
 # ┌── 4. DECORATE ──────────────────────────────────────────────────────────────
-ax.set_xlabel('System Utilization')
+ax.set_xlabel(r'Serving utilization $\rho_{\mathrm{serv}}$')
 ax.set_ylabel('Request Latency (normalized to service time)')
 ax.set_xlim(0, 1.0)
 ax.set_ylim(0, 50)
@@ -3105,9 +3105,9 @@ Larger batches improve hardware efficiency but inflate per-request latency. The 
 
 Batch size cannot grow indefinitely, and @fig-throughput-latency-knee shows why by modeling this relationship across batch sizes on a logarithmic axis. To isolate the planning knee under worst-case scheduling conditions, the figure assumes a strictly serialized single worker that waits out the full batching window before executing each batch, without pipelined overlap ($\text{Latency} = \BatchingWindow + \BatchServiceTime(\BatchSize)$). Under this unpipelined assumption, batch-1 throughput is `{python} BatchThroughputCalc.serial_b1_rps_str` rather than the `{python} BatchThroughputCalc.b1_rps_str` sustained when inference runs back to back.
 
-Throughput rises almost in proportion to batch size while the fixed overhead dominates each batch, because each added image costs only `{python} ResNetH100Profile.per_image_fp16_us_str` of device time. The planning knee sits where the batch's total per-image work equals the fixed part of its latency, the window plus the fixed cost, near batch `{python} BatchThroughputCalc.knee_batch_str`. There latency is approximately twice that of batch one and throughput is half its ceiling. Beyond it, each doubling of the batch roughly doubles latency while throughput gains less and less. In this model throughput never declines; it saturates, so the throughput curve alone never says when to stop. Whichever limit the system reaches first—latency, memory, or the engine's maximum batch—sets the largest useful batch.
+Throughput rises almost in proportion to batch size while the fixed overhead dominates each batch, because each added image costs only `{python} ResNetH100Profile.per_image_fp16_us_str` of device time. The planning knee sits where the batch's total per-image work equals the fixed part of its latency, the window plus the fixed cost, near batch `{python} BatchThroughputCalc.knee_batch_str`. There latency is approximately twice that of batch one and throughput is half its ceiling. Beyond the knee, each doubling of the batch yields a smaller throughput gain. As per-image work comes to dominate the fixed costs, doubling the batch nearly doubles latency. In this model throughput never declines; it saturates, so the throughput curve alone never says when to stop. Whichever limit the system reaches first—latency, memory, or the engine's maximum batch—sets the largest useful batch.
 
-::: {#fig-throughput-latency-knee fig-env="figure" fig-pos="htb" fig-cap="**The Throughput-Latency Knee**: The top panel shows throughput and the bottom panel shows latency for the same batch sizes in the reference ResNet-50 profile on the H100. Aligned dashed markers locate the planning knee, where fixed and per-image costs contribute equally to latency and throughput reaches half its ceiling. Beyond it, latency continues to rise while throughput approaches its ceiling. Each throughput value is batch size divided by formation-plus-inference latency for a single worker that waits out the full batching window before serving each batch. Pipelined serving sustains higher throughput. Values are modeled, not measured." fig-alt="Two stacked line charts share a logarithmic batch-size axis. The top blue throughput curve rises and flattens; the bottom orange latency curve rises more sharply at larger batches. Aligned vertical dashed lines labeled Planning knee mark the same batch size in both panels."}
+::: {#fig-throughput-latency-knee fig-env="figure" fig-pos="htb" fig-cap="**The Throughput-Latency Knee**: The top panel shows throughput and the bottom panel shows latency for the same batch sizes in the reference ResNet-50 profile on the H100. Aligned dashed markers locate the planning knee, where fixed and per-image costs contribute equally to latency and throughput reaches half its ceiling. Beyond it, latency continues to rise while throughput approaches its ceiling. Each throughput value is batch size divided by formation-plus-inference latency for a single worker that waits out the full batching window before serving each batch. Pipelined serving sustains higher throughput. Values are modeled, not measured." fig-alt="Two stacked line charts share a logarithmic batch-size axis. The top blue throughput curve rises toward a horizontal dashed line labeled Ceiling. The bottom orange latency curve rises more sharply at larger batches. Aligned vertical dashed lines labeled Planning knee mark the same batch size in both panels."}
 
 ```{python}
 #| echo: false
@@ -3144,6 +3144,19 @@ df = pd.DataFrame(BATCHING_DATA)
 
 # ┌── 3. RENDER ────────────────────────────────────────────────────────────────
 ax1.plot(df['BatchSize'], df['Throughput'], 'o-', color=COLORS['BlueLine'])
+_ceiling = (1 / BatchThroughputCalc.S.per_request_time).to(1 / second).magnitude
+ax1.axhline(_ceiling, color=COLORS['secondary'], linestyle='--', linewidth=1)
+ax1.set_ylim(top=1.14 * _ceiling)
+ax1.annotate(
+    'Ceiling',
+    xy=(0.07, _ceiling),
+    xycoords=ax1.get_yaxis_transform(),
+    xytext=(0, 3),
+    textcoords='offset points',
+    color=COLORS['secondary'],
+    fontsize=book_style.MIN_FONT_PT,
+    va='bottom',
+)
 ax1.set_title('(a) Throughput', loc='left')
 ax1.set_ylabel('Throughput (requests/s)')
 ax2.plot(df['BatchSize'], df['Latency'], 's-', color=COLORS['OrangeLine'])
@@ -3665,7 +3678,7 @@ The envelope is `{python} SloViolationCalc.envelope_ratio_mult_str` the mean, sh
 
 Static batching windows impose a rigid trade-off that penalizes both traffic extremes. Under heavy traffic surges, a static timeout window with no maximum-batch trigger holds early arrivals even after the queue contains the largest batch the engine can execute, consuming latency budget without enlarging that batch. Conversely, during off-peak periods, a fixed window frequently dispatches tiny, inefficient batches, failing to exploit accelerator arithmetic intensity. To navigate this tension, serving runtimes use **adaptive batching** policies that dynamically adjust the window duration based on instantaneous queue backlog, observed arrival rates, and the residual latency margin before the service-level objective expires. An adaptive window contracts during surges and expands during lulls, so it can lower average latency and raise realized batch size at the same time, within the remaining latency budget. @Lst-adaptive-batching implements one such heuristic.
 
-::: {#lst-adaptive-batching lst-cap="**Adaptive Batching Window**: Heuristically adjusts batch timeout based on queue depth, arrival rate, and the remaining latency budget."}
+::: {#lst-adaptive-batching lst-cap="**Adaptive Batching Window**: Heuristically adjusts batch timeout based on queue depth, arrival rate, and the part of the SLO left after service time and fixed overhead."}
 
 ```{.python}
 def adaptive_batching_window(
@@ -3990,14 +4003,14 @@ Synchronized sensors fix batch size and deadline outside the server. At the oppo
 
 Traffic-adaptive batching\index{Traffic-adaptive batching!window tuning} adjusts the batching window as queue depth and request rate change. The four MLPerf inference scenarios that @sec-benchmarking-mlperf-execution-scenarios-89f0 defines map onto these traffic shapes and the batching strategy each favors (@tbl-traffic-patterns-summary).
 
-| **Scenario**     | **Context**                      | **Strategy**                  | **Focus**                                |
-|:-----------------|:---------------------------------|:------------------------------|:-----------------------------------------|
-| **Server**       | Cloud APIs, web services         | Dynamic batching with timeout | Window tuning, utilization-latency curve |
-| **MultiStream**  | Grouped sensor-like inputs       | Joint query processing        | Group latency under benchmark rules      |
-| **SingleStream** | Mobile apps, embedded devices    | No batching ($\BatchSize= 1$) | Preprocessing, power efficiency          |
-| **Offline**      | Batch processing, data pipelines | Maximum batch size            | Throughput, hardware utilization         |
+| **Scenario**     | **Context**                      | **Strategy**                             | **Focus**                                |
+|:-----------------|:---------------------------------|:-----------------------------------------|:-----------------------------------------|
+| **Server**       | Cloud APIs, web services         | Dynamic batching with timeout            | Window tuning, utilization-latency curve |
+| **MultiStream**  | Grouped sensor-like inputs       | Joint processing of each query's samples | Group latency under benchmark rules      |
+| **SingleStream** | Mobile apps, embedded devices    | No batching ($\BatchSize= 1$)            | Preprocessing, power efficiency          |
+| **Offline**      | Batch processing, data pipelines | Maximum batch size                       | Throughput, hardware utilization         |
 
-: **Traffic Patterns and Batching Strategies**: The four MLPerf inference scenarios approximate distinct deployment contexts. Server traffic (cloud APIs) uses dynamic batching with a timeout; MultiStream evaluates grouped queries under its version-specific latency rules, while a production sensor deadline requires separate validation; SingleStream processes requests individually; Offline uses large batches subject to memory capacity to maximize throughput. {#tbl-traffic-patterns-summary tbl-colwidths="[13,29,28,30]"}
+: **Traffic Patterns and Batching Strategies**: The four MLPerf inference scenarios approximate distinct deployment contexts. Server traffic (cloud APIs) uses dynamic batching with a timeout; MultiStream evaluates queries of grouped samples under its version-specific latency rules, while a production sensor deadline requires separate validation; SingleStream processes requests individually; Offline uses large batches subject to memory capacity to maximize throughput. {#tbl-traffic-patterns-summary tbl-colwidths="[13,29,28,30]"}
 
 Because the four rows of @tbl-traffic-patterns-summary are benchmark abstractions rather than deployment prescriptions, the operative batching policy must still follow the service's current concurrency, deadline, and power constraints.
 
@@ -4158,7 +4171,7 @@ Attempting to deploy a Python-based server runtime onto a 256 KB microcontroller
 | **ONNX Runtime**                | Cross-framework serving        | Backend-dependent; can match native runtimes for supported graphs | Standard graph format, execution providers    | Export gaps and custom-operator fallbacks  |
 | **TensorRT/TVM**                | Hardware-specialized inference | Target-dependent gains over untuned eager baselines               | Kernel fusion, precision lowering, autotuning | Narrower target and conversion assumptions |
 
-: **Runtime Constraint Map**: Read each row left to right as one trade, in which a family gives up flexibility, gains an optimization path, and acquires a new way to fail. The middle column records where a family sits relative to an untuned eager baseline rather than a measured result, so latency, memory use, energy, and utilization still have to be measured for the specific model, hardware, precision, batch size, and compiler configuration. {#tbl-framework-efficiency-matrix tbl-colwidths="[17,18,25,19,21]"}
+: **Runtime Constraint Map**: Read each row left to right as one trade, in which a family gives up flexibility, gains an optimization path, and acquires a new way to fail. The middle column names the baseline, gain condition, or device budget that anchors each family rather than a measured result, so latency, memory use, energy, and utilization still have to be measured for the specific model, hardware, precision, batch size, and compiler configuration. {#tbl-framework-efficiency-matrix tbl-colwidths="[17,18,25,19,21]"}
 
 ```{=latex}
 \endgroup
@@ -4176,7 +4189,7 @@ The development framework and deployment runtime need not be the same system, bu
 
 The exchange is hub-and-spoke\index{ONNX!hub-and-spoke interoperability} around the common ONNX intermediate representation (@fig-onnx). Training frameworks export inward to the shared representation, and ONNX Runtime and other target frameworks load the serialized computation graph outward without reimplementing model code.
 
-::: {#fig-onnx fig-env="figure" fig-pos="htb" fig-cap="**Framework Interoperability**: The inward spokes represent exports into the shared ONNX format, while the outward spokes represent loads into compatible tools and runtimes; portability requires support on both sides of that boundary." fig-alt="Hub diagram with ONNX at center. Left side (export): PyTorch, TensorFlow, Keras, Caffe2, MXNet, Microsoft CNTK with arrows pointing inward. Right side (load): ONNX Runtime plus the same six frameworks with arrows pointing outward."}
+::: {#fig-onnx fig-env="figure" fig-pos="htb" fig-cap="**Framework Interoperability**: The inward spokes represent exports into the shared ONNX format, while the outward spokes represent loads into compatible tools and runtimes; portability requires support on both sides of that boundary, and some load paths, such as the one into PyTorch, depend on separate converters." fig-alt="Hub diagram with ONNX at center. Left side (export): PyTorch, TensorFlow, Keras, Caffe2, MXNet, Microsoft CNTK with arrows pointing inward. Right side (load): ONNX Runtime plus the same six frameworks with arrows pointing outward."}
 
 ![](../07_frameworks/images/jpeg/onnx_new.jpg){width=66%}
 
@@ -4424,16 +4437,16 @@ class PrecisionTradeoffCalc:
 
 @Tbl-model-serving-precision-tradeoffs compares FP32, FP16, and two INT8 paths for ResNet-50 on the reference H100 across batch-one latency for each TensorRT engine of the chapter's profile, large-batch throughput, weight bytes, and assumed accuracy.
 
-| **Precision**  |               **Batch-1 Latency**               |             **Large-Batch Throughput**            |                     **Weights**                     |                       **Accuracy**                       | **Calibration**     |
-|:---------------|:-----------------------------------------------:|:-------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------------:|:--------------------|
-| **FP32**       | `{python} PrecisionTradeoffCalc.pt_fp32_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp32_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp32_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp32_acc_pct_str`   | None                |
-| **FP16**       | `{python} PrecisionTradeoffCalc.pt_fp16_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp16_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp16_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp16_acc_pct_str`   | None                |
-| **INT8 (PTQ)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_ptq_acc_pct_str` | 1,000 samples       |
-| **INT8 (QAT)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_qat_acc_pct_str` | Additional training |
+| **Precision**  |               **Batch-1 Latency**               |             **Large-Batch Throughput**            |                     **Weights**                     |                       **Accuracy**                       | **Preparation**            |
+|:---------------|:-----------------------------------------------:|:-------------------------------------------------:|:---------------------------------------------------:|:--------------------------------------------------------:|:---------------------------|
+| **FP32**       | `{python} PrecisionTradeoffCalc.pt_fp32_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp32_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp32_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp32_acc_pct_str`   | None                       |
+| **FP16**       | `{python} PrecisionTradeoffCalc.pt_fp16_ms_str` | `{python} PrecisionTradeoffCalc.pt_fp16_tput_str` | `{python} PrecisionTradeoffCalc.pt_fp16_mem_mb_str` |   `{python} PrecisionTradeoffCalc.pt_fp16_acc_pct_str`   | None                       |
+| **INT8 (PTQ)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_ptq_acc_pct_str` | Calibration, 1,000 samples |
+| **INT8 (QAT)** | `{python} PrecisionTradeoffCalc.pt_int8_ms_str` | `{python} PrecisionTradeoffCalc.pt_int8_tput_str` | `{python} PrecisionTradeoffCalc.pt_int8_mem_mb_str` | `{python} PrecisionTradeoffCalc.pt_int8_qat_acc_pct_str` | Additional training        |
 
-: **Precision trade-offs on the H100**: Modeled batch-one latency for each TensorRT engine of the chapter's profile; large-batch throughput modeled at the sustained fraction for FP32 (on TF32 Tensor Cores) and FP16, and measured by MLPerf Inference for INT8; weight bytes from the registry; assumed top-1 accuracy. {#tbl-model-serving-precision-tradeoffs tbl-colwidths="[16,16,18,14,16,20]"}
+: **Precision trade-offs on the H100**: Modeled batch-one latency for each TensorRT engine of the chapter's profile; large-batch throughput modeled at the sustained fraction for FP32 (on TF32 Tensor Cores) and FP16, and measured by MLPerf Inference for INT8, with one result shared by the PTQ and QAT rows; weight bytes from the registry; assumed top-1 accuracy. {#tbl-model-serving-precision-tradeoffs tbl-colwidths="[16,16,18,14,16,20]"}
 
-**Systems insight**: At batch one, INT8 is only `{python} PrecisionTradeoffCalc.pt_int8_b1_speedup_mult_str` faster than FP32, because the fixed per-kernel cost dominates a single image. At large batch it sustains about `{python} PrecisionTradeoffCalc.pt_int8_tput_gain_mult_str` FP32's throughput and loses `{python} PrecisionTradeoffCalc.pt_int8_acc_loss_str` of accuracy with PTQ. QAT recovers most of that loss but requires retraining.
+**Systems insight**: At batch one, INT8 is only `{python} PrecisionTradeoffCalc.pt_int8_b1_speedup_mult_str` faster than FP32, because the fixed per-kernel cost dominates a single image. At large batch it sustains about `{python} PrecisionTradeoffCalc.pt_int8_tput_gain_mult_str` FP32's throughput and loses `{python} PrecisionTradeoffCalc.pt_int8_acc_loss_str` of accuracy with PTQ. QAT recovers most of that loss but requires retraining. The throughput ratio divides a measured INT8 rate by a modeled FP32 rate, so it exceeds the gain that the peak arithmetic rates alone would give and should not be read as the effect of precision by itself.
 
 :::
 
@@ -4652,7 +4665,7 @@ Serving traces show three recurring signatures:
 | **Kernel Fusion**     | Latency & Throughput |      2–5$\times$      | Medium (Compiler)   | Memory-bound layers    |
 | **INT8 Quantization** | Throughput           |      3–4$\times$      | High (Calibration)  | Inference-heavy nodes  |
 | **Graph Compilation** | Latency              |     1.5–3$\times$     | Low (One-line)      | Static graph models    |
-| **Zero-Copy Loading** | Startup Time         |     10–50$\times$     | Low (File format)   | Autoscaling/Cold Start |
+| **Zero-Copy Loading** | Checkpoint Load Time |     10–50$\times$     | Low (File format)   | Autoscaling/Cold Start |
 | **CPU Pinning**       | Tail Latency (p99)   |    20–50% reduction   | Low (Config)        | Latency-critical apps  |
 
 : **Node-Level Optimization Impact**: Illustrative ranges for matching techniques to measured bottlenecks. Realized gains and implementation cost depend on the model, runtime, hardware, and workload. {#tbl-optimization-impact tbl-colwidths="[18,22,17,20,23]"}
@@ -4782,7 +4795,7 @@ In multi-process serving deployments where multiple worker processes share a sin
 
 ::: {#exmp-model-serving-resnet-50-cold-start-timeline .callout-example title="ResNet-50: Cold start timeline"}
 
-@Tbl-model-serving-resnet-coldstart traces the per-phase duration of a ResNet-50 cold start:
+@Tbl-model-serving-resnet-coldstart traces the per-phase duration of a ResNet-50 cold start. The optimized local case loads weights from SSD and uses a precompiled engine, whereas the first cloud deployment loads weights from S3 and compiles the engine.
 
 ```{=latex}
 \begingroup
@@ -4800,13 +4813,13 @@ In multi-process serving deployments where multiple worker processes share a sin
 | **Total (local, optimized)**    |    **`{python} ColdStartCalc.cs_local_s_str`**     | With precompiled TensorRT engine, warm container                                |
 | **Total (cloud, first deploy)** |    **`{python} ColdStartCalc.cs_cloud_s_str`**     | Including compilation from cold state                                           |
 
-: **ResNet-50 cold start timeline**: Illustrative per-phase durations for weight loading, CUDA context creation, TensorRT compilation, and warmup, with totals for the optimized local case and the first-deploy cloud case showing where the dominant cost lives. {#tbl-model-serving-resnet-coldstart tbl-colwidths="[30,20,50]"}
+: **ResNet-50 cold start timeline**: Illustrative per-phase durations for weight loading, CUDA context creation, TensorRT compilation, and warmup, with totals for the optimized local case and the first-deploy cloud case showing where the dominant cost lives. The cloud total is taken near the upper end of the phase ranges. {#tbl-model-serving-resnet-coldstart tbl-colwidths="[30,20,50]"}
 
 ```{=latex}
 \endgroup
 \vspace{-1.5ex}
 ```
-**Systems insight**: Precompiling models and storing the optimized engine eliminates the `{python} ColdStartCalc.cs_compile_s_str` compilation phase on subsequent deployments.
+**Systems insight**: Precompiling models and storing the optimized engine eliminates a compilation phase of up to `{python} ColdStartCalc.cs_compile_s_str` on subsequent deployments.
 
 :::
 
@@ -5076,7 +5089,7 @@ The chapter's second service carries the section. GPT-2 XL, the bandwidth-bound 
 ### First-token and per-token latency {#sec-model-serving-performance-metrics-ttft-tpot-b009}
 
 ::: {.column-margin}
-![](images/svg/vol1_model_serving_margin_004.svg){width="100%" fig-alt="A roofline silhouette: a blue memory-bound slope rising to a dashed ridge, then a flat orange compute-bound ceiling. A prefill dot sits on the orange ceiling; a low-batch decode dot sits on the blue slope."}
+![](images/svg/vol1_model_serving_margin_004.svg){width="100%" fig-alt="The roofline plots throughput against operations per byte. A blue memory-bound slope rises to a dashed ridge and meets a flat orange compute-bound ceiling. A prefill dot sits on the orange ceiling; a low-batch decode dot sits on the blue slope."}
 
 *Prefill and low-batch decode often face different resource limits.*
 :::
@@ -5291,7 +5304,7 @@ Sarathi-Serve resolves this prefill-decode interference through chunked prefill 
 
 The scheduling boundary determines when an existing stream can emit its next token. @Fig-serving-chunked-prefill compares admission of one complete prompt with admission of the same prompt in chunks, while keeping the active stream visible in both schedules.
 
-::: {#fig-serving-chunked-prefill data-explore="original-v1-serving-chunked-prefill" data-explore-key="vol1:fig-serving-chunked-prefill" fig-env="figure" fig-pos="htb" fig-cap="**Prefill Admission and Decode Cadence**: A new prompt P shares one worker with an active decode stream. Admitting P whole leaves a long interval between that stream's tokens. Admitting P in chunks inserts a decode step at each iteration boundary; P finishes later in the schedule shown. Both paths process the same prompt. Bar widths and token spacing are schematic, not measured durations or a throughput prediction." fig-alt="Two schedules have a prompt P row and an active-stream row. In panel a, one continuous prefill bar lies between two decode-output markers. In panel b, four labeled prefill chunks alternate with decode steps, with an output marker after each step. A horizontal arrow points right toward later time beneath both schedules. Dashed lines mark prompt completion in each panel."}
+::: {#fig-serving-chunked-prefill data-explore="original-v1-serving-chunked-prefill" data-explore-key="vol1:fig-serving-chunked-prefill" fig-env="figure" fig-pos="htb" fig-cap="**Prefill Admission and Decode Cadence**: A new prompt P shares one worker with an active decode stream. Admitting P whole leaves a long interval between that stream's tokens. With chunked admission, the worker schedules a decode step alongside each prefill chunk, and the active stream emits a token at the end of each iteration. P finishes later in the schedule shown. Both paths process the same prompt. Bar widths and token spacing are schematic, not measured durations or a throughput prediction." fig-alt="Two schedules have a prompt P row and an active-stream row. In panel a, one continuous prefill bar lies between two decode-output markers. In panel b, four labeled prefill chunks alternate with decode steps, with an output marker after each step. A horizontal arrow points right toward later time beneath both schedules. Dashed lines mark prompt completion in each panel."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\footnotesize\sffamily,>=stealth,line width=0.75pt,
@@ -5668,7 +5681,22 @@ ax.set_xlim(0, 32000)
 ax.set_ylim(0, 120)
 ax.set_xticks([0, 8000, 16000, 24000, 32000])
 ax.set_xticklabels(['0', '8k', '16k', '24k', '32k'])
-ax.legend(loc='upper left', fontsize=9, frameon=True, facecolor='white', framealpha=0.95, edgecolor='gray', fancybox=True, borderpad=0.6)
+fig.subplots_adjust(top=0.86)
+ax.legend(
+    loc='lower center',
+    bbox_to_anchor=(0.5, 1.02),
+    ncol=4,
+    columnspacing=1.1,
+    handlelength=1.6,
+    handletextpad=0.5,
+    fontsize=9,
+    frameon=True,
+    facecolor='white',
+    framealpha=0.95,
+    edgecolor='gray',
+    fancybox=True,
+    borderpad=0.6,
+)
 plt.show()
 plt.close()
 ```
@@ -6022,7 +6050,7 @@ Tail latency dictates the technical design of a serving system, but economics di
 
 The same serving-economics pressure appears in public API prices. @Fig-intelligence-deflation tracks this cost collapse across representative public API list-price snapshots from late 2022 to early 2025 on a logarithmic scale. The trend line tracks the price floor. The plotted prices show how prompt token pricing fell by multiple orders of magnitude, from thirty dollars per million tokens for original GPT-4 down to under ten cents for Gemini 1.5 Flash and under thirty cents for uncached DeepSeek-V3. Vendor prices change frequently, so these points should be read as historical provenance for the trend rather than as current purchasing guidance [@openai2023chatgptwhisper; @openai2023gpt4web; @openaiCommunity2024gpt4oApi; @openai2024gpt4oMini; @anthropic2024claude3family; @google2024gemini15flashPricing; @deepseek2024v3]. Each order-of-magnitude drop changes which applications are economically viable, and a provider can sustain such prices only if its serving stack extracts more completed requests from each accelerator-hour. Converting engineering efficiency into unit cost draws on the latency, batching, and memory mechanisms of the preceding sections.
 
-::: {#fig-intelligence-deflation fig-env="figure" fig-pos="htb" fig-cap="**Intelligence Deflation**: Representative public API input-token list prices per 1M tokens (\$) over time (Log Scale). Nine model-version list prices come from the launch and pricing announcements of OpenAI, Anthropic, Google, and DeepSeek between late 2022 and 2025; the dashed line is a log-linear fit through the price floor, the points that each set a new low. The series is intended as a market trend indicator, not a controlled or current-price comparison. API token-processing prices have collapsed by multiple orders of magnitude, transforming the economics of automated AI workflows." fig-alt="Log-scale scatter plot of nine public API input-token list prices from late 2022 to early 2025, ranging from 30 dollars to 0.075 dollars per million tokens. Blue points are labeled by model, and a red dashed trend line fitted through the cheapest price at each date slopes downward across the plot."}
+::: {#fig-intelligence-deflation fig-env="figure" fig-pos="htb" fig-cap="**Intelligence Deflation**: Representative public API input-token list prices per 1M tokens (\$) over time (Log Scale). Nine model-version list prices come from the launch and pricing announcements of OpenAI, Anthropic, Google, and DeepSeek between late 2022 and 2025; the dashed line is a log-linear fit through the price floor, the points that each set a new low. Beyond Gemini 1.5 Flash, the last of those points, the line is an extrapolation and does not represent an observed price. The series is intended as a market trend indicator, not a controlled or current-price comparison. API token-processing prices have collapsed by multiple orders of magnitude, transforming the economics of automated AI workflows." fig-alt="Log-scale scatter plot of nine public API input-token list prices from late 2022 to early 2025, ranging from 30 dollars to 0.075 dollars per million tokens. Blue points are labeled by model, and a red dashed trend line fitted through the cheapest price at each date slopes downward across the plot."}
 
 ```{python}
 #| echo: false

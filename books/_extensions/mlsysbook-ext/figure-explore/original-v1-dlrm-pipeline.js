@@ -18,7 +18,7 @@ window.MLSysFigureLessons["original-v1-dlrm-pipeline"]=async(root,context)=>{
  const canvas=document.createElement('div');canvas.className='mlsys-exp-canvas';canvas.tabIndex=0;canvas.setAttribute('aria-label','Original chapter diagram with synchronized state overlay.');canvas.append(svg);
  const readout=document.createElement('p');readout.className='mlsys-exp-readout';
  const invariant=document.createElement('p');invariant.className='mlsys-exp-invariant';
- const steps=[{"label": "Split dense and categorical inputs", "description": "Age and time of day enter the bottom MLP on the left. On the right, each categorical ID selects a row in its own embedding table."}, {"label": "Transform dense features in Bottom MLP", "description": "The blue bottom MLP multiplies the dense inputs by learned weights to produce a 128-value vector. The same weight matrices serve many examples."}, {"label": "Gather 512-byte sparse rows", "description": "The user ID selects the outlined 512-byte row from a 512 GB table. A gather copies its 128 FP32 values without multiplying them. Different IDs can send successive reads to distant rows."}, {"label": "Align 4 shared-width vectors", "description": "Each gathered row has the same 128-value width as the dense vector. Follow the user row into the outlined vector above its table."}, {"label": "Compute 6 pairwise dot products", "description": "The user and item vectors meet at the interaction stage, where their dot product produces one scalar. Pairing all four distinct vectors yields six such scalars."}, {"label": "Predict click probability in Top MLP", "description": "The top MLP combines the six interaction scalars with the dense representation to predict the probability of a click."}];
+ const steps=[{"label": "Split dense and categorical inputs", "description": "Age and time of day enter the bottom MLP on the left. On the right, each categorical ID selects a row in its feature’s embedding table."}, {"label": "Transform dense features in Bottom MLP", "description": "The blue bottom MLP multiplies the dense inputs by learned weights to produce a 128-value vector. The same weight matrices serve many examples."}, {"label": "Gather 512-byte sparse rows", "description": "The user ID selects the outlined 512-byte row from a 512 GB table. A gather copies its 128 FP32 values without multiplying them. Different IDs can send successive reads to distant rows."}, {"label": "Align 4 shared-width vectors", "description": "The outlined user row supplies one 128-value vector. For features with several IDs, pooling combines the selected rows into one vector per feature."}, {"label": "Compute 6 pairwise dot products", "description": "The user and item vectors meet at the interaction stage, where their dot product produces one scalar. Pairing all four distinct vectors yields six such scalars."}, {"label": "Predict click probability in Top MLP", "description": "The top MLP receives the six dot products concatenated with the bottom MLP output and predicts a click probability."}];
 
  const regions=[
   [[9.5,191.7,60.2,18.4,'#006395'],[111.3,213.7,115.8,16.2,'#e67817']],
@@ -39,9 +39,9 @@ window.MLSysFigureLessons["original-v1-dlrm-pipeline"]=async(root,context)=>{
   'Inputs split: continuous vector → Bottom MLP · 3 categorical IDs → sparse embedding tables',
   'Bottom MLP: dense matrix products produce one 128-value FP32 vector (512 B)',
   'Gather: 3 × 512 B read for these IDs. The example user table stores 10⁹ × 128 × 4 B = 512 GB.',
-  'Aligned width D = 128: 1 dense vector + 3 gathered sparse vectors = 4 vectors (2,048 B)',
+  'Aligned width D = 128: 1 dense vector + 3 categorical feature vectors = 4 vectors (2,048 B)',
   'Feature interaction: C(4, 2) = 6 pairwise dot products capture cross-feature correlations',
-  'Top MLP → output: dense layers score concatenated features into click probability p(click)'
+  'Top MLP: 6 dot products concatenated with the bottom MLP output → p(click)'
  ];
  function paint(from,to,p){
   const idx=p<1?from:to,moving=from!==to&&p<1;
@@ -66,7 +66,7 @@ window.MLSysFigureLessons["original-v1-dlrm-pipeline"]=async(root,context)=>{
   root,outer:context.outer,layout:'compact',
   title:"Why do dense MLPs and sparse embedding gathers stress opposite hardware limits?",
   intro:"Follow one 512-byte user row from its embedding table into a pairwise interaction with the item vector.",
-  scope:"mlsysim Scenarios.BillionUserTable: 1,000,000,000 rows \u00d7 128 FP32 values (4 bytes) = 512.0 GB for the illustrative user table (512 bytes per gathered row), paired with 1 bottom-MLP dense vector and 3 sparse vectors producing C(4, 2) = 6 pairwise dot products.",
+  scope:"mlsysim Scenarios.BillionUserTable: 1,000,000,000 rows \u00d7 128 FP32 values (4 bytes) = 512.0 GB for the illustrative user table (512 bytes per gathered row). This example uses one ID per categorical feature. The bottom MLP output and 3 categorical feature vectors yield C(4, 2) = 6 pairwise dot products.",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}

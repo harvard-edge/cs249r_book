@@ -533,7 +533,7 @@ class LighthouseFootprints:
 | **MobileNetV2**  | `{python} LighthouseFootprints.mobilenet_params_str` | `{python} LighthouseFootprints.mobilenet_mflop_str` | `{python} LighthouseFootprints.mobilenet_fp32_str` | `{python} LighthouseFootprints.mobilenet_int8_str` |               `{python} LighthouseFootprints.mobilenet_train_str`               |
 | **KWS (DS-CNN)** |    `{python} LighthouseFootprints.kws_params_str`    |    `{python} LighthouseFootprints.kws_mflop_str`    |    `{python} LighthouseFootprints.kws_fp32_str`    |    `{python} LighthouseFootprints.kws_int8_str`    |                  `{python} LighthouseFootprints.kws_train_str`                  |
 
-: **Lighthouse Operations and Bytes**: Forward-pass operations per input and the bytes each workload occupies as FP32 weights, INT8 weights, and full mixed-precision training state, providing reference values for arithmetic work and storage requirements against which later measurements can be interpreted. The DS-CNN row uses an illustrative keyword spotter. Activations and runtime buffers are excluded. {#tbl-benchmarking-lighthouse-footprints tbl-colwidths="[18,15,16,16,16,19]"}
+: **Lighthouse Operations and Bytes**: Forward-pass operations per input and the bytes each workload occupies as FP32 weights, INT8 weights, and full mixed-precision training state, providing reference values for arithmetic work and storage requirements against which later measurements can be interpreted. The DS-CNN row uses an illustrative keyword spotter. Training state counts half-precision weights and gradients, a full-precision master copy of the weights, and two full-precision Adam optimizer moments. Activations and runtime buffers are excluded. {#tbl-benchmarking-lighthouse-footprints tbl-colwidths="[18,15,16,16,16,19]"}
 
 The table already separates the halves of the chapter. ResNet-50 does `{python} LighthouseFootprints.flops_ratio_mult_str` MobileNetV2's arithmetic per image, so its training benchmarks are about whether an accelerator sustains its rate; MobileNetV2's INT8 weights fit in a few megabytes, so its deployment benchmarks are about latency, sustained thermal state, and energy on a small board.
 
@@ -562,7 +562,7 @@ Fixing the model and its regime settles what runs; the remaining choice is which
 
 | **Category**   | **Metric**                   | **Unit**               | **Primary Use Case**   |
 |:---------------|:-----------------------------|:-----------------------|:-----------------------|
-| **Accuracy**   | Top-1/Top-5 Accuracy         | Percentage             | Classification         |
+| **Quality**    | Top-1/Top-5 Accuracy         | Percentage             | Classification         |
 |                | mAP (mean Average Precision) | 0–1 score              | Object detection       |
 |                | BLEU/ROUGE                   | 0–100 score            | NLP generation         |
 |                | Perplexity                   | Score (lower = better) | Language modeling      |
@@ -576,7 +576,7 @@ Fixing the model and its regime settles what runs; the remaining choice is which
 |                | Accuracy/FLOP                | percent/PFLOP          | Algorithmic efficiency |
 |                | TCO per inference            | \$/inference           | Economic efficiency    |
 
-: **ML Benchmarking Metric Taxonomy**: Metrics organized by evaluation category, unit, and primary use case. Accuracy metrics quantify model quality, throughput and latency metrics capture system speed, and efficiency metrics combine multiple dimensions. Selecting the right metric for the deployment context is often more important than optimizing any single metric to its maximum. {#tbl-metric-taxonomy}
+: **ML Benchmarking Metric Taxonomy**: Metrics organized by evaluation category, unit, and primary use case. Quality metrics quantify task performance, throughput and latency metrics capture system speed, and efficiency metrics combine multiple dimensions. Selecting the right metric for the deployment context is often more important than optimizing any single metric to its maximum. {#tbl-metric-taxonomy}
 
 ```{=latex}
 \endgroup
@@ -663,7 +663,7 @@ The missing requests are the source of the distortion. @Fig-benchmark-coordinate
  \fill[GreenLine] (\x,\y) circle (2.2pt);
  \draw[arr,GreenLine] (\x,\y)--(\end,\y);
 }
-\node[note,fill=white,inner sep=2pt] at (7.6,2.85) {one row per request; arrivals continue during the pause};
+\node[note] at (10.5,2.75) {one row per request;\\arrivals continue during the pause};
 \node[anchor=east,align=right] at (2.6,1.95) {Closed loop\\one waiting client};
 
 \fill[GreenLine] (4.3,1.95) circle (2.2pt);
@@ -672,7 +672,8 @@ The missing requests are the source of the distortion. @Fig-benchmark-coordinate
 \draw[arr,GreenLine] (9.6,1.95)--(10.9,1.95);
 \node[note] at (6.2,.6) {client sends no further request until the response};
 \draw[arr] (2.9,.05)--(12.8,.05) node[below left] {time};
-\node[note,anchor=west] at (0,-.65) {\textbullet\ arrival};
+\fill[GreenLine] (.15,-.65) circle (2.2pt);
+\node[note,anchor=west] at (.3,-.65) {arrival};
 \draw[arr,GreenLine] (2.1,-.65)--(3,-.65);
 \node[note,anchor=west] at (3.1,-.65) {arrival-to-response interval};
 \end{tikzpicture}
@@ -696,18 +697,18 @@ Even a well-instrumented harness produces an uninterpretable number if the repor
 
 System specifications record the computational environment, the physical hardware and software stack that establishes the Machine ($\text{M}$) boundaries of the system, while run rules govern how the benchmark executes on it. The hardware must be recorded because every execution metric reflects the interaction between an algorithm's arithmetic intensity and a machine's peak arithmetic throughput, memory bandwidth, and interconnect latency. The run rules must address randomness because training is stochastic, so a protocol either fixes seeds and data order when isolating system effects or requires repeated runs and quality thresholds when stochastic variation is part of the workload. @Tbl-benchmarking-spec-run-rules lists what a reproducible report records.
 
-| **Item**                       | **What the report records**                                                                | **Why the result depends on it**                                          |
-|:-------------------------------|:-------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------|
-| **Accelerator**                | Microarchitecture, active core count, base and boost clocks, power limit (TDP)             | Sets the peak arithmetic rate and how long boost clocks persist           |
-| **Device memory**              | Capacity, bus width, peak bandwidth                                                        | Sets the bandwidth ceiling and the largest batch that fits                |
-| **Multi-accelerator topology** | Host interface (PCIe lanes) and accelerator links (NVLink or shared PCIe switches)         | All-reduce time is bounded by link bandwidth and topology                 |
-| **Software stack**             | Operating system, driver, compute runtime (CUDA or ROCm), math libraries (cuBLAS, CUTLASS) | Kernel selection, tiling, and reduction order change with library version |
-| **Framework layer**            | Framework version, eager or compiled execution (`torch.compile`), fusion settings          | Separates framework overhead from model cost                              |
-| **Power and thermal**          | Sustained board power, throttling events, energy per sample or token                       | A speedup from transient clock boosting does not persist                  |
-| **Randomness**                 | Seed policy, data order, known nondeterministic kernels                                    | Two runs on identical hardware can produce different numbers              |
-| **Configuration**              | Every hyperparameter, including the learning-rate schedule                                 | A learning-rate change shifts convergence and final accuracy              |
-| **Data**                       | Dataset version, splits, preprocessing; any privacy or licensing limit on sharing          | Different splits or preprocessing define a different workload             |
-| **Code**                       | Version of model, preprocessing, training, and evaluation code; container image            | Lets another team inspect and, where access permits, reproduce the run    |
+| **Item**                       | **What the report records**                                                                                   | **Why the result depends on it**                                          |
+|:-------------------------------|:--------------------------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------|
+| **Accelerator**                | Microarchitecture, active core count, base and boost clocks, thermal design power (TDP), enforced power limit | Sets the peak arithmetic rate and how long boost clocks persist           |
+| **Device memory**              | Capacity, bus width, peak bandwidth                                                                           | Sets the bandwidth ceiling and the largest batch that fits                |
+| **Multi-accelerator topology** | Host interface (PCIe lanes) and accelerator links (NVLink or shared PCIe switches)                            | All-reduce time is bounded by link bandwidth and topology                 |
+| **Software stack**             | Operating system, driver, compute runtime (CUDA or ROCm), math libraries (cuBLAS, CUTLASS)                    | Kernel selection, tiling, and reduction order change with library version |
+| **Framework layer**            | Framework version, eager or compiled execution (`torch.compile`), fusion settings                             | Separates framework overhead from model cost                              |
+| **Power and thermal**          | Sustained board power, throttling events, energy per sample or token                                          | A speedup from transient clock boosting does not persist                  |
+| **Randomness**                 | Seed policy, data order, known nondeterministic kernels                                                       | Two runs on identical hardware can produce different numbers              |
+| **Configuration**              | Every hyperparameter, including the learning-rate schedule                                                    | A learning-rate change shifts convergence and final accuracy              |
+| **Data**                       | Dataset version, splits, preprocessing; any privacy or licensing limit on sharing                             | Different splits or preprocessing define a different workload             |
+| **Code**                       | Version of model, preprocessing, training, and evaluation code; container image                               | Lets another team inspect and, where access permits, reproduce the run    |
 
 : **Benchmark Specification and Run Rules**: What a reproducible benchmark report records about the machine, the software, and the run, and why each item changes the measured result. {#tbl-benchmarking-spec-run-rules tbl-colwidths="[18,46,36]"}
 
@@ -810,7 +811,7 @@ When evaluating hardware or software based on vendor-reported benchmarks, check 
 
 ### A complete reference benchmark {#sec-benchmarking-example-benchmark-229f}
 
-MLPerf Tiny's anomaly-detection benchmark shows every component fixed at once on one small embedded model. The multi-stage pipeline in @fig-benchmark-components traces this industrial audio benchmark across nine sequential phases. It carries the task from problem definition in the top chevrons through spectrogram extraction, autoencoder training, and INT8 quantization down to embedded deployment on an ARM mbed OS microcontroller. Each stage fixes boundary conditions for the next, from the input representation (Data) through the feasible models (Algorithm) to the device limits (Machine). On the microcontroller the Machine constraints are unusually tight. SRAM capacity, the energy envelope, and real-time deadlines dictate INT8 quantization and memory-efficient kernel compilation. Because every choice constrains the next, a benchmark that measures only classification accuracy or only raw inference latency misses cross-stage interactions, where an engineering decision at any stage narrows the feasible design space downstream.
+MLPerf Tiny's anomaly-detection benchmark shows every component fixed at once on one small embedded model. The multi-stage pipeline in @fig-benchmark-components traces this industrial audio benchmark across nine sequential phases. It carries the task from problem definition in the top band through spectrogram extraction, autoencoder training, and INT8 quantization down to embedded deployment on an ARM mbed OS microcontroller. Each stage fixes boundary conditions for the next, from the input representation (Data) through the feasible models (Algorithm) to the device limits (Machine). On the microcontroller the Machine constraints are unusually tight. SRAM capacity, the energy envelope, and real-time deadlines dictate INT8 quantization and memory-efficient kernel compilation. Because every choice constrains the next, a benchmark that measures only classification accuracy or only raw inference latency misses cross-stage interactions, where an engineering decision at any stage narrows the feasible design space downstream.
 
 ```{python}
 #| echo: false
@@ -854,7 +855,7 @@ class AnomalySpecs:
     anomaly_energy_uj_str = fmt_energy(_anomaly_energy, unit=uJ, precision=0, commas=False)
 ```
 
-::: {#fig-benchmark-components fig-env="figure" fig-pos="htb" fig-cap="**Benchmark Workflow Components**: Read left to right: each stage fixes assumptions for the next, carrying an audio anomaly-detection task from problem definition to a reproducible embedded-device benchmark run. The example run [@reddi2022tinymlchips] uses the MLPerf Tiny anomaly-detection task [@banbury2021mlperftiny]." fig-alt="Nine-stage workflow labeled Problem definition, Dataset selection (public domain), Model selection, Model training code, Derive Tiny version: Quantization, Embedded implementation, Benchmarking harness integration, Deploy on device, and Example benchmark run, with an audio anomaly-detection implementation diagram below."}
+::: {#fig-benchmark-components fig-env="figure" fig-pos="htb" fig-cap="**Benchmark Workflow Components**: The top band reads left to right, and each stage fixes assumptions for the next, carrying an audio anomaly-detection task from problem definition to a reproducible embedded-device benchmark run. Below it, the left drawing shows the task, the center panel expands the detection system into waveform, spectrogram, and autoencoder, and the right drawing shows quantization, deployment, and the measured results. The example run [@reddi2022tinymlchips] uses the MLPerf Tiny anomaly-detection task [@banbury2021mlperftiny]." fig-alt="Nine-stage workflow labeled Problem definition, Dataset selection, Model selection, Model training code, Derive Tiny version: Quantization, Embedded implementation, Benchmarking harness integration, Deploy on device, and Example benchmark run, with an audio anomaly-detection diagram below showing a waveform, a spectrogram with corresponding bursts, and a quality score of 0.86 AUC."}
 
 ```{.tikz}
 \begin{tikzpicture}[line cap=round,line join=round,font=\sffamily]
@@ -939,11 +940,20 @@ width=4cm, height=2cm,ymin=-0.99,ymax=0.99,xmin=0,xmax=10.8,xtick={5,10},
 \end{scope}
 %Graph3
 \begin{scope}[local bounding box=GRAPH3,shift={($(GRAPH2.south)+(-1.5,-2.3)$)},scale=1, every node/.append style={transform shape}]
-\pgfdeclareverticalshading{rainbow}{100bp}
- {color(0bp)=(blue); color(25bp)=(blue); color(35bp)=(blue);
-  color(45bp)=(green); color(55bp)=(cyan); color(65bp)=(blue);
-  color(75bp)=(violet); color(100bp)=(violet)}
- \shade[shading=rainbow] (0.1,0.1) rectangle (3.6,2.1);
+% Illustrative log-mel bands follow the waveform's amplitude envelope.
+\begin{scope}[shift={(0.1,0.1)},x=0.07cm,y=0.1cm]
+  \clip (0,0) rectangle (50,20);
+  \foreach \i in {0,...,49}{
+    \pgfmathsetmacro{\burst}{abs(cos(deg(1.5*(0.55+9.45*(\i+0.5)/50))))}
+    \foreach \j in {0,...,19}{
+      \pgfmathsetmacro{\band}{exp(-0.45*(\j-5)^2)+0.75*exp(-0.6*(\j-10)^2)+0.45*exp(-0.7*(\j-14)^2)}
+      \pgfmathsetmacro{\level}{\burst*(0.25+0.75*\band)*(0.9+0.1*sin(83*\i+31*\j))}
+      \pgfmathtruncatemacro{\intensity}{min(100,160*\level)}
+      \pgfmathtruncatemacro{\peak}{max(0,220*\level-120)}
+      \fill[green!\peak!cyan!\intensity!blue!75!violet] (\i,\j) rectangle ++(1.02,1.02);
+    }
+  }
+\end{scope}
 \draw[-latex](0,0)--(4,0);
 \draw[-latex](0,0)--(0,2.5);
 \end{scope}
@@ -991,7 +1001,7 @@ fit=(GRAPH2)(DIAGRAM1),yshift=0mm](BB2){};
 % Source: ReferenceStats.AnomalyModel.{Latency,Auc,Energy}; keep synchronized with the Python cell below.
 |[fill=col2]| Size&|[fill=col2]| 270K params\\
 |[fill=col3]| Latency &|[fill=col3]| 10.4 ms/inf.\\
-|[fill=col2]| Accuracy &|[fill=col2]| 0.86 AUC\\
+|[fill=col2]| Quality &|[fill=col2]| 0.86 AUC\\
 |[fill=col3]| Energy &|[fill=col3]| 516 $\mu$J/inf.\\
   };
 \end{scope}
@@ -1010,7 +1020,7 @@ fit=(GRAPH2)(DIAGRAM1),yshift=0mm](BB2){};
 %above
 \coordinate(AB)at($(GRAPH1.north)+(-0.2,1.7)$);
 \node[Box9](B1)at(AB){Problem\\ definition};
-\node[Box9,right=of B1](B2){Dataset \\ selection \\ (public domain)};
+\node[Box9,right=of B1](B2){Dataset \\ selection};
 \node[Box9,right=of B2](B3){Model \\ selection};
 \node[Box9,right=of B3](B4){Model \\ training code};
 \node[Box9,right=of B4](B5){Derive ``Tiny'' \\ version:\\ Quantization};
@@ -1073,7 +1083,7 @@ class AnomalyInputWindow:
 
 Its problem definition fixes the same three specifications that the ResNet-50 claim needed. The input starts from `{python} AnomalyInputWindow.clip_seconds_str`-second single-channel machine-operating audio clips from ToyADMOS[^fn-toyadmos-anomaly-benchmark] [@koizumi2019; @banbury2021mlperftiny], converted into `{python} AnomalyInputWindow.mel_bands_str`-band log-mel spectrograms and fed to the model in `{python} AnomalyInputWindow.window_frames_str`-frame (`{python} AnomalyInputWindow.window_features_str`-feature) sliding windows, which fixes the feature-extraction buffer and per-inference input shape. The model is a fully connected deep autoencoder, a network trained to reproduce normal machine-sound spectrogram windows at its output, so a sequence of windows it reconstructs poorly (yielding a large clip-level reconstruction error) signals an anomaly. The output is a clip-level anomaly score that thresholding turns into a binary "Normal" or "Anomaly" flag. The performance specification couples a quality metric with execution limits. The quality metric is the area under the ROC curve (AUC), which scores clip-level reconstruction error across every setting of that threshold rather than at one. The execution limits are a per-inference latency that keeps pace with the sliding spectrogram windows, sustained throughput matching the frame arrival rate, and a resident footprint that avoids out-of-memory faults on the microcontroller.
 
-At the dataset selection stage (the second chevron), the benchmark pipeline ingests representative audio waveform clips of normal machine operation alongside anomalous conditions before spectrogram feature extraction. Domain-specific collections cover different audio tasks: ToyADMOS [@koizumi2019] supports controlled anomaly-detection research, while Google Speech Commands [@warden2018speech] supports keyword recognition on `{python} AnomalyInputWindow.speech_seconds_word_str`-second spoken-word clips. Simplified datasets like ToyADMOS are valuable for methodological development but may not capture the full complexity of production environments.
+At the dataset selection stage (the second box in the top band), the benchmark pipeline ingests representative audio waveform clips of normal machine operation alongside anomalous conditions before spectrogram feature extraction. Domain-specific collections cover different audio tasks: ToyADMOS [@koizumi2019] supports controlled anomaly-detection research, while Google Speech Commands [@warden2018speech] supports keyword recognition on `{python} AnomalyInputWindow.speech_seconds_word_str`-second spoken-word clips. Simplified datasets like ToyADMOS are valuable for methodological development but may not capture the full complexity of production environments.
 
 [^fn-toyadmos-anomaly-benchmark]: **ToyADMOS**\index{ToyADMOS!domain gap}: Developed by NTT Communications in 2019 for acoustic anomaly detection, containing audio recordings from toy car, toy conveyor, and related miniature-machine operating sounds [@koizumi2019]. The "toy" prefix is intentional: the controlled environment enables reproducible benchmarking but can create a domain gap when models are moved to noisier industrial environments with different machines, sensors, vibration, and background sound.
 
@@ -1218,7 +1228,7 @@ Optimization techniques operate across distinct granularities: kernel fusion tar
 
 Measurement perimeters widen from left to right in @fig-granularity, and the figure inserts one tier between macro and end-to-end. Micro-benchmarks isolate kernel layers (ML Layers) and macro-benchmarks evaluate composed models (ML Model). An application benchmark then adds the supporting host compute around the model (AI Task), and the end-to-end benchmark adds the non-AI compute nodes the request also traverses. The three granularities in this section fold the application tier into end-to-end, but the four-tier view shows where bottlenecks migrate as the boundary widens: out of the accelerator and into the host systems around it.
 
-::: {#fig-granularity fig-env="figure" fig-pos="htb" fig-cap="**Benchmarking Granularity**: Four-panel block diagram showing micro, macro, application, and end-to-end evaluation layers. Each panel maps a distinct scope of assessment, from isolated kernel operations through full-system deployment, enabling targeted optimization at every level of the ML stack." fig-alt="Block diagram showing four evaluation layers: micro (kernels), macro (models), application (compute logic), and end-to-end (full deployment), linked by dashed lines to show expanding scope."}
+::: {#fig-granularity fig-env="figure" fig-pos="htb" fig-cap="**Benchmarking Granularity**: Four evaluation scopes, widening from left to right: micro (ML Layers), macro (ML Model), application (AI Task), and end-to-end (End-to-End Application). Dashed lines connect each panel to the block that contains it in the next, wider scope." fig-alt="Block diagram showing four evaluation layers: micro (kernels), macro (models), application (compute logic), and end-to-end (full deployment), linked by dashed lines to show expanding scope."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\sffamily\small]
@@ -1597,7 +1607,7 @@ Choosing a measurement boundary means deciding which question the benchmark must
 \renewcommand{\arraystretch}{1.3}
 ```
 
-| **Component**   | **Micro Benchmarks**                                      | **Macro Benchmarks**                                   | **End-to-End Benchmarks**                              |
+| **Aspect**      | **Micro Benchmarks**                                      | **Macro Benchmarks**                                   | **End-to-End Benchmarks**                              |
 |:----------------|:----------------------------------------------------------|:-------------------------------------------------------|:-------------------------------------------------------|
 | **Focus**       | Individual operations                                     | Complete models                                        | Full system pipeline                                   |
 | **Scope**       | Tensor ops, layers, activations                           | Model architecture, training, inference                | Extract, transform, load; model; infrastructure        |
@@ -1632,15 +1642,15 @@ Selecting a single granularity level is rarely sufficient because benchmarking p
 \foreach \y in {1,2,3,4}
   \draw[grid] (0,\y) -- (7.25,\y);
 % Add trend line (passes through all three points)
-\draw[dashed,thick,gray!60] (1.5,4) -- (4.5,1);
+\draw[dashed,thick,gray!60] (1.5,4) -- (7,0.7);
 % Draw benchmark points
 \node[point,color=RedLine] (micro) at (1.5,4) {};
-\node[point,color=BlueLine] (macro) at (3,2.5) {};
-\node[point,color=GreenD] (endtoend) at (4.5,1) {};
+\node[point,color=BlueLine] (macro) at (4,2.5) {};
+\node[point,color=GreenD] (endtoend) at (7,0.7) {};
 % Add labels
-\node[right=4pt ,color=RedLine] at (micro) {\footnotesize \textbf{Micro-benchmarks}};
-\node[right=4pt ,color=BlueLine] at (macro) {\footnotesize \textbf{Macro-benchmarks}};
-\node[right=4pt ,color=GreenD] at (endtoend) {\footnotesize \textbf{End-to-End benchmarks}};
+\node[right=6pt,inner sep=1pt,fill=white,text=RedLine] at (micro) {\footnotesize \textbf{Micro-benchmarks}};
+\node[right=6pt,inner sep=1pt,fill=white,text=BlueLine] at (macro) {\footnotesize \textbf{Macro-benchmarks}};
+\node[left=6pt,inner sep=1pt,fill=white,text=GreenD] at (endtoend) {\footnotesize \textbf{End-to-End benchmarks}};
 % Add axis labels
 \node[rotate=90] at (-0.3,4.5) {\footnotesize High};
 \node[rotate=90] at (-0.3,0.45) {\footnotesize Low};
@@ -1760,7 +1770,7 @@ Energy benchmarking also exposes algorithmic efficiency. Compression and efficie
 
 As specialized accelerators emerged, generic benchmarks failed to capture domain-specific execution constraints. Data center training clusters optimize aggregate throughput within rack-level power envelopes, mobile AI operates within thermal limits (typically under 5 watts), and embedded microcontrollers function within milliwatt budgets. These budgets decide whether a benchmark prioritizes samples per second or joules per inference. Application requirements add functional constraints such as calibration for clinical models, hard tail-latency cutoffs for trading systems, and bounded worst-case latency for autonomous vehicles. Scientific instruments add a further constraint regime, shown in @fig-sciml-graph. Its shaded "Fast ML for Science" envelope places particle-physics trigger pipelines, which must decide in well under a millisecond which detector readings to keep, outside typical mobile and IoT operating points [@duarte2022fastml]. The distance between these operating points is why a benchmark must match its application.
 
-::: {#fig-sciml-graph fig-env="figure" fig-pos="htb" fig-cap="**Performance Spectrum**: Scientific and edge applications occupy widely separated operating points in data rate and available computation time, motivating benchmarks tied to each application's timing and data-movement constraints. Source: [@duarte2022fastml]." fig-alt="Log-scale scatter plot of data rate vs. computation time for LHC sensors and triggers, scientific instruments and controls, Internet of Things systems, and mobile devices. Points and error bars span roughly 10^4 to 10^14 bytes per second and nanoseconds to fractions of a second, with a shaded Fast ML for Science benchmark region."}
+::: {#fig-sciml-graph fig-env="figure" fig-pos="htb" fig-cap="**Performance Spectrum**: Scientific and edge applications occupy widely separated operating points in data rate and available computation time, motivating benchmarks tied to each application's timing and data-movement constraints. The shaded region marks the Fast ML for Science benchmark tasks, and bars show the range of data rates or computation times for an application. Source: [@duarte2022fastml]." fig-alt="Log-scale scatter plot of data rate vs. computation time for LHC sensors and triggers, scientific instruments and controls, Internet of Things systems, and mobile devices. Points and error bars span roughly 10^4 to 10^14 bytes per second and nanoseconds to fractions of a second, with a shaded Fast ML for Science benchmark region."}
 
 ```{.tikz}
 \scalebox{0.77}{%
@@ -1853,14 +1863,14 @@ table[meta=label, row sep=crcr]{
 \coordinate(D)at(axis cs:2,4.69);
 \scoped[on background layer]
 \filldraw[cyan!5](A)--(B)--(C)--(D)--cycle;
-\node[align=center]at(axis description cs: 0.8,0.92){\textbf{Fast ML for Science}\\benchmark tasks};
+\node[align=center,fill=cyan!5]at(axis cs:3.66,12){\textbf{Fast ML for Science}\\benchmark tasks};
 \end{axis}
 \end{tikzpicture}}
 ```
 
 :::
 
-Because ML workloads couple tensor execution units, memory bandwidth, and communication fabrics, no single metric or workload can characterize a system. MLPerf therefore splits into distinct deployment suites. MLPerf Training\index{MLPerf Training!data center multi-node scaling} evaluates multi-node scaling and high-bandwidth interconnects under time-to-quality targets [@mattson2020mlperf]. MLPerf Inference\index{MLPerf Inference!server to edge evaluation} measures throughput and latency percentiles under latency SLOs across server and client systems [@reddi2020]. MLPerf Tiny\index{MLPerf Tiny!microcontroller benchmarks} tests ultra-low-power microcontrollers operating with tight memory constraints [@banbury2021mlperftiny]. The cross-cutting MLPerf Power\index{MLPerf Power!energy efficiency measurement} track measures useful work per watt across each environment. Reading the constraint column of @tbl-mlperf-suites from top to bottom, cluster-scale interconnect bandwidth gives way to latency percentiles at the edge, and finally to strict memory footprints on microcontrollers.
+Because ML workloads couple tensor execution units, memory bandwidth, and communication fabrics, no single metric or workload can characterize a system. MLPerf therefore splits into distinct deployment suites. MLPerf Training\index{MLPerf Training!data center multi-node scaling} evaluates multi-node scaling and high-bandwidth interconnects under time-to-quality targets [@mattson2020mlperf]. MLPerf Inference\index{MLPerf Inference!server to edge evaluation} measures throughput and latency percentiles under latency SLOs across server and client systems [@reddi2020]. MLPerf Tiny\index{MLPerf Tiny!microcontroller benchmarks} tests ultra-low-power microcontrollers operating with tight memory constraints [@banbury2021mlperftiny]. The cross-cutting MLPerf Power\index{MLPerf Power!energy efficiency measurement} track measures useful work per watt across each environment. In the constraint column of @tbl-mlperf-suites, the interconnect bandwidth that limits training gives way to latency SLOs on server and edge systems and then to limited memory on microcontrollers. The last row, MLPerf Power, adds energy and thermal constraints that apply across all of these environments.
 
 ```{=latex}
 \begingroup
@@ -1869,12 +1879,12 @@ Because ML workloads couple tensor execution units, memory bandwidth, and commun
 
 | **MLPerf Variant**   | **Target Domain** | **Key Constraints**                              | **Primary Metrics**                             |
 |:---------------------|:------------------|:-------------------------------------------------|:------------------------------------------------|
-| **MLPerf Training**  | Data center       | Multi-node scaling, high bandwidth interconnects | Time-to-quality, throughput (samples/sec)       |
+| **MLPerf Training**  | Data center       | Multi-node scaling, high bandwidth interconnects | Time-to-quality                                 |
 | **MLPerf Inference** | Server/Edge       | Latency SLOs, throughput requirements            | QPS, latency percentiles, accuracy preservation |
 | **MLPerf Tiny**      | MCU/IoT           | Ultra-low-power inference, limited memory        | Latency, accuracy, energy per inference         |
 | **MLPerf Power**     | Cross-cutting     | Energy budgets, thermal constraints              | Performance/W, energy per query                 |
 
-: **MLPerf Benchmark Suite Variants**: Each variant addresses a different deployment context, from data-center-scale training to ultra-constrained microcontroller inference, targeting specific operational constraints and measuring metrics relevant to its deployment scenario. {#tbl-mlperf-suites tbl-colwidths="[15,14,36,35]"}
+: **MLPerf Benchmark Suite Variants**: MLPerf Training, Inference, and Tiny address different deployment constraints, from data-center training to microcontroller inference. MLPerf Power measures energy efficiency across deployment contexts. {#tbl-mlperf-suites tbl-colwidths="[15,14,36,35]"}
 
 ```{=latex}
 \endgroup
@@ -1891,7 +1901,7 @@ Because ML workloads couple tensor execution units, memory bandwidth, and commun
 | **Green500**   |   2007   | HPC energy efficiency               | GFLOP/s per watt                        | Efficiency rankings complement raw performance rankings                      |
 | **MLPerf**     |   2018   | ML systems (training + inference)   | Time-to-quality, QPS, latency, accuracy | Synthesizes all lessons: representative workloads + multi-objective + system |
 
-: **Benchmark Evolution**: Evolution of computing benchmarks from synthetic operations to ML-specific evaluation. Each generation addressed limitations of its predecessors, culminating in MLPerf's synthesis of representative workloads, multi-objective metrics, and integrated system measurement. {#tbl-benchmark-evolution tbl-colwidths="[12,9,23,20,36]"}
+: **Benchmark Evolution**: Evolution of computing benchmarks from synthetic operations to ML-specific evaluation. Years mark the first release of each benchmark, and some listed metrics come from later editions. Each generation addressed limitations of its predecessors, culminating in MLPerf's synthesis of representative workloads, multi-objective metrics, and integrated system measurement. {#tbl-benchmark-evolution tbl-colwidths="[12,9,23,20,36]"}
 
 ### ML measurement challenges {#sec-benchmarking-ml-measurement-challenges-60ea}
 
@@ -2086,7 +2096,7 @@ class ImagenetGpuTrend:
 
 The ImageNet challenge shows why separating the hardware's contribution from the model's is hard to do after the fact. Between 2010 and 2014, winning top-5 classification error (the blue line in @fig-imagenet-gpus) fell from `{python} ImagenetGpuTrend.err_2010_pct_str` to `{python} ImagenetGpuTrend.err_2014_pct_str`, with the steepest single drop at AlexNet's arrival in 2012. Over the same years, GPU-accelerated entries (the green bars) rose from zero to over 100 [@krizhevsky2012imagenet; @russakovsky2015; @gray2015ilsvrcgpu]. These paired series plot contemporaneous empirical trends, not a causal attribution of how much accuracy gain stemmed from hardware throughput versus algorithmic design, training schedules, or dataset expansion. A system benchmark avoids that ambiguity by construction. It fixes the model and quality target so that any change in the result belongs to the hardware-software stack.
 
-::: {#fig-imagenet-gpus fig-env="figure" fig-pos="htb" fig-cap="**ImageNet Error and GPU Adoption**: Winning ILSVRC top-5 classification error rates are shown beside GPU-backed entry counts from 2010 to 2014. The temporal association does not isolate hardware's causal contribution. Error-rate sources: [@russakovsky2015; @krizhevsky2012imagenet]; per-year GPU entry counts: [@gray2015ilsvrcgpu]." fig-alt="Dual-axis chart from 2010 to 2014 with a blue line showing winning ImageNet top-5 classification error declining from `{python} ImagenetGpuTrend.err_2010_pct_str` to 6.7 percent and green bars showing challenge entries using GPUs rising from 0 to 110."}
+::: {#fig-imagenet-gpus fig-env="figure" fig-pos="htb" fig-cap="**ImageNet Error and GPU Adoption**: Winning ILSVRC top-5 classification error rates among entries using only the supplied training data are shown beside GPU-backed entry counts from 2010 to 2014. The temporal association does not isolate hardware's causal contribution. Error-rate sources: [@russakovsky2015; @krizhevsky2012imagenet]; per-year GPU entry counts: [@gray2015ilsvrcgpu]." fig-alt="Dual-axis chart from 2010 to 2014 with a blue line showing winning ImageNet top-5 classification error declining from `{python} ImagenetGpuTrend.err_2010_pct_str` to 6.7 percent and green bars showing challenge entries using GPUs rising from 0 to 110."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -2259,7 +2269,7 @@ Offline supplies all inputs up front, so batches fill completely. Server queries
 
 ## Training Benchmarks {#sec-benchmarking-training-benchmarks-96da}
 
-Training and inference fail in opposite ways on the same accelerator. A training run stalls when synchronizing gradients across accelerators saturates the interconnect; a serving deployment violates its SLO when request bursts build a queue. The two regimes also measure different resources. Training iteratively refines parameters over billions of samples and must hold parameters, gradients, optimizer state, and the activations retained for the backward pass, a footprint that can far exceed the weights alone (@tbl-benchmarking-lighthouse-footprints gives ResNet-50's). Its figure of merit is wall-clock time to a target accuracy. Inference evaluates fixed parameters against arriving queries, discards the backward graph and optimizer state, and is judged by latency percentiles and throughput under bursty load. A training result and an inference result on the same accelerator therefore measure different resources and cannot stand in for each other, which is why MLPerf maintains separate Training and Inference suites [@mattson2020mlperf; @reddi2020]. This chapter measures training on ResNet-50 and serving on MobileNetV2 (@sec-benchmarking-inference-benchmarks-2c1f).
+Training and inference fail in opposite ways on the same accelerator. A training run stalls when synchronizing gradients across accelerators saturates the interconnect; a serving deployment violates its SLO when request bursts build a queue. The two regimes also measure different resources. Training iteratively refines parameters over billions of samples and must hold parameters, gradients, optimizer state, and the activations retained for the backward pass, a footprint that can far exceed the weights alone (@tbl-benchmarking-lighthouse-footprints gives the parameter-related portion of this footprint for ResNet-50). Its figure of merit is wall-clock time to a target accuracy. Inference evaluates fixed parameters against arriving queries, discards the backward graph and optimizer state, and is judged by latency percentiles and throughput under bursty load. A training result and an inference result on the same accelerator therefore measure different resources and cannot stand in for each other, which is why MLPerf maintains separate Training and Inference suites [@mattson2020mlperf; @reddi2020]. This chapter measures training on ResNet-50 and serving on MobileNetV2 (@sec-benchmarking-inference-benchmarks-2c1f).
 
 ::: {.column-margin .margin-pointer}
 ↩ The training memory budget of weights, gradients, optimizer state, and retained activations is established in @sec-model-training-mathematical-foundations-d894.
@@ -2682,12 +2692,12 @@ In multi-accelerator data-parallel training (such as 2, 4, or 8 GPUs connected o
 \renewcommand{\arraystretch}{1.35}
 ```
 
-| **Source**                                | **Example Contribution** | **Measurement**                     |
-|:------------------------------------------|:------------------------:|:------------------------------------|
-| **Gradient synchronization**              |          10–15%          | AllReduce time per step             |
-| **Memory copy (CPU$\leftrightarrow$GPU)** |           3–5%           | Data transfer profiling             |
-| **Load imbalance**                        |           2–5%           | Per-GPU step time variance          |
-| **Batch size effects**                    |           2–5%           | Larger batches converge differently |
+| **Source**                                                   | **Example Contribution** | **Measurement**                                      |
+|:-------------------------------------------------------------|:------------------------:|:-----------------------------------------------------|
+| **Gradient synchronization**                                 |          10–15%          | Exposed AllReduce time per step                      |
+| **Memory copy (CPU$\leftrightarrow$GPU)**                    |           3–5%           | Data transfer profiling                              |
+| **Load imbalance**                                           |           2–5%           | Per-GPU step time variance                           |
+| **Reduced kernel efficiency at smaller per-GPU batch sizes** |           2–5%           | Achieved compute throughput at each local batch size |
 
 : **Scaling Efficiency Loss Sources**: Illustrative decomposition of the missing efficiency budget into measurable overhead categories and the corresponding measurement signal used to attribute each loss. Actual percentages depend on model, interconnect, storage, batch schedule, and framework implementation. {#tbl-benchmarking-scaling-efficiency-loss}
 
@@ -2780,9 +2790,9 @@ A single time-to-accuracy score tells an engineering team whether a run met its 
 | **Training Time and Throughput**        | Time-to-accuracy (seconds, minutes, hours); Throughput (samples/sec)                                                         | Comparing training speed across different GPU architectures |
 | **Scalability and Parallelism**         | Scaling efficiency (percent of ideal speedup); Communication overhead (latency, bandwidth)                                   | Analyzing distributed training performance for large models |
 | **Resource Utilization**                | Compute utilization (percent GPU/TPU usage); Memory bandwidth (GB/s); I/O efficiency (data loading speed)                    | Optimizing data pipelines to improve GPU utilization        |
-| **Energy Efficiency and Cost**          | Energy consumption per run (MWh, kWh); Training throughput per watt (FLOP/s/W)                                               | Evaluating energy-efficient training strategies             |
+| **Energy Efficiency and Cost**          | Energy consumption per run (MWh, kWh); Training throughput per watt (samples/J)                                              | Evaluating energy-efficient training strategies             |
 | **Fault Tolerance and Robustness**      | Checkpoint overhead (time per save); Recovery success rate (percent)                                                         | Assessing failure recovery in cloud-based training systems  |
-| **Reproducibility and Standardization** | Variance across runs (percent difference in accuracy, training time); Framework consistency (TensorFlow vs. PyTorch vs. JAX) | Ensuring consistency in benchmark results across hardware   |
+| **Reproducibility and Standardization** | Run-to-run variation (percent difference in accuracy, training time); Framework consistency (TensorFlow vs. PyTorch vs. JAX) | Ensuring consistency in benchmark results across hardware   |
 
 : **Training Benchmark Dimensions**: Key categories and metrics for evaluating machine learning training systems beyond simple speed, covering resource efficiency, reproducibility, and overall performance trade-offs across different training approaches and infrastructure configurations. {#tbl-training-metrics tbl-colwidths="[18,55,27]"}
 
@@ -3153,7 +3163,7 @@ Consider a smartphone camera executing real-time object detection at 30 frames p
 :::
 
 ::: {.column-margin}
-![](images/svg/vol1_benchmarking_margin_003.svg){width="100%" fig-alt="FPS holds briefly then drops at thermal throttling knee."}
+![](images/svg/vol1_benchmarking_margin_003.svg){width="100%" fig-alt="FPS plotted against elapsed time holds briefly, then drops at the thermal throttling knee and levels off."}
 
 *Burst benchmark FPS collapses once thermal throttling sets in.*
 :::
@@ -3380,7 +3390,7 @@ Matching the MLPerf scenario to the deployment matters because SingleStream scor
 
 :::
 
-::: {#fig-benchmarking-mobilenet-waterfall fig-env="figure" fig-pos="htb" fig-cap="**From Claimed to Delivered Speedup on the Edge Board**: MobileNetV2 latency per inference (left) and active energy per inference (right) on the camera trap's board. INT8 cuts the host CPU's isolated latency by `{python} MobileNetTradeoffCalc.latency_speedup_mult_str`, and the accelerator cuts it a further `{python} EdgeAccelSpeedupCalc.inference_speedup_mult_str` when only model compute is timed. Widening the boundary to include host preprocessing and the host-accelerator link (hatched) leaves a `{python} EdgeAccelSpeedupCalc.e2e_speedup_mult_str` end-to-end advantage, and the active-energy advantage is `{python} EdgeAccelSpeedupCalc.energy_ratio_mult_str` before idle and host power are counted. All values are the chapter's illustrative scenario, not measurements of a named product." fig-alt="Two bar panels. The left panel plots latency in milliseconds for two groups of bars. The isolated-compute group falls steeply from FP32 on the host CPU to INT8 on the host CPU to INT8 on the accelerator. The end-to-end group compares INT8 on the host CPU with INT8 on the accelerator, each bar split into a solid compute segment and a hatched segment for preprocessing and transfer. Ratio labels sit above arrows between bars. The right panel plots active energy per inference for the host CPU and the accelerator, with the accelerator bar shorter."}
+::: {#fig-benchmarking-mobilenet-waterfall fig-env="figure" fig-pos="htb" fig-cap="**From Claimed to Delivered Speedup on the Edge Board**: MobileNetV2 latency per inference (left) and active energy per inference (right) on the camera trap's board. INT8 cuts the host CPU's isolated latency by `{python} MobileNetTradeoffCalc.latency_speedup_mult_str`, and the accelerator cuts it a further `{python} EdgeAccelSpeedupCalc.inference_speedup_mult_str` when only model compute is timed. Widening the boundary to include host preprocessing on both paths and the host-accelerator link on the accelerator path only (hatched) leaves a `{python} EdgeAccelSpeedupCalc.e2e_speedup_mult_str` end-to-end advantage, and the active-energy advantage is `{python} EdgeAccelSpeedupCalc.energy_ratio_mult_str` before idle and host power are counted. All values are the chapter's illustrative scenario, not measurements of a named product." fig-alt="Two bar panels. The left panel plots latency in milliseconds for two groups of bars. The isolated-compute group falls steeply from FP32 on the host CPU to INT8 on the host CPU to INT8 on the accelerator. The end-to-end group compares INT8 on the host CPU with INT8 on the accelerator, each bar split into a solid compute segment and a hatched segment for preprocessing and transfer. Ratio labels sit above arrows between bars. The right panel plots active energy per inference for the host CPU and the accelerator, with the accelerator bar shorter."}
 
 ```{python}
 #| echo: false
@@ -3511,15 +3521,15 @@ Against the camera's `{python} MobileNetLighthouseSetup.frame_budget_ms_value_st
 \renewcommand{\arraystretch}{1.35}
 ```
 
-| **Category**                    | **Key Metrics**                                                      | **Example Benchmark Use**                                |
-|:--------------------------------|:---------------------------------------------------------------------|:---------------------------------------------------------|
-| **Latency and Tail Latency**    | Mean latency (ms/request); Tail latency (p95, p99, p99.9)            | Evaluating interactive and soft real-time performance    |
-| **Throughput and Efficiency**   | Queries per second (QPS); Frames per second (FPS); Batch throughput  | Comparing large-scale cloud inference systems            |
-| **Numerical Precision Impact**  | Accuracy degradation (FP32 vs. INT8); Speedup from reduced precision | Balancing accuracy vs. efficiency in optimized inference |
-| **Memory Footprint**            | Model size (MB/GB); RAM usage (MB); Memory bandwidth utilization     | Assessing feasibility for edge and mobile deployments    |
-| **Cold-Start and Load Time**    | Model load time (s); First inference latency (s)                     | Evaluating responsiveness in serverless AI               |
-| **Scalability**                 | Efficiency under load; Multi-model serving performance               | Measuring robustness for dynamic, high-demand systems    |
-| **Power and Energy Efficiency** | Power consumption (W); Performance per W (QPS/W)                     | Optimizing energy use for mobile and sustainable AI      |
+| **Category**                    | **Key Metrics**                                                                                                                              | **Example Benchmark Use**                                |
+|:--------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------|
+| **Latency and Tail Latency**    | Mean latency (ms/request); Tail latency (p95, p99, p99.9); Time to first token (TTFT) and time per output token (TPOT) for generative models | Evaluating interactive and soft real-time performance    |
+| **Throughput and Efficiency**   | Queries per second (QPS); Frames per second (FPS); Batch throughput                                                                          | Comparing large-scale cloud inference systems            |
+| **Numerical Precision Impact**  | Accuracy degradation (FP32 vs. INT8); Speedup from reduced precision                                                                         | Balancing accuracy vs. efficiency in optimized inference |
+| **Memory Footprint**            | Model size (MB/GB); RAM usage (MB); Memory bandwidth utilization                                                                             | Assessing feasibility for edge and mobile deployments    |
+| **Cold-Start and Load Time**    | Model load time (s); First inference latency (s)                                                                                             | Evaluating responsiveness in serverless AI               |
+| **Scalability**                 | Efficiency under load; Multi-model serving performance                                                                                       | Measuring robustness for dynamic, high-demand systems    |
+| **Power and Energy Efficiency** | Power consumption (W); Performance per W (QPS/W); Energy per inference (J)                                                                   | Optimizing energy use for mobile and sustainable AI      |
 
 : **Inference Performance Metrics**: Latency, throughput, and resource usage metrics provide a quantitative basis for optimizing deployed machine learning systems and selecting appropriate hardware configurations, balancing speed, cost, and accuracy in production applications. {#tbl-inference-metrics tbl-colwidths="[22,50,28]"}
 
@@ -3531,13 +3541,13 @@ The acceptance decision can reject a candidate that fails any hard constraint. A
 
 Because physical constraints differ across environments, no single metric ordering governs all systems. Benchmarking requires establishing a priority hierarchy derived directly from the deployment specification. @Tbl-metric-priorities illustrates how metric priorities shift across five operational contexts, with training workloads included as a contrast to the four serving contexts, mapping hardware and operational constraints to optimization targets.
 
-| **Deployment Context**     | **Primary Priority** | **Secondary Priority** | **Tertiary Priority** | **Key Design Constraint**                         |
-|:---------------------------|:---------------------|:-----------------------|:----------------------|:--------------------------------------------------|
-| **Real-Time Applications** | Latency              | Reliability            | Memory Footprint      | User experience demands immediate response        |
-| **Cloud-Scale Services**   | Throughput (QPS)     | Cost Efficiency        | Average Latency       | Business viability requires massive scale         |
-| **Edge/Mobile Devices**    | Power Consumption    | Memory Footprint       | Latency               | Battery life and resource limits dominate         |
-| **Training Workloads**     | Training Time        | GPU Utilization        | Memory Efficiency     | Research velocity enables faster experimentation  |
-| **Scientific/Medical**     | Accuracy             | Reliability            | Explainability        | Correctness cannot be compromised for performance |
+| **Deployment Context**     | **Primary Priority** | **Secondary Priority** | **Tertiary Priority** | **Key Design Constraint**                             |
+|:---------------------------|:---------------------|:-----------------------|:----------------------|:------------------------------------------------------|
+| **Real-Time Applications** | Latency              | Reliability            | Memory Footprint      | User experience demands immediate response            |
+| **Cloud-Scale Services**   | Throughput (QPS)     | Cost Efficiency        | Average Latency       | Business viability requires massive scale             |
+| **Edge/Mobile Devices**    | Power Consumption    | Memory Footprint       | Latency               | Battery life and resource limits dominate             |
+| **Training Workloads**     | Training Time        | GPU Utilization        | Memory Efficiency     | Long runs limit how many experiments can be completed |
+| **Scientific/Medical**     | Accuracy             | Reliability            | Explainability        | Correctness cannot be compromised for performance     |
 
 : **Illustrative Performance Metric Priorities by Deployment Context**: A sample priority ordering shows how operational constraints can change benchmark selection and result interpretation; actual thresholds must come from the deployment specification. {#tbl-metric-priorities tbl-colwidths="[18,19,18,17,28]"}
 
@@ -3894,7 +3904,7 @@ For an isolated inference window containing one completed request, energy obeys 
 
 Where an engineer draws the system boundary dictates what counts as efficient. If a benchmark measures only the accelerator core, it ignores the host CPU driving the PCIe bus, the off-chip DRAM holding weights, and the cooling fans dissipating heat. @Fig-power-diagram partitions these measurement perimeters across three deployment tiers (Tiny, Inference, and Training), where solid olive enclosures demarcate measured components and red dashed boxes isolate excluded infrastructure such as remote storage and data-center chillers [@tschand2025].
 
-::: {#fig-power-diagram fig-env="figure" fig-pos="htb" fig-cap="**Power Measurement Boundaries**: MLPerf defines system boundaries for power measurement, ranging from single-chip devices to full data center nodes, to enable fair comparisons of energy efficiency across diverse hardware platforms. These boundaries delineate which components' power consumption is included in reported metrics, impacting the interpretation of performance results. Source: [@tschand2025]." fig-alt="Four grouped system diagrams show power-measurement boundaries for a Tiny SoC, inference SoCs with off-chip DRAM, an inference node with accelerator memory, cooling, storage, host DRAM, and a NIC, and training racks. Solid enclosures mark measured boundaries, while red dashed boxes mark excluded remote storage, storage nodes, and data-center cooling components."}
+::: {#fig-power-diagram fig-env="figure" fig-pos="htb" fig-cap="**Power Measurement Boundaries**: MLPerf defines system boundaries for power measurement, ranging from single-chip devices through inference nodes to multi-rack training systems, to enable fair comparisons of energy efficiency across diverse hardware platforms. These boundaries delineate which components' power consumption is included in reported metrics, impacting the interpretation of performance results. Source: [@tschand2025]." fig-alt="Four grouped system diagrams show power-measurement boundaries for a Tiny SoC, inference SoCs with off-chip DRAM, an inference node with accelerator memory, cooling, storage, host DRAM, and a NIC, and training racks. Solid enclosures mark measured boundaries, while red dashed boxes mark excluded remote storage, storage nodes, and data-center cooling components."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\footnotesize\sffamily]
@@ -4315,7 +4325,7 @@ class MlperfPowerTrends:
 
 Over successive benchmark submission rounds from 2021 to 2024, standardized measurements capture how architectural improvements, compiler optimizations, and lower-precision arithmetic translate into production efficiency gains. Tracking normalized Offline energy efficiency (samples per joule) across eight submission cycles from v1.0 to v4.1, @fig-power-trends contrasts cumulative gains across mature vision benchmarks and newer generative and recommendation workloads.
 
-::: {#fig-power-trends fig-env="figure" fig-pos="htb" fig-cap="**Data-Center Energy Efficiency Gains**: Normalized data-center Offline energy efficiency (samples per joule on a logarithmic $1\times$ to $5\times$ vertical axis) across MLPerf Inference v1.0 to v4.1 [@tschand2025]. Each series is indexed to $1\times$ at its own debut round, so compare relative improvement within a workload rather than absolute efficiency across workloads: mature vision benchmarks accumulate the largest multiples over longer histories (ResNet reaching about `{python} MlperfPowerTrends.resnet_end_mult_str` and RetinaNet reaching `{python} MlperfPowerTrends.retinanet_end_mult_str` by v4.1), whereas newer generative and recommendation entries start in v3.1 or v4.0 and show smaller cumulative multiples over fewer rounds (GPT-J reaching about `{python} MlperfPowerTrends.gptj_end_mult_str` and Llama 2 70B about `{python} MlperfPowerTrends.llama_end_mult_str`)." fig-alt="Logarithmic line chart from 1x to 5x showing normalized data-center energy efficiency in samples per joule across MLPerf Inference versions v1.0 to v4.1 from April 2021 to August 2024. ResNet rises to about `{python} MlperfPowerTrends.resnet_end_str` times its v1.0 baseline and RetinaNet rises to `{python} MlperfPowerTrends.retinanet_end_str` times its v2.1 baseline; BERT-99.0 and GPTJ-99.0 reach about `{python} MlperfPowerTrends.bert_gptj_end_str` times, DLRM-v2-99.0 reaches about `{python} MlperfPowerTrends.dlrm_end_str` times, Llama2-70b-99.9 reaches about `{python} MlperfPowerTrends.llama_end_str` times from v4.0 to v4.1, and RNN-T reaches about `{python} MlperfPowerTrends.rnnt_end_str` times through v4.0."}
+::: {#fig-power-trends fig-env="figure" fig-pos="htb" fig-cap="**Data-Center Energy Efficiency Gains**: Normalized data-center Offline energy efficiency (a ratio of samples per joule, on a logarithmic $1\times$ to $5\times$ vertical axis) across MLPerf Inference v1.0 to v4.1 [@tschand2025]. Each series is indexed to $1\times$ at its own debut round, so compare relative improvement within a workload rather than absolute efficiency across workloads: mature vision benchmarks accumulate the largest multiples over longer histories (ResNet reaching about `{python} MlperfPowerTrends.resnet_end_mult_str` and RetinaNet reaching `{python} MlperfPowerTrends.retinanet_end_mult_str` by v4.1), whereas newer generative and recommendation entries start in v3.1 or v4.0 and show smaller cumulative multiples over fewer rounds (GPT-J reaching about `{python} MlperfPowerTrends.gptj_end_mult_str` and Llama 2 70B about `{python} MlperfPowerTrends.llama_end_mult_str`)." fig-alt="Logarithmic line chart from 1x to 5x showing normalized data-center energy efficiency in samples per joule across MLPerf Inference versions v1.0 to v4.1 from April 2021 to August 2024. ResNet rises to about `{python} MlperfPowerTrends.resnet_end_str` times its v1.0 baseline and RetinaNet rises to `{python} MlperfPowerTrends.retinanet_end_str` times its v2.1 baseline; BERT-99.0 and GPTJ-99.0 reach about `{python} MlperfPowerTrends.bert_gptj_end_str` times, DLRM-v2-99.0 reaches about `{python} MlperfPowerTrends.dlrm_end_str` times, Llama2-70b-99.9 reaches about `{python} MlperfPowerTrends.llama_end_str` times from v4.0 to v4.1, and RNN-T reaches about `{python} MlperfPowerTrends.rnnt_end_str` times through v4.0."}
 
 ![](images/png/mlperf_power_datacenter.png){width="88%"}
 
@@ -4689,7 +4699,7 @@ class HwLotterySummary:
 
 Hardware compatibility dependence introduces systematic biases when evaluating models across heterogeneous execution targets. An architecture optimized for GPU execution may underperform on an embedded CPU, DSP, or custom edge accelerator with differing vector widths, cache hierarchies, and quantization support. Across five hardware targets on a Google Pixel 4, @fig-hw-lottery charts how the latency–accuracy Pareto frontier reshuffles between CPU float, CPU uint8, GPU, EdgeTPU, and DSP execution [@chu2021; @ignatov2019aibenchmark]. The diagonal purple arrow links MobileNetV3 Large at roughly `{python} HwLotterySummary.mnv3_pct_str` top-1 accuracy, from approximately `{python} HwLotterySummary.mnv3_cpu_ms_str` on CPU float to `{python} HwLotterySummary.mnv3_dsp_ms_str` on the DSP, while that full MobileNetV3 Large variant is absent from the EdgeTPU panel altogether because its operators are unsupported on that target. Multi-MAX, a mobile model family found by architecture search to run well across several hardware targets, reaches roughly `{python} HwLotterySummary.mmax_pct_str` accuracy at `{python} HwLotterySummary.mmax_tpu_ms_str` on EdgeTPU and `{python} HwLotterySummary.mmax_dsp_ms_str` on DSP; its points at higher accuracy carry higher latency. Comparisons must therefore match both the model variant and the accuracy operating point. The shifted frontiers show why model selection requires measurements on the target execution path rather than a latency ranking inherited from another processor.
 
-::: {#fig-hw-lottery fig-env="figure" fig-pos="htb" fig-cap="**Hardware-Dependent Latency–Accuracy Trade-offs**: Each panel holds top-1 ImageNet accuracy on the vertical axis while using a target-specific latency scale in milliseconds horizontally across five Google Pixel 4 execution targets. MobileNetV3 Large is omitted on EdgeTPU because its operators are unsupported on that accelerator, and the arrow links MobileNetV3 Large at roughly equal accuracy on CPU float and DSP to expose the hardware-dependent latency shift. Sources: [@chu2021; @ignatov2019aibenchmark]." fig-alt="Five scatter plots compare top-1 ImageNet accuracy with latency in milliseconds on Pixel 4 CPU float, CPU uint8, GPU Adreno 640, EdgeTPU, and DSP Snapdragon 855 targets across eight mobile model families, with seven families plotted on EdgeTPU where MobileNetV3 Large is unsupported. An arrow links approximately equal-accuracy MobileNetV3 Large points on the CPU-float and DSP panels."}
+::: {#fig-hw-lottery fig-env="figure" fig-pos="htb" fig-cap="**Hardware-Dependent Latency–Accuracy Trade-offs**: Each panel holds top-1 ImageNet accuracy on the vertical axis while using a target-specific latency scale in milliseconds horizontally across five Google Pixel 4 execution targets. Each line joins variants of one model family. MobileNetV3 Large is omitted on EdgeTPU because its operators are unsupported on that accelerator, and the arrow links MobileNetV3 Large at roughly equal accuracy on CPU float and DSP to expose the hardware-dependent latency shift. Sources: [@chu2021; @ignatov2019aibenchmark]." fig-alt="Five scatter plots compare top-1 ImageNet accuracy with latency in milliseconds on Pixel 4 CPU float, CPU uint8, GPU Adreno 640, EdgeTPU, and DSP Snapdragon 855 targets across eight mobile model families, with seven families plotted on EdgeTPU where MobileNetV3 Large is unsupported. A thin purple arrow links two circled MobileNetV3 Large points of approximately equal accuracy on the CPU-float and DSP panels."}
 
 ```{.tikz}
 \begin{tikzpicture}[font=\small\sffamily]
@@ -4846,8 +4856,13 @@ Hardware compatibility dependence introduces systematic biases when evaluating m
 \coordinate(Y)at(axis cs: 4.5,0.753);
 \end{axis}
 \end{scope}
-\draw[VioletLine!60,-{Triangle[width=8pt,length=13pt]}, line width=3pt,
-shorten <=2pt](X)--(Y);
+\foreach \target in {X,Y}
+  \draw[VioletLine,line width=.6pt] (\target) circle (3.6pt);
+\scoped[on background layer]
+\draw[VioletLine!60,-{Stealth[width=3pt,length=4pt]},line width=.65pt,
+  shorten <=5pt,shorten >=5pt] (X)
+  .. controls +(18pt,0pt) and +(-59pt,32pt) .. ($(X)!.5!(Y)$)
+  .. controls +(53pt,-35pt) and +(-5pt,39pt) .. (Y);
 \end{tikzpicture}
 ```
 
@@ -5379,7 +5394,7 @@ The metric taxonomy in @tbl-llm-benchmark-failure-taxonomy organizes evaluation 
 | **The model recognizes facts poorly**    | MMLU (Massive Multitask Language Understanding)                | Broad factual and disciplinary knowledge across `{python} FallaciesPitfallsSetup.subject_count_word_str` subjects, with scores interpretable against chance-level multiple-choice performance | Whether the model can generate grounded open-ended answers rather than choose among multiple-choice options                                            |
 | **The model is capable but unsafe**      | HELM (Holistic Evaluation of Language Models)                  | Accuracy alongside calibration, robustness, fairness, bias, toxicity, and efficiency                                                                                                          | Whether one aggregate score captures the deployment risk; a model can be strong on accuracy and weak on calibration, safety, cost, or prompt stability |
 | **The model predicts its corpus poorly** | Perplexity                                                     | Held-out next-token prediction on the same corpus; a perplexity of 10 means the model is "10-way confused" on average                                                                         | Whether generated answers are helpful, safe, or grounded outside that corpus                                                                           |
-| **The model feels slow in use**          | First-token latency, inter-token latency, and token throughput | Prompt-processing delay before generation starts and decode speed after generation begins                                                                                                     | Whether a single throughput number hides poor interactive responsiveness, especially when batching improves throughput but worsens first-token latency |
+| **The model feels slow in use**          | First-token latency, inter-token latency, and token throughput | Queueing and prompt-processing delay before the first token, and decode speed after generation begins                                                                                         | Whether responsiveness holds under other load levels and prompt lengths; throughput alone can also hide slow first tokens when batching raises it      |
 
 : **Failure-Oriented LLM Benchmark Taxonomy**: LLM metrics are useful when each score is tied to the deployment failure it is meant to rule out. Recognition, holistic behavior, corpus prediction, and responsiveness expose different risks, so no single score establishes production readiness. {#tbl-llm-benchmark-failure-taxonomy tbl-colwidths="[17,22,30,31]"}
 
@@ -5478,7 +5493,7 @@ A failed alignment check points toward improving the dataset rather than tuning 
 
 #### Dataset saturation and dynamic benchmarks {.unnumbered}
 
-Even when coverage, quality, and distribution alignment protocols are satisfied, static benchmarks encounter the problem of dataset saturation\index{Dataset saturation!performance capability illusion}. As models approach empirical upper bounds on fixed test suites, leaderboard deltas compress, making it difficult to distinguish capability advances from over-optimization to benchmark-specific artifacts. The capability trajectories in @fig-dataset-saturation plot this exhaustion over two decades, showing AI scores rising from a normalized starting point of -100, each benchmark's first reported AI result, to cross the zero line marking human performance [@kiela2021; @owid2023aicapabilities; @perrault2024artificial]. While handwriting and speech recognition required over a decade to reach human parity (the green shaded region), reading comprehension and language understanding surged across the threshold in under two years between 2016 and 2020, rapidly exhausting the discriminating headroom of static suites.
+Even when coverage, quality, and distribution alignment protocols are satisfied, static benchmarks encounter the problem of dataset saturation\index{Dataset saturation!performance capability illusion}. As models approach empirical upper bounds on fixed test suites, leaderboard deltas compress, making it difficult to distinguish capability advances from over-optimization to benchmark-specific artifacts. The capability trajectories in @fig-dataset-saturation plot this exhaustion over two decades, showing AI scores rising from a normalized starting point of -100, each benchmark's first reported AI result, to cross the zero line marking human performance [@kiela2021; @owid2023aicapabilities; @perrault2024artificial]. While handwriting and speech recognition required over a decade to reach human parity (the lower edge of the green shaded region), reading comprehension and language understanding surged across the threshold in under two years between 2016 and 2020, rapidly exhausting the discriminating headroom of static suites.
 
 ::: {#fig-dataset-saturation fig-env="figure" fig-pos="htb" fig-cap="**Dataset Saturation**: The zero line denotes reported human performance; each curve's crossing marks a capability for which the static benchmark has less remaining discriminating headroom. The crossings do not separate broader capability gains from optimization to the evaluation set. Sources: [@kiela2021; @owid2023aicapabilities; @perrault2024artificial]." fig-alt="Line chart showing five AI capabilities crossing human performance baseline from 1998 to 2020: handwriting, speech, image recognition, reading comprehension, and language understanding."}
 
@@ -5545,7 +5560,7 @@ mark size=2.0pt,line width=1.5pt,
 mark size=2.0pt,line width=1.5pt,
 ] coordinates{
 (2018,-100)(2018,-68)(2019,-64)(2019,-25)(2019,0)(2019,4)(2020,8)(2020,12)
-}node[pos=0.23,right=2mm,anchor=north west,align=left]{Language\\ understanding};
+}node[pos=0.23,right=2mm,anchor=north west,align=left,fill=RedL!15]{Language\\ understanding};
 %
 \draw[font=\fontsize{7pt}{9}\selectfont\sffamily,latex-](axis cs:1996.5,-104)to[bend right=25]++(320:9mm)
 node[align=left,below right=2mm and 1mm,anchor=west]{The capability of each AI system is normalized\\
@@ -5702,7 +5717,7 @@ The D·A·M taxonomy\index{DAM taxonomy@D·A·M taxonomy!diagnostic framework} p
 
 : **D·A·M Bottleneck Diagnostic Matrix**: Each cell suggests a constraint to investigate. Capacity limits determine whether the working set fits; bandwidth limits determine how quickly resident work can move. Activity counters alone do not identify the limiting resource, and traces or controlled interventions must confirm a diagnosis. {#tbl-dam-bottleneck tbl-colwidths="[12,29,30,29]"}
 
-Applying this matrix organizes hypotheses when system telemetry diverges from theoretical hardware peaks. If an accelerator achieves only 30 percent GPU utilization during training, the Algorithm row suggests changing the model, while the Data row's Compute Constraint column suggests host workers that cannot feed batches fast enough, the input stall that @sec-model-training-data-pipeline-8e71 traces. The matrix guides investigation; traces and controlled interventions establish which physical subsystem is the bottleneck.
+Applying this matrix organizes hypotheses when system telemetry diverges from theoretical hardware peaks. If an accelerator achieves only 30 percent GPU utilization during training, the Algorithm row's I/O Constraint column suggests gradient synchronization that leaves the accelerator waiting, while the Data row's Compute Constraint column suggests host workers that cannot feed batches fast enough, the input stall that @sec-model-training-data-pipeline-8e71 traces. The matrix guides investigation; traces and controlled interventions establish which physical subsystem is the bottleneck.
 
 ::: {.column-margin .margin-pointer}
 ↪ A production troubleshooting matrix that maps common failure symptoms to a candidate D·A·M axis and the measurement that confirms it is collected for reference in @sec-appdx-dam-taxonomy-production-troubleshooting-02fb.
@@ -5715,13 +5730,13 @@ Validation under controlled laboratory conditions differs from validation in pro
 %\renewcommand{\arraystretch}{1.4}
 ```
 
-| **Benchmark Assumption**       | **Production Reality**       | **Validation Approach**                |
-|:-------------------------------|:-----------------------------|:---------------------------------------|
-| **Uniform request arrival**    | Bursty traffic patterns      | Load test with production trace replay |
-| **Clean, preprocessed inputs** | Variable quality inputs      | Evaluate on production data sample     |
-| **Warm system state**          | Cold starts, cache misses    | Measure cold-start performance         |
-| **Isolated execution**         | Resource contention          | Benchmark under realistic system load  |
-| **Fixed model version**        | A/B testing, gradual rollout | Establish baseline for comparison      |
+| **Benchmark Assumption**       | **Production Reality**       | **Validation Approach**                                     |
+|:-------------------------------|:-----------------------------|:------------------------------------------------------------|
+| **Uniform request arrival**    | Bursty traffic patterns      | Load test with production trace replay                      |
+| **Clean, preprocessed inputs** | Variable quality inputs      | Evaluate on production data sample                          |
+| **Warm system state**          | Cold starts, cache misses    | Measure cold-start performance                              |
+| **Isolated execution**         | Resource contention          | Benchmark under realistic system load                       |
+| **Fixed model version**        | A/B testing, gradual rollout | Compare candidate and baseline versions on replayed traffic |
 
 : **Predeployment Benchmark Checklist**: Each row pairs a simplifying benchmark assumption with a production condition that can violate it and the validation step that closes the gap. Each row should be independently verified against representative operational conditions. {#tbl-predeployment-checklist}
 
