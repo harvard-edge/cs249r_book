@@ -184,8 +184,10 @@ export function mountProgress(volume, reportPDF) {
   map.append(mapTitle, list);
   if (!home) bar.append(meter);
   bar.append(jumps);
+  // The chapter bar is one thin row, so its hint waits inside the checklist.
+  bar.classList.toggle('sq-slim', !home);
   if (!home) bar.append(map);
-  bar.append(note);
+  (home ? bar : map).append(note);
   document.head.append(ui('style', '', progressStyles));
   // A chapter's subtitle stays directly under its title, so the bar follows it.
   (main.querySelector('.chapter-subtitle') || main.querySelector('section.level1 > h1') || main.querySelector('h1') || main.querySelector('#title-block-header') || main.firstElementChild)?.after(bar);
@@ -304,6 +306,8 @@ export function mountProgress(volume, reportPDF) {
     const hint = !home && !stats.xp ? 'Choose “Mark as read” at the end of a section. ' : '';
     note.textContent = ledger.persistent ? hint + 'Saved in this browser' : 'Storage unavailable. Progress lasts only on this page.';
     note.classList.toggle('sq-warning', !ledger.persistent);
+    // A reader must see that progress will be lost without opening the checklist.
+    if (!home) (ledger.persistent ? map : bar).append(note);
     updateResume();
     const otherReviews = [];
     for (const pending of ledger.pending()) {

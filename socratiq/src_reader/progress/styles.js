@@ -53,6 +53,21 @@ export const progressStyles = `
   display:inline-block;border-radius:9px;box-sizing:border-box
 }
 .sq-primary:hover,.sq-track .sq-next .sq-jump:hover {background:color-mix(in srgb,var(--sq-accent) 84%,black);color:white}
+.sq-slim {grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 16px;padding:8px 14px}
+.sq-slim .sq-headline {display:contents}
+.sq-slim .sq-primary {background:none;color:var(--sq-link)!important;justify-self:end;padding:6px 0;min-height:36px}
+.sq-slim .sq-primary:hover {text-decoration:underline;text-underline-offset:3px}
+.sq-slim .sq-meter,.sq-slim .sq-map {grid-column:1/-1;margin:0}
+.sq-slim :is(.sq-primary,.sq-map summary) {white-space:nowrap}
+.sq-slim .sq-note {display:block;margin-top:8px}
+@media(min-width:700px) {
+  .sq-slim {grid-template-columns:auto minmax(60px,1fr) auto auto}
+  .sq-slim .sq-summary {grid-area:1/1}
+  .sq-slim .sq-meter {grid-area:1/2}
+  .sq-slim .sq-map {grid-area:1/3}
+  .sq-slim .sq-primary {grid-area:1/4}
+  .sq-slim .sq-map[open] {grid-area:2/1/auto/-1}
+}
 .sq-end {font-size:14px;margin:12px 0 20px;padding:10px 0 15px;border-bottom:1px solid var(--sq-rule)}
 .sq-end .sq-count {font-variant-numeric:tabular-nums}
 .sq-next {margin-inline-start:auto;max-width:100%;font-weight:600}
@@ -75,13 +90,13 @@ export const progressStyles = `
 :is(.sq-recall,.sq-track) :is(a,button,summary) {scroll-margin-block:8rem 5rem}
 :is(.sq-recall,.sq-track) :focus-visible {outline:2px solid var(--sq-link);outline-offset:3px}
 @media(max-width:600px) {
-  .sq-overview {padding:12px;grid-template-columns:minmax(0,1fr);gap:6px}
+  .sq-overview:not(.sq-slim) {padding:12px;grid-template-columns:minmax(0,1fr);gap:6px}
   .sq-note {justify-self:start}
   .sq-headline {gap:8px}
   .sq-summary {flex:1 1 116px;gap:3px 8px}
   .sq-summary .sq-count {font-size:14px}
   .sq-activity,.sq-streak {font-size:13px}
-  .sq-primary {padding:9px 11px}
+  .sq-overview:not(.sq-slim) .sq-primary {padding:9px 11px}
   .sq-end {gap:4px 12px}
   .sq-end .sq-undo {order:1}
   .sq-end .sq-next {order:2}
