@@ -276,3 +276,32 @@ def test_live_workflow_modes_and_offline_regressions_are_wired():
     steps = [step for job in validate["jobs"].values() for step in job.get("steps", [])]
     assert any("site/scripts/test_build_stats.py" in step.get("run", "") for step in steps)
     assert all("REQUIRE_GA4" not in step.get("env", {}) for step in steps)
+
+
+@pytest.mark.parametrize("windows, expected", [
+    ([554965, 15787, 24235], 24235),
+    ([15787, 554965, 24235], 24235),
+    ([15787, 24235, 554965], 24235),
+    ([15787, 554965, None], None),
+])
+def test_monthly_readers_are_the_median_of_three_windows(harness, monkeypatch, windows, expected):
+    spec = importlib.util.spec_from_file_location("ga4_median_under_test", Path(__file__).with_name("build_stats.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    by_start = dict(zip(("30daysAgo", "60daysAgo", "90daysAgo"), windows))
+
+    class Client:
+        def run_report(self, request):
+            users = by_start.get(request["date_ranges"][0]["start_date"], 1000)
+            rows = [] if users is None else [SimpleNamespace(
+                metric_values=[SimpleNamespace(value=str(users))],
+                dimension_values=[SimpleNamespace(value="United States")])]
+            return SimpleNamespace(rows=rows)
+
+    monkeypatch.setitem(sys.modules, "google.analytics.data_v1beta", SimpleNamespace(BetaAnalyticsDataClient=Client))
+    monkeypatch.setitem(sys.modules, "google.analytics.data_v1beta.types", SimpleNamespace(
+        DateRange=lambda **kw: kw, Dimension=lambda **kw: kw,
+        Metric=lambda **kw: kw, RunReportRequest=lambda **kw: kw))
+    result = module.fetch_ga4()
+    assert result["readers"] == 1000
+    assert result.get("readers_monthly") == expected

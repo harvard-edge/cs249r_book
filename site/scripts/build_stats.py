@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import urllib.error
@@ -319,11 +320,21 @@ def fetch_merged_prs() -> int | None:
 # tier 3: credentialed
 # --------------------------------------------------------------------------
 
+def typical_month(months: list[int]) -> int | None:
+    """Middle of three 30-day reader counts, or None unless all three are present.
+
+    A mean let one burst set the published figure: windows of 15,787, 554,965
+    and 24,235 averaged 198,329. The median of all three ignores one outlier;
+    with only two windows it would be a mean again, so that case yields nothing.
+    """
+    return statistics.median(months) if len(months) == 3 else None
+
+
 def fetch_ga4() -> dict:
     """Readership figures from the GA4 Data API.
 
     Returns a dict with any of: readers (all-time users), countries (distinct
-    countries), readers_monthly (mean users across three 30-day windows),
+    countries), readers_monthly (median users across three 30-day windows),
     top_countries (a
     display string of the largest few). Missing keys mean that query did not
     run, and the caller leaves the cached value in place.
@@ -358,14 +369,13 @@ def fetch_ga4() -> dict:
     # 2015-08-14 is the earliest date the Data API accepts, so it stands in for
     # "all time" regardless of when the property started collecting.
     all_time = [DateRange(start_date="2015-08-14", end_date="today")]
-    # Three consecutive 30-day windows. The monthly figure is their mean, which
-    # is a genuine average of monthly readers and can honestly be labelled one.
+    # Three consecutive 30-day windows. The monthly figure is their median, a
+    # typical month that a single burst of traffic cannot move far.
     #
     # It cannot be done by dividing a 90-day count by three. These are distinct
     # user counts, so somebody who reads in all three months counts once across
     # 90 days but three times across three months; the shortcut would understate
-    # the average badly. Averaging three separate windows is the correct form,
-    # and it also damps both the weekly traffic swings and the HLL++ noise.
+    # a typical month badly. Each window has to be counted separately.
     month_windows = [
         [DateRange(start_date="30daysAgo", end_date="today")],
         [DateRange(start_date="60daysAgo", end_date="31daysAgo")],
@@ -422,10 +432,10 @@ def fetch_ga4() -> dict:
                 monthly = response          # the most recent, for the quality check
             if response.rows:
                 months.append(int(response.rows[0].metric_values[0].value))
+        typical = typical_month(months)
+        if typical is not None:
+            out["readers_monthly"] = typical
         if months:
-            # Average whatever came back, so a single failed window degrades to
-            # a two-month mean rather than losing the figure entirely.
-            out["readers_monthly"] = round(sum(months) / len(months))
             out["diag_month_windows"] = " / ".join(f"{m:,}" for m in months)
 
         # The country breakdown supplies a row count and the leading names.
@@ -464,7 +474,7 @@ def fetch_ga4() -> dict:
                  + "); figures may be less reliable this run")
 
         print(f"  GA4: {out.get('readers', 0):,} readers all-time, "
-              f"{out.get('readers_monthly', 0):,} a month on average, "
+              f"{out.get('readers_monthly', 0):,} in a typical month, "
               f"{out.get('countries', 0)} countries",
               file=sys.stderr)
         return out
