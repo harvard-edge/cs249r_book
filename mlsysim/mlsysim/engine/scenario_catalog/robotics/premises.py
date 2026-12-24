@@ -11,7 +11,7 @@ from ..robotics.stopping_enforcement import WarehouseFinishedStopAtAisleSpeed
 from ..statistics.fault_injection import WarehouseFinishedStopRestricted
 
 
-# --- Premises no sensor reports (added 2026-10-20) ---
+# --- Premises no sensor reports ---
 # The aisle budget on a clear oil film, the film detector's range and closure test,
 # the restricted transit's cost, a hypothetical packaging cell, the coverage bill of
 # a shielded hazard claim, and the series spring at the door latch.

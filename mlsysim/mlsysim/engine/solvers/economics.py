@@ -1,12 +1,19 @@
-"""Sustainability, economics, responsible-engineering, and placement solvers.
+"""What a fleet run consumes, what it costs and where to run it.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ``SustainabilityModel``. It follows electricity from the chips to the
+facility meter. ``EconomicsModel`` prices that electricity and adds the equipment
+and maintenance charges for the run. ``PlacementOptimizer`` repeats the calculation
+across grids and adds a price for emissions.
+
+``ResponsibleEngineeringModel`` answers a separate planning question. It estimates
+how clipping gradients changes training time. To price that time, convert the result
+to days and pass the duration to ``EconomicsModel``.
 """
 
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Any, List, Optional
 
 from ..results import (
@@ -26,14 +33,27 @@ from .base import BaseOptimizer, ForwardModel
 
 class SustainabilityModel(ForwardModel):
     """
-    Calculates Datacenter-scale Sustainability metrics.
+    Electricity, emissions and on-site water use for a fleet run.
 
-    Handles Power Usage Effectiveness (PUE), Carbon Intensity,
-    and Water Usage Effectiveness (WUE) across different regional grids.
-    This model simulates the 'Infrastructure Tax' — the energy spent on
-    cooling and power delivery rather than on neural computation.
+    **The question.** How much electricity does the facility buy to run the chips?
+
+    **The method.** Even an idle chip draws power. Add the part that rises with
+    compute utilization, then multiply by chip count and time. Power usage effectiveness
+    (PUE) tells how much electricity the facility draws per unit used by IT equipment.
+    The grid supplies both the chips and their cooling, so both contribute to emissions.
+
+    **A worked case.** Run the research cluster with 256 accelerators for 1 day at full
+    utilization. The chips use 4,300.8 kWh. At a PUE of 1.12 the facility buys
+    4,816.9 kWh. The on-site water rate uses the smaller figure because it is quoted
+    per unit of IT energy.
+
+    **What it leaves out.** Host processors can draw substantial power while feeding
+    the chips. They have no separate term here. The model charges any manufacturing
+    emissions supplied in full, so counting them again for each job would overstate
+    the fleet footprint.
 
     Literature Source:
+
     1. Patterson et al. (2021), "Carbon Emissions and Large Neural Network
        Training."
     2. Belkhir & Elmeligi (2018), "Assessing ICT Global Emissions Footprint."
@@ -41,6 +61,7 @@ class SustainabilityModel(ForwardModel):
        Challenges and Opportunities."
 
     Formula contract:
+
     - per-device power = idle_fraction * TDP + dynamic_fraction * TDP * MFU.
     - IT energy = device power * accelerator count * duration.
     - facility energy applies PUE; operational carbon applies grid carbon
@@ -107,8 +128,10 @@ class SustainabilityModel(ForwardModel):
         embodied amount. Water is ``E_IT * WUE`` (The Green Grid standard: liters per kWh of IT
         equipment energy, matching ``WaterUseModel``).
 
-        Assumptions: Constant utilization, PUE, and regional intensities over the run. Embodied carbon is charged fully rather than amortized.
-        Excludes: Measured power traces, host power beyond the assumed accelerator-based account, off-site source-electricity water (EWIF), and lifetime allocation of embodied carbon.
+        Assumptions: Constant utilization, PUE, and regional intensities over the run. Embodied
+        carbon is charged fully rather than amortized.
+        Excludes: Measured power traces, host power beyond the assumed accelerator-based account,
+        off-site source-electricity water (EWIF), and lifetime allocation of embodied carbon.
 
         References
         ----------
@@ -123,10 +146,8 @@ class SustainabilityModel(ForwardModel):
         >>> result.total_energy_kwh >= result.it_energy_kwh
         True
         """
-        # 1. Resolve Environment
         dc = datacenter or fleet.datacenter
 
-        # Flexibly handle if dc is already a GridProfile or a Datacenter
         if hasattr(dc, "grid"):
             region = dc.grid
         else:
@@ -149,21 +170,18 @@ class SustainabilityModel(ForwardModel):
         if base_tdp is None:
             raise ValueError(f"Energy estimation requires a TDP for {fleet.node.accelerator.name}")
         validate_nonnegative(base_tdp, "tdp")
-        # Energy proportionality: Idle power is ~30% of TDP. Dynamic power scales with compute utilization (MFU).
+        # Only the dynamic portion falls as the chip does less work.
         idle_power = base_tdp * cal.ENERGY_IDLE_FRACTION
         dynamic_power = base_tdp * cal.ENERGY_DYNAMIC_FRACTION * mfu
         effective_power_per_chip = idle_power + dynamic_power
         it_power_w = effective_power_per_chip * fleet.total_accelerators
 
-        # 3. Energy Consumption
         it_energy_kwh = (it_power_w * Q_(duration_hours, "hour")).to("kWh")
 
-        # Apply PUE
         pue = getattr(dc, "pue", fleet.effective_pue)
         validate_at_least(pue, 1.0, "pue")
         total_energy_kwh = it_energy_kwh * pue
 
-        # 4. Carbon Footprint (use total facility energy, PUE already applied)
         # Prefer the grid's own carbon_kg() helper; otherwise apply the raw
         # intensity, with /1000 converting gCO2e/kWh to kgCO2e/kWh.
         carbon_kg = (
@@ -172,8 +190,6 @@ class SustainabilityModel(ForwardModel):
             else total_energy_kwh.magnitude * (region.carbon_intensity_g_kwh / 1000.0)
         )
 
-        # 5. Water Usage (The Green Grid WUE standard: L / kWh of IT equipment energy)
-        # Resolve WUE from dc.grid, dc, or region
         if hasattr(dc, "grid") and dc.grid:
             wue = dc.grid.wue
         elif hasattr(dc, "wue"):
@@ -181,9 +197,9 @@ class SustainabilityModel(ForwardModel):
         else:
             wue = region.wue
 
+        # On-site WUE already accounts for cooling per kWh of IT energy.
         water_liters = it_energy_kwh.magnitude * wue
 
-        # 6. Embodied Carbon (manufacturing, shipping, end-of-life)
         # Source: Gupta et al. (2022), "ACT: Designing Sustainable Computer Systems
         #         with an Architectural Carbon Modeling Tool"
         n_devices = fleet.total_accelerators
@@ -203,23 +219,38 @@ class SustainabilityModel(ForwardModel):
 
 class EconomicsModel(ForwardModel):
     """
-    Calculates Total Cost of Ownership (TCO) including Capex and Opex.
+    The share of equipment cost, maintenance and electricity charged to a run.
 
-    Combines hardware costs, energy consumption, and maintenance
-    into a single financial model for the fleet.
+    **The question.** What does a short run cost on equipment that lasts for years?
+
+    **The method.** Spread the purchase over its useful life and charge the run for
+    the time it occupies the fleet. The annual maintenance rate applies to the full
+    purchase price. Both charges continue while the chips sit idle. Electricity follows
+    the energy the facility uses.
+
+    **A worked case.** For 1 day at full utilization on the research cluster with
+    256 accelerators, the default rates give $5,844.75 for equipment, $876.71 for
+    maintenance and $578.03 for power. The total is $7,299.49. Extending the assumed
+    equipment life reduces only the first charge.
+
+    **When to check the result.** If the accelerator price is missing, the solver
+    warns and counts only electricity. That can make an unpriced fleet look cheaper
+    than a priced one.
 
     Literature Source:
+
     1. Barroso et al. (2018), "The Datacenter as a Computer: An Introduction
        to the Design of Warehouse-Scale Machines."
     2. Patterson (2004), "Latent Bugs in Common-Case Software." (TCO Foundations)
     3. Meta (2024), "Sustainable AI Infrastructure at Meta Scale."
 
     Formula contract:
+
     - energy OpEx delegates to SustainabilityModel so cost, carbon, and water
       share the same PUE and grid assumptions.
     - hardware CapEx = unit cost * accelerator count * infrastructure multiplier.
-    - period CapEx and maintenance are prorated by duration over the
-      amortization window.
+    - period CapEx uses the amortization window. Maintenance uses the annual rate
+      on the full purchase price times the fraction of a year in service.
     """
 
     requires = ("fleet",)
@@ -250,7 +281,8 @@ class EconomicsModel(ForwardModel):
         duration_days : float
             Operation duration in days.
         kwh_price : float, optional
-            Price of electricity per kWh.
+            Price of electricity per facility kWh, in USD; None uses the registry's
+            single default price for every region.
         datacenter : Datacenter, optional
             A specific datacenter profile.
         grid : GridProfile, optional
@@ -260,11 +292,10 @@ class EconomicsModel(ForwardModel):
         amortization_years : float, optional
             Straight-line CapEx depreciation horizon (default 3 years). The
             period is charged ``total_capex / amortization_years *
-            duration_days / 365`` — a 365-day year, matching the book's
-            8,760 h/yr convention.
+            duration_days / 365``.
         infrastructure_multiplier : float, optional
-            CapEx multiplier for networking/cooling/facility/staff (default
-            1.0 = hardware only; 2.0-2.5 approximates full datacenter TCO).
+            Multiplier on accelerator purchases to include other capital costs. It raises both
+            depreciation and maintenance. Budget recurring payroll separately.
 
         Returns
         -------
@@ -275,9 +306,12 @@ class EconomicsModel(ForwardModel):
 
         Notes
         -----
-        Equation: TCO = amortized CapEx + energy OpEx + maintenance. Period CapEx = unit_cost * accelerator_count * infrastructure_multiplier * duration_days / (365 * amortization_years). Maintenance uses full CapEx; energy uses SustainabilityModel.
+        Equation: TCO = amortized CapEx + energy OpEx + maintenance. Period CapEx = unit_cost *
+        accelerator_count * infrastructure_multiplier * duration_days / (365 * amortization_years).
+        Maintenance uses full CapEx; energy uses SustainabilityModel.
 
-        Assumptions: Constant prices and straight-line amortization over a positive horizon; missing accelerator price is treated as zero and must be supplied for procurement use.
+        Assumptions: Constant prices and straight-line amortization over a positive horizon;
+        missing accelerator price is treated as zero, with a warning and a constraint_trace entry.
         Excludes: Financing, resale, tax, demand charges, and measured fleet billing.
 
         References
@@ -302,26 +336,25 @@ class EconomicsModel(ForwardModel):
 
         price = kwh_price
         if price is None:
-            # Electricity price resolution chain: explicit argument > grid >
-            # datacenter > fleet's own datacenter/region > registry default.
-            # Mirrors how the energy model resolved its grid, so price and
-            # carbon come from the same place when possible.
-            target = grid or datacenter or fleet.datacenter or fleet.region
-            price = getattr(target, "kwh_price", None)
-            if price is None:
-                price = Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate.to("USD/kWh").magnitude
+            # Grid and datacenter profiles carry no electricity price, so every
+            # region is billed the registry default unless the caller sets one.
+            price = Infrastructure.Pricing.Cloud.ElectricityPerKwh.rate.to("USD/kWh").magnitude
         price_val = price.to("USD/kWh").magnitude if hasattr(price, "to") else float(price)
 
         opex_energy = energy_result.total_energy_kwh.to("kWh").magnitude * price_val
 
+        trace = None
         unit_cost = fleet.node.accelerator.unit_cost
         if unit_cost is None:
             # Unknown hardware price should not silently inherit an H100 cost.
             # Registries with sourced pricing populate unit_cost explicitly.
             unit_cost = Q_("0 USD")
+            missing_price = (
+                f"CapEx and maintenance excluded: {fleet.node.accelerator.name} has no unit_cost in the registry."
+            )
+            trace = [missing_price]
+            warnings.warn(f"{missing_price} Set unit_cost to compare its TCO with priced hardware.", stacklevel=2)
         total_capex_hardware = unit_cost.to("USD").magnitude * fleet.total_accelerators
-        # Apply infrastructure multiplier for networking, cooling, facility, staff costs
-        # Default 1.0 (hardware only). Set 2.0-2.5x for full datacenter TCO.
         total_capex = total_capex_hardware * infrastructure_multiplier
         # Amortize CapEx over deployment period (default 3-year depreciation
         # schedule): annual share of the purchase, prorated to the run's days.
@@ -332,8 +365,8 @@ class EconomicsModel(ForwardModel):
         annual_maintenance_ratio = Infrastructure.Pricing.Capital.AnnualMaintenanceRatio.rate
         opex_maintenance = total_capex * annual_maintenance_ratio * (duration_days / 365.0)
 
-        # Compose economics + sustainability into single result
         return EconomicsResult(
+            constraint_trace=trace,
             capex_usd=capex_for_period,
             opex_energy_usd=opex_energy,
             opex_maintenance_usd=opex_maintenance,
@@ -350,12 +383,22 @@ class EconomicsModel(ForwardModel):
 
 class ResponsibleEngineeringModel(ForwardModel):
     """
-    Models the computational cost of responsible AI practices (Wall 20: Safety).
+    Noise scale, training time with gradient clipping and sampling needs for a rare group.
 
-    This model quantifies the 'Safety Tax' — the additional compute and data
-    required for differential privacy or fairness guarantees.
+    **The question.** Which parts of private training change the time per step?
+
+    **The method.** Clipping limits how much each example can change an update.
+    The extra work increases step time by the fraction you supply. A tighter privacy
+    budget calls for more noise, but the solver holds the step count constant.
+    If noise slows learning, reaching the same accuracy may take longer.
+
+    **Sampling is separate.** The reciprocal of a group's share gives the expected
+    number of random draws per member of that group. It does not multiply training
+    time here. This estimate cannot establish fairness, and the noise approximation
+    cannot certify a privacy guarantee.
 
     Literature Source:
+
     1. Abadi et al. (2016), "Deep Learning with Differential Privacy."
     2. Anil et al. (2022), "Large-Scale Differentially Private BERT."
     """
@@ -384,7 +427,8 @@ class ResponsibleEngineeringModel(ForwardModel):
             Positive differential-privacy budget ``epsilon``; smaller values require a
             larger Gaussian noise multiplier ``sigma``.
         delta : float, default: 1e-5
-            Differential-privacy failure probability in ``(0, 1)``.
+            Additive allowance in the differential privacy probability bound, strictly between
+            zero and one.
         min_subgroup_prevalence : float, default: 0.01
             Population prevalence ``p`` in ``(0, 1]`` of the rarest subgroup.
         sample_rate : float, default: 0.001
@@ -411,9 +455,9 @@ class ResponsibleEngineeringModel(ForwardModel):
         ``effective_training_time = base_training_time * dp_slowdown_factor``;
         ``additional_data_requirement = 1 / min_subgroup_prevalence``.
 
-        Assumptions: Subsampled Gaussian mechanism under moments-accountant / Gaussian
-        composition scaling with subsampling ratio ``q`` and ``T`` steps; independent
-        random sampling from a population where the target subgroup has prevalence ``p``.
+        Assumptions: The estimate scales Gaussian noise by the sampling fraction and the square
+        root of the step count. Use a privacy accountant to check a proposed run. The separate
+        sampling estimate assumes independent draws at the given subgroup prevalence.
 
         Excludes: Tight numerical Renyi-DP / PRV accountant constants, convergence-step
         increases needed to recover utility at high ``sigma``, and measured kernel traces.
@@ -458,6 +502,7 @@ class ResponsibleEngineeringModel(ForwardModel):
         validate_nonnegative(clipping_step_overhead, "clipping_step_overhead")
         validate_range(sample_rate, 1e-12, 1.0, "sample_rate")
 
+        # The approximation scales noise with the square root of the step count.
         noise_multiplier = (
             sample_rate * math.sqrt(2.0 * steps * math.log(1.25 / delta)) / epsilon
         )
@@ -480,13 +525,17 @@ class ResponsibleEngineeringModel(ForwardModel):
 
 class PlacementOptimizer(BaseOptimizer):
     """
-    Finds the datacenter region that minimizes TCO plus a carbon tax.
+    The region with the lowest combined operating, equipment and carbon cost.
 
-    Sweeps a list of grid regions, runs ``EconomicsModel`` for each, and
-    ranks them by the combined objective
-    ``TCO_usd + carbon_tons * carbon_tax_per_ton``. This makes the
-    carbon/cost trade-off explicit: a cheap-but-dirty grid can lose to a
-    pricier low-carbon one once carbon is priced in.
+    **The question.** Can a cleaner grid justify a higher electricity bill?
+
+    **The method.** Run the same fleet for the same time on each grid. A facility
+    that spends more energy on cooling buys more electricity. A cleaner grid emits
+    less per unit purchased. Multiply emissions in metric tons by the carbon price
+    and add that charge to total ownership cost. The smallest sum wins.
+
+    Every candidate pays the same rate per unit of electricity. Local tariffs could
+    reverse the ranking. Check capacity and network latency before moving a job.
     """
 
     requires = ("fleet", "duration_days")
@@ -509,11 +558,10 @@ class PlacementOptimizer(BaseOptimizer):
         duration_days : float
             Operation duration in days.
         regions : List[str]
-            Candidate grid names looked up on ``Infrastructure.Grids``;
-            unknown names are skipped silently.
+            Candidate grid names looked up on ``Infrastructure.Grids``; an
+            unknown name raises ValueError. ``None`` tries every registered grid.
         carbon_tax_per_ton : float
-            Carbon price in USD per metric ton CO2e (default 100, a common
-            mid-range social-cost-of-carbon teaching value).
+            Assumed price in USD per metric ton of CO2e. Set this to the price you want to test.
         mfu : float
             Model FLOPs Utilization in [0, 1]; passed through to the
             energy model.
@@ -526,10 +574,13 @@ class PlacementOptimizer(BaseOptimizer):
 
         Notes
         -----
-        Equation: objective = TCO_USD + carbon_kg / 1000 * carbon_tax_per_ton. Evaluate EconomicsModel independently for each recognized candidate and return the minimum.
+        Equation: objective = TCO_USD + carbon_kg / 1000 * carbon_tax_per_ton. Evaluate
+        EconomicsModel independently for each candidate and return the minimum.
 
-        Assumptions: Identical fleet, duration, and MFU across candidates; at least one region must resolve. The candidate list defines the search space.
-        Excludes: Network latency, data sovereignty, capacity availability, and provisioning constraints.
+        Assumptions: Identical fleet, duration, and MFU across candidates. The candidate list
+        defines the search space.
+        Excludes: Network latency, data sovereignty, capacity availability, and
+        provisioning constraints.
 
         References
         ----------
@@ -540,28 +591,28 @@ class PlacementOptimizer(BaseOptimizer):
         Examples
         --------
         >>> from mlsysim import Q_, Systems
-        >>> result = PlacementOptimizer().solve(Systems.Clusters.Research_256, duration_days=1, regions=["Quebec"])
+        >>> result = PlacementOptimizer().solve(
+        ...     Systems.Clusters.Research_256, duration_days=1, regions=["Quebec"])
         >>> result.best_region == "Quebec"
         True
         """
         from ...infrastructure.registry import Infrastructure
 
         if regions is None:
-            regions = ["US_Avg", "Quebec", "Iowa"]
+            regions = [name for name in dir(Infrastructure.Grids)
+                       if hasattr(getattr(Infrastructure.Grids, name), "carbon_intensity_g_kwh")]
         econ_model = EconomicsModel()
 
         candidates = []
 
         for region_name in regions:
             grid = getattr(Infrastructure.Grids, region_name, None)
-            if not grid:
-                continue
+            if grid is None:
+                raise ValueError(f"Unknown region {region_name!r}: not in Infrastructure.Grids.")
 
             res = econ_model.solve(fleet, duration_days=duration_days, grid=grid, mfu=mfu)
 
-            # Objective: TCO + Carbon Tax. Pricing carbon converts the
-            # environmental externality into the same currency as TCO, so a
-            # cheap-but-dirty grid can lose to a pricier low-carbon one.
+            # The carbon price is per metric ton, while the fleet reports kilograms.
             carbon_tons = res.carbon_footprint_kg / 1000.0  # kg -> metric tons
             total_cost = res.tco_usd + (carbon_tons * carbon_tax_per_ton)
 

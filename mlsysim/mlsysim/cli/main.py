@@ -4,6 +4,7 @@ from importlib import import_module
 import typer
 from typer.core import TyperGroup
 
+from mlsysim import __version__
 from mlsysim.cli.commands.zoo import zoo_main
 from mlsysim.cli.commands.eval import evaluate_main
 from mlsysim.cli.commands.serve import serve_main
@@ -56,8 +57,14 @@ app = typer.Typer(
 # Global state for machine-readable mode
 state = {"output_format": "text"}
 
+def _print_version(requested: bool):
+    if requested:
+        typer.echo(f"mlsysim {__version__}")
+        raise typer.Exit()
+
+
 @app.callback()
-def main(ctx: typer.Context, output: str = typer.Option("text", "--output", "-o", help=OUTPUT_FORMAT_HELP)):
+def main(ctx: typer.Context, version: bool = typer.Option(False, "--version", callback=_print_version, is_eager=True, help="Print the installed version and exit."), output: str = typer.Option("text", "--output", "-o", help=OUTPUT_FORMAT_HELP)):
     """Global configuration for the CLI."""
     state["output_format"] = validate_output_format(output)
     ctx.obj = {"output_format": state["output_format"]}

@@ -11,7 +11,7 @@ from ....core.units import BYTES_FP32 as _BYTES_FP32
 from ... import scenario_types as _st
 
 
-# --- On-device learning and federated rounds (added 2026-10-20) ---------
+# --- On-device learning and federated rounds ---
 # A phone's full update, parameter-efficient updates, personalization
 # storage, the uplink, the battery, and the mechanics of one federated round.
 PhoneFullUpdateWorkingSet = _st.UpdateWorkingSetScenario(

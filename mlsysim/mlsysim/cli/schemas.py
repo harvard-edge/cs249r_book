@@ -1,5 +1,7 @@
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
-from typing import Optional, Any, List
+import difflib
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from typing import Annotated, Optional, Any, List
 from pathlib import Path
 from collections.abc import Iterator
 
@@ -81,6 +83,19 @@ def _decompose_bundled_hardware(hw: HardwareNode) -> HardwareNode:
     return hw.model_copy(update=hw_updates)
 
 
+def _not_found(kind: str, name: str, registry: Any, entry_type: type) -> str:
+    """Say what to try next: a near match, the listing, or a file of your own."""
+    known = {path[-1] for path, entry in _registry_entries(registry) if isinstance(entry, entry_type)}
+    lowered = {key.lower(): key for key in known}
+    close = [lowered[key] for key in difflib.get_close_matches(name.lower(), lowered, n=3)]
+    guess = f" Did you mean {', '.join(close)}?" if close else ""
+    listing, schema = ("hardware", "hardware") if kind == "Hardware" else ("models", "workload")
+    return (
+        f"{kind} '{name}' not found in the MLSysZoo.{guess} List the names with 'mlsysim zoo {listing}', "
+        f"or pass a YAML file that describes your own ('mlsysim schema --type {schema}' prints its fields)."
+    )
+
+
 def _resolve_hardware(name_or_path: str) -> HardwareNode:
     """Resolves a hardware node from the Zoo or a local YAML file."""
     if name_or_path.endswith((".yaml", ".yml")):
@@ -91,7 +106,7 @@ def _resolve_hardware(name_or_path: str) -> HardwareNode:
 
     h_obj = _find_flat(Hardware, name_or_path)
     if not isinstance(h_obj, HardwareNode):
-        raise ValueError(f"Hardware '{name_or_path}' not found in the MLSysZoo. (Check case and spelling)")
+        raise ValueError(_not_found("Hardware", name_or_path, Hardware, HardwareNode))
     return h_obj
 
 
@@ -130,8 +145,19 @@ def _resolve_model(name_or_path: str) -> Workload:
 
     m_obj = _find_flat(Models, name_or_path)
     if not isinstance(m_obj, Workload):
-        raise ValueError(f"Model '{name_or_path}' not found in the MLSysZoo. (Check case and spelling)")
+        raise ValueError(_not_found("Model", name_or_path, Models, Workload))
     return m_obj
+
+def _reject_bool(value: Any) -> Any:
+    """YAML reads yes, no, true, and on as booleans, which Python would count as 1 and 0."""
+    if isinstance(value, bool):
+        raise ValueError("expected a number, got true/false")
+    return value
+
+
+_Count = Annotated[int, BeforeValidator(_reject_bool)]
+_Number = Annotated[float, BeforeValidator(_reject_bool)]
+
 
 class EvalNodeSchema(BaseModel):
     """Schema for evaluating a single node (Gate 1: Schema Validation)."""
@@ -139,9 +165,9 @@ class EvalNodeSchema(BaseModel):
     
     model_name: str = Field(..., description="The name of the workload (e.g. Llama3_8B) or path to YAML")
     hardware_name: str = Field(..., description="The name of the hardware (e.g. H100) or path to YAML")
-    batch_size: int = Field(default=1, gt=0)
+    batch_size: _Count = Field(default=1, gt=0)
     precision: str = Field(default="fp16")
-    efficiency: float = Field(default=0.5, gt=0.0, le=1.0)
+    efficiency: _Number = Field(default=0.5, gt=0.0, le=1.0)
     
     # Resolved objects are runtime-only and must not appear in public schemas.
     _model_obj: Any = PrivateAttr(default=None)
@@ -172,20 +198,20 @@ class WorkloadConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    batch_size: int = Field(default=1, gt=0)
-    seq_len: int = Field(default=2048, gt=0)
+    batch_size: _Count = Field(default=1, gt=0)
+    seq_len: _Count = Field(default=2048, gt=0)
 
 class HardwareConfig(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     name: str
-    accelerators: Optional[int] = Field(default=None, gt=0)
-    node_count: Optional[int] = Field(default=None, gt=0)
-    accelerators_per_node: Optional[int] = Field(default=None, gt=0)
+    accelerators: Optional[_Count] = Field(default=None, gt=0)
+    node_count: Optional[_Count] = Field(default=None, gt=0)
+    accelerators_per_node: Optional[_Count] = Field(default=None, gt=0)
     intra_node_bw: Optional[Quantity] = None
     fabric_bandwidth: Quantity = Field(default_factory=lambda: Q_("50 GB/s"))
     precision: str = "fp16"
-    efficiency: float = Field(default=0.5, gt=0.0, le=1.0)
+    efficiency: _Number = Field(default=0.5, gt=0.0, le=1.0)
 
     @field_validator("precision", mode="after")
     @classmethod
@@ -195,7 +221,10 @@ class HardwareConfig(BaseModel):
     @field_validator("intra_node_bw", "fabric_bandwidth", mode="after")
     @classmethod
     def _validate_bandwidth_fields(cls, v, info):
-        return require_unit_family(v, ureg.bit / ureg.second, info.field_name, "data")
+        v = require_unit_family(v, ureg.bit / ureg.second, info.field_name, "data")
+        if v is not None and not v.magnitude > 0:
+            raise ValueError(f"hardware.{info.field_name} must be above zero")
+        return v
 
     @property
     def total_accelerators(self) -> int:
@@ -209,6 +238,10 @@ class HardwareConfig(BaseModel):
     def _validate_topology_consistency(self) -> "HardwareConfig":
         if self.node_count is not None and self.accelerators_per_node is None:
             raise ValueError("hardware.node_count requires hardware.accelerators_per_node")
+        if self.accelerators_per_node is not None and self.node_count is None and self.accelerators is None:
+            raise ValueError(
+                "hardware.accelerators_per_node requires hardware.node_count or hardware.accelerators"
+            )
 
         derived_total = None
         if self.node_count is not None and self.accelerators_per_node is not None:
@@ -217,20 +250,25 @@ class HardwareConfig(BaseModel):
         explicit_total = self.accelerators
         if derived_total is not None and explicit_total is not None and derived_total != explicit_total:
             raise ValueError("hardware.node_count * hardware.accelerators_per_node must equal hardware.accelerators")
+        if explicit_total is not None and explicit_total % (self.accelerators_per_node or 1):
+            raise ValueError(
+                "hardware total accelerators must be divisible by hardware.accelerators_per_node "
+                f"(got {explicit_total} and {self.accelerators_per_node})"
+            )
         return self
 
 class OpsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     region: str = "US_Avg"
-    duration_days: float = Field(default=30.0, ge=0.0, allow_inf_nan=False)
+    duration_days: _Number = Field(default=30.0, ge=0.0, allow_inf_nan=False)
 
 class AssertionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     metric: str
-    max: Optional[float] = None
-    min: Optional[float] = None
+    max: Optional[_Number] = None
+    min: Optional[_Number] = None
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "AssertionConfig":
@@ -244,6 +282,21 @@ class ConstraintsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     asserts: List[AssertionConfig] = Field(default_factory=list, alias="assert")
+
+    def violations(self, metrics: dict[str, float]) -> list[str]:
+        """Describe each bound that ``metrics`` breaks. A metric that is
+        missing or not a number breaks its bound."""
+        failures = []
+        for bound in self.asserts:
+            value = metrics.get(bound.metric)
+            if value is None or value != value:  # NaN is not equal to itself
+                failures.append(f"{bound.metric} is not available in evaluation metrics")
+                continue
+            if bound.max is not None and value > bound.max:
+                failures.append(f"{bound.metric} ({value}) exceeds max ({bound.max})")
+            if bound.min is not None and value < bound.min:
+                failures.append(f"{bound.metric} ({value}) is below min ({bound.min})")
+        return failures
 
 class MlsysPlanSchema(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")

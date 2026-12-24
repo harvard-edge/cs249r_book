@@ -1,31 +1,26 @@
-"""Lightweight CSV table loader for chapter-local and deck-local figure series.
+"""How to read a CSV series and trace the values in a plot to their source.
 
-Tier-2 figure and table CSVs under ``books/volN/<chapter>/data/*.csv`` and
-``slides/volN/<deck>/images/data/*.csv`` carry structured leading ``#`` metadata
-lines before the header row so every empirical plot dataset keeps its source,
-column schema, and computation lineage co-located with the rows:
+Start with ``load_series``. It locates the file and returns a cached ``LocalSeries``.
+The first read separates the leading comments from the table. For example::
 
-    # Figures: vol1:fig-ai-timeline
-    # Source: Primary citation or dataset title (@bibkey when in references.bib)
-    # Locator: Exact table, figure, section, API endpoint, or archive file
-    # URL: https://...
-    # License: CC-BY-4.0 | Factual-Extract (...) | ...
-    # Verified: YYYY-MM-DD
-    # Epistemic: measured | modeled | assumed | constructed (plus boundary scope)
-    # Method: transcribed | digitized | scripted | derived (plus optional detail)
-    # Generator: python3 binder/tools/scripts/<script>.py ...
-    # Upstream-SHA256: <64-hex digest of raw upstream snapshot, when applicable>
-    # Computation: Filtering criteria, exclusions, units, and derivation formulas
+    # Source: Device specifications
     # Columns:
-    #   year: integer [year] — Milestone publication year
-    #   value: number [FLOP] — Reported training compute
-    # Notes: Caveats and accounting boundaries
+    #   bandwidth: number [GB/s] -- Peak memory bandwidth
 
-``LocalSeries.provenance`` parses these ``# Key: Value`` lines into a normalized
-read-only mapping (for example ``series.provenance["source"]``,
-``series.provenance["locator"]``, ``series.provenance["epistemic"]``), while
-``LocalSeries.column_schema`` exposes structured :class:`ColumnSpec` descriptors.
+``parse_series_provenance`` collects the fields. ``parse_column_schema`` separates
+valid column descriptions from malformed lines. These descriptions document
+the units. They do not convert or validate the cells.
+
+A source can name a whole report. Use ``Locator`` for the exact table and
+``Computation`` for the filters and arithmetic that turned it into these rows.
+``Epistemic`` distinguishes measurements from modeled, assumed, or constructed
+values. ``Method`` records how the author obtained them.
+
+Each series keeps the digests from its first read. Load each version separately with a fresh
+``LocalSeries`` to bypass the cache. The file digest covers every byte. The data digest ignores
+leading comments and normalizes line endings.
 """
+
 from __future__ import annotations
 
 import csv as _csv
@@ -59,8 +54,9 @@ class ColumnSpec:
 
 
 def parse_column_schema(raw_columns: str) -> tuple[tuple[ColumnSpec, ...], tuple[str, ...]]:
-    """Parse newline-delimited ``# Columns:`` entries into :class:`ColumnSpec` items.
+    """Parse column declarations into :class:`ColumnSpec` items.
 
+    Pass the ``columns`` field from ``parse_series_provenance``, with comment prefixes removed.
     Returns ``(specs, malformed_lines)`` so validators can report syntax errors on
     individual column declarations without losing parsed entries.
     """
@@ -94,11 +90,11 @@ def parse_series_provenance(comments: tuple[str, ...] | list[str]) -> _Mapping[s
     ``Upstream-SHA256`` becomes ``upstream_sha256``). Indented ``#   ...`` lines
     continue the preceding field (newline-joined for ``columns``, space-joined
     for prose fields), and inline ``| Verified: YYYY-MM-DD`` tokens inside
-    ``# License:`` lines populate ``verified`` when no standalone
-    ``# Verified:`` line is present.
+    ``# License:`` lines set ``verified`` if absent. A ``# Verified:`` line replaces that date.
     """
     fields: dict[str, str] = {}
     last_key: str | None = None
+    inline_date = False
     for raw in comments:
         m = _HEADER_KEY_RE.match(raw)
         if m:
@@ -108,6 +104,11 @@ def parse_series_provenance(comments: tuple[str, ...] | list[str]) -> _Mapping[s
                 vm = _INLINE_VERIFIED_RE.search(val)
                 if vm:
                     fields["verified"] = vm.group(1)
+                    inline_date = True
+            if key == "verified" and inline_date:
+                # A line of its own replaces the date given beside the license.
+                fields.pop(key)
+                inline_date = False
             if key in fields and fields[key] and val:
                 sep = "\n" if key == "columns" else " "
                 fields[key] = f"{fields[key]}{sep}{val}"
@@ -140,11 +141,13 @@ def _coerce_csv_value(value: str):
 
 
 class LocalSeries:
-    """A figure-local table loaded lazily from a chapter or deck ``data/*.csv`` file.
+    """A CSV table with its source notes, string rows, and converted values.
 
-    Leading ``#`` lines before the CSV header row are stored on
-    ``provenance_comments`` so each plot dataset carries its source provenance
-    directly alongside the figure.
+    Compare ``raw_rows`` with ``entries`` to see how a cell was interpreted.
+    By default, empty cells become ``None``, only ``True`` and ``False`` become booleans,
+    and finite numeric strings become floats. Pass ``numeric`` to convert only
+    named columns to floats and keep identifiers with leading zeros intact.
+    Empty cells in those numeric columns still become ``None``.
     """
 
     def __init__(self, path: str | _Path, numeric: tuple[str, ...] | None = None):
@@ -238,13 +241,13 @@ class LocalSeries:
 
     @property
     def data_sha256(self) -> str:
-        """SHA-256 hex digest of LF-normalized CSV header and data rows (excluding ``#`` headers)."""
+        """SHA-256 digest of the CSV header and rows with LF line endings."""
         self._ensure_loaded()
         return self._data_sha256  # type: ignore[return-value]
 
     @property
     def raw_rows(self) -> tuple[dict[str, str], ...]:
-        """Uncoerced string rows as read by :class:`csv.DictReader`."""
+        """String rows with missing cells filled with empty strings and surplus cells omitted."""
         self._ensure_loaded()
         return self._raw_rows  # type: ignore[return-value]
 
@@ -267,12 +270,19 @@ class LocalSeries:
         return self.entries
 
     def where(self, **match):
+        """Keep rows matching every supplied value. A missing field matches ``None``."""
         return tuple(e for e in self.entries if all(e.get(k) == v for k, v in match.items()))
 
     def column(self, key: str) -> list:
+        """Read a column in file order. A missing key raises ``KeyError``."""
         return [r[key] for r in self.entries]
 
     def largest(self, key: str, date_key: str | None = None, on_or_before: str | None = None) -> dict:
+        """Return the first row with the largest nonmissing value through the cutoff.
+
+        Supply a date column whose strings sort in calendar order. If no row qualifies,
+        ``max`` raises ``ValueError``.
+        """
         rows = [
             r for r in self.entries
             if r[key] is not None and (on_or_before is None or str(r[date_key]) <= str(on_or_before))
@@ -280,6 +290,7 @@ class LocalSeries:
         return max(rows, key=lambda r: r[key])
 
     def find(self, key: str, fragment: str) -> dict:
+        """Find the first substring match in the field as text or raise ``StopIteration``."""
         return next(r for r in self.entries if fragment in str(r[key]))
 
     def __len__(self) -> int:
@@ -305,12 +316,13 @@ def _cached_load_series(
     size_bytes: int,
     numeric: tuple[str, ...] | None,
 ) -> LocalSeries:
+    # File metadata distinguishes cache entries without forcing an eager read.
     del mtime_ns, size_bytes
     return LocalSeries(resolved_path, numeric=numeric)
 
 
 def load_series(path: str | _Path, numeric: tuple[str, ...] | None = None) -> LocalSeries:
-    """Load a chapter-local or figure-local CSV series."""
+    """Reuse a series by resolved path, modification time, size, and numeric columns."""
     resolved = _resolve_series_path(path)
     st = resolved.stat()
     num_tuple = tuple(numeric) if numeric is not None else None

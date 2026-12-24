@@ -7,7 +7,7 @@ from ....core.units import Q_
 from ... import scenario_types as _st
 
 
-# --- Reinforcement learning from verifiable rewards (added 2026-10-20) ---
+# --- Reinforcement learning from verifiable rewards ---
 VerifierFalseAcceptsAtTenPercentPass = _st.RewardCompositionScenario(
     name="One update of 8 rollouts on each of 1,024 tasks, scored by a verifier that accepts 2.5% of failures",
     description="Ten percent of rollouts truly pass; the verifier accepts every pass and wrongly accepts "

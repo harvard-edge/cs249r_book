@@ -1,10 +1,9 @@
-"""Responsible physical AI solvers: a detection gap in meters and joules, one assistant's queue.
+"""How long a machine waits to detect a person or reach a remote assistant.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The equations live in
-``physics/statistics.py`` and ``physics/serving.py``; these models compose them
-for one stated machine and site, so a chapter, a slide deck, and a lab read
-the same arithmetic (added 2026-10-20).
+Start with DetectionShortfallModel to see how a delay uses up braking distance.
+SupervisorQueueModel estimates a different delay, the time a request spends behind other
+machines. The queue ends when help begins. Neither solver assumes that the machine waits
+for an assistant before braking.
 """
 
 from __future__ import annotations
@@ -20,16 +19,25 @@ from .base import ForwardModel
 
 
 class DetectionShortfallModel(ForwardModel):
-    """
-    A stop sized for the best-detected group, met by groups the detector sees less often.
+    """Braking distance lost and impact energy when detection takes more frames.
 
-    Each group needs N = ceil(ln p_miss / ln(1 - p_frame)) independent
-    frame opportunities to bound the probability of missing every frame. A group needing Delta N more frames than the
-    reference loses Delta d = v T_frame Delta N before braking begins. The
-    reference stop sheds all of v^2 just as it reaches the person, so the late
-    stop arrives with v_impact = sqrt(2 a Delta d) and E = m a Delta d, valid
-    while Delta d stays below the braking travel v^2 / (2 a). Beyond that
-    point the approach speed and initial kinetic energy apply.
+    **The question.** A machine stops exactly at the person at the reference detection rate.
+    How much speed does it still have at that point for a group it detects less often?
+
+    **The method.** Multiply the chance of a miss across independent frames until the chance
+    of missing every frame falls to the target or below. Each extra frame costs a frame
+    period at full speed. Over that distance the brakes would have removed energy equal to
+    braking force times distance. That energy remains at impact, up to the energy the
+    machine started with.
+
+    **A worked case.** With a 1% limit on missing every frame, 90% detection per frame takes
+    2 frames and 50% takes 7. At 100 ms per frame and 2 m/s, the machine loses 1 m of
+    braking distance. With a mass of 10 kg and deceleration of 1 m/s², it reaches the person
+    with 10 J.
+
+    **When to doubt it.** An obstruction can hide the person across successive frames.
+    Independent trials then give too much credit for each new frame. The frame count sets a
+    probability bound, not a predicted time of first detection.
     """
     requires = ("speed", "frame_period", "deceleration", "mass")
     produces = DetectionShortfallResult
@@ -119,6 +127,7 @@ class DetectionShortfallModel(ForwardModel):
             n = calc_consecutive_detection_frames(p, all_miss_probability)
             dn = n - n_ref
             lost = (speed * frame_period * dn).to("m")
+            # Once the entire braking distance is lost, impact occurs at approach speed.
             unbraked = min(lost, braking)
             rows.append(DetectionShortfallRow(
                 per_frame_detection=p, frames=n, extra_frames=dn,
@@ -136,14 +145,21 @@ class DetectionShortfallModel(ForwardModel):
 
 
 class SupervisorQueueModel(ForwardModel):
-    """
-    One remote assistant serving a fleet, as an M/M/1 queue.
+    """How long machines wait for a shared assistant to start helping.
 
-    Requests arrive at lambda = N r (N machines, r requests per machine-hour)
-    and each holds the assistant for a mean s: utilization rho = lambda s, mean
-    wait W_q = rho s / (1 - rho) (the M/G/1 wait ratio with exponential
-    service), and the 99th-percentile wait from the Erlang C tail with one
-    server.
+    **The question.** How long does a request wait before the assistant picks it up?
+
+    **The tension.** A larger fleet keeps the assistant busy. It also leaves less time to
+    clear the line after requests arrive together. Multiply the fleet request rate by the
+    mean handling time to get the busy fraction. The mean wait is the handling time times
+    the ratio of busy time to idle time.
+
+    **A worked case.** Each of 48 machines asks for help once per hour on average. With a
+    mean handling time of 1 minute, the assistant is 80% busy. The mean wait is 4 minutes,
+    but the 99th percentile is 21.9 minutes. Both waits end before handling begins.
+
+    The model assumes independent arrivals and exponentially distributed handling times. A
+    site outage can bring requests from many machines at once and make the line much longer.
     """
     requires = ("request_rate", "service_time", "machines")
     produces = SupervisorQueueResult
@@ -179,8 +195,10 @@ class SupervisorQueueModel(ForwardModel):
         Notes
         -----
         Equation: lambda = machines * request_rate; rho = lambda * service_time;
-            mean_wait = rho * service_time / (1 - rho). The tail comes from
-            the Erlang-C waiting-time distribution with one server.
+            mean_wait = rho * service_time / (1 - rho). Only the fraction rho waits. Among those
+            requests, the wait is exponential with mean service_time / (1 - rho). For percentile
+            fraction p at or below the idle fraction, the wait is zero. Otherwise the wait is
+            that conditional mean times ``ln(rho / (1 - p))``.
         Assumptions: independent Poisson arrivals, exponentially distributed service,
             one always-available assistant, and stationary utilization below one.
         Excludes: shifts, priority queues, correlated incidents, abandonment,

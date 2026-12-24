@@ -1,12 +1,13 @@
-"""Fine-tuning solvers: what a serialized trajectory teaches, and what the update costs.
+"""Which tokens teach a policy and how much space their training examples occupy.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on stated counts: one serialized example's positions under
-a target mask, one example per model call against one transcript, recorded
-transcripts split by role, a long trajectory's weight under token and example
-averaging, padding against packing, one preference pair under the DPO loss, a
-distilled per-turn prefix against its bill, and a candidate policy's release
-comparison. None models a trained network's learning dynamics.
+Start with TargetMaskModel. A transcript contains both what the policy saw and what it wrote.
+The model reads both, but the training loss can select just the responses the policy should
+learn to produce.
+
+PerInvocationSerializationModel counts repeated history when each call becomes a record.
+LossNormalizationModel shows why that choice can change a trajectory's weight.
+SequencePackingModel counts unused space in a batch. PreferencePairModel follows a different
+training signal, the comparison between a chosen response and a rejected one.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from ..results import (
     TargetMaskResult,
 )
 from .base import ForwardModel
+from ...core._validation import validate_count
 from ...physics.agents import calc_append_only_context
 from ...physics.fine_tuning import (
     calc_example_average_share,
@@ -29,15 +31,20 @@ from ...physics.fine_tuning import (
 
 
 class TargetMaskModel(ForwardModel):
-    """
-    One serialized example's positions under two target masks.
+    """How many predictions contribute to training with and without rationale tokens.
 
-    The example stores a prompt, a task, an optional rationale, the policy's
-    responses, and the observations. Targets are the responses minus the
-    ``unselected`` ones (kept as context), with or without the rationale. The
-    first stored position has no preceding position, so an unmasked token
-    average divides by ``stored - 1`` prediction terms; each target's weight
-    shrinks by ``(stored - 1) / targets``.
+    **The question.** How much weight would a selected answer lose if every prediction counted?
+
+    The first token supplies context for the next prediction. It has no earlier position from
+    which to predict it. Count stored positions for storage shares and predictable positions for
+    an unmasked average. Masking leaves observations and excluded responses visible as context.
+
+    **A worked case.** The example below stores 10 tokens and has 9 prediction terms. Only 3
+    response tokens count. Including the rationale raises that to 4. Averaging over all
+    predictions instead of just those 4 dilutes each selected term by a factor of 2.25.
+
+    These weights describe the average. Individual tokens can still produce very different
+    gradients.
     """
 
     requires = ()
@@ -51,7 +58,8 @@ class TargetMaskModel(ForwardModel):
         Parameters
         ----------
         prompt : int
-            Prompt token count, nonnegative.
+            Nonnegative prompt length. Prompt and task together must provide
+            a token from which to predict the next one.
         task : int
             Task-description token count, nonnegative.
         rationale : int
@@ -70,21 +78,29 @@ class TargetMaskModel(ForwardModel):
 
         Notes
         -----
-        Equation: stored = prompt + task + rationale + response + observation; selected = response - unselected_response; predicted = stored - 1.
+        Equation: stored = prompt + task + rationale + response + observation; selected = response -
+            unselected_response; predicted = stored - 1.
 
-        Assumptions: Counts refer to a single serialized sequence; the first position has no preceding predictor.
+        Assumptions: Counts refer to a single serialized sequence; the first position has no
+            preceding predictor.
 
         Excludes: Tokenizer behavior, model quality, and loss values.
 
         References
         ----------
-        Derivation: Subtracting excluded responses counts targets; dividing by stored positions or prediction terms gives the reported shares and dilution.
+        Derivation: Subtract excluded response tokens and add the rationale if supervised.
+            Divide targets by stored positions for their share. Divide predictable positions
+            by targets to see how much averaging over all predictions dilutes each target.
 
         Examples
         --------
         >>> TargetMaskModel().solve(2, 1, 1, 4, 2, 1).selected_response
         3
         """
+        for name, count in (("prompt", prompt), ("task", task), ("rationale", rationale), ("observation", observation)):
+            validate_count(count, name, minimum=0)
+        if prompt + task < 1:
+            raise ValueError("give at least one prompt or task token: nothing comes before the first token to predict it")
         if not 0 <= unselected_response < response:
             raise ValueError("unselected responses must be fewer than all responses")
         stored = prompt + task + rationale + response + observation
@@ -111,14 +127,17 @@ class TargetMaskModel(ForwardModel):
 
 
 class PerInvocationSerializationModel(ForwardModel):
-    """
-    One training example per model call against one stored transcript.
+    """How much storage repeats when each model call becomes a training example.
 
-    When each of ``H`` turns adds about ``a`` tokens, call ``t`` carries ``t a``
-    tokens, so separate examples store ``a H (H + 1) / 2`` tokens against
-    ``a H`` for one transcript: the append-only resend triangle
-    (``calc_append_only_context`` with ``s0 = delta = a``), an expansion of
-    ``(H + 1) / 2``.
+    **The question.** How many copies of the conversation does the training set hold?
+
+    The opening turn appears in every record. The last turn appears only once. With equal
+    additions per turn, the average record length lies halfway between the opening and final
+    lengths. Multiply that average by the number of calls and compare with storing the final
+    transcript once.
+
+    The calculation assumes each record contains its entire history. A dataset that stores shared
+    prefixes separately can use less space.
     """
 
     requires = ()
@@ -163,15 +182,21 @@ class PerInvocationSerializationModel(ForwardModel):
 
 
 class LossNormalizationModel(ForwardModel):
-    """
-    One long trajectory's weight in a batch under token and example averaging.
+    """A trajectory's share of the loss under token averaging and record averaging.
 
-    The batch holds the trajectory, split into ``focus_pieces`` records that
-    each select every turn's response once, and ``other_examples`` examples of
-    ``other_targets`` selected targets each. Token averaging weights each
-    example by its target count, so splitting changes nothing; example
-    averaging weights each record once, so the trajectory's share rises from
-    ``1/B`` to ``k/(B - 1 + k)``.
+    **The question.** Can splitting a transcript change its influence without changing any
+    targets?
+
+    A token average gives each selected prediction equal weight. A record average first averages
+    within each record, then gives every record equal weight. Splitting the trajectory gives it
+    more votes in the latter average.
+
+    **A worked case.** Set ``focus_pieces=3`` in the example below. The focus trajectory still
+    supplies half of the 40 targets. It now occupies 3 of 5 records, so its share under record
+    averaging is 0.60.
+
+    This assumes the pieces collectively select each original target once. Training on repeated
+    prefixes would change the count too.
     """
 
     requires = ()
@@ -200,7 +225,8 @@ class LossNormalizationModel(ForwardModel):
 
         Notes
         -----
-        Equation: focus_token_share = focus_targets / (focus_targets + other_examples * other_targets); focus_example_share = focus_pieces / (focus_pieces + other_examples).
+        Equation: focus_token_share = focus_targets / (focus_targets + other_examples *
+            other_targets); focus_example_share = focus_pieces / (focus_pieces + other_examples).
 
         Assumptions: Splitting preserves all focus targets; other records have equal target counts.
 
@@ -208,13 +234,15 @@ class LossNormalizationModel(ForwardModel):
 
         References
         ----------
-        Derivation: Token averaging normalizes by target counts; equal-record averaging normalizes by the count of records.
+        Derivation: Token averaging normalizes by target counts; equal-record averaging normalizes
+            by the count of records.
 
         Examples
         --------
         >>> LossNormalizationModel().solve(20, 2, 10).focus_token_share
         0.5
         """
+        # Splitting changes the record count but preserves the total selected tokens.
         shares = calc_token_average_shares([focus_targets] + [other_targets] * other_examples)
         records = focus_pieces + other_examples
         return LossNormalizationResult(
@@ -229,13 +257,17 @@ class LossNormalizationModel(ForwardModel):
 
 
 class SequencePackingModel(ForwardModel):
-    """
-    Variable-length examples padded to the longest against packed into fixed buffers.
+    """The fraction of allocated token positions used by padding and by packing.
 
-    Padding allocates ``N`` rows of the longest length, so occupancy is the
-    mean length over the maximum. Packing places examples longest first into
-    the first ``capacity``-token buffer with room (first-fit decreasing).
-    Occupancy counts context and targets alike; it is not measured throughput.
+    **The question.** How much room does a batch waste when its examples differ in length?
+
+    Padding gives every example a row as long as the longest example. Packing tries the longest
+    examples first and puts each into the first buffer with enough space. This can fill gaps with
+    shorter examples. Each buffer costs its full capacity. If no pair fits together,
+    packing can waste more space than padding.
+
+    Both context and targets occupy space. The result cannot predict speedup because attention
+    must also keep unrelated examples separate.
     """
 
     requires = ()
@@ -258,7 +290,8 @@ class SequencePackingModel(ForwardModel):
 
         Notes
         -----
-        Equation: padded = N * max(lengths); packed = number_of_buffers * capacity; occupancy = sum(lengths) / allocated_positions.
+        Equation: padded = N * max(lengths); packed = number_of_buffers * capacity; occupancy =
+            sum(lengths) / allocated_positions.
 
         Assumptions: Examples remain whole; first-fit decreasing determines the buffer placement.
 
@@ -266,7 +299,8 @@ class SequencePackingModel(ForwardModel):
 
         References
         ----------
-        Derivation: Allocated positions count rectangular padding or fixed buffers; occupancy is occupied divided by allocated positions.
+        Derivation: Allocated positions count rectangular padding or equal-size buffers; occupancy
+            is occupied divided by allocated positions.
 
         Examples
         --------
@@ -295,13 +329,18 @@ class SequencePackingModel(ForwardModel):
 
 
 class PreferencePairModel(ForwardModel):
-    """
-    One preference pair under the DPO loss, against its value at a zero margin.
+    """Loss and gradient weight for a chosen response paired with a rejected one.
 
-    At initialization the policy equals the reference, so both scores are zero,
-    the loss is ``ln 2``, the saturation factor is 1/2, and the coefficient is
-    ``beta / 2``. The logistic score depends on ``beta``, so it measures fit to
-    this comparison, not a success probability.
+    **The question.** How strongly does direct preference optimization (DPO) still push the policy
+    toward the chosen answer?
+
+    For each response, subtract the reference log probability from the policy log probability.
+    Subtract the rejected response's change from the chosen response's change. This rewards a
+    relative gain even if both responses become less likely.
+
+    Scale the difference by beta and apply the logistic function. As the comparison becomes
+    easier, the loss flattens and the gradient weight falls. The solver also evaluates a tie for
+    comparison. The score depends on beta and cannot tell how often the policy will succeed.
     """
 
     requires = ()
@@ -337,15 +376,20 @@ class PreferencePairModel(ForwardModel):
 
         Notes
         -----
-        Equation: margin = beta * ((policy_preferred - reference_preferred) - (policy_dispreferred - reference_dispreferred)); loss = -log(sigmoid(margin)).
+        Equation: margin = beta * ((policy_preferred - reference_preferred) - (policy_dispreferred -
+            reference_dispreferred)); loss = -log(sigmoid(margin)).
 
-        Assumptions: The supplied log probabilities describe one preferred/dispreferred pair; initialization has zero log-ratio margin.
+        Assumptions: The supplied log probabilities describe one preferred/dispreferred pair;
+            initialization has zero log-ratio margin.
 
         Excludes: Sequence generation, empirical success probability, and training dynamics.
 
         References
         ----------
-        Derivation: The negative log-sigmoid gives pairwise logistic loss; differentiating the margin yields the saturation factor and beta-scaled coefficient. This wrapper delegates the calculation to calc_preference_pair.
+        Derivation: Differentiate the negative log of the sigmoid with respect to the
+            scaled margin. The derivative is the sigmoid minus one. Its magnitude gives
+            the saturation factor. Multiplying by beta gives the gradient magnitude
+            with respect to the unscaled difference.
 
         Examples
         --------
@@ -355,6 +399,7 @@ class PreferencePairModel(ForwardModel):
         zw, zl, margin, score, loss, sat, coef = calc_preference_pair(
             policy_preferred, reference_preferred, policy_dispreferred, reference_dispreferred, beta
         )
+        # Equal policy and reference scores isolate the effect of beta at a tie.
         _, _, _, _, loss0, sat0, coef0 = calc_preference_pair(0.0, 0.0, 0.0, 0.0, beta)
         return PreferencePairResult(
             score_preferred=zw,

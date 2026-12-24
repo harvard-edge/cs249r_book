@@ -1,4 +1,7 @@
-"""Physical-machine scenarios for diagnostics."""
+"""Start with ``OnsetTrialScenario`` to compare a brake trace with its time and distance limits.
+The backup supply case follows the stop through power loss. The statistical cases ask how often
+a delay exceeds the spare time and how many fault injections support a coverage claim.
+"""
 
 from __future__ import annotations
 from typing import Any, Dict, Optional
@@ -8,58 +11,59 @@ from .stopping import StoppingBudgetScenario
 
 
 class OnsetTrialScenario(BaseScenario):
-    """A stopping trace that begins braking at ``onset`` after the reference event of ``oracle``.
+    """A braking trial starts slowing down after a recorded delay.
 
-    ``oracle`` is a StoppingBudgetScenario whose delay is the onset bound (no
-    site allowances), with a jerk bound and a tracking inset: its required
-    distance is the travel bound, and its delay travel plus S-curve stop is
-    the travel of an on-time trace.
+    Each moment before braking costs distance at the approach speed. The reference budget
+    includes reserved clearance, so a late onset can still leave a positive
+    ``result.distance_margin``. To find the gap to the stop line, subtract trial travel from
+    actual site clearance.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.OnsetTrialModel.solve``.
+    Equation: trial travel equals approach speed times observed delay plus braking travel,
+    including the jerk ramp. Subtract trial travel from the reference stop’s required distance.
 
-    Assumptions: Inputs are routed to ``OnsetTrialModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Braking travel stays the same as onset varies.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Changes to approach speed during the delay.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to OnsetTrialModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``OnsetTrialModel`` computes onset margin in ms and distance margin in mm.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseRenewalStopLateOnsetTrial
     >>> value = case.result.distance_margin
     >>> print(f"{value:.3g~}")
-    1 mm"""
+    1 mm
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    oracle: StoppingBudgetScenario
-    onset: Quantity
+    oracle: StoppingBudgetScenario  # reference stopping budget
+    onset: Quantity  # observed brake delay (ms)
     lease: Optional[Quantity] = None  # the lease the trial lets expire
-    probe_after_expiry: Optional[Quantity] = None  # a refused renewal replayed this long after expiry
+    probe_after_expiry: Optional[Quantity] = None  # replay delay from expiry (ms)
 
     @property
     def probe_at(self) -> Optional[Quantity]:
-        """Replay arrival time in ms after lease expiry; None if lease or replay offset is unspecified.
+        """Replay time in ms from lease start, or None if either timing input is missing.
 
-        When the replayed renewal arrives, after the last valid renewal.
-
-        Equation: ``(lease + probe_after_expiry).to('ms'); otherwise None``."""
+        Equation: lease duration plus replay offset when both are available.
+        """
         if self.lease is None or self.probe_after_expiry is None:
             return None
         return (self.lease + self.probe_after_expiry).to("ms")
 
     @property
     def result(self):
-        """Evaluate the stated onset trial case through ``OnsetTrialModel.solve``; returns its typed result and quantity units.
+        """Onset margin in ms and distance margin in mm.
 
-        Calculation: ``mlsysim.solvers.OnsetTrialModel.solve``."""
+        Equation: subtract observed onset from allowed onset and trial travel from the reference
+        distance including reserves.
+        """
         from ...solvers import OnsetTrialModel
 
         o = self.oracle.result
@@ -74,52 +78,54 @@ class OnsetTrialScenario(BaseScenario):
 
 
 class RailHoldUpScenario(BaseScenario):
-    """``site.machine``'s backed permission rail, its feed lost during the longest admitted stop.
+    """A backup supply keeps the controller alive after power fails.
 
-    The longest stop starts at the speed ceiling of ``stop`` (a finished
-    StoppingBudgetScenario); the flag path is one tick, one bus cycle, and the
-    brake onset of ``site``; engagement and hold-up are the machine's.
+    The supply must last through the controlled stop and the engagement of the holding brake.
+    Reaching zero speed alone can leave the machine unprotected. ``result.flag_to_set`` gives
+    the full interval the supply must cover.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.RailHoldUpModel.solve``.
+    Equation: subtract onset delay, braking time and engagement time from rail hold-up time.
 
-    Assumptions: Inputs are routed to ``RailHoldUpModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The stop begins at the permitted speed ceiling.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Changes in electrical load during braking.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to RailHoldUpModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``RailHoldUpModel`` computes time from fault indication to brake engagement and
+    spare supply time in ms.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehousePermissionRailHoldUp
     >>> value = case.result.flag_to_set
     >>> print(f"{value:.3g~}")
-    1.31e+03 ms"""
+    1.31e+03 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    stop: StoppingBudgetScenario
+    stop: StoppingBudgetScenario  # source of the admitted speed and braking limits
 
     @property
     def flag_path(self) -> Quantity:
         """Fault-to-brake-onset path in ms, tick plus bus plus brake onset.
 
-        Equation: ``(s.t_tick + s.t_bus + s.t_brake_onset).to('ms')``."""
+        Equation: tick period plus bus delay and brake onset delay.
+        """
         s = self.site
         return (s.t_tick + s.t_bus + s.t_brake_onset).to("ms")
 
     @property
     def result(self):
-        """Evaluate the stated rail hold up case through ``RailHoldUpModel.solve``; returns its typed result and quantity units.
+        """Time from fault indication to brake engagement and spare supply time in ms.
 
-        Calculation: ``mlsysim.solvers.RailHoldUpModel.solve``."""
+        Equation: subtract onset delay, braking time and engagement time from rail hold-up time.
+        """
         from ...solvers import RailHoldUpModel
 
         rm = self.site.machine
@@ -134,53 +140,62 @@ class RailHoldUpScenario(BaseScenario):
 
 
 class ExponentialRareEventScenario(BaseScenario):
-    """An exponential delay of ``mean`` that fails past the delay spare of ``budget`` (or ``threshold``).
+    """A random delay sometimes consumes all the spare stopping time.
+
+    A higher threshold makes failure less likely but harder to observe by ordinary sampling.
+    Changing the assumed mean can change the tail probability sharply.
+    ``result.failure_probability`` gives the chance of exceeding the limit.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.ExponentialRareEventModel.solve``.
+    Equation: for threshold t and mean delay m, the failure probability is exp(−t/m).
+    Importance sampling draws long delays more often and weights them to recover the original
+    probability. Divide the weighted estimate’s relative variance per draw by the squared
+    relative error target to estimate the number of draws.
 
-    Assumptions: Inputs are routed to ``ExponentialRareEventModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Delays follow an exponential distribution.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Correlated stalls and heavier tails.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to ExponentialRareEventModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``ExponentialRareEventModel`` computes failure probability and sampling
+    requirements in trials.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseQueueDelaySpareExhaustion
     >>> value = case.result.failure_probability
     >>> print(f"{value:.3g}")
-    1.77e-09"""
+    1.77e-09
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    mean: Quantity
-    elite_share: float
-    relative_error: float
-    confidence: float
+    mean: Quantity  # mean excess delay (ms)
+    elite_share: float  # upper tail fraction used to adjust sampling
+    relative_error: float  # requested error relative to failure probability
+    confidence: float  # confidence level as a fraction
     budget: Optional[StoppingBudgetScenario] = None  # threshold = its delay_spare
-    threshold: Optional[Quantity] = None
+    threshold: Optional[Quantity] = None  # failure delay overriding the budget (ms)
 
     @property
     def failure_threshold(self) -> Quantity:
-        """Explicit delay threshold, else modeled delay spare from the budget in ms.
+        """Delay beyond which the stop fails, in the supplied time units or ms by default.
 
-        Equation: ``budget.result.delay_spare.to('ms'); otherwise threshold``."""
+        Equation: use the explicit threshold or the stopping budget's unused delay.
+        """
         if self.threshold is not None:
             return self.threshold
         return self.budget.result.delay_spare.to("ms")
 
     @property
     def result(self):
-        """Evaluate the stated exponential rare event case through ``ExponentialRareEventModel.solve``; returns its typed result and quantity units.
+        """Failure probability and sampling requirements in trials.
 
-        Calculation: ``mlsysim.solvers.ExponentialRareEventModel.solve``."""
+        Equation: for threshold t and mean delay m, the failure probability is exp(−t/m).
+        """
         from ...solvers import ExponentialRareEventModel
 
         return ExponentialRareEventModel().solve(
@@ -189,41 +204,49 @@ class ExponentialRareEventScenario(BaseScenario):
 
 
 class DiagnosticCoverageScenario(BaseScenario):
-    """Fault-rate ``strata`` (FIT) to be left at most ``target`` FIT unmitigated, shown at ``confidence``.
+    """A diagnostic must catch enough faults to meet a failure-rate target.
+
+    Higher incoming fault rates leave less room for misses. A pooled test can meet the target
+    while providing little evidence about rare fault types. ``result.coverage`` gives the
+    fraction of faults the diagnostic must catch.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.DiagnosticCoverageModel.solve``.
+    Equation: divide the target rate by the sum of fault rates to get the allowed missed
+    fraction. Its complement is required coverage c. At that coverage the probability of
+    catching all n faults is c raised to n. Choose the smallest n that makes this probability at
+    most one minus the requested confidence.
 
-    Assumptions: Inputs are routed to ``DiagnosticCoverageModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Independent trials detect every injected fault in the demonstration.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Separate guarantees for each fault type.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to DiagnosticCoverageModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``DiagnosticCoverageModel`` computes required detection fraction and fault
+    injection counts.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseDiagnosticCoverageHundredFit
     >>> value = case.result.coverage
     >>> print(f"{value:.3g}")
-    0.99"""
+    0.99
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    strata: Dict[str, float]
-    target: float
-    confidence: float
+    strata: Dict[str, float]  # fault rates by source in FIT
+    target: float  # maximum residual rate in FIT
+    confidence: float  # confidence level as a fraction
 
     @property
     def result(self):
-        """Evaluate the stated diagnostic coverage case through ``DiagnosticCoverageModel.solve``; returns its typed result and quantity units.
+        """Required detection fraction and fault injection counts.
 
-        Calculation: ``mlsysim.solvers.DiagnosticCoverageModel.solve``."""
+        Equation: round up log(1 − confidence) / log(required coverage) for the injection count.
+        """
         from ...solvers import DiagnosticCoverageModel
 
         return DiagnosticCoverageModel().solve(self.strata, self.target, self.confidence)

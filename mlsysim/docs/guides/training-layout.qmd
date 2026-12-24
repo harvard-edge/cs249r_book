@@ -1,0 +1,202 @@
+---
+title: "Search a training layout under a deadline"
+subtitle: "How do I split the model over a cluster, and will it finish in time?"
+description: "Search every split of a model over a cluster, keep the ones that fit in memory and meet the date, and see which limit binds."
+execute:
+  warning: false
+include-in-header:
+  - text: |
+      <style>.cell:has(.sourceCode.hidden) .code-copy-button { display: none; }</style>
+---
+
+A large model does not fit on one GPU, and one GPU would take years. So you split the work, and there are three ways to do it at once.
+
+| Split | What each GPU gets | What it costs |
+|:--|:--|:--|
+| **Data** (DP) | Its own samples, all the weights | Gradients to combine at every step |
+| **Tensor** (TP) | A slice of every layer | Messages inside every layer |
+| **Pipeline** (PP) | A run of whole layers | Idle time while the pipeline fills and drains |
+
+: {tbl-colwidths="[20,38,42]"}
+
+```{python}
+#| label: setup
+#| include: false
+import warnings
+import mlsysim
+from mlsysim import Models, Q_, Systems
+from mlsysim.solvers import ParallelismOptimizer
+
+model, cluster = Models.Language.Llama3_70B, Systems.Clusters.Kempner_H100_384
+```
+
+The product of the three is the number of GPUs. `ParallelismOptimizer` tries the splits, drops the ones that run out of memory, and ranks the rest by speed.
+
+## Search
+
+The example trains `{python} model.name` on `{python} cluster.total_accelerators` H100s, `{python} cluster.node.accelerators_per_node` to a server.
+
+```{python}
+#| label: search
+from mlsysim import Models, Systems
+from mlsysim.solvers import ParallelismOptimizer
+
+job = dict(
+    model=Models.Language.Llama3_70B,
+    fleet=Systems.Clusters.Kempner_H100_384,
+    batch_size=384,      # sequences per step, over the whole cluster
+    seq_len=4096,        # tokens per sequence
+    activation_recomputation=True,
+    overlap_comm=False,  # gradients are sent after the backward pass
+)
+search = ParallelismOptimizer().solve(**job)
+print("Best split:", search.best_config)
+print(f"Step time:  {search.best_step_time.to('s'):~.2f}")
+```
+
+The runners-up matter too. When several splits are within a few percent, choose the one that your software supports best.
+
+```{python}
+#| label: runners-up
+#| echo: false
+#| output: asis
+print("| TP | PP | DP | Step time | Share of peak arithmetic |")
+print("|--:|--:|--:|--:|--:|")
+for c in search.top_candidates:
+    k = c["config"]
+    print(f"| {k['tp']} | {k['pp']} | {k['dp']} | {c['step_time'].m_as('s'):.2f} s | {c['mfu']:.1%} |")
+```
+
+## Add the deadline
+
+Turn the date into a step time. Say the run needs `{python} "1 trillion"` tokens and you have 60 days.
+
+```{python}
+#| label: deadline
+from mlsysim import Q_
+
+tokens, days = 1e12, 60
+steps = tokens / (job["batch_size"] * job["seq_len"])
+slowest_step = Q_(days, "day") / steps
+print(f"Steps: {steps:,.0f}")
+print(f"Each may take {slowest_step.to('s'):~.2f}")
+
+finish = steps * search.best_step_time
+print(f"The best split needs {finish.to('day'):~.0f}")
+```
+
+Pass a rule as `accept`, and the search returns the fastest split that obeys it. If none does, it raises an error that says how close it came. Rules can combine limits. This one also keeps the pipeline short, because long pipelines are harder to run.
+
+```{python}
+#| label: accept
+def on_time_and_short(c):
+    return c["step_time"] <= slowest_step and c["config"]["pp"] <= 4
+
+
+short = ParallelismOptimizer().solve(**job, accept=on_time_and_short)
+print("Fastest split with at most 4 stages:", short.best_config)
+print(f"It needs {(steps * short.best_step_time).to('day'):~.0f}")
+```
+
+## Try your own run
+
+```{python}
+#| label: grid
+#| echo: false
+from mlsysim.core.exceptions import SLAViolation
+
+rows = []
+for name in ("Llama3_8B", "Llama3_70B"):
+    m = getattr(Models.Language, name)
+    for servers in (16, 32, 64, 128, 256):
+        fleet = cluster.model_copy(update={"count": servers})
+        gpus = fleet.total_accelerators
+        try:
+            r = ParallelismOptimizer().solve(m, fleet, batch_size=1024, seq_len=4096,
+                                             activation_recomputation=True, overlap_comm=False)
+        except ValueError:
+            rows.append(dict(model=m.name, gpus=gpus, layout="does not fit", days_per_trillion=None, mfu=None))
+            continue
+        per_trillion = (1e12 / (1024 * 4096) * r.best_step_time).m_as("day")
+        k = r.best_config
+        rows.append(dict(model=m.name, gpus=gpus, layout=f"{k['tp']} × {k['pp']} × {k['dp']}",
+                         days_per_trillion=per_trillion, mfu=round(100 * r.best_mfu)))
+ojs_define(rows=rows)
+```
+
+```{ojs}
+//| echo: false
+//| output: false
+daysInput = {
+  const input = Inputs.range([5, 180], {value: 60, step: 5, label: "Days you have"});
+  input.querySelector("input[type=range]").setAttribute("aria-label", "Days you have");
+  return input;
+}
+```
+
+```{ojs}
+//| echo: false
+viewof run = Inputs.form({
+  model: Inputs.select([...new Set(rows.map(d => d.model))], {value: rows[rows.length - 1].model, label: "Model"}),
+  tokens: Inputs.select([0.1, 1, 5, 15], {value: 1, label: "Tokens (trillions)"}),
+  days: daysInput
+}, {
+  template: fields => html`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0.25rem 1.5rem">${Object.values(fields)}</div>`
+})
+```
+
+```{ojs}
+//| echo: false
+//| output: false
+runs = rows.filter(d => d.model === run.model && d.days_per_trillion).map(d => ({...d, days: d.days_per_trillion * run.tokens}))
+```
+
+```{ojs}
+//| echo: false
+//| label: fig-days
+//| fig-cap: "Days to finish on clusters of different sizes, each with its best split. The solver searched every split when this page was built. The dashed line is your deadline."
+Plot.plot({
+  width: Math.min(width, 720),
+  height: 260,
+  marginLeft: 70,
+  marginRight: 130,
+  marginBottom: 45,
+  style: {fontSize: "14px", background: "transparent", color: "currentColor"},
+  ariaLabel: "Bar chart of days to finish for each cluster size",
+  x: {label: "Days to finish", labelAnchor: "center", labelArrow: "none", labelOffset: 40, grid: true, ticks: 5},
+  y: {label: "GPUs", labelArrow: "none", type: "band"},
+  marks: [
+    Plot.barX(runs, {x: "days", y: "gpus", fill: d => d.days <= run.days ? "#0284C7" : "#94A3B8", insetTop: 4, insetBottom: 4, rx2: 4,
+      tip: true, title: d => `${d.gpus} GPUs, split ${d.layout}\n${d.days.toFixed(1)} days\n${d.mfu}% of peak arithmetic`}),
+    Plot.text(runs, {x: "days", y: "gpus", text: d => `${d.days < 10 ? d.days.toFixed(1) : Math.round(d.days)} days${d.days <= run.days ? "" : ", late"}`, dx: 8, textAnchor: "start", fill: "currentColor"}),
+    Plot.ruleX([run.days], {strokeDasharray: "4,4", stroke: "currentColor"}),
+    Plot.ruleX([0])
+  ]
+})
+```
+
+```{ojs}
+//| echo: false
+html`<table class="table table-sm"><thead><tr><th style="text-align:right">GPUs</th><th style="text-align:right">Best split (TP × PP × DP)</th><th style="text-align:right">Share of peak</th><th style="text-align:right">Days</th></tr></thead>
+<tbody>${rows.filter(d => d.model === run.model).map(d => html`<tr>${[d.gpus, d.layout, d.mfu ? `${d.mfu}%` : "–", d.days_per_trillion ? (d.days_per_trillion * run.tokens).toFixed(1) : "–"].map(v => html`<td style="text-align:right">${v}</td>`)}</tr>`)}</tbody></table>`
+```
+
+Every row uses the same batch, 1,024 sequences of 4,096 tokens. Doubling the GPUs does not quite halve the days, because each GPU holds less work between messages.
+
+## Check it against your cluster
+
+`efficiency` is the share of peak arithmetic that your training code reaches on one GPU, 0.5 unless you set it. Time one step on a single server, find the `efficiency` that reproduces it with `DistributedModel`, and search again with that value. The order of the splits often survives a wrong `efficiency`. The number of days does not.
+
+## What this leaves out
+
+- **Failures and restarts.** Large clusters lose days to them. Add [`CheckpointModel`](../api/solvers.CheckpointModel.qmd) and [`ReliabilityModel`](../api/solvers.ReliabilityModel.qmd).
+- **Slow neighbors.** Every GPU is assumed equally fast, and other jobs do not use the network.
+- **Whether the batch size trains well.** A larger batch is faster per token, and past some size it needs more tokens to reach the same quality.
+- **Splits that are not powers of two.** The search tries powers of two for TP and PP.
+
+## Next
+
+- [Distributed training](../tutorials/distributed.qmd) explains the step time.
+- [`ParallelismOptimizer`](../api/solvers.ParallelismOptimizer.qmd) lists every input.
+
+*Computed with MLSys·im `{python} mlsysim.__version__`.*

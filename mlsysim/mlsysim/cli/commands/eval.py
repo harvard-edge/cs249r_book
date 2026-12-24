@@ -1,11 +1,13 @@
 import typer
+import warnings
 from pathlib import Path
 import yaml
 from typing import Any, Optional
 from mlsysim.cli.context import OUTPUT_FORMAT_HELP, resolve_output_format
+from mlsysim.core.loader import _UniqueKeyLoader
 from mlsysim.cli.schemas import EvalNodeSchema, MlsysPlanSchema
 from mlsysim.cli.exceptions import ExitCode, exit_with_code, error_shield
-from mlsysim.cli.renderers import render_scorecard, print_warning, print_error
+from mlsysim.cli.renderers import render_scorecard, print_error, print_json, print_warning
 from mlsysim.engine.evaluation import SystemEvaluator
 
 def evaluate_main(
@@ -47,7 +49,7 @@ def evaluate_main(
             if not config_file.exists():
                 raise ValueError(f"File not found: {config_file}")
             with open(config_file, "r") as f:
-                loaded = yaml.safe_load(f)
+                loaded = yaml.load(f, Loader=_UniqueKeyLoader)
             if not isinstance(loaded, dict):
                 raise ValueError(f"Configuration file must contain a YAML mapping: {config_file}")
             raw_data = loaded
@@ -55,6 +57,12 @@ def evaluate_main(
             # only a workload falls through to the quick single-node path.
             if raw_data and "hardware" in raw_data and "workload" in raw_data:
                 is_cluster_yaml = True
+                given = [flag for name, flag in (
+                    ("hardware", "HARDWARE"), ("batch_size", "--batch-size"),
+                    ("precision", "--precision"), ("efficiency", "--efficiency"),
+                ) if ctx.get_parameter_source(name).name == "COMMANDLINE"]
+                if given:
+                    raise ValueError(f"{', '.join(given)} cannot override a plan file; edit {config_file} instead.")
 
         # Branch 1: Deep Evaluation (YAML / IaC Cluster Plan)
         if is_cluster_yaml:
@@ -62,6 +70,14 @@ def evaluate_main(
             assert raw_data is not None
             schema = MlsysPlanSchema.model_validate(raw_data)
             
+            if schema.total_accelerators == 1:
+                warnings.warn(
+                    "This plan has one accelerator, so the scorecard covers one forward pass, not a training "
+                    "step. For a language model that is one token per sample, whatever seq_len says. Use "
+                    "'mlsysim serve' for prompts and replies, or SingleNodeModel with is_training=True for training.",
+                    stacklevel=2,
+                )
+
             # Use SystemEvaluator to decouple orchestration from CLI
             eval_obj = SystemEvaluator.evaluate(
                 scenario_name=schema.name,
@@ -89,24 +105,15 @@ def evaluate_main(
                 for k, v in eval_obj.macro.metrics.items():
                     all_metrics[f"macro.{k}"] = v
                     
-                for assertion in schema.constraints.asserts:
-                    metric_val = all_metrics.get(assertion.metric)
-                    if metric_val is None:
-                        assertion_failures.append(f"{assertion.metric} is not available in evaluation metrics")
-                        continue
-                    if assertion.max is not None and metric_val > assertion.max:
-                        assertion_failures.append(f"{assertion.metric} ({metric_val}) exceeds max ({assertion.max})")
-                    if assertion.min is not None and metric_val < assertion.min:
-                        assertion_failures.append(f"{assertion.metric} ({metric_val}) is below min ({assertion.min})")
-            
+                assertion_failures = schema.constraints.violations(all_metrics)
+
             if assertion_failures:
                 msg = "\n".join([f"FAIL: {f}" for f in assertion_failures])
                 if output_format == "json":
-                    import json
                     payload = eval_obj.to_dict()
                     payload["status"] = "sla_failed"
                     payload["violations"] = assertion_failures
-                    print(json.dumps(payload, indent=2, allow_nan=False))
+                    print_json(payload)
                     exit_with_code(ExitCode.SLA_FAIL)
                 render_scorecard(eval_obj, output_format=output_format)
                 print_error("SLA / Constraint Violation", msg, output_format=output_format)
@@ -118,6 +125,10 @@ def evaluate_main(
 
         # Branch 2: Quick Evaluation (CLI Flags)
         else:
+            is_plan = raw_data is not None and ("hardware" in raw_data or "version" in raw_data or "workload" in raw_data)
+            if raw_data is not None and is_plan and not hardware:
+                missing = " or ".join(f"'{block}'" for block in ("workload", "hardware") if block not in raw_data)
+                raise ValueError(f"{target} has no {missing} block. A plan needs both 'workload' and 'hardware'.")
             if not hardware:
                 raise ValueError("Hardware argument is required when not providing a YAML file. Example: mlsysim eval Llama3_8B H100")
                 

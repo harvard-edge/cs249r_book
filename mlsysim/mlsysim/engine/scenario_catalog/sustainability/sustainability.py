@@ -17,7 +17,7 @@ from ... import scenario_types as _st
 from ....systems.registry import Systems as _Systems
 
 
-# --- Sustainability (added 2026-10-20) -----------------------------------
+# --- Sustainability ---
 # Rated-power (TDP) planning accounts: accelerator power times the DGX H100
 # rack's IT-to-accelerator ratio, times PUE once at the facility boundary.
 Mega100KFacilityPower = _st.FacilityPowerScenario(

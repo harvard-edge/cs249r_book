@@ -10,7 +10,7 @@ from ....actuators.registry import Actuators as _Actuators
 from ..robotics.grounding import ConveyorMugIntentLeaseExpiry
 
 
-# --- Trajectory planning on the warehouse mobile manipulator (added 2026-10-20) ---
+# --- Trajectory planning on the warehouse mobile manipulator ---
 # Joint rates through the arm's Jacobian, a replanner's mission exposure, chunk
 # replacement, the jerk-limited stops of the arm and the base, a trajectory
 # record's deadlines, a seam bridge on the Panda-class joint, the loaded

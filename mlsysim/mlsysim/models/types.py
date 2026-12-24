@@ -44,6 +44,10 @@ class ComputationGraph(BaseModel):
     weight_bytes: Quantity
     arithmetic_intensity: Quantity # Ops/Byte
     
+    # Times the weights are read per inference; a diffusion sampler reads them
+    # once per denoising step while keeping one resident copy.
+    weight_passes: int = 1
+
     # Optional metadata
     layers: Optional[int] = None
 
@@ -85,7 +89,7 @@ class Workload(BaseModel):
     to project its architectural definition down into a `ComputationGraph`.
 
     ``inference_flops`` semantics — the unit of work DIFFERS BY MODEL FAMILY
-    (documented 2026-06-06; the field is dimensioned only as ``flop``, so the
+    (the field is dimensioned only as ``flop``, so the
     family convention is the contract):
 
     - Autoregressive LMs (``TransformerWorkload`` decoder-only,
@@ -120,8 +124,7 @@ class Workload(BaseModel):
     training_dataset_size: Optional[Quantity] = None
     parameter_range_min: Optional[Quantity] = None
     parameter_range_max: Optional[Quantity] = None
-    # Calendar year of first publication or release (added 2026-10-12 for
-    # growth-trend figures that plot a model against time).
+    # Calendar year of first publication or release for growth trends.
     release_year: Optional[int] = None
 
     @field_validator("parameters", "embedding_entries", "parameter_range_min", "parameter_range_max", mode="after")
@@ -177,7 +180,7 @@ class Workload(BaseModel):
 
         Notes
         -----
-        Equation: W = P * b and I = F / W. F uses inference_flops when supplied; otherwise F = 2 * P. If P is absent but model_size exists, W = model_size, P = 0, and missing FLOPs become zero.
+        Equation: W = P * b and I = F / W. F uses inference_flops when supplied; otherwise F = 2 * P. If P is absent, W follows size_in_bytes, P = 0, and missing FLOPs become zero.
 
         Assumptions: one graph represents the work unit described by the workload family.
         Weight storage follows size_in_bytes, including the declared reference footprint.
@@ -230,12 +233,14 @@ class Workload(BaseModel):
         Notes
         -----
         Equation: W = P * b when parameter count P is available. A supplied
-        model_size takes precedence at FP16/BF16; if P is missing it is used
-        at every precision because there is no count from which to rescale.
+        model_size takes precedence at FP16/BF16. A recommender with no P uses its
+        embedding-table entries, W = E * b. With neither count, model_size is used at
+        every precision because there is nothing to rescale.
 
         Assumptions: all parameters use one element width. An explicit model_size
-        is an authoritative footprint at the default storage format. Without
-        parameters or model_size, the method raises NotImplementedError.
+        is an authoritative footprint at the default storage format. Without any
+        of the three, the method raises NotImplementedError. Training estimates count one
+        value per parameter instead of the declared footprint.
 
         Excludes: gradients, optimizer states, activations, KV caches, quantization
         scales, packing alignment, and allocator reserve.
@@ -255,12 +260,23 @@ class Workload(BaseModel):
         True
         """
         width = _element_width(precision)
+        if self.parameters is None and self.embedding_entries is not None:
+            return self.embedding_entries.m_as(ureg.count) * width
         if self.model_size is not None and (self.parameters is None or width == BYTES_FP16):
             return self.model_size
         if self.parameters is not None:
             param_count = self.parameters.to(ureg.count).magnitude
             return param_count * width
-        raise NotImplementedError("Workload must define either parameters or model_size to calculate size in bytes.")
+        raise NotImplementedError("Workload must define parameters, embedding_entries, or model_size to calculate size in bytes.")
+
+    def _training_bytes(self, precision: Quantity | str = BYTES_FP16) -> Quantity:
+        """Bytes of one full set of values in training, for the weights or for their gradients.
+
+        Training holds one value per parameter, whatever size the stored file declares.
+        """
+        if self.parameters is not None:
+            return self.parameters.to(ureg.count).magnitude * _element_width(precision)
+        return self.size_in_bytes(precision)
 
     @property
     def effective_compute_parameters(self) -> Quantity:
@@ -427,7 +443,7 @@ class TransformerWorkload(Workload):
     hidden_dim: Optional[int] = Field(default=None, ge=1)
     heads: Optional[int] = Field(default=None, ge=1)
     kv_heads: Optional[int] = Field(default=None, ge=1)
-    # Attention head width when it is not hidden_dim // heads (added 2026-10-20):
+    # Attention head width when it is not hidden_dim // heads:
     # PaLM uses heads of 256 with d_model 18,432 and 48 heads (Chowdhery et al.
     # 2022, Table 1). None keeps the hidden_dim // heads convention.
     head_dim: Optional[int] = Field(default=None, ge=1)
@@ -449,7 +465,7 @@ class TransformerWorkload(Workload):
     # Number of tokens represented by inference_flops: 1 for a decoder token,
     # a reference length for a sequence, or None for an unspecified sequence.
     inference_flops_tokens: Optional[int] = Field(default=1, ge=1)
-    # Architecture facts from the model card / paper (added 2026-09-28).
+    # Architecture facts from the model card / paper.
     # ``context_length`` is the pre-training / supported context window in
     # tokens; ``vocab_size`` is the tokenizer vocabulary. Both are optional
     # because not every source states them.
@@ -499,9 +515,7 @@ class TransformerWorkload(Workload):
 
         When an entry states a reference accelerator count, a reference
         duration, and an accelerator-day total, the product of the first two
-        must match the third within 1%. Added 2026-09-29 after GPT-4 stored
-        25,000 accelerators x 90 days beside a 2.5M accelerator-day anchor,
-        a 10% self-contradiction.
+        must match the third within 1%.
         """
         gpu_days = self.training_gpu_days
         accel = self.training_accelerators_ref
@@ -1350,7 +1364,7 @@ class CNNWorkload(Workload):
     parameters: Quantity
     inference_flops: Quantity
     layers: Optional[int] = None
-    # Optional (added 2026-10-20): the channel-width multiplier of a scalable
+    # Optional: the channel-width multiplier of a scalable
     # family (MobileNet's alpha), relative to the family's base network.
     width_multiplier: Optional[float] = None
     # Sum of input and per-layer output feature-map tensor elements at the
@@ -1666,7 +1680,7 @@ class DiffusionWorkload(Workload):
 
         Notes
         -----
-        Equation: F = denoising_steps * F_step; F_step is inference_flops when supplied, otherwise 2 * P. W = size_in_bytes(precision) is retained once; I = F / W.
+        Equation: F = denoising_steps * F_step; F_step is inference_flops when supplied, otherwise 2 * P. W = size_in_bytes(precision) is retained once and read every step; I = F / (denoising_steps * W).
 
         Assumptions: every step executes the same declared work and reuses the same weights. inference_flops is per denoising step, unlike a total-generation FLOP count.
 
@@ -1693,7 +1707,8 @@ class DiffusionWorkload(Workload):
             total_ops=total_ops,
             parameter_count=self.parameters,
             weight_bytes=weights,
-            arithmetic_intensity=_weight_intensity(total_ops, weights),
+            weight_passes=self.denoising_steps,
+            arithmetic_intensity=_weight_intensity(total_ops, weights * self.denoising_steps),
             layers=None
         )
 

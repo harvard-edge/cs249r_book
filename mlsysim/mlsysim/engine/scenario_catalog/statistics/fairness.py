@@ -7,7 +7,7 @@ from ....core.units import Q_
 from ... import scenario_types as _st
 
 
-# --- Fairness gates on a credit service and a ranking service (added 2026-10-20) -----
+# --- Fairness gates on a credit service and a ranking service ---
 # A constructed credit service whose two confusion matrices make every
 # fairness criterion computable, the price and stability of closing its
 # TPR gap, the data a per-group gate needs, published COMPAS rates against

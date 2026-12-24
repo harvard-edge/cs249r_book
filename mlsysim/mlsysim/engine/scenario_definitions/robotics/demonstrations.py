@@ -1,35 +1,45 @@
-"""Physical-machine scenarios for demonstrations."""
+"""How a robot collects demonstrations and what those recordings cover.
+
+Start with ``CorrelatedLogScenario`` to see why a long log can carry little new information. The
+timing and recording cases follow an operator’s action from the screen to storage. The campaign
+counts the attempts and hardware wear behind usable examples.
+
+The grids and tables count missing situations. The imitation bounds explain how errors compound
+outside familiar states, and the gripper case shows what changes on another machine.
+"""
 
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from ....core.types import Quantity
 from ....core.units import Q_
 from ..base import BaseScenario
+from mlsysim.core._rounding import at_most, ceil_count, exceeds, floor_count, same
 
 
 class CorrelatedLogScenario(BaseScenario):
-    """``duration`` of records logged at ``rate`` whose adjacent records have lag-one correlation
-    ``lag1_correlation``: how few independent samples the record count holds.
+    """A robot logs nearly identical readings on successive ticks.
+
+    A faster logger produces more records, but neighboring readings can carry much the same
+    information. Use ``effective_samples`` to estimate how many independent readings would give a
+    mean with similar precision. The example’s 3,600,000 records carry about as much information
+    about the mean as 1,801 independent samples.
 
     Notes
     -----
-    Equation: Records=``rate*duration``; effective samples follow calc_effective_sample_size using lag-one correlation.
+    Equation: effective count = records × (1 − correlation) / (1 + correlation).
 
-    Assumptions: Stationary sampling with the helper's correlation approximation.
+    Assumptions: The mean and variance stay constant. Records k steps apart have correlation ρᵏ,
+    where ρ is the correlation between neighbors. The log lasts much longer than it takes
+    correlations to decay, so pairs near the ends have little effect on the mean’s precision.
 
-    Excludes: General long-memory dependence and dropped or irregularly sampled records.
+    Excludes: Irregular sampling and longer memory.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.statistics.calc_effective_sample_size``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.PermissionTickTelemetryHour
     >>> round(scenario.effective_samples, 6)
@@ -38,31 +48,31 @@ class CorrelatedLogScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    rate: Quantity
-    duration: Quantity
-    lag1_correlation: float
+    rate: Quantity  # Hz
+    duration: Quantity  # h
+    lag1_correlation: float  # correlation between adjacent records
 
     @property
     def records(self) -> float:
-        """Total record count at constant rate over the stated duration; no dropped records are modeled.
+        """Number of records in the log.
 
-        Equation: (self.rate * self.duration).to('').magnitude
+        Equation: logging rate × duration.
         """
         return (self.rate * self.duration).to("").magnitude
 
     @property
     def record_interval(self) -> Quantity:
-        """Time between records in ms, the reciprocal of the logging rate.
+        """Time between records in ms.
 
-        Equation: (1 / self.rate).to('ms')
+        Equation: reciprocal of logging rate.
         """
         return (1 / self.rate).to("ms")
 
     @property
     def effective_samples(self) -> float:
-        """Approximate independent sample count from ``calc_effective_sample_size`` under the declared lag-one correlation model.
+        """Estimated independent readings with the same precision for a long log’s mean.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: records × (1 − correlation) / (1 + correlation).
         """
         from ....physics.statistics import calc_effective_sample_size
 
@@ -70,36 +80,38 @@ class CorrelatedLogScenario(BaseScenario):
 
     @property
     def oversampling(self) -> float:
-        """Recorded observations per effective independent sample: ``records / effective_samples``.
+        """Records per independent sample.
 
-        Equation: self.records / self.effective_samples
+        Equation: records / effective samples.
         """
         return self.records / self.effective_samples
 
 
 class ImitationBoundScenario(BaseScenario):
-    """Worst-case imitation cost over one ``episode`` at ``control_rate`` with per-step error
-    ``per_step_error``: open loop, behavioral cloning, and aggregation with recoverability ``u``.
+    """A robot learns a task from an expert and then acts on its own.
+
+    A mistake can carry it into states the expert never showed it. Collecting expert actions in
+    those states can limit the cost of recovery. Compare ``capped_gap`` because the raw cloning
+    bound can exceed the cost of getting every step wrong.
 
     Notes
     -----
-    Equation: Cloning scales as ``horizon**2*error``; aggregation uses ``recoverability*horizon*error``; capped values cannot exceed horizon.
+    Equation: cloning bound = steps squared × error, and aggregation bound = steps × error ×
+    recovery cost.
 
-    Assumptions: Per-step loss is bounded by one and the supplied error/recoverability satisfy the cited helper assumptions.
+    Assumptions: Each step costs at most one unit. Recovery cost bounds the extra loss after a
+    mistaken action. We use the same error rate on different sets of states. Cloning measures
+    disagreement where the expert goes. Aggregation requires that rate where the learned policy
+    goes, including after mistakes.
 
-    Excludes: Empirical rollout measurement or guarantees for policies outside those assumptions.
+    Excludes: Measured policy performance.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.statistics.calc_behavior_cloning_cost_bound``, ``mlsysim.physics.statistics.calc_dagger_cost_bound``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ImitationBoundsFiveSecondEpisode
     >>> round(scenario.cloning_capped, 6)
@@ -108,79 +120,79 @@ class ImitationBoundScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    episode: Optional[Quantity] = None
-    control_rate: Optional[Quantity] = None
-    per_step_error: float
-    recoverability: float = 1.0
-    # Optional (added 2026-10-20): a horizon stated in decision steps (an agent's
+    episode: Optional[Quantity] = None  # s
+    control_rate: Optional[Quantity] = None  # Hz
+    per_step_error: float  # probability of a wrong action per decision
+    recoverability: float = 1.0  # cost of recovering from a mistake
+    # Optional: a horizon stated in decision steps (an agent's
     # turns), used when there is no episode duration and control rate.
-    horizon: Optional[int] = None
+    horizon: Optional[int] = None  # explicit decision count overrides episode timing
 
     @property
     def horizon_steps(self) -> int:
-        """Episode decision count; uses explicit ``horizon`` when supplied, otherwise rounds episode duration times control rate.
+        """Decisions per episode.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: use the supplied horizon or round duration × control rate to the nearest step.
         """
         if self.horizon is not None:
             return self.horizon
         return int(round((self.episode * self.control_rate).to("").magnitude))
 
-    # Capped bounds (added 2026-10-20): with per-step cost in [0, 1], excess cost
+    # Capped bounds: with per-step cost in [0, 1], excess cost
     # never exceeds the horizon, so each bound is min(S, bound).
     @property
     def cloning_capped(self) -> float:
-        """Behavior-cloning cost bound capped at the episode's maximum unit loss per step.
+        """Cloning loss bound in steps after applying the episode limit.
 
-        Equation: min(self.horizon_steps, self.cloning)
+        Equation: smaller of cloning bound and horizon.
         """
         return min(self.horizon_steps, self.cloning)
 
     @property
     def aggregation_capped(self) -> float:
-        """Dataset-aggregation cost bound capped at the same horizon maximum.
+        """Aggregation loss bound in steps after applying the episode limit.
 
-        Equation: min(self.horizon_steps, self.aggregation)
+        Equation: smaller of aggregation bound and horizon.
         """
         return min(self.horizon_steps, self.aggregation)
 
     @property
     def capped_gap(self) -> float:
-        """Dimensionless ratio of capped cloning and aggregation bounds; requires nonzero aggregation cost.
+        """Ratio of capped bounds, defined only for positive capped aggregation cost.
 
-        Equation: self.cloning_capped / self.aggregation_capped
+        Equation: capped cloning cost / capped aggregation cost.
         """
         return self.cloning_capped / self.aggregation_capped
 
     @property
     def matching_error(self) -> float:
-        """Per-step cloning error needed for its quadratic bound to equal the capped aggregation cost: ``aggregation_capped / horizon_steps**2``.
+        """Cloning error per step that matches the capped aggregation bound.
 
-        Equation: self.aggregation_capped / self.horizon_steps ** 2
+        Equation: capped aggregation cost / horizon squared.
         """
         return self.aggregation_capped / self.horizon_steps**2
 
     @property
     def saturation_horizon(self) -> float:
-        """Horizon at which the uncapped quadratic cloning bound reaches the maximum cumulative loss: reciprocal of positive per-step error.
+        """Steps until the cloning bound reaches the maximum episode cost for positive error.
 
-        Equation: 1.0 / self.per_step_error
+        Equation: reciprocal of per-step error.
         """
         return 1.0 / self.per_step_error
 
     @property
     def open_loop(self) -> float:
-        """Linear count of expected errors without compounding: horizon times per-step error; a comparison baseline.
+        """Expected error count without compounding.
 
-        Equation: self.horizon_steps * self.per_step_error
+        Equation: steps × per-step error.
         """
         return self.horizon_steps * self.per_step_error
 
     @property
     def cloning(self) -> float:
-        """Uncapped quadratic imitation bound from ``calc_behavior_cloning_cost_bound``; not an empirical rollout error count.
+        """Cloning loss bound in steps before capping.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: steps squared × per-step error.
         """
         from ....physics.statistics import calc_behavior_cloning_cost_bound
 
@@ -188,9 +200,9 @@ class ImitationBoundScenario(BaseScenario):
 
     @property
     def aggregation(self) -> float:
-        """Recoverability-scaled linear bound from ``calc_dagger_cost_bound``; not a guarantee for arbitrary learned policies.
+        """Aggregation loss bound in steps before capping.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: recovery cost × steps × per-step error.
         """
         from ....physics.statistics import calc_dagger_cost_bound
 
@@ -198,42 +210,42 @@ class ImitationBoundScenario(BaseScenario):
 
     @property
     def vacuous_error(self) -> float:
-        """Per-step error threshold at which the quadratic bound reaches horizon loss: ``1 / horizon_steps``.
+        """Error per step where the cloning bound stops ruling out total loss.
 
-        Equation: 1.0 / self.horizon_steps
+        Equation: reciprocal of horizon in steps.
         """
         return 1.0 / self.horizon_steps
 
     @property
     def cloning_over_maximum(self) -> float:
-        """Uncapped cloning bound divided by the maximum horizon loss; values above one indicate a vacuous bound.
+        """Raw cloning bound as a fraction of the maximum episode loss.
 
-        Equation: self.cloning / self.horizon_steps
+        Equation: cloning bound / steps.
         """
         return self.cloning / self.horizon_steps
 
 
 class PairingLagScenario(BaseScenario):
-    """An observation paired with an action ``lag`` later, against a ``clearance``, at a transit
-    speed and at ``site``'s guarded and fast latch approaches.
+    """A moving robot pairs a camera frame with a later action.
+
+    The same delay shifts the label farther along the path at higher speed. Compare
+    ``lag_ceiling_fast`` with ``lag_ceiling_guarded`` to see how slowing the approach buys time.
 
     Notes
     -----
-    Equation: Alignment displacement=``speed*lag``; permissible lag=clearance/speed.
+    Equation: travel = speed × pairing delay.
 
-    Assumptions: Constant speed during pairing or shutter delay and a scalar clearance budget.
+    Assumptions: Motion continues toward the clearance boundary at constant speed.
 
-    Excludes: Acceleration, rotation, deformable contact, and a safety certificate.
+    Excludes: Acceleration and timestamp correction.
 
     References
     ----------
-    Derivation: Constant-velocity kinematics gives displacement as velocity times elapsed lag. Solving that relation for lag at a supplied clearance gives the timing ceiling.
+    Derivation: Constant-velocity kinematics gives displacement as velocity times elapsed lag.
+    Solving that relation for lag at a supplied clearance gives the timing ceiling.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.LatchPairingLag
     >>> round((scenario.displacement_transit).to('mm').magnitude, 6)
@@ -243,135 +255,138 @@ class PairingLagScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedScenario (latch approach speeds)
-    lag: Quantity
-    clearance: Quantity
-    transit_speed: Quantity
+    lag: Quantity  # ms
+    clearance: Quantity  # mm
+    transit_speed: Quantity  # m/s
     shutter_skew_low: Quantity  # full-frame rolling-shutter skew, fast readout
     shutter_skew_high: Quantity  # full-frame rolling-shutter skew, one frame
 
     @property
     def guarded_speed(self) -> Quantity:
-        """Guarded approach speed copied from the site's ``v_latch_approach``, retaining velocity units.
+        """Guarded approach speed in m/s.
 
-        Equation: self.site.v_latch_approach
+        Equation: use the site’s normal latch speed.
         """
         return self.site.v_latch_approach
 
     @property
     def fast_speed(self) -> Quantity:
-        """Faster comparison speed copied from the site's ``v_latch_high``, retaining velocity units.
+        """Fast approach speed in m/s.
 
-        Equation: self.site.v_latch_high
+        Equation: use the site’s high latch speed.
         """
         return self.site.v_latch_high
 
     def displacement(self, speed: Quantity, lag: Optional[Quantity] = None) -> Quantity:
-        """Constant-speed travel in mm over explicit ``lag`` or the scenario's pairing lag; acceleration is excluded.
+        """Travel in mm during the given delay or the default pairing lag.
 
-        Equation: (speed * (self.lag if lag is None else lag)).to('mm')
+        Equation: speed × delay.
         """
         return (speed * (self.lag if lag is None else lag)).to("mm")
 
     def lag_ceiling(self, speed: Quantity) -> Quantity:
-        """Maximum alignment delay in ms before constant-speed travel consumes the declared clearance.
+        """Time in ms until motion consumes the clearance.
 
-        Equation: (self.clearance / speed).to('ms')
+        Equation: clearance / speed.
         """
         return (self.clearance / speed).to("ms")
 
     @property
     def displacement_transit(self) -> Quantity:
-        """Pairing-lag travel in mm at the supplied transit speed, via ``displacement``.
+        """Transit travel in mm before the paired action.
 
-        Equation: self.displacement(self.transit_speed)
+        Equation: transit speed × lag.
         """
         return self.displacement(self.transit_speed)
 
     @property
     def displacement_guarded(self) -> Quantity:
-        """Pairing-lag travel in mm at the guarded approach speed, via ``displacement``.
+        """Guarded travel in mm before the paired action.
 
-        Equation: self.displacement(self.guarded_speed)
+        Equation: guarded speed × lag.
         """
         return self.displacement(self.guarded_speed)
 
     @property
     def displacement_fast(self) -> Quantity:
-        """Pairing-lag travel in mm at the faster approach speed, via ``displacement``.
+        """Fast approach travel in mm before the paired action.
 
-        Equation: self.displacement(self.fast_speed)
+        Equation: fast speed × lag.
         """
         return self.displacement(self.fast_speed)
 
     @property
     def transit_over_clearance(self) -> float:
-        """Dimensionless fraction of clearance consumed by transit-speed pairing error.
+        """Fraction of clearance used in transit.
 
-        Equation: (self.displacement_transit / self.clearance).to('').magnitude
+        Equation: transit travel / clearance.
         """
         return (self.displacement_transit / self.clearance).to("").magnitude
 
     @property
     def fast_over_clearance(self) -> float:
-        """Dimensionless fraction of clearance consumed by faster-approach pairing error.
+        """Fraction of clearance used on fast approach.
 
-        Equation: (self.displacement_fast / self.clearance).to('').magnitude
+        Equation: fast approach travel / clearance.
         """
         return (self.displacement_fast / self.clearance).to("").magnitude
 
     @property
     def lag_ceiling_guarded(self) -> Quantity:
-        """Alignment-delay budget in ms at the guarded speed, via ``lag_ceiling``.
+        """Guarded delay allowance in ms.
 
-        Equation: self.lag_ceiling(self.guarded_speed)
+        Equation: clearance / guarded speed.
         """
         return self.lag_ceiling(self.guarded_speed)
 
     @property
     def lag_ceiling_fast(self) -> Quantity:
-        """Alignment-delay budget in ms at the faster speed, via ``lag_ceiling``.
+        """Fast approach delay allowance in ms.
 
-        Equation: self.lag_ceiling(self.fast_speed)
+        Equation: clearance / fast speed.
         """
         return self.lag_ceiling(self.fast_speed)
 
     @property
     def skew_displacement_transit(self) -> Quantity:
-        """Travel in mm over the high shutter-skew interval at transit speed; uses the constant-speed displacement model.
+        """Transit motion in mm during a slow shutter readout.
 
-        Equation: self.displacement(self.transit_speed, self.shutter_skew_high)
+        Equation: transit speed × high shutter skew.
         """
         return self.displacement(self.transit_speed, self.shutter_skew_high)
 
     @property
     def skew_displacement_fast(self) -> Quantity:
-        """Travel in mm over the high shutter-skew interval at the faster approach speed.
+        """Fast approach motion in mm during a slow shutter readout.
 
-        Equation: self.displacement(self.fast_speed, self.shutter_skew_high)
+        Equation: fast speed × high shutter skew.
         """
         return self.displacement(self.fast_speed, self.shutter_skew_high)
 
 
 class TeleopLoopScenario(BaseScenario):
-    """One teleoperated correction: display, human, command transport, and mechanical response.
+    """An operator watches a screen and steers a robot back on course.
+
+    The operator can react quickly and still wait for the machine. Subtract ``human`` from ``loop``
+    for an instant reaction. Subtracting ``command_issued`` also removes display delay, leaving
+    command travel and mechanical response.
 
     Notes
     -----
-    Equation: Loop delay=display+human+command+mechanical.
+    Equation: loop time = display delay + reaction time + command transit + mechanical response.
 
-    Assumptions: Serial additive delays supplied for the same correction path.
+    Assumptions: Each stage waits for its predecessor.
 
-    Excludes: Overlapped stages and statistical tail composition.
+    Excludes: Prediction and overlapping commands.
 
     References
     ----------
-    Derivation: The correction path is explicitly serial, so its display, human, command, and mechanical intervals add. Dividing one interval by their sum yields its contribution to total delay.
+    Derivation: The correction path is explicitly serial, so its display, human, command, and
+    mechanical intervals add. Dividing one interval by their sum yields its contribution to total
+    delay.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.TeleopCorrectionLoop
     >>> round((scenario.loop).to('ms').magnitude, 6)
@@ -380,59 +395,58 @@ class TeleopLoopScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    display: Quantity
-    human: Quantity
-    command: Quantity
-    mechanical: Quantity
+    display: Quantity  # ms
+    human: Quantity  # ms
+    command: Quantity  # ms
+    mechanical: Quantity  # ms
 
     @property
     def loop(self) -> Quantity:
-        """Complete serial correction-loop delay in ms: display, human response, command transport, and mechanical response.
+        """Time in ms until the robot responds.
 
-        Equation: (self.display + self.human + self.command + self.mechanical).to('ms')
+        Equation: display + human response + command transit + mechanical delay.
         """
         return (self.display + self.human + self.command + self.mechanical).to("ms")
 
     @property
     def command_issued(self) -> Quantity:
-        """Elapsed time in ms before command transmission: display delay plus human response.
+        """Time in ms before the command leaves.
 
-        Equation: (self.display + self.human).to('ms')
+        Equation: display delay + human response.
         """
         return (self.display + self.human).to("ms")
 
     @property
     def human_share(self) -> float:
-        """Fraction of total loop delay attributable to the supplied human-response time.
+        """Human fraction of the correction delay.
 
-        Equation: (self.human / self.loop).to('').magnitude
+        Equation: human response / loop time.
         """
         return (self.human / self.loop).to("").magnitude
 
 
 class TeleopIngestionScenario(BaseScenario):
-    """Raw telemetry of one teleoperated session on ``machine``: its navigation and wrist cameras,
-    ``external_cameras`` RGB-D cameras, and the kinematic record at the permission tick.
+    """A recorder must keep up with a robot’s cameras and joint sensors.
+
+    A drive that handles the navigation camera alone may fall behind when depth and wrist images
+    arrive. Use ``total_rate`` for the write speed and ``storage_per_shift`` for capacity. Joint
+    records enter the navigation budget only once.
 
     Notes
     -----
-    Equation: Raw bandwidth sums RGB, depth, and kinematic streams; stored bytes=``bandwidth*duration``.
+    Equation: total rate = sum of pixel rates × bytes per pixel for each stream, plus joint bytes
+    per second.
 
-    Assumptions: Uncompressed fixed-rate streams and optional uniform compression ratio; camera geometry comes from the supplied device entries.
+    Assumptions: Depth matches the external color frames in size and rate.
 
-    Excludes: Codec cost, dropped frames, file framing, and storage replication.
+    Excludes: File headers, buffering and codec time.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.robotics.perception.calc_teleop_ingestion_budget``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseTeleopIngestion
     >>> round((scenario.total_rate).to('MB/s').magnitude, 6)
@@ -449,24 +463,24 @@ class TeleopIngestionScenario(BaseScenario):
     values_per_axis: int
     bytes_per_value: int
     timestamp_bytes: int
-    shift: Quantity
-    compression_ratio: float
-    slow_drive_bandwidth: Quantity
-    fast_drive_bandwidth: Quantity
+    shift: Quantity  # h
+    compression_ratio: float  # raw bytes divided by stored bytes
+    slow_drive_bandwidth: Quantity  # MB/s
+    fast_drive_bandwidth: Quantity  # GB/s, for comparison only
 
     @property
     def record_bytes(self) -> int:
-        """Bytes in one kinematic record: values for every servo axis plus its timestamp.
+        """Bytes in a timestamped joint record.
 
-        Equation: self.machine.servo_axes * self.values_per_axis * self.bytes_per_value + self.timestamp_bytes
+        Equation: axes × values per axis × bytes per value + timestamp bytes.
         """
         return self.machine.servo_axes * self.values_per_axis * self.bytes_per_value + self.timestamp_bytes
 
     @property
     def kinematic_rate(self) -> Quantity:
-        """Raw kinematic telemetry bandwidth in MB/s: record bytes times permission-record frequency.
+        """Joint traffic in MB/s.
 
-        Equation: (self.record_bytes * Q_(1, 'byte') * self.machine.permission_rate).to('MB/s')
+        Equation: bytes per record × permission ticks per second.
         """
         return (self.record_bytes * Q_(1, "byte") * self.machine.permission_rate).to("MB/s")
 
@@ -496,73 +510,75 @@ class TeleopIngestionScenario(BaseScenario):
 
     @property
     def nav_budget(self) -> dict:
-        """Navigation-camera and kinematic byte budget from ``_budget``/``calc_teleop_ingestion_budget``; includes one RGB stream and no depth.
+        """Navigation and joint traffic in MB/s and storage in TB per hour.
 
-        Equation: self._budget(self.machine.nav_camera, 1, False, self.kinematic_rate)
+        Equation: navigation color rate + joint rate, integrated over an hour for storage.
         """
         return self._budget(self.machine.nav_camera, 1, False, self.kinematic_rate)
 
     @property
     def wrist_budget(self) -> dict:
-        """Wrist-camera budget from ``_budget``/``calc_teleop_ingestion_budget``; one RGB stream without kinematic traffic.
+        """Wrist traffic in MB/s and storage in TB per hour.
 
-        Equation: self._budget(self.machine.wrist_camera, 1, False)
+        Equation: wrist pixels per second × color bytes per pixel, integrated over an hour for
+        storage.
         """
         return self._budget(self.machine.wrist_camera, 1, False)
 
     @property
     def external_budget(self) -> dict:
-        """External-camera budget from ``_budget``/``calc_teleop_ingestion_budget``; includes the declared number of RGB and depth streams.
+        """External traffic in MB/s and storage in TB per hour.
 
-        Equation: self._budget(self.external_camera, self.external_cameras, True)
+        Equation: camera count × combined color and depth rate per camera, integrated over an hour
+        for storage.
         """
         return self._budget(self.external_camera, self.external_cameras, True)
 
     @property
     def nav_rate(self) -> Quantity:
-        """Raw navigation RGB bandwidth from ``nav_budget['bw_rgb']``, in MB/s.
+        """Navigation color traffic in MB/s.
 
-        Equation: self.nav_budget['bw_rgb']
+        Equation: navigation pixels per second × color bytes per pixel.
         """
         return self.nav_budget["bw_rgb"]
 
     @property
     def wrist_rate(self) -> Quantity:
-        """Raw wrist RGB bandwidth from ``wrist_budget['bw_rgb']``, in MB/s.
+        """Wrist color traffic in MB/s.
 
-        Equation: self.wrist_budget['bw_rgb']
+        Equation: wrist pixels per second × color bytes per pixel.
         """
         return self.wrist_budget["bw_rgb"]
 
     @property
     def external_rgb_rate(self) -> Quantity:
-        """Combined external RGB bandwidth from the external budget, in MB/s.
+        """External color traffic in MB/s.
 
-        Equation: self.external_budget['bw_rgb']
+        Equation: external pixels per second × color bytes per pixel.
         """
         return self.external_budget["bw_rgb"]
 
     @property
     def external_depth_rate(self) -> Quantity:
-        """Combined external depth bandwidth from the external budget, in MB/s.
+        """External depth traffic in MB/s.
 
-        Equation: self.external_budget['bw_depth']
+        Equation: external pixels per second × depth bytes per pixel.
         """
         return self.external_budget["bw_depth"]
 
     @property
     def external_rate(self) -> Quantity:
-        """Combined external RGB-plus-depth bandwidth, in MB/s.
+        """External camera traffic in MB/s.
 
-        Equation: self.external_budget['bw_vision']
+        Equation: external color rate + external depth rate.
         """
         return self.external_budget["bw_vision"]
 
     @property
     def total_rate(self) -> Quantity:
-        """Aggregate raw bandwidth in MB/s, summing navigation, wrist, external, and kinematic components once.
+        """Raw write rate in MB/s.
 
-        Equation: (self.nav_budget['bw_total'] + self.wrist_budget['bw_total'] + self.external_budget['bw_total']).to('MB/s')
+        Equation: navigation color + wrist color + external traffic + joint traffic.
         """
         return (self.nav_budget["bw_total"] + self.wrist_budget["bw_total"] + self.external_budget["bw_total"]).to(
             "MB/s"
@@ -570,9 +586,9 @@ class TeleopIngestionScenario(BaseScenario):
 
     @property
     def storage_per_hour(self) -> Quantity:
-        """Raw storage in decimal TB for one hour, summing the three stream budgets.
+        """Raw data in TB per hour.
 
-        Equation: (self.nav_budget['storage_per_hour'] + self.wrist_budget['storage_per_hour'] + self.external_budget['storage_per_hour']).to('TB')
+        Equation: total rate × one hour.
         """
         return (
             self.nav_budget["storage_per_hour"]
@@ -582,66 +598,68 @@ class TeleopIngestionScenario(BaseScenario):
 
     @property
     def storage_per_shift(self) -> Quantity:
-        """Raw storage in decimal TB for the declared shift duration at constant ingestion rates.
+        """Raw data in TB per shift.
 
-        Equation: (self.storage_per_hour * self.shift.to('hour').magnitude).to('TB')
+        Equation: hourly storage × shift length in hours.
         """
         return (self.storage_per_hour * self.shift.to("hour").magnitude).to("TB")
 
     @property
     def nav_over_slow_drive(self) -> float:
-        """Dimensionless ratio of navigation RGB bandwidth to the supplied slower drive's sustained bandwidth.
+        """Navigation traffic as a multiple of the slower drive’s capacity.
 
-        Equation: (self.nav_rate / self.slow_drive_bandwidth).to('').magnitude
+        Equation: navigation color rate / sustained drive bandwidth.
         """
         return (self.nav_rate / self.slow_drive_bandwidth).to("").magnitude
 
     @property
     def kinematic_share(self) -> float:
-        """Fraction of aggregate raw bandwidth occupied by kinematic records.
+        """Fraction of raw traffic from joints.
 
-        Equation: (self.kinematic_rate / self.total_rate).to('').magnitude
+        Equation: joint rate / total rate.
         """
         return (self.kinematic_rate / self.total_rate).to("").magnitude
 
     @property
     def compressed_rate(self) -> Quantity:
-        """Aggregate MB/s after dividing all traffic by the supplied uniform compression ratio; excludes codec compute.
+        """Compressed write rate in MB/s.
 
-        Equation: (self.total_rate / self.compression_ratio).to('MB/s')
+        Equation: total rate / compression ratio.
         """
         return (self.total_rate / self.compression_ratio).to("MB/s")
 
     @property
     def compressed_storage_per_hour(self) -> Quantity:
-        """TB per hour under the same uniform compression ratio as ``compressed_rate``.
+        """Compressed data in TB per hour.
 
-        Equation: (self.storage_per_hour / self.compression_ratio).to('TB')
+        Equation: raw hourly storage / compression ratio.
         """
         return (self.storage_per_hour / self.compression_ratio).to("TB")
 
 
 class DemonstrationCampaignScenario(BaseScenario):
-    """Scheduled sessions of attempt-and-reset cycles: demonstrations kept per session, the
-    campaign that keeps ``target_kept`` of them, and the wear it puts on a gear and a cable.
+    """A team needs enough usable demonstrations to train a robot.
+
+    Resets take time, and failed attempts wear the hardware even though the team discards the
+    recordings. Read ``campaign_time`` alongside ``cable_life_used`` to see how rejecting more
+    attempts raises both costs. The example schedules 141.4 hours to keep 34.7 hours of motion.
 
     Notes
     -----
-    Equation: Cycles=floor(active_time/(attempt+reset)); retention=``(1-failure_rate)*(1-qa_rate)``; campaign_attempts=ceil(target/retention).
+    Equation: campaign hours = attempts needed / complete cycles per session × session hours.
 
-    Assumptions: QA rejects only nonfailed attempts; fixed cycle costs and constant expected rejection rates.
+    Assumptions: Quality review rejects a fraction of successes and the last session can be
+    prorated.
 
-    Excludes: A confidence guarantee for retained count, fatigue-dependent rates, and stochastic wear.
+    Excludes: A guarantee of reaching the target and variation in component life.
 
     References
     ----------
-    Derivation: Whole attempt/reset cycles are packed into available session time. Sequential filtering retains the nonfailed share times the QA-surviving share; the expected retained count and nominal cycle consumption then determine the campaign budget.
+    Derivation: Only whole cycles fit in a session. Multiply the chance of success by the chance of
+    passing review given success to get the fraction kept.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.LatchDemonstrationCampaign
     >>> scenario.attempts_per_session
@@ -651,14 +669,14 @@ class DemonstrationCampaignScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     session: Quantity  # scheduled session length
-    startup: Quantity
-    calibration: Quantity
-    rest: Quantity
-    attempt: Quantity
-    reset: Quantity
+    startup: Quantity  # min
+    calibration: Quantity  # min
+    rest: Quantity  # min
+    attempt: Quantity  # s
+    reset: Quantity  # s
     failure_rate: float  # attempts that fail in the trial
     qa_rate: float  # surviving attempts discarded by quality filtering
-    target_kept: int
+    target_kept: int  # usable demonstrations needed
     gear_reversals_per_attempt: int
     cable_flexes_opening: int
     cable_flexes_return: int
@@ -668,221 +686,220 @@ class DemonstrationCampaignScenario(BaseScenario):
 
     @property
     def active(self) -> Quantity:
-        """Available attempt-and-reset time in minutes after startup, calibration, and rest are subtracted from the session.
+        """Minutes available for attempts and resets.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: session − startup − calibration − rest.
         """
         s = [q.to("second") for q in (self.session, self.startup, self.calibration, self.rest)]
         return (s[0] - s[1] - s[2] - s[3]).to("minute")
 
     @property
     def cycle(self) -> Quantity:
-        """Duration in seconds of one attempt followed by its reset.
+        """Seconds per complete cycle.
 
-        Equation: (self.attempt + self.reset).to('second')
+        Equation: attempt time + reset time.
         """
         return (self.attempt + self.reset).to("second")
 
     @property
     def attempts_per_session(self) -> int:
-        """Whole attempt/reset cycles fitting the active session, rounded down.
+        """Complete cycles per session.
 
-        Equation: int(self.active.to('second').magnitude // self.cycle.to('second').magnitude)
+        Equation: round active time / cycle time down.
         """
-        return int(self.active.to("second").magnitude // self.cycle.to("second").magnitude)
+        return floor_count((self.active / self.cycle).to("").magnitude)
 
     @property
     def idle(self) -> Quantity:
-        """Unused active-session remainder in seconds after packing whole cycles.
+        """Unused seconds after the last reset.
 
-        Equation: (self.active.to('second') - self.attempts_per_session * self.cycle.to('second')).to('second')
+        Equation: active time − complete cycles × cycle time.
         """
         return (self.active.to("second") - self.attempts_per_session * self.cycle.to("second")).to("second")
 
     @property
     def retention(self) -> float:
-        """Expected retained fraction ``(1-failure_rate)*(1-qa_rate)``; QA rejects only otherwise successful attempts.
+        """Fraction of attempts kept after both filters.
 
-        Equation: (1.0 - self.failure_rate) * (1.0 - self.qa_rate)
+        Equation: success fraction × fraction of successes passing review.
         """
         return (1.0 - self.failure_rate) * (1.0 - self.qa_rate)
 
     @property
     def kept_per_session(self) -> float:
-        """Expected retained demonstrations per session; fractional because retention is probabilistic.
+        """Expected usable demonstrations per session.
 
-        Equation: self.attempts_per_session * self.retention
+        Equation: attempts per session × retention.
         """
         return self.attempts_per_session * self.retention
 
     @property
     def kept_time(self) -> Quantity:
-        """Expected retained motion duration in minutes, excluding resets and rejected attempts.
+        """Expected minutes of usable motion per session.
 
-        Equation: (self.kept_per_session * self.attempt).to('minute')
+        Equation: kept demonstrations × attempt duration.
         """
         return (self.kept_per_session * self.attempt).to("minute")
 
     @property
     def kept_share(self) -> float:
-        """Fraction of the scheduled session represented by retained demonstration motion.
+        """Fraction of scheduled time yielding usable motion.
 
-        Equation: (self.kept_time / self.session).to('').magnitude
+        Equation: kept time / session length.
         """
         return (self.kept_time / self.session).to("").magnitude
 
     @property
     def reset_time(self) -> Quantity:
-        """Seconds spent resetting across all complete attempts in a session.
+        """Seconds spent resetting per session.
 
-        Equation: (self.attempts_per_session * self.reset).to('second')
+        Equation: complete cycles × reset duration.
         """
         return (self.attempts_per_session * self.reset).to("second")
 
     @property
     def attempt_time(self) -> Quantity:
-        """Seconds spent executing all complete attempts, whether retained or rejected.
+        """Seconds spent attempting the task per session.
 
-        Equation: (self.attempts_per_session * self.attempt).to('second')
+        Equation: complete cycles × attempt duration.
         """
         return (self.attempts_per_session * self.attempt).to("second")
 
     @property
     def failed_time(self) -> Quantity:
-        """Expected seconds of attempt execution lost to failures.
+        """Expected seconds lost to failures.
 
-        Equation: (self.failure_rate * self.attempt_time).to('second')
+        Equation: failure fraction × total attempt time.
         """
         return (self.failure_rate * self.attempt_time).to("second")
 
     @property
     def qa_time(self) -> Quantity:
-        """Expected seconds rejected by QA after excluding failed attempts.
+        """Expected seconds discarded in review.
 
-        Equation: (self.qa_rate * (self.attempt_time - self.failed_time)).to('second')
+        Equation: review rejection fraction × successful attempt time.
         """
         return (self.qa_rate * (self.attempt_time - self.failed_time)).to("second")
 
     @property
     def failed_episodes(self) -> float:
-        """Expected failed attempt count per session.
+        """Expected failures per session.
 
-        Equation: self.failure_rate * self.attempts_per_session
+        Equation: failure fraction × attempts per session.
         """
         return self.failure_rate * self.attempts_per_session
 
     @property
     def qa_episodes(self) -> float:
-        """Expected QA-rejected count among attempts that did not fail.
+        """Expected review rejections per session.
 
-        Equation: self.qa_rate * (self.attempts_per_session - self.failed_episodes)
+        Equation: review rejection fraction × successful attempts.
         """
         return self.qa_rate * (self.attempts_per_session - self.failed_episodes)
 
     @property
     def campaign_attempts(self) -> int:
-        """Attempts required in expectation to retain ``target_kept``, rounding target divided by retention upward; not a confidence guarantee.
+        """Attempts budgeted to reach the target on average.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: round target / retention up.
         """
-        import math
 
-        return int(math.ceil(self.target_kept / self.retention))
+        return int(ceil_count(self.target_kept / self.retention))
 
     @property
     def campaign_time(self) -> Quantity:
-        """Scheduled campaign hours using the average attempts-per-session rate; allows a fractional final session.
+        """Scheduled hours including a prorated final session.
 
-        Equation: (self.campaign_attempts / self.attempts_per_session * self.session).to('hour')
+        Equation: campaign attempts / attempts per session × session hours.
         """
         return (self.campaign_attempts / self.attempts_per_session * self.session).to("hour")
 
     @property
     def kept_motion_time(self) -> Quantity:
-        """Hours of motion in exactly ``target_kept`` retained demonstrations.
+        """Hours of motion in the target recordings.
 
-        Equation: (self.target_kept * self.attempt).to('hour')
+        Equation: target count × attempt duration.
         """
         return (self.target_kept * self.attempt).to("hour")
 
     @property
     def overhead_factor(self) -> float:
-        """Scheduled campaign hours divided by retained motion hours; includes session overhead and expected rejections.
+        """Scheduled hours per hour of usable motion.
 
-        Equation: (self.campaign_time / self.kept_motion_time).to('').magnitude
+        Equation: campaign time / kept motion time.
         """
         return (self.campaign_time / self.kept_motion_time).to("").magnitude
 
     @property
     def cable_flexes_per_attempt(self) -> int:
-        """Cable-flex count per attempt, adding opening and return motions.
+        """Cable bends per attempt.
 
-        Equation: self.cable_flexes_opening + self.cable_flexes_return
+        Equation: opening bends + return bends.
         """
         return self.cable_flexes_opening + self.cable_flexes_return
 
     @property
     def gear_cycles(self) -> int:
-        """Gear-reversal count across the modeled campaign attempts.
+        """Gear reversals over the campaign.
 
-        Equation: self.campaign_attempts * self.gear_reversals_per_attempt
+        Equation: campaign attempts × reversals per attempt.
         """
         return self.campaign_attempts * self.gear_reversals_per_attempt
 
     @property
     def cable_cycles(self) -> int:
-        """Cable-flex count across the modeled campaign attempts.
+        """Cable bends over the campaign.
 
-        Equation: self.campaign_attempts * self.cable_flexes_per_attempt
+        Equation: campaign attempts × bends per attempt.
         """
         return self.campaign_attempts * self.cable_flexes_per_attempt
 
     @property
     def gear_life_used(self) -> float:
-        """Campaign reversal count as a fraction of the declared rated gear-cycle life; no wear distribution is modeled.
+        """Fraction of rated gear life used.
 
-        Equation: self.gear_cycles / self.gear_rated_cycles
+        Equation: gear reversals / rated gear cycles.
         """
         return self.gear_cycles / self.gear_rated_cycles
 
     @property
     def cable_life_used(self) -> float:
-        """Campaign flex count as a fraction of the declared rated cable-cycle life.
+        """Fraction of rated cable life used.
 
-        Equation: self.cable_cycles / self.cable_rated_cycles
+        Equation: cable bends / rated cable cycles.
         """
         return self.cable_cycles / self.cable_rated_cycles
 
     @property
     def repeat_cable_life_used(self) -> float:
-        """Cumulative fraction of rated cable life for the declared number of identical campaigns.
+        """Fraction of cable life used across repeated campaigns.
 
-        Equation: self.repeat_campaigns * self.cable_life_used
+        Equation: campaign count × cable life used per campaign.
         """
         return self.repeat_campaigns * self.cable_life_used
 
 
 class StateGridScenario(BaseScenario):
-    """A state space of ``state_components`` axes cut into ``bins`` per axis, against the records
-    ``fleet`` robots log at ``log_rate`` for ``duration``.
+    """A fleet tries to visit every combination of joint and sensor states.
+
+    Each extra robot adds records, but each extra axis multiplies the number of cells. Even
+    ``max_coverage`` gives every record credit for a new cell and can exceed one.
 
     Notes
     -----
-    Equation: Cells=``bins**sum(state_components)``; coverage upper bound=``fleet*rate*duration/cells``.
+    Equation: coverage bound = fleet records / (bins per axis raised to the number of axes).
 
-    Assumptions: Uniform axis discretization and at most one newly occupied cell per recorded observation.
+    Assumptions: All axes use the same resolution.
 
-    Excludes: Actual occupancy distribution, repeated-state correction, and proof that a grid represents task coverage.
+    Excludes: Repeated visits and unreachable states.
 
     References
     ----------
-    Derivation: The Cartesian product of equally binned state axes contains bins raised to the summed dimension count. At most one new cell can be represented by each record, so records divided by cells is only an upper coverage bound.
+    Derivation: Each new axis splits every existing cell. Each record can fill at most one of the
+    resulting cells.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseManipulatorStateGrid
     >>> scenario.dims
@@ -891,77 +908,75 @@ class StateGridScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    state_components: Dict[str, int]
-    bins: int
-    fine_bins: int
-    fleet: int
-    log_rate: Quantity
-    duration: Quantity
+    state_components: Dict[str, int]  # axis count by state component
+    bins: int  # coarse intervals per axis
+    fine_bins: int  # fine intervals per axis
+    fleet: int  # number of robots
+    log_rate: Quantity  # Hz
+    duration: Quantity  # years
 
     @property
     def dims(self) -> int:
-        """Total state dimensions, summing the declared component widths.
+        """Number of state axes.
 
-        Equation: sum(self.state_components.values())
+        Equation: sum of component dimensions.
         """
         return sum(self.state_components.values())
 
     @property
     def cells(self) -> float:
-        """Number of coarse grid cells: ``bins ** dims``; a combinatorial count stored as float.
+        """Cells in the coarse grid.
 
-        Equation: float(self.bins) ** self.dims
+        Equation: coarse bins per axis raised to the axis count.
         """
         return float(self.bins) ** self.dims
 
     @property
     def fine_cells(self) -> float:
-        """Number of fine grid cells: ``fine_bins ** dims``.
+        """Cells in the fine grid.
 
-        Equation: float(self.fine_bins) ** self.dims
+        Equation: fine bins per axis raised to the axis count.
         """
         return float(self.fine_bins) ** self.dims
 
     @property
     def records(self) -> float:
-        """Total records from all fleet members at constant logging rate over the duration.
+        """Number of fleet records.
 
-        Equation: self.fleet * (self.log_rate * self.duration).to('').magnitude
+        Equation: robot count × logging rate × duration.
         """
         return self.fleet * (self.log_rate * self.duration).to("").magnitude
 
     @property
     def max_coverage(self) -> float:
-        """Records divided by coarse cells, an upper bound on distinct-cell coverage assuming every record occupies a new cell; not clipped to one.
+        """Uncapped upper bound on the fraction of cells visited.
 
-        Equation: self.records / self.cells
+        Equation: records / coarse cells.
         """
         return self.records / self.cells
 
 
 class ContactGridScenario(BaseScenario):
-    """A contact task binned by contact angle and normal force, and the cells each archive occupies.
+    """A robot practices contact at different angles and forces.
 
-    ``archives`` maps a name to (angle_low, angle_high, force_low, force_high, held-out RMS action
-    error); each archive's occupied region is a rectangle of whole bins.
+    Recording more examples inside the same range leaves the same holes. Use ``empty_share`` to see
+    what the archive misses, even when its supplied error on held-out actions is small.
 
     Notes
     -----
-    Equation: Cells=``angle_bins*force_bins``; archive support is its rectangular bin span.
+    Equation: occupied cells = angle bins in the archive × force bins in the archive.
 
-    Assumptions: Archive boundaries align with angle/force bins and the supplied RMS errors are external inputs.
+    Assumptions: The archive fills a rectangle aligned with bin edges.
 
-    Excludes: Interpolation accuracy or probability mass within occupied bins.
+    Excludes: Holes within the rectangle and errors outside it.
 
     References
     ----------
-    Derivation: Aligned angular and force bins form a Cartesian product. Each archive is represented by a rectangle whose angular count times force count gives occupied cells; the RMS error is carried from the input and is not inferred from occupancy.
+    Derivation: Each covered angle bin pairs with every covered force bin. The archive supplies its
+    error separately.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ContactAngleCoverage
     >>> scenario.cells
@@ -970,43 +985,44 @@ class ContactGridScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    angle_min: Quantity
-    angle_max: Quantity
-    angle_bin: Quantity
-    force_max: Quantity
-    force_bin: Quantity
+    angle_min: Quantity  # deg
+    angle_max: Quantity  # deg
+    angle_bin: Quantity  # deg
+    force_max: Quantity  # N
+    force_bin: Quantity  # N
     records: int  # transitions each archive records
-    record_rate: Quantity
-    archives: Dict[str, Any]
+    record_rate: Quantity  # Hz, for comparison only
+    archives: Dict[str, Any]  # angle limits, force limits, RMS error
 
     @property
     def angle_bins(self) -> int:
-        """Integer angular bins spanning the declared angle range; rounds range divided by bin width.
+        """Number of angle bins.
 
-        Equation: int(round(((self.angle_max - self.angle_min) / self.angle_bin).to('').magnitude))
+        Equation: round (maximum angle − minimum angle) / angle bin width.
         """
         return int(round(((self.angle_max - self.angle_min) / self.angle_bin).to("").magnitude))
 
     @property
     def force_bins(self) -> int:
-        """Integer force bins from zero to ``force_max``, rounding the ratio to ``force_bin``.
+        """Number of force bins starting at zero.
 
-        Equation: int(round((self.force_max / self.force_bin).to('').magnitude))
+        Equation: round maximum force / force bin width.
         """
         return int(round((self.force_max / self.force_bin).to("").magnitude))
 
     @property
     def cells(self) -> int:
-        """Total contact grid cells: angular bins times force bins.
+        """Number of angle and force combinations.
 
-        Equation: self.angle_bins * self.force_bins
+        Equation: angle bins × force bins.
         """
         return self.angle_bins * self.force_bins
 
     def bin_span(self, name: str):
-        """Archive rectangle as ``(first_angle, angle_count, first_force, force_count)`` integer bin coordinates; assumes edges align with the grid.
+        """First index and count in bins for angle, then force.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: divide the lower edge’s offset and the interval width by the bin width, then round
+        both.
         """
         a_lo, a_hi, f_lo, f_hi, _ = self.archives[name]
         first_a = int(round(((a_lo - self.angle_min) / self.angle_bin).to("").magnitude))
@@ -1016,63 +1032,64 @@ class ContactGridScenario(BaseScenario):
         return first_a, n_a, first_f, n_f
 
     def occupied(self, name: str) -> int:
-        """Grid-cell count in archive ``name``'s rectangular support, from its angular and force bin counts.
+        """Cells inside the archive rectangle.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: covered angle bins × covered force bins.
         """
         _, n_a, _, n_f = self.bin_span(name)
         return n_a * n_f
 
     def share(self, name: str) -> float:
-        """Fraction of the grid occupied by archive ``name``'s rectangle; no distribution within it is modeled.
+        """Fraction of cells in the archive.
 
-        Equation: self.occupied(name) / self.cells
+        Equation: occupied cells / all cells.
         """
         return self.occupied(name) / self.cells
 
     def empty(self, name: str) -> int:
-        """Number of grid cells outside archive ``name``'s rectangle.
+        """Cells outside the archive.
 
-        Equation: self.cells - self.occupied(name)
+        Equation: all cells − occupied cells.
         """
         return self.cells - self.occupied(name)
 
     def empty_share(self, name: str) -> float:
-        """Fraction of grid cells outside the archive's declared rectangular support.
+        """Fraction of cells outside the archive.
 
-        Equation: self.empty(name) / self.cells
+        Equation: empty cells / all cells.
         """
         return self.empty(name) / self.cells
 
     def rms_error(self, name: str) -> Quantity:
-        """Supplied RMS-error entry for archive ``name``; returns the input value without estimating or extrapolating error.
+        """Held-out root mean square action error in radians in the example.
 
-        Equation: self.archives[name][4]
+        Equation: take the error stored after the angle and force limits.
         """
         return self.archives[name][4]
 
 
 class ScenarioTableCoverageScenario(BaseScenario):
-    """A scenario table of ``offsets`` by ``speeds`` joined against an archive demonstrated within
-    ``logged_offset`` at ``demonstrated_speed``, plus recovery collections at ``added_offsets``.
+    """A test table pairs approach speeds with offsets from a latch.
+
+    Recovery demonstrations add offsets at the practiced speed. The count in ``supported`` gives
+    them no credit at other speeds, even at the same offset.
 
     Notes
     -----
-    Equation: Supported cells require the demonstrated speed and an offset in the logged interval or added set.
+    Equation: support requires the demonstrated speed and either an offset inside the logged range
+    or a listed recovery offset.
 
-    Assumptions: Exact discrete matching, with no extrapolation between speed values.
+    Assumptions: The logged interval extends equally to either side.
 
-    Excludes: A claim of safety or generalization outside demonstrated cells.
+    Excludes: Interpolation between speeds.
 
     References
     ----------
-    Derivation: Support is an explicit set-membership rule on discrete offset/speed pairs: speed must match exactly, and offset must lie within the logged interval or the supplied added set. Enumerating the Cartesian table counts support; subtraction counts absence.
+    Derivation: Compare speeds and offsets within rounding tolerance. Subtract supported entries
+    from the table size to find the gaps. Repeated speeds or offsets count again.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.LatchScenarioTable
     >>> scenario.supported
@@ -1081,67 +1098,68 @@ class ScenarioTableCoverageScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    offsets: List[Quantity]
-    speeds: List[Quantity]
-    logged_offset: Quantity
-    demonstrated_speed: Quantity
-    added_offsets: List[Quantity] = []
+    offsets: List[Quantity]  # test positions relative to the latch
+    speeds: List[Quantity]  # test approach velocities
+    logged_offset: Quantity  # mm
+    demonstrated_speed: Quantity  # m/s
+    added_offsets: List[Quantity] = []  # recovery positions at the demonstrated speed
 
     @property
     def cells(self) -> int:
-        """Number of offset/speed combinations in the Cartesian scenario table.
+        """Number of test combinations.
 
-        Equation: len(self.offsets) * len(self.speeds)
+        Equation: offset count × speed count.
         """
         return len(self.offsets) * len(self.speeds)
 
     def supported_cell(self, offset: Quantity, speed: Quantity) -> bool:
-        """Whether an offset/speed pair lies on the demonstrated speed and inside the logged offset interval or explicit added offsets.
+        """Whether the archive covers the requested pair.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: match the demonstrated speed and require an offset within the logged interval or
+        among the added offsets.
         """
-        if speed != self.demonstrated_speed:
+        if not same(speed, self.demonstrated_speed):
             return False
-        return abs(offset) <= self.logged_offset or any(offset == a for a in self.added_offsets)
+        return at_most(abs(offset), self.logged_offset) or any(same(offset, a) for a in self.added_offsets)
 
     @property
     def supported(self) -> int:
-        """Count of table cells satisfying the exact support predicate; no interpolation across speed is assumed.
+        """Number of demonstrated combinations.
 
-        Equation: sum((self.supported_cell(d, v) for d in self.offsets for v in self.speeds))
+        Equation: count supported pairs across all offsets and speeds.
         """
         return sum(self.supported_cell(d, v) for d in self.offsets for v in self.speeds)
 
     @property
     def absences(self) -> int:
-        """Number of unsupported combinations: total cells minus supported cells.
+        """Number of missing combinations.
 
-        Equation: self.cells - self.supported
+        Equation: all pairs − supported pairs.
         """
         return self.cells - self.supported
 
 
 class GripperTransferScenario(BaseScenario):
-    """A normalized gripper command from a donor gripper replayed on a target with a shorter stroke
-    and a lower continuous force rating, against a part of ``part_width``.
+    """A robot replays a gripper command on a hand with less travel.
+
+    At the same fraction of full travel, the new jaws open less. In ``result``, check clearance
+    separately from force because a hand that opens wide enough can still lack holding force.
 
     Notes
     -----
-    Equation: Opening=``normalized_command*stroke``; clearance compares opening with part_width.
+    Equation: opening = command fraction × available stroke.
 
-    Assumptions: A linear command-to-stroke map and fixed donor/target force specifications.
+    Assumptions: Opening varies linearly with command and must exceed part width.
 
-    Excludes: Contact-force prediction, compliant deformation, and transfer success beyond geometric clearance.
+    Excludes: Compliance, slip and force control.
 
     References
     ----------
-    Derivation: The assumed actuator map is linear: normalized opening command times stroke gives jaw opening. Comparing that opening with part width gives geometric clearance; comparing donor force with target rating is a separate specification ratio.
+    Derivation: Each hand maps the full command range onto its own stroke. A jaw opening equal to
+    the part width leaves no clearance.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.GripperStrokeTransfer
     >>> scenario.target_clears
@@ -1151,65 +1169,65 @@ class GripperTransferScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     command: float  # normalized opening command, 0 to 1
-    donor_stroke: Quantity
-    target_stroke: Quantity
-    part_width: Quantity
-    donor_hold_force: Quantity
-    target_force_rating: Quantity
+    donor_stroke: Quantity  # mm
+    target_stroke: Quantity  # mm
+    part_width: Quantity  # mm
+    donor_hold_force: Quantity  # N
+    target_force_rating: Quantity  # N
 
     @property
     def donor_opening(self) -> Quantity:
-        """Donor opening in mm: normalized command times donor stroke.
+        """Original jaw opening in mm.
 
-        Equation: (self.command * self.donor_stroke).to('mm')
+        Equation: command fraction × donor stroke.
         """
         return (self.command * self.donor_stroke).to("mm")
 
     @property
     def target_opening(self) -> Quantity:
-        """Target opening in mm under the same normalized command and its different stroke.
+        """New jaw opening in mm.
 
-        Equation: (self.command * self.target_stroke).to('mm')
+        Equation: command fraction × target stroke.
         """
         return (self.command * self.target_stroke).to("mm")
 
     @property
     def stroke_excess(self) -> Quantity:
-        """Donor commanded opening minus the target's full available stroke, in mm; positive values exceed what the target can reproduce even fully open.
+        """Distance in mm beyond the new hand’s full stroke, negative if it has room.
 
-        Equation: (self.donor_opening - self.target_stroke).to('mm')
+        Equation: donor opening − full target stroke.
         """
         return (self.donor_opening - self.target_stroke).to("mm")
 
     @property
     def force_ratio(self) -> float:
-        """Dimensionless ratio of donor hold force to target rating; this comparison does not predict contact force.
+        """Required force as a multiple of the new hand’s rating.
 
-        Equation: (self.donor_hold_force / self.target_force_rating).to('').magnitude
+        Equation: donor hold force / target continuous force rating.
         """
         return (self.donor_hold_force / self.target_force_rating).to("").magnitude
 
     @property
     def donor_clears(self) -> bool:
-        """Whether donor opening exceeds part width; equality does not count as clearance.
+        """Whether the original jaws clear the part.
 
-        Equation: self.donor_opening > self.part_width
+        Equation: donor opening must exceed part width.
         """
-        return self.donor_opening > self.part_width
+        return exceeds(self.donor_opening, self.part_width)
 
     @property
     def target_clears(self) -> bool:
-        """Whether target opening exceeds part width under the transferred command.
+        """Whether the new jaws clear the part.
 
-        Equation: self.target_opening > self.part_width
+        Equation: target opening must exceed part width.
         """
-        return self.target_opening > self.part_width
+        return exceeds(self.target_opening, self.part_width)
 
     @property
     def result(self):
-        """Collect the geometric and force-rating comparisons into ``GripperTransferResult``; opening fields are in mm, the rating ratio is dimensionless, and clearance fields are booleans.
+        """Openings in mm, clearance flags and a force ratio.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: opening = command fraction × available stroke.
         """
         from ...results import GripperTransferResult
 

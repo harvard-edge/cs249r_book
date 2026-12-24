@@ -137,8 +137,7 @@ def fmt_pp(points, precision=None, commas=False, style="prose", attributive=Fals
     if attributive:
         return MarkdownStr(f"{num} percentage-point")
     # Singular agrees with the absolute rendered magnitude: "1 percentage
-    # point" AND "-1 percentage point" (a string compare on "1" missed the
-    # negative case and rendered "-1 percentage points"; fixed 2026-06).
+    # point" and "-1 percentage point".
     num_value = _parse_formatted_number(num)
     singular = num_value is not None and abs(num_value) == 1
     word = "percentage point" if singular else "percentage points"
@@ -224,9 +223,7 @@ def fmt_count(
     Format a **count** (a dimensionless tally of things), optionally with a
     magnitude scale glyph.
 
-    Replaces the ``fmt(value / MILLION, suffix="M")`` idiom, where the scale
-    division and the glyph were two disconnected facts a reader had to keep in
-    sync. Here the scale is declared once and applied for you:
+    The scale controls both the divisor and the displayed suffix:
 
         fmt_count(5_300_000, scale="M")              # "5M"
         fmt_count(5_300_000, scale="M", precision=1) # "5.3M"
@@ -336,7 +333,7 @@ def _fmt_scaled_count_quantity(
     v = raw_v / divisor
     p = _resolve_scaled_count_precision(v, precision)
     if auto_scaled and scale is not None:
-        # Boundary fix (2026-06): _auto_decimal_scale picks the divisor from
+        # _auto_decimal_scale picks the divisor from
         # the RAW value, so 999,999,999 lands on "M" and then ROUNDS to a
         # 1000.0M mantissa at display precision. When the rounded mantissa
         # reaches 1000, promote to the next larger scale (M→B→T) so the
@@ -727,7 +724,7 @@ def fmt_sci_qty(
 def fmt_sci_flops(quantity, *, unit=None, precision=2):
     """Format FLOP work/count quantities in scientific notation.
 
-    QMD code should not spell ``unit_label="FLOPs"`` at each call site. This
+    Callers should not spell ``unit_label="FLOPs"`` at each call site. This
     helper keeps the Pint conversion checked while centralizing the prose
     convention that scalar floating-point operation counts are rendered as
     plural ``FLOPs`` in scientific notation.

@@ -1,4 +1,18 @@
-"""Training time, scaling, roofline, and pipeline performance."""
+"""How much of a machine's peak arithmetic rate becomes useful work?
+
+Start with ``dTime``. It divides the work by the rate the devices sustain together.
+When that rate is hard to estimate, look at where the devices spend their time.
+
+- On a device, ``calc_bottleneck`` compares arithmetic with memory traffic.
+- Across devices, scaling depends on how much work can run in parallel and how much
+  coordination each added device requires. The slowdown functions account for stalls.
+- In a pipeline, stages wait for work to arrive. With 4 balanced stages and 9 microbatches
+  per step, ``calc_pipeline_bubble`` gives 25% idle time without interleaving.
+
+Use ``calc_effective_flops`` to combine losses that come from different sources.
+If the utilization already includes pipeline stalls, counting them again understates the rate.
+Use ``calc_pareto_frontier`` to compare designs when both cost and performance matter.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +24,9 @@ from mlsysim.core._validation import validate_positive, validate_at_least, valid
 
 def dTime(total_ops, num_devices, peak_flops_per_device, efficiency_eta):
     """Estimate execution time from total work and effective fleet throughput.
+
+    The devices share the work, so their rates add. Efficiency discounts the peak rate for the
+    time the fleet spends waiting or doing work outside the operation count.
 
     Parameters
     ----------
@@ -39,7 +56,8 @@ def dTime(total_ops, num_devices, peak_flops_per_device, efficiency_eta):
 
     References
     ----------
-    Derivation: Aggregate useful computation rate is N F_peak eta; divide the required work C by that rate.
+    Derivation: Aggregate useful computation rate is N F_peak eta; divide the required work C by
+    that rate.
 
     Examples
     --------
@@ -62,6 +80,9 @@ calc_training_time = dTime
 
 def calc_amdahls_speedup(p, s):
     """Calculate speedup when one fraction of execution is accelerated.
+
+    Divide the affected time by the speedup factor. A factor below one makes that part
+    slower. Even an unlimited speedup leaves the rest of the run unchanged.
 
     Parameters
     ----------
@@ -90,7 +111,8 @@ def calc_amdahls_speedup(p, s):
     large scale computing capabilities." https://doi.org/10.1145/1465482.1465560
     (bibliography key: amdahl1967).
 
-    Derivation: Normalize original elapsed time to one, retain 1-p, and divide the affected p by s. This is Amdahl's fixed-work speedup relation.
+    Derivation: Normalize original elapsed time to one, retain 1-p, and divide the affected p by s.
+    This is Amdahl's fixed-work speedup relation.
 
     Examples
     --------
@@ -106,6 +128,9 @@ def calc_amdahls_speedup(p, s):
 
 def calc_partial_slowdown_stretch(stall_fraction, slowdown):
     """Calculate elapsed-time growth when one task fraction slows.
+
+    A busy memory bus can stretch a load while leaving arithmetic unchanged. Weight the slowdown
+    by the time the task originally spent waiting for those loads.
 
     Parameters
     ----------
@@ -134,7 +159,8 @@ def calc_partial_slowdown_stretch(stall_fraction, slowdown):
     large scale computing capabilities." https://doi.org/10.1145/1465482.1465560
     (bibliography key: amdahl1967).
 
-    Derivation: Apply the fixed-fraction time decomposition of Amdahl's law, with a slowdown rather than a speedup.
+    Derivation: Apply the fixed-fraction time decomposition of Amdahl's law, with a slowdown rather
+    than a speedup.
 
     Examples
     --------
@@ -148,6 +174,9 @@ def calc_partial_slowdown_stretch(stall_fraction, slowdown):
 
 def calc_stall_share_breakeven(allowed_stretch, slowdown):
     """Find the largest slowed task fraction within a duration budget.
+
+    The budget allows some extra time beyond the original run. Divide that allowance by the
+    extra delay per unit of affected time to find how much of the run can slow down.
 
     Parameters
     ----------
@@ -189,6 +218,9 @@ def calc_stall_share_breakeven(allowed_stretch, slowdown):
 def calc_strong_scaling_speedup(num_devices, communication_fraction):
     """Estimate fixed-work scaling with a nonparallel time fraction.
 
+    Adding devices divides the arithmetic among them. The communication takes just as long as
+    before, so it accounts for a growing share of the shorter run.
+
     Parameters
     ----------
     num_devices : int
@@ -205,8 +237,8 @@ def calc_strong_scaling_speedup(num_devices, communication_fraction):
     -----
     Equation: S(N) = N / [1 + (N - 1) f].
 
-    Assumptions: Communication fraction f is constant and the remaining work scales
-    perfectly.
+    Assumptions: Communication takes the same absolute time at every device count.
+    The remaining work scales perfectly.
 
     Excludes: Topology-dependent communication growth, overlap changes, and load imbalance.
 
@@ -226,6 +258,10 @@ def calc_strong_scaling_speedup(num_devices, communication_fraction):
 
 def calc_universal_scalability_law(n, sigma, kappa):
     """Evaluate capacity under serialization and pairwise coordination costs.
+
+    Devices queue for shared resources and may also need to coordinate with every peer. The
+    number of possible sender and receiver pairs grows faster than the device count, so adding
+    devices can reduce throughput.
 
     Parameters
     ----------
@@ -256,7 +292,9 @@ def calc_universal_scalability_law(n, sigma, kappa):
     Rational Functions." https://arxiv.org/abs/0808.1431
     (bibliography key: gunther2008general).
 
-    Derivation: The Universal Scalability Law models normalized overhead as a serialization term proportional to n-1 and a coordination term proportional to n(n-1); capacity divides concurrency by this overhead. These terms define the model rather than a physical identity.
+    Derivation: The Universal Scalability Law starts with one unit of time on a single
+    device. Serialization adds a cost proportional to n - 1 and coordination adds a cost
+    proportional to n(n - 1). Divide the device count by this total relative time.
 
     Examples
     --------
@@ -273,7 +311,12 @@ def calc_universal_scalability_law(n, sigma, kappa):
 
 
 def calc_usl_optimal_concurrency(sigma, kappa):
-    """Find the stationary concurrency of the scalability model.
+    """Locate the peak of the continuous scalability curve.
+
+    At an interior peak, extra coordination cancels the gain from another device.
+    Compare feasible counts on either side. If the peak falls below one, use one device.
+    With no coordination cost the function returns infinity even when all work is serial
+    and every count gives the same capacity.
 
     Parameters
     ----------
@@ -304,7 +347,8 @@ def calc_usl_optimal_concurrency(sigma, kappa):
     Rational Functions." https://arxiv.org/abs/0808.1431
     (bibliography key: gunther2008general).
 
-    Derivation: Set the derivative of n/[``1+sigma(n-1)+kappa*n*(n-1)``] to zero. Its numerator is ``1-sigma-kappa*n**2``.
+    Derivation: Set the derivative of n/[``1+sigma(n-1)+kappa*n*(n-1)``] to zero. Its numerator is
+    ``1-sigma-kappa*n**2``.
 
     Examples
     --------
@@ -325,6 +369,10 @@ def calc_usl_optimal_concurrency(sigma, kappa):
 def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
     """Compare compute and memory-transfer times for a workload.
 
+    The chip can fetch data for the next operation while it computes on data already in hand.
+    Even with perfect overlap, the work cannot finish until the slower resource finishes.
+    Reusing data raises the work per byte and can shift the limit to arithmetic.
+
     Parameters
     ----------
     ops : Quantity
@@ -340,22 +388,25 @@ def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
     Returns
     -------
     dict
-        Compute_ms and memory_ms are time magnitudes; bottleneck is Compute or Memory; ratio
-        compares larger to smaller time; intensity is FLOP/byte.
+        ``compute_ms`` and ``memory_ms`` give times in milliseconds. ``bottleneck`` names the
+        slower resource (Compute or Memory). ``ratio`` divides the longer time by the shorter
+        time. ``intensity`` gives FLOPs per byte.
 
     Notes
     -----
     Equation: T_compute = C/F; T_memory = M/BW; intensity = C/M.
 
     Assumptions: Compute and memory are independent ceilings; ties are labeled Compute.
-    Times below the implementation zero threshold use explicit degenerate-work cases.
+    A single zero time gives an infinite ratio. Two zero times give a ratio of one.
+    With no bytes, intensity is infinite for positive work and zero for no work.
 
     Excludes: Dispatch overhead, communication, nonideal overlap, and any traffic omitted
     from model_bytes.
 
     References
     ----------
-    Williams et al. (2009), "Roofline: An Insightful Visual Performance Model for Multicore Architectures." https://doi.org/10.1145/1498765.1498785 (bibliography key: williams2009).
+    Williams et al. (2009), "Roofline: An Insightful Visual Performance Model for Multicore
+    Architectures." https://doi.org/10.1145/1498765.1498785 (bibliography key: williams2009).
 
     Examples
     --------
@@ -394,9 +445,7 @@ def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
     t_comp_ms = compute_time.m_as(ureg.millisecond)
     t_mem_ms = memory_time.m_as(ureg.millisecond)
 
-    # Degenerate-workload / infinite-hardware guards:
-    # If compute or memory time vanishes (< 1e-15 ms, effective threshold 1e-18 s),
-    # the non-zero resource binds with infinite ratio.
+    # Treat negligible times as zero before dividing. Two zeros count as a tie.
     if t_comp_ms < 1e-15 and t_mem_ms < 1e-15:
         return {
             "compute_ms": 0.0,
@@ -424,11 +473,7 @@ def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
             "intensity": intensity_val,
         }
 
-    # The slower of the two independent ceilings binds; the ratio reports how
-    # dominant the bottleneck is (always >= 1 by construction). Tie-break: at
-    # intensity exactly equal to the ridge point (t_mem == t_comp) the strict
-    # comparison reports "Compute" with ratio 1.0 — the balanced operating
-    # point is classified as (just barely) compute-bound by convention.
+    # At the roofline ridge the times tie. Assign that boundary to Compute.
     is_memory_bound = t_mem_ms > t_comp_ms
     ratio = t_mem_ms / t_comp_ms if is_memory_bound else t_comp_ms / t_mem_ms
     return {
@@ -443,12 +488,18 @@ def calc_bottleneck(ops, model_bytes, device_flops, device_bw):
 def calc_pipeline_bubble(n_stages, n_microbatches, v_stages=1):
     """Estimate the fill-and-drain fraction of a balanced pipeline.
 
+    A microbatch is a piece of the training batch. The last stage waits for the first
+    piece to reach it. The first stage runs out of work
+    while the last microbatch is still moving downstream. Interleaving splits the work into
+    shorter pieces so less time goes to filling and draining the pipeline.
+
     Parameters
     ----------
     n_stages : int
         Positive physical pipeline-stage count.
     n_microbatches : int
-        Positive microbatch count per training step.
+        Positive microbatch count per training step. With multiple stages and interleaving,
+        supply at least as many microbatches as physical stages.
     v_stages : int, optional
         Positive virtual-stage factor; default one represents no interleaving.
 
@@ -469,7 +520,9 @@ def calc_pipeline_bubble(n_stages, n_microbatches, v_stages=1):
 
     References
     ----------
-    Derivation: Count p-1 fill/drain slots against ``v*m`` useful slots in the balanced pipeline approximation. The virtual-stage substitution summarizes interleaving; it is not an event-level schedule simulation.
+    Derivation: Count p-1 fill/drain slots against ``v*m`` useful slots in the balanced pipeline
+    approximation. The virtual-stage substitution summarizes interleaving; it is not an event-level
+    schedule simulation.
 
     Examples
     --------
@@ -486,15 +539,14 @@ def calc_pipeline_bubble(n_stages, n_microbatches, v_stages=1):
             f"Interleaved 1F1B schedule (v_stages={v_stages} > 1) requires "
             f"n_microbatches ({n_microbatches}) >= n_stages ({n_stages})."
         )
-    # Fill + drain idle the pipeline for (p-1) microbatch slots out of a total
-    # of (m + p - 1) slots per step. Interleaving v virtual stages per device
-    # subdivides the work, which acts like having v*m microbatches: the bubble
-    # shrinks as either m or v grows.
     return (n_stages - 1) / (v_stages * n_microbatches + n_stages - 1)
 
 
 def calc_effective_flops(peak_flops, mfu, scaling_eff, goodput_ratio):
     """Apply utilization, scaling, and goodput factors to peak rate.
+
+    Each factor keeps a share of the work that survived the preceding loss. For example, a
+    restart can erase progress even while the devices ran close to peak speed.
 
     Parameters
     ----------
@@ -524,7 +576,8 @@ def calc_effective_flops(peak_flops, mfu, scaling_eff, goodput_ratio):
 
     References
     ----------
-    Derivation: Apply successive dimensionless useful-work fractions to the same baseline rate; the product is valid only when the factors do not duplicate losses.
+    Derivation: Apply successive dimensionless useful-work fractions to the same baseline rate; the
+    product is valid only when the factors do not duplicate losses.
 
     Examples
     --------
@@ -554,7 +607,7 @@ def calc_pareto_frontier(points):
     Returns
     -------
     list of int
-        Original indices of nondominated points; equal duplicates are retained.
+        Original indices of nondominated points. Duplicates survive if neither is dominated.
 
     Notes
     -----

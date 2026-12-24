@@ -1,4 +1,8 @@
-"""Physical-machine scenarios for supervision."""
+"""Start with ``TakeoverBudgetScenario`` to see how much time a robot can give an operator. Compare
+response times, braking and command checks before adding a queue of requests. The remaining
+cases follow the evidence behind a decision, from missed detections and unequal exposure to the
+records kept after an event.
+"""
 
 from __future__ import annotations
 import math as _math
@@ -6,53 +10,54 @@ from typing import Any, Dict, Optional, Tuple
 from ....core.types import Quantity
 from ..base import BaseScenario
 
+from mlsysim.core._optional import import_scipy
+from mlsysim.core._rounding import floor_count
 
 class TakeoverBudgetScenario(BaseScenario):
-    """A machine at ``speed`` at a site asks a person to take over within ``takeover``.
+    """A moving robot asks a person to take control.
 
-    The site (an embodied site scenario) supplies the finished stopping
-    budget's terms: pre-brake delay, credible deceleration, the resident
-    stop's jerk bound, clear distance, localization bound, protective margin,
-    tracking inset, the dispatch-to-admission allocation, the permission tick,
-    and the chunk lease. ``configured_timeout`` is the protocol ceiling on the
-    handover timer; ``manual_lease`` is the operator's lease once the channel
-    is held (it replaces the chunk lease in the delay).
+    The robot keeps moving while the operator responds. Braking and position uncertainty consume
+    part of the clearance. Compare response plus console transport with ``result.deadline``. If
+    the robot must check the command before braking, use ``result.deadline_after_admission``
+    instead. A negative ``result.time_left_after_admission`` means the command arrives too late.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.TakeoverBudgetModel.solve``.
+    Equation: divide spare stopping distance by approach speed. Subtract the time to admit
+    the command if the robot must check it before braking.
 
-    Assumptions: Inputs are routed to ``TakeoverBudgetModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Speed holds until the stop starts.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: A distribution of human response times.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to TakeoverBudgetModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``TakeoverBudgetModel`` computes the takeover deadline in ms.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseInLoopTakeoverAtAisleSpeed
     >>> value = case.result.deadline
     >>> print(f"{value:.3g~}")
-    101 ms"""
+    101 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    speed: Quantity
+    speed: Quantity  # approach speed in m/s
     takeover: Quantity  # T_Sigma: human response + console transport
-    configured_timeout: Optional[Quantity] = None
-    manual_lease: Optional[Quantity] = None
+    configured_timeout: Optional[Quantity] = None  # protocol limit on operator wait (ms)
+    manual_lease: Optional[Quantity] = None  # duration of manual command authority (ms)
 
     @property
     def result(self):
-        """Evaluate the stated takeover budget case through ``TakeoverBudgetModel.solve``; returns its typed result and quantity units.
+        """Time available for takeover in ms, with and without command checks.
 
-        Calculation: ``mlsysim.solvers.TakeoverBudgetModel.solve``."""
+        Equation: the takeover deadline equals spare distance after the machine stop divided by
+        speed.
+        """
         from ...solvers import TakeoverBudgetModel
 
         s = self.site
@@ -75,41 +80,47 @@ class TakeoverBudgetScenario(BaseScenario):
 
 
 class TakeoverCeilingLadderScenario(BaseScenario):
-    """One takeover budget per sourced human response, each plus the same console ``transport``.
+    """Operators respond at different speeds over the same console link.
+
+    A slower operator needs more room even if the link is fast. Changing the operator leaves the
+    machine's stopping budget intact. Each entry in ``result.rows`` shows how much time remains
+    for that response.
 
     Notes
     -----
-    Equation: The calculation members below define ``result``.
+    Equation: each wait equals human response time plus transport time.
 
-    Assumptions: The same machine budget is recomputed for each supplied human-response time plus fixed transport.
+    Assumptions: The same machine budget is recomputed for each supplied human-response time
+    plus the same transport delay.
 
     Excludes: A human-response distribution or a safety certification.
 
     References
     ----------
-    Derivation: One takeover budget per sourced human response, each plus the same console ``transport``. Each member records the corresponding algebra or named physics function.
+    Derivation: ``TakeoverBudgetModel`` computes takeover budgets by response label, with
+    deadlines in ms.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseTakeoverCeilingLadder
     >>> value = case.result.rows['mhp'].deadline
     >>> print(f"{value:.3g~}")
-    101 ms"""
+    101 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    base: TakeoverBudgetScenario
-    transport: Quantity
+    base: TakeoverBudgetScenario  # machine stop shared by all response cases
+    transport: Quantity  # console transport delay (ms)
     responses: Dict[str, Quantity]  # key -> human response, in ladder order
 
     @property
     def result(self):
-        """Return a typed ladder of takeover budgets, adding transport to each supplied human-response duration.
+        """Takeover budgets by response label, with deadlines in ms.
 
-        Equation: ``TakeoverLadderResult(transport=transport, human=dict(responses), rows=rows)``."""
+        Equation: each wait equals human response time plus transport time.
+        """
         from ...results import TakeoverLadderResult
 
         rows = {k: self.base.variant(takeover=(t + self.transport).to("ms")).result for k, t in self.responses.items()}
@@ -117,46 +128,49 @@ class TakeoverCeilingLadderScenario(BaseScenario):
 
 
 class BrakingBlendScenario(BaseScenario):
-    """A bumpless transfer into braking on a site's base at ``speed``, and an arm joint's blend.
+    """A robot eases into braking to limit how fast acceleration changes.
 
-    The site supplies the braking deceleration, the resident stop's jerk
-    bound, and the permission tick; the arm blend takes a torque change under
-    a torque-rate ceiling.
+    A gentler ramp spends more time near cruising speed. The arm faces a related limit on how
+    fast its motor can change torque. Compare ``result.blended_stop`` with the distance for
+    immediate braking.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.BrakingBlendModel.solve``.
+    Equation: multiply the peak slope of the normalized quintic smoothstep by full deceleration
+    and divide by the jerk limit. Integrate the ramp to get travel and exit speed, then add the
+    distance needed to stop at full deceleration from that speed.
 
-    Assumptions: Inputs are routed to ``BrakingBlendModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The smooth ramp reaches full braking before the machine stops.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Motor heating and tire slip.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to BrakingBlendModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``BrakingBlendModel`` computes the blended stopping distance in meters.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseTakeoverBrakingBlend
     >>> value = case.result.blended_stop
     >>> print(f"{value:.3g~}")
-    0.328 m"""
+    0.328 m
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    speed: Quantity
-    torque_change: Optional[Quantity] = None
-    torque_rate_limit: Optional[Quantity] = None
+    speed: Quantity  # approach speed in m/s
+    torque_change: Optional[Quantity] = None  # joint torque step (N m)
+    torque_rate_limit: Optional[Quantity] = None  # allowed torque change per second (N m/s)
 
     @property
     def result(self):
-        """Evaluate the stated braking blend case through ``BrakingBlendModel.solve``; returns its typed result and quantity units.
+        """The blended stopping distance in meters.
 
-        Calculation: ``mlsysim.solvers.BrakingBlendModel.solve``."""
+        Equation: add travel during the smooth ramp to braking travel at full deceleration. Only
+        the reserved time rounds up to whole ticks.
+        """
         from ...solvers import BrakingBlendModel
 
         s = self.site
@@ -171,48 +185,49 @@ class BrakingBlendScenario(BaseScenario):
 
 
 class CommandAuthenticationScenario(BaseScenario):
-    """Remote commands authenticated on a machine's permission processor, priced against a takeover budget.
+    """A robot checks a remote command before acting on it.
 
-    ``budget`` gives the speed, the partial spare, and the fallback deadline
-    before and after the dispatch-to-admission allocation; the processor clock
-    turns published cycle counts into time.
+    The processor spends part of the takeover window checking authenticity. A command can pass
+    that check and still be too old to use. ``result.verify_time`` measures the delay for a
+    signature check.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.CommandAuthenticationModel.solve``.
+    Equation: verification time equals verification cycles divided by clock frequency.
 
-    Assumptions: Inputs are routed to ``CommandAuthenticationModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Each check runs at the stated clock rate.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Interrupts and network retries.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to CommandAuthenticationModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``CommandAuthenticationModel`` computes verification time in ms and travel
+    during the check.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseRemoteCommandAuthentication
     >>> value = case.result.verify_time
     >>> print(f"{value:.3g~}")
-    1.8 ms"""
+    1.8 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    budget: TakeoverBudgetScenario
-    clock: Quantity
-    verify_cycles: float
-    mac_block_cycles: float
-    mac_blocks: int
-    freshness_window: Quantity
+    budget: TakeoverBudgetScenario  # stop and response limits for this command
+    clock: Quantity  # verifier cycles per second
+    verify_cycles: float  # cycles per signature
+    mac_block_cycles: float  # cycles per message authentication code block
+    mac_blocks: int  # blocks per command
+    freshness_window: Quantity  # oldest accepted command age (ms)
 
     @property
     def result(self):
-        """Evaluate the stated command authentication case through ``CommandAuthenticationModel.solve``; returns its typed result and quantity units.
+        """Verification time in ms and travel during the check.
 
-        Calculation: ``mlsysim.solvers.CommandAuthenticationModel.solve``."""
+        Equation: verification time equals verification cycles divided by clock frequency.
+        """
         from ...solvers import CommandAuthenticationModel
 
         b = self.budget.result
@@ -230,13 +245,16 @@ class CommandAuthenticationScenario(BaseScenario):
 
 
 class DecisionChainScenario(BaseScenario):
-    """``links`` independently kept decision records behind one admitted action, each retrievable
-    with probability p; the whole chain resolves with p^links for each p in ``link_probabilities``.
+    """An investigator needs every record behind a robot action.
+
+    A missing record breaks the chain. Even reliable storage gives fewer complete histories as
+    the chain grows. ``completeness_by_link`` gives the probability of a complete history at
+    each reliability level.
 
     Notes
     -----
-    Equation: Complete-chain probability is the product of the same per-link retrievability
-    probability across links.
+    Equation: the chance of recovering every record is the per-record probability raised to the
+    number of links.
 
     Assumptions: Every required record must resolve, with independent identically likely
     retrieval outcomes.
@@ -245,10 +263,8 @@ class DecisionChainScenario(BaseScenario):
 
     References
     ----------
-    Derivation: the scenario composes
-    ``mlsysim.physics.statistics.calc_conjunctive_confidence``. Their contracts supply the
-    underlying equations; property equations show the remaining unit conversions and
-    accounting.
+    Derivation: ``completeness_by_link`` follows from multiplication of independent
+    probabilities.
 
     Examples
     --------
@@ -261,14 +277,14 @@ class DecisionChainScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    links: int
-    link_probabilities: Tuple[float, ...]
+    links: int  # required records per decision
+    link_probabilities: Tuple[float, ...]  # candidate retrieval probabilities per record
 
     def completeness(self, p: float) -> float:
         """Probability that all ``links`` are retrievable when each independently resolves with
         probability ``p``.
 
-        Equation: ``calc_conjunctive_confidence([p] * links)``.
+        Equation: per-link probability raised to the link count.
         """
         from ....physics.statistics import calc_conjunctive_confidence
 
@@ -278,31 +294,32 @@ class DecisionChainScenario(BaseScenario):
     def completeness_by_link(self) -> Dict[float, float]:
         """Map each declared per-link probability to its complete-chain probability.
 
-        Equation: ``{p: completeness(p) for p in link_probabilities}``.
+        Equation: evaluate the chain probability at each supplied probability.
         """
         return {p: self.completeness(p) for p in self.link_probabilities}
 
 
 class OversightTimeScenario(BaseScenario):
-    """A person asked to act through ``budget`` (a TakeoverBudgetScenario) against the time the
-    hazard at its site leaves: the clear distance at the request speed.
+    """A person must intervene before a moving robot reaches a hazard.
+
+    The robot travels while the person decides. Even a response within the travel window can
+    leave too little room to brake. Use ``takeover_over_window`` to find the fraction of the
+    window spent waiting.
 
     Notes
     -----
-    Equation: The hazard window is clear distance/speed; takeover exposure compares the
-    supplied takeover duration and solver travel with that window.
+    Equation: divide takeover time by clear distance divided by speed.
 
     Assumptions: Speed is constant while the hazard window is counted, and the nested budget
     supplies its own reaction and braking assumptions.
 
-    Excludes: A certification of human response performance, obstacle motion, and
-    uncertainty in the declared clearance.
+    Excludes: A certification of human response performance, obstacle motion, and uncertainty in
+    the declared clearance.
 
     References
     ----------
-    Derivation: The hazard window is clear distance/speed; takeover exposure compares the
-    supplied takeover duration and solver travel with that window. This is declared scenario
-    accounting rather than a fitted empirical law.
+    Derivation: ``takeover_over_window`` follows from constant-speed travel through the
+    available clearance.
 
     Examples
     --------
@@ -321,15 +338,15 @@ class OversightTimeScenario(BaseScenario):
     def hazard_window(self) -> Quantity:
         """Seconds until the machine traverses the clear distance at its current constant speed.
 
-        Equation: ``(budget.site.d_clear / budget.speed).to('s')``.
+        Equation: clear distance / speed.
         """
         return (self.budget.site.d_clear / self.budget.speed).to("s")
 
     @property
     def takeover_travel(self) -> Quantity:
-        """Travel in meters reported by the takeover budget's underlying solver.
+        """Distance in meters traveled while waiting for the operator.
 
-        Equation: ``budget.result.takeover_travel.to('m')``.
+        Equation: speed × takeover duration.
         """
         return self.budget.result.takeover_travel.to("m")
 
@@ -337,31 +354,34 @@ class OversightTimeScenario(BaseScenario):
     def takeover_over_window(self) -> float:
         """Takeover duration divided by the available hazard window, dimensionless.
 
-        Equation: ``(budget.takeover / hazard_window).to('').magnitude``.
+        Equation: takeover duration / hazard window.
         """
         return (self.budget.takeover / self.hazard_window).to("").magnitude
 
 
 class SupervisorQueueScenario(BaseScenario):
-    """One remote assistant serving ``machines``, each asking for help at ``request_rate``, each
-    request holding the assistant for ``service_time``; ``utilization_cap`` sizes the largest fleet.
+    """A fleet shares a remote assistant.
+
+    Requests can overlap even when the assistant has time to handle the average load. Waiting
+    grows rapidly as the busy fraction approaches capacity. Use ``max_machines`` to impose a
+    utilization cap. The wait times in ``result`` separate queueing from service.
 
     Notes
     -----
-    Equation: SupervisorQueueModel composes machine arrival rates and service time; the
-    fleet ceiling floors ``utilization_cap/(request_rate*service_time)``.
+    Equation: utilization ρ equals the fleet request rate times mean service time. Mean wait
+    equals mean service time times ρ / (1 − ρ). A burst takes longer to clear as spare capacity
+    shrinks.
 
-    Assumptions: Arrivals are stationary and service time is a mean; a fleet ceiling
-    requires a non-null utilization cap.
+    Assumptions: Machines send independent Poisson requests to one assistant. Service times are
+    independent and exponentially distributed. Utilization must be positive and below capacity.
 
     Excludes: Shift scheduling, vacations, correlated fleet incidents, and guaranteed tail
     response times.
 
     References
     ----------
-    Derivation: the scenario composes ``mlsysim.solvers.SupervisorQueueModel``. Their
-    contracts supply the underlying equations; property equations show the remaining unit
-    conversions and accounting.
+    Derivation: ``SupervisorQueueModel`` computes assistant utilization and wait times in
+    seconds.
 
     Examples
     --------
@@ -375,16 +395,16 @@ class SupervisorQueueScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     request_rate: Quantity  # requests per machine per operating hour
-    service_time: Quantity
-    machines: int
-    utilization_cap: Optional[float] = None
+    service_time: Quantity  # mean time occupied per request (s)
+    machines: int  # robots sharing the operator
+    utilization_cap: Optional[float] = None  # maximum busy fraction
 
     @property
     def result(self):
-        """Queue result from ``SupervisorQueueModel.solve`` with per-machine arrivals, service
-        duration, and fleet size.
+        """Assistant utilization and wait times in seconds.
 
-        Equation: ``SupervisorQueueModel().solve(request_rate, service_time, machines)``.
+        Equation: multiply requests per machine per second by machine count and mean service
+        seconds to get ρ. Mean queue wait is ρ / (1 − ρ) times mean service time.
         """
         from ...solvers import SupervisorQueueModel
 
@@ -392,38 +412,39 @@ class SupervisorQueueScenario(BaseScenario):
 
     @property
     def max_machines(self) -> int:
-        """Integer fleet ceiling obtained by dividing the utilization cap by per-machine service
-        demand.
+        """Largest whole fleet within the utilization cap, in machines.
 
-        Equation: ``_math.floor(utilization_cap / (request_rate *
-        service_time).to('').magnitude)``.
+        Equation: round down the utilization cap divided by the load per machine. Choose a cap
+        below full utilization so the assistant can clear a backlog.
         """
         if self.utilization_cap is None:
             raise ValueError("utilization_cap is required to compute max_machines.")
-        return _math.floor(self.utilization_cap / (self.request_rate * self.service_time).to("").magnitude)
+        return floor_count(self.utilization_cap / (self.request_rate * self.service_time).to("").magnitude)
 
 
 class DetectionShortfallScenario(BaseScenario):
-    """``site.machine`` at ``speed`` with a stop sized for a group detected in ``reference`` of
-    frames, met by ``groups`` detected less often; misses allowed in every frame with probability
-    ``all_miss_probability``, frames independent.
+    """A camera misses some people more often than others.
+
+    To reach the same chance of detection the robot may need extra frames. Each extra frame
+    costs braking distance even though the brakes work equally well. Compare each group's impact
+    energy in ``result`` at the reference stopping point.
 
     Notes
     -----
-    Equation: Camera frame period is reciprocal frame rate; DetectionShortfallModel converts
-    independent miss streaks into stopping delay and exposure.
+    Equation: speed times extra frames divided by frame rate gives lost braking distance. Each
+    lost meter leaves more kinetic energy at the reference stop. Multiply mass by deceleration
+    and lost distance, capping that distance at the original braking travel.
 
-    Assumptions: The supplied group detection rates are per-frame probabilities and frame
-    misses are independent.
+    Assumptions: Each frame is an independent trial with a constant detection probability for
+    each group. No group may exceed the reference probability. Braking deceleration is constant.
 
     Excludes: Correlated detection failures, fitted group error rates, and a physical safety
     guarantee.
 
     References
     ----------
-    Derivation: the scenario composes ``mlsysim.solvers.DetectionShortfallModel``. Their
-    contracts supply the underlying equations; property equations show the remaining unit
-    conversions and accounting.
+    Derivation: ``DetectionShortfallModel`` computes lost distance in meters and impact energy
+    in joules.
 
     Examples
     --------
@@ -437,26 +458,25 @@ class DetectionShortfallScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    speed: Quantity
-    all_miss_probability: float
-    reference: float
-    groups: Tuple[float, ...]
+    speed: Quantity  # approach speed in m/s
+    all_miss_probability: float  # allowed probability of missing every frame
+    reference: float  # reference detection probability per frame
+    groups: Tuple[float, ...]  # per-frame detection probabilities by group
 
     @property
     def frame_period(self) -> Quantity:
         """Camera frame interval in milliseconds, reciprocal of its registered frame rate.
 
-        Equation: ``(1 / site.machine.nav_camera.frame_rate).to('ms')``.
+        Equation: reciprocal of the camera frame rate.
         """
         return (1 / self.site.machine.nav_camera.frame_rate).to("ms")
 
     @property
     def result(self):
-        """Stopping and exposure result from ``DetectionShortfallModel.solve`` using the site's
-        delay and brake budget.
+        """Lost braking distance in meters and residual impact energy in joules.
 
-        Equation: ``DetectionShortfallModel().solve(speed, frame_period, s.a_brake,
-        s.machine.loaded_mass, all_miss_probability, reference, groups, delay=s.tau_delay)``.
+        Equation: impact energy equals mass times deceleration times the smaller of lost
+        distance and full braking distance.
         """
         from ...solvers import DetectionShortfallModel
 
@@ -474,28 +494,25 @@ class DetectionShortfallScenario(BaseScenario):
 
 
 class SubgroupSampleScenario(BaseScenario):
-    """An evaluation set of ``total`` people with a group of ``small_share``, both detected at
-    ``recall``: exact intervals for each group, and the people per group a two-sided test at
-    ``significance`` with ``power`` needs to tell ``rate_a`` from ``rate_b``.
+    """A detector has the same recall in groups of unequal size.
+
+    The smaller sample leaves more uncertainty about recall. Detecting a difference between
+    rates is a separate calculation in ``per_group_needed``. Compare groups using
+    ``width_ratio``, the relative uncertainty.
 
     Notes
     -----
-    Equation: Group counts are rounded shares of total; recall intervals use exact binomial
-    tails, while group-size planning uses a pooled normal approximation.
+    Equation: divide the smaller group's interval width by the larger group's width.
 
-    Assumptions: People are independent Bernoulli observations; assumed recall is converted
-    to an integer success count by rounding.
+    Assumptions: People are independent Bernoulli observations. Assumed recall is converted to
+    an integer success count by rounding.
 
     Excludes: A study-design correction for correlated people, repeated measurements, or
     multiple subgroup comparisons.
 
     References
     ----------
-    Derivation: the scenario composes
-    ``mlsysim.physics.statistics.calc_clopper_pearson_interval``,
-    ``mlsysim.physics.statistics.calc_two_proportion_sample_size``. Their contracts supply
-    the underlying equations; property equations show the remaining unit conversions and
-    accounting.
+    Derivation: ``width_ratio`` follows from Clopper-Pearson binomial intervals.
 
     Examples
     --------
@@ -508,20 +525,20 @@ class SubgroupSampleScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    total: int
-    small_share: float
-    recall: float
-    rate_a: float
-    rate_b: float
-    significance: float
-    power: float
-    confidence: float = 0.95
+    total: int  # people in the evaluation
+    small_share: float  # fraction in the smaller group
+    recall: float  # assumed detection probability in both groups
+    rate_a: float  # first recall for sample planning
+    rate_b: float  # second recall for sample planning
+    significance: float  # two-sided false positive probability
+    power: float  # probability of detecting the planned gap
+    confidence: float = 0.95  # confidence level as a fraction
 
     @property
     def small(self) -> int:
         """Rounded people count in the smaller subgroup, from total count times subgroup share.
 
-        Equation: ``round(total * small_share)``.
+        Equation: round the product of population and small-group fraction.
         """
         return round(self.total * self.small_share)
 
@@ -529,7 +546,7 @@ class SubgroupSampleScenario(BaseScenario):
     def large(self) -> int:
         """Remaining people after subtracting the rounded smaller subgroup count.
 
-        Equation: ``total - small``.
+        Equation: population minus smaller group.
         """
         return self.total - self.small
 
@@ -537,7 +554,8 @@ class SubgroupSampleScenario(BaseScenario):
         """Clopper-Pearson recall interval for ``n`` observations and a rounded assumed success
         count.
 
-        Equation: ``calc_clopper_pearson_interval(round(recall * n), n, confidence)``.
+        Equation: use Clopper-Pearson limits with successes rounded from recall times sample
+        size.
         """
         from ....physics.statistics import calc_clopper_pearson_interval
 
@@ -547,7 +565,7 @@ class SubgroupSampleScenario(BaseScenario):
     def small_interval(self):
         """Dimensionless exact binomial recall interval for the smaller group.
 
-        Equation: ``interval(small)``.
+        Equation: use the smaller count as the binomial trial count.
         """
         return self.interval(self.small)
 
@@ -555,7 +573,7 @@ class SubgroupSampleScenario(BaseScenario):
     def large_interval(self):
         """Dimensionless exact binomial recall interval for the larger group.
 
-        Equation: ``interval(large)``.
+        Equation: use the larger count as the binomial trial count.
         """
         return self.interval(self.large)
 
@@ -563,20 +581,19 @@ class SubgroupSampleScenario(BaseScenario):
     def width_ratio(self) -> float:
         """Small-group interval width divided by large-group width, dimensionless.
 
-        Equation: ``(b - a) / (d - c)``.
+        Equation: small-group interval width / large-group interval width.
         """
         (a, b), (c, d) = self.small_interval, self.large_interval
         return (b - a) / (d - c)
 
     @property
     def per_group_needed(self) -> int:
-        """Ceiling of the pooled two-proportion planning approximation at the declared significance
-        and power.
+        """People needed in each group to detect the proposed recall difference.
 
-        Equation: ``_math.ceil(calc_two_proportion_sample_size(lo, hi - lo, float(norm.ppf(1 -
-        significance / 2)), float(norm.ppf(power)), pooled=True))``.
+        Equation: round up the pooled two-proportion sample size for the absolute rate gap at
+        the requested power and two-sided significance.
         """
-        from scipy.stats import norm
+        norm = import_scipy("stats").norm
         from ....physics.statistics import calc_two_proportion_sample_size
 
         lo, hi = sorted((self.rate_a, self.rate_b))
@@ -590,19 +607,22 @@ class SubgroupSampleScenario(BaseScenario):
     def share_needed(self) -> float:
         """Required per-group sample count as a fraction of the current total evaluation count.
 
-        Equation: ``per_group_needed / total``.
+        Equation: people needed per group / current population.
         """
         return self.per_group_needed / self.total
 
 
 class ExposureConcentrationScenario(BaseScenario):
-    """``encounter_share`` of a site's machine-person encounters fall on ``user_share`` of its people:
-    their per-person exposure against the site average, and everyone else's.
+    """Some workers meet the robot more often than their coworkers.
+
+    A site average hides how often each person encounters the machine. The group with the most
+    encounters need not have the highest exposure per person. ``concentration`` expresses the
+    group average relative to the site average.
 
     Notes
     -----
-    Equation: Selected-group exposure is encounter_share/user_share; other-group exposure
-    uses the complementary shares.
+    Equation: relative exposure equals the group's share of encounters divided by its share of
+    people.
 
     Assumptions: Population and encounter shares describe the same exposure period, with
     user_share between zero and one.
@@ -612,9 +632,7 @@ class ExposureConcentrationScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Selected-group exposure is encounter_share/user_share; other-group exposure
-    uses the complementary shares. This is declared scenario accounting rather than a fitted
-    empirical law.
+    Derivation: ``concentration`` follows from encounters per person in each population.
 
     Examples
     --------
@@ -627,14 +645,14 @@ class ExposureConcentrationScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    encounter_share: float
-    user_share: float
+    encounter_share: float  # fraction of encounters involving the group
+    user_share: float  # fraction of people in the group
 
     @property
     def concentration(self) -> float:
         """Encounter exposure per member of the selected group relative to the population mean.
 
-        Equation: ``encounter_share / user_share``.
+        Equation: group encounter fraction / group population fraction.
         """
         return self.encounter_share / self.user_share
 
@@ -642,30 +660,30 @@ class ExposureConcentrationScenario(BaseScenario):
     def rest_ratio(self) -> float:
         """Encounter exposure per person outside the group relative to the population mean.
 
-        Equation: ``(1 - encounter_share) / (1 - user_share)``.
+        Equation: remaining encounter fraction / remaining population fraction.
         """
         return (1 - self.encounter_share) / (1 - self.user_share)
 
 
 class EventRetentionScenario(BaseScenario):
-    """Event-triggered retention: ``pre_trigger`` before and ``post_trigger`` after each of
-    ``events_per_day`` events, against keeping the whole ``operating_day``.
+    """A recorder keeps clips around events instead of the whole shift.
+
+    Longer clips preserve context at the cost of storage. Each clip counts its full duration, so
+    overlapping clips can make ``kept_share`` exceed one even when the recorder misses parts of
+    the shift.
 
     Notes
     -----
-    Equation: Retained duration equals ``events_per_day*(pre_trigger+post_trigger)``; its share
-    divides by operating-day duration.
+    Equation: divide event count times clip length by shift duration.
 
     Assumptions: Every event creates a distinct counted retention window of the same length.
 
-    Excludes: Merging overlapping windows, encoding overhead, and daily retention capped to
-    the operating day.
+    Excludes: Merging overlapping windows, encoding overhead, and daily retention capped to the
+    operating day.
 
     References
     ----------
-    Derivation: Retained duration equals ``events_per_day*(pre_trigger+post_trigger)``; its
-    share divides by operating-day duration. This is declared scenario accounting rather
-    than a fitted empirical law.
+    Derivation: ``kept_share`` follows from the sum of the individual clip lengths.
 
     Examples
     --------
@@ -678,16 +696,16 @@ class EventRetentionScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    pre_trigger: Quantity
-    post_trigger: Quantity
+    pre_trigger: Quantity  # seconds kept before each event
+    post_trigger: Quantity  # seconds kept after each event
     events_per_day: int
-    operating_day: Quantity
+    operating_day: Quantity  # duration of a shift (hours)
 
     @property
     def window(self) -> Quantity:
         """Seconds retained around each event, adding pre-trigger and post-trigger duration.
 
-        Equation: ``(pre_trigger + post_trigger).to('s')``.
+        Equation: time before trigger plus time after trigger.
         """
         return (self.pre_trigger + self.post_trigger).to("s")
 
@@ -696,7 +714,7 @@ class EventRetentionScenario(BaseScenario):
         """Daily retained minutes, counting each event window independently even if windows
         overlap.
 
-        Equation: ``(events_per_day * window).to('minute')``.
+        Equation: events per day × window length.
         """
         return (self.events_per_day * self.window).to("minute")
 
@@ -704,7 +722,7 @@ class EventRetentionScenario(BaseScenario):
     def kept_share(self) -> float:
         """Retained event-window time divided by operating-day duration, dimensionless.
 
-        Equation: ``(kept_per_day / operating_day).to('').magnitude``.
+        Equation: retained time / operating time.
         """
         return (self.kept_per_day / self.operating_day).to("").magnitude
 
@@ -713,6 +731,6 @@ class EventRetentionScenario(BaseScenario):
         """Continuous-retention duration divided by event-retention duration, requiring nonzero
         retained time.
 
-        Equation: ``1 / kept_share``.
+        Equation: operating time / retained time.
         """
         return 1 / self.kept_share

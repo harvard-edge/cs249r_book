@@ -21,7 +21,7 @@ SmartDoorbell = Scenario(
     sla_latency=Q_("200 ms"),
     power_budget=Q_("100 mW"),
     # evaluate() defaults to FP16, which the ESP32-S3 has no rate for; it runs
-    # at the registered FP32 rate (2026-12-20, made explicit).
+    # at the registered FP32 rate.
     rate_substitution="fp32",
 )
 
@@ -74,7 +74,7 @@ MobileHealth = Scenario(
 )
 
 
-# Added 2026-09-28. Federated on-device vision (the book's "Archetype C"):
+# Federated on-device vision:
 # MobileNet trained/served locally on smartphone-class devices. The
 # sustained power budget is the registry's 3 W upper sustained anchor; the
 # burst ceiling stays at ReferenceStats.MobilePower.MobileMlBurstHigh.
@@ -127,15 +127,13 @@ FrontierTraining = Scenario(
 )
 
 
-# Added 2026-09-28. The dense-LLM pretraining reference (the book's
-# "Archetype A"): GPT-3-class 175B pretrained with mixed-precision Adam on
+# Dense LLM pretraining: GPT-3-class 175B pretrained with mixed-precision Adam on
 # the 1,024-GPU reference cluster (128 DGX H100 nodes). No SLA: it is a
 # composition anchor. Byte policy: ReferenceStats.MixedPrecisionAdam.
-# NOTE: Training_1K.fabric is InfiniBand_HDR (vol1 reads it; unchanged),
-# while the book describes the reference cluster on NDR.
+# Training_1K.fabric uses InfiniBand_HDR. The communication budget assumes NDR.
 DenseLLMPretrainingReference = Scenario(
     name="Dense LLM Pretraining (175B, 1,024 H100)",
-    description="GPT-3-class dense transformer pretrained with mixed-precision Adam on the 1,024-GPU HDR cluster. Volume II uses NDR for its worked communication budget.",
+    description="GPT-3-class dense transformer pretrained with mixed-precision Adam on the 1,024-GPU HDR cluster. The example communication budget assumes NDR.",
     application="Dense LLM pretraining",
     workload=_Models.Language.GPT3,
     system=_Clusters.Training_1K,

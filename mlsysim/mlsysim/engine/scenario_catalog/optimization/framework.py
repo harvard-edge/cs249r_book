@@ -15,7 +15,7 @@ from ....core.units import BYTES_ADAM_MOMENTS as _BYTES_ADAM_MOMENTS
 from ..training.neural import ResNet50Fp32SgdMomentum
 
 
-# --- Framework execution: dispatch, fusion, compilation, saved state, copies (added 2026-10-20) ---
+# --- Framework execution: dispatch, fusion, compilation, saved state, copies ---
 Gpt2XlFp16DecodeOnH100 = _st.DecodeScenario(
     name="GPT-2 XL batch-one decode step on one H100, FP16",
     description="Every FP16 weight read once from HBM for each generated token.",

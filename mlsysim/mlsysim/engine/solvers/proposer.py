@@ -1,11 +1,13 @@
-"""Learned-proposer solvers: what one fresh evaluation costs, and how long its evidence lasts.
+"""How long a robot waits for a new action and how far the target can move meanwhile.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The equations live in
-``physics.transformer`` (the roofline latency of one vision-language-action
-evaluation) and ``physics.robotics`` (chunk streaming, the renewal schedule,
-the tracked evidence horizon); these models compose them for one stated
-machine or situation (added 2026-10-20).
+Start with VlaEvaluationModel. A vision-language-action (VLA) model reads an observation and
+an instruction, then proposes actions. A chunk holds a sequence of commands the controller can
+play while the next proposal runs.
+
+DecoderFamiliesModel compares ways to produce that chunk. ProposerTrafficModel checks how much
+memory bandwidth repeated proposals use. EvidenceHorizonModel checks a different limit. The
+controller can still have commands left when the observation that justified them has gone
+stale.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from ...physics.robotics import (
 from ...physics.transformer import calc_transformer_prefill_flops, calc_vla_inference_latency
 from ...physics.memory import calc_kv_cache_size
 from .base import ForwardModel
+from mlsysim.core._rounding import exceeds
 
 
 def _ratio(a, b) -> float:
@@ -37,16 +40,26 @@ def _pure(q) -> float:
 
 
 class VlaEvaluationModel(ForwardModel):
-    """
-    One fresh evaluation of a decoder-only VLA backbone on one processor.
+    """Time to produce an action from an input sequence on one processor.
 
-    Wraps ``calc_vla_inference_latency`` (compute/memory bounds for prefill,
-    then ``action_tokens - 1`` decode passes, or one longer prefill
-    under parallel decoding) and adds the roofline coordinates of its two
-    phases: the ridge ``R_peak / BW_peak`` at the 16-bit rate, the prefill
-    intensity (linear FLOPs per weight byte, about S at 16-bit weights), and
-    the decode intensity (2 N FLOP per weight sweep per weight byte, 1 at
-    16-bit weights).
+    **The question.** Can the processor finish a fresh proposal before the next control update?
+
+    **Where the time goes.** Prefill processes the input together and produces the first action
+    token. Each later token depends on the last, so the processor reads the weights again. A
+    parallel decoder puts the action positions into the initial pass instead. Each pass takes as
+    long as the slower of arithmetic and reading weights.
+
+    The ridge is peak arithmetic rate divided by peak memory bandwidth. It tells how many
+    operations each byte must support to keep both busy at peak. The reported intensities count
+    linear work only. Prefill time also includes attention and uses the supplied utilization
+    factors.
+
+    **A worked case.** In the Jetson AGX Orin example below, prefill needs 5.98 ms of arithmetic
+    but 157.45 ms to read the weights. The first token completes the action, so the entire
+    evaluation takes 157.45 ms. Faster arithmetic alone would save no time.
+
+    **What it leaves out.** The image encoder runs outside this estimate. Long contexts also make
+    the omitted decode attention and cache reads more expensive.
     """
     requires = ("model", "processor")
     produces = VlaEvaluationResult
@@ -90,19 +103,24 @@ class VlaEvaluationModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.transformer.calc_vla_inference_latency : Compose compute and weight-traffic bounds for each pass.
-        mlsysim.physics.transformer.calc_transformer_prefill_flops : Count parameter-linear and attention prefill work.
+        mlsysim.physics.transformer.calc_vla_inference_latency
+            Compose compute and weight-traffic bounds for each pass.
+        mlsysim.physics.transformer.calc_transformer_prefill_flops
+            Count linear work here. Supplying layer geometry also adds attention.
 
         Notes
         -----
         Equation: weights = parameters * weight_bytes_per_param. Each pass takes
             max(compute_work / effective_compute, weights / effective_bandwidth).
             Serial decode repeats its pass action_tokens - 1 times; parallel decode
-            instead extends prefill to input_tokens + action_tokens. Prefill work
-            includes the helper's attention term, while reported prefill_intensity
-            intentionally uses only parameter-linear work.
+            instead extends prefill to input_tokens + action_tokens. Each token costs a multiply
+            and an add per parameter. In each layer, scoring token pairs and mixing values each
+            cost a multiply and an add per projected coordinate per pair. Parallel prefill counts
+            the full square of token pairs. Serial prefill counts half because tokens cannot see
+            future positions. ``prefill_intensity`` divides only the parameter work by weight
+            bytes.
         Assumptions: one full weight read per pass, compute/memory overlap within
-            a pass, fp16 arithmetic, and fixed caller-provided utilization factors.
+            a pass, fp16 arithmetic, and caller-provided utilization factors.
             The peak ridge uses peak rates, not efficiency-adjusted rates.
         Excludes: the vision encoder, decode attention and KV traffic, runtime
             workspaces, launch overhead, memory admission, and closed-loop dynamics.
@@ -128,6 +146,8 @@ class VlaEvaluationModel(ForwardModel):
         """
         if getattr(model, "kv_lora_rank", None) is not None or model.effective_compute_parameters != model.parameters:
             raise ValueError("VlaEvaluationModel requires a dense backbone with expanded key/value heads.")
+        # Attention operates on the concatenated heads, which can differ in width
+        # from the residual stream.
         projected_width = model.hidden_dim
         if getattr(model, "heads", None) is not None:
             if getattr(model, "qk_head_dim", None) not in (None, model.head_width):
@@ -172,16 +192,24 @@ class VlaEvaluationModel(ForwardModel):
 
 
 class DecoderFamiliesModel(ForwardModel):
-    """
-    One fresh H-step chunk from a VLA backbone, for each decoder family.
+    """Time to produce the same action chunk with different decoders.
 
-    Every family pays the backbone's prefill. Binned autoregressive decoding
-    emits ``horizon * action_dim`` tokens one sweep at a time; FAST emits
-    ``fast_tokens`` compressed tokens one at a time; a parallel head folds the
-    binned tokens into one longer prefill; a flow-matching expert runs
-    ``expert_steps`` refinement steps, each ``max(compute, (expert weights +
+    **The question.** How much time can a different action representation save?
+
+    A binned decoder emits a token for each action coordinate at each step. FAST compresses the
+    sequence to shorten the chain of dependent reads. A parallel head does more work during
+    prefill to avoid that chain. A flow-matching expert instead refines the whole chunk
+    repeatedly. Each refinement waits for arithmetic or for the expert weights and cached input
+    keys and values. Its time is ``max(compute, (expert weights +
     cached prefix KV) / B_sustained)`` (Black et al. 2024; Pertsch et al.
     2025; Kim, Finn and Liang 2025).
+
+    **A worked case.** In the example below, 6 binned tokens take 944.71 ms. FAST takes 629.80 ms
+    and the parallel head takes 157.45 ms. The parallel pass still finishes its arithmetic within
+    one weight read.
+
+    The expert reads a full-width cache on each pass. Sharing keys across heads can reduce that
+    cost. These times say nothing about which action succeeds.
     """
     requires = ("model", "processor")
     produces = DecoderFamiliesResult
@@ -196,7 +224,8 @@ class DecoderFamiliesModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Backbone with parameter count in param, layer count, and hidden width.
+            Dense backbone with expanded key and value heads. Query, key and value heads must have
+            equal widths.
         processor : HardwareNode
             Device with positive FP16 compute throughput and memory bandwidth.
             The hardware registry resolves the FP16 rate, including dense 16-bit
@@ -246,7 +275,7 @@ class DecoderFamiliesModel(ForwardModel):
             2 * layers * hidden_dim * kv_bytes_per_value * input_tokens.
             Expert total = backbone_prefill + expert_steps * expert_pass_time.
         Assumptions: shared backbone inputs and rates, full-width keys and values,
-            fixed token/refinement counts, and repeated prefix-cache reads per expert
+            specified token and refinement counts, and repeated prefix-cache reads per expert
             pass. Expert work uses parameter-linear FLOPs for each horizon position.
         Excludes: expert attention/activation traffic beyond the specified prefix
             reads, launch overhead, residency checks, and decoder-quality prediction.
@@ -255,7 +284,9 @@ class DecoderFamiliesModel(ForwardModel):
         ----------
         Derivation: count one key and one value at each layer/hidden coordinate for
             each prefix token; combine its byte transfer with an expert weight sweep.
-            The maximum of the computed resource times is the pass lower bound.
+            Each horizon position costs a multiply and an add per expert parameter. Even with
+            perfect overlap the pass must wait for both the arithmetic and the reads, so the
+            slower sets the lower bound.
             Decoder token counts and expert iterations are scenario inputs, not
             measured performance or equal-quality guarantees.
 
@@ -285,10 +316,12 @@ class DecoderFamiliesModel(ForwardModel):
         parallel = run(binned_tokens, parallel=True)
         prefill = run(1).t_total  # prefill only: the first token comes out of the prefill
         expert_weights = (expert_params * expert_bytes_per_param).to(ureg.MB)
+        # One hidden-width head represents all keys and values without head sharing.
         kv_per_token = calc_kv_cache_size(
             model.layers, 1, model.hidden_dim, 1, 1, kv_bytes_per_value
         ).to(ureg.MB)
         prefix_kv = (kv_per_token * input_tokens).to(ureg.MB)
+        # Each refinement reuses the prefix but still reads it from memory.
         step_bw = ((expert_weights + prefix_kv) / binned.sustained_bandwidth).to(ms)
         rate = processor.peak_for_precision("fp16") * compute_utilization
         step_compute = (2 * expert_params.to(ureg.param).magnitude * horizon * ureg.flop / rate).to(ms)
@@ -313,17 +346,21 @@ class DecoderFamiliesModel(ForwardModel):
 
 
 class ProposerTrafficModel(ForwardModel):
-    """
-    Weight traffic of a machine's two learned proposers on its shared memory bus.
+    """How much shared memory bandwidth the intent and chunk models consume.
 
-    The intent model's 16-bit sweep ``M / (B eta)`` bounds its fresh rate;
-    spread over a chunk of H setpoints it is ``t / H`` per setpoint
-    (``calc_action_chunk_streaming_amortization``). One sweep per setpoint at
-    the setpoint rate would demand ``f_setpoint M``; one per chunk divides that
-    by H. The deployed intent model sweeps its weights once during prefill
-    and once per subsequent decode step. A parallel head emits all tokens
-    during prefill. The chunk policy sweeps once per renewal. Their combined
-    weight traffic divided by sustained bandwidth gives their share of the bus.
+    **The question.** Can both models read their weights at the requested rates?
+
+    **The tradeoff.** A controller can issue commands faster than a large model can produce fresh
+    answers. Spreading a weight read across a chunk lowers the cost per command. The first command
+    still waits for the whole read.
+
+    Compare the hypothetical half-precision schedule at the command rate with one read per chunk.
+    For the deployed schedule, count prefill and every subsequent intent decode pass at the
+    deployed weight size. Add one chunk-model read per renewal and divide the combined byte rate
+    by sustained bandwidth.
+
+    **Where the estimate falls short.** Camera traffic and intermediate results also use the bus.
+    Even a modest average share can hide bursts when both models start together.
     """
     requires = ("machine",)
     produces = ProposerTrafficResult
@@ -352,7 +389,8 @@ class ProposerTrafficModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.robotics.calc_action_chunk_streaming_amortization : Divide sweep time among supplied chunk setpoints.
+        mlsysim.physics.robotics.calc_action_chunk_streaming_amortization
+            Divide sweep time among supplied chunk setpoints.
 
         Notes
         -----
@@ -362,9 +400,9 @@ class ProposerTrafficModel(ForwardModel):
             is chunk_weights * chunk_rate. Their sum divided by sustained_bandwidth
             is proposer_share. The single-sweep chunk comparison divides reference
             weight traffic at the setpoint rate by chunk_horizon.
-        Assumptions: a full intent-model weight sweep per backbone pass and a
-            full chunk-model sweep per renewal. The machine supplies deployed weight
-            precision and latency assumptions independently of the FP16 comparison.
+        Assumptions: Each intent pass reads all intent weights at the deployed precision from the
+        machine profile. Each renewal reads all chunk weights at the reference precision, so
+        changing that precision also changes deployed traffic.
         Excludes: KV/activation traffic, vision encoding, other bus clients, cache
             reuse, compute contention, scheduling jitter, and physical safety claims.
 
@@ -435,16 +473,21 @@ class ProposerTrafficModel(ForwardModel):
 
 
 class EvidenceHorizonModel(ForwardModel):
-    """
-    How long a chunk's evidence stays true for a tracked target, against its renewal schedule.
+    """How much time remains before a moving target invalidates a chunk.
 
-    Untracked, a target at speed ``v`` uses up the margin ``r_tol - e_0`` in
-    ``(r_tol - e_0) / v``. Tracked, only a residual acceleration remains, so
-    the evidence horizon is ``sqrt(2 (r_tol - e_0) / a_slip)``
-    (``calc_tracked_evidence_horizon``). The chunk policy's renewal schedule
-    (``calc_chunk_renewal_schedule``) gives the evidence age at replacement
-    (renewal period plus inference), the setpoints one renewal needs, and the
-    span one chunk supplies; drift over an age ``T`` is ``a_slip T^2 / 2``.
+    **The question.** Will the next chunk arrive while the current observation still supports the
+    motion?
+
+    Subtract the initial position error from the tolerance. Without tracking, motion consumes that
+    margin at the target speed. Tracking removes the estimated velocity. Residual acceleration
+    then builds up velocity error, so position error grows with the square of elapsed time.
+
+    **Two clocks.** The example below renews every 100 ms. Inference makes the observation 120 ms
+    old at replacement, when drift reaches 7.2 mm. Playing the entire 200 ms chunk would allow
+    20.0 mm of drift.
+
+    The fit test requires replacement before the tracked deadline. Check the supply of commands
+    separately. A missed renewal can exhaust the chunk even while the observation remains useful.
     """
     requires = (
         "tolerance", "initial_error", "target_speed", "slip_acceleration",
@@ -491,8 +534,10 @@ class EvidenceHorizonModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.physics.robotics.calc_tracked_evidence_horizon : Solve the constant-acceleration error horizon.
-        mlsysim.physics.robotics.calc_chunk_renewal_schedule : Account for renewal alignment and replacement age.
+        mlsysim.physics.robotics.calc_tracked_evidence_horizon
+            Solve the constant-acceleration error horizon.
+        mlsysim.physics.robotics.calc_chunk_renewal_schedule
+            Account for renewal alignment and replacement age.
 
         Notes
         -----
@@ -540,7 +585,7 @@ class EvidenceHorizonModel(ForwardModel):
             age_at_replacement=age,
             drift_at_replacement=drift_age,
             horizon_spare=(horizon - age).to(ms),
-            fits=age < horizon,
+            fits=exceeds(horizon, age),
             min_supply_setpoints=sched["min_supply_setpoints"],
             chunk_span=span,
             drift_at_chunk_end=drift_span,

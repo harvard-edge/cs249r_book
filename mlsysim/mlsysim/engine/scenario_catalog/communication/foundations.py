@@ -27,8 +27,8 @@ BufferTransfer10GB = _st.TransferScenario(
 
 Gpt3TensorParallelStepDgxH100 = _st.TensorParallelScenario(
     name="175B tensor-parallel step inside one DGX H100",
-    description="GPT-3 175B split eight ways inside one DGX H100 node; one activation "
-    "AllReduce per layer per pass over NVLink; 200 ms of compute is a stated input.",
+    description="GPT-3 175B split eight ways inside one DGX H100 node; two activation "
+    "AllReduces per layer per pass over NVLink; 200 ms of compute is a stated input.",
     workload=_Models.Language.GPT3,
     tp_size=_Nodes.DGX_H100.accelerators_per_node,
     microbatch=4,  # scenario assumption: sequences per microbatch

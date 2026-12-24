@@ -1,0 +1,207 @@
+---
+title: "Size a serving deployment"
+subtitle: "How many GPUs do I need for this much traffic?"
+description: "Turn a request rate, prompt length, reply length, and deadline into a number of accelerators, and check the estimate against your own server."
+execute:
+  warning: false
+include-in-header:
+  - text: |
+      <style>.cell:has(.sourceCode.hidden) .code-copy-button { display: none; }</style>
+---
+
+You run a language model behind an API. You know roughly how many requests arrive, how long the prompts and replies are, and how long a user will wait. This page turns those four facts into a number of GPUs, shows which of them matters most, and explains how to check the answer against a real server.
+
+```{python}
+#| label: setup
+#| include: false
+import mlsysim
+from mlsysim import Hardware, Models
+from mlsysim.solvers import ServingCapacityModel, ServingModel, TailLatencyModel
+
+model = Models.Language.Llama3_8B
+prompt, reply, rate, deadline = 1500, 300, 20, 10
+
+
+def plan_for(gpu, prompt=prompt, reply=reply, rate=rate, deadline=deadline, **options):
+    return ServingCapacityModel().solve(
+        model, gpu, qps=rate, target_p99_latency_ms=1000 * deadline,
+        max_seq_len=prompt + reply, output_tokens=reply, max_batch_size=64, **options,
+    )
+
+
+def s(quantity):
+    return quantity.m_as("s")
+```
+
+## Describe the load
+
+The example is `{python} model.name` with prompts of `{python} f"{prompt:,}"` tokens, replies of `{python} reply` tokens, and `{python} rate` requests per second at the busiest time of day. A user should wait at most `{python} deadline` seconds, and we accept missing that for one request in a hundred. That is a P99 target.
+
+```{python}
+#| label: size-it
+from mlsysim import Hardware, Models
+from mlsysim.solvers import ServingCapacityModel
+
+plan = ServingCapacityModel().solve(
+    model=Models.Language.Llama3_8B,
+    hardware=Hardware.Cloud.H100,
+    qps=20,                        # requests per second, at the peak
+    target_p99_latency_ms=10_000,  # 99 in 100 finish within 10 s
+    max_seq_len=1_800,             # prompt plus reply, in tokens
+    output_tokens=300,             # the reply alone
+    max_batch_size=64,             # most requests running at once
+)
+print(f"GPUs needed:     {plan.required_replicas}")
+print(f"Requests at once: {plan.active_batch_size} on each GPU")
+print(f"P99 latency:     {plan.estimated_p99_latency.to('s'):~.1f}")
+print(f"Utilization:     {plan.utilization:.0%}")
+```
+
+## See where the time goes
+
+A request spends its time in three places.
+
+```{python}
+#| label: where-time-goes
+#| echo: false
+#| output: asis
+decode = plan.base_request_latency - plan.ttft
+print("| Stage | Time | What sets it |")
+print("|:--|--:|:--|")
+print(f"| Waiting in line (P99) | {s(plan.queue_wait_p99):.1f} s | How busy the GPUs are |")
+print(f"| Reading the prompts of the batch | {s(plan.ttft):.1f} s | Arithmetic: prompt length and batch size |")
+print(f"| Writing the reply | {s(decode):.1f} s | Memory bandwidth: reply length |")
+print(f"| **Total** | **{s(plan.estimated_p99_latency):.1f} s** | |")
+print("\n: {tbl-colwidths=\"[38,16,46]\"}")
+```
+
+Adding GPUs shortens the line and does nothing for the other two rows. If reading and writing alone exceed the deadline, no number of GPUs will meet it. You need a smaller batch, a shorter prompt, or a faster chip.
+
+## Try your own load
+
+Set the controls to your traffic. Each bar is the smallest number of GPUs that meets the deadline.
+
+```{python}
+#| label: grid
+#| echo: false
+rates, deadlines, prompts, replies = (1, 5, 20, 50, 100), (5, 10, 30), (500, 1500, 6000), (100, 300, 1000)
+gpus = [getattr(Hardware.Cloud, name) for name in ("A100", "H100", "H200", "MI300X")]
+rows = []
+for gpu in gpus:
+    for p in prompts:
+        for r in replies:
+            for d in deadlines:
+                for q in rates:
+                    result = plan_for(gpu, p, r, q, d)
+                    rows.append(dict(
+                        gpu=gpu.name, prompt=p, reply=r, deadline=d, rate=q,
+                        needed=result.required_replicas if result.feasible else None,
+                        p99=round(s(result.estimated_p99_latency), 1),
+                        batch=result.active_batch_size,
+                        busy=round(100 * result.utilization),
+                    ))
+ojs_define(rows=rows)
+```
+
+```{ojs}
+//| echo: false
+viewof load = Inputs.form({
+  rate: Inputs.select([1, 5, 20, 50, 100], {value: 20, label: "Requests per second"}),
+  deadline: Inputs.select([5, 10, 30], {value: 10, label: "P99 deadline (s)"}),
+  prompt: Inputs.select([500, 1500, 6000], {value: 1500, label: "Prompt tokens"}),
+  reply: Inputs.select([100, 300, 1000], {value: 300, label: "Reply tokens"})
+}, {
+  template: fields => html`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0.25rem 1.5rem">${Object.values(fields)}</div>`
+})
+```
+
+```{ojs}
+//| echo: false
+//| output: false
+chosen = rows.filter(d => d.rate === load.rate && d.prompt === load.prompt && d.reply === load.reply && d.deadline === load.deadline)
+```
+
+```{ojs}
+//| echo: false
+//| label: fig-gpus-needed
+//| fig-cap: "GPUs needed for the chosen load. The solver computed every case when this page was built, and the controls choose among them."
+Plot.plot({
+  width: Math.min(width, 720),
+  height: 210,
+  marginLeft: 120,
+  marginRight: 40,
+  marginBottom: 45,
+  style: {fontSize: "14px", background: "transparent", color: "currentColor"},
+  ariaLabel: "Bar chart of GPUs needed for each accelerator",
+  x: {label: "GPUs needed", labelAnchor: "center", labelArrow: "none", labelOffset: 40, grid: true, domain: [0, Math.max(4, ...chosen.map(d => d.needed ?? 0))], tickFormat: "d", ticks: 5},
+  y: {label: null, domain: rows.map(d => d.gpu)},
+  marks: [
+    Plot.barX(chosen.filter(d => d.needed), {x: "needed", y: "gpu", fill: "#0284C7", insetTop: 4, insetBottom: 4, rx2: 4,
+      tip: true, title: d => `${d.needed} × ${d.gpu}\n${d.batch} requests at once on each\nP99 ${d.p99.toFixed(1)} s, ${d.busy}% busy`}),
+    Plot.text(chosen.filter(d => d.needed), {x: "needed", y: "gpu", text: d => `${d.needed}`, dx: 8, textAnchor: "start", fill: "currentColor"}),
+    Plot.text(chosen.filter(d => !d.needed), {x: 0, y: "gpu", text: d => "no plan with up to 1,024 GPUs", dx: 8, textAnchor: "start", fill: "currentColor"}),
+    Plot.ruleX([0])
+  ]
+})
+```
+
+```{ojs}
+//| echo: false
+html`<table class="table table-sm"><thead><tr><th>Accelerator</th>${["GPUs needed", "Requests at once", "Busy", "P99"].map(h => html`<th style="text-align:right">${h}</th>`)}</tr></thead>
+<tbody>${chosen.map(d => html`<tr><td>${d.gpu}</td>${(d.needed ? [d.needed, d.batch, `${d.busy}%`, `${d.p99.toFixed(1)} s`] : ["none", "–", "–", "–"]).map(v => html`<td style="text-align:right">${v}</td>`)}</tr>`)}</tbody></table>`
+```
+
+Three things to try:
+
+- **Raise the traffic from 20 to 100.** The number of H100s grows in step, from `{python} plan_for(Hardware.Cloud.H100, rate=20).required_replicas` to `{python} plan_for(Hardware.Cloud.H100, rate=100).required_replicas`, but the P99 wait falls from `{python} f"{s(plan_for(Hardware.Cloud.H100, rate=20).queue_wait_p99):.1f}"` s to `{python} f"{s(plan_for(Hardware.Cloud.H100, rate=100).queue_wait_p99):.1f}"` s. A request waits only when every GPU on the shared line is busy.
+- **Cut the deadline to 5 seconds.** Slower chips drop out or shrink their batches, because running the request takes most of the time.
+- **Raise the prompt to 6,000 tokens.** Prefill grows, and so does the KV cache each request holds.
+
+## Leave room
+
+```{python}
+#| label: headroom
+#| echo: false
+queue = TailLatencyModel()
+wait = {load: s(queue.solve(load * 10, 100).p99_latency) for load in (0.5, 0.8, 0.95)}
+```
+
+A plan that keeps every GPU busy is a slow one. For a single server that needs 0.1 s per request, the P99 is `{python} f"{wait[0.5]:.1f}"` s at 50% utilization, `{python} f"{wait[0.8]:.1f}"` s at 80%, and `{python} f"{wait[0.95]:.1f}"` s at 95%. Size for the peak hour and not the daily average, and add a spare if losing one GPU must not break the deadline.
+
+## Check it against your server
+
+The estimate rests on one assumption you can measure: `efficiency`, the share of the chip's peak arithmetic that your software reaches while reading prompts. The default is 0.5.
+
+1. Send one request of `{python} f"{prompt:,}"` tokens to an idle server and record the time to the first token.
+2. Find the efficiency that reproduces it. This table gives the modeled time on an H100.
+
+```{python}
+#| label: calibrate
+#| echo: false
+#| output: asis
+print("| Efficiency | Time to first token |")
+print("|--:|--:|")
+for efficiency in (0.2, 0.3, 0.4, 0.5, 0.6):
+    alone = ServingModel().solve(model, Hardware.Cloud.H100, seq_len=prompt, efficiency=efficiency)
+    print(f"| {efficiency} | {alone.ttft.m_as('ms'):.0f} ms |")
+print("\n: {tbl-colwidths=\"[30,40]\"}")
+```
+
+3. Pass that value as `efficiency=` and size again. With 0.3 in place of 0.5, this example needs `{python} plan_for(Hardware.Cloud.H100, efficiency=0.3).required_replicas` GPUs instead of `{python} plan.required_replicas`.
+4. Test the new plan with a load it was not fitted to, such as many short requests, before you buy anything.
+
+## What this leaves out
+
+- **Requests of different lengths.** Every request here is as long as the one you describe. If yours vary, set `max_seq_len` to the longest and pass the average as `mean_request_tokens`. The P99 then follows the long requests, which are the ones that finish last.
+- **Traffic with a rhythm.** Arrivals are random but steady. Real traffic comes in waves, and waves make longer lines.
+- **Models that span GPUs.** Each GPU here holds a full copy of the model. A model too large for one GPU is reported as infeasible.
+- **The serving engine's own memory.** Engines reserve some for workspace. If memory sets your batch, expect to fit fewer requests.
+- **Older schedulers.** The model describes continuous batching, where a request starts as soon as a slot is free. A server that runs each batch from start to finish makes a late request wait for the whole batch, so it needs more GPUs than this page says.
+
+## Next
+
+- The equations are in [Serving capacity planning](../math.qmd#sec-serving-capacity).
+- [ServingCapacityModel](../api/solvers.ServingCapacityModel.qmd) lists every input and result.
+- [Two phases, one request](../tutorials/02_two_phases.qmd) explains why reading and writing are limited by different parts of the chip.
+
+*Computed with MLSys·im `{python} mlsysim.__version__`.*

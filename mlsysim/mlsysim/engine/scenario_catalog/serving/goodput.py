@@ -17,7 +17,7 @@ from ... import scenario_types as _st
 from ..base.applications import DenseLLMPretrainingReference
 
 
-# ── Fleet goodput: one 70B training job on a shared pool (added 2026-10-20) ──
+# ── Fleet goodput: one 70B training job on a shared pool ──
 SharedPoolSchedulingSnapshot = _st.SchedulingSnapshotScenario(
     name="Scheduling goodput of a shared pool in one utilization snapshot",
     description="Assigned capacity less the gangs still waiting for members; input waits inside "

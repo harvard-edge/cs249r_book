@@ -8,7 +8,7 @@ from ....embodied.registry import Embodied as _Embodied
 from ... import scenario_types as _st
 
 
-# --- Learned proposers on the warehouse mobile manipulator (added 2026-10-20) ---
+# --- Learned proposers on the warehouse mobile manipulator ---
 IntentModelEvaluationFp16 = _st.VlaEvaluationScenario(
     name="The warehouse manipulator's 7B intent model with 16-bit weights",
     description="One fresh evaluation: compute-bound prefill of one view plus prompt, then a "

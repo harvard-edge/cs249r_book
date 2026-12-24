@@ -8,7 +8,7 @@ from ....embodied.registry import Embodied as _Embodied
 from ... import scenario_types as _st
 
 
-# --- Embodied stopping, floor traction, and domain compute (added 2026-10-20)
+# --- Embodied stopping, floor traction, and domain compute
 # The running machine's elementary stop (Embodied.MobileManipulator and
 # Embodied.Scenario hold every input), the Tempe record read through the
 # same budget (published record), a floor-friction drop, and

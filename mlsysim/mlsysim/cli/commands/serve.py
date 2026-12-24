@@ -63,6 +63,10 @@ def serve_main(
         # System throughput: batch_size tokens produced per decode step
         itl_s = result.itl.to("s").magnitude
         tokens_per_sec = (batch_size / itl_s) if itl_s > 0 else float("inf")
+        rate_text = f"{tokens_per_sec:.1f}"
+        if not result.feasible:
+            # The times below assume the batch fits. No rate is achievable when it does not.
+            tokens_per_sec, rate_text = None, "unavailable (does not fit in memory)"
 
         if output_format == "json":
             data = {
@@ -75,9 +79,9 @@ def serve_main(
                 "feasible": result.feasible,
                 "ttft_ms": float(result.ttft.to("ms").magnitude),
                 "itl_ms": float(result.itl.to("ms").magnitude),
-                "tokens_per_sec": round(tokens_per_sec, 1),
+                "tokens_per_sec": tokens_per_sec,
                 "kv_cache_gb": float(result.kv_cache_size.to("GB").magnitude),
-                "memory_utilization": round(result.memory_utilization, 3),
+                "memory_utilization": result.memory_utilization,
             }
             if result.prefill_chunk_time is not None and result.decode_stall_bound is not None:
                 data.update({
@@ -101,7 +105,7 @@ def serve_main(
             if result.prefill_chunk_time is not None and result.decode_stall_bound is not None:
                 print(f"| Prefill Chunks | {result.prefill_chunks} |")
                 print(f"| Decode Stall Max | {result.decode_stall_bound.to('ms'):.2f~P} |")
-            print(f"| Tokens/s | {tokens_per_sec:.1f} |")
+            print(f"| Tokens/s | {rate_text} |")
             print(f"| KV Cache | {result.kv_cache_size.to('GB'):.2f~P} |")
             print(f"| Memory Usage | {result.memory_utilization:.1%} |")
         else:
@@ -118,7 +122,7 @@ def serve_main(
             if result.prefill_chunk_time is not None and result.decode_stall_bound is not None:
                 typer.echo(f"  Prefill Chunks   : {result.prefill_chunks}")
                 typer.echo(f"  Decode Stall Max : {result.decode_stall_bound.to('ms'):.2f~P}")
-            typer.echo(f"  Tokens/s         : {tokens_per_sec:.1f}")
+            typer.echo(f"  Tokens/s         : {rate_text}")
             typer.echo(f"  KV Cache         : {result.kv_cache_size.to('GB'):.2f~P}")
             typer.echo(f"  Memory Usage     : {result.memory_utilization:.1%}")
             typer.echo("")

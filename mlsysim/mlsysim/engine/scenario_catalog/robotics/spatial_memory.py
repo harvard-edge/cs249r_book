@@ -9,7 +9,7 @@ from ... import scenario_types as _st
 from ..robotics.perception import WarehouseNavCameraAge, WarehouseStereoRigDepthError
 
 
-# --- Spatial memory on the warehouse mobile manipulator (added 2026-10-20) ---
+# --- Spatial memory on the warehouse mobile manipulator ---
 # The machine, clearances, walking speed, conveyor, grasp record, and
 # observation age are in Embodied.Scenario.WarehouseAisle; the cited
 # odometry, mapping, and tracking figures in published record and

@@ -343,7 +343,10 @@ def test_facts_added_for_the_book():
     from mlsysim.physics import calc_interface_bandwidth
 
     memory = Hardware.Tech.Memory
-    stack = lambda tier: calc_interface_bandwidth(tier.interface_width, tier.pin_data_rate).m_as("GB/s")
+
+    def stack(tier):
+        return calc_interface_bandwidth(tier.interface_width, tier.pin_data_rate).m_as("GB/s")
+
     assert stack(memory.HBM1_Stack) == pytest.approx(128)
     assert stack(memory.HBM3E_Stack) == pytest.approx(1177.6)
     assert memory.HBM4_Stack.interface_width == 2 * memory.HBM3E_Stack.interface_width

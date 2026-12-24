@@ -8,7 +8,7 @@ from ....embodied.registry import Embodied as _Embodied
 from ... import scenario_types as _st
 
 
-# --- The real-time permission path of the warehouse mobile manipulator (added 2026-10-20) ---
+# --- The real-time permission path of the warehouse mobile manipulator ---
 # The machine and its site record are Embodied.MobileManipulator.WarehouseMobileManipulator
 # and Embodied.Scenario.WarehouseAisle (tick, bus cycle, lease, brake onset, the
 # permission check's C, B, I, D, and the event intervals). Inputs neither record

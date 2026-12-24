@@ -10,7 +10,7 @@ from ....actuators.registry import Actuators as _Actuators
 from ....physics.constants import INSULATION_CLASS_F_LIMIT as _CLASS_F
 
 
-# --- Physical-plant budgets of the warehouse mobile manipulator (added 2026-10-20) ---
+# --- Physical-plant budgets of the warehouse mobile manipulator ---
 # The machine and its site record are Embodied.MobileManipulator.WarehouseMobileManipulator
 # and Embodied.Scenario.WarehouseAisle; the arm joint is the Panda-class stand-in
 # Actuators.PandaClassJoint.CSG_25_50_ILM70x18. Inputs neither record carries are

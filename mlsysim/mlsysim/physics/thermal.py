@@ -1,4 +1,9 @@
-"""Heat removal by a coolant stream."""
+"""How much coolant must pass through a machine to carry away its heat.
+
+Give ``calc_coolant_mass_flow`` the temperature rise allowed between inlet and outlet. It
+returns the mass needed each second. Choosing a pump also requires the pressure drop through the
+cooling loop.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,9 @@ from ._units import _ensure_unit
 def calc_coolant_mass_flow(heat_load, specific_heat, temperature_rise):
     """Calculate coolant mass flow for a steady heat-removal load.
 
+    Each kilogram absorbs its specific heat times its temperature rise. Allowing the outlet to
+    run warmer lets a smaller mass carry away the same heat each second.
+
     Parameters
     ----------
     heat_load : Quantity or float
@@ -18,7 +26,8 @@ def calc_coolant_mass_flow(heat_load, specific_heat, temperature_rise):
     specific_heat : Quantity or float
         Positive coolant specific heat; bare numbers mean joule/(kilogram kelvin).
     temperature_rise : Quantity or float
-        Positive coolant temperature difference; bare numbers mean kelvin.
+        Positive outlet temperature minus inlet temperature. Bare numbers mean
+        kelvin. For a Celsius rise, use ``Q_(rise, "delta_degC")``.
 
     Returns
     -------
@@ -29,8 +38,9 @@ def calc_coolant_mass_flow(heat_load, specific_heat, temperature_rise):
     -----
     Equation: mass_flow = heat_load/(specific_heat * temperature_rise).
     Assumptions: steady single-phase flow, constant specific heat, and complete
-    transfer of the stated heat load to the coolant. The caller supplies positive
-    specific heat; only temperature rise is explicitly validated here.
+    transfer of the stated heat load to the coolant. The function checks that the load is
+    nonnegative
+    and that both specific heat and temperature rise are positive.
     Excludes: pump power, pressure drop, phase change, and imperfect heat exchange.
 
     References

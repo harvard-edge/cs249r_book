@@ -1,4 +1,19 @@
-"""Reliability, checkpointing, and availability models."""
+"""How often a job stops, how much work it loses, and when a service stays available.
+
+Start with ``calc_mtbf_node``. Mean time between failures (MTBF) describes a
+component, a node, or an entire job. Choose the parts whose failure stops the
+work before combining their failure rates.
+
+- For a job that needs every node, use ``calc_mtbf_cluster`` and then
+  ``calc_failure_probability`` to estimate the risk over the run.
+- For a job that can resume, compare the cost of saving progress with the cost
+  of repeating work in ``calc_checkpoint_waste``. The stride functions make the
+  same trade in turns of an application.
+- For a service, decide whether every component must work or any replica can
+  answer. The availability functions give the fraction of time service is possible.
+- For a log, group commits determine how long a record waits for acknowledgment.
+  The snapshot functions count the bytes written to preserve state.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +32,10 @@ from ._units import _ensure_unit
 
 def calc_young_daly_interval(checkpoint_cost_s, mtbf_s):
     """Estimate the first-order checkpoint interval that minimizes lost work.
+
+    Saving more often cuts the work lost in a crash but takes time away from training. At the
+    best interval in this approximation, writes and repeated work consume equal shares of
+    time.
 
     Parameters
     ----------
@@ -40,7 +59,7 @@ def calc_young_daly_interval(checkpoint_cost_s, mtbf_s):
     Excludes: Restart time, correlated failures, asynchronous checkpointing, and
     higher-order terms.
 
-    This implements the Young form, despite the historical function name.
+    The estimate uses the Young approximation.
     When delta >= ``2*MTBF`` it warns but still returns the first-order result;
     the caller must not treat that out-of-regime value as an achievable schedule.
 
@@ -79,6 +98,9 @@ def calc_young_daly_interval(checkpoint_cost_s, mtbf_s):
 
 def calc_mtbf_cluster(component_mtbf_hours, n_components, correlation_factor=1.0):
     """Combine component MTBFs for a homogeneous series system.
+
+    If any component can stop the job, each adds another chance to fail in the next hour.
+    Their failure rates add, so the time between interruptions shrinks as the cluster grows.
 
     Parameters
     ----------
@@ -141,6 +163,9 @@ def calc_mtbf_node(
 ):
     """Combine heterogeneous component hazards into node MTBF.
 
+    A component with a short lifetime contributes a large failure rate even if the node
+    contains few of them. Add the rates across the node before taking the reciprocal.
+
     Parameters
     ----------
     gpu_mtbf_h : Quantity or float
@@ -156,7 +181,7 @@ def calc_mtbf_node(
     n_psus : int
         Nonnegative count of failure-critical power supplies.
     other_mtbf_h : Quantity or float, optional
-        Positive MTBF for another component class, in hours; None omits this class.
+        Positive MTBF in hours, required only when n_other is positive.
     n_other : int, optional
         Nonnegative count in the optional class; default zero.
 
@@ -217,11 +242,15 @@ def _at_least_one_event(probability, exposure):
         return 0.0
     if probability == 1:
         return 1.0
+    # Direct subtraction loses rare events when survival rounds to unity.
     return -math.expm1(exposure * math.log1p(-probability))
 
 
 def calc_availability_stacked(single_availability, n_replicas):
     """Calculate availability when any replica can serve.
+
+    A request has nowhere to go only when every replica is down. Multiply the chances of being
+    down and take the complement.
 
     Parameters
     ----------
@@ -237,7 +266,7 @@ def calc_availability_stacked(single_availability, n_replicas):
 
     Notes
     -----
-    Equation: A = 1 - (1 - ``single_availability)**n_replicas``.
+    Equation: A = ``1 - (1 - single_availability)**n_replicas``.
 
     Assumptions: Replica availability events are independent and any available replica
     suffices.
@@ -261,6 +290,10 @@ def calc_availability_stacked(single_availability, n_replicas):
 
 def calc_failure_probability(mtbf, job_duration):
     """Calculate the chance of at least one failure during a job.
+
+    The ratio of run time to MTBF counts expected failures and can exceed unity. The
+    exponential gives the chance of surviving the entire run, which turns that count into a
+    probability.
 
     Parameters
     ----------
@@ -317,6 +350,9 @@ def calc_failure_probability(mtbf, job_duration):
 
 def calc_all_up_availability(availability, n_components):
     """Calculate availability when every component must be up.
+
+    A working component cannot cover for a missing one here. Each additional dependency
+    multiplies the fraction of time the whole system can run by its own availability.
 
     Parameters
     ----------
@@ -396,6 +432,10 @@ def calc_downtime(availability, interval):
 def calc_checkpoint_waste(write_time, interval, mtbf):
     """Estimate the wall-time fraction lost to saves and rework.
 
+    Each write costs the same time however much work it protects. A failure typically lands
+    halfway to the next save, so a longer interval increases the average work repeated after a
+    failure.
+
     Parameters
     ----------
     write_time : Quantity or float
@@ -449,6 +489,10 @@ def calc_checkpoint_waste(write_time, interval, mtbf):
 def calc_step_event_probability(rate_per_device_hour, n_devices, step_time):
     """Calculate event exposure across device-hours in one step.
 
+    The input gives the chance of an event over an hour. Raise the chance of an
+    event-free hour to the number of device-hours in the step. The complement is
+    the chance that at least one device sees an event.
+
     Parameters
     ----------
     rate_per_device_hour : float
@@ -466,7 +510,8 @@ def calc_step_event_probability(rate_per_device_hour, n_devices, step_time):
 
     Notes
     -----
-    Equation: p = 1 - (1 - ``rate_per_device_hour)**(n_devices`` * step_time_hours).
+    Equation: p = ``1 - (1 - rate_per_device_hour)**exposure``, where
+    ``exposure = n_devices * step_time_hours``.
 
     Assumptions: Independent devices and multiplicative hourly survival, extended to
     fractional hours by exponentiation.
@@ -497,6 +542,10 @@ def calc_step_event_probability(rate_per_device_hour, n_devices, step_time):
 def calc_probe_detection_window(interval, timeout, failure_threshold):
     """Bound crash-to-removal delay for periodic health probes.
 
+    A crash just before a probe starts makes that probe the first miss. A crash just after a
+    successful check can add a full period before the first miss. The final probe must still
+    time out.
+
     Parameters
     ----------
     interval : Quantity or float
@@ -513,11 +562,11 @@ def calc_probe_detection_window(interval, timeout, failure_threshold):
 
     Notes
     -----
-    Equation: earliest = (failure_threshold - ``1)*interval`` + timeout; latest = earliest +
-    interval.
+    Equation: earliest = ``(failure_threshold - 1)*interval + timeout``.
+    The latest removal adds another interval.
 
-    Assumptions: The replica previously passed probes; all subsequent probes fail, with
-    fixed start cadence and timeout.
+    Assumptions: The replica passes probes until it crashes. Probes start at regular
+    intervals and each probe after the crash times out.
 
     Excludes: Probe scheduler jitter, transport variation, and removal propagation
     delay.
@@ -543,6 +592,9 @@ def calc_probe_detection_window(interval, timeout, failure_threshold):
 
 def calc_error_budget_spent(burn_rate, window, budget_period):
     """Calculate the share of an error budget consumed by a burn.
+
+    At the planned rate, a window uses its share of the budget period. Faster spending
+    multiplies that share and can exhaust the budget before the period ends.
 
     Parameters
     ----------
@@ -582,11 +634,14 @@ def calc_error_budget_spent(burn_rate, window, budget_period):
     return float(burn_rate * (window / budget_period).to("").magnitude)
 
 
-# --- Durable execution: logs, checkpoints, and recovery data (added 2026-10-20) ---
+# Durable execution: logs, checkpoints, and recovery data
 
 
 def calc_group_commit_waits(batch_timer, flush_time, batch_size):
     """Separate per-record flush work from group-commit wait time.
+
+    Records share the work of flushing the log, but every record waits for the entire flush.
+    The earliest arrival also waits for the batch to form.
 
     Parameters
     ----------
@@ -608,8 +663,9 @@ def calc_group_commit_waits(batch_timer, flush_time, batch_size):
     Equation: work = flush_time/batch_size; first_wait = batch_timer + flush_time;
     last_wait = flush_time.
 
-    Assumptions: One flush acknowledges the entire batch, the first arrival starts the
-    timer, and the last arrives when the timer expires.
+    Assumptions: The first arrival starts the timer. All records share a flush.
+    The last wait assumes an arrival at expiry. For a lone record, use the first
+    wait because that record opened the window.
 
     Excludes: Prior queued batches, encoding costs, size-dependent flush cost, and
     arrival-distribution averages.
@@ -635,6 +691,9 @@ def calc_group_commit_waits(batch_timer, flush_time, batch_size):
 
 def calc_snapshot_write_volume(state_growth, stride, checkpoints):
     """Compare accumulated bytes in full snapshots and deltas.
+
+    Each full snapshot writes the oldest data again alongside the latest additions. A delta
+    writes only the new data, so its size stays constant under steady growth.
 
     Parameters
     ----------
@@ -685,6 +744,10 @@ def calc_snapshot_write_volume(state_growth, stride, checkpoints):
 def calc_checkpoint_stride(pause, crash_rate, lost_turn_cost):
     """Find a continuous checkpoint stride balancing pause and rework.
 
+    Longer gaps spread the pause over more turns but leave more turns to replay after
+    a crash. At the minimum these costs match. Multiplying both sides by the stride
+    leaves the square of the stride on the replay side.
+
     Parameters
     ----------
     pause : Quantity or float
@@ -697,7 +760,8 @@ def calc_checkpoint_stride(pause, crash_rate, lost_turn_cost):
     Returns
     -------
     float
-        Optimal continuous stride in turns; not rounded to an integer policy.
+        Optimal continuous stride in turns for a positive pause. A free save returns
+        zero as a limit. For whole turns, save after every turn in that case.
 
     Notes
     -----
@@ -732,6 +796,9 @@ def calc_checkpoint_stride(pause, crash_rate, lost_turn_cost):
 
 def calc_stride_overhead(pause, stride, crash_rate, lost_turn_cost):
     """Estimate checkpoint and expected-rework overhead per turn.
+
+    Charge each turn a share of the next save. Multiply the expected crashes per turn by
+    the average cost of replaying work after a crash and add that to the charge.
 
     Parameters
     ----------

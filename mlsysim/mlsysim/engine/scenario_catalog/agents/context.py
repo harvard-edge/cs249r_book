@@ -8,7 +8,7 @@ from ....agents.registry import Agents as _Agents
 from ... import scenario_types as _st
 
 
-# --- Context engineering (added 2026-10-20) ------------------------------
+# --- Context engineering ---
 # The reference repair harness's request, budgeted by role; the layout,
 # compaction, and invalidation scenarios reuse its sizes. Token counts are
 # serialized-request stipulations, not measurements of any product.

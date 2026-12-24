@@ -1,7 +1,9 @@
-"""Data-ingestion and preprocessing pipeline solvers.
+"""Whether training can feed the accelerator a batch on every step.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ``DataModel``. Divide the bytes needed for a batch by the time the accelerator
+takes to train on it. Compare that demand with the slowest link on the way from storage.
+Then use ``TransformationModel`` to check whether the CPU can turn those bytes into
+samples fast enough. A fast disk alone cannot keep a slow image decoder ahead of training.
 """
 
 from __future__ import annotations
@@ -15,16 +17,29 @@ from ...core.units import Q_
 from ...core.types import Quantity
 from ...hardware.types import HardwareNode
 from .base import ForwardModel
+from mlsysim.core._rounding import exceeds
 
 class DataModel(ForwardModel):
     """
-    Analyzes the 'Data Wall' — the throughput bottleneck between storage and compute.
+    The slowest input link and how much bandwidth it has to spare.
 
-    This model simulates the data pipeline constraints, comparing the data demand
-    of a workload (e.g., training tokens or high-resolution video frames)
-    against the physical bandwidth of the storage hierarchy and IO interconnects.
+    **The question.** Can the next batch arrive as fast as training consumes it?
+
+    **The method.** Each byte passes through storage and the interconnect. A faster
+    link can finish its part early, but the slower one sets the sustained rate.
+    Subtract demand from that rate. A negative margin means a buffer will eventually
+    empty even if it starts full.
+
+    **A worked case.** At 1 GB/s of demand, storage sets the H100 profile's limit
+    at 7 GB/s. That leaves 6 GB/s to spare. These are input rates. The accelerator
+    reads its own memory over a different path.
+
+    Only positive rates enter the comparison. If neither rate is available, the stall
+    flag signals missing capacity information. Other jobs sharing storage can reduce
+    the rate available to this job.
 
     Literature Source:
+
     1. Janapa Reddi et al. (2025), "Machine Learning Systems," Chapter 4 (Data Engineering).
     2. Beitzel et al. (2024), "The Data Wall: Scaling Laws for Data Ingestion in AI."
     3. Mohan et al. (2022), "Analyzing and Mitigating Data Bottlenecks in Deep Learning Training."
@@ -46,8 +61,9 @@ class DataModel(ForwardModel):
         -------
         DataResult
             Demand, supply, and margin in GB/s; utilization is demand/supply.
-            ``is_stalled`` indicates demand above supply, not an empirical probability.
-            Missing positive paths yield zero supply and infinite utilization.
+            With known supply, ``is_stalled`` means demand exceeds supply. With no positive path,
+            the bottleneck is ``Unknown``, supply is zero and utilization is infinite. The flag is
+            then true even at zero demand.
 
         Notes
         -----
@@ -73,7 +89,6 @@ class DataModel(ForwardModel):
         >>> result.margin == result.supply_bw - result.demand_bw
         True
         """
-        # 1. Resolve Hardware Supply
         storage_bw = getattr(hardware.storage, 'bandwidth', None) if hardware.storage else None
         io_bw = getattr(hardware.interconnect, 'bandwidth', None) if hardware.interconnect else None
 
@@ -92,10 +107,9 @@ class DataModel(ForwardModel):
             bottleneck, supply_bw = "Unknown", Q_("0 GB/s")
         demand_bw = workload_data_rate.to("GB/s")
 
-        # Utilization > 1.0 means demand exceeds the slowest link's supply: the
-        # accelerator stalls waiting for data (the data wall binds).
+        # This ratio measures load on the link. It can exceed capacity.
         utilization = (demand_bw / supply_bw).magnitude if supply_bw.magnitude > 0 else float('inf')
-        is_stalled = utilization > 1.0
+        is_stalled = exceeds(utilization, 1.0)
 
         return DataResult(
             is_stalled=is_stalled,
@@ -108,14 +122,24 @@ class DataModel(ForwardModel):
 
 class TransformationModel(ForwardModel):
     """
-    Quantifies the CPU preprocessing bottleneck (Wall 9: Transformation).
+    CPU preparation time and the fraction of each step the accelerator stays busy.
 
-    This model simulates the 'Transformation Wall' — the gap between CPU-bound
-    data preprocessing (JPEG decode, tokenization, augmentation) and
-    accelerator step time. When preprocessing cannot keep up, the accelerator
-    starves and utilization drops.
+    **The question.** Can the CPU finish the next batch while the accelerator trains
+    on this one?
+
+    **The method.** Divide the bytes in a batch by the combined rate of the CPU
+    workers. Once the pipeline fills, the slower stage sets the time between batches.
+    The accelerator stays busy for its own step time divided by that interval.
+
+    **A worked case.** With 2 samples of 1 MB each and a CPU rate of 1 MB/s, preparation
+    takes 2 s. An accelerator that finishes in 1 s stays busy 50% of the time. Making
+    the accelerator faster alone would leave the batch rate unchanged.
+
+    This assumes the next batch has somewhere to wait. Without prefetch, the stages
+    run in sequence and their times add.
 
     Literature Source:
+
     1. Mohan et al. (2022), "Analyzing and Mitigating Data Bottlenecks in
        Deep Learning Training."
     2. Murray et al. (2021), "tf.data: A Machine Learning Data Processing

@@ -7,7 +7,7 @@ from ....core.units import Q_
 from ... import scenario_types as _st
 
 
-# --- Agent operations: traces, retention, postmortems, staged release (added 2026-10-20) ---
+# --- Agent operations: traces, retention, postmortems, staged release ---
 # Types in scenario_types.py, solvers in engine/solvers/operations.py. Every
 # input is a stated teaching assumption unless a source is named.
 RepairTrialSpanTimeline = _st.SpanCriticalPathScenario(

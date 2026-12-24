@@ -1,4 +1,15 @@
-"""Spatial memory footprints, evidence horizons, and teleoperation data budgets."""
+"""How long a robot can use an observation and what it costs to keep a map.
+
+Start with ``calc_spatial_information_age_displacement``. The robot keeps moving while it
+processes a frame. The horizon functions ask how long an error stays within tolerance.
+Some assume steady drift. Others bound how fast a target can depart from its predicted path.
+
+The storage functions count bytes for Gaussian records or a grid of small cubes called
+voxels. The grid can store a truncated signed distance field (TSDF), which records distance
+to a surface up to a cutoff and uses the sign to distinguish its sides. The clearance
+functions at the end show how voxel size affects search cost and position error.
+``calc_teleop_ingestion_budget`` counts the incoming streams before any map is built.
+"""
 
 from __future__ import annotations
 
@@ -7,10 +18,14 @@ from numbers import Integral
 
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
+from mlsysim.core._rounding import ceil_count
 
 
 def calc_spatial_information_age_displacement(velocity, information_age):
     """Compute displacement during a perception delay.
+
+    Measure age from the instant the sensor observed the scene. A frame that waited in a queue is
+    already out of date when processing begins.
 
     Parameters
     ----------
@@ -33,12 +48,10 @@ def calc_spatial_information_age_displacement(velocity, information_age):
     Excludes: Acceleration, object motion not included in velocity, and collision
     assessment.
 
-    Equation:
-        Delta_x = v * tau_age
+    Source: OpenStax, University Physics Volume 1, Sec. 3.1.
 
-    Source: OpenStax, University Physics Volume 1, Sec. 3.1. Physical AI perception
-    pipeline
-    waterfall (exposure, readout, transport, DMA, ISP, backbone, IPC).
+    Include time spent on exposure, readout, transfer, image processing, inference,
+    and delivery to the controller when calculating the age of a frame.
 
     References
     ----------
@@ -48,7 +61,8 @@ def calc_spatial_information_age_displacement(velocity, information_age):
     --------
     >>> from mlsysim.physics.robotics.perception import calc_spatial_information_age_displacement
     >>> from mlsysim.core.units import ureg
-    >>> distance = calc_spatial_information_age_displacement(1 * ureg.meter / ureg.second, 1 * ureg.second)
+    >>> distance = calc_spatial_information_age_displacement(1 * ureg.meter / ureg.second,
+    ...     1 * ureg.second)
     >>> assert distance == 1 * ureg.meter
     """
     validate_nonnegative(velocity, "velocity")
@@ -59,6 +73,9 @@ def calc_spatial_information_age_displacement(velocity, information_age):
 
 def calc_3dgs_memory_footprint(num_gaussians: int, bytes_per_gaussian: int = 56):
     """Count Gaussian-state storage under an explicit packing.
+
+    Each Gaussian represents a patch of the scene with a position, shape, and appearance. The
+    choice of fields and their precision sets the bytes per patch.
 
     Parameters
     ----------
@@ -81,9 +98,6 @@ def calc_3dgs_memory_footprint(num_gaussians: int, bytes_per_gaussian: int = 56)
 
     Excludes: Optimizer state, allocator overhead, renderer workspaces, and additional
     harmonic coefficients.
-
-    Equation:
-        Memory = K_gaussians * bytes_per_gaussian
 
     References
     ----------
@@ -121,6 +135,11 @@ def calc_tsdf_voxel_grid_budget(
 ):
     """Estimate TSDF payload storage and assumed traversal traffic.
 
+    A finer grid needs more cells along every axis. The sparse estimate packs active cells
+    into the fewest possible blocks. Scattered surfaces can cost more because each partly
+    filled block still needs its full payload and header. A ray can cross many empty cells
+    on the way to a surface.
+
     Parameters
     ----------
     workspace_volume : Quantity
@@ -157,12 +176,12 @@ def calc_tsdf_voxel_grid_budget(
 
     Notes
     -----
-    Equation: N = round(V / ``pitch**3)``; A = ``round(N*sparsity)``; blocks = ceil(A /
-    block_size); sparse bytes = ``blocks*(block_size*voxel_bytes`` + header); traffic =
-    ``ray_rate*lookups*lookup_bytes``, discounted by sparse cache misses.
+    Equation: Round the dense count before applying the active fraction. Round the active
+    count to the nearest voxel, then round up to whole blocks. Only sparse traffic gets
+    a cache discount. Multiply its lookup bytes by the fraction of accesses that miss.
 
-    Assumptions: Fixed voxel packing, rounded voxel counts, full leaf allocation, and
-    caller-specified traversal/cache behavior.
+    Assumptions: Only the last block can have unused slots. The caller supplies lookup
+    counts per ray and the fraction of sparse lookups served from cache.
 
     Excludes: Complete occupancy-state storage, evidence epochs, allocator/index metadata,
     cache capacity analysis, and measured traffic prediction.
@@ -174,9 +193,9 @@ def calc_tsdf_voxel_grid_budget(
     property of sparse allocation.
 
     Equation:
-        N_dense = V_workspace / (Delta_v)^3
+        N_dense = round(V_workspace / (Delta_v)^3)
         M_dense = N_dense * B_voxel
-        N_active = N_dense * S_sparsity
+        N_active = round(N_dense * S_sparsity)
         N_blocks = ceil(N_active / B_block)
         M_sparse = N_blocks * (B_block * B_voxel + B_header)
         BW_dense_dram = R_rays * N_dense_lookups * B_lookup
@@ -223,6 +242,7 @@ def calc_tsdf_voxel_grid_budget(
     m_dense = m_dense_bytes.to(ureg.gigabyte)
 
     n_active = int(round(n_dense * sparsity_ratio))
+    # Pack active voxels together. Scattered surfaces may occupy more blocks.
     n_blocks = (n_active + block_size_voxels - 1) // block_size_voxels
     bytes_per_block = block_size_voxels * bytes_per_voxel + block_header_bytes
     m_sparse_bytes = n_blocks * bytes_per_block * ureg.byte
@@ -260,6 +280,9 @@ def calc_target_evidence_horizon(
 ):
     """Find when constant target drift consumes an error margin.
 
+    The measurement already uses part of the tolerance. Only the distance left over can absorb
+    motion while the robot waits for another observation.
+
     Parameters
     ----------
     tolerance_radius : Quantity
@@ -288,9 +311,6 @@ def calc_target_evidence_horizon(
     needs current clearance, total pre-brake delay, achievable deceleration, and
     a feasible fallback after this evidence expires.
 
-    Equation:
-        tau = (r_tol - e_0) / v_drift
-
     References
     ----------
     Derivation: Solve initial error + ``drift*time`` = tolerance for time.
@@ -299,7 +319,8 @@ def calc_target_evidence_horizon(
     --------
     >>> from mlsysim.physics.robotics.perception import calc_target_evidence_horizon
     >>> from mlsysim.core.units import ureg
-    >>> h = calc_target_evidence_horizon(2 * ureg.meter, 1 * ureg.meter, 1 * ureg.meter / ureg.second)
+    >>> h = calc_target_evidence_horizon(2 * ureg.meter, 1 * ureg.meter,
+    ...     1 * ureg.meter / ureg.second)
     >>> assert h == 1 * ureg.second
     """
     validate_positive(tolerance_radius, "tolerance_radius")
@@ -319,6 +340,10 @@ def calc_target_evidence_horizon(
 def calc_tracked_evidence_horizon(tolerance_radius, initial_error, slip_acceleration):
     """Find when residual acceleration consumes a tracked error margin.
 
+    The tracker projects the current velocity forward. If the target accelerates as fast
+    as allowed in one direction, the velocity error grows linearly with time. The area
+    under that line gives the largest possible drift, which grows with time squared.
+
     Parameters
     ----------
     tolerance_radius : Quantity
@@ -335,20 +360,15 @@ def calc_tracked_evidence_horizon(tolerance_radius, initial_error, slip_accelera
 
     Notes
     -----
-    Equation: horizon = ``sqrt(2*(tolerance_radius`` - initial_error)/slip_acceleration).
+    Equation: horizon = ``sqrt(2 * (tolerance_radius - initial_error) / slip_acceleration)``.
 
     Assumptions: Tracking removes initial relative velocity; residual acceleration is
     bounded by the input.
 
     Excludes: Velocity-estimation error, braking, and proof of an acceleration bound.
 
-    A tracker that follows a moving target removes its steady velocity, so the
-    remaining error growth comes from a bounded residual acceleration a_slip.
-    A segment executed open-loop for a time T then drifts by a_slip T^2 / 2;
-    setting that drift equal to the error margin r_tol - e_0 gives
-
-    Equation:
-        tau_ev = sqrt(2 (r_tol - e_0) / a_slip)
+    Over a time T without a correction, drift is at most ``a_slip * T**2 / 2``.
+    The horizon ends when that bound uses up the margin left after the initial error.
 
     This is the constant-acceleration counterpart of
     ``calc_target_evidence_horizon`` (constant drift velocity, a_slip = 0).
@@ -366,7 +386,8 @@ def calc_tracked_evidence_horizon(tolerance_radius, initial_error, slip_accelera
     --------
     >>> from mlsysim.physics.robotics.perception import calc_tracked_evidence_horizon
     >>> from mlsysim.core.units import ureg
-    >>> h = calc_tracked_evidence_horizon(2 * ureg.meter, 0 * ureg.meter, 1 * ureg.meter / ureg.second**2)
+    >>> h = calc_tracked_evidence_horizon(2 * ureg.meter, 0 * ureg.meter,
+    ...     1 * ureg.meter / ureg.second**2)
     >>> assert h == 2 * ureg.second
     """
     validate_positive(tolerance_radius, "tolerance_radius")
@@ -382,6 +403,9 @@ def calc_tracked_evidence_horizon(tolerance_radius, initial_error, slip_accelera
 
 def calc_linear_invalidation_horizon(initial_error, error_growth_rate, error_limit):
     """Find the first passage of a linearly growing error allowance.
+
+    Once the initial error reaches the limit, the observation has no useful time left. The clamp
+    makes that case return zero.
 
     Parameters
     ----------
@@ -405,12 +429,8 @@ def calc_linear_invalidation_horizon(initial_error, error_growth_rate, error_lim
 
     Excludes: Acceleration, new evidence, stopping capability, and confidence calibration.
 
-    Equation:
-        E(dt) = E_0 + r * dt ;  T_inv = max(0, (E_max - E_0) / r)
-
-    A zero result means the belief never supported the task: its initial error
-    already consumes the tolerance. Unlike ``calc_target_evidence_horizon`` this
-    does not raise when E_0 >= E_max; it floors the deadline at zero.
+    A zero result means the initial error already meets or exceeds the limit.
+    ``calc_target_evidence_horizon`` raises an error in that case.
 
     Source: first-passage time of a linear error bound (definition of the
     invalidation horizon, T_inv = inf{dt >= 0 : E(dt) >= E_max}); the
@@ -426,7 +446,8 @@ def calc_linear_invalidation_horizon(initial_error, error_growth_rate, error_lim
     --------
     >>> from mlsysim.physics.robotics.perception import calc_linear_invalidation_horizon
     >>> from mlsysim.core.units import ureg
-    >>> h = calc_linear_invalidation_horizon(2 * ureg.meter, 1 * ureg.meter / ureg.second, 1 * ureg.meter)
+    >>> h = calc_linear_invalidation_horizon(2 * ureg.meter, 1 * ureg.meter / ureg.second,
+    ...     1 * ureg.meter)
     >>> assert h.magnitude == 0
     """
     validate_positive(error_growth_rate, "error_growth_rate")
@@ -438,6 +459,9 @@ def calc_linear_invalidation_horizon(initial_error, error_growth_rate, error_lim
 
 def calc_free_space_expiry(free_depth, loc_bound, protective_clearance, approach_speed):
     """Compute a free-space claim's erosion horizon.
+
+    An object just beyond the observed region can move inward. Reserve room for position error and
+    protective clearance before counting how far it can travel.
 
     Parameters
     ----------
@@ -475,8 +499,10 @@ def calc_free_space_expiry(free_depth, loc_bound, protective_clearance, approach
     are spent up front. It is ``calc_linear_invalidation_horizon`` with
     E_0 = delta_loc, r = v_h, and E_max = d_free - delta_margin.
 
-    Source: linear invalidation horizon applied to occluded free space; the
-    walking-speed bound v_h is ISO 13855's K (1.6 m/s).
+    Source: linear invalidation horizon applied to occluded free space.
+
+    To model a pedestrian, the caller can supply ISO 13855's K (1.6 m/s) if appropriate.
+    The function uses the supplied speed for the entire approach.
 
     References
     ----------
@@ -487,7 +513,8 @@ def calc_free_space_expiry(free_depth, loc_bound, protective_clearance, approach
     --------
     >>> from mlsysim.physics.robotics.perception import calc_free_space_expiry
     >>> from mlsysim.core.units import ureg
-    >>> h = calc_free_space_expiry(3 * ureg.meter, 1 * ureg.meter, 1 * ureg.meter, 1 * ureg.meter / ureg.second)
+    >>> h = calc_free_space_expiry(3 * ureg.meter, 1 * ureg.meter, 1 * ureg.meter,
+    ...     1 * ureg.meter / ureg.second)
     >>> assert h == 1 * ureg.second
     """
     validate_positive(approach_speed, "approach_speed")
@@ -508,6 +535,9 @@ def calc_teleop_ingestion_budget(
     tactile_bytes_per_sec=None,
 ):
     """Count uncompressed teleoperation traffic and hourly storage.
+
+    Each camera contributes its own color stream. Depth counts only when both image dimensions and
+    the frame rate are positive. The motion and touch rates cover the whole system.
 
     Parameters
     ----------
@@ -613,11 +643,11 @@ def calc_teleop_ingestion_budget(
     }
 
 
-# --- Clearance queries against volumetric maps (added 2026-10-20) ---
-
-
 def calc_sphere_scan_cells(reach, pitch):
     """Estimate voxel reads from a spherical query volume.
+
+    Divide the volume of the query sphere by the volume of a cell. The result can be
+    fractional because the estimate ignores how the boundary cuts through cells.
 
     Parameters
     ----------
@@ -633,19 +663,16 @@ def calc_sphere_scan_cells(reach, pitch):
 
     Notes
     -----
-    Equation: cells = ``(4*pi/3)`` * (reach / ``pitch)**3``.
+    Equation: cells = ``(4*pi/3) * (reach / pitch)**3``.
 
     Assumptions: A dense read of every voxel within the spherical volume.
 
     Excludes: Boundary-cell rounding, early exits, spatial indexes, and clearance
     certification.
 
-    Equation:
-        N = (4/3) pi (reach / r)^3
-
-    ``reach`` is the sphere radius plus the protective clearance; every cell
-    within it must be read, because an occupancy cell answers only whether
-    that one cell is occupied.
+    The search radius ``reach`` includes protective clearance. A full scan checks every
+    cell in the sphere because each cell describes only its own occupancy. A search
+    for any obstacle can stop at the first occupied cell.
 
     Source: volume of a sphere in units of the voxel volume r^3.
 
@@ -669,6 +696,9 @@ def calc_sphere_scan_cells(reach, pitch):
 def calc_octree_depth(map_edge, pitch):
     """Count halvings from a map edge to a target voxel edge.
 
+    Each descent halves the cell edge along every axis. If a level still leaves cells wider than
+    the requested pitch, the search must descend again.
+
     Parameters
     ----------
     map_edge : Quantity
@@ -679,22 +709,19 @@ def calc_octree_depth(map_edge, pitch):
     Returns
     -------
     int
-        Ceiling of the base-two edge ratio; can be negative for out-of-regime pitch >
-        map_edge.
+        Ceiling of the base-two logarithm of the edge ratio, or zero when one leaf
+        covers the map.
 
     Notes
     -----
-    Equation: depth = ceil(log2(map_edge / pitch)).
+    Equation: depth = max(0, ceil(log2(map_edge / pitch))).
 
     Assumptions: Each level halves an edge and a query descends the full hierarchy.
 
-    Excludes: Allocation sparsity, early termination, memory latency, and automatic
-    clamping of out-of-regime input.
+    Excludes: Allocation sparsity, early termination, and memory latency.
 
-    Equation:
-        depth = ceil(log2(L / r))
-
-    Each level is one dependent read in a point query.
+    A point query that follows a child pointer at each level makes a sequence of
+    dependent reads. The depth alone cannot tell how many of them miss the cache.
 
     Source: Hornung et al., "OctoMap," Autonomous Robots 34(3), 2013, Sec. III.
 
@@ -711,11 +738,15 @@ def calc_octree_depth(map_edge, pitch):
     """
     validate_positive(map_edge, "map_edge")
     validate_positive(pitch, "pitch")
-    return math.ceil(math.log2(float((map_edge / pitch).to("").magnitude)))
+    # A leaf as large as the map needs no subdivision.
+    return max(0, ceil_count(math.log2(float((map_edge / pitch).to("").magnitude))))
 
 
 def calc_voxel_quantization_error(pitch):
     """Compute the maximum center-representation error of a cubic voxel.
+
+    The farthest point from the center is a corner. The offsets along the axes combine as lengths
+    in a right triangle, giving half the space diagonal.
 
     Parameters
     ----------
@@ -734,9 +765,6 @@ def calc_voxel_quantization_error(pitch):
     Assumptions: A point anywhere in a cubic voxel is represented by its center.
 
     Excludes: Sensor error, map registration error, and noncubic cells.
-
-    Equation:
-        e_q = (sqrt(3) / 2) r
 
     Source: geometry of a cube of edge r.
 

@@ -11,7 +11,7 @@ from ..agents.agents import HorizonCompounding30Steps, RepairAttemptCostLevers
 from ..agents.model_calls import Llama3_70B_Int8DecodeH100
 
 
-# --- Durable execution (added 2026-10-20) ---------------------------------
+# --- Durable execution ---
 # One trajectory's crash-recovery costs: a group commit, full snapshots
 # against deltas, checkpoint strides on a fixed crash trace, Young's interval
 # for re-executed work, the cold prefill of a resumed context, a rerun's

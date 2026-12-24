@@ -4,12 +4,11 @@
 # One horizontal time axis carries lanes of intervals (sensing, proposal,
 # permission, body), vertical event markers, and brackets; a distance row
 # beneath converts the same axis into travel at a constant speed, so every
-# millisecond on the strip is also v * t millimeters of floor. Chapters build a
+# millisecond on the strip is also v * t millimeters of floor. Callers build a
 # TimingStrip from MLSysIM values (or with one of the instance builders below)
 # and draw it with plot_timing_strip. Nothing here holds a physical number: the
 # builders read every duration and speed from the machine and scenario objects
-# they are handed, and the caller passes any chapter-derived quantity (the
-# timing allowance, the spare) from its own LEGO cell.
+# they receive. Callers supply the timing allowance and spare.
 
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
@@ -31,12 +30,9 @@ __all__ = [
     "decoder_budget_strip",
 ]
 
-# Volume IV diagram semantic roles, mirrored from books/vol4/tex/theme-colors.tex
-# (\colorlet structural/measured/proposal/consequence/authority). theme-colors.tex
-# is authoritative; keep these in sync with it. "consequence" is the volume's red
-# role and means hazard or physical consequence only.
+# Diagram colors follow theme-colors.tex. Red denotes hazards or physical consequences.
 VOL4_ROLES = {
-    "structural": "#1A4D3E",   # ethdarkblue, aliased to emerald pine in Vol IV
+    "structural": "#1A4D3E",   # ethdarkblue, aliased to emerald pine
     "measured": "#007A87",     # ethpetrol
     "proposal": "#B87333",     # ethbronze
     "consequence": "#A51C30",  # harvardcrimson
@@ -328,7 +324,7 @@ def _mps(q):
 
 def capture_to_onset_strip(scenario, speed, t_allowance=None, spare=None, delta_da=None,
                            stop_time=None, stop_distance=None, xlim=None):
-    """Capture-to-brake-onset strip for the permission path (Ch12 instance).
+    """Capture-to-brake-onset strip for the permission path.
 
     t = 0 is the exposure midpoint of the last clear frame. The hazard appears
     just after capture. The proposal based on that frame reaches admission,
@@ -336,7 +332,7 @@ def capture_to_onset_strip(scenario, speed, t_allowance=None, spare=None, delta_
     Durations come from scenario (an EmbodiedSiteScenario): exposure, the
     observation age to dispatch, Delta_da (scenario.t_dispatch_to_admission
     unless delta_da is given), lease, tick, bus, and brake onset. t_allowance
-    and spare are the chapter's unallocated timing allowance and the matching
+    and spare are the unallocated timing allowance and the matching
     spare distance at `speed`; stop_time and stop_distance label the stop that
     runs off the right edge.
     """
@@ -409,7 +405,7 @@ def capture_to_onset_strip(scenario, speed, t_allowance=None, spare=None, delta_
 
 
 def permission_tick_strip(scenario, speed):
-    """One permission tick (Ch4 instance): release, execution, deadline, next release.
+    """One permission tick: release, execution, deadline, next release.
 
     Period is scenario.t_tick; the unloaded execution, declared WCET, and
     deadline are scenario.enforcer_unloaded / enforcer_wcet / enforcer_deadline.
@@ -445,7 +441,7 @@ def permission_tick_strip(scenario, speed):
 
 
 def chunk_renewal_strip(machine, evidence_horizon=None, n_renewals=4):
-    """Chunk renewal schedule (Ch3 instance): what a chunk supplies vs. what its evidence covers.
+    """Chunk renewal schedule: what a chunk supplies vs. what its evidence covers.
 
     Time zero is the capture that the first chunk is computed from. Reads
     machine.chunk_step (setpoint step), machine.chunk_period (renewal period),
@@ -514,7 +510,7 @@ def chunk_renewal_strip(machine, evidence_horizon=None, n_renewals=4):
 
 
 def takeover_strip(scenario, speed=None):
-    """In-loop remote takeover (Ch14 instance): video, human response, handshake.
+    """In-loop remote takeover: video, human response, handshake.
 
     Reads the scenario's slow-bound Model Human Processor terms, the console
     glass-to-glass latency, and the four-phase handshake; speed defaults to
@@ -545,14 +541,14 @@ def takeover_strip(scenario, speed=None):
 
 
 def perception_age_strip(scenario, speed):
-    """Capture-to-brake strip for the perception chapter (Ch8 instance).
+    """Capture-to-brake strip for perception.
 
     Same clock as capture_to_onset_strip: t = 0 is the exposure midpoint. The
     camera lane carries the second half of the exposure and the rolling
     readout; the host lane carries link + DMA + ISP, the vision backbone, and
     the hand-off, ending at dispatch (scenario.perception_age). The response
     lane then adds lease, tick + bus, and brake onset with Delta_da taken as
-    zero: the perception chapter does not bound Delta_da, so the strip marks
+    zero because Delta_da has no specified bound. The strip marks
     where it enters instead of drawing it at an invented width. Every
     duration is read from scenario (an EmbodiedSiteScenario); travel is
     counted at `speed`.
@@ -611,7 +607,7 @@ def perception_age_strip(scenario, speed):
 
 
 def decoder_budget_strip(budget, t_lease, n_renewals=2):
-    """Decoder renewal budget (Ch6 instance): ACT vs. diffusion on the renewal schedule.
+    """Decoder renewal budget: ACT vs. diffusion on the renewal schedule.
 
     Reads budget.t_step (setpoint step), budget.t_renew (renewal period),
     budget.t_act and budget.t_ddim (decoder inference), budget.t_jitter (the

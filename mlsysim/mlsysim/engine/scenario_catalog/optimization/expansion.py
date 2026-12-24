@@ -13,7 +13,7 @@ from ..reliability.fault_tolerance import Gpt3CheckpointInterval10K, HalfSpeedSt
 from ..sustainability.sustainability import KaplanTenPercentLowerLoss
 
 
-# --- Fleet-scale recall: expansion, rare events, MoE bytes, link energy (added 2026-10-20) ---
+# --- Fleet-scale recall: expansion, rare events, MoE bytes, link energy ---
 Gpt3ClusterDoubling1K = _st.ClusterExpansionScenario(
     name="Doubling the 175B job from 1,024 to 2,048 GPUs on the same checkpoint tier",
     description="The 14-byte-per-parameter checkpoint at the per-job write bandwidth, priced by "

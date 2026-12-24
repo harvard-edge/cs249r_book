@@ -1,4 +1,7 @@
-"""Physical-machine scenarios for grounding."""
+"""Start with ``IntentCadenceScenario`` to see how long a moving part stays near its predicted
+position. Compare that window with arm travel, human approach and permission expiry. Then check
+which object an instruction names and whether the estimated or final position fits the grasp.
+"""
 
 from __future__ import annotations
 from typing import Any, List, Optional
@@ -7,55 +10,57 @@ from ..base import BaseScenario
 
 
 class IntentCadenceScenario(BaseScenario):
-    """``site``'s conveyor target proposed by ``machine``'s intent model: evidence horizons against
-    the model's cadence, a host stall of ``stall``, and the stop onset after expiry.
+    """A robot updates its estimate of a part moving along a conveyor.
 
-    ``target_speed`` defaults to the conveyor's; set it for a slower drift.
+    Tracking cancels the expected belt motion but cannot cancel unexpected slip. A fresh
+    estimate may already be too old when inference finishes. ``result.tracked_horizon`` gives
+    the time available when belt velocity is known.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: allowable drift equals grasp tolerance less initial error, spent by steady motion
+    or by half the slip acceleration times elapsed time squared.
 
-    Assumptions: The target follows the supplied speed/slip bounds and the intent producer has fixed cadence and latency.
+    Assumptions: The target follows the supplied speed/slip bounds and the intent producer has
+    constant cadence and latency.
 
     Excludes: Data-dependent model latency, geometric planning, and verified command safety.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``IntentCadenceModel``. Those implementations document their derivations and sources.
+    Derivation: ``IntentCadenceModel`` computes tracked and untracked validity times in ms.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ConveyorMugIntentCadence
     >>> value = case.result
     >>> print(f"{value.tracked_horizon:.3f~P}")
-    219.089 ms"""
+    219.089 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario (tolerance, error, belt, slip, tick, bus, onset)
     machine: Any  # EmbodiedMobileManipulator (intent rate and latency)
-    stall: Quantity
-    target_speed: Optional[Quantity] = None
+    stall: Quantity  # host delay (ms)
+    target_speed: Optional[Quantity] = None  # conveyor speed override (m/s)
 
     @property
     def speed(self) -> Quantity:
-        """Target speed in length/time; use conveyor speed unless explicitly overridden.
+        """Target speed in the units supplied by the caller or site.
 
-        Equation:
-            return self.site.v_conveyor if self.target_speed is None else self.target_speed"""
+        Equation: use the target override or the site's conveyor speed.
+        """
         return self.site.v_conveyor if self.target_speed is None else self.target_speed
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.IntentCadenceModel.solve``.
+        """Tracked and untracked validity times in ms.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = IntentCadenceModel().solve(...)`` using the fields shown below."""
+        Equation: allowable drift equals grasp tolerance less initial error, spent by steady
+        motion or by half the slip acceleration times elapsed time squared.
+        """
         from ...solvers import IntentCadenceModel
 
         s, rm = self.site, self.machine
@@ -74,51 +79,54 @@ class IntentCadenceScenario(BaseScenario):
 
 
 class DynamicReachScenario(BaseScenario):
-    """A target ``target_distance`` from the gripper at ``cadence.machine``'s TCP speed ceiling,
-    against the cadence scenario's evidence windows.
+    """A gripper must reach a part before its position estimate expires.
+
+    Even at top speed the arm may need another observation during the reach. Acceleration and
+    obstacles can only lengthen this ideal transit. Compare ``result.transit_floor`` with the
+    time the observation remains useful.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: divide target distance by the tool speed limit.
 
-    Assumptions: Tool travel is compared at its speed ceiling against the cadence scenario's evidence horizons.
+    Assumptions: The caller supplies the travel distance to a chosen interception point. The
+    model holds that distance fixed even if the part moves.
 
     Excludes: Acceleration ramps, path obstacles, and reachability certification.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``DynamicReachModel``. Those implementations document their derivations and sources.
+    Derivation: ``DynamicReachModel`` computes minimum travel time in ms and observation windows
+    needed.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ConveyorMugDynamicReach
     >>> value = case.result
     >>> print(f"{value.transit_floor:.3f~P}")
-    300.000 ms"""
+    300.000 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    cadence: IntentCadenceScenario
-    target_distance: Quantity
+    cadence: IntentCadenceScenario  # observation windows and machine limits
+    target_distance: Quantity  # tool travel to the chosen interception point (m)
 
     @property
     def speed_ceiling(self) -> Quantity:
-        """Configured tool-center-point speed ceiling in length/time.
+        """Maximum tool speed in m/s.
 
-        Equation:
-            return self.cadence.machine.tcp_speed_limit"""
+        Equation: use the tool speed limit on the machine that supplies the observation cadence.
+        """
         return self.cadence.machine.tcp_speed_limit
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.DynamicReachModel.solve``.
+        """Minimum travel time in ms and observation windows needed.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = DynamicReachModel().solve(...)`` using the fields shown below."""
+        Equation: divide target distance by the tool speed limit.
+        """
         from ...solvers import DynamicReachModel
 
         c = self.cadence.result
@@ -128,43 +136,46 @@ class DynamicReachScenario(BaseScenario):
 
 
 class ForwardOccupancyScenario(BaseScenario):
-    """A coworker's forward occupancy set at ``cadence.site``'s design approach speed, screened over
-    the cadence scenario's evidence windows and over a ``forecast`` horizon, against the aisle.
+    """A coworker can step into the aisle while a robot waits for an update.
+
+    A longer prediction window covers more time but also admits more possible human positions.
+    Better tracking of the part does nothing to slow the person. ``result.growth_forecast``
+    gives the extra distance to allow for the person.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: multiply the approach speed by each time horizon.
 
     Assumptions: A person can expand the forward occupancy set at the supplied approach speed.
 
-    Excludes: Human acceleration, directional intent probabilities, and a spatial motion planner.
+    Excludes: Human acceleration, directional intent probabilities, and a spatial motion
+    planner.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``ForwardOccupancyModel``. Those implementations document their derivations and sources.
+    Derivation: ``ForwardOccupancyModel`` computes approach distances in mm for tracking and
+    meters for the forecast.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.AisleCoworkerForwardOccupancy
     >>> value = case.result
     >>> print(f"{value.growth_forecast:.3f~P}")
-    3.200 m"""
+    3.200 m
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    cadence: IntentCadenceScenario
-    forecast: Quantity
+    cadence: IntentCadenceScenario  # observation windows and machine limits
+    forecast: Quantity  # prediction duration (s)
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.ForwardOccupancyModel.solve``.
+        """Approach distances in mm for tracking and meters for the forecast.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = ForwardOccupancyModel().solve(...)`` using the fields shown below."""
+        Equation: multiply the approach speed by each time horizon.
+        """
         from ...solvers import ForwardOccupancyModel
 
         s, c = self.cadence.site, self.cadence.result
@@ -174,45 +185,48 @@ class ForwardOccupancyScenario(BaseScenario):
 
 
 class IntentLeaseExpiryScenario(BaseScenario):
-    """The intent lease for the cadence scenario's target: its evidence horizons, an
-    ``administrative_lease``, and the stopping deadline from ``clearance`` at the TCP speed ceiling,
-    with the arm's credible deceleration from its handbook worst-case stop.
+    """A robot has permission to move toward a part for a limited time.
+
+    Permission ends when the timer runs out, the observation expires or the robot must start
+    stopping, whichever comes first. With tracking, read ``result.expiry_tracked``. A negative
+    stopping deadline means even an immediate stop needs more room.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: divide clearance left after onset and braking travel by the speed ceiling. Take
+    the earliest of this stopping deadline, the observation deadline and the lease end.
 
-    Assumptions: The existing cadence horizons and configured stop timing constrain one administrative lease.
+    Assumptions: All timers start together. The robot holds its speed until brake onset,
+    then slows at a constant rate equal to the velocity limit divided by worst-case stop time.
 
     Excludes: Actuator identification, changing braking capability, and safety certification.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``IntentLeaseExpiryModel``. Those implementations document their derivations and sources.
+    Derivation: ``IntentLeaseExpiryModel`` computes permission expiry in ms for each tracking
+    case.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ConveyorMugIntentLeaseExpiry
     >>> value = case.result
     >>> print(f"{value.expiry_tracked:.3f~P}")
-    100.000 ms"""
+    100.000 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    cadence: IntentCadenceScenario
-    administrative_lease: Quantity
-    clearance: Quantity
+    cadence: IntentCadenceScenario  # observation windows and machine limits
+    administrative_lease: Quantity  # policy limit on command lifetime (ms)
+    clearance: Quantity  # available stopping distance (mm)
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.IntentLeaseExpiryModel.solve``.
+        """Permission expiry in ms for each tracking case.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = IntentLeaseExpiryModel().solve(...)`` using the fields shown below."""
+        Equation: take the earliest of the lease end, evidence limit and stopping deadline.
+        """
         from ...solvers import IntentLeaseExpiryModel
 
         c, rm = self.cadence.result, self.cadence.machine
@@ -229,132 +243,146 @@ class IntentLeaseExpiryScenario(BaseScenario):
 
 
 class ReferentSetScenario(BaseScenario):
-    """Raw per-box ``scores`` of retained candidates screened by a conformal threshold calibrated on
-    ``calibration_count`` scenes at miss rate ``alpha``, whose calibration score is ``threshold_score``.
+    """A robot must decide which object a spoken instruction names.
+
+    The robot divides each score by the sum of all scores. Removing a candidate changes every
+    remaining share. The robot refuses when no box or several boxes qualify. ``result.set_size``
+    counts the candidates that survive.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: for a normalized share p, keep the box if 1 − p ≤ ``threshold_score``. The minimum
+    share ``result.threshold`` is one minus that cutoff.
 
-    Assumptions: Calibration count and score threshold are supplied, with scores interpreted by ReferentSetModel.
+    Assumptions: Scores are nonnegative and sum to a positive total. The sample size and allowed
+    miss probability determine the rank. The caller supplies the cutoff.
 
-    Excludes: Calibration fitting, exchangeability validation, and semantic correctness of retained labels.
+    Excludes: Calibration fitting, exchangeability validation, and semantic correctness of
+    retained labels.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``ReferentSetModel``. Those implementations document their derivations and sources.
+    Derivation: ``ReferentSetModel`` computes number of matching boxes and refusal decision.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.MugJarReferentSet
     >>> value = case.result
     >>> value.set_size
-    2"""
+    2
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    labels: List[str]
-    scores: List[float]
-    calibration_count: int
-    alpha: float
-    threshold_score: float  # qhat
+    labels: List[str]  # object names in score order
+    scores: List[float]  # raw candidate weights before normalization
+    calibration_count: int  # observations used to set the cutoff
+    alpha: float  # allowed miss probability
+    threshold_score: float  # largest allowed share assigned to other boxes
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.ReferentSetModel.solve``.
+        """Number of matching boxes and refusal decision.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = ReferentSetModel().solve(...)`` using the fields shown below."""
+        Equation: count shares at least as large as one minus the supplied cutoff. Refuse unless
+        exactly one qualifies.
+        """
         from ...solvers import ReferentSetModel
 
         return ReferentSetModel().solve(self.scores, self.calibration_count, self.alpha, self.threshold_score)
 
 
 class ConfidenceRegionScenario(BaseScenario):
-    """A Gaussian position estimate with principal standard deviations ``sigmas``: its ``coverage``
-    region against ``site``'s grasp tolerance.
+    """A gripper aims at an object whose position is uncertain.
+
+    Asking for higher coverage enlarges the region around the estimate. Even a well-localized
+    center can leave one axis extending beyond the grasp tolerance. ``result.axes_within``
+    counts the axes that fit.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: multiply each standard deviation by the square root of the chi-square quantile for
+    the requested coverage and dimension.
 
-    Assumptions: Principal-axis errors follow the Gaussian geometry assumed by ConfidenceRegionModel.
+    Assumptions: Errors along the principal axes are independent and Gaussian with zero mean.
+    Divide each error by its standard deviation. The sum of the squares of these standardized
+    errors follows a chi-square distribution.
 
     Excludes: Non-Gaussian tails, covariance estimation, and grasp-success prediction.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``ConfidenceRegionModel``. Those implementations document their derivations and sources.
+    Derivation: ``ConfidenceRegionModel`` computes principal radii in mm and their fit against
+    tolerance.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.DistantHandleConfidenceRegion
     >>> value = case.result
     >>> round(value.worst_over_tolerance, 3)
-    2.236"""
+    2.236
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario (grasp tolerance)
-    sigmas: List[Quantity]
-    coverage: float
+    sigmas: List[Quantity]  # position standard deviations along principal axes (mm)
+    coverage: float  # probability mass inside the region
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.ConfidenceRegionModel.solve``.
+        """Principal radii in mm and their fit against tolerance.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = ConfidenceRegionModel().solve(...)`` using the fields shown below."""
+        Equation: multiply each standard deviation by the square root of the chi-square quantile
+        for the requested coverage and dimension.
+        """
         from ...solvers import ConfidenceRegionModel
 
         return ConfidenceRegionModel().solve(self.sigmas, self.coverage, self.site.grasp_tolerance)
 
 
 class GoalSetMembershipScenario(BaseScenario):
-    """Terminal TCP ``offsets`` along one axis tested against a goal set whose semi-axes all equal
-    ``site``'s grasp tolerance: the normalized ellipsoidal distance, inside when at most one.
+    """A gripper stops at different distances from its goal along one axis.
+
+    The same offset can fit a loose grasp and miss a tight one. A point exactly on the boundary
+    counts as a hit, while a negative distance raises an error. Inspect ``inside`` for the
+    decision for each distance.
 
     Notes
     -----
-    Equation: ``norms`` is the worked quantity; each property below states its equation and units.
+    Equation: a nonnegative distance fits when it is no greater than the grasp tolerance.
 
     Assumptions: Offsets are nonnegative distances along one axis and tolerance is positive.
 
-    Excludes: Multiaxis ellipsoid membership; negative signed offsets are not absolutized by this implementation.
+    Excludes: Multiaxis ellipsoid membership. Negative signed offsets are not absolutized by
+    this implementation.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: ``inside`` follows from an axial slice through the goal region.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ConveyorMugGoalSetOffsets
     >>> value = case.norms
     >>> [round(item, 3) for item in value]
-    [0.667, 1.333]"""
+    [0.667, 1.333]
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario (grasp tolerance)
-    offsets: List[Quantity]
+    offsets: List[Quantity]  # nonnegative axial distances from the goal (mm)
 
     @property
     def norms(self) -> List[float]:
         """Nonnegative axial offsets divided by grasp tolerance, as dimensionless ratios.
 
-        Equation:
-            return [(d / self.site.grasp_tolerance).to('').magnitude for d in self.offsets]"""
+        Equation: divide each distance by the site's grasp tolerance.
+        """
         out: List[float] = []
         for d in self.offsets:
             ratio = (d / self.site.grasp_tolerance).to("").magnitude
@@ -367,8 +395,8 @@ class GoalSetMembershipScenario(BaseScenario):
 
     @property
     def inside(self) -> List[bool]:
-        """Membership flags from ratios at most one; negative offsets are not absolutized.
+        """Boolean decisions in offset order, including points on the boundary.
 
-        Equation:
-            return [n <= 1.0 for n in self.norms]"""
+        Equation: accept each normalized distance at or below unity.
+        """
         return [n <= 1.0 for n in self.norms]

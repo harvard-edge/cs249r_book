@@ -8,7 +8,7 @@ from ... import scenario_types as _st
 from ..robotics.perception import WarehouseNavCameraAge
 
 
-# --- Release of the warehouse machine: lighting, argument confidence (added 2026-10-20) ---
+# --- Release of the warehouse machine: lighting, argument confidence ---
 WarehouseNavCameraAgeAtAisleSpeed = WarehouseNavCameraAge.variant(
     name="The warehouse machine's navigation-camera observation age at the candidate aisle speed",
     description="Exposure midpoint to dispatch, priced as travel at the aisle speed; one frame.",

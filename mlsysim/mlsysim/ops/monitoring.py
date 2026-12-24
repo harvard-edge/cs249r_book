@@ -36,7 +36,7 @@ class Monitoring(Registry):
         name="PSI critical threshold",
         description="Population Stability Index threshold for critical drift.",
     )
-    # Evidently's default drift tests for a numerical feature (added 2026-10-20).
+    # Evidently's default drift tests for a numerical feature.
     EvidentlyKsMaxReferenceRows = sourced(
         1000,
         pc.EVIDENTLY_DEFAULT_STATTESTS,
@@ -55,7 +55,7 @@ class Monitoring(Registry):
         name="Evidently normed Wasserstein threshold",
         description="Drift when the Wasserstein distance divided by the reference standard deviation is at least this value.",
     )
-    # Multiwindow, multi-burn-rate SLO alerting (Google SRE Workbook, ch. 5; added 2026-10-20).
+    # Multiwindow, multi-burn-rate SLO alerting (Google SRE Workbook, ch. 5).
     SreSloTarget = sourced(
         0.999,
         pc.GOOGLE_SRE_SLO_ALERTING,

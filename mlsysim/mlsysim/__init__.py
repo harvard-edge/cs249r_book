@@ -3,7 +3,7 @@
 mlsysim: Machine Learning Systems Infrastructure and Modeling Platform
 """
 
-__version__ = "0.3.3"
+__version__ = "0.4.0"
 
 from . import core
 from . import engine
@@ -21,6 +21,7 @@ from . import solvers
 
 # AUTHORITATIVE API ENTRY POINTS
 from .engine.engine import Engine
+from .engine.record import record_solve, replay_record
 from .engine.scenarios import Scenario, Scenarios
 from .hardware.registry import Hardware
 from .models.registry import Models

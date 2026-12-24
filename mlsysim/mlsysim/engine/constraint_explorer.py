@@ -12,6 +12,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from mlsysim.core._rounding import exceeds
 from mlsysim.core.units import Q_
 
 
@@ -319,20 +320,20 @@ def evaluate(
 
     terms = {"movement": movement_ms, "compute": compute_ms, "overhead": overhead_ms}
     violations: list[str] = []
-    if quality < track["quality_floor_pct"]:
+    if exceeds(track["quality_floor_pct"], quality):
         violations.append("quality")
     memory_limit_mb = track["memory_limit_mb"] * budget_scale
     latency_limit_ms = track["latency_limit_ms"] * budget_scale
     energy_limit_mj = track["energy_limit_mj"] * budget_scale
-    if memory_mb > memory_limit_mb:
+    if exceeds(memory_mb, memory_limit_mb):
         violations.append("memory")
-    if latency_ms > latency_limit_ms:
+    if exceeds(latency_ms, latency_limit_ms):
         violations.append("latency")
-    if energy_mj > energy_limit_mj:
+    if exceeds(energy_mj, energy_limit_mj):
         violations.append("energy")
     cost = _INTERVENTION_COST[intervention]
     budget = track["budget"] * budget_scale
-    if cost > budget:
+    if exceeds(cost, budget):
         violations.append("budget")
 
     operational_violations = [item for item in violations if item != "quality"]

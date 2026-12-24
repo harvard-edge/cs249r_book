@@ -1,22 +1,31 @@
-"""Coordination of several agents: partitions, schedules, shared writes, and correlated votes.
+"""When extra workers shorten a job and when they repeat each other's mistakes.
 
-Added 2026-10-20. Each function is the arithmetic of one coordination
-relation: the elapsed time of a work partition with a per-worker overhead, the
-deliveries of a full mesh against a supervisor, the earliest schedule of a
-dependency graph, the chance that independent write sets stay disjoint, the
-binomial and beta-binomial tails of a vote, and the beta mass above a
-threshold that floors a correlated majority.
+Start with ``calc_partition_elapsed``. Splitting the work saves time only on the part that
+workers can do at once. For dependent tasks, ``calc_earliest_schedule`` gives start and finish
+times. Trace a critical path backward from a last finisher by following predecessors that
+finish just as the next task starts.
+
+Workers can also interfere with each other. The delivery counts compare ways to exchange
+messages. The write probabilities describe workers that choose files without consulting
+each other. For a vote, start with calc_binomial_tail and compare it with the beta mixture.
+A hard input can fool many voters together, even if they never exchange a message.
 """
 
 from __future__ import annotations
 
+from graphlib import CycleError, TopologicalSorter
 import math
 from numbers import Integral
 from sys import float_info
 
 
+from mlsysim.core._optional import import_scipy
+
 def calc_partition_elapsed(workers: int, parallel_fraction: float, overhead_per_extra_worker: float) -> float:
     """Estimate partition elapsed time relative to serial execution.
+
+    Each new worker takes a smaller share of the parallel work but adds the same coordination
+    time. Eventually the overhead can exceed the time saved.
 
     Parameters
     ----------
@@ -60,6 +69,9 @@ def calc_partition_elapsed(workers: int, parallel_fraction: float, overhead_per_
 def calc_full_mesh_deliveries(workers: int) -> int:
     """Count directed deliveries in one full-mesh exchange.
 
+    Each worker sends to every peer. A reply travels in the opposite direction and counts
+    separately.
+
     Parameters
     ----------
     workers : int
@@ -95,6 +107,9 @@ def calc_full_mesh_deliveries(workers: int) -> int:
 def calc_supervisor_deliveries(workers: int) -> int:
     """Count deliveries in one supervisor request-and-receipt round.
 
+    The supervisor collects each result directly. Workers need no copies of their peers'
+    results.
+
     Parameters
     ----------
     workers : int
@@ -129,6 +144,9 @@ def calc_supervisor_deliveries(workers: int) -> int:
 def calc_earliest_schedule(durations, predecessors):
     """Compute earliest starts and finishes for an acyclic dependency graph.
 
+    A task can start when its last input arrives. Earlier inputs can arrive in parallel, so
+    adding their finish times would count the same waiting time more than once.
+
     Parameters
     ----------
     durations : mapping
@@ -142,9 +160,10 @@ def calc_earliest_schedule(durations, predecessors):
     Returns
     -------
     start : dict
-        Earliest start time for each node, in durations insertion order and units.
+        Earliest starts in input order. A task with dependencies uses the time unit of the
+        predecessor that finishes last.
     finish : dict
-        Earliest finish time for each node, in durations insertion order and units.
+        Earliest finishes in input order. Convert to a common unit before comparing magnitudes.
 
     Raises
     ------
@@ -176,25 +195,23 @@ def calc_earliest_schedule(durations, predecessors):
     ({'read': 0, 'write': 2}, {'read': 2, 'write': 5})
     """
     start, finish = {}, {}
-
-    def _finish(node, trail=()):
-        if node in trail:
-            raise ValueError(f"dependency graph has a cycle through {node!r}")
-        if node not in finish:
-            ready = 0 * durations[node]
-            for parent in predecessors.get(node, ()):
-                ready = max(ready, _finish(parent, trail + (node,)))
-            start[node] = ready
-            finish[node] = ready + durations[node]
-        return finish[node]
-
-    for node in durations:
-        _finish(node)
+    parents = {n: tuple(predecessors.get(n, ())) for n in durations}
+    try:
+        order = list(TopologicalSorter(parents).static_order())
+    except CycleError as error:
+        raise ValueError(f"dependency graph has a cycle through {error.args[1][0]!r}") from None
+    for node in order:
+        ready = max((finish[p] for p in parents[node]), default=0 * durations[node])
+        start[node] = ready
+        finish[node] = ready + durations[node]
     return {n: start[n] for n in durations}, {n: finish[n] for n in durations}
 
 
 def calc_disjoint_writes(workers: int, files: int, writes_per_worker: int) -> float:
     """Calculate the probability that uniform write sets are disjoint.
+
+    Suppose the workers so far have touched different files. The next worker must draw its
+    entire set from the files they left untouched.
 
     Parameters
     ----------
@@ -252,6 +269,10 @@ def calc_disjoint_writes(workers: int, files: int, writes_per_worker: int) -> fl
 def calc_disjoint_writes_approx(workers: int, files: int, writes_per_worker: int) -> float:
     """Approximate disjoint write-set probability in the sparse regime.
 
+    Count the overlaps expected across pairs of workers. When overlaps are rare, a Poisson model
+    gives the chance of seeing none. It can still give a positive answer when there are too few
+    files for disjoint sets.
+
     Parameters
     ----------
     workers : int
@@ -279,9 +300,9 @@ def calc_disjoint_writes_approx(workers: int, files: int, writes_per_worker: int
 
     References
     ----------
-    Derivation: N(N-1)/2 worker pairs each have approximately ``w**2/F`` shared
-    files in expectation; approximate the zero-collision probability by the
-    zero mass of a Poisson variable with that mean.
+    Derivation: Each file a worker selects has probability w/F of appearing in another
+    worker's set. Each pair therefore shares ``w**2/F`` files on average. Sum over N(N-1)/2
+    pairs and use that mean in a Poisson model to estimate the probability of no collisions.
 
     Examples
     --------
@@ -293,6 +314,9 @@ def calc_disjoint_writes_approx(workers: int, files: int, writes_per_worker: int
 
 def calc_binomial_tail(trials: int, probability: float, at_least: int) -> float:
     """Calculate a binomial upper-tail probability by summing masses.
+
+    For a vote, count how many voters make an error. Any count at or above the decision
+    threshold gives the same outcome, so their probabilities add.
 
     Parameters
     ----------
@@ -310,7 +334,7 @@ def calc_binomial_tail(trials: int, probability: float, at_least: int) -> float:
 
     Notes
     -----
-    Equation: P(X >= k) = sum from j=k to n of C(n,``j)p**j(1-p)**(n-j)``.
+    Equation: P(X >= k) = sum from j=k to n of ``C(n,j) p**j (1-p)**(n-j)``.
     A threshold of n+1 produces an empty sum, which is zero.
 
     Assumptions: independent Bernoulli trials with a common fixed probability.
@@ -322,7 +346,7 @@ def calc_binomial_tail(trials: int, probability: float, at_least: int) -> float:
     References
     ----------
     Derivation: there are C(n,j) success-position subsets for j successes;
-    each has probability ``p**j(1-p)**(n-j)``. Sum the disjoint events above k.
+    each has probability ``p**j(1-p)**(n-j)``. Sum the disjoint events at or above k.
 
     Examples
     --------
@@ -343,6 +367,7 @@ def calc_binomial_tail(trials: int, probability: float, at_least: int) -> float:
         return 1.0
     log_p = math.log(probability)
     log_q = math.log1p(-probability)
+    # Use logs when a coefficient could overflow or a power could underflow.
     if trials <= 1020 and trials * min(log_p, log_q) >= math.log(float_info.min):
         q = 1.0 - probability
         total = math.fsum(
@@ -367,6 +392,9 @@ def _validate_beta_mixture(mean: float, correlation: float):
 
 def calc_beta_mixture_shape(mean: float, correlation: float):
     """Recover beta shape parameters from Bernoulli mean and correlation.
+
+    Think of the propensity as the chance of an error on a particular input. Greater variation
+    across inputs makes voters agree more often on which inputs to miss.
 
     Parameters
     ----------
@@ -410,6 +438,10 @@ def calc_beta_mixture_shape(mean: float, correlation: float):
 def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list:
     """Calculate beta-binomial masses for a correlated Bernoulli panel.
 
+    Easy inputs raise every voter's chance of success. Hard inputs lower it. With multiple
+    voters, unanimous successes and unanimous failures become more likely than they would
+    be for independent voters with the same mean.
+
     Parameters
     ----------
     trials : int
@@ -438,8 +470,8 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
 
     References
     ----------
-    Derivation: integrate the conditional binomial mass against the beta
-    density; the resulting integral is B(k+a,n-k+b)/B(a,b).
+    Derivation: Averaging over the beta density gives B(k+a,n-k+b)/B(a,b) for a particular
+    sequence of outcomes. There are C(n,k) ways to place the successes.
 
     Examples
     --------
@@ -462,6 +494,7 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
         log_ratio = (math.log((trials - k) / (k + 1))
                      + log_shape_term(mean, k) - log_shape_term(1 - mean, trials - k - 1))
         log_weights.append(log_weights[-1] + log_ratio)
+    # Scaling every mass by the same factor keeps the largest exponential at unity.
     peak = max(log_weights)
     weights = [math.exp(value - peak) for value in log_weights]
     total = math.fsum(weights)
@@ -470,6 +503,10 @@ def calc_beta_binomial_pmf(trials: int, mean: float, correlation: float) -> list
 
 def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
     """Calculate beta propensity mass above a threshold.
+
+    With enough voters the fraction making an error settles near the error probability for that
+    input. Adding voters cannot rescue inputs whose error probability exceeds the threshold in
+    this limit.
 
     Parameters
     ----------
@@ -529,7 +566,7 @@ def calc_beta_tail(mean: float, correlation: float, threshold: float) -> float:
     >>> round(calc_beta_tail(0.5, 0.5, 0.5), 6)
     0.5
     """
-    from scipy.special import betaincc
+    betaincc = import_scipy("special").betaincc
 
     a, b = calc_beta_mixture_shape(mean, correlation)
     if not 0 <= threshold <= 1:

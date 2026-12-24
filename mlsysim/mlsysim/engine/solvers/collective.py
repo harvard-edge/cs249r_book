@@ -1,11 +1,15 @@
-"""Collective-communication solvers: AllReduce schedules, hierarchy, AllToAll
-dispatch, gradient compression, and overlap with the backward pass.
+"""How long do workers wait for each other's data during training?
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
-Every model is an alpha-beta bound: a startup ``alpha`` per round or message
-plus bytes over a stated bandwidth ``beta``, with contention, protocol
-overhead, and the reduction arithmetic left out.
+Start with RingTraceModel. Each worker has a vector of gradients. AllReduce adds the
+vectors element by element and gives every worker the sum. The trace shows how neighbors
+can do that without sending every vector to a central machine.
+
+- AllReduceAlgorithmModel compares ways to move the same buffer.
+- HierarchicalAllReduceModel separates links inside a node from links between nodes.
+- AllToAllDispatchModel follows tokens to the devices that host their experts.
+- ErrorFeedbackModel tracks what rounding leaves behind.
+- CompressionRunModel trades smaller transfers against extra training steps.
+- OverlapBudgetModel finds the transfer time that computation cannot hide.
 """
 
 from __future__ import annotations
@@ -25,21 +29,34 @@ from ...physics.communication import (calc_ring_allreduce_data_factor, calc_ring
                                       calc_ring_collective_data_factor, calc_ring_tree_crossover_size,
                                       calc_tree_allreduce_time)
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 
 class AllReduceAlgorithmModel(ForwardModel):
-    """
-    Ring, simple-tree, and parameter-server (star) AllReduce of one buffer at several group sizes.
+    """The time to AllReduce one message over a ring and over a tree.
 
-    A ring takes ``2(N-1)`` rounds, each paying one startup ``alpha`` and moving
-    one chunk of ``M/N`` bytes, so each rank sends ``2(N-1)/N`` times the
-    buffer. The simple tree reduces up and broadcasts down in ``2 log2 N``
-    rounds, forwarding the whole buffer each round. A single parameter server
-    receives and sends ``N`` buffers through one port. The crossover is the
-    buffer at which ring and tree cost the same: the log-aware estimate
-    ``N alpha beta / log2 N`` and the exact intersection of the two models.
+    **The tension.** Every round costs a startup delay before the link carries data. A tree
+    needs few rounds but sends the whole buffer in each. A ring starts more transfers but
+    sends only a chunk at a time.
+
+    **The method.** Split the buffer evenly among workers. The ring passes chunks around to
+    sum them, then passes the completed sums around to share them. The tree adds buffers on
+    the way up and distributes the sum on the way down. Round the tree depth up to a whole
+    level. A central server offers a separate comparison. Its port must carry a buffer per
+    worker in each direction. The star result counts only the bytes in one direction.
+
+    **A worked case.** With 8 workers, 5 us of startup per round, and 25 GB/s per port, the
+    ring spends 70 us on startup alone. For a 1 MB buffer it finishes in 140 us. The tree
+    takes 270 us. The modeled times cross at about 235 kB. Below that size the tree saves
+    more on startup than it spends moving extra bytes.
+
+    At ``crossover_exact``, the bytes the ring saves pay for its extra startups. For large
+    groups, ``crossover_estimate`` uses ``N * alpha * bandwidth / log2(N)``. It can predict a
+    positive crossing even when both schedules take equally many rounds. Neither model accounts
+    for shared links.
 
     Literature Source:
+
     1. Patarasuk and Yuan (2009), bandwidth-optimal ring AllReduce.
     2. Thakur, Rabenseifner, and Gropp (2005), tree and ring collectives.
     """
@@ -64,12 +81,12 @@ class AllReduceAlgorithmModel(ForwardModel):
         Returns
         -------
         AllReduceAlgorithmResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Ring and tree times, star transfer time, and crossover sizes by group size.
 
         Notes
         -----
-        Equation: T_ring = 2(N-1) alpha + 2(N-1)M/(N bandwidth); tree uses twice the ceiling of log2(N) rounds.
+        Equation: T_ring = 2(N-1) alpha + 2(N-1)M/(N bandwidth); tree uses twice the ceiling of
+        log2(N) rounds.
 
         Assumptions: Equal chunks and serialized startup-plus-transfer costs.
 
@@ -77,8 +94,9 @@ class AllReduceAlgorithmModel(ForwardModel):
 
         References
         ----------
-        Derivation: T_ring = 2(N-1) alpha + 2(N-1)M/(N bandwidth); tree uses twice the ceiling of log2(N) rounds. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: A chunk visits every other worker to accumulate the sum and again to
+        distribute it. Each ring hop moves M/N bytes. Each tree level moves the full buffer on
+        the way up and again on the way down.
 
         Examples
         --------
@@ -112,23 +130,28 @@ class AllReduceAlgorithmModel(ForwardModel):
             out["star_byte_time"][n] = (n * message / bandwidth).to("second")
             out["star_ring_limit"][n] = n / 2
             out["crossover_estimate"][n] = calc_ring_tree_crossover_size(n, alpha, bandwidth)
-            # ring = tree:  (R - T) alpha = (T - f) M / beta, with R, T the round counts and f the ring factor
+            # At the crossover the bytes saved by the ring pay for its extra startups.
             out["crossover_exact"][n] = ((ring_rounds - tree_rounds) * alpha * bandwidth
                                          / (tree_rounds - factor)).to("byte")
         return AllReduceAlgorithmResult(message=message, alpha=alpha, bandwidth=bandwidth, **out)
 
 
 class HierarchicalAllReduceModel(ForwardModel):
-    """
-    Three-phase hierarchical AllReduce against one flat ring across every GPU.
+    """What combining gradients inside each node first saves on the network.
 
-    Inside each node of ``G`` GPUs a ReduceScatter over the fast link leaves
-    each GPU ``1/G`` of the node's partial sum, sending ``(G-1)/G`` of the
-    buffer. GPUs in the same position on every node then ring-AllReduce their
-    ``M/G`` shard across nodes, one ring per GPU position, each on its own
-    port; an AllGather inside the node rebuilds the sum. The in-node phases
-    carry no startup term here. The flat ring runs at the slowest edge, the
-    inter-node port; ``flat_bound_time`` is its large-N byte bound ``2M/beta``.
+    A flat ring moves chunks at the speed of the link between nodes. A hierarchical ring
+    spends extra time on fast local links to shrink the message that crosses the slower
+    link.
+
+    First the GPUs add their local buffers and divide the sum among themselves
+    (ReduceScatter). GPUs at matching positions across nodes then sum their pieces in
+    parallel. Finally each GPU collects the other completed pieces from its neighbors inside
+    the node (AllGather).
+
+    Each position gets its own network port here. If the GPUs share a port, the pieces
+    compete for bandwidth. Small buffers also expose local startup costs that this model
+    omits. Compare with ``flat_ring_time`` for the full schedule. The flat byte bound drops
+    startup and assumes a large group.
 
     Literature Source: Sergeev and Del Balso (2018); NCCL hierarchical rings.
     """
@@ -144,25 +167,27 @@ class HierarchicalAllReduceModel(ForwardModel):
         message : Quantity
             Nonnegative buffer size as a byte-compatible quantity.
         n_nodes : int
-            Positive integer node count.
+            Positive integer node count. Speedup requires multiple GPUs in total and positive
+            hierarchical time.
         gpus_per_node : int
             Positive integer accelerator count per node.
         intra_bandwidth : Quantity
             Positive within-node bandwidth in bytes per second.
         inter_bandwidth : Quantity
-            Positive between-node bandwidth in bytes per second; required for multiple nodes.
+            Positive bandwidth in bytes per second. The flat comparison uses this rate even on a
+            single node.
         inter_alpha : Quantity
             Nonnegative between-node startup latency as a time quantity.
 
         Returns
         -------
         HierarchicalAllReduceResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Local and remote phase times and speedups against both flat baselines.
 
         Notes
         -----
-        Equation: T = 2 M(G-1)/(G intra_bandwidth) + T_ring(M/G, nodes, inter_bandwidth, inter_alpha).
+        Equation: T = 2 M(G-1)/(G intra_bandwidth) + T_ring(M/G, nodes, inter_bandwidth,
+        inter_alpha).
 
         Assumptions: Independent inter-node ports per GPU position and no intra-node startup.
 
@@ -170,24 +195,29 @@ class HierarchicalAllReduceModel(ForwardModel):
 
         References
         ----------
-        Derivation: T = 2 M(G-1)/(G intra_bandwidth) + T_ring(M/G, nodes, inter_bandwidth, inter_alpha). The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Each GPU holds M/G bytes after local reduction. Matching GPUs reduce those
+        shards across nodes in parallel. Gathering the results locally moves as many bytes as
+        scattering them, so the local time enters twice.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = HierarchicalAllReduceModel().solve(Q_('1 MB'), 2, 2, Q_('10 GB/s'), Q_('1 GB/s'), Q_('1 us'))
+        >>> r = HierarchicalAllReduceModel().solve(Q_('1 MB'), 2, 2, Q_('10 GB/s'),
+        ...     Q_('1 GB/s'), Q_('1 us'))
         >>> r.total_time > r.inter_time
         True
         """
         from ...literature.registry import Literature
         g = gpus_per_node
+        if n_nodes * g < 2:
+            raise ValueError("a collective needs at least two GPUs")
         intra = message * calc_ring_collective_data_factor(g)
         rs = (intra / intra_bandwidth).to("second")
         shard = message / g
         inter_bytes = calc_ring_allreduce_time(shard, n_nodes, inter_bandwidth, 0 * inter_alpha)
         inter_startup = calc_ring_allreduce_latency_time(n_nodes, inter_alpha)
         inter = (inter_bytes + inter_startup).to("second")
+        # Gathering the shards moves as many bytes as scattering them.
         total = (rs + inter + rs).to("second")
         flat = calc_ring_allreduce_time(message, n_nodes * g, inter_bandwidth, inter_alpha)
         bound = (float(Literature.Communication.RingAllreduceFactor) * message / inter_bandwidth).to("second")
@@ -201,16 +231,20 @@ class HierarchicalAllReduceModel(ForwardModel):
 
 
 class AllToAllDispatchModel(ForwardModel):
-    """
-    One mixture-of-experts dispatch AllToAll under uniform routing, and one hot receiver.
+    """The time to send tokens to their experts, including an uneven split.
 
-    Each device holds ``tokens / N`` tokens and sends an equal share to every
-    device, keeping its own; a token is ``hidden_dim`` values. The concurrent
-    peer streams share one injection port, so dispatch takes at least
-    ``alpha + sent / beta``. On the receive side the bound is the receiving
-    port: a device whose experts draw ``skew`` times the uniform remote load
-    takes ``skew`` times longer, and every device waiting on its outputs waits
-    with it.
+    Each token carries a vector. Multiply its width by the bytes per value to get the
+    payload. Under uniform routing every destination gets an equal share, and the local
+    share stays on the device. The remote transfers start together but share the same
+    outgoing port.
+
+    A popular expert can make its receiving port the bottleneck. The model scales the
+    uniform remote token count by the skew and rounds to whole tokens. Receive times count
+    bytes alone. Only the send bound includes startup.
+
+    Integer division drops leftovers at both splits. A small batch can show no traffic even
+    when a router would send some tokens across the network. The model stops before expert
+    computation and the return trip.
     """
     requires = ("total_tokens", "n_devices", "n_experts", "hidden_dim", "bytes_per_element", "alpha",
                 "bandwidth")
@@ -243,12 +277,12 @@ class AllToAllDispatchModel(ForwardModel):
         Returns
         -------
         AllToAllDispatchResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Token counts, byte volumes, and separate send and receive time bounds.
 
         Notes
         -----
-        Equation: sent = (N-1) floor(floor(tokens/N)/N) hidden_dim bytes_per_element; injection time = alpha + sent/bandwidth.
+        Equation: sent = (N-1) floor(floor(tokens/N)/N) hidden_dim bytes_per_element; injection
+        time = alpha + sent/bandwidth.
 
         Assumptions: Uniform integer token partitions; skew changes receiver load only.
 
@@ -256,8 +290,9 @@ class AllToAllDispatchModel(ForwardModel):
 
         References
         ----------
-        Derivation: sent = (N-1) floor(floor(tokens/N)/N) hidden_dim bytes_per_element; injection time = alpha + sent/bandwidth. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Divide tokens among sources and then destinations. Exclude the local share
+        and charge one startup for the remote shares on the outgoing port. Expert count changes
+        the reported counts but never the transfer time.
 
         Examples
         --------
@@ -301,14 +336,17 @@ class AllToAllDispatchModel(ForwardModel):
 
 
 class RingTraceModel(ForwardModel):
-    """
-    Every step of a ring AllReduce on one small vector per GPU, the vectors split into N chunks.
+    """A step-by-step trace of a ring in which every GPU talks only to its neighbor.
 
-    In ReduceScatter step s, GPU i sends chunk (i - s) mod N to GPU i + 1,
-    which adds it into its own copy; after N - 1 steps GPU i owns the fully
-    reduced chunk (i + 1) mod N. In AllGather step s (from 1), GPU i forwards
-    chunk (i - s + 2) mod N, the one it completed or received most recently,
-    so after N - 1 more steps every GPU holds every chunk.
+    Give each GPU a row and each chunk a column. Follow a column around the ring. At each
+    hop the receiver adds its own contribution and forwards the partial sum in the next
+    round. Different columns start on different GPUs, so each GPU finishes a different sum.
+    This phase is ReduceScatter.
+
+    Read each trace row by destination. ReduceScatter records the chunk index and the sum after
+    the receiver adds its contribution. AllGather records the completed sum as received and
+    forwards it unchanged. The trace needs a square array of scalars and shows message order
+    without timing the transfers.
     """
     requires = ("vectors",)
     produces = RingTraceResult
@@ -324,12 +362,12 @@ class RingTraceModel(ForwardModel):
         Returns
         -------
         RingTraceResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Received chunks by round and destination, final owners, sums, and held indices.
 
         Notes
         -----
-        Equation: Each of N-1 scatter steps adds the received chunk; N-1 gather steps disseminate completed sums.
+        Equation: Each of N-1 scatter steps adds the received chunk; N-1 gather steps disseminate
+        completed sums.
 
         Assumptions: Square input vectors with one scalar chunk per rank.
 
@@ -337,8 +375,8 @@ class RingTraceModel(ForwardModel):
 
         References
         ----------
-        Derivation: Each of N-1 scatter steps adds the received chunk; N-1 gather steps disseminate completed sums. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Each hop adds a new worker’s contribution until the chunk holds the full
+        sum. A second trip gives every other worker a copy.
 
         Examples
         --------
@@ -348,9 +386,12 @@ class RingTraceModel(ForwardModel):
         True
         """
         n = len(vectors)
+        if any(len(row) != n for row in vectors):
+            raise ValueError(f"{n} workers need vectors of {n} chunks each")
         partial = [list(row) for row in vectors]
         scatter = []
         for s in range(n - 1):
+            # Capture every send before any neighbor adds to its copy.
             sent = [(i, (i - s) % n, partial[i][(i - s) % n]) for i in range(n)]
             row = [None] * n
             for src, chunk, value in sent:
@@ -380,13 +421,17 @@ def _nearest(x: float) -> int:
 
 
 class ErrorFeedbackModel(ForwardModel):
-    """
-    A compressor that sends each value rounded to a whole unit, with error feedback.
+    """How a saved rounding error lets small updates through a coarse format.
 
-    Without a residual, every value below half a unit is lost. With error
-    feedback the worker adds the carried residual ``e_t`` to the gradient,
-    sends the rounded ``v_t``, and keeps ``e_{t+1} = g_t + e_t - v_t``; what
-    is sent plus the last residual equals the true sum at every step.
+    Rounding each gradient separately can erase a stream of small updates. Instead the
+    worker keeps the difference between what it meant to send and what it sent. It adds that
+    residual to the next gradient before rounding. Small updates in the same direction can
+    then add up to a whole unit.
+
+    Cumulative transmission plus the residual equals cumulative input up to floating-point
+    error. Check the last step with ``errors[-1]`` because ``final_error`` is rounded for
+    display. The optimizer still sees updates at different times. The identity alone says
+    nothing about convergence.
 
     Literature Source: Karimireddy et al. (2019), "Error Feedback Fixes SignSGD".
     """
@@ -404,12 +449,11 @@ class ErrorFeedbackModel(ForwardModel):
         Returns
         -------
         ErrorFeedbackResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Corrected gradients, transmissions, residuals, and cumulative sums.
 
         Notes
         -----
-        Equation: v_t = round(g_t + e_t); e_(t+1) = g_t + e_t - v_t.
+        Equation: v_t = _nearest(g_t + e_t); e_(t+1) = g_t + e_t - v_t.
 
         Assumptions: Scalar whole-unit compressor with ties rounded away from zero.
 
@@ -417,8 +461,8 @@ class ErrorFeedbackModel(ForwardModel):
 
         References
         ----------
-        Derivation: v_t = round(g_t + e_t); e_(t+1) = g_t + e_t - v_t. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Each step adds the old residual and subtracts the new one. Summing over
+        steps cancels all intermediate residuals.
 
         Examples
         --------
@@ -450,13 +494,16 @@ class ErrorFeedbackModel(ForwardModel):
 
 
 class CompressionRunModel(ForwardModel):
-    """
-    Time to a quality target with and without gradient compression, per network.
+    """Whether gradient compression shortens the whole run, extra steps included.
 
-    Each step is compute plus exposed communication, with nothing overlapped.
-    Compression divides only the communication term by ``ratio`` and needs
-    ``1 + step_penalty`` times the steps to reach the same quality, so it
-    pays only where communication is a large share of the step.
+    Smaller messages save time on every step. If training needs extra steps, each extra step
+    pays for both arithmetic and communication. For each network the solver divides transfer
+    time by the compression ratio, adds compute time, and multiplies by the rounded step
+    count. A negative fractional change means the run finishes sooner.
+
+    Supply the step penalty from a quality comparison. The model charges nothing for
+    encoding and decoding and scales even startup time with message size. Both assumptions
+    can exaggerate savings on fast links.
     """
     requires = ("steps", "compute_time", "communication_times", "ratio", "step_penalty")
     produces = CompressionRunResult
@@ -472,21 +519,23 @@ class CompressionRunModel(ForwardModel):
         compute_time : Quantity
             Nonnegative compute duration per step.
         communication_times : Dict[str, Quantity]
-            Mapping from network name to nonnegative communication duration.
+            Mapping from network name to nonnegative communication duration. Each baseline step
+            must take positive time to define a fractional change.
         ratio : float
             Positive communication compression ratio; one leaves traffic unchanged.
         step_penalty : float
-            Fractional increase in steps needed for the quality target; must exceed minus one.
+            Fractional change in steps to reach the quality target. Choose a value above minus
+            one that leaves at least one step after rounding.
 
         Returns
         -------
         CompressionRunResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Rounded step count, step and run times, and fractional changes by network.
 
         Notes
         -----
-        Equation: T = steps (compute + communication); compressed T = round(steps(1+penalty)) (compute + communication/ratio).
+        Equation: T = steps (compute + communication); compressed T = round(steps(1+penalty))
+        (compute + communication/ratio).
 
         Assumptions: Step penalty is a supplied assumption; communication does not overlap compute.
 
@@ -494,8 +543,8 @@ class CompressionRunModel(ForwardModel):
 
         References
         ----------
-        Derivation: T = steps (compute + communication); compressed T = round(steps(1+penalty)) (compute + communication/ratio). The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Compression shortens only the transfer. Each additional step still pays the
+        full compute cost, so a faster step can mean a slower run.
 
         Examples
         --------
@@ -517,15 +566,17 @@ class CompressionRunModel(ForwardModel):
 
 
 class OverlapBudgetModel(ForwardModel):
-    """
-    Layer-by-layer gradient AllReduce, run after the backward pass or overlapped with it.
+    """How much gradient transfer time remains after overlap with backpropagation.
 
-    Each of ``L`` equal layers yields its gradient, reduced in fixed-size
-    buckets that each take ``time_per_bucket``. Sequentially, the step pays
-    the whole backward pass and then every reduction. Overlapped, a layer's
-    reduction starts when its backward finishes; when a reduction outlasts the
-    next layer's backward, the excess accumulates, and the last reduction has
-    no compute left to hide under.
+    As soon as a layer finishes its backward computation, its gradients can enter the
+    network queue. Split them into buckets and charge a full transfer even for the last
+    partly filled bucket. With equal layers, each reduction gets the next layer's compute
+    time to finish. Any excess builds up in the queue. The final reduction has no
+    computation left to hide it.
+
+    Compare that schedule with waiting for all gradients before starting communication.
+    Uneven layers can change the result because a large gradient may arrive just before a
+    short block of computation.
     """
     requires = ("workload", "bytes_per_value", "backward_per_layer", "bucket_size", "time_per_bucket")
     produces = OverlapBudgetResult
@@ -545,17 +596,18 @@ class OverlapBudgetModel(ForwardModel):
         bucket_size : Quantity
             Positive gradient bucket size as a byte quantity.
         time_per_bucket : Quantity
-            Nonnegative reduction duration per bucket.
+            Nonnegative reduction duration per bucket. The sequential schedule must take
+            positive time to define the savings fraction.
 
         Returns
         -------
         OverlapBudgetResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Bucket counts, exposed communication, both schedules, and fractional savings.
 
         Notes
         -----
-        Equation: T_overlap = L b + c + (L-1) max(0,c-b), where c is rounded-up bucket count times bucket duration.
+        Equation: T_overlap = L b + c + (L-1) max(0,c-b), where c is rounded-up bucket count times
+        bucket duration.
 
         Assumptions: Equal layers and serialized communication with backward/reduction overlap.
 
@@ -563,20 +615,22 @@ class OverlapBudgetModel(ForwardModel):
 
         References
         ----------
-        Derivation: T_overlap = L b + c + (L-1) max(0,c-b), where c is rounded-up bucket count times bucket duration. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Each layer needs c to send all its buckets. The next backward pass hides up
+        to b of that time, leaving max(0, c-b). The last layer has no next pass, so its full c
+        remains.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim import Models
-        >>> r = OverlapBudgetModel().solve(Models.Language.Llama3_8B, Q_('2 byte'), Q_('1 ms'), Q_('1 GB'), Q_('1 ms'))
+        >>> r = OverlapBudgetModel().solve(Models.Language.Llama3_8B, Q_('2 byte'), Q_('1 ms'),
+        ...     Q_('1 GB'), Q_('1 ms'))
         >>> r.overlapped_time <= r.sequential_time
         True
         """
         layers = workload.layers
-        grad = (workload.size_in_bytes(bytes_per_value) / layers).to("MB")
-        buckets = math.ceil((grad / bucket_size).to_base_units().magnitude)
+        grad = (workload._training_bytes(bytes_per_value) / layers).to("MB")
+        buckets = ceil_count((grad / bucket_size).to_base_units().magnitude)
         comm = buckets * time_per_bucket
         backward = layers * backward_per_layer
         sequential = backward + layers * comm

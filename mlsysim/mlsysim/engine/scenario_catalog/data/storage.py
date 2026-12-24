@@ -17,7 +17,7 @@ from ....infrastructure.registry import Infrastructure as _Infrastructure
 from ... import scenario_types as _st
 
 
-# --- Feeding and saving a training fleet (added 2026-10-20) -------------
+# --- Feeding and saving a training fleet ---
 Gpt3StorageFootprint = _st.StorageFootprintScenario(
     name="Storage footprint of a 30-day 175B pretraining run",
     description="1.5 trillion 4-byte token IDs read once; a resumable 14-byte-per-parameter "

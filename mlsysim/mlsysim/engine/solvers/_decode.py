@@ -1,9 +1,12 @@
-"""Shared first-order decode accounting for serving and batching.
+"""How long a batch waits for a decode step on one device.
 
-The memory term assumes one weight read per step and reads the resident KV
-cache. The compute term includes linear work and both attention matrix
-products. The larger term bounds the step; the layer tax is additive.
-This is a dense/active-parameter roofline, not a kernel or scheduler model.
+Start with decode_step. It times arithmetic and memory reads separately. Each request brings
+its own cached keys and values, but the batch shares a read of the weights. Checking several
+speculative tokens together also shares that read.
+
+DecodeStep keeps the times separate so callers can see which limits the step. With perfect
+overlap the slower one sets the time, then each layer adds its own overhead. The estimate
+omits scheduling and communication between devices.
 """
 
 from dataclasses import dataclass
@@ -18,6 +21,12 @@ from ..calibration import FRAMEWORK_LAYER_TAX_MS
 
 @dataclass(frozen=True)
 class DecodeStep:
+    """Arithmetic, memory, and overhead times for a batch of decode queries.
+
+    The bottleneck compares only work that can overlap. A tie goes to compute. Layer overhead adds
+    to latency regardless of which resource finishes first.
+    """
+
     compute: Quantity
     memory: Quantity
     overhead: Quantity
@@ -52,7 +61,8 @@ def decode_step(
 
     Notes
     -----
-    Equation: T = max(F / (eta * peak), (W + KV) / BW) + T_layer.
+    Equation: T = max(F / (eta * peak), (W + KV) / BW) + layers * layer_overhead_ms.
+    Express both roofline terms in milliseconds before adding the overhead.
     F adds linear work and both attention products over the supplied context.
     The layer tax defaults to zero, a lower bound even for graph-captured execution.
 
@@ -68,6 +78,7 @@ def decode_step(
     validate_positive(peak, "decode peak FLOP/s")
     validate_positive(hardware.memory.bandwidth, "decode memory bandwidth")
     linear = model.lower(bytes_per_element).total_ops * batch_size * query_tokens
+    # Each query scores the cached keys and then mixes the corresponding values.
     attention = model.attention_matmul_flops(query_tokens, context_tokens, batch_size)
     compute = ((linear + attention) / (peak * efficiency)).to("ms")
     memory = ((model.size_in_bytes(bytes_per_element) + kv_bytes) / hardware.memory.bandwidth).to("ms")

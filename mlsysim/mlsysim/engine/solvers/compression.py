@@ -1,11 +1,16 @@
-"""Model compression trade-off solvers.
+"""How much storage compression saves and when it shortens inference.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
+Start with ``CompressionModel.solve`` to compare one change with the original weights.
+Use ``candidate`` to test size, speed, accuracy and hardware limits. Use ``sweep`` to
+compare alternatives. It marks a choice as dominated if another does at least as well
+on every metric and better on some metric. It checks feasibility for selection only
+after that comparison, so even a choice the device cannot run can displace another.
 """
 
 from __future__ import annotations
 
+import math
+import warnings
 from typing import Any, Dict, List, Optional
 
 from ..results import (
@@ -13,10 +18,8 @@ from ..results import (
     CompressionResult,
     CompressionSweepResult,
 )
-from ...physics import (
-    calc_bottleneck,
-)
 from ...core.types import Quantity
+from ...core._rounding import exceeds
 from ...core.units import BITS_PER_BYTE, resolve_precision
 from ...models.types import Workload
 from ...hardware.types import HardwareNode
@@ -25,13 +28,33 @@ from .base import ForwardModel
 
 class CompressionModel(ForwardModel):
     """
-    Analyzes model compression trade-offs (Accuracy vs. Efficiency).
+    Weight storage, inference speedup and the supplied change in accuracy.
 
-    This model simulates the 'Compression Tax' — the accuracy degradation
-    that occurs when reducing model size via quantization or pruning,
-    balanced against the gains in memory footprint and inference latency.
+    **The question.** If the weights take less space, will inference finish sooner?
+
+    **The limit.** Quantization stores each weight in fewer bits. A group of weights
+    may also share a scale that converts the stored values back to the model's range.
+    Spread the scale's bits over the group to find the average cost per weight.
+
+    **The method.** Compare the time to read the weights with the time to do the
+    arithmetic at each precision. The slower operation sets the time. Once arithmetic
+    takes longer, saving more bytes alone buys no speed.
+
+    **A worked case.** On an H100, the Llama 3.1 8B weights occupy 16.06 GB in FP16.
+    At 8 bits per weight with no scale overhead they occupy 8.03 GB. The model gives
+    a 2× speedup because weight reads set both times.
+
+    **Pruning works differently.** Scattered zeros save storage here, but the processor
+    still executes the multiplies. Removing whole groups can remove the corresponding
+    work. Distillation leaves the ratios at unity. Evaluate the smaller student model
+    as a separate workload.
+
+    **What to check.** A smaller file can still need extra space for sparse indices
+    or time to unpack weights. Neither cost enters the estimate. Supply a task accuracy
+    change or a measured curve. The default zero change says nothing about quality.
 
     Literature Source:
+
     1. Han et al. (2015), "Deep Compression: Compressing Deep Neural Networks
        with Pruning, Trained Quantization and Huffman Coding."
     2. Gholami et al. (2021), "A Survey of Quantization Methods for
@@ -60,13 +83,13 @@ class CompressionModel(ForwardModel):
         method : str, default: 'quantization'
             Compression method (``'quantization'``, ``'pruning'``, or ``'distillation'``).
         target_bitwidth : int, default: 8
-            Positive quantized bits per weight (e.g., 8 for INT8/FP8, 4 for INT4).
+            Positive quantized bits per weight (e.g., 8 for INT8, 4 for INT4).
         sparsity : float, default: 0.0
-            Removed-weight fraction in ``[0, 1]`` for pruning.
+            Fraction of weights removed by pruning, from zero up to but excluding one.
         sparsity_type : str, default: 'unstructured'
-            Sparsity pattern: ``'unstructured'`` (storage savings only), ``'structured'``
-            (storage and compute savings), or ``'n_m'`` (Ampere+ 2:4 hardware sparsity,
-            2x speedup at 50% sparsity).
+            Unstructured pruning saves storage only. Structured pruning also removes work. For
+            ``'n_m'``, the model assumes a 2x speedup at 50% sparsity for a 2:4 pattern without
+            checking the device. Other fractions save storage only.
         baseline_precision : str, default: 'fp32'
             Uncompressed precision resolved through ``core.units.PRECISION_MAP``
             (e.g., ``'fp32'`` or ``'fp16'``).
@@ -77,10 +100,9 @@ class CompressionModel(ForwardModel):
             Positive bitwidth ``b_scale`` of each quantization group's scale metadata
             when ``group_size`` is set.
         accuracy_delta : float, default: 0.0
-            Caller-supplied empirical task quality change (e.g., ``-0.01`` for a 1%
-            drop). Task accuracy depends on model, calibration data, and evaluation
-            benchmark rather than bitwidth or sparsity alone, so no synthetic accuracy
-            curve is invented when omitted.
+            Supply the absolute change in task accuracy. A change of ``-0.01`` means a drop of
+            one percentage point. Accuracy depends on the model, calibration data and benchmark.
+            Without a curve or a change, the solver reports zero by default.
         accuracy_curve : AccuracyCurve, optional
             A measured accuracy curve for this model and method. When given,
             ``estimated_accuracy_delta`` is read from the curve at
@@ -102,7 +124,7 @@ class CompressionModel(ForwardModel):
             If ``accuracy_curve`` is not an ``AccuracyCurve``.
         ValueError
             If ``accuracy_curve`` has the wrong axis for ``method``, if
-            ``method`` is neither quantization nor pruning, if the requested
+            a curve is supplied for distillation, if the requested
             level is outside the curve's measured range, or if both a non-zero
             ``accuracy_delta`` and ``accuracy_curve`` are passed.
 
@@ -115,12 +137,17 @@ class CompressionModel(ForwardModel):
         Equation: for quantization, effective bits per weight are
         ``b_eff = target_bitwidth + (scale_bits / group_size if group_size else 0)``
         and ``compression_ratio = baseline_bits / b_eff``. For pruning,
-        ``compression_ratio = 1 / (1 - sparsity)`` (capped at 100x at ``sparsity == 1``).
+        ``compression_ratio = 1 / (1 - sparsity)``.
         ``compressed_bytes = original_bytes / compression_ratio``.
 
-        Assumptions: baseline weight-only Roofline regime determines whether quantization
-        speedup follows bandwidth savings (``compression_ratio``) or low-precision Tensor
-        Core peak ratios; structured and 2:4 ``n_m`` pruning convert sparsity into compute
+        Quantization speedup is
+        ``max(F / R_base, n W / BW) / max(F / R_target, n W_compressed / BW)``,
+        with ``n`` weight reads per inference (the denoising steps of a diffusion model, else 1).
+
+        Assumptions: weight-only Roofline times before and after quantization; a format
+        with no registered rate uses the rate that ``peak_for_precision`` substitutes: another
+        16-bit rate for FP16 or BF16, and otherwise the headline rate. Structured and 2:4 ``n_m``
+        pruning convert sparsity into compute
         speedup while unstructured pruning saves storage only. ``estimated_accuracy_delta``
         echoes ``accuracy_delta`` directly unless ``accuracy_curve`` is supplied, in which
         case the curve is taken to describe this model, method, and task (the solver cannot
@@ -131,8 +158,8 @@ class CompressionModel(ForwardModel):
 
         References
         ----------
-        Derivation: bit-packing storage divides element count by effective bits per
-        weight including ``scale_bits / group_size`` block scales; Roofline speedup
+        Derivation: packed storage in bits equals weight count times effective bits
+        per weight including ``scale_bits / group_size`` block scales; Roofline speedup
         compares weight-bandwidth savings against precision FLOP/s ceilings.
 
         Examples
@@ -144,8 +171,18 @@ class CompressionModel(ForwardModel):
         True
         """
         from ...core._validation import validate_at_least, validate_range
+        for name, value, allowed in (
+            ("method", method, ("quantization", "pruning", "distillation")),
+            ("sparsity_type", sparsity_type, ("unstructured", "structured", "n_m")),
+        ):
+            if value not in allowed:
+                raise ValueError(f"{name} must be one of {', '.join(allowed)}; got {value!r}")
         validate_at_least(target_bitwidth, 1, "target_bitwidth")
+        if float(target_bitwidth).is_integer():
+            target_bitwidth = int(target_bitwidth)  # 8.0 names the same format as 8
         validate_range(sparsity, 0.0, 1.0, "sparsity")
+        if sparsity == 1:
+            raise ValueError("sparsity must be below 1: removing every weight leaves no model")
         validate_at_least(scale_bits, 1, "scale_bits")
         if group_size is not None:
             validate_at_least(group_size, 1, "group_size")
@@ -156,51 +193,70 @@ class CompressionModel(ForwardModel):
         inference_speedup = 1.0
         reported_delta = float(accuracy_delta)
 
+        rate_note = None
         if method == "quantization":
             effective_bits = float(target_bitwidth) + (
                 float(scale_bits) / float(group_size) if group_size is not None else 0.0
             )
             compression_ratio = baseline_bits / effective_bits
 
+            # Speedup is the ratio of the two weight-only Roofline times, so it
+            # follows bandwidth until the compute ceiling takes over.
             graph = model.lower(baseline_bytes)
-            roofline = calc_bottleneck(
-                graph.total_ops, graph.weight_bytes,
-                hardware.compute.peak_flops, hardware.memory.bandwidth
+            target_key = self._format_key(target_bitwidth)
+
+            def peak_rate(precision_key):
+                # peak_for_precision substitutes for a missing rate. It raises for a format the
+                # device cannot run, and the headline rate stands in.
+                try:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        return hardware.peak_for_precision(precision_key)
+                except ValueError:
+                    return hardware.compute.peak_flops
+
+            def roofline_time(precision_key, weight_bytes):
+                compute = graph.total_ops / peak_rate(precision_key)
+                read = weight_bytes * graph.weight_passes / hardware.memory.bandwidth
+                return max(compute.m_as("second"), read.m_as("second"))
+
+            try:
+                hardware.registered_rate(target_key)
+            except ValueError:
+                rate_note = (
+                    f"Compute rate: {hardware.name} registers no {target_key} rate, so the speedup "
+                    f"assumes {peak_rate(target_key).to('TFLOPs/s'):~.4g}."
+                )
+            inference_speedup = roofline_time(baseline_precision, graph.weight_bytes) / roofline_time(
+                target_key, graph.weight_bytes / compression_ratio
             )
-            if roofline["bottleneck"] == "Memory":
-                inference_speedup = compression_ratio
-            else:
-                prec_key = f"int{target_bitwidth}" if target_bitwidth <= 8 else f"fp{target_bitwidth}"
-                if prec_key in hardware.compute.precision_flops:
-                    hw_speedup = (
-                        hardware.compute.precision_flops[prec_key] / hardware.compute.peak_flops
-                    ).to_base_units().magnitude
-                    inference_speedup = min(hw_speedup, compression_ratio)
-                else:
-                    inference_speedup = 1.0
 
         elif method == "pruning":
-            compression_ratio = 1.0 / (1.0 - sparsity) if sparsity < 1.0 else 100.0
+            compression_ratio = 1.0 / (1.0 - sparsity)
             if sparsity_type == "structured":
                 inference_speedup = compression_ratio
             elif sparsity_type == "n_m":
-                if abs(sparsity - 0.5) < 0.05:
+                # Two of every four weights are zero: 2:4 hardware skips half the work
+                # at exactly 50% sparsity and nothing at any other level.
+                if math.isclose(sparsity, 0.5):
                     inference_speedup = 2.0
                 else:
                     inference_speedup = 1.0
             else:
                 inference_speedup = 1.0
-        else:
+        else:  # distillation: the caller supplies the student as its own workload
             compression_ratio = 1.0
-            reported_delta = float(accuracy_delta)
 
-        # The trace is set only with a curve, so a result without one is unchanged in every field.
-        curve_fields = {}
+        trace = []
         if accuracy_curve is not None:
             if accuracy_delta != 0.0:
                 raise ValueError("pass either accuracy_delta or accuracy_curve, not both")
             reported_delta, accuracy_trace = self._curve_delta(accuracy_curve, method, target_bitwidth, sparsity)
-            curve_fields["constraint_trace"] = accuracy_trace
+            trace += accuracy_trace
+
+        if rate_note:
+            trace.append(rate_note)
+        traced = {"constraint_trace": trace} if trace else {}
 
         compressed_size = original_size / compression_ratio
 
@@ -212,7 +268,7 @@ class CompressionModel(ForwardModel):
             estimated_accuracy_delta=reported_delta,
             memory_savings_pct=(1.0 - 1.0 / compression_ratio) * 100,
             inference_speedup=inference_speedup,
-            **curve_fields,
+            **traced,
         )
 
     def candidate(
@@ -246,11 +302,12 @@ class CompressionModel(ForwardModel):
         label : str, optional
             Display name; defaults to a name derived from the compression configuration.
         method : str, optional
-            Compression branch, ``quantization`` or ``pruning``; other names are no-ops.
+            Compression branch, ``quantization``, ``pruning``, or ``distillation`` (a no-op).
         target_bitwidth : int, optional
             Positive target bits per weight for quantization; default eight.
         sparsity : float, optional
-            Removed-weight fraction in [0, 1] for pruning; default zero.
+            Fraction of weights removed by pruning, from zero up to but excluding one. The
+            default is zero.
         sparsity_type : str, optional
             Pruning pattern: unstructured, structured, or N:M; common 2:4 spellings
             normalize to ``n_m``. Default unstructured.
@@ -261,7 +318,9 @@ class CompressionModel(ForwardModel):
         min_speedup : float, optional
             Minimum dimensionless modeled speed ratio relative to baseline precision.
         require_hardware_support : bool, optional
-            Require the registry's precision/sparsity support heuristic; default False.
+            Require a support check based on device metadata. The default is False. For sparse
+            patterns the check ignores the fraction removed. Widths below sixteen bits
+            are integer formats.
         baseline_precision : str, optional
             Uncompressed precision key; default fp32. All ratios use this baseline.
         group_size : int, optional
@@ -337,19 +396,19 @@ class CompressionModel(ForwardModel):
         )
 
         violations: List[str] = []
-        if size_limit is not None and result.compressed_size_gb.to("GB").magnitude > size_limit.to("GB").magnitude:
+        if size_limit is not None and exceeds(result.compressed_size_gb, size_limit):
             violations.append(
                 f"model_size: {result.compressed_size_gb.to('MB').magnitude:.3g} MB exceeds "
                 f"{size_limit.to('MB').magnitude:.3g} MB"
             )
         # A measured curve can sit above its baseline (a positive delta), and a gain is not a drop.
         accuracy_drop = max(0.0, -result.estimated_accuracy_delta)
-        if max_accuracy_drop is not None and accuracy_drop > max_accuracy_drop:
+        if max_accuracy_drop is not None and exceeds(accuracy_drop, max_accuracy_drop):
             violations.append(
                 f"quality: accuracy drop {accuracy_drop:.3g} exceeds "
                 f"{max_accuracy_drop:.3g}"
             )
-        if min_speedup is not None and result.inference_speedup < min_speedup:
+        if min_speedup is not None and exceeds(min_speedup, result.inference_speedup):
             violations.append(
                 f"speedup: {result.inference_speedup:.3g}x is below required {min_speedup:.3g}x"
             )
@@ -376,7 +435,9 @@ class CompressionModel(ForwardModel):
             source_trace.append(f"accuracy_curve={accuracy_curve.name}")
 
         return CompressionCandidate(
-            label=label or self._candidate_label(normalized_method, target_bitwidth, sparsity, normalized_sparsity_type),
+            label=label or self._candidate_label(
+                normalized_method, target_bitwidth, sparsity, normalized_sparsity_type, group_size, scale_bits
+            ),
             method=normalized_method,
             target_bitwidth=target_bitwidth if normalized_method == "quantization" else None,
             sparsity=sparsity,
@@ -458,8 +519,8 @@ class CompressionModel(ForwardModel):
         Dominance is evaluated across all candidates, including infeasible ones;
         feasibility is applied afterward when choosing the returned best label.
 
-        Excludes: global optimization outside the supplied candidate list, measured
-        accuracy/performance, uncertainty intervals, and runtime memory feasibility.
+        Excludes: Search beyond the supplied candidates, new measurements, uncertainty intervals
+        and runtime memory checks. The sweep can use accuracy measurements you supply.
 
         References
         ----------
@@ -501,7 +562,7 @@ class CompressionModel(ForwardModel):
         if feasible_frontier:
             best = min(
                 feasible_frontier,
-                # Rank by accuracy drop, so a measured gain counts as no loss. Default deltas are never positive.
+                # Gains tie with unchanged accuracy when ranking by loss.
                 key=lambda candidate: (
                     max(0.0, -candidate.estimated_accuracy_delta),
                     candidate.compressed_size_gb.to("GB").magnitude / max(candidate.inference_speedup, 1e-9),
@@ -559,32 +620,37 @@ class CompressionModel(ForwardModel):
         if method == "quantization":
             supported = hardware.compute.supported_precisions
             if supported is not None:
-                # A device that declares its formats (TPU v1: int8, int16)
-                # supports exactly those (red-team review, 2026-12-10).
-                # Widths of 16 and up are float formats, as in the label.
+                # An explicit format list takes precedence over inferred support.
+                # Match the naming convention used in candidate labels.
                 names = {s.lower() for s in supported}
-                kind = "fp" if target_bitwidth >= 16 else "int"
-                return f"{kind}{target_bitwidth}" in names
+                return CompressionModel._format_key(target_bitwidth) in names
             if target_bitwidth >= 16:
                 return True
-            precision_key = f"int{target_bitwidth}" if target_bitwidth <= 8 else f"fp{target_bitwidth}"
-            return precision_key in precision_flops
+            return CompressionModel._format_key(target_bitwidth) in precision_flops
         if method == "pruning":
             if sparsity_type == "structured":
                 return True
             if sparsity_type == "n_m":
-                return bool({"int8", "fp8", "tf32"} & set(precision_flops))
+                return any(p in {"int8", "fp8", "tf32"} or p.endswith("_sparse") for p in precision_flops)
             return False
         return True
 
     @staticmethod
-    def _candidate_label(method: str, target_bitwidth: int, sparsity: float, sparsity_type: str) -> str:
+    def _format_key(bits: int) -> str:
+        return f"{'fp' if bits >= 16 else 'int'}{int(bits)}"
+
+    @staticmethod
+    def _candidate_label(
+        method: str, target_bitwidth: int, sparsity: float, sparsity_type: str,
+        group_size: Optional[int] = None, scale_bits: int = 16,
+    ) -> str:
         if method == "quantization":
-            if target_bitwidth >= 16:
-                return f"FP{target_bitwidth} quantization"
-            return f"INT{target_bitwidth} quantization"
+            groups = f", groups of {group_size}" if group_size else ""
+            if group_size and scale_bits != 16:
+                groups += f" with {scale_bits}-bit scales"
+            return f"{CompressionModel._format_key(target_bitwidth).upper()} quantization{groups}"
         if method == "pruning":
-            return f"{sparsity_type} pruning {sparsity:.0%}"
+            return f"{sparsity_type} pruning {100 * sparsity:.6g}%"
         return method.replace("_", " ").title()
 
     @classmethod

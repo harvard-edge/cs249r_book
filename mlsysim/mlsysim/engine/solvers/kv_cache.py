@@ -1,14 +1,19 @@
-"""KV cache management solvers: what retained attention state costs a serving node.
+"""How many requests fit in a server's attention cache and what it costs to resume them.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on a model's KV geometry and a node's registry specs:
-the per-token payload and the pool left after the weights, the bytes per
-token each attention design keeps, full-cap reservation against paged
-blocks, the prefill a prefix hit avoids, chunked prefill against a
-monolithic one, keeping, moving, or dropping a paused request's state, and
-block-rounded resident fit turned into a turn rate by Little's law. None
-models attention traffic during a pass, link contention, or an engine's
-scheduler; every rate is a memory-only or weight-only bound.
+Each layer saves keys and values (KV) so the next token can attend to earlier tokens without
+running the prompt again. Requests can share the model weights. Their saved state grows
+separately once their text differs.
+
+Start with ``KvAttentionDesignModel`` for bytes per token. Then follow the request.
+
+- ``PagedAllocationModel`` compares reserving space up front with growing in blocks.
+- ``PrefixRebuildModel`` and ``ChunkedPrefillModel`` time work on incoming prompts.
+- ``PausedKvStateModel`` compares ways to handle a wait for a tool.
+- ``KvBlockSharingModel`` turns available blocks into a limit on turns per second.
+- ``KvResidencyArchetypeModel`` combines sharing, waiting and resuming at token granularity.
+
+Import the models from ``mlsysim.solvers``. The memory pool is the space available for KV
+after other uses, including weights.
 """
 
 from __future__ import annotations
@@ -55,15 +60,21 @@ def _ratio(a, b) -> float:
     return (a / b).to("").magnitude
 
 
-# Copied verbatim from the v2-10 inference branch (engine/solvers/serving_scale.py);
-# on merge keep one definition.
 class KvAttentionDesignModel(ForwardModel):
-    """
-    Bytes each token keeps under multi-head, grouped-query, and latent attention.
+    """Bytes of saved attention state per token and per session.
 
-    The design is fixed in pretraining: MHA stores a key and value per query
-    head, GQA shares each stored head among a group, and MLA stores one
-    compressed latent per layer. Parameter count does not enter.
+    **The question.** Why can models with similar parameter counts need different cache sizes?
+
+    Multi-head attention (MHA) saves a key and value for each query head. Grouped-query attention
+    (GQA) lets several heads read the same pair. Multi-head latent attention (MLA) saves a
+    compressed representation that the model can expand when needed.
+
+    Read each model's cache size for a single token at the chosen precision. Multiply by session
+    length for GQA and MLA. The ratios compare the supplied models, so differences in layer count
+    also matter. They say nothing about the time to use the saved state.
+
+    **A worked case.** At half precision, GPT-2 stores 4.37 times as many bytes per token
+    as DeepSeek-V3. The example below checks which design each model uses.
     """
     requires = ()
     produces = KvAttentionDesignResult
@@ -92,11 +103,11 @@ class KvAttentionDesignModel(ForwardModel):
         KvAttentionDesignResult
             Bytes per token and attention-design labels keyed by workload name,
             dimensionless comparison ratios, and session-state byte quantities.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: session_bytes = per_token_bytes * session_tokens; ratios divide MHA or GQA per-token bytes by MLA bytes.
+        Equation: session_bytes = per_token_bytes * session_tokens; ratios divide MHA or GQA
+        per-token bytes by MLA bytes.
 
         Assumptions: Named comparison models are present in models and their KV geometry is defined.
 
@@ -104,14 +115,22 @@ class KvAttentionDesignModel(ForwardModel):
 
         References
         ----------
-        Derivation: session_bytes = per_token_bytes * session_tokens; ratios divide MHA or GQA per-token bytes by MLA bytes. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Each token adds the same cache payload. Session size therefore grows
+        in proportion to the number of tokens.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import KvAttentionDesignModel
+        >>> models = [Models.Language.GPT2, Models.Language.Llama3_8B,
+        ...           Models.Language.DeepSeek_V3]
+        >>> comparison = KvAttentionDesignModel().solve(models, *models, 'fp16', 8)
+        >>> [comparison.design[m.name] for m in models]
+        ['MHA', 'GQA', 'MLA']
+
+        Passing the same model in every role checks only that its ratio to itself is unity.
+
         >>> m = Models.Language.Llama3_8B
         >>> KvAttentionDesignModel().solve([m], m, m, m, 'fp16', 8).mha_over_mla == 1
         True
@@ -129,15 +148,18 @@ class KvAttentionDesignModel(ForwardModel):
 
 
 class PagedAllocationModel(ForwardModel):
-    """
-    Full-cap reservation against fixed-size blocks allocated on demand.
+    """How many requests fit with advance reservations or blocks allocated on demand.
 
-    A reservation holds ``S_max`` slots from admission; a request ending at a
-    mean of ``S_mean`` tokens fills ``S_mean / S_max`` of it. Paged blocks
-    waste at most the unused tail of the last block; under capped
-    exponential final lengths (a modeling assumption,
-    ``calc_expected_paged_kv_tokens``) the expected allocation sets a
-    final-length snapshot count, not a live admission capacity.
+    **The question.** How much memory sits empty when requests finish well short of their limit?
+
+    A reservation holds room for the longest allowed sequence from the start. Paging adds a block
+    only when the current block fills. Smaller blocks leave fewer unused slots at the end but
+    require more blocks to track.
+
+    The model assumes exponentially distributed lengths capped at the limit. It estimates the mean
+    allocation for each block size and divides the pool by the smaller block policy's mean
+    allocation. This describes requests at their final lengths. A live batch can still run out of
+    room as its requests grow.
     """
     requires = ()
     produces = PagedAllocationResult
@@ -155,7 +177,7 @@ class PagedAllocationModel(ForwardModel):
         cap : int
             Positive maximum request length in tokens.
         mean_final : int
-            Positive mean final token count below the cap.
+            Positive mean final token count up to and including the cap.
         small_block : int
             Positive smaller allocation block size in tokens.
         large_block : int
@@ -164,22 +186,26 @@ class PagedAllocationModel(ForwardModel):
         Returns
         -------
         PagedAllocationResult
-            Reserved bytes and request counts, expected allocated token counts,
-            wasted fractions, block-tail bytes, and dimensionless residency gain.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
+            Reserved bytes and request counts, mean allocated tokens, wasted fractions and
+            residency gain. Tail bytes measure the most space a final block can waste, when only
+            its first slot is occupied.
 
         Notes
         -----
-        Equation: reservation = cap * bytes_per_token; fit = floor(pool / allocation_bytes); efficiency = mean_final / cap.
+        Equation: reservation = cap * bytes_per_token; fit = floor(pool / allocation_bytes);
+        efficiency = mean_final / cap.
 
-        Assumptions: Capped exponential final lengths and positive blocks; pool holds at least one full reservation.
+        Assumptions: Capped exponential final lengths and positive blocks; pool holds at least one
+        full reservation.
 
         Excludes: Live scheduler admission, fragmentation between requests, and transient growth.
 
         References
         ----------
-        Derivation: reservation = cap * bytes_per_token; fit = floor(pool / allocation_bytes); efficiency = mean_final / cap. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: A request pays for a whole block as soon as it uses the first slot. Sum the
+        probabilities of reaching each block to get the mean block count. For exponential lengths
+        each successive probability falls by the same factor until the cap. Multiply by block size
+        before dividing the pool by the mean allocation.
 
         Examples
         --------
@@ -220,15 +246,18 @@ class PagedAllocationModel(ForwardModel):
 
 
 class PrefixRebuildModel(ForwardModel):
-    """
-    The prefill a prefix-cache hit avoids, against one short suffix pass.
+    """Time to rebuild a missing prefix compared with processing a suffix on a cache hit.
 
-        T_rebuild = (2 P_active S + attention) / R,   R = n R_peak u
-        T_hit = max(W / (n B_mem), 2 P_active S_suffix / R)
+    **The question.** How much prompt work does a cached opening save?
 
-    A miss rebuilds the prefix's linear and causal-attention work at the
-    sustained rate; a hit runs one pass over the suffix, bounded by reading
-    the full resident weight inventory once when the suffix is short.
+    A miss runs the prefix through the active weights and computes attention over preceding
+    tokens. Divide that work by the arithmetic rate the node sustains. On a hit the server still
+    processes new text. A short suffix can spend longer reading the weights than doing arithmetic,
+    so the slower step sets the hit time.
+
+    The ratio compares prefix work alone with the suffix pass. It omits the weight read on the
+    rebuild side and suffix attention on the hit side. Short prefixes can look cheaper to rebuild
+    than to reuse. The comparison is most useful for long prefixes and short suffixes.
     """
     requires = ()
     produces = PrefixRebuildResult
@@ -258,7 +287,6 @@ class PrefixRebuildModel(ForwardModel):
         PrefixRebuildResult
             Prefix-state bytes, linear and attention FLOPs, sustained FLOP/s,
             rebuild/read/suffix milliseconds, and the rebuild-to-hit time ratio.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
@@ -266,9 +294,14 @@ class PrefixRebuildModel(ForwardModel):
         token. Causal attention uses half the query/key pairs in projected head space.
         Hit time is the larger of the full weight read and the suffix compute time.
 
-        Assumptions: Aggregate device bandwidth and compute add ideally; utilization is a declared fraction.
+        Assumptions: Aggregate device bandwidth and compute add ideally; utilization is a declared
+        fraction.
 
-        Excludes: Inter-device collectives, suffix attention, scheduler overhead, and capacity validation.
+        Excludes: Inter-device collectives, suffix attention, scheduler overhead, and capacity
+        validation.
+        The rebuild time is arithmetic only. It leaves out the weight read that the hit time
+        includes, so a
+        prefix of a few tokens can appear cheaper to rebuild than to reuse. Compare long prefixes.
 
         References
         ----------
@@ -282,12 +315,15 @@ class PrefixRebuildModel(ForwardModel):
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import PrefixRebuildModel
         >>> from mlsysim import Systems
-        >>> PrefixRebuildModel().solve(Models.Language.Llama3_8B, Systems.Nodes.DGX_H100, 'fp16', 128, 1, 0.5).rebuild_time.magnitude > 0
+        >>> PrefixRebuildModel().solve(
+        ...     Models.Language.Llama3_8B, Systems.Nodes.DGX_H100, 'fp16', 128, 1,
+        ...     0.5).rebuild_time.magnitude > 0
         True
         """
         n_params = workload.parameters.to("count").magnitude
         active = workload.effective_compute_parameters
         linear = calc_transformer_decode_flops(active, prefix_tokens)
+        # A causal query sees only earlier tokens and itself, about half the prefix on average.
         attention = workload.attention_matmul_flops(prefix_tokens, prefix_tokens / 2)
         peak = node.accelerator.peak_for_precision(precision if isinstance(precision, str) else None)
         rate = node.accelerators_per_node * peak * utilization
@@ -310,15 +346,21 @@ class PrefixRebuildModel(ForwardModel):
 
 
 class ChunkedPrefillModel(ForwardModel):
-    """
-    The decode gap a new prompt causes, run whole or in chunks.
+    """The pause between output tokens when a new prompt runs whole or in chunks.
 
-        T(N) = max(T_weights, 2 P N / R)
+    **The question.** How long will current readers wait for their next token while the server
+    reads a new prompt?
 
-    Run whole, the prompt sits between two decode steps, so every ongoing
-    stream waits ``T(decodes) + T(prompt)``. Chunked, each iteration runs one
-    chunk beside the decodes. A partial final chunk pays its own compute and
-    weight-read cost. Weight work only.
+    A whole prompt runs between decode steps. Its time adds to the normal gap. Splitting it lets
+    each chunk share a weight read with the streams already generating text. Each step takes the
+    longer of reading the weights and doing the arithmetic. Even a short final chunk needs a read.
+
+    **A worked case.** A 10 ms decode step and a 32 ms prompt give a 42 ms gap. Split that prompt
+    into 4 equal chunks that each fit alongside decoding in 10 ms. Readers keep their usual pace,
+    but the prompt finishes in 40 ms.
+
+    Once weight reads set the pace, smaller chunks can delay the new request without helping
+    readers. The estimate omits attention and scheduling overhead.
     """
     requires = ()
     produces = ChunkedPrefillResult
@@ -347,7 +389,6 @@ class ChunkedPrefillModel(ForwardModel):
         ChunkedPrefillResult
             Decode and prefill times, longest iteration, chunk count, total
             chunked duration, and monolithic-to-chunked gap ratio.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
@@ -368,7 +409,8 @@ class ChunkedPrefillModel(ForwardModel):
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import ChunkedPrefillModel
-        >>> ChunkedPrefillModel().solve(Q_('1000 param'), Q_('1 GFLOP/s'), Q_('1 ms'), 1, 16, 4).chunks == 4
+        >>> ChunkedPrefillModel().solve(
+        ...     Q_('1000 param'), Q_('1 GFLOP/s'), Q_('1 ms'), 1, 16, 4).chunks == 4
         True
         """
         validate_positive(prompt_tokens, "prompt_tokens")
@@ -378,7 +420,9 @@ class ChunkedPrefillModel(ForwardModel):
         def step(n):
             return calc_weight_only_step_time(n_params, n, sustained_rate, weight_read_time)
 
-        t_decode, t_mono = step(decodes), step(prompt_tokens)
+        t_mono = step(prompt_tokens)
+        # With nobody decoding there is no decode step to pay for.
+        t_decode = step(decodes) if decodes else 0 * t_mono
         gap = t_decode + t_mono
         full_chunks, remainder = divmod(prompt_tokens, chunk_tokens)
         t_iter = step(min(prompt_tokens, chunk_tokens) + decodes)
@@ -397,15 +441,20 @@ class ChunkedPrefillModel(ForwardModel):
 
 
 class PausedKvStateModel(ForwardModel):
-    """
-    Keep, move, or drop a paused request's KV state during a tool wait.
+    """Memory saved and time to resume when a request waits for a tool.
 
-        T_reload = M / (n B_link),   T_recompute = 2 P S / R
+    **The question.** Should the server keep the state, copy it elsewhere or discard it?
 
-    Both grow linearly with the context, so their ratio does not depend on
-    length. Keeping holds ``M x T_wait`` of memory time; moving frees the
-    memory for the wait less the copy-out (on demand) or less the round trip
-    (prefetch). Correlated returns serialize on the shared links.
+    Keeping state occupies memory for the entire wait. Copying it out frees space after the
+    transfer. Fetching it back before the tool returns hides the reload but shortens the time that
+    space is free. A negative interval means the transfers outlast the wait.
+
+    Divide whole blocks of bytes by link bandwidth for each copy. Rebuilding instead runs the
+    actual tokens through the weights. A partially filled block costs as much to move as a full
+    one, so the time ratio can change at a block boundary.
+
+    Simultaneous returns share the link and their bytes add up. The rebuild estimate omits
+    attention, which can matter for long histories.
     """
     requires = ()
     produces = PausedKvStateResult
@@ -432,7 +481,9 @@ class PausedKvStateModel(ForwardModel):
         wait : Quantity
             Nonnegative paused residence time.
         link_fraction : float
-            Positive fraction of peak link rate, at most one.
+            Fraction of peak bandwidth available, positive and at most one. Only
+            ``recompute_over_reload_derated`` uses it. Copy and burst times use the full link
+            rate.
         returns : int
             Positive number of simultaneous returning requests.
 
@@ -441,27 +492,31 @@ class PausedKvStateModel(ForwardModel):
         PausedKvStateResult
             Block count, state bytes, copy milliseconds, recompute seconds,
             byte-time occupancy, released durations, and serialized burst costs.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: state = ceil(context/block_tokens) * block_tokens * bytes_per_token; copy = state/link; recompute = ``2P*context/rate``.
+        Equation: state = ceil(context/block_tokens) * block_tokens * bytes_per_token; copy =
+        state/link; recompute = ``2P*context/rate``.
 
-        Assumptions: Whole-block state, equal inbound/outbound bandwidth, and serialized simultaneous returns.
+        Assumptions: Whole-block state, equal inbound/outbound bandwidth, and serialized
+        simultaneous returns.
 
-        Excludes: Attention recomputation, copy overlap, contention, and feasibility clipping of negative released time.
+        Excludes: Attention recomputation, copy overlap, contention, and feasibility clipping of
+        negative released time.
 
         References
         ----------
-        Derivation: state = ceil(context/block_tokens) * block_tokens * bytes_per_token; copy = state/link; recompute = ``2P*context/rate``. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Round the context up for the copy. Only occupied tokens need arithmetic
+        when the server rebuilds the state.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import PausedKvStateModel
-        >>> PausedKvStateModel().solve(Q_('1 KB'), Q_('1000 param'), Q_('1 GFLOP/s'), Q_('1 GB/s'), 16, 4, Q_('1 s'), 1, 2).blocks == 4
+        >>> PausedKvStateModel().solve(
+        ...     Q_('1 KB'), Q_('1000 param'), Q_('1 GFLOP/s'), Q_('1 GB/s'), 16, 4,
+        ...     Q_('1 s'), 1, 2).blocks == 4
         True
         """
         blocks = calc_kv_block_count(context_tokens, block_tokens)
@@ -492,15 +547,20 @@ class PausedKvStateModel(ForwardModel):
 
 
 class KvBlockSharingModel(ForwardModel):
-    """
-    Block-rounded resident fit with and without a shared prefix, as a turn rate.
+    """How many requests and turns per second fit with a shared prefix.
 
-        B = floor(N_blocks / N_req),   B_shared = floor((N_blocks - N_common) / N_private)
-        lambda = B / W,   W = T_gen (+ T_wait if the state is kept)
+    **The question.** Does sharing the opening free enough blocks for another request?
 
-    Each request reserves its input and output allowance in whole blocks; a
-    fraction of the pool is withheld as headroom. The gain from sharing
-    approaches ``1 / (1 - f)`` in a large pool.
+    Set aside headroom. Round the sum of input and reserved output tokens up to whole blocks so
+    output can fill the last input block. Store complete blocks of common prefix once. Divide the
+    remaining pool by the private blocks per request.
+
+    **A worked case.** A pool of 30 blocks holds 5 requests of 6 blocks each. If 2 blocks are
+    common, each request needs 4 private blocks and 7 requests fit. At 2 s in memory per turn,
+    that allows 3.5 turns per second.
+
+    This is Little's law applied to memory. Keeping state through a tool wait increases residence
+    time and reduces the rate. The device may run out of arithmetic capacity first.
     """
     requires = ()
     produces = KvBlockSharingResult
@@ -537,27 +597,30 @@ class KvBlockSharingModel(ForwardModel):
         KvBlockSharingResult
             Block-rounded byte counts and resident counts, retained duration,
             turn rates, and dimensionless residency and sharing factors.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
 
         Notes
         -----
-        Equation: fit = usable_blocks // request_blocks; shared_fit = (usable_blocks-common_blocks) // private_blocks; rate = fit / residence_time.
+        Equation: fit = usable_blocks // request_blocks; shared_fit = (usable_blocks-common_blocks)
+        // private_blocks; rate = fit / residence_time.
 
-        Assumptions: Common prefix stored once, positive private state and generation time, and sufficient pool for one request.
+        Assumptions: Common prefix stored once, positive private state and generation time, and
+        sufficient pool for one request.
 
-        Excludes: Actual serving throughput, scheduler contention, and fragmentation beyond block rounding.
+        Excludes: Actual serving throughput, scheduler contention, and fragmentation beyond block
+        rounding.
 
         References
         ----------
-        Derivation: fit = usable_blocks // request_blocks; shared_fit = (usable_blocks-common_blocks) // private_blocks; rate = fit / residence_time. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Subtract shared blocks once. Each additional request consumes only
+        private blocks for the duration of its stay.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import KvBlockSharingModel
-        >>> KvBlockSharingModel().solve(Q_('1 KB'), Q_('1 GB'), 0.1, 16, 8, 4, 4, Q_('1 s'), Q_('1 s')).fit_shared >= 1
+        >>> KvBlockSharingModel().solve(
+        ...     Q_('1 KB'), Q_('1 GB'), 0.1, 16, 8, 4, 4, Q_('1 s'), Q_('1 s')).fit_shared >= 1
         True
         """
         validate_positive(bytes_per_token, "bytes_per_token")
@@ -606,12 +669,17 @@ class KvBlockSharingModel(ForwardModel):
 
 
 class KvResidencyArchetypeModel(ForwardModel):
-    """
-    Sharing gain, residency tax, and resume cost for one agent workload.
+    """How sharing and tool waits change capacity and the cost of resuming a turn.
 
-    Unrounded resident fit with a shared prefix stored once; the residency
-    tax ``1 + T_wait / T_gen``; and the two resume paths for a dropped or
-    moved state, recompute ``2 P S / R`` against reload ``S m_token / B_link``.
+    **The question.** Can a common opening offset the time requests spend idle in memory?
+
+    Store the common tokens once and count how many private suffixes fit. Divide that count by
+    generation time if requests release memory while waiting, or by the full turn duration if they
+    stay. The ratio of those durations measures the cost of waiting.
+
+    The resume estimates charge a reload or a rebuild of the entire context, even when the
+    capacity calculation shares a prefix. Neither cost enters the turn rates. Use
+    ``KvBlockSharingModel`` when partially filled blocks take appreciable space.
     """
     requires = ()
     produces = KvResidencyArchetypeResult
@@ -645,29 +713,36 @@ class KvResidencyArchetypeModel(ForwardModel):
         Returns
         -------
         KvResidencyArchetypeResult
-            Resident counts, sharing and residency factors, cycle/recompute
-            seconds, reload milliseconds, and retained/released turn rates.
-            Bounds are conditional on the stated assumptions, not deployment guarantees.
+            Resident counts, sharing and residency factors, and turn rates. The cycle uses the
+            units of generation time. Recompute time is in seconds and reload time in
+            milliseconds. Convert rates to inverse seconds before reading them as turns per
+            second.
 
         Notes
         -----
-        Equation: fit_shared = ``floor((pool-shared_prefix*bytes_per_token)/((context-shared_prefix)*bytes_per_token))``; cycle = generation+wait; recompute = ``2P*context/rate``.
+        Equation: fit_shared =
+        ``floor((pool-shared_prefix*bytes_per_token)/((context-shared_prefix)*bytes_per_token))``;
+        cycle = generation+wait; recompute = ``2P*context/rate``.
 
-        Assumptions: Shared prefix shorter than context, positive rates, and enough pool for one request.
+        Assumptions: Shared prefix shorter than context, positive rates, and enough pool for one
+        request.
 
-        Excludes: Block rounding, attention recomputation, contention, and execution-capacity limits.
+        Excludes: Block rounding, attention recomputation, contention, and execution-capacity
+        limits.
 
         References
         ----------
-        Derivation: fit_shared = ``floor((pool-shared_prefix*bytes_per_token)/((context-shared_prefix)*bytes_per_token))``; cycle = generation+wait; recompute = ``2P*context/rate``. This combines the supplied quantities by conservation
-        of traffic or residence time; it is an analytical accounting model.
+        Derivation: Reserve the prefix once and divide remaining bytes by suffix size.
+        Resuming from scratch still requires the full context.
 
         Examples
         --------
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import KvResidencyArchetypeModel
-        >>> KvResidencyArchetypeModel().solve(Q_('1 KB'), Q_('1 GB'), Q_('1000 param'), Q_('1 GFLOP/s'), Q_('1 GB/s'), 16, 4, Q_('1 s'), Q_('1 s')).fit_shared > 0
+        >>> KvResidencyArchetypeModel().solve(
+        ...     Q_('1 KB'), Q_('1 GB'), Q_('1000 param'), Q_('1 GFLOP/s'),
+        ...     Q_('1 GB/s'), 16, 4, Q_('1 s'), Q_('1 s')).fit_shared > 0
         True
         """
         def fit(shared):

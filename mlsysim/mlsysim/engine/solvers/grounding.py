@@ -1,11 +1,15 @@
-"""Grounded-intent solvers: how long a learned target stays true, and the lease that bounds it.
+"""How long a robot can act on a target inferred from an earlier observation.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The equations live in
-``physics.robotics`` (the evidence horizons, the stopping distance) and
-``physics.statistics`` (the conformal rank, the chi-square quantile); these
-models compose them for one stated target, arm, and aisle, so a chapter, a
-slide deck, and a lab read the same arithmetic (added 2026-10-20).
+Start with IntentCadenceModel. A camera records a position at capture time. By the time the
+model names the target, the object may already have moved. The evidence horizon is the time
+from capture until position error reaches the allowed tolerance.
+
+DynamicReachModel compares that time with a move. ForwardOccupancyModel estimates how far a
+person could approach meanwhile. IntentLeaseExpiryModel adds time limits for host silence and
+stopping.
+
+Two checks address uncertainty at capture. ReferentSetModel asks whether the scores single out
+an object. ConfidenceRegionModel asks how precisely its position is known.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from ...physics.robotics import calc_linear_invalidation_horizon, calc_tracked_e
 from ...physics.robotics.stopping import calc_safe_stopping_distance
 from ...physics.statistics import calc_chi_square_quantile, calc_split_conformal_rank
 from .base import ForwardModel
+from mlsysim.core._rounding import at_most, ceil_count, rounding_error
 
 _MM, _MS = ureg.millimeter, ureg.millisecond
 
@@ -36,18 +41,21 @@ def _ratio(a, b) -> float:
 
 
 class IntentCadenceModel(ForwardModel):
-    """
-    A moving target's evidence horizons against a slow proposer's cadence.
+    """How long a target stays within tolerance and how often to refresh it.
 
-    Untracked, the target leaves its tolerance after ``(r_tol - e_0) / v``;
-    tracked, only residual slip remains, ``sqrt(2 (r_tol - e_0) / a_slip)``.
-    A proposer that renews the target from its own inference computes it from
-    a frame captured one inference earlier and holds it one period, so the
-    oldest evidence behind a model-only target is ``period + inference``, and
-    the drift it can follow is the margin over that age. A stall of ``T``
-    leaves the target ``e_0 + v T`` (untracked) or ``e_0 + a_slip T^2 / 2``
-    (tracked) off; a stop begins one tick, one bus cycle, and one brake onset
-    after expiry.
+    **The question.** Will the next prediction arrive before the old position becomes unreliable?
+
+    Subtract the initial error from the tolerance. A stationary estimate loses that margin at the
+    target speed. A tracker projects the target forward at its estimated velocity. An unmodeled
+    acceleration then makes the error grow quadratically, so tracking need not buy more time.
+
+    **A worked case.** In the example below, the remaining margin is 9 mm. Constant motion uses it
+    in 9000 ms. The assumed tracking error reaches it in 4242.64 ms. Both windows cover the 1010
+    ms from capture through inference and one renewal period.
+
+    **During a stall.** Error grows over the full age of the observation. After expiry, a
+    control tick, bus transfer, and brake response delay the start of braking. The arm still moves
+    while slowing down.
     """
     requires = (
         "tolerance", "initial_error", "target_speed", "slip_acceleration",
@@ -75,7 +83,7 @@ class IntentCadenceModel(ForwardModel):
         inference_latency : Quantity
             Nonnegative proposal computation time.
         stall : Quantity
-            Nonnegative proposal outage duration, time.
+            Nonnegative time since capture, including the frame’s age when the outage began.
         tick : Quantity
             Nonnegative stop-dispatch tick delay, time.
         bus : Quantity
@@ -92,8 +100,8 @@ class IntentCadenceModel(ForwardModel):
 
         See Also
         --------
-        calc_linear_invalidation_horizon : Composed numerical primitive.
-        calc_tracked_evidence_horizon : Composed numerical primitive.
+        calc_linear_invalidation_horizon : Find when constant motion consumes the margin.
+        calc_tracked_evidence_horizon : Find when residual acceleration consumes the margin.
 
         Notes
         -----
@@ -102,7 +110,7 @@ class IntentCadenceModel(ForwardModel):
         A proposer that renews the target from its own inference computes it from
         a frame captured one inference earlier and holds it one period, so the
         oldest evidence behind a model-only target is ``period + inference``, and
-        the drift it can follow is the margin over that age. A stall of ``T``
+        the drift it can follow is the margin over that age. An observation age of ``T``
         leaves the target ``e_0 + v T`` (untracked) or ``e_0 + a_slip T^2 / 2``
         (tracked) off; a stop begins one tick, one bus cycle, and one brake onset
         after expiry.
@@ -115,15 +123,20 @@ class IntentCadenceModel(ForwardModel):
 
         References
         ----------
-        Derivation: Solve margin=``v*t`` and margin=``a*t*t/2`` for evidence horizons;
-        renewal age adds proposal period and inference latency. Stop
-        onset adds tick, bus, and brake-onset delays.
+        Derivation: Solve ``margin = v*t`` without tracking. With tracking, velocity error
+        starts at zero and grows at constant acceleration, so solve ``margin = a*t*t/2``.
+        Renewal age adds the proposal period and inference latency. A control tick, bus transfer
+        and brake response delay braking.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.grounding import IntentCadenceModel
-        >>> result = IntentCadenceModel().solve(tolerance=Q_('10 mm'), initial_error=Q_('1 mm'), target_speed=Q_('1 mm/s'), slip_acceleration=Q_('1 mm/s**2'), intent_rate=Q_('1 Hz'), inference_latency=Q_('10 ms'), stall=Q_('1 s'), tick=Q_('1 ms'), bus=Q_('1 ms'), brake_onset=Q_('1 ms'))
+        >>> result = IntentCadenceModel().solve(
+        ...     tolerance=Q_('10 mm'), initial_error=Q_('1 mm'), target_speed=Q_('1 mm/s'),
+        ...     slip_acceleration=Q_('1 mm/s**2'), intent_rate=Q_('1 Hz'),
+        ...     inference_latency=Q_('10 ms'), stall=Q_('1 s'), tick=Q_('1 ms'), bus=Q_('1 ms'),
+        ...     brake_onset=Q_('1 ms'))
         >>> bool(result.untracked_horizon > result.stop_onset)
         True
         """
@@ -157,12 +170,16 @@ class IntentCadenceModel(ForwardModel):
 
 
 class DynamicReachModel(ForwardModel):
-    """
-    The transit lower bound: no trajectory covers ``d`` faster than ``d / v_max``.
+    """The shortest possible travel time and the number of fresh observations a reach needs.
 
-    A terminal move is admissible only if that floor fits the evidence window;
-    otherwise the reach is staged on at least ``ceil(floor / window)`` fresh
-    captures. The reach inside a window at the speed ceiling is ``v_max T``.
+    **The question.** Can the arm reach the target before the tracked position expires?
+
+    Divide distance by the speed ceiling. If even that time exceeds the tracked window, divide it
+    by the window length and round up. A fraction of a window still requires a fresh capture. The
+    solver also reports the distance available without tracking for comparison.
+
+    A negative shortfall means time remains. Acceleration, braking, or a wait for a new frame can
+    consume that spare time.
     """
     requires = ("speed_ceiling", "target_distance", "tracked_horizon", "untracked_horizon")
     produces = DynamicReachResult
@@ -190,8 +207,8 @@ class DynamicReachModel(ForwardModel):
 
         Notes
         -----
-        Equation: A terminal move is admissible only if that floor fits the evidence window;
-        otherwise the reach is staged on at least ``ceil(floor / window)`` fresh
+        Equation: The transit floor is distance / speed_ceiling. It must fit the tracked window,
+        or the reach is staged on at least ``ceil(floor / window)`` fresh
         captures. The reach inside a window at the speed ceiling is ``v_max T``.
 
         Assumptions: The speed ceiling can be sustained and each positive evidence
@@ -210,7 +227,9 @@ class DynamicReachModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.grounding import DynamicReachModel
-        >>> result = DynamicReachModel().solve(speed_ceiling=Q_('1 m/s'), target_distance=Q_('1 m'), tracked_horizon=Q_('2 s'), untracked_horizon=Q_('1 s'))
+        >>> result = DynamicReachModel().solve(
+        ...     speed_ceiling=Q_('1 m/s'), target_distance=Q_('1 m'), tracked_horizon=Q_('2 s'),
+        ...     untracked_horizon=Q_('1 s'))
         >>> bool(result.fits)
         True
         """
@@ -220,18 +239,22 @@ class DynamicReachModel(ForwardModel):
             reach_tracked=(speed_ceiling * tracked_horizon).to(_MM),
             reach_untracked=(speed_ceiling * untracked_horizon).to(_MM),
             shortfall=(floor - tracked_horizon).to(_MS),
-            fits=floor <= tracked_horizon,
-            fresh_captures=math.ceil(_ratio(floor, tracked_horizon)),
+            fits=at_most(floor, tracked_horizon),
+            fresh_captures=ceil_count(_ratio(floor, tracked_horizon)),
         )
 
 
 class ForwardOccupancyModel(ForwardModel):
-    """
-    Growth term of a person's forward occupancy set, ``v_h dt``, against an aisle.
+    """How far a person could approach during each observation window.
 
-    Over a screening horizon ``dt`` the set centered on the last measurement
-    grows by ``v_h dt`` (before the body envelope and tracking error); past
-    ``w / v_h`` one person's growth term alone spans an aisle of width ``w``.
+    **The question.** How long until motion alone could cover the width of the aisle?
+
+    A longer forecast gives the controller more time to plan but leaves more possible positions to
+    check. Multiply approach speed by each time window and compare the forecast distance with the
+    aisle width. Dividing width by speed gives the time to span it.
+
+    This distance starts at the last measured position. Body size and uncertainty in that position
+    take up additional space, so a smaller distance cannot establish clearance.
     """
     requires = ("approach_speed", "aisle_width", "untracked_horizon", "tracked_horizon", "forecast_horizon")
     produces = ForwardOccupancyResult
@@ -280,7 +303,9 @@ class ForwardOccupancyModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.grounding import ForwardOccupancyModel
-        >>> result = ForwardOccupancyModel().solve(approach_speed=Q_('1 m/s'), aisle_width=Q_('1 m'), untracked_horizon=Q_('1 s'), tracked_horizon=Q_('2 s'), forecast_horizon=Q_('3 s'))
+        >>> result = ForwardOccupancyModel().solve(
+        ...     approach_speed=Q_('1 m/s'), aisle_width=Q_('1 m'), untracked_horizon=Q_('1 s'),
+        ...     tracked_horizon=Q_('2 s'), forecast_horizon=Q_('3 s'))
         >>> bool(result.growth_tracked > result.growth_untracked)
         True
         """
@@ -295,14 +320,23 @@ class ForwardOccupancyModel(ForwardModel):
 
 
 class IntentLeaseExpiryModel(ForwardModel):
-    """
-    The intent lease's expiry: the earliest of evidence, host silence, and the stopping deadline.
+    """When permission to keep moving expires and which limit sets that time.
 
-    The credible deceleration is the arm's worst-case stop averaged over a stop
-    from its velocity limit; at the admitted speed ceiling the stop takes
-    ``v t_onset + v^2 / (2 a)``, and the stopping deadline is the time the
-    remaining clearance allows at that speed. With all three countdowns started
-    together, the lease expires at the minimum.
+    **The question.** How long can the arm continue at the admitted speed and still have room to
+    stop?
+
+    **Reserve the stopping distance first.** The arm coasts until braking starts. Estimate
+    deceleration from the velocity limit and the braking duration, then add the distance traveled
+    while slowing down. Divide the remaining clearance by travel speed. A negative deadline means
+    even an immediate stop request comes too late under these assumptions.
+
+    **A worked case.** The example below reserves 501 mm for stopping. Clearance allows another
+    9499 ms of travel, but permission from the host expires after 500 ms. Better tracking cannot
+    extend that limit.
+
+    The earliest of the evidence deadline, host timeout, and stopping deadline wins. All clocks
+    start together here. If the host renews permission after capture, first put the deadlines on a
+    common clock.
     """
     requires = (
         "untracked_horizon", "tracked_horizon", "administrative_lease",
@@ -313,7 +347,7 @@ class IntentLeaseExpiryModel(ForwardModel):
     def solve(self, untracked_horizon: Quantity, tracked_horizon: Quantity, administrative_lease: Quantity,
               stop_onset: Quantity, speed_ceiling: Quantity, velocity_limit: Quantity,
               worst_stop_time: Quantity, clearance: Quantity) -> IntentLeaseExpiryResult:
-        """The intent lease's expiry: the earliest of evidence, host silence, and the stopping deadline.
+        """Find the latest time to request a stop.
 
         Parameters
         ----------
@@ -330,7 +364,8 @@ class IntentLeaseExpiryModel(ForwardModel):
         velocity_limit : Quantity
             Positive speed at which the stop-time bound was obtained, length/time.
         worst_stop_time : Quantity
-            Positive worst-case stopping duration, time.
+            Positive time from brake onset to rest at the velocity limit. Exclude the onset
+            delay.
         clearance : Quantity
             Nonnegative available separation, length.
 
@@ -343,18 +378,18 @@ class IntentLeaseExpiryModel(ForwardModel):
 
         See Also
         --------
-        calc_safe_stopping_distance : Composed numerical primitive.
+        calc_safe_stopping_distance : Add travel during brake delay and braking.
 
         Notes
         -----
-        Equation: The credible deceleration is the arm's worst-case stop averaged over a stop
-        from its velocity limit; at the admitted speed ceiling the stop takes
+        Equation: Divide the velocity limit by the braking duration to estimate deceleration.
+        At the admitted speed ceiling the arm travels
         ``v t_onset + v^2 / (2 a)``, and the stopping deadline is the time the
         remaining clearance allows at that speed. With all three countdowns started
         together, the lease expires at the minimum.
 
-        Assumptions: Countdowns share an origin; averaged worst-stop deceleration
-        applies at the admitted speed. Negative deadlines remain visible.
+        Assumptions: Countdowns share an origin; braking deceleration stays constant
+        from brake onset to rest. Negative deadlines remain visible.
 
         Excludes: Stop variability beyond the supplied bound, jerk-dependent
         transients, and certification of the resulting lease as safe.
@@ -369,12 +404,16 @@ class IntentLeaseExpiryModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.grounding import IntentLeaseExpiryModel
-        >>> result = IntentLeaseExpiryModel().solve(untracked_horizon=Q_('1 s'), tracked_horizon=Q_('2 s'), administrative_lease=Q_('0.5 s'), stop_onset=Q_('1 ms'), speed_ceiling=Q_('1 m/s'), velocity_limit=Q_('1 m/s'), worst_stop_time=Q_('1 s'), clearance=Q_('10 m'))
+        >>> result = IntentLeaseExpiryModel().solve(
+        ...     untracked_horizon=Q_('1 s'), tracked_horizon=Q_('2 s'),
+        ...     administrative_lease=Q_('0.5 s'), stop_onset=Q_('1 ms'), speed_ceiling=Q_('1 m/s'),
+        ...     velocity_limit=Q_('1 m/s'), worst_stop_time=Q_('1 s'), clearance=Q_('10 m'))
         >>> bool(result.binding_tracked == "administrative")
         True
         """
         a = (velocity_limit / worst_stop_time).to(ureg.meter / ureg.second ** 2)
         d_stop = calc_safe_stopping_distance(speed_ceiling, stop_onset, a).to(_MM)
+        # Keep the sign so an already exhausted clearance remains visible.
         deadline = ((clearance - d_stop) / speed_ceiling).to(_MS)
 
         def bound(evidence):
@@ -395,13 +434,18 @@ class IntentLeaseExpiryModel(ForwardModel):
 
 
 class ReferentSetModel(ForwardModel):
-    """
-    Open-vocabulary candidates normalized and screened by a split-conformal threshold.
+    """How many objects match an instruction and whether to refuse the selection.
 
-    Raw per-box scores are normalized over the retained candidates; the set
-    keeps every candidate whose normalized score is at least ``1 - qhat``,
-    where ``qhat`` is the calibration score at rank ``ceil((n + 1)(1 - alpha))``.
-    A set of any size other than one is refused.
+    **The question.** Does exactly one candidate pass the calibrated cutoff?
+
+    Divide each score by the total over retained boxes. The complement of that share measures
+    disagreement with the proposed match. Keep every box at or below the disagreement threshold,
+    including ties. Both an empty set and an ambiguous set lead to refusal.
+
+    The solver reports a rank but selects boxes using only the cutoff you supply. If the rank
+    exceeds the sample count, no observed score supplies it. Use the maximum possible
+    nonconformity score to admit every box. Dropping boxes changes the denominator and can
+    invalidate calibration.
     """
     requires = ("scores", "calibration_count", "alpha", "threshold_score")
     produces = ReferentSetResult
@@ -429,13 +473,13 @@ class ReferentSetModel(ForwardModel):
 
         See Also
         --------
-        calc_split_conformal_rank : Composed numerical primitive.
+        calc_split_conformal_rank : Locate the calibration score in sorted order.
 
         Notes
         -----
         Equation: Raw per-box scores are normalized over the retained candidates; the set
         keeps every candidate whose normalized score is at least ``1 - qhat``,
-        where ``qhat`` is the calibration score at rank ``ceil((n + 1)(1 - alpha))``.
+        where you supply ``qhat`` for rank ``ceil((n + 1)(1 - alpha))``.
         A set of any size other than one is refused.
 
         Assumptions: Nonnegative retained scores have positive total; the supplied
@@ -454,14 +498,16 @@ class ReferentSetModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.grounding import ReferentSetModel
-        >>> result = ReferentSetModel().solve(scores=[0.9, 0.1], calibration_count=100, alpha=0.1, threshold_score=0.2)
+        >>> result = ReferentSetModel().solve(
+        ...     scores=[0.9, 0.1], calibration_count=100, alpha=0.1, threshold_score=0.2)
         >>> bool(not result.refuse)
         True
         """
         total = sum(scores)
         p = [s / total for s in scores]
         threshold = 1 - threshold_score
-        size = sum(x >= threshold for x in p)
+        # A calibration score is itself a candidate threshold, so exact ties occur.
+        size = sum(1 - x <= threshold_score + rounding_error(1.0) for x in p)
         return ReferentSetResult(
             normalized=p,
             entropy=0.0 - sum(x * math.log(x) for x in p if x > 0),
@@ -474,12 +520,19 @@ class ReferentSetModel(ForwardModel):
 
 
 class ConfidenceRegionModel(ForwardModel):
-    """
-    A Gaussian estimate's confidence region compared with a tolerance, axis by axis.
+    """The extent of a Gaussian position estimate along each principal axis.
 
-    The region holding probability ``coverage`` has principal semi-axes
-    ``r sigma_i``, where ``r^2`` is the chi-square quantile for one degree of
-    freedom per axis.
+    **The question.** Does the requested probability region fit within the tolerance on every
+    axis?
+
+    Measure displacement along each principal axis in units of its standard deviation. The sum of
+    squared displacements in those units follows a chi-square distribution. Take the square root
+    of its quantile to get a common radius, then multiply by each standard deviation to recover
+    lengths.
+
+    Higher coverage enlarges every axis. A precise estimate in one direction cannot compensate for
+    a wide axis in another. Heavy-tailed errors can put more observations outside the region than
+    this Gaussian calculation suggests.
     """
     requires = ("sigmas", "coverage", "tolerance")
     produces = ConfidenceRegionResult
@@ -505,7 +558,7 @@ class ConfidenceRegionModel(ForwardModel):
 
         See Also
         --------
-        calc_chi_square_quantile : Composed numerical primitive.
+        calc_chi_square_quantile : Find the squared radius for joint coverage.
 
         Notes
         -----
@@ -529,7 +582,8 @@ class ConfidenceRegionModel(ForwardModel):
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.engine.solvers.grounding import ConfidenceRegionModel
-        >>> result = ConfidenceRegionModel().solve(sigmas=[Q_('1 mm'), Q_('1 mm')], coverage=0.95, tolerance=Q_('10 mm'))
+        >>> result = ConfidenceRegionModel().solve(
+        ...     sigmas=[Q_('1 mm'), Q_('1 mm')], coverage=0.95, tolerance=Q_('10 mm'))
         >>> bool(result.axes_within == 2)
         True
         """

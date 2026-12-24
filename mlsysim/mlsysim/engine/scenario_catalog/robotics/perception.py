@@ -10,7 +10,7 @@ from ....physics.constants import ALUMINUM_THERMAL_EXPANSION_COEFFICIENT as _ALU
 from ....physics.constants import MOR_CONTRAST_THRESHOLD as _MOR_CONTRAST
 
 
-# --- Sensor perception on the warehouse mobile manipulator (added 2026-10-20) ---
+# --- Sensor perception on the warehouse mobile manipulator ---
 # The machine's navigation camera, lidar, stage allowances, clearances, yaw
 # rate, and clock-conversion bound are in Embodied.Scenario.WarehouseAisle;
 # inputs neither record carries are stated here.

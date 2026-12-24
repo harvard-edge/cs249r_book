@@ -8,7 +8,7 @@ from ....embodied.registry import Embodied as _Embodied
 from ... import scenario_types as _st
 
 
-# --- Policy training: discounting, decoders, trial campaigns, contact exploits (added 2026-10-20) ---
+# --- Policy training: discounting, decoders, trial campaigns, contact exploits ---
 LatchOpeningDiscount = _st.DiscountHorizonScenario(
     name="The discounted return over one latch opening at the warehouse manipulator's setpoint step",
     description="Decisions per 8 s opening, the door-open reward's weight at the first decision, the "

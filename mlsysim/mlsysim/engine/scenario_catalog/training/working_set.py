@@ -17,7 +17,7 @@ from ..data.selection import (
 )
 
 
-# ── Fitting GPT-2 XL's training step on one H100 (added 2026-10-20) ──────
+# ── Fitting GPT-2 XL's training step on one H100 ──────
 # The batch-32 step from FP32 through mixed precision, FlashAttention,
 # micro-batches, and segment checkpointing; the number formats and loss
 # scaling behind mixed precision; and the attention tiles and online

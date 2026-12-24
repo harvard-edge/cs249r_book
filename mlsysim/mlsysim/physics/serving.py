@@ -1,10 +1,26 @@
-"""Inference serving and queueing models."""
+"""How many requests a server can keep up with and how long users wait.
+
+Start with ``calc_littles_law_occupancy``. Every request occupies space for as long as
+it stays in the system. A delay can fill memory even while the processor sits idle.
+
+Trace where a request spends time and what it holds while it waits.
+
+- In line, ``calc_queue_latency_mmc`` gives wait percentiles for a shared queue.
+  The single-server helpers show how uneven arrivals and service times affect the mean.
+- In a batch, ``calc_batch_knee`` shows when the work per request starts to dominate.
+  Formation delay is time spent waiting for the batch to fill. Padding wastes work
+  on the extra positions added to bring shorter sequences up to the longest length.
+- During generation, ``calc_speculative_expected_tokens`` counts progress per round.
+  ``calc_speculative_round_speedup`` compares that progress with the cost of drafting.
+- During a pause, ``calc_residency_factor`` gives the factor by which slot occupancy time grows.
+"""
 
 from __future__ import annotations
 
 import math
 
 from mlsysim.core.units import ureg
+from mlsysim.core._rounding import at_most
 from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive
 
 from ._units import _ensure_unit
@@ -12,6 +28,9 @@ from ._units import _ensure_unit
 
 def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     """Calculate M/M/c utilization and queue-wait percentiles.
+
+    An arrival waits only if every replica is busy. The chance of finding them all busy sets how
+    many requests wait at all. Spare service capacity sets how fast the tail of that wait falls.
 
     Parameters
     ----------
@@ -25,8 +44,8 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     Returns
     -------
     tuple
-            Dimensionless utilization, median queue wait, and p99 queue wait; waits are
-        second quantities.
+        Utilization, capped at one, and the median and P99 queue waits in seconds. A queue
+        at or above capacity, up to rounding error, waits forever.
 
     Notes
     -----
@@ -39,9 +58,13 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     Excludes: Service duration in the returned waits, batching, admission limits,
     heterogeneous replicas, and burst correlations.
 
-    The Erlang B recurrence gives the blocking probability for a loss system
-    with the same offered load. Converting it to Erlang C gives the probability
-    that an arrival waits in this queue. At saturation the waits are infinite.
+    Erlang B gives the probability that all servers are busy when excess arrivals
+    are turned away. With all servers busy, arrivals occur at rho times the
+    departure rate. Each longer line is therefore rho times as likely as the
+    line with one fewer request. Summing this geometric tail scales
+    the all-busy weight by 1/(1-rho). Normalizing it against the unchanged weights
+    for idle servers gives Erlang C. At or above capacity there is no steady state,
+    so the function returns infinite waits.
     A zero service rate is outside the input domain.
 
     References
@@ -69,10 +92,9 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     if lam == 0.0:
         return 0.0, 0.0 * ureg.second, 0.0 * ureg.second
 
-    # Unstable regime: arrivals meet or exceed total service capacity, so the
-    # queue grows without bound — report saturation and infinite waits.
+    # At capacity there is no spare service time to clear a burst.
     capacity = c * mu
-    if lam >= capacity:
+    if at_most(capacity, lam):
         return 1.0, float("inf") * ureg.second, float("inf") * ureg.second
 
     offered = lam / mu
@@ -91,6 +113,7 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     p_wait = blocking / (spare_fraction + rho * blocking)
 
     def wait_for_tail(tail_mass):
+        # Enough arrivals start immediately to put this percentile at zero.
         if p_wait <= tail_mass:
             return 0.0
         log_ratio = math.log(p_wait / tail_mass)
@@ -107,6 +130,14 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
 def calc_mg1_wait_ratio(utilization, service_cv):
     """Calculate mean M/G/1 queue wait relative to mean service time.
 
+    An arrival is more likely to land during a long job. Weighting each duration
+    by its length gives a mean of E[S²]/E[S] for the job in service. In units
+    of mean service time this is ``1 + Cs**2``, where Cs is the service time
+    standard deviation divided by its mean.
+    The arrival sees half of that duration left and finds the server busy a fraction
+    rho of the time. It also waits for the jobs already in line. By Little's law,
+    their mean work is rho times the mean wait, giving the denominator 1-rho.
+
     Parameters
     ----------
     utilization : float
@@ -121,7 +152,7 @@ def calc_mg1_wait_ratio(utilization, service_cv):
 
     Notes
     -----
-    Equation: Wq/E[S] = rho (1 + ``Cs**2)`` / [2 (1-rho)].
+    Equation: ``Wq/E[S] = rho * (1 + Cs**2) / (2 * (1-rho))``.
 
     Assumptions: Poisson arrivals, one first-come server, independent service times
     with finite second moment.
@@ -152,17 +183,19 @@ def calc_mg1_wait_ratio(utilization, service_cv):
     return rho / (1 - rho) * (1 + cv * cv) / 2
 
 
-# --- Serving at scale: occupancy, batching, speculation (added 2026-10-20) -----
+# --- Serving at scale: occupancy, batching, speculation -----
 
 
 def calc_littles_law_occupancy(arrival_rate, time_in_system):
     """Calculate mean occupancy from arrival rate and residence time.
 
+    Each arrival contributes its entire stay to the total time that requests spend in the
+    system. Dividing that total by the observation time gives the average number present.
+
     Parameters
     ----------
     arrival_rate : Quantity or float
-            Nonnegative average arrivals per unit time; use units reciprocal to
-        time_in_system.
+        Nonnegative mean arrival rate in units reciprocal to time_in_system.
     time_in_system : Quantity or float
         Nonnegative mean total residence duration, including waiting and service.
 
@@ -199,6 +232,9 @@ def calc_littles_law_occupancy(arrival_rate, time_in_system):
 def calc_batch_knee(fixed_time, per_request_time):
     """Calculate where variable batch work equals fixed work.
 
+    Requests share the time to launch a batch. At the knee, the batch spends as long doing work
+    that grows with the request count as it spends on the shared cost.
+
     Parameters
     ----------
     fixed_time : Quantity
@@ -213,8 +249,9 @@ def calc_batch_knee(fixed_time, per_request_time):
 
     Notes
     -----
-    Equation: Bknee = t0/treq; throughput B/(t0+B treq) is half its asymptotic ceiling
-    at this point.
+    Equation: Bknee = t0/treq. With positive startup time, throughput B/(t0+B treq)
+    reaches half its ceiling here. With no startup cost, every positive batch reaches
+    the ceiling.
 
     Assumptions: Batch service duration is affine in batch size with fixed
     coefficients.
@@ -237,6 +274,9 @@ def calc_batch_knee(fixed_time, per_request_time):
 
 def calc_batch_throughput_share(batch_size, fixed_time, per_request_time) -> float:
     """Calculate batch throughput as a fraction of its affine-model ceiling.
+
+    As the batch grows, each request pays a smaller share of the startup time. The work that
+    each request brings sets the limiting rate.
 
     Parameters
     ----------
@@ -277,11 +317,13 @@ def calc_batch_throughput_share(batch_size, fixed_time, per_request_time) -> flo
 def calc_padding_waste_fraction(lengths) -> float:
     """Calculate idle slot share when a batch waits for its longest member.
 
+    Picture a row for each request and a column for each time step. The longest row sets the
+    width of the rectangle. Empty cells at the ends of shorter rows count as waste.
+
     Parameters
     ----------
     lengths : iterable of float
-            Nonempty sequence of nonnegative work lengths in common units, with a
-        positive maximum.
+        Nonempty sequence of nonnegative lengths in common units with a positive maximum.
 
     Returns
     -------
@@ -318,6 +360,9 @@ def calc_padding_waste_fraction(lengths) -> float:
 
 def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> float:
     """Calculate expected emitted tokens per speculative round.
+
+    A proposed token survives only if the target accepts it and every proposal before it. The
+    target also supplies a correction at the first rejection or a bonus after a perfect draft.
 
     Parameters
     ----------
@@ -367,11 +412,14 @@ def calc_speculative_expected_tokens(acceptance: float, draft_length: int) -> fl
     return -math.expm1((draft_length + 1) * math.log(a)) / (1 - a)
 
 
-# --- Residence time and turn rate (added 2026-10-20) --------------------------
+# --- Residence time and turn rate --------------------------
 
 
 def calc_littles_law_rate(occupied_slots, residence_time):
     """Calculate average turnover rate from occupied slots and residence time.
+
+    Over a long run, the occupied slot time equals the number of turns times their mean
+    duration. At the same average occupancy, longer turns mean fewer completions per second.
 
     Parameters
     ----------
@@ -411,6 +459,9 @@ def calc_littles_law_rate(occupied_slots, residence_time):
 def calc_residency_factor(generation_time, wait_time) -> float:
     """Calculate how retaining state during a wait expands residence time.
 
+    A request waiting for a tool can keep its cached keys and values in memory. The processor
+    can do other work, but another request cannot use that slot.
+
     Parameters
     ----------
     generation_time : Quantity
@@ -421,8 +472,8 @@ def calc_residency_factor(generation_time, wait_time) -> float:
     Returns
     -------
     float
-            Dimensionless residence multiplier; fixed-slot turnover is divided by this
-        factor.
+        Residence time divided by generation time. At constant mean occupancy,
+        divide the generation-only turnover rate by this factor.
 
     Notes
     -----
@@ -446,11 +497,15 @@ def calc_residency_factor(generation_time, wait_time) -> float:
     return ((generation_time + wait_time) / generation_time).to("").magnitude
 
 
-# --- One-server queueing and batch formation (added 2026-10-20) ---------------
+# --- One-server queueing and batch formation ---------------
 
 
 def calc_mm1_time_in_system(service_time, utilization):
     """Calculate mean M/M/1 residence time including service.
+
+    A request waits for the jobs ahead of it. With exponential service, even the job
+    already running has a full mean service time left on average. As utilization rises,
+    arrivals find more jobs ahead of them.
 
     Parameters
     ----------
@@ -494,6 +549,9 @@ def calc_mm1_time_in_system(service_time, utilization):
 def calc_exponential_quantile_factor(quantile: float) -> float:
     """Calculate an exponential quantile relative to its mean.
 
+    The fraction still waiting falls exponentially with elapsed time. Taking the logarithm of
+    that remaining fraction gives the delay in units of the mean, with the sign reversed.
+
     Parameters
     ----------
     quantile : float
@@ -532,6 +590,9 @@ def calc_exponential_quantile_factor(quantile: float) -> float:
 def calc_mm1_max_utilization(service_time, tail_budget, tail_factor: float) -> float:
     """Calculate the utilization ceiling implied by an M/M/1 tail budget.
 
+    The deadline must cover both queueing and service. A tighter deadline requires more idle
+    capacity to absorb bursts.
+
     Parameters
     ----------
     service_time : Quantity
@@ -544,7 +605,7 @@ def calc_mm1_max_utilization(service_time, tail_budget, tail_factor: float) -> f
     Returns
     -------
     float
-            Unclamped dimensionless ceiling; a negative result means even idle service
+        Unclamped dimensionless ceiling. A negative result means even idle service
         misses the budget.
 
     Notes
@@ -571,6 +632,9 @@ def calc_mm1_max_utilization(service_time, tail_budget, tail_factor: float) -> f
 
 def calc_batch_formation_wait(batch_size: int, arrival_rate):
     """Calculate mean delay while a fixed-size batch fills.
+
+    The first request waits for every other member to arrive. The last waits no time at all.
+    Averaging over arrival positions gives half the expected fill time.
 
     Parameters
     ----------
@@ -607,11 +671,15 @@ def calc_batch_formation_wait(batch_size: int, arrival_rate):
     return (batch_size - 1) / (2 * arrival_rate)
 
 
-# --- Agent serving economics: queue price and speculative rounds (added 2026-10-20) ---
+# --- Queue variability and speculative rounds ---
 
 
 def calc_kingman_wait_ratio(utilization: float, arrival_scv: float, service_scv: float) -> float:
     """Approximate mean G/G/1 wait relative to mean service time.
+
+    Closely spaced arrivals can build a queue even when jobs take equal time. Long jobs can do
+    the same even when arrivals are regular. Kingman averages the relative variances of both
+    intervals and scales by the ratio of busy time to idle time.
 
     Parameters
     ----------
@@ -629,7 +697,7 @@ def calc_kingman_wait_ratio(utilization: float, arrival_scv: float, service_scv:
 
     Notes
     -----
-    Equation: Wq/E[S] approximately ``((Ca**2`` + ``Cs**2)/2)`` rho/(1-rho).
+    Equation: ``Wq/E[S] ≈ ((Ca**2 + Cs**2)/2) * rho/(1-rho)``.
 
     Assumptions: A single first-come server with independent renewal arrivals and
     service durations; the approximation is motivated by heavy traffic.
@@ -659,6 +727,10 @@ def calc_kingman_wait_ratio(utilization: float, arrival_scv: float, service_scv:
 
 def calc_speculative_round_speedup(accepted_per_round: float, draft_length: int, draft_cost_ratio: float) -> float:
     """Calculate a speculative-round decode speedup under fixed step costs.
+
+    The target emits an extra token even when it rejects the draft. If you start with
+    ``calc_speculative_expected_tokens``, subtract that token before passing the accepted count.
+    Every draft step costs time, including those whose tokens are discarded.
 
     Parameters
     ----------

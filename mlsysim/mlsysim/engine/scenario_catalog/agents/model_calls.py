@@ -10,7 +10,7 @@ from ....agents.registry import Agents as _Agents
 from ... import scenario_types as _st
 
 
-# --- Model calls and agent trajectories (added 2026-10-20) ---------------
+# --- Model calls and agent trajectories ---
 # Per-token floors for one model call, then the calls a coding agent and a
 # support agent make. Token counts are teaching assumptions, not
 # measurements; the floors exclude attention, batching, and queueing.

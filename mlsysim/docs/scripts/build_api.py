@@ -35,6 +35,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tokenize
 from pathlib import Path
 
 import yaml
@@ -223,6 +224,19 @@ def expanded_config() -> dict:
     return config
 
 
+def attribute_docs(name: str) -> list[str]:
+    """Return the string written under each field, which quartodoc cuts at its first line."""
+    # Result classes name a stable public module, so look for the file that defines them.
+    sources = (DOCS.parent / "mlsysim" / "engine").rglob("*.py")
+    body = next(node.body for source in sources for node in ast.parse(source.read_text(encoding="utf-8")).body
+                if isinstance(node, ast.ClassDef) and node.name == name)
+    return [
+        inspect.cleandoc(text.value.value).split("\n\n", 1)[0]
+        for field, text in zip(body, body[1:])
+        if isinstance(field, ast.AnnAssign) and isinstance(text, ast.Expr) and isinstance(text.value, ast.Constant)
+    ]
+
+
 def format_public_pages() -> None:
     """Keep each result field and its anchor together in the attributes table."""
     result_pages = {}
@@ -236,6 +250,8 @@ def format_public_pages() -> None:
             result_pages[name] = entry
             # Static signatures omit Pydantic's required constructor arguments.
             body = body.replace(f"```python\n{entry}()\n```\n\n", "", 1)
+            for text in attribute_docs(name):
+                body = body.replace(f" | {text.split(chr(10))[0]} |", f" | {' '.join(text.split())} |", 1)
             for field in fields:
                 anchor = f"mlsysim.{entry}.{field}"
                 body = body.replace(f"[{field}](#{anchor})", f"[`{field}`]{{ #{anchor} }}", 1)
@@ -253,6 +269,20 @@ def format_public_pages() -> None:
         )
         if linked != body:
             page.write_text(linked, encoding="utf-8")
+
+
+def field_comments(node: ast.ClassDef, source: Path) -> dict[str, str]:
+    """Return the comment that ends each field's line, which explains the input."""
+    comments = {}
+    with source.open("rb") as handle:
+        for token in tokenize.tokenize(handle.readline):
+            if token.type == tokenize.COMMENT and token.line.split("#", 1)[0].strip():
+                comments[token.start[0]] = token.string.lstrip("# ").strip()
+    return {
+        field.target.id: comments[field.end_lineno]
+        for field in node.body
+        if isinstance(field, ast.AnnAssign) and field.end_lineno in comments
+    }
 
 
 def format_scenario_pages() -> None:
@@ -286,6 +316,13 @@ def format_scenario_pages() -> None:
             lambda match: f"{'#' * max(2, len(match[1]))} {match[2]} ",
             body, flags=re.M,
         )
+        # Quartodoc copies only the first line of a summary that wraps.
+        for member in node.body:
+            if isinstance(member, ast.FunctionDef) and "\n" in (ast.get_docstring(member) or ""):
+                lines = ast.get_docstring(member).split("\n\n", 1)[0].split("\n")
+                body = body.replace(f"(#mlsysim.{prefix}.{member.name}) | {lines[0]} |",
+                                    f"(#mlsysim.{prefix}.{member.name}) | {' '.join(lines)} |", 1)
+        comments = field_comments(node, source)
         for field in node.body:
             if not isinstance(field, ast.AnnAssign) or not isinstance(field.target, ast.Name):
                 continue
@@ -295,7 +332,22 @@ def format_scenario_pages() -> None:
             annotation = ast.unparse(field.annotation)
             default = ast.unparse(field.value) if field.value is not None else "required"
             marker = f"`{prefix}.{name}`"
-            body = body.replace(marker, f"**Type:** `{annotation}`.\n\n**Declared default:** `{default}`.", 1)
+            # A pipe would end the table cell; angle brackets would read as HTML.
+            meaning = comments.get(name, "").replace("|", "\\|").replace("<", "\\<").replace("*", "\\*")
+            first = meaning.split(" ", 1)[0]
+            if first in ("a", "an", "one") or first.isalpha() and len(first) > 3:  # leave "ms" as a unit
+                meaning = first[0].upper() + meaning[1:]
+            if meaning and meaning[-1] not in ".?)":
+                meaning += "."
+            detail = f"**Type:** `{annotation}`.\n\n**Declared default:** `{default}`."
+            body = body.replace(marker, f"{meaning}\n\n{detail}" if meaning else detail, 1)
+            if not meaning:
+                summary = f"Input, `{annotation}`."
+            elif len(meaning) < 6:
+                summary = f"Input in {meaning}"
+            else:
+                summary = f"Input. {meaning}"
+            body = body.replace(f"(#mlsysim.{prefix}.{name}) |  |", f"(#mlsysim.{prefix}.{name}) | {summary} |", 1)
         page.write_text(body, encoding="utf-8")
 
 

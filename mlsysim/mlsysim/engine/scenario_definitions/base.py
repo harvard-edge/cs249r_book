@@ -1,30 +1,31 @@
-"""Common scenario metadata and reusable input conventions.
-
-Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
+"""Start with ``BaseScenario`` to compare cases that differ in selected inputs. Read ``Scenario``
+for a workload on a device or fleet, from memory and latency checks to annual operating costs.
 """
 
+
 from __future__ import annotations
+import warnings
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class BaseScenario(BaseModel):
-    """Base for calculation scenarios: a name, a description, and stated inputs.
+    """A comparison starts with a copy of a named scenario.
+
+    Use ``variant`` to change selected inputs while keeping the others. A nested object still
+    belongs to both cases, so editing it in place can change both.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: each named replacement overrides the corresponding original field.
 
-    Assumptions: A variant shares unchanged nested objects and does not revalidate
-    replacement fields.
+    Assumptions: A variant shares unchanged nested objects and does not revalidate replacement
+    fields.
 
     Excludes: A variant is not a deep clone or a validation boundary.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Pydantic ``model_copy`` supplies the shallow update used by ``variant``.
 
     Examples
     --------
@@ -65,15 +66,15 @@ from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
 from ...core.exceptions import OOMError, SLAViolation
 from ..evaluation import SystemEvaluation, EvaluationLevel, _distributed_memory_level
+from mlsysim.core._rounding import at_most
 
 
 class Scenario(BaseScenario):
-    """
-    Concrete executable case: a workload on a system with constraints.
+    """A workload runs on an accelerator or a fleet.
 
-    ``application`` names the product/domain context, while the scenario itself
-    is what the simulator can evaluate. Model facts stay in ``Models.*``;
-    hardware and fleet facts stay in ``Hardware.*`` / ``Systems.*``.
+    Use ``evaluate`` to check memory, data supply and latency alongside annual cost and
+    emissions. A data stall can fail feasibility even when latency passes. A fleet uses a
+    training step where a single device uses a forward pass.
     """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
@@ -82,16 +83,16 @@ class Scenario(BaseScenario):
 
     name: str
     description: str
-    application: Optional[str] = None
+    application: Optional[str] = None  # product or domain label
     workload: Workload
     system: Union[Fleet, HardwareNode]
 
     # Constraints (SLAs)
-    sla_latency: Optional[Quantity] = None
+    sla_latency: Optional[Quantity] = None  # time limit for the selected task
     target_scope: str = Field(default="profile", pattern="^(profile|training_step|ttft)$")
-    target_accuracy: Optional[float] = None
-    power_budget: Optional[Quantity] = None
-    rate_substitution: Optional[str] = None  # format whose registered rate stands in for `precision`; see HardwareNode.substituted_rate
+    target_accuracy: Optional[float] = None  # stored quality target, outside evaluate
+    power_budget: Optional[Quantity] = None  # stored power limit, outside evaluate
+    rate_substitution: Optional[str] = None  # alternate format for throughput lookup
 
     @property
     def is_distributed(self) -> bool:
@@ -104,20 +105,23 @@ class Scenario(BaseScenario):
 
         Notes
         -----
-        Equation: is_distributed = isinstance(system, Fleet).
+        Equation: only a Fleet selects distributed execution.
 
-        Assumptions: system satisfies the Scenario union type. A one-node Fleet still selects the distributed branch.
+        Assumptions: system satisfies the Scenario union type.
+        Even a fleet with a single node selects the distributed branch.
 
-        Excludes: inferring parallelism from accelerator count or deciding whether distributed execution improves performance.
+        Excludes: inferring parallelism from accelerator count
+        or predicting a speedup.
 
         References
         ----------
-        Derivation: type-based dispatch selects which solver receives the scenario; it does not calculate a scaling benefit.
+        Derivation: the system type selects DistributedModel or SingleNodeModel.
 
         Examples
         --------
         >>> from mlsysim import Scenario, Models, Hardware
-        >>> scenario = Scenario(name='Example', description='Single device', workload=Models.Vision.ResNet50, system=Hardware.Cloud.H100)
+        >>> scenario = Scenario(name='Example', description='Single device',
+        ...                     workload=Models.Vision.ResNet50, system=Hardware.Cloud.H100)
         >>> scenario.is_distributed
         False
         """
@@ -140,8 +144,10 @@ class Scenario(BaseScenario):
         SystemEvaluation
             Three levels containing status, explanation, and metrics: weight/data
             feasibility, latency/SLA performance, and annual carbon/TCO estimates.
-            Results include quantities with units; carbon_kg and tco_usd are scalars
-            in kilograms and USD. A FAIL level does not stop later calculations.
+            The carbon_kg and tco_usd fields give kilograms and US dollars.
+            A FAIL level does not stop later calculations. For a fleet, exceeding memory on one
+            accelerator gives FAIL. A fit gives SKIPPED for memory because full distributed
+            feasibility remains unassessed.
             WARNING indicates that the profile cannot assess the requested task.
 
         Notes
@@ -151,11 +157,12 @@ class Scenario(BaseScenario):
         latency SLA for the same unit of work. Macro metrics come from EconomicsModel
         with duration_days=365 and its other default assumptions.
 
-        Assumptions: a Fleet uses DistributedModel; a HardwareNode uses
+        Assumptions: a Fleet uses DistributedModel. A HardwareNode uses
         SingleNodeModel. A target scoped to the profile uses the corresponding
         training step or forward pass. For a fleet, the default distributed training profile
         provides the per-accelerator footprint. A known overflow fails the
-        check; full fleet feasibility is otherwise unassessed. The single-node accounting branch constructs a one-node
+        check. Full fleet feasibility is otherwise unassessed. For annual costs,
+        the single-node branch constructs a single-node
         fleet with an Ethernet_10G fabric. Declared data_rate is checked through
         DataModel. Macro status is always PASS because it has no threshold here.
 
@@ -169,13 +176,14 @@ class Scenario(BaseScenario):
         ----------
         Derivation: this orchestration method composes existing solver results
         and applies explicit comparisons to weight capacity, data supply, and
-        latency. It does not introduce a new performance law; annual economics
+        latency. It does not introduce a new performance law. Annual economics
         is a separate default scenario rather than measured operating cost.
 
         Examples
         --------
         >>> from mlsysim import Scenario, Models, Hardware
-        >>> scenario = Scenario(name='Example', description='Single device', workload=Models.Vision.ResNet50, system=Hardware.Cloud.H100)
+        >>> scenario = Scenario(name='Example', description='Single device',
+        ...                     workload=Models.Vision.ResNet50, system=Hardware.Cloud.H100)
         >>> result = scenario.evaluate()
         >>> result.feasibility.metrics['weight_size'] == scenario.workload.size_in_bytes('fp16')
         True
@@ -184,15 +192,13 @@ class Scenario(BaseScenario):
         """
         from ..solvers import DistributedModel, EconomicsModel
 
-        # 1. Resolve Hardware
+        # Check the footprint against memory on each accelerator.
         hardware = self.system.node.accelerator if self.is_distributed else self.system
 
-        # --- LEVEL 1: FEASIBILITY ---
         from ..solvers import DataModel
 
         weights = self.workload.size_in_bytes(precision=precision)
 
-        # Data Pipeline Check
         data_status = "PASS"
         data_summary = ""
         if self.workload.data_rate:
@@ -203,7 +209,6 @@ class Scenario(BaseScenario):
             else:
                 data_summary = f" | Data Pipeline: OK ({ds.utilization * 100:.1f}%)"
 
-        # --- LEVEL 2: PERFORMANCE ---
         if self.is_distributed:
             solver = DistributedModel()
             with hardware.substituted_rate(precision, self.rate_substitution):
@@ -248,11 +253,11 @@ class Scenario(BaseScenario):
 
         profile_scope = "training_step" if self.is_distributed else "forward_pass"
         if self.target_scope in ("profile", profile_scope):
-            meets_latency = self.sla_latency is None or actual_latency <= self.sla_latency
+            meets_latency = self.sla_latency is None or at_most(actual_latency, self.sla_latency)
             p_status = "PASS" if mem_feasible and meets_latency else "FAIL"
             p_summary = f"Latency: {actual_latency:.2f~P} (Target: {self.sla_latency or 'N/A'})"
         else:
-            # A forward pass omits training state and prompt processing. Keep its
+            # The profile times a different task. Keep its
             # reference metrics without treating them as evidence for the task.
             reference = profile_scope.replace("_", " ")
             perf_metrics.update(latency_scope=profile_scope, target_scope=self.target_scope)
@@ -272,8 +277,7 @@ class Scenario(BaseScenario):
             p_summary += " (offload estimate; modeled footprint exceeds accelerator capacity)"
         l2 = EvaluationLevel(level_name="Performance", status=p_status, summary=p_summary, metrics=perf_metrics)
 
-        # --- LEVEL 3: MACRO ---
-        # Scale to 1 year operation for macro view
+        # Annual accounting expects a fleet even for a standalone accelerator.
         if self.is_distributed:
             sim_fleet = self.system
         else:
@@ -285,9 +289,14 @@ class Scenario(BaseScenario):
 
         # EconomicsModel internally delegates to SustainabilityModel and merges
         # its results, so we only need one call (avoids computing energy twice).
-        econ = EconomicsModel().solve(sim_fleet, duration_days=365)
+        with warnings.catch_warnings():
+            # A missing price is reported in the summary below.
+            warnings.simplefilter("ignore", UserWarning)
+            econ = EconomicsModel().solve(sim_fleet, duration_days=365)
 
         m_summary = f"Annual Carbon: {econ.carbon_footprint_kg:.1f} kg | TCO: ${econ.tco_usd:,.0f}"
+        if econ.constraint_trace:
+            m_summary += f" ({econ.constraint_trace[0]})"
         l3 = EvaluationLevel(
             level_name="Macro",
             status="PASS",
@@ -310,15 +319,16 @@ class Scenario(BaseScenario):
         Returns
         -------
         bool
-            True when the implemented checks pass and the latency scope matches.
+            True when feasibility has no failure and performance passes for the requested
+            latency scope. A fleet can return True with feasibility marked SKIPPED.
 
         Raises
         ------
         OOMError
             The first evaluation level fails, including a data-pipeline failure
-            as well as insufficient single-accelerator weight capacity.
+            as well as an accelerator memory overflow in either profile.
         SLAViolation
-            The modeled latency exceeds the supplied SLA after feasibility passes.
+            Performance fails after feasibility passes, for example on a latency miss.
         ValueError
             The generic profile cannot assess the requested unit of work.
 
@@ -343,17 +353,16 @@ class Scenario(BaseScenario):
         Examples
         --------
         >>> from mlsysim import Scenario, Models, Hardware
-        >>> scenario = Scenario(name='Example', description='Single device', workload=Models.Vision.ResNet50, system=Hardware.Cloud.H100)
+        >>> scenario = Scenario(name='Example', description='Single device',
+        ...                     workload=Models.Vision.ResNet50, system=Hardware.Cloud.H100)
         >>> scenario.validate()
         True
         """
         eval_res = self.evaluate(batch_size=batch_size, precision=precision)
 
-        # Level 1: Feasibility
         if eval_res.feasibility.status == "FAIL":
             raise OOMError(f"Feasibility Failure: {eval_res.feasibility.summary}")
 
-        # Level 2: Performance
         if eval_res.performance.status == "FAIL":
             raise SLAViolation(f"Performance Failure: {eval_res.performance.summary}")
         if eval_res.performance.status == "WARNING":

@@ -12,7 +12,7 @@ from ...serving_profile import resnet50_h100_profile as _resnet50_h100_profile
 from ..optimization.compression import Gpt2XlFp16WeightReadPhone, Gpt2XlInt4WeightReadPhone
 
 
-# --- Quantization (added 2026-10-20) --------------------------------------
+# --- Quantization ---
 Uint8RangeMinusOneToThree = _st.QuantizationGridScenario(
     name="A 2 by 2 activation matrix with range [-1, 3] stored in UINT8",
     description="Affine scale and zero-point by hand; real zero must land on an integer.",

@@ -1,4 +1,10 @@
-"""Provenance types for registry entries and public sourced scalars."""
+"""Where a registry value came from and how far its source information travels.
+
+Read ``Provenance`` first. Its ``kind`` distinguishes a published specification
+from an estimate or a calculation. Use ``sourced`` for a scalar and ``sourced_qty``
+for a quantity with units. Inspect the source before doing arithmetic. A citation
+for a link rate alone cannot explain a transfer time that also depends on size.
+"""
 
 from __future__ import annotations
 
@@ -12,9 +18,11 @@ Scalar = Union[int, float]
 
 
 class ProvenanceKind(str, Enum):
-    """How a registry value is known. Evidence-backed kinds (datasheet,
-    literature, industry_report) require a URL; estimate/derived require
-    explanatory notes (enforced in ``Provenance``)."""
+    """How a registry value is known.
+
+    Datasheets, literature and industry reports need a nonempty URL field.
+    Estimates and derived values need nonempty notes. The validator parses
+    the date but cannot verify the source or judge the explanation."""
 
     DATASHEET = "datasheet"
     LITERATURE = "literature"
@@ -27,7 +35,7 @@ class ProvenanceKind(str, Enum):
 
 
 class Provenance(BaseModel):
-    """How we know a numeric value (package audit trail; not BibTeX)."""
+    """The reference, verification date, and evidence behind a value."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -41,11 +49,7 @@ class Provenance(BaseModel):
     @model_validator(mode="after")
     def _validate_kind_rules(self) -> Provenance:
         """
-        Enforces validation rules based on the ProvenanceKind.
-
-        Requires source URLs and verification dates for evidence-backed records,
-        and notes for estimates and derived values. This keeps public numbers
-        traceable and makes intentionally illustrative numbers explicit.
+        Check for a date that Python can parse and the fields required by the source kind.
         """
         if not self.verified:
             raise ValueError(f"provenance requires verified date: {self.ref!r}")
@@ -66,20 +70,12 @@ class Provenance(BaseModel):
 
 
 class Sourced(float):
-    """
-    Scalar with mandatory ``Provenance``. Subclasses ``float`` so notebooks and
-    generated calculations can divide and format values without extra coercion.
+    """A float that carries the source of the original value.
 
-    .. warning:: Provenance does NOT survive arithmetic.
-        Any operation on a ``Sourced`` (``x * 2``, ``x / y``, ``-x``,
-        ``round(x)`` ...) returns a **plain float** — Python numeric dunders
-        construct ``float`` results, and nothing re-attaches
-        ``.provenance``/``.name``/``.description``. (``copy.copy`` raises
-        ``TypeError`` because ``__new__`` requires a provenance argument.)
-        The audit trail therefore lives only on the registry leaf value
-        itself. Derived quantities that need their own audit trail must be
-        wrapped explicitly with
-        ``sourced(derived_value, Provenance(kind=DERIVED, ...))``.
+    Copying and pickling preserve the record. Ordinary arithmetic drops it.
+    For example, division by another float gives a float, while ``round(x)``
+    gives an integer. If a calculation needs its own source, use ``sourced``
+    with ``ProvenanceKind.DERIVED`` and describe the calculation in the notes.
     """
 
     provenance: Provenance
@@ -99,6 +95,9 @@ class Sourced(float):
         obj.name = name
         obj.description = description
         return obj
+
+    def __getnewargs_ex__(self):
+        return (float(self), self.provenance), {"name": self.name, "description": self.description}
 
     @property
     def source(self) -> str:
@@ -153,10 +152,11 @@ class Sourced(float):
 
     def render_markdown(self) -> str:
         """
-        Renders a Markdown representation of the sourced scalar.
+        Format the value and source for Markdown inspection.
 
-        This includes the value, description, provenance kind, source reference,
-        and URL. It is used primarily by CLI commands to inspect values.
+        The heading and description can be blank. The source becomes a link when a URL is
+        available. Notes appear when supplied. The verification date stays on the provenance
+        record.
         """
         lines = [
             f"**Assumption: {self.name}** = `{float(self)}`",
@@ -186,19 +186,11 @@ def sourced(
 
 
 def sourced_qty(quantity, provenance: Provenance, *, name: str = "", description: str = ""):
-    """Attach provenance to a unit-bearing pint Quantity (the Quantity analogue of
-    ``sourced``). The Quantity is returned unchanged for arithmetic/``.m_as`` use, with
-    ``.provenance``/``.name``/``.description`` attached for the audit trail. Use for
-    registry reference values that carry units (e.g. data rates, latencies, energies).
+    """Attach the source to this Pint quantity and return the same object.
 
-    .. warning:: The attached attributes do NOT survive ``.to()``, arithmetic,
-        or copying. They are set on this one Quantity *instance*; pint builds
-        fresh Quantity objects for every conversion and operation
-        (``q.to('ms')``, ``q * 2``, ``q + other``, ``copy.copy(q)`` ...), and
-        those results carry no ``.provenance``/``.name``/``.description``.
-        Read provenance off the registry leaf before transforming the value,
-        and re-attach explicitly (kind=DERIVED) if a derived quantity needs
-        its own audit trail.
+    Read the record before converting units, copying the quantity, or doing
+    arithmetic. The new quantity can lose the attached attributes. Use a
+    derived record to explain how a calculated result follows from its inputs.
     """
     quantity.provenance = provenance
     quantity.name = name

@@ -62,9 +62,9 @@ class PairedComparisonResult(SolverResult):
     discordant_fraction: float
     paired_variance: float  # per pair, d - delta^2
     independent_variance: float  # per task, two independent arms
-    paired_share: float  # paired / independent
+    paired_share: float | None  # paired / independent; None when the independent variance is zero
     paired_half_width: float  # normal approximation
-    independent_multiple: float  # independent / paired
+    independent_multiple: float | None  # independent / paired; None when no pair is discordant
 
 
 class TaskMixConsistencyResult(SolverResult):

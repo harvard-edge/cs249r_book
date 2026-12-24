@@ -8,7 +8,7 @@ from ....models.registry import Models as _Models
 from ... import scenario_types as _st
 
 
-# --- Benchmarking: deciding from measurements (added 2026-10-20) --------
+# --- Benchmarking: deciding from measurements ---
 AccuracyWithinOnePointSampleSize = _st.ProportionSampleSizeScenario(
     name="Test images that pin a 95 percent accuracy to within one point",
     description="n = z^2 p (1 - p) / m^2 at 95 percent confidence.",

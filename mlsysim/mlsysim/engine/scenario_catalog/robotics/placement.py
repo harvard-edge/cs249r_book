@@ -10,7 +10,7 @@ from ... import scenario_types as _st
 from ..robotics.realtime import WarehousePermissionTickResponse
 
 
-# --- Workload placement: the permission tick against what it shares (added 2026-10-20) ---
+# --- Workload placement: the permission tick against what it shares ---
 # The warehouse machine's 1 kHz permission tick (site WarehouseAisle), its
 # unloaded sub-costs, and the rejected shared-die placements that price
 # memory queueing, miss-handling stalls, rail droop, and thermal throttling.
