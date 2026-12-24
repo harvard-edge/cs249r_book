@@ -54,9 +54,6 @@ Finish with visible Carry forward / Still open / Next labels; the next chapter
 question must be as recognizable as the opening goal. A complete discussion is
 not automatic mastery or permission to deploy.
 
-The filled interaction and acceptance contract is in
-[the Volume I engagement specification](plans/vol1/engagement_spec.qmd).
-
 
 The opening tells students what just happened and why a decision is needed now.
 Use natural language such as “Save your progress” and “Download your work.”
@@ -93,9 +90,7 @@ assessment fields; they do not require separate student essays.
 Bind those concepts to the selected MLSysIM mission's chapter episode and
 `engine/data/deployment_learning/<track>.json` investigations. Preserve the
 same conceptual goal across tracks while changing the task, meaningful choices,
-observations, and consequences to fit the actual project. The
-[complete paradigm guides](plans/vol1/paradigm_learning.qmd) write out those
-bindings. Run `python labs/tools/check_lab_concepts.py` and the narrative
+observations, and consequences to fit the actual project. Run `python labs/tools/check_lab_concepts.py` and the narrative
 generator's `--check` before extending a notebook. Consistency checks do not
 establish numerical fidelity or student learning.
 

@@ -13,9 +13,9 @@ vault new --title "KV Cache Bandwidth Bottleneck on H100" \
 
 `vault new` allocates a content-addressed ID, scaffolds a YAML at the
 canonical path, and opens it in `$EDITOR`. Fill in every `<TODO>`
-marker (and the `competency_area` field, which the scaffold leaves
-blank). Save. The validator either accepts the file or injects an
-error-comment block at the top and re-opens for iteration.
+marker and save. `competency_area` defaults to the topic's area; pass
+`--area` to choose another. To check the file as you revise it, use
+`vault edit <id>`, which adds any errors at the top and opens it again.
 
 ```bash
 vault check --strict      # all 26 invariants on the live corpus

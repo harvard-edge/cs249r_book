@@ -7,42 +7,35 @@ For how the parts fit together, see [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ---
 
-## Quick start: from clone to first question visible
+## Quick start
+
+You need Python 3.12 or later and Node.js 22.
 
 ```bash
-# 1. Clone and pick the staffml worktree
+# 1. Clone the repository and stay at its root
 git clone https://github.com/harvard-edge/cs249r_book.git
-cd cs249r_book/interviews
+cd cs249r_book
 
-# 2. Install vault-cli (Python 3.12+)
-pip install -e vault-cli/[dev]
-vault --version
-pytest vault-cli/tests/
+# 2. Install the vault command-line tool
+pip install -e "staffml/vault-cli[dev]"
+vault --help
 
-# 3. Phase-aware explore
-#    At Phase 0 only --version/--help exist. At Phase 1 the corpus is split
-#    and `build` / `check` work end-to-end. At Phase 2+, `stats` / `verify`
-#    / `export-paper` exist. See §Phase-by-phase scope at the bottom of this
-#    file for exactly which subcommands are live at your checkout.
-vault --help                # always works — shows subcommands live at your phase
+# 3. Build the question database and serve it locally
+vault build --local-json
+vault api --port 8002
 
-# 4. Run the local API shim (requires a prior `vault build` so there's a vault.db)
-#    Serves the Worker endpoint surface from a local vault.db so you don't
-#    need a Cloudflare account to develop the site. Available from Phase 1 onward.
-vault build                                      # produces staffml/vault/vault.db
-vault api --db staffml/vault/vault.db --port 8002 &
-
-# 5. Run the site against your local API
-cd staffml/app/
+# 4. In a second terminal, run the site against it
+cd staffml/app
 cp .env.example .env.local
-# edit .env.local: NEXT_PUBLIC_VAULT_API=http://localhost:8002
-pnpm install
-pnpm dev
+# in .env.local, set NEXT_PUBLIC_VAULT_API=http://localhost:8002
+npm ci
+npm run dev
 # visit http://localhost:3000
 ```
 
-The goal is clone → question-visible in under 10 minutes on a fresh machine. If
-it's longer, file an issue titled "CONTRIBUTING.md getting-started friction".
+The build rewrites `staffml/app/src/data/vault-manifest.json`. Do not commit
+that change. You do not need a Cloudflare account. If a step fails, open an issue with the
+command and its output.
 
 ---
 
@@ -50,12 +43,12 @@ it's longer, file an issue titled "CONTRIBUTING.md getting-started friction".
 
 | Contribution type | Where | How |
 |---|---|---|
-| New question | `vault/questions/<track>/<level>/<zone>/` | `vault new` |
+| New question | `vault/questions/<track>/<area>/` | `vault new`; see [`AUTHORING.md`](vault/AUTHORING.md) |
 | Fix a question | same | `vault edit <id>` |
-| Reclassify a question | same | `vault move <id> --to <track>/<level>/<zone>` |
+| Change a level or zone | same | `vault edit <id>` and change the field |
 | New topic | `vault/schema/taxonomy_data.yaml` (and `schema/enums.py`) | PR with a §7 entry in EVOLUTION.md |
 | Website UX | `staffml/app/src/` | Next.js |
-| Worker API | `staffml/vault-worker/` (Phase 3+) | Wrangler project |
+| Worker API | `staffml/vault-worker/` | Wrangler project |
 | Schema evolution | `vault/schema/` | RFC-style PR per EVOLUTION.md |
 | New `vault-cli` subcommand | `vault-cli/src/vault_cli/commands/` | Land with tests + docs update |
 
@@ -73,8 +66,8 @@ it's longer, file an issue titled "CONTRIBUTING.md getting-started friction".
 
 ```bash
 vault check --strict                 # invariants
-pytest vault-cli/tests/              # unit + integration + contract
-vault codegen --check                # LinkML ↔ Pydantic/DDL/TS drift check (Phase 1+)
+pytest staffml/vault-cli/tests/      # vault-cli tests
+vault codegen --check                # LinkML ↔ Pydantic/DDL/TS drift check
 ```
 
 CI re-runs these. PRs are merge-blocked on red CI.
@@ -83,8 +76,7 @@ CI re-runs these. PRs are merge-blocked on red CI.
 
 - Corpus PRs: at least one maintainer review, CI green.
 - Code PRs (vault-cli, worker): one review, CI green.
-- Schema-evolution PRs: two reviews required once external-contributor onboarding opens (Phase 7+).
-- Schema-breaking PRs must include a migration script under `vault-cli/migrations/`.
+- Schema changes: follow [`EVOLUTION.md`](vault/schema/EVOLUTION.md).
 
 ### Provenance honesty
 
@@ -101,13 +93,8 @@ Misattributing LLM content as `human` is a correctness bug, not a style nit.
 
 ### Author attribution
 
-`vault new` populates `authors` from your `git config user.email` via
-`vault/contributors.yaml` (mapping from email → handle). Submit a PR updating
-that file to add yourself.
-
-For external PRs: commit signatures (GPG/SSH) or GitHub-verified-email match is
-required, and CI rejects `authors:` claims that don't match the committer
-identity.
+`vault new` fills in `authors` from your `git config user.email`. This is public,
+so change it if you would rather use another address.
 
 ---
 
@@ -115,8 +102,8 @@ identity.
 
 - Keep questions focused on a **single concept**. "Good napkin math" is usually
   a signal; "grab-bag of facts" is usually a code smell.
-- Use realistic hardware specs. Check `mlsysbook/constants.py` and the
-  `vault/schema/models.yaml` registry for the canonical values.
+- Use realistic hardware specs. Check the
+  [MLSys·im hardware data](../mlsysim/mlsysim/hardware/data/) for reference values.
 - Paper-cite URL format only: `https://mlsysbook.ai/book/chapters/<slug>`.
 - Scenarios are plaintext; solutions and napkin math can use restricted
   Markdown + KaTeX.
@@ -132,28 +119,6 @@ identity.
 3. **Schema mixing**: questions at different `schema_version` in the same PR.
 4. **Unsigned schema-evolution PR**: schema bumps require two maintainer
    approvals.
-
----
-
-## Phase-by-phase scope
-
-As of Phase 0, the vault pipeline is scaffolded but not operational end-to-end.
-What works today:
-
-- `vault --version`, `vault --help`.
-- `pip install -e vault-cli/[dev]` and `pytest`.
-- Documentation (ARCHITECTURE.md, TESTING.md, EVOLUTION.md, this file).
-
-What's coming per Phase:
-
-- **Phase 1**: `new`, `edit`, `move`, `rm`, `restore`, `build`, `check`, `serve`, `api`. YAML split lands.
-- **Phase 2**: `publish` + primitives, paper-exporter rewrite, rollback-symmetry CI.
-- **Phase 3**: D1 + Worker + `@staffml/vault-types` + FTS5 load-test gate.
-- **Phase 4**: Website cutover + service worker + rollback drill.
-- **Phase 5**: Chain pre-reveal indicator + instrumentation.
-- **Phase 6**: About-page paper prominence.
-
-External contributions to `vault/questions/` become feasible at Phase 1 exit.
 
 ---
 
