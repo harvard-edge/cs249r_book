@@ -19,7 +19,7 @@ import re
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-PROTOTYPES = Path('books/_animations/figure-lessons')
+PROTOTYPES = Path('books/_step-through-figures')
 # Reviews recorded before December 2026 name the folder by its earlier path. The
 # records are hash-bound evidence, so they stay as written and are mapped on read.
 RECORDED_PROTOTYPES = Path('books/_prototypes/vol1-web-animations')

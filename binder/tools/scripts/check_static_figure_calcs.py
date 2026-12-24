@@ -18,11 +18,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[3]
 STATIC_REVIEW_REVISION = '99cc75bfed2c434e73b30be25523ce85d4c9d2dd'
-STATIC_DELIVERY = ROOT / 'books/_animations/figure-lessons/figure-plan/static-delivery.json'
-SECTION_REVIEW = 'books/_animations/figure-lessons/figure-plan/section-integration-review.json'
+STATIC_DELIVERY = ROOT / 'books/_step-through-figures/figure-plan/static-delivery.json'
+SECTION_REVIEW = 'books/_step-through-figures/figure-plan/section-integration-review.json'
 # The delivery manifest was recorded under the folder's earlier name.
 RECORDED_SECTION_REVIEW = 'books/_prototypes/vol1-web-animations/figure-plan/section-integration-review.json'
-INTEGRATION_REVIEW = 'books/_animations/figure-lessons/figure-plan/dev-integration.json'
+INTEGRATION_REVIEW = 'books/_step-through-figures/figure-plan/dev-integration.json'
 
 
 def source(path):

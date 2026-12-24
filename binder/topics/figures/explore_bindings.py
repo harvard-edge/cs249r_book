@@ -1,6 +1,6 @@
 """A figure with an interactive player still matches what was reviewed.
 
-On the web, some figures have an "Explore" player. Its numbers and drawing repeat those of the
+On the web, some figures have a "Step through" player. Its numbers and drawing repeat those of the
 chapter, so someone reviews the two together, and the registry records a digest of each. The
 website falls back to the plain figure if either has changed since.
 

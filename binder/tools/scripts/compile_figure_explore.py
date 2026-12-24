@@ -32,7 +32,7 @@ from binder.cli.core.explore_figures import (  # noqa: E402
 from binder.tools.scripts.review_original_figure import current_path  # noqa: E402
 
 EXT = ROOT / 'books/_extensions/mlsysbook-ext/figure-explore'
-CATALOG = ROOT / 'books/_animations/figure-lessons/animation-catalog/catalog.json'
+CATALOG = ROOT / 'books/_step-through-figures/animation-catalog/catalog.json'
 def structural_svg(data):
     """Ignore metadata and generated identifiers, retain geometry and labels."""
     text = data.decode('utf-8')

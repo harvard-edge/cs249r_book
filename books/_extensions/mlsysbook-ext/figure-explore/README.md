@@ -1,6 +1,6 @@
 # Figure Explore
 
-Opt-in Diagram / Explore views inside an existing numbered Quarto figure.
+Opt-in Diagram / Step through views inside an existing numbered Quarto figure.
 The static figure, caption, alt text, numbering, and cross-reference anchor
 remain owned by the chapter. No post-render HTML patch is required.
 
@@ -65,7 +65,7 @@ the static figure available.
 
 Readers advance with **Next step** or return with **Previous**. The desktop
 buttons show the corresponding **N** and **P** shortcuts. These keys also work
-while focus is on the selected Explore tab. **Options** offers automatic
+while focus is on the selected Step through tab. **Options** offers automatic
 playback, restart, and four playback rates (0.5×, 1×, 1.5×, and 2×).
 Changing the rate preserves both position and pause state. Restart preserves
 the chosen rate, and reloading restores 1×.
@@ -172,7 +172,7 @@ an entire rendered site:
 
 ```sh
 python3 binder/tools/scripts/build_original_figure_fixture.py \
-  --entry books/_animations/figure-lessons/original-v1-kv-cache-growth/entry.json
+  --entry books/_step-through-figures/original-v1-kv-cache-growth/entry.json
 ```
 
 The JSON result contains the fixture path and URL. Serve `books` on port 8882,
@@ -318,7 +318,7 @@ python3 binder/tools/scripts/check_original_figures.py --build-root books/_build
 python3 books/shared/scripts/check_original_convolution.py --url CHAPTER_URL --engine webkit
 ```
 
-The endpoint checker opens the targeted Explore view without autoplay, visits
+The endpoint checker opens the targeted Step through view without autoplay, visits
 every state, checks local SVG references, keyboard navigation, narrow layouts,
 and browser-print fallback. Figure-specific checks also verify numerical,
 ownership, and evidence invariants. These checks cover the rebuilt chapters;
@@ -367,7 +367,7 @@ unchanged for print. The older diagram-life review describes a historical
 current implementation roster or current production acceptance evidence.
 
 Keep a figure static unless interaction makes its mechanism easier to understand.
-An Explore view earns its place when a reader can follow an actual change in
+A Step through view earns its place when a reader can follow an actual change in
 values, location, ownership, lifetime, dependencies, resource use, or permission,
 or vary a declared parameter and observe a meaningful consequence. The caption
 and surrounding prose remain sufficient for the static textbook.
@@ -548,7 +548,7 @@ IDs retain the static figure. Register each new lesson explicitly.
   loaded elsewhere, the `html:js` guard still leaves the static AST unchanged.
 - EPUB: same static behavior. Quarto's `html` alias includes EPUB, so the filter
   intentionally uses `html:js`, not `html`.
-- Browser print: static Diagram is visible even when Explore was selected.
+- Browser print: static Diagram is visible even when Step through was selected.
 - JavaScript disabled, missing lesson, or initialization error: static Diagram
   remains usable; no inactive controls are presented.
 

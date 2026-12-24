@@ -97,7 +97,7 @@ async function inspectFigure(page,entry){
   const initial=await figure.evaluate(root=>(root.matches('figure')?root:root.querySelector(':scope > figure'))?.dataset.figureView);if(initial!=='diagram')throw Error('Diagram must be initial/default view, got '+initial);
   const duplicate=await figure.evaluate(root=>{const ids=[...root.querySelectorAll('[id]')].map(e=>e.id);return ids.filter((id,i)=>ids.indexOf(id)!==i);});if(duplicate.length)throw Error('Duplicate component IDs: '+duplicate.join(','));
   if(opts['integrity-only']){result.status='integrity-passed';return result;}
-  const exploreTab=figure.getByRole('tab',{name:'Explore',exact:true}), diagramTab=figure.getByRole('tab',{name:'Diagram',exact:true});
+  const exploreTab=figure.getByRole('tab',{name:'Step through',exact:true}), diagramTab=figure.getByRole('tab',{name:'Diagram',exact:true});
   await exploreTab.click();const panel=figure.locator('.mlsys-explore-panel');
   // A lesson may offer camera and row selectors before its actual step menu.
   const shared=await panel.locator('.mlsys-original-controls').count()===1;
@@ -134,8 +134,8 @@ async function inspectFigure(page,entry){
    await next.click();if(await menu.inputValue()!==values[1])throw Error('Next did not advance one stage');
    await back.click();if(await menu.inputValue()!==values[0])throw Error('Previous did not restore the first stage');
    if(shared){
-    await exploreTab.focus();await page.keyboard.press('n');if(await menu.inputValue()!==values[1])throw Error('N from the Explore tab did not advance');
-    await page.keyboard.press('p');if(await menu.inputValue()!==values[0])throw Error('P from the Explore tab did not go back');
+    await exploreTab.focus();await page.keyboard.press('n');if(await menu.inputValue()!==values[1])throw Error('N from the Step through tab did not advance');
+    await page.keyboard.press('p');if(await menu.inputValue()!==values[0])throw Error('P from the Step through tab did not go back');
    }
   }
   const play=/^(Play|Play sequence|▶ Play|▶ Play sequence|Replay|Replay sequence|↻ Replay)$/;
@@ -157,9 +157,9 @@ async function inspectFigure(page,entry){
   }
   const preserved=await menu.inputValue();await diagramTab.click();await exploreTab.click();if(await menu.inputValue()!==preserved)throw Error('Tab switch reset current stage');
   await exploreTab.focus();await page.keyboard.press('Home');if(await diagramTab.getAttribute('aria-selected')!=='true')throw Error('Home did not activate Diagram tab');
-  await page.keyboard.press('End');if(await exploreTab.getAttribute('aria-selected')!=='true')throw Error('End did not activate Explore tab');
+  await page.keyboard.press('End');if(await exploreTab.getAttribute('aria-selected')!=='true')throw Error('End did not activate Step through tab');
   await page.keyboard.press('ArrowLeft');if(await diagramTab.getAttribute('aria-selected')!=='true')throw Error('Left arrow did not activate Diagram tab');
-  await page.keyboard.press('ArrowRight');if(await exploreTab.getAttribute('aria-selected')!=='true')throw Error('Right arrow did not activate Explore tab');
+  await page.keyboard.press('ArrowRight');if(await exploreTab.getAttribute('aria-selected')!=='true')throw Error('Right arrow did not activate Step through tab');
   // Confirm an active player is paused on tab switch, not simply a manually paused one.
   if(values.length>1){
    await menu.selectOption(values[0]);await command(play);await diagramTab.click();await exploreTab.click();

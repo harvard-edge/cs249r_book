@@ -97,7 +97,7 @@ def test_review_record_is_explicit_and_hash_bound(tmp_path,monkeypatch,tamper,ha
     monkeypatch.setattr(compiler,'ROOT',tmp_path)
     ext=tmp_path/'books/_extensions/mlsysbook-ext/figure-explore'
     monkeypatch.setattr(compiler,'EXT',ext)
-    catalog=tmp_path/'books/_animations/figure-lessons/animation-catalog/catalog.json'
+    catalog=tmp_path/'books/_step-through-figures/animation-catalog/catalog.json'
     monkeypatch.setattr(compiler,'CATALOG',catalog)
     report=catalog.parent/'evidence/test-report.md';report.parent.mkdir(parents=True)
     report.write_text('Synthetic hash-binding fixture; no actual review is claimed.\n')

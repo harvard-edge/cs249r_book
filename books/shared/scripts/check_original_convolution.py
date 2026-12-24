@@ -20,7 +20,7 @@ def open_figure(page, url, theme='light'):
     page.goto(url, wait_until='commit')
     figure = page.locator('#fig-cnn')
     expect(figure).to_have_attribute('data-mlsys-explore-state', 'ready', timeout=90000)
-    figure.get_by_role('tab', name='Explore', exact=True).click()
+    figure.get_by_role('tab', name='Step through', exact=True).click()
     player = figure.locator('.mlsys-original-player')
     expect(player).to_be_visible()
     assert player.get_attribute('data-layout') == 'compact'

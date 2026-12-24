@@ -28,7 +28,7 @@
       panel.setAttribute('role','tabpanel');
       const button=document.createElement('button');
       button.type='button';button.id=prefix+'-'+name+'-tab';button.setAttribute('role','tab');
-      button.setAttribute('aria-controls',panel.id);button.textContent=name==='diagram'?'Diagram':'Explore';
+      button.setAttribute('aria-controls',panel.id);button.textContent=name==='diagram'?'Diagram':'Step through';
       panel.setAttribute('aria-labelledby',button.id);
       button.addEventListener('click',()=>{
         select(name);

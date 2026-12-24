@@ -36,7 +36,7 @@ Run a script with `--help` first. Several write files unless they are given `--c
 ## Interactive figures
 
 These are not in a subfolder because the review records in
-`books/_animations/figure-lessons/` name their paths. Records written before
+`books/_step-through-figures/` name their paths. Records written before
 December 2026 call that folder `books/_prototypes/vol1-web-animations/`; they are
 hash-bound, so leave them as written. The tools map the earlier path on read.
 

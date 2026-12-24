@@ -1,4 +1,4 @@
-"""The production Diagram/Explore tabs scope the shared player's commands to one figure."""
+"""The production Diagram/Step through tabs scope the shared player's commands to one figure."""
 import json
 from pathlib import Path
 
@@ -61,7 +61,7 @@ def test_step_controls_from_explore_tab(width, touch):
         figure = page.locator('#fig-first')
         panel = figure.locator('.mlsys-original-player')
         other = page.locator('#fig-other .mlsys-original-player')
-        tab = figure.get_by_role('tab', name='Explore', exact=True)
+        tab = figure.get_by_role('tab', name='Step through', exact=True)
         diagram = figure.get_by_role('tab', name='Diagram', exact=True)
         diagram.focus()
         page.keyboard.press('ArrowRight')

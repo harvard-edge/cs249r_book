@@ -59,7 +59,7 @@ books/
     frontmatter/  backmatter/  _includes/  assets/  tex/  filters/
     scripts/  publish/  calc/  media/  studysheet/
   config/             _quarto-{html,pdf,epub}-vol{1..4}.yml, binder/, taxonomy-scope.yml, and shared YAML fragments
-  _animations/        lessons and review records for the website's step-by-step figures
+  _step-through-figures/  lessons and review records for the website's step-through figures
   _extensions/        Quarto extensions (they must sit at the project root)
   references.bib      volume bibliography (canonical master lives in bibs/references.bib)
   _build/             render output; gitignored and disposable

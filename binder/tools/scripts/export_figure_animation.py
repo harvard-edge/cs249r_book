@@ -183,7 +183,7 @@ def export(args) -> dict:
         outer = page.locator('[id=' + json.dumps(record['figure_id']) + ']')
         outer.scroll_into_view_if_needed()
         page.wait_for_function('id => { const e=document.getElementById(id); return e && (e.dataset.fixtureState === "ready" || e.dataset.mlsysExploreState === "ready"); }', arg=record['figure_id'])
-        explore = outer.get_by_role('tab', name='Explore', exact=True)
+        explore = outer.get_by_role('tab', name='Step through', exact=True)
         if explore.count():
             explore.click()
         root = outer.locator('.mlsys-original-player')

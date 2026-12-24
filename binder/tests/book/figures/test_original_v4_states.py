@@ -73,7 +73,7 @@ def test_hidden_film_and_inspected_floor_remain_separate_at_restricted_speed(pag
 
 def test_mug_lease_timeline_distinguishes_brake_onset_from_rest(page):
     name = "original-v4-10-mug-lease-timeline"
-    model = json.loads((ROOT / "books/_animations/figure-lessons" / name / "data.json").read_text())
+    model = json.loads((ROOT / "books/_step-through-figures" / name / "data.json").read_text())
     remaining = model["tolerance_mm"] - model["e0_mm"]
     expiries = (remaining / model["belt_mm_ms"], math.sqrt(2 * remaining / model["slip_mm_ms2"]))
     ages = (0, expiries[0], model["stall_ms"], expiries[1], model["inference_ms"])

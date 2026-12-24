@@ -34,7 +34,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     repo = args.repo.resolve()
-    catalog = args.catalog or repo / 'books/_animations/figure-lessons/animation-catalog/catalog.json'
+    catalog = args.catalog or repo / 'books/_step-through-figures/animation-catalog/catalog.json'
     figures = json.loads(catalog.read_text())['figures']
     lookup = {f'vol{f["volume"]}:{f["figure_id"]}': f for f in figures}
     output = args.output.resolve()

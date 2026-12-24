@@ -71,7 +71,7 @@ def test_latex_keeps_static_figure_even_if_filter_is_explicitly_loaded(tmp_path,
     assert 'Original static figure.' in text
     assert '1 2 3' in text and '4 5 6' in text
     assert 'figure-explore' not in text
-    assert 'Diagram' not in text and 'Explore' not in text
+    assert 'Diagram' not in text and 'Step through' not in text
 
 
 @pytest.mark.parametrize('figure,lesson', [('fig-tensor-memory-layout', 'tensor-memory-layout'), ('fig-tiling-diagram', 'matrix-tiling')])
