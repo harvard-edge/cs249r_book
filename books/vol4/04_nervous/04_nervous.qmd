@@ -262,6 +262,21 @@ Building and pricing that fabric proceeds from silicon isolation to the system h
 ↪ The per-tick admission decisions that must satisfy these contracts are developed in @sec-enforcement-deterministic-gatekeeper.
 :::
 
+::: {.quiz type="mcq" answer="B"}
+What happens to a fast motor loop that must wait for each inference result before it updates?
+
+a. It receives setpoints computed from much fresher camera images
+b. It takes on the model's occasional long delays
+c. It keeps its own rate but uses older setpoints
+d. It spends more of each cycle computing
+
+::: {.answer}
+A loop that waits can run only when the result arrives, so every slow inference becomes a late motor update. Keeping its own rate with older setpoints is what a loop that does not wait can do.
+
+*Learning Objective*: Explain why fast control loops must not wait on inference
+:::
+:::
+
 ## The Independence Requirement and the Two-Processor Hypothesis {#sec-nervous-silicon-partitioning}
 
 When an inference model suffers a transient stall or drops a frame, the robot can safely reject the stale proposal and fall back to local control. When a permission check stalls, however, the delay burns directly through the machine's stopping budget, regardless of whether the processor eventually catches up. The two workloads therefore optimize for different guarantees. A neural chunk policy needs high compute throughput and memory bandwidth to stream motion proposals at its target renewal rate, whereas the permission path needs a strict, provable upper bound on the time required to validate and dispatch each step.
@@ -514,6 +529,31 @@ Hardware diagnostic features alone do not confer a safety rating on the robot, b
 :::
 
 Any hardware split must keep the permission path the sole writer of the actuators and bound its check time across all expected hardware and software faults. Putting the two paths on separate chips is the cleanest way to start, though empirical timing evidence under load must still confirm that isolation. Separate processors, however, run on asynchronous clocks at very different rates, so the link between them must pass trajectory updates continuously without ever forcing the fast permission reader to wait on the slower host writer.
+
+::: {.quiz type="mcq" answer="D"}
+Which condition makes the permission path independent?
+
+a. It runs on a different chip from the proposer
+b. It has higher scheduling priority than the proposer
+c. It uses a different algorithm from the proposer
+d. It stays on time and can refuse under any proposer load
+
+::: {.answer}
+Independence means the proposer cannot delay the checks or take away the power to refuse. A separate chip is one way to pursue that goal, but tests under load must still confirm that it works.
+
+*Learning Objective*: Identify the condition that defines permission path independence
+:::
+:::
+
+::: {.quiz type="short"}
+A permission task has the highest software priority but shares a memory bus with the proposer. Why can it still miss its deadline?
+
+::: {.answer}
+Priority decides which task gets the processor, not which transfer gets the memory bus. Large accelerator transfers can fill the bus and leave the task waiting for its data. Check that you separated processor priority from access to shared hardware.
+
+*Learning Objective*: Explain why software priority cannot remove shared hardware delays
+:::
+:::
 
 ## Execution Rates from Physical Time Constants {#sec-nervous-cadences}
 
@@ -1126,6 +1166,46 @@ Below those transport policies, middleware execution adds its own timing obligat
 
 Because the receive interrupt write routine is brief and resumes immediately after the tick completes, an access collision discards at most one read attempt without delaying the tick. However, if the upstream link halts completely, the mailbox slot remains unchanged across thousands of consecutive ticks. Bounded reader execution time does not guarantee bounded publication latency. The system therefore requires an explicit physical policy governing how long a previously admitted motion chunk may continue commanding actuators. Under the first law, irreversibility (principle \ref{pri-vol4-irreversibility}), every millisecond that a stalled proposal retains actuation authority produces physical displacement that cannot be retracted. That exposure has to be priced against the stopping budget, which makes the length of a proposal's authority the next design decision.
 
+::: {.quiz type="mcq" answer="C"}
+What mainly limits how long the period of the permission tick can be?
+
+a. How quickly current builds up in the motor windings
+b. How long the chunk policy takes to run
+c. How far the machine travels between checks
+d. How fast memory can stream the model's weights
+
+::: {.answer}
+A problem can go unnoticed until the next tick, and the machine uses up clearance while it waits. Current buildup in the windings matters for the much faster current loop inside the drive.
+
+*Learning Objective*: Identify the physical limit behind the permission tick rate
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+The active chunk is still valid when the permission tick reads the seqlock mailbox during a write. What does the tick do?
+
+a. Discards the copy and keeps the last admitted chunk
+b. Retries the read until the writer has finished its copy
+c. Queues the new proposal for the next tick
+d. Commands a stop until a complete proposal has arrived
+
+::: {.answer}
+An odd or changed counter reveals the incomplete copy, so the tick rejects it and continues with the chunk it already admitted. Retrying would make the tick's duration depend on the writer.
+
+*Learning Objective*: Predict how the permission tick handles a mailbox write collision
+:::
+:::
+
+::: {.quiz type="short"}
+A joint loop closed across the bus loses too much phase margin. Why might a faster permission tick fail to fix it?
+
+::: {.answer}
+A faster tick shortens only the sample-and-hold delay. Computation and bus delays remain and keep costing phase. Closing the loop inside the drive removes the bus delay. Check that you named a delay the tick rate cannot change.
+
+*Learning Objective*: Explain why loop placement matters more than tick rate
+:::
+:::
+
 ## Chunk Lease Sizing from the Stopping Budget {#sec-nervous-lease-sizing}
 
 A learned policy runtime can stall for many reasons: a page fault, thermal throttling on the vision accelerator, memory fragmentation, or an uncaught exception in perception preprocessing. The robot does not stop when its software does. A loaded base keeps its momentum ($\LinearMomentum = \Mass \SpeedAtDetection$) and covers `{python} TickDelayBudget.mm_per_ms_str` every millisecond at the drive limit, while the downstream controller keeps converting the remaining waypoints of the last admitted chunk into setpoints. To keep an unrenewed chunk from driving the machine into an obstacle, the permission path must end that chunk's authority on its own hardware clock, whether or not the proposer ever reports its failure. How long it should wait before doing so is a question about distance, not software.
@@ -1474,6 +1554,41 @@ An overrun costs something different at each of the four tiers:
 * **Intent planner (`{python} MachineTiers.f_intent_str`):** Its goals expire under a separate *intent lease*, a longer grant of authority over the goal itself rather than over any motion (developed in @sec-intent-lease). When it lapses, the system holds station instead of chasing a stale goal.
 
 Napkin math \ref{nbk-nervous-watchdog-stopping-lease} charged the tick and the bus cycle as fixed terms, `{python} MachineLeaseBudget.t_tick_str` and `{python} MachineLeaseBudget.t_bus_str`, as though each were certain to finish on time. That premise is the next thing to establish. It requires a worst-case response bound for every stage between the mailbox and the drives, and no benchmark or faster processor substitutes for one.
+
+::: {.quiz type="mcq" answer="B"}
+What renews motion authority when a chunk lease is running out?
+
+a. A heartbeat from the host computer
+b. Admission of a freshly checked proposal
+c. Arrival of a new packet from the proposer
+d. A mailbox read that finds the same proposal
+
+::: {.answer}
+Only a new proposal that passes the permission checks starts a new lease. A heartbeat shows that the host is alive, but the policy may be hung or its motion may be invalid.
+
+*Learning Objective*: Identify the event that renews a chunk lease
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A chunk with time left on its lease may keep driving the motors after its evidence deadline passes.
+
+::: {.answer}
+False. Authority ends at the earliest expiry event. The lease limits how long the motion runs, while the evidence deadline limits the observation's age.
+
+*Learning Objective*: Predict when authority over an admitted chunk ends
+:::
+:::
+
+::: {.quiz type="short"}
+Why does lengthening the chunk lease to ride out slow inference reduce the machine's safety margin?
+
+::: {.answer}
+If the proposer stalls, the machine keeps following the old chunk until the lease expires. A longer lease therefore means more travel before braking begins and less clearance left for stopping. Check that you linked lease time to distance traveled.
+
+*Learning Objective*: Explain how lease length consumes stopping clearance
+:::
+:::
 
 ## Real-Time Command Transport and Bus Determinism {#sec-nervous-deterministic-fieldbuses}
 
@@ -1951,6 +2066,31 @@ The lease budget counts the permission tick and the bus cycle as bounded terms. 
 
 A fieldbus path qualified under declared traffic and fault conditions bounds command delivery within its allocated cycle, but on-time delivery says nothing about whether the command should have been sent. That depends on which node may issue setpoints at all, and on whether each setpoint is checked against the machine's physical limits before it leaves.
 
+::: {.quiz type="mcq" answer="C"}
+A task's execution and interference times have proven bounds, but its blocking time does not. What step would let engineers guarantee its response time?
+
+a. Measuring its waits over a much longer test
+b. Raising its priority above every other task
+c. Limiting how long lower-priority work can delay it
+d. Speeding up its own code to leave more slack
+
+::: {.answer}
+Response time adds execution, blocking, and interference, so one unbounded term leaves the total unbounded. A longer test may still miss the worst wait, so its largest measurement is not a guarantee.
+
+*Learning Objective*: Explain why every response time term needs a bound
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: If all command and feedback frames fit within the bus cycle, every command is guaranteed to arrive on time.
+
+::: {.answer}
+False. Fitting is necessary, but a command can still be delayed by blocking, retransmission, or slow devices. A response bound must include those delays.
+
+*Learning Objective*: Explain why bus occupancy alone does not bound response time
+:::
+:::
+
 ## Actuation Authority {#sec-nervous-actuation-authority}
 
 A shared mailbox cannot protect a mobile manipulator if the host processor retains a diagnostic route, an auxiliary bus master, or a JTAG debug port that writes directly to a drive. The silicon partition established in @sec-nervous-silicon-partitioning therefore requires exclusive physical control over every electrical path capable of energizing the motor windings. Actuation authority is this exclusive physical ability to modify drive states, encompassing PWM configuration registers, current references, gate-driver outputs, and bridge-enable lines. Under this architecture, the host publishes candidate proposals $\CandidateProposal_t$ and the safety microcontroller's permission path alone turns them into admitted commands $\AdmittedControlCommand_t$. The difference between holding that authority and merely appearing to is a question of wiring (@fig-04-privilege-enforcer-registers). When the permission path is the sole writer of the drive registers and can trip a drive inhibit, every motion passes its checks. When the host can also write those registers, one unchecked write reaches the motors, and proposer and drives share a single failure domain.
@@ -2016,6 +2156,36 @@ $$\ImpedanceRestoringForce = \PidProportionalGain (\ImpedanceEquilibriumPosition
 Its dynamic dual, an *admittance target*, measures external contact force via load cells and commands motion in response. Both formulations explicitly regulate the dynamic relationship between motion and force, a coupling that position, velocity, and torque interfaces leave unconstrained. This capability makes impedance and admittance formulations standard in contact-rich manipulation tasks. The enforcer must therefore evaluate both the equilibrium setpoint and the commanded stiffness gains. Under quasi-static contact, the force is the commanded stiffness times the distance between the commanded equilibrium and the position at which contact holds the actuator. A proposal can raise that force through either factor, so the enforcer must bound both, and a stiffness parameter that exceeds the structural limits of the workpiece or fixture is just as inadmissible as a trajectory crossing a workspace wall. However, steady-state gains do not govern transient impact forces, which depend heavily on approach velocity, rotor inertia, structural compliance, and control-loop latency. @Sec-enforcement-intentional-contact establishes the energy and contact-force barriers needed to bound these transient impact phases.
 
 On the warehouse mobile manipulator, the enforcer admits position waypoints, interpolating them into fine setpoints for each bus cycle while the motor drives close their own internal velocity and current loops. When the manipulator engages the sprung latch of an equipment cage door, the host switches to an impedance command, introducing stiffness and damping parameters that the real-time tick must validate before transmission. No command interface eliminates the verification burden of the permission path. Shifting the command interface inward from position setpoints toward raw current references strips away explicit geometric intent and forces the safety layer to predict how the mechanism will move under inertia, gravity, and contact. Exclusive write privilege and command filtering protect the physical plant only while the microcontroller running them survives faults on the host whose proposals it evaluates, which requires isolating the shared board resources beneath both processors.
+
+::: {.quiz type="mcq" answer="C"}
+The permission path checks every proposal, but the host can also write the drive registers. What is the result?
+
+a. Proposals reach the permission path too late to check
+b. The permission path must check proposals more often
+c. Unchecked commands can still reach the motors
+d. The next permission tick checks the host's direct writes
+
+::: {.answer}
+A direct register write goes around the permission path, so a host fault can move the machine without any check. The next tick does not catch it, because the write never appears as a proposal.
+
+*Learning Objective*: Predict the effect of a second writer to the drives
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Why is a velocity target harder for the permission path to check than a position target?
+
+a. It bypasses the drive's velocity and current loops
+b. It gives no endpoint, so motion must be predicted
+c. It sets contact force, so stiffness must be bounded
+d. It arrives less often, so the evidence is older
+
+::: {.answer}
+The permission path must integrate the velocity from the measured state to find where the joint could go before it stops. Bypassing the drive's velocity loop describes a torque target instead.
+
+*Learning Objective*: Compare the checks needed for position and velocity targets
+:::
+:::
 
 ## Hardware Isolation and Fault Containment {#sec-nervous-hardware-isolation}
 
@@ -2105,6 +2275,16 @@ Architectural independence cannot simply be read off a schematic or block diagra
 ↪ The fault injection that tests this independence on the physical board is developed in @sec-verification-hardware-fault-injection.
 :::
 
+::: {.quiz type="order"}
+Order these recovery steps after a halt: (1) Host captures fresh observations (2) Microcontroller checks opening waypoint (3) Microcontroller latches the fault (4) Host discards pending chunks (5) Host proposes new trajectory
+
+::: {.answer}
+The correct order is: (3) Microcontroller latches the fault, (4) Host discards pending chunks, (1) Host captures fresh observations, (5) Host proposes new trajectory, (2) Microcontroller checks opening waypoint. Old chunks describe interrupted motion, so they go before replanning. The final check confirms the new motion starts where the machine rests.
+
+*Learning Objective*: Order the steps that restore proposal authority after a halt
+:::
+:::
+
 ## Invariant Checking {#sec-nervous-invariant-checking}
 
 A proposer fast enough to keep pace with the permission tick invites a shortcut. Learned locomotion controllers already emit joint targets within an order of magnitude of a millisecond, and a designer may be tempted to let such a policy write the motor registers directly. Rate does not confer authority. A fast network emitting joint targets or torques carries the same statistical uncertainty as a large model generating waypoints a few times a second. Even when policy and enforcer share one period, the network's output remains a proposal that must pass the proposal boundary before it changes current in a winding. What the permission path can still guarantee when a learned policy commands at control rate, and what it gives up, is examined in @sec-enforcement-thesis-bends.
@@ -2133,6 +2313,16 @@ Before turning to the handoffs between proposer and actuator, verify your unders
 - [ ] **Command interface**: Can you state what the permission path must check or predict for a position, a velocity, a torque, and an impedance target, and why a velocity target leaves it to predict motion over the whole lease?
 - [ ] **Rate matching and authority**: Can you explain why a policy that runs at the plant's own rate still produces only proposals, and what timing, state, and fallback obligations remain?
 
+:::
+
+::: {.quiz type="short"}
+A learned policy now runs as fast as the permission tick. Why must its outputs still pass the permission checks?
+
+::: {.answer}
+Speed makes an output timely, not safe. The policy is still a statistical model that can produce harmful commands, so an independent check against measured state is needed. Check that you separated being fast from being allowed to act.
+
+*Learning Objective*: Explain why a fast policy still needs independent checks
+:::
 :::
 
 ## The Handoff Matrix {#sec-nervous-handoffs-matrix}
@@ -2421,6 +2611,36 @@ The architectural partition between proposer, lease, and permission path remains
 
 Whether the deadline comes from a warehouse rack end or a biped's fall, the handoff matrix and the lease rule protect the machine only when the hardware and firmware underneath them preserve the boundaries those equations assume.
 
+::: {.quiz type="mcq" answer="D"}
+An admitted setpoint waits too long on the fieldbus, so the machine stops late. Which handoff exceeded its latency limit?
+
+a. Sensing to perception
+b. State to plan
+c. Plan to enforcer
+d. Enforcer to actuator
+
+::: {.answer}
+The setpoint was already admitted, so the delay arose while the fieldbus carried it to the drives. The plan to enforcer handoff comes earlier, when a proposal is still waiting to be checked.
+
+*Learning Objective*: Diagnose which handoff caused a late stop
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+The lease's upper limit has fallen below its lower limit. Which change can restore both safe stopping and uninterrupted tracking?
+
+a. Lengthening the chunk lease
+b. Sending heartbeats more often
+c. Increasing the protective margin
+d. Slowing the machine down
+
+::: {.answer}
+At lower speed, the machine needs less braking distance and covers less ground during each delay, so the upper limit rises. Lengthening the lease helps tracking but lets the machine travel too far before braking.
+
+*Learning Objective*: Choose a remedy when the lease limits cross
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-nervous-fallacies-pitfalls}
 
 A block diagram draws a clean boundary between high-level deliberation and low-level real-time enforcement, but physical boards and firmware routinely couple the two through shared power rails, common clock domains, interrupt lines, or auxiliary diagnostic ports. When a planning subsystem crashes or misbehaves, those hidden couplings decide whether the safety enforcement loop actually survives.
@@ -2455,6 +2675,46 @@ A publish-subscribe transport configured for reliable delivery attempts to recov
 **Fallacy**: *Nominal, fault-free operating logs are sufficient to prove physical architectural isolation.*
 
 Logging thousands of operating hours without a missed deadline demonstrates nominal stability, but clean telemetry cannot expose hidden cross-subsystem couplings that awaken only during failure modes. Subsystem isolation often breaks down under unmodeled physical interactions, such as supply-rail voltage sags when multiple inverters switch simultaneously, bus contention storms, or memory corruption spilling across addressing domains. Rigorous qualification requires deliberate fault injection (inducing power transients, clock glitches, bus flooding, memory corruption, and locked-rotor loads on a dynamometer) against explicit quantitative pass-fail bounds such as clamping locked-rotor current within $2.0\text{ ms}$, rather than treating the absence of an operating-system crash as validation. Fault experiments support the isolation claim within their stated fault and load coverage when the system maintains invariant enforcement or reaches its specified fallback within those bounds, without claiming coverage of untested fault combinations.
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A drive belt breaks, but the arm's commanded positions stay smooth and in range. Which signal reveals the problem?
+
+a. Load-side encoder readings
+b. The setpoint interpolator's output
+c. The host heartbeat signal
+d. Proposal sequence numbers
+
+::: {.answer}
+An encoder on the load side measures where the link actually is, so it shows the link no longer following its command. The interpolator's output shows only where the arm was told to go.
+
+*Learning Objective*: Diagnose a mechanical failure using measured rather than commanded state
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+When should the permission path refresh its hardware watchdog?
+
+a. After all checks in the tick finish
+b. At the start of every timer interrupt
+c. Whenever a host heartbeat arrives
+d. As soon as a new proposal is admitted
+
+::: {.answer}
+The refresh then proves that the safety checks ran to completion. A timer interrupt can keep firing while the checking task is hung, so refreshing there would hide the failure.
+
+*Learning Objective*: Choose a watchdog refresh point that proves checks completed
+:::
+:::
+
+::: {.quiz type="short"}
+Why does a long, fault-free operating log not prove that the permission path is isolated from the proposer?
+
+::: {.answer}
+Some couplings, such as a sagging shared supply, appear only during a fault. Normal operation may never trigger them, so engineers must inject faults and confirm that the checks or fallback still work. Check that you named a hidden coupling.
+
+*Learning Objective*: Explain why isolation claims need deliberate fault injection
+:::
 :::
 
 ## Summary {#sec-nervous-summary}

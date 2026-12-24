@@ -156,6 +156,31 @@ Meanwhile, the navigation camera enriches the learned proposer with semantic con
 
 Checking a claim against physical margin means following the evidence from capture to qualification. Each sensor type must first match the physical quantity an action requires. Calibration and detector physics then ground the measurement in space and time, and the capture-to-dispatch age must be budgeted, including the delay that buffer copies and competing memory traffic add (@sec-perception-cost-ingestion). Measured residuals bound the spatial error (@sec-perception-error-clearance), and health monitors and independent sensing must look for the silent failures that no residual bound covers (@sec-perception-failure-modes) before any downstream check permits motion. The chapter closes by packaging those properties into an observation contract, so that a consumer can check a measurement's age, frame, and error before reading a single payload byte. The contract is the first record of the runtime strand, which meets the limit record and the evaluation record at the permission decision. Perception ends once it yields a qualified measurement. Fusing such measurements across time into persistent spatial state is the work of state estimation and spatial memory in @sec-memory.
 
+::: {.quiz type="mcq" answer="A"}
+A single camera detects a rack upright. What must another sensor supply before that detection can justify motion clearance?
+
+a. Metric range to the upright
+b. A sharper bearing toward the upright
+c. A finer class label for the upright
+d. A higher detection score for the upright
+
+::: {.answer}
+A single camera measures the direction to an object, so its distance remains unknown, and clearance is a distance. A higher detection score adds confidence about what the object is, but says nothing about where it stands.
+
+*Learning Objective*: Identify the physical quantity a clearance decision needs beyond camera detection
+:::
+:::
+
+::: {.quiz type="short"}
+A vision model labels workers correctly in nearly every benchmark image. Why might its detections still be unsafe for a moving robot?
+
+::: {.answer}
+The benchmark scores the label, not how old the position is. Robot and worker keep moving during capture and processing, so the reported position may be outdated. Check that you separated a correct label from a current position.
+
+*Learning Objective*: Explain why recognition accuracy does not make a detection usable for motion
+:::
+:::
+
 ## Capture Physics and Calibration {#sec-perception-transduction-calibration}
 
 When photons from a warehouse rack upright strike the navigation camera's silicon detector, they do not become an instantaneous feature tensor in host memory. Before a neural backbone or state observer ever reads the frame, the photodiode array must accumulate charge over a finite exposure window, serialize rows off the sensor die, and move bytes across the interconnect, while the robot keeps moving through every millisecond of that process. In CMOS active-pixel sensors, incident photons generate electron-hole pairs through the photoelectric effect according to a wavelength-dependent quantum efficiency $\PhotodiodeQuantumEfficiency(\OpticalWavelength)$. Silicon photodiodes accumulate this photocharge across a finite exposure interval $\ExposureDuration$, collecting total charge:
@@ -770,6 +795,31 @@ At the end-effector interface, external cameras and range finders cannot measure
 
 Tactile sensing thus governs the terminal contact phase of robotic grasping, whereas external cameras and range sensors guide the initial approach trajectory. Across all of these modalities, physical capture integrates energy over a finite interval in the local coordinates of a moving detector, so a raw array of pixels or range returns is not yet a usable spatial measurement.
 
+::: {.quiz type="fill"}
+Because pixels gather light over a finite interval, a camera frame is dated at the ____ of its exposure.
+
+::: {.answer}
+midpoint. The image blends light from the whole interval, so its center is the reference instant. The shutter's opening would date it too early.
+
+*Learning Objective*: Identify the instant that dates an exposed camera frame
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A post looks vertical to a parked rolling-shutter camera but slanted when the camera drives past it. What causes the slant?
+
+a. Each row blurs the post over its own exposure
+b. Each row samples the post from a later camera position
+c. The lens bends straight lines near the image edge
+d. The camera mount is tilted relative to the chassis
+
+::: {.answer}
+Rows are exposed in sequence, so the moving camera sees each lower part of the post from farther along its path. Motion blur also comes from movement, but it smears edges within a row instead of shifting rows progressively.
+
+*Learning Objective*: Diagnose rolling-shutter shear in an image from a moving camera
+:::
+:::
+
 ## Timestamps and Coordinate Frames {#sec-perception-handoff}
 
 A frame from the navigation camera lands in host memory as an array of pixel values. Nothing in that array says when the light was captured, where the camera was mounted, or how far a position read from it can be trusted, yet the planner that checks rack-end clearance needs all three. Every modality has the same gap. A trajectory optimizer cannot plan against unorganized time-of-flight returns, and a force controller cannot track a grid of raw intensities. Downstream estimation, planning, and spatial memory require structured measurements: metric positions, bounding volumes, and semantic classes, with directly measured velocity where the sensing modality supplies it. Translating raw streams into those measurements is the perception pipeline's responsibility. Whatever form its output takes, whether an explicit message packet or an observation token sequence, it must carry three mandatory properties before any consumer can use it: a capture timestamp, a reference frame, and a qualified uncertainty envelope.
@@ -1082,6 +1132,31 @@ where the Jacobians $\FunctionJacobian$ project each link's 6-DOF pose covarianc
 
 ::: {#psp-perception-observation-invariants .callout-perspective title="The three invariants of observation"}
 Pass a perception claim with its capture time and clock domain, coordinate frame, and qualified uncertainty. Refuse a claim when any of those cannot be checked for the proposed motion.
+:::
+
+::: {.quiz type="mcq" answer="C"}
+An estimator on a moving base dates each camera frame when it arrives in memory. What error does this create?
+
+a. The frame is paired with a pose held before capture
+b. The image gains extra motion blur along its travel
+c. The frame is paired with a pose reached after capture
+d. The bearing to each object shifts with its range
+
+::: {.answer}
+Readout and transfer take time, so the base has already moved on when the frame arrives. The arrival stamp therefore selects a later pose. Extra blur is tempting, but blur is fixed during exposure, whatever the timestamp.
+
+*Learning Objective*: Predict the pose error caused by using arrival time as capture time
+:::
+:::
+
+::: {.quiz type="short"}
+A camera mount has a small uncorrected yaw error. Why might a nearby rack be placed acceptably while a distant rack is not?
+
+::: {.answer}
+The yaw error rotates every measured direction by the same angle. The resulting sideways error grows with range, so a harmless shift nearby can exceed the side clearance far away. Check that you linked a fixed angle to range.
+
+*Learning Objective*: Explain how an angular mounting error grows into lateral position error
+:::
 :::
 
 ## Bounding Observation Age {#sec-perception-age-budget}
@@ -1572,6 +1647,26 @@ At the navigation camera's `{python} TemporalBatching.f_frame_str` sampling rate
 
 Beyond spending forward stopping clearance ($\AgeBlindTravel = \SpeedAtDetection \cdot \DispatchObservationAge$), observation age also consumes phase margin in any feedback loop closed through perception (@sec-nervous-time-constants-phase-lag), so each consequence is checked on its own terms without double-counting latency in the stopping budget. Holding observation age within its budgeted stages begins at host ingestion, where buffer copies and shared-memory bus contention can stall frames before inference even starts.
 
+::: {.quiz type="order"}
+Order these stages as a camera frame ages on its way to becoming a dispatched observation: (1) Vision backbone inference (2) Sensor row readout (3) Observation dispatch (4) Image signal processing (5) Light exposure
+
+::: {.answer}
+The correct order is: (5) Light exposure, (2) Sensor row readout, (4) Image signal processing, (1) Vision backbone inference, (3) Observation dispatch. When stages run in sequence, each adds its duration to the observation's age. Aging therefore starts well before the model runs, and model inference time alone understates it.
+
+*Learning Objective*: Order the stages that add to a camera observation's age
+:::
+:::
+
+::: {.quiz type="short"}
+Pose propagation can place an old observation correctly in the robot's current frame. Why does the observation's age still cost stopping clearance?
+
+::: {.answer}
+Propagation corrects where the object lies relative to the robot now. It cannot return the distance the robot traveled during capture and processing, so that travel still uses up clearance. Check that you separated correcting coordinates from recovering distance.
+
+*Learning Objective*: Explain why blind travel remains after pose correction
+:::
+:::
+
 ## Ingestion Overhead and Memory Bus Contention {#sec-perception-cost-ingestion}
 
 ```{python}
@@ -1670,6 +1765,36 @@ A chunk policy whose inference stalls behind that same memory traffic also stret
 The duration of a bus-saturating burst also threatens the camera interface itself. Ingest engines rely on direct memory access ring buffers with double or triple buffering to decouple hardware arrival interrupts from consumer reading threads. If host memory bus contention delays DMA completion beyond what the CSI-2 receiver hardware FIFO can buffer, the receiver suffers an overrun and drops the frame. A dropped frame immediately doubles the effective observation interval between samples. Downstream state estimators must treat the missing update as an age or sequence fault rather than assuming that fresh scene geometry will arrive on schedule.
 
 The underlying microarchitectural mechanisms governing frame delivery (DMA rings, IOMMU mappings, and memory controller arbitration) are treated systematically by @hennessy2019computer and @bryant2015computer. For physical AI systems, the main design metric is capture-to-consumer age and its tail distribution under the intended camera workload. Delivering an on-time frame establishes only when the physical scene was sampled, however. Determining where objects reside within that frame, and bounding the uncertainty of that spatial estimate, introduces geometric and calibration errors that consume the remainder of the safety clearance envelope.
+
+::: {.quiz type="mcq" answer="C"}
+What does a zero-copy capture path remove from a frame's trip between the camera and the accelerator?
+
+a. Arbitration between devices for the memory bus
+b. Cache maintenance before a device reads pixels
+c. Bulk pixel copies made by the CPU
+d. Queueing before a consumer receives the frame
+
+::: {.answer}
+The capture hardware writes pixels into memory that several devices map, so the CPU need not move them between buffers. Bus arbitration remains because those devices still share the same memory, so zero-copy does not mean zero delay.
+
+*Learning Objective*: Identify the work that zero-copy ingestion eliminates
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Memory traffic on the application processor delays a frame past its age budget. The permission path runs on its own microcontroller. What follows?
+
+a. The permission path misses its own tick
+b. Proposals built on that frame are refused
+c. The active motion lease is extended to compensate
+d. The frame is restamped with a newer time
+
+::: {.answer}
+The separate microcontroller keeps checking on schedule and rejects evidence that is too old, so the robot loses availability rather than safety. A missed permission tick would require the two to share the congested memory, which this design avoids.
+
+*Learning Objective*: Predict how host memory contention affects an isolated permission path
+:::
+:::
 
 ## Spatial Error and Clearance Bounds {#sec-perception-error-clearance}
 
@@ -2141,6 +2266,41 @@ A spatial claim is spent from the same clearance as its age, and its error must 
 
 :::
 
+::: {.quiz type="tf"}
+True or False: For a stereo rig with fixed disparity error, depth error grows in direct proportion to range.
+
+::: {.answer}
+False. Depth error grows with the square of range. Disparity shrinks with distance, so the same pixel error covers a larger depth span far away.
+
+*Learning Objective*: Classify how stereo depth error scales with range
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A clearance inset adds an error allowance to the required clearance. What should set that allowance?
+
+a. A high quantile of residuals against ground truth
+b. The covariance that the state estimator reports for itself
+c. One standard deviation of the modeled depth error
+d. The range precision printed on the sensor datasheet
+
+::: {.answer}
+Residuals against ground truth include the bias and rare large mismatches that threaten clearance, and a high quantile covers most of them. A reported covariance is only the estimator's belief about its error, so it can miss both.
+
+*Learning Objective*: Choose the evidence that should size a clearance inset
+:::
+:::
+
+::: {.quiz type="short"}
+A semantic model confidently reports a shadow, but qualified LiDAR shows an obstacle within stopping distance. What should the permission path do, and why?
+
+::: {.answer}
+It should slow or stop the robot. The LiDAR measured occupied space, while the label is only a learned interpretation whose confidence does not bound distance error. Check that you let measured geometry override semantic confidence.
+
+*Learning Objective*: Choose between semantic confidence and qualified metric evidence in a conflict
+:::
+:::
+
 ## Perception Failure Modes and Sensor Degradation {#sec-perception-failure-modes}
 
 A navigation camera on the warehouse mobile manipulator can fail in two ways that look entirely different to downstream software. If its serializer link loses lock, the driver raises an error and the frame never arrives. If direct sunlight through an open dock door saturates the lens as the vehicle turns into an aisle, the camera delivers a complete frame at its nominal rate, with a shelving rack hidden under a patch of clipped white pixels.
@@ -2216,6 +2376,31 @@ An observation contract can expose only the physical, temporal, and distribution
 
 ::: {.column-margin .margin-pointer}
 ↪ How a detection gap between groups of people becomes a gap in stopping distance and impact energy, and how large each group's sample must be, is developed in @sec-responsibility-perception-disparity.
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Which camera problem is a silent failure?
+
+a. A serializer link loses lock and delivers no frame
+b. Sunlight clips part of a frame delivered on time
+c. A corrupted payload fails its checksum at the receiver
+d. A buffer overflows and the driver reports the fault
+
+::: {.answer}
+The clipped frame arrives on schedule in a valid format, so nothing in the transport reports that part of the scene is missing. A lost link is also serious, but it raises an error that downstream software can act on.
+
+*Learning Objective*: Classify sensor problems as silent or detectable
+:::
+:::
+
+::: {.quiz type="short"}
+Why can a frame with the wrong capture time be more dangerous than a dropped frame?
+
+::: {.answer}
+A dropped frame leaves a visible gap, and uncertainty grows as evidence ages. A misdated frame is accepted as valid, so the estimator becomes more confident in a wrong position. Check that you compared uncertainty in each case.
+
+*Learning Objective*: Compare the effects of misdated and dropped frames on estimated uncertainty
+:::
 :::
 
 ## The Observation Contract {#sec-perception-observation-contract}
@@ -2417,6 +2602,31 @@ A consumer can refuse only what the record lets it check, and it must check befo
 
 :::
 
+::: {.quiz type="mcq" answer="C"}
+Why does each observation carry its capture time, frame, error bounds, and health bits alongside the sensor data?
+
+a. So a consumer can repair the payload after transport errors
+b. So a consumer can reuse the payload without checking age
+c. So a consumer can refuse it before using the payload
+d. So a consumer can confirm that the scene is clear
+
+::: {.answer}
+Raw pixels cannot reveal when, where, or how reliably they were captured, so the consumer needs these fields to reject unfit evidence. They cannot confirm a clear scene, because a healthy sensor can still miss an object.
+
+*Learning Objective*: Explain the purpose of the metadata in an observation contract
+:::
+:::
+
+::: {.quiz type="fill"}
+To find an observation's current age, a consumer converts its ____ to the consumer's own clock and subtracts it from the time now.
+
+::: {.answer}
+capture time. Age keeps growing after dispatch, so a stored age goes stale. The consumer also adds the clock-conversion bound to cover conversion error.
+
+*Learning Objective*: Identify the timestamp from which a consumer computes current evidence age
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-perception-fallacies-pitfalls}
 
 Passing contract triage and computing state updates still does not make an observation semantically true in the physical world, and the most common perception errors come from treating a syntactically valid record as a statement about the present scene. Perception\index{Perception} must describe the physical world within the strict temporal deadlines demanded by closed-loop control. In embodied systems, high semantic confidence and fine spatial resolution cannot compensate for pipelines that deliver stale observations, fuse asynchronous exposures, or treat average I/O bandwidth as a bound on single-frame latency.
@@ -2467,6 +2677,46 @@ Deep imitation learning often assumes that large VLA policies trained on extensi
 
 During reaches and grasps, the robot's own fingers, palm, and wrist occlude the contact interface. Optical cameras cannot observe local normal forces, shear stress distributions, or incipient micro-slip at the boundary between the gripper and the object. Relying exclusively on high-resolution visual perception to ensure grasp stability leads to dropped objects from undetected slipping or crushed workpieces from excessive actuator torque. Tasks that involve physical interaction and delicate object handling require direct contact feedback. Elastomeric tactile sensors and optical skin arrays can track surface shear and incipient micro-slip, while other applications may rely on wrist force-torque transducers, compliant passive mechanics, or fixtured tooling. Sensor selection must reflect the physical contact dynamics of the manipulation task rather than defaulting to line-of-sight optical cameras.
 
+:::
+
+::: {.quiz type="tf"}
+True or False: Low average use of memory bandwidth shows that every camera frame will reach dispatch on time.
+
+::: {.answer}
+False. Averages hide short bursts in which camera transfers and inference compete for memory. Frame age must be measured under peak load.
+
+*Learning Objective*: Diagnose the error of inferring frame latency from average bandwidth
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Observations from two cameras on a moving base will be fused. What should set the largest clock skew allowed between them?
+
+a. Time between consecutive frames of the faster camera
+b. Rated accuracy of the network timing protocol
+c. Average delay between exposure and frame arrival
+d. Tolerated position error divided by maximum speed
+
+::: {.answer}
+Clock skew shifts an object's apparent position by speed times skew, so the tolerated position error at top speed fixes the limit. A timing protocol's rated accuracy describes what a tool may deliver, not what the task needs.
+
+*Learning Objective*: Choose a clock-skew limit from spatial tolerance and speed
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Even an instant, perfectly calibrated image from an external camera can miss slip starting inside a closed gripper. Why?
+
+a. The image gives bearing but no metric range
+b. The detection score reflects appearance, not position
+c. The frame must be converted into the gripper's coordinates
+d. The fingers hide the contact surface from view
+
+::: {.answer}
+Slip starts where the fingers meet the object, and the gripper blocks that surface from outside view. Missing range is a real camera limit, but knowing distance would not reveal the hidden contact. A fingertip tactile sensor can.
+
+*Learning Objective*: Explain why detecting slip calls for contact sensing
+:::
 :::
 
 ## Summary {#sec-perception-summary}

@@ -303,6 +303,36 @@ Once those intervention counts and reset durations are logged, engineers must no
 
 Evaluation protocols keep these metrics separate so that engineers can observe the trade-offs between safety filtering, autonomous capability, and operational throughput. Fixing those outcome channels settles what a trial records, leaving the question of why offline validation scores fail to predict them.
 
+::: {.quiz type="mcq" answer="B"}
+What does a measured physical success rate describe?
+
+a. The policy weights alone, averaged over many runs
+b. The closed loop under its declared trial conditions
+c. The policy's accuracy on held-out recorded demonstrations
+d. The typical behavior of robots across the fleet
+
+::: {.answer}
+The outcome depends on the policy, permission path, machine, environment, and trial procedure together. Crediting the weights alone fails because worn tires or a displaced latch can change the rate while the weights stay frozen.
+
+*Learning Objective*: Identify what a physical success rate describes
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+The permission path clips an excessive force command, and the door still opens on time. How should this trial be recorded?
+
+a. Task completed, autonomy achieved, no intervention
+b. Task completed, autonomy failed, intervention logged
+c. Task failed, autonomy failed, intervention logged
+d. Task completed, autonomy achieved, intervention logged
+
+::: {.answer}
+The whole machine met its goal, so the task counts as completed. The clip was outside help, so strict proposer autonomy fails. Logging the clip while still granting autonomy credits the policy with the permission path's work.
+
+*Learning Objective*: Classify a clipped run across the separate outcome channels
+:::
+:::
+
 ## Open-Loop Metrics and Closed-Loop Performance {#sec-evaluation-closed-loop-dynamics}
 
 A policy checkpoint that achieves the lowest validation loss on held-out teleoperation logs can drive the mobile base into a warehouse rack or jam the door latch on its first physical trial. Offline scoring resets the robot's state to the demonstrator's recording at every step, erasing the cumulative consequences of the policy's own actions. In standard deep learning workflows, model evaluation centers on empirical risk minimization over a static, held-out validation dataset $\ValidationDataset = \{(\ModelInput_i, \ExampleLabel_i)\}_{i=1}^{\EvaluationSampleCount}$:
@@ -640,6 +670,31 @@ An offline test of an unverified neural policy that excludes the physical plant,
 
 Kinematic drift, non-smooth contact, and cross-processor transport delays thus give open-loop replay three distinct blind spots. Exposing each class of failure requires choosing a test configuration that restores the relevant part of the physical loop without risking an unproven policy on unprotected hardware.
 
+::: {.quiz type="mcq" answer="A"}
+Why does a steady steering bias keep the same small error score throughout a replay test?
+
+a. Each next input returns to the recorded state
+b. The permission path clips each command before scoring
+c. The policy steers back as its offset grows
+d. Averaging over many frames hides brief error spikes
+
+::: {.answer}
+Replay discards the predicted action and loads the next recorded state, so the bias never becomes sideways drift. Averaging can hide brief spikes, but this bias is steady and its consequence is missing from every frame.
+
+*Learning Objective*: Explain why replay hides a persistent steering bias
+:::
+:::
+
+::: {.quiz type="short"}
+Why can the same small position error be harmless in free space but serious against a stiff latch?
+
+::: {.answer}
+In free space, later control easily absorbs the error. Against a stiff latch, it becomes commanded penetration, and force grows with stiffness times penetration. Mean squared error scores both cases equally. Check that you linked stiffness to force.
+
+*Learning Objective*: Compare position error consequences in free space and contact
+:::
+:::
+
 ## Evidence Regimes {#sec-evaluation-evidence-regimes}
 
 Before undertaking `{python} EvalMachine.runs_word_str` physical door runs, an engineering team evaluating a robotic latch policy could score candidate predictions against logged human demonstrations, execute them inside a simulated physics environment, run them in shadow mode while a validated controller retains physical authority over the arm, or deploy them directly on the real mechanism with contact tripwires armed. These four configurations constitute the primary **evidence regimes**\index{Evidence regimes!definition} of embodied evaluation. @Fig-07-evidence-regimes and @tbl-07-evidence-regimes map them across two structural axes: physical realism on the vertical axis (from logged and synthetic feeds up to live hardware) and causal feedback on the horizontal axis (from open loop to closed loop). Each regime establishes a distinct coupling between the policy, its sensory observations, and the underlying physical machine states, so each regime supports only a bounded empirical claim. None of these four settings alone reveals how an unassisted policy behaves during open-ended physical deployment, because each environment either breaks the control loop's causal feedback or alters the distribution of states the robot encounters.
@@ -723,6 +778,31 @@ Closed-loop simulation, whether executed purely in software or integrated with h
 ↪ The qualification ladder, which stages software-, processor-, and hardware-in-the-loop benches before physical fault rigs, is developed in @sec-verification-qualification-ladder.
 :::
 
+::: {.quiz type="mcq" answer="A"}
+A team must measure inference timing under real bus traffic and heat before letting the candidate policy move the arm. Which test fits?
+
+a. Shadow operation on the running machine
+b. Recorded replay on a host processor
+c. Closed-loop simulation with modeled delays
+d. Constrained testing inside a safety envelope
+
+::: {.answer}
+In shadow operation the candidate runs on the real machine with live sensors and buses, while a baseline keeps control. Constrained testing also exposes real timing, but it lets the candidate drive the arm.
+
+*Learning Objective*: Choose the evidence regime that fits a timing question
+:::
+:::
+
+::: {.quiz type="short"}
+Why can shadow operation not show whether a candidate policy recovers from its own mistakes?
+
+::: {.answer}
+The baseline controls the motors, so the candidate's mistakes never move the machine. Its inputs stay within states the baseline visits, and the off-nominal states that need recovery never arise. Check that you linked control authority to visited states.
+
+*Learning Objective*: Explain why shadow operation leaves recovery untested
+:::
+:::
+
 ## Fixing the Trial Protocol {#sec-evaluation-trial-protocol}
 
 If an engineering team executes fifty ad hoc physical runs across arbitrary trajectories in a constrained test cell and reports a 90 percent success rate, that statistic lacks an interpretable denominator. Empirical success probabilities and intervention rates are meaningful only with respect to a specific joint distribution $\OperationalTestDistribution$ over initial system states, environmental parameters, and task goals, so the intended operating region must be formalized before executing a single physical trial. The **target ODD**\index{Operational design domain!target ODD} is the concrete subset of the declared operational design domain (ODD) recorded by the policy manifest of @sec-training-policy-manifest that the evaluation campaign samples. Its sampling weights define $\OperationalTestDistribution$, and no rigorous empirical claim reaches beyond its support. A measured success rate supports a target-distribution claim only when the support and sampling weights of $\OperationalTestDistribution$ are specified in advance, setting explicit bounds on scene illuminance, payload mass and inertia, surface friction coefficients, allowable initial state offsets, and the specific hardware serial numbers under test.
@@ -734,6 +814,31 @@ Extracting valid confidence bounds from empirical trials requires three operatio
 3. *Full-denominator accounting:* Every initiated run must remain in the trial log, including hardware communication faults, sensor timeouts, emergency protective stops, and operator interventions. Culling inconvenient or anomalous runs corrupts the statistical denominator. A hardware abort that halts execution prior to goal completion yields a task failure ($\TrialCompletionIndicator = 0$). Under a strict autonomy metric, any human intervention forces $\UnassistedSuccessIndicator = 0$. An operator nudge that guides the robot around an obstacle followed by on-time completion records $\TrialCompletionIndicator = 1$ and $\UnassistedSuccessIndicator = 0$. Safety monitoring systems must record kinematic limit violations and physical damage separately from task completion. When a safety tripwire or human supervisor intercepts an impending collision, the counterfactual unmitigated trajectory remains unknown, so zero recorded damage cannot be credited as evidence of unassisted survival. Discarding aborted or intercepted runs changes the underlying question and inflates perceived reliability by measuring an idealized survivor population.
 
 When these conditions hold, the sample mean provides an unbiased point estimate of the policy's closed-loop performance under $\OperationalTestDistribution$. The remaining engineering challenge is determining how much statistical uncertainty a finite sample leaves, particularly when high-reliability targets yield zero observed failures across the test budget.
+
+::: {.quiz type="tf"}
+True or False: A run aborted by a sensor timeout can be dropped from the count when computing the task success rate.
+
+::: {.answer}
+False. Every initiated run stays in the denominator, and an abort before the goal is a task failure. Dropping it measures only the runs that survived.
+
+*Learning Objective*: Identify how aborted runs enter the denominator
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Back-to-back trials keep warming the arm's motor windings. Which requirement for a valid confidence bound does this break?
+
+a. A frozen definition of task success
+b. Every initiated run kept in the log
+c. Sampling weights declared before the campaign
+d. Independent draws from one unchanging distribution
+
+::: {.answer}
+Heat carries over from one run to the next, so later trials depend on earlier ones and sample a changed machine. Declared sampling weights are also required, but declaring them does not remove leftover heat.
+
+*Learning Objective*: Diagnose how motor heating undermines a confidence bound
+:::
+:::
 
 ## Confidence from a Finite Campaign {#sec-evaluation-closed-loop-survival}
 
@@ -1100,6 +1205,41 @@ Two engineering cautions govern this method. First, any observed failure must re
 [^fn-wilson-score-interval]: **Wilson Interval**\index{Wilson interval!zero-failure records}: @wilson1927probable inverted the score test around the parameter $\TrialSuccessProbability$ rather than substituting the empirical estimator $\ObservedSuccessFraction$, allowing the interval to maintain a nonzero width even when $\ObservedSuccessFraction = 1.0$. This formulation resolves the boundary collapse of the Wald normal approximation. However, its coverage is close to nominal only on average across the parameter space, and at particular values of $\TrialSuccessProbability$ it can fall below the stated confidence level.
 
 The `{python} EvalMachine.runs_word_str` nominal door-opening runs now have a concrete statistical interpretation, whether the record stays spotless or logs a failure. Raising that certified lower bound demands many more trials, turning a statistical sample-size formula into a physical budgeting problem.
+
+::: {.quiz type="mcq" answer="B"}
+A short campaign of independent trials records no failures. What can be concluded about the policy's true failure probability?
+
+a. It is zero under the sampled conditions
+b. It could still be substantial
+c. It is low across similar robots
+d. It cannot be bounded without failures
+
+::: {.answer}
+A flawed policy can pass a short run of trials by luck, so the record rules out only very poor policies. Concluding that the probability is zero mistakes the observed fraction for the true value.
+
+*Learning Objective*: Explain what a short clean record leaves uncertain
+:::
+:::
+
+::: {.quiz type="fill"}
+In a zero-failure campaign, each added nine of demonstrated reliability multiplies the required number of trials by about ____ .
+
+::: {.answer}
+ten. The failure limit shrinks in proportion to the number of clean trials, so a tenfold smaller limit needs tenfold more trials.
+
+*Learning Objective*: Predict how trial count grows with each added nine
+:::
+:::
+
+::: {.quiz type="short"}
+How does the exact method turn a clean record into a lower limit on the success probability?
+
+::: {.answer}
+It finds the success probability at which an all-clean campaign is only as likely as the chosen significance level. Lower values make the record even rarer, so they are ruled out. Check that you linked rarity to exclusion.
+
+*Learning Objective*: Explain how a clean record is inverted into a bound
+:::
+:::
 
 ## Trial Budgets, Stopping Rules, and Comparisons {#sec-evaluation-trial-limits}
 
@@ -1667,6 +1807,31 @@ A clean record buys a confidence limit, and the claim, not the facility's schedu
 :::
 
 Whether an evaluation campaign qualifies a single policy against a target specification or compares two competing models, the findings become reviewable only when the trial count, stopping rule, and reset-adjusted time budget are established in advance. Even a rigorously budgeted task campaign, however, runs into hard statistical and physical ceilings when claims extend from nominal task success to rare hazards and peak mechanical loads.
+
+::: {.quiz type="mcq" answer="C"}
+A team wants the option to accept a policy early when results look strong. What keeps the declared error rate under control?
+
+a. A fixed-sample bound computed at the stopping point
+b. A long streak of clean runs before stopping
+c. Stopping boundaries calibrated before the first run
+d. A fresh trial count started after each failure
+
+::: {.answer}
+Boundaries set in advance account for checking the score after every run. A fixed-sample bound assumes the trial count was already chosen, so using it after stopping on a good streak understates the false acceptance risk.
+
+*Learning Objective*: Choose a valid basis for accepting a policy early
+:::
+:::
+
+::: {.quiz type="short"}
+Why should trials of two checkpoints be interleaved in random order instead of finishing one checkpoint before starting the other?
+
+::: {.answer}
+The testbed drifts as windings warm, springs relax, and lighting changes. Running one checkpoint first lets that drift look like a policy difference. Random interleaving spreads it across both. Check that you separated machine drift from policy effect.
+
+*Learning Objective*: Explain why policy comparisons interleave their trials
+:::
+:::
 
 ## Limits of Testing and the Exposure Wall {#sec-evaluation-limits}
 
@@ -2330,6 +2495,36 @@ Certain catastrophic failure modes cannot be detected by any software runtime mo
 
 These limits constrain every evaluation campaign, no matter how rigorously executed. Turning finite trial counts, exposure bounds, unvisited coverage gaps, and these five runtime monitoring channels into an auditable engineering artifact is the job of the evaluation record.
 
+::: {.quiz type="mcq" answer="A"}
+A required hazard rate is far too low to demonstrate with feasible test hours. Where must the main safety evidence come from?
+
+a. Independently verified permission path and physical safeguards
+b. More robots running together in the same warehouse
+c. Simulated hours added to the physical test total
+d. Higher task success rates from the learned proposer
+
+::: {.answer}
+The required failure-free hours grow as the target rate shrinks, so evidence must shift to safeguards that can be verified separately. More robots in one warehouse add hours, but only under the conditions they share.
+
+*Learning Objective*: Identify where evidence for very rare hazards must originate
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Testing never covered a certain hazard, and no onboard sensor can detect it reliably. What should engineers do?
+
+a. Train the policy on simulated examples of the hazard
+b. Tighten the threshold on the input support monitor
+c. Run more nominal trials to narrow the bound
+d. Restrict operation or add an independent physical barrier
+
+::: {.answer}
+Software can respond only to a hazard that its sensors reveal, so protection must come from operating limits or physical barriers. Tightening a monitor threshold fails because the hazard is absent from the sensor data.
+
+*Learning Objective*: Choose protection for a coverage gap that sensors miss
+:::
+:::
+
 ## The Evaluation Record {#sec-evaluation-logs}
 
 When a `{python} EvalMachine.runs_word_str`-run door campaign finishes with `{python} EvalMachine.runs_word_str` clean latches, the pass count alone cannot tell an auditor which strike-plate cell was tested, whether aborted runs were dropped from the denominator, or which network weights were loaded on the robot. The **evaluation record**\index{Evaluation record!definition}, the fifth link in the record chain, preserves the formal reasoning that connects empirical observations to a bounded operational claim. It consumes the policy manifest, citing it by cryptographic digest, and incorporates the known absences listed in the provenance record of @sec-data-schema. Across the seven fields of @tbl-07-evaluation-record-schema, it then documents precisely which operational conditions were tested, how physical outcomes were counted, which statistical assumptions justify the conclusions, and where that empirical support ends.[^fn-std-ul-sotif] Its `runtime_monitor_specs` field establishes explicit detection requirements for runtime safety engineering. These specifications require an independent implementation whose sensing latencies, execution timing, and fallback transitions undergo separate validation. By tying measured physical outcomes to declared operational boundaries and separating human supervisory observations from autonomous runs, the record lets engineers review the learned proposer without granting its weights direct authority over hardware actuators.
@@ -2486,6 +2681,31 @@ A failed guarded latch engagement can leave the wheeled mobile manipulator and m
 
 Whether the test article is a wheeled manipulator or a bipedal humanoid (perspective \ref{capstone-evaluation-humanoid-crucible}), keeping cell boundaries, damage channels, exposure limits, and monitoring obligations explicit lets the evaluation record separate the behaviors a campaign validated from the operating regimes it left untouched. Mistaking a localized campaign or a supervised testbed for unconditional readiness remains a recurring trap in physical AI deployment.
 
+::: {.quiz type="mcq" answer="C"}
+Why does an evaluation record include digests of the weights and software along with the robot's serial number and calibration?
+
+a. To show that the robot has not worn since testing
+b. To authorize the tested weights to drive the motors
+c. To tie the evidence to the configuration actually tested
+d. To let similar robots inherit the same statistical bound
+
+::: {.answer}
+A bound describes one specific combination of software and hardware, so a reviewer must be able to spot substitutions. Identifiers do not let similar robots inherit the bound, because tolerances and calibration can change behavior.
+
+*Learning Objective*: Explain why evaluation records pin software and hardware identity
+:::
+:::
+
+::: {.quiz type="short"}
+A policy is retrained to handle a displaced strike plate. Why does it also need fresh trials on the nominal plate?
+
+::: {.answer}
+Retraining produces new weights that may behave differently even on the nominal plate. The earlier trials describe the old policy, so their bound does not transfer. Check that you linked changed weights to expired evidence.
+
+*Learning Objective*: Explain why retraining requires repeating the nominal campaign
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-evaluation-fallacies-pitfalls}
 
 An empirical evaluation supports engineering claims only within the precise physical boundaries and statistical assumptions of its test protocol. In embodied machine learning systems, severe evaluation errors arise when teams extrapolate localized results across untested operational envelopes or attribute system-level safety guarantees to a learned policy when deterministic enforcement mechanisms actually did the work.
@@ -2546,6 +2766,41 @@ Consider an engineering team that logs 300 failure-free trials on a single labor
 
 When an autonomous vehicle or mobile manipulator completes an extended test campaign without collisions, teams frequently declare that the policy demonstrated exceptional reliability (for example, claiming an MTBF equal to the total logged run time). However, if human safety operators disengaged the autonomy system or the permission path intervened repeatedly to avert impending collisions, the zero-damage outcome ($\DamageEventCount = 0$) describes the supervised machine, and the physical consequences of the intercepted commands remain unknown. What the testbed truly recorded was a sequence of intervention events. Frequent human takeovers render commercial deployments economically unviable, whereas small automatic clips by the permission path may represent routine boundary regulation. Censoring interventions or tallying assisted rollouts as unassisted policy successes confuses the protective competence of the supervisory envelope with the autonomous competence of the learned policy. Enforce strict full-denominator accounting by recording every human takeover, permission-path clamping action, and virtual tripwire breach as an autonomy disengagement ($\UnassistedSuccessIndicator_i = 0, {\TrialInterventionCount}_i \ge 1$), and report ACR and MTBI alongside overall task completion rates, mission cycle times, and protective safety statistics.
 
+:::
+
+::: {.quiz type="tf"}
+True or False: A supervised campaign with no collisions shows that the learned policy is reliable on its own.
+
+::: {.answer}
+False. Supervisors or the permission path may have stopped dangerous motions. The clean outcome describes the supervised machine, so interventions must be counted as autonomy failures.
+
+*Learning Objective*: Diagnose a reliability claim based on collision-free supervised testing
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Engineers inject a communication stall. The chunk lease expires, and the machine stops safely. What did this trial demonstrate?
+
+a. The learned policy's robustness to delayed messages
+b. The permission path's worst-case response time
+c. The enforcement layer's handling of a stall
+d. The learned policy's ability to finish the task
+
+::: {.answer}
+The permission path detected the missed deadline and commanded the stop, so the credit belongs there. The policy's robustness to delay was not shown, because the policy played no part in the safe stop.
+
+*Learning Objective*: Classify which layer earned credit for a safe stop
+:::
+:::
+
+::: {.quiz type="short"}
+A policy passes many clean trials on one laboratory robot. Why does this not establish reliability across a fleet running identical weights?
+
+::: {.answer}
+Robots differ in lost motion, calibration, and wear, so identical weights drive different physical systems. More trials on one robot describe only that robot. Fleet claims need trials across sampled units. Check that you named hardware variation.
+
+*Learning Objective*: Explain why single-robot trials cannot support a fleet claim
+:::
 :::
 
 ## Summary {#sec-evaluation-summary}

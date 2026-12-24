@@ -175,6 +175,21 @@ Turning that reservation into a per-tick decision takes the remaining two jobs o
 
 [^fn-simplex-online-upgrade]: **Simplex Architecture**: The design came from Carnegie Mellon in the 1990s as a way to upgrade the controller of a running plant without stopping it. An untested new controller drove the plant while a simple verified controller and a switching rule stood ready to take it back [@seto1998simplex]. The learned proposer occupies the untested controller's seat, and the design's premise, that the region from which the verified controller can still recover is known in advance, is the stopping envelope this chapter computes. \index{Simplex architecture!online upgrade}
 
+::: {.quiz type="mcq" answer="A"}
+A trajectory passed every admission check before motion began. Why must the enforcer still check on each control tick?
+
+a. The machine's actual state can differ from the one predicted
+b. The planner may run more slowly than the control loop
+c. The drives need a new setpoint on every bus cycle
+d. The learned proposer may find a better plan while moving
+
+::: {.answer}
+Admission judges the plan against a predicted state, but the body can lag, lose torque, or meet a person. Drives do need regular setpoints, but that explains sending commands, not checking them again.
+
+*Learning Objective*: Explain why an admitted plan needs permission on every tick
+:::
+:::
+
 ## Tracking Error Bounds {#sec-enforcement-handoff}
 
 Even when communication latency is zero and the permission path admits every reference command without delay, physical robots follow reference trajectories imperfectly. Mechanical compliance, inertia, and non-ideal motor dynamics produce tracking discrepancies. The feedback tracker, the closed-loop controller that turns admitted references into actuator effort, must bound this deviation across the entire maneuver. The bound is a **worst-case tracking error tube** ($\TrackingErrorBound$), an upper bound on the spatial departure of the tracked position output from its nominal reference. For Cartesian point tracking, $\CartesianPosition(\TimeInstant)$ and $\ReferencePosition(\TimeInstant)$ denote the actual and reference positions evaluated in the same spatial frame. For whole-body systems such as mobile manipulators, the execution stack defines a declared output map or metric weighting that bounds the maximum physical swept-volume displacement in meters. The safety enforcer depends directly on this bound because any spatial clearance reserved around a planned reference path must contain the actual robot body.
@@ -301,6 +316,31 @@ class EnforcementArmMonitorTrip:
 The arm's tracking channel applies the same spatial margin budgeting to a tighter swept-volume corridor. When the manipulator reaches past the conveyor guard with `{python} EnforcementArmMonitorTrip.d_clearance_str` of budgeted clearance, a slipping payload or an unexpected free-space contact after admission can invalidate the dynamic and geometric assumptions carried in the trajectory record's sidecar, the attached list of conditions under which the plan was checked (@sec-planning-trajectory-contract). Independent **runtime monitors**\index{Runtime monitor} must detect this divergence while enough obstacle clearance remains for a controlled stop. On every tick they track joint state divergence, tracking error velocity, unexpected contact wrenches, and sidecar-assumption violations. Because mechanical compliance under load, structural deflection, and drivetrain backlash consume physical clearance before any tracking error registers at the joint encoders, the nominal tracking error allowance $\TrackingErrorAllowance$ equals the total swept-volume clearance minus the structural deflection and gearbox compliance allowance $\DeflectionComplianceAllowance$.
 
 On the conveyor-guard reach, once payload deflection and gearbox compliance claim an allowance $\DeflectionComplianceAllowance$ of `{python} EnforcementArmMonitorTrip.d_deflect_str`, the nominal tracking allowance $\TrackingErrorAllowance$ drops from `{python} EnforcementArmMonitorTrip.d_clearance_str` to `{python} EnforcementArmMonitorTrip.eps_pos_str`. That remainder is an upper ceiling on allocatable margin rather than a direct trip threshold, because latencies across detection, dispatch, and actuator response, along with state-estimation uncertainty and the swept motion of the fallback maneuver, all require dedicated clearance reserves. The arm tracker's qualified tracking bound must fit within these `{python} EnforcementArmMonitorTrip.eps_pos_str` and is checked by the real-time safety loop on every control tick. If the measured Cartesian tool-position error $\|\MeasuredTrackedPosition(\TimeInstant)-\ReferencePosition(\TimeInstant)\|$ exceeds that bound, or if a wrist-mounted six-axis force-torque sensor detects an unmodeled `{python} EnforcementArmMonitorTrip.f_contact_str` contact during free-space transit, the monitor immediately revokes nominal tracking and commands the validated state-matched fallback (@sec-enforcement-fallback-ladder). Active physical deceleration begins once the measured detection, communication, and actuator-onset delays elapse. Because those delays, the qualified tracking bound, braking distance, and localization drift all draw from the same obstacle clearance, the enforcer must budget them together inside a dynamic stopping envelope.
+
+::: {.quiz type="mcq" answer="D"}
+A reference path passes a rack with some nominal clearance. What clearance can the enforcer count on for the physical chassis?
+
+a. Nominal clearance minus the average tracking error
+b. Nominal clearance minus the steady-state tracking error
+c. Nominal clearance minus the latest measured tracking error
+d. Nominal clearance minus the worst-case tracking error
+
+::: {.answer}
+The body may stray from its reference by any amount up to the qualified bound, so the full bound must be reserved. Steady-state error is tempting, but it misses overshoot and lag during hard maneuvers.
+
+*Learning Objective*: Identify the clearance guaranteed to a body that tracks imperfectly
+:::
+:::
+
+::: {.quiz type="short"}
+Measured tracking error exceeds its qualified bound while the base is moving. Why must the enforcer revoke the command before anything is hit?
+
+::: {.answer}
+Every reserved clearance was inset by that bound. Once the body strays farther, it spends clearance the enforcer still counts as available, so the stopping check no longer holds. Check that you linked the bound to reserved clearance.
+
+*Learning Objective*: Explain why a broken tracking bound ends permission to move
+:::
+:::
 
 ## Stopping Envelopes {#sec-enforcement-stopping-envelopes}
 
@@ -1269,6 +1309,31 @@ None of these governing parameters remain stationary during real-world operation
 
 Dynamic adaptation remains effective only as long as state estimators remain uncorrupted and physical actuators retain control authority. If severe surface contamination reduces friction toward zero, or if sustained high-torque demands push drive inverters beyond their thermal trip thresholds, physical braking authority collapses. When required stopping torque exceeds what the physical hardware can exert against the environment, software can still detect the boundary violation, but it can no longer prevent an impact.
 
+::: {.quiz type="tf"}
+True or False: Distance to an obstacle alone decides whether a moving base is inside its stopping envelope.
+
+::: {.answer}
+False. The envelope covers position and speed together. The same clearance admits a slow approach and forbids a fast one because stopping travel grows with speed.
+
+*Learning Objective*: Compare a stopping envelope with a fixed keep-out distance
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+The speed governor finds that a stop from the current speed no longer fits the measured clearance. What should it do first?
+
+a. Clamp the proposed speed to the current ceiling
+b. Start the resident controlled stop
+c. Request a slower trajectory from the planner
+d. Wait for the next clearance measurement
+
+::: {.answer}
+The machine already carries too much speed, so no new setpoint restores the lost reservation, and braking must begin immediately. Clamping the proposed speed is the right step only when the current state still passes.
+
+*Learning Objective*: Choose the governor's response when the current state fails
+:::
+:::
+
 ## Actuator Saturation and Braking Authority {#sec-enforcement-exhausted-authority}
 
 A loaded arm descending toward the packing station must counter gravity before any torque remains to slow its motion. **Actuator saturation**\index{Actuator!saturation} occurs when requested effort reaches the electrical, mechanical, or thermal limits of the physical body, which can cause downstream integral controllers to accumulate windup\index{Controller!windup}. An actuator can fall short of the corrective control action $\CertifiedControlAction$ at its commanded magnitude when motor phase currents hit inverter current-chopping limits ($\InverterCurrentLimit$) or inductive switching transients sag the DC bus ($\PowerRailInductance\,d\ConductorCurrent/d\TimeInstant$). High rotor speeds can also collapse voltage headroom through back-EMF ($\DcRailVoltage - \MotorBackEmfConstant \RotorAngularSpeed \to 0$), and hot windings trigger thermal derating thresholds ($\WindingTemperature \to \WindingTemperatureLimit$). No mathematical safety boundary can be defended with control effort the physical body cannot generate.
@@ -1530,6 +1595,21 @@ Consider how the stopping envelope, and the actuator authority beneath it, bound
 - [ ] **Dynamic stopping-envelope contraction**: Why must the permission path actively shrink the admissible state space when an actuator approaches thermal or electrical saturation, rather than waiting for tracking error to breach a hard limit?
 :::
 
+::: {.quiz type="mcq" answer="B"}
+A loaded arm needs more distance to stop when moving down than when moving up at the same speed. Why?
+
+a. Gravity raises the joint inertia the motor must slow
+b. Gravity takes up torque the motor needs for braking
+c. Gravity delays the moment when the motor starts braking
+d. Gravity lowers the peak torque the motor can produce
+
+::: {.answer}
+On the way down, the motor must first cancel gravity, and only the remaining torque slows the arm. The motor's peak torque is unchanged; what shrinks is the share left for braking.
+
+*Learning Objective*: Explain how gravity changes the braking authority of an arm
+:::
+:::
+
 ## Safe Sets as Conditional Permission {#sec-enforcement-safe-sets-conditional-permission}
 
 Once gravitational bias torque is counted, the descending arm analyzed in @sec-enforcement-exhausted-authority requires `{python} EnforcementAuthorityLoss.d_eff_str` of tool travel to brake to a complete stop, and this stopping distance scales quadratically with approach speed. A clearance margin that guarantees safety at one velocity fails completely at a higher velocity. The runtime safety enforcer therefore requires a joint predicate over position and velocity that it can evaluate synchronously on every tick of the control clock.
@@ -1679,6 +1759,31 @@ When complex nonlinear dynamics prevent closed-form analytical solutions for the
 
 A barrier certificate specifies which actuator commands preserve forward invariance, but it does not specify how the runtime safety path should handle an uncertified proposal. When a candidate command violates the half-space constraint, the enforcer must choose whether to project the command onto the boundary of admissible inputs, reject it in favor of a precomputed emergency braking trajectory, or maintain the previously certified setpoint. This intervention policy determines how mathematical barrier constraints translate into real-time authority over the motor drives.
 
+::: {.quiz type="fill"}
+When every trajectory that starts inside a safe set stays inside it, the set has the property called forward ____.
+
+::: {.answer}
+invariance. The barrier condition limits how fast the margin may shrink, and at zero margin it permits no further decrease.
+
+*Learning Objective*: Identify the property that a control barrier function certifies
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A barrier measures only the distance to an obstacle. Why does motor torque have no immediate effect on how fast that barrier shrinks?
+
+a. Distance leaves out the tracking error of the body
+b. Torque reaches its limit before distance reaches zero
+c. Distance ignores the direction in which gravity acts
+d. Torque changes speed first and distance only later
+
+::: {.answer}
+The rate of change of distance contains speed but no torque. Including stopping distance lets torque act on the barrier's rate directly. Gravity does affect braking, but this gap remains even without gravity.
+
+*Learning Objective*: Explain why a barrier must include speed and stopping distance
+:::
+:::
+
 ## Refusing Proposals and Enforcing State Invariants {#sec-enforcement-authority-refuse}
 
 A trajectory chunk arrives from the application processor on schedule, properly framed, and bearing a fresh evidence timestamp, yet one of its constituent joint setpoints would accelerate the arm directly into a steel rack upright. Nothing in the incoming packet payload marks that setpoint as erroneous. The permission path therefore grants zero executive authority to an incoming learned command until that proposal passes the configured state, input, freshness, and stopping-clearance checks. This is the third law, **proposal is not permission** (principle \ref{pri-vol4-proposal-permission}), executed deterministically one `{python} EnforcementLeaseStop.tick_ms_str` tick at a time. Rather than assuming that a learned proposal satisfies stability criteria, actuator limits, or stopping guarantees, the permission path treats every incoming vector strictly as an advisory candidate.
@@ -1754,6 +1859,16 @@ When incoming proposals stall instead of arriving on schedule, the chunk lease, 
 On the warehouse mobile manipulator, if a proposer renews its lease and subsequently stalls, drive braking begins within `{python} EnforcementLeaseStop.renewal_to_onset_ms_str` of the last valid renewal. This lease-expiry scenario assumes the underlying heartbeat remains active even as valid proposals cease; a total host operating-system freeze trips the `{python} EnforcementLeaseStop.heartbeat_timeout_ms_str` heartbeat timeout even earlier. If a worker steps out just after capture of the last clear frame, the base has already traveled from capture through dispatch to admission before the lease starts. Both of those intervals add to the renewal-to-onset delay in @sec-enforcement-stopping-envelopes.
 
 Proposal rejection is a continuous, steady-state operating decision rather than an exceptional emergency trip. The enforcer must evaluate every invariant and execute its selected fallback deterministically even if the upstream proposer crashes completely, provided local sensing, braking authority, and stopping clearance remain intact. When those physical invariants hold, runtime filtering smoothly reconciles learned proposals with safety boundaries, preserving admissible task progress within the qualified physical envelope.
+
+::: {.quiz type="short"}
+One proposal approaches the right latch too fast. Another jumps abruptly to a distant position. Why correct the first but veto the second?
+
+::: {.answer}
+Slowing the first keeps its target and direction. The jump signals that perception or inference has failed, so its nearest admissible command would be arbitrary motion. Check that you asked whether useful intent survives the correction.
+
+*Learning Objective*: Compare proposals that deserve correction with those that deserve a veto
+:::
+:::
 
 ## Minimal-Intervention Safety Filters {#sec-enforcement-minimal-intervention}
 
@@ -2391,6 +2506,41 @@ The barrier fixes which commands preserve the stop; the filter and its cycle dec
 
 Every stage of this cycle assumes that the solve returns a feasible command. When saturation empties the admissible torque set, the lease lapses, or the cycle overruns its deadline, projection has nothing to return, and the permission path must already hold a response it can execute without the proposer. Executing that check deterministically while surviving proposer faults requires placing the enforcer where the host processor cannot preempt or bypass it.
 
+::: {.quiz type="mcq" answer="A"}
+What does a least-change filter do with a proposal that already satisfies the barrier and the actuator limits?
+
+a. Passes it to the drives unchanged
+b. Moves it onto the barrier boundary
+c. Scales it down for extra margin
+d. Replaces it with the resident stop
+
+::: {.answer}
+The filter makes the smallest correction that satisfies the limits, and a safe proposal needs none. Moving a command onto the boundary is the treatment for one that violates the barrier.
+
+*Learning Objective*: Predict how a least-change filter treats a safe proposal
+:::
+:::
+
+::: {.quiz type="short"}
+An energy tank limits the work an arm does during contact. Why does the arm also need a separate force limit?
+
+::: {.answer}
+Work is force times distance moved. Against a stiff surface, force can grow large over a tiny motion while little work is spent. Check that you separated energy from force.
+
+*Learning Objective*: Explain why contact needs both energy and force limits
+:::
+:::
+
+::: {.quiz type="order"}
+Put these steps of one enforcement tick in order: (1) Solve for the least-change command (2) Latch the sensor readings (3) Stage the admitted command (4) Check the proposal and its lease
+
+::: {.answer}
+The correct order is: (2) Latch the sensor readings, (4) Check the proposal and its lease, (1) Solve for the least-change command, (3) Stage the admitted command. Solving needs a current state and a live proposal, and only a feasible result may be staged.
+
+*Learning Objective*: Order the main steps of one enforcement cycle
+:::
+:::
+
 ## Admission, Cyclic Checking, and Monitor Independence {#sec-enforcement-where-enforcer-sits}
 
 A planned waypoint can clear a warehouse rack upright in the planner's geometric check while the physical manipulator overshoots into the steel during execution, and an instantaneous motor torque well within electrical limits can accelerate the arm past the point where its remaining stopping reservation can arrest motion. Relying on trajectory admission alone misses in-flight tracking overshoot and saturation, whereas checking only single-step torque commands without a verified stopping continuation lets the arm enter an inevitable collision state before the local filter reacts. Robust safety enforcement therefore demands both layers (the per-tick cycle of @sec-enforcement-loop-budget on a dedicated MCU and full-plan admission before motion begins). That raises three structural questions: why neither layer can replace the other, where the cyclic checker sits relative to the command stream, and how independent of the proposer the MCU must actually be.
@@ -2453,6 +2603,21 @@ Four guarantees survive because each acts directly on raw commands at the causal
 What is lost is admission. Without an explicit multi-step trajectory, the system cannot verify the collision-free stopping suffix before the robot commits to motion. The enforcer must instead evaluate the machine's dynamic stopping reservation on every tick against an active fallback controller that maintains its own internal braking model. On a wheeled mobile base, that fallback is straightforward to formulate. The controller executes a qualified service-braking response along the current heading, followed by wheel restraint after confirmed standstill. On an underactuated balancing machine, such as a bipedal humanoid, the fallback is itself an active balance controller; cutting motor torque produces an immediate uncontrolled fall rather than a safe state.
 
 Runtime projection also alters the closed sensorimotor loop under which the policy was trained. Every time the enforcer projects a proposed action onto the admissible set, the machine executes an action the policy did not choose and reaches states the policy may not have seen in training, which shifts the distribution of its subsequent observations. This penalty surfaces directly in task performance, as quantified by the intervention metrics of @sec-enforcement-minimal-intervention. Frequent overrides can cause the machine to chatter erratically along safety boundaries or freeze conservatively short of its goal. To reconcile this tension, modern architectures adopt filter-aware policy training, incorporating the safety filter directly into the training objective so that the neural network learns to avoid the boundary rather than encountering the enforcer for the first time on physical hardware [@hsu2024safetyfilter]. The core thesis still holds at the causal boundary, where untrusted proposals never bypass runtime enforcement. What bends is how much of the safety argument can be settled mathematically before motion begins vs. how much performance the machine must sacrifice to settle the remainder while moving.
+
+::: {.quiz type="mcq" answer="B"}
+What does admitting the whole plan before motion catch that a torque-limit check on each tick does not?
+
+a. A motor that is asked for too much torque
+b. A motion that leaves no room to stop
+c. A proposer that goes silent during the motion
+d. A body that lags behind its reference
+
+::: {.answer}
+Each torque can be within limits while the motion uses up the distance needed to stop, so a stopping continuation is verified first. Lag behind the reference appears only during execution, where cyclic checks catch it.
+
+*Learning Objective*: Compare what plan admission and cyclic checks each catch
+:::
+:::
 
 ## The Fallback Ladder {#sec-enforcement-fallback-ladder}
 
@@ -2808,6 +2973,36 @@ Before selecting a defensive fallback strategy, review the requirements governin
 
 :::
 
+::: {.quiz type="mcq" answer="A"}
+The chunk lease expires while the base is rolling and its drives still work. Which response fits?
+
+a. Stop under motor control
+b. Hold position under power
+c. Remove motor torque immediately
+d. Project the last proposal
+
+::: {.answer}
+Working drives can remove the base's momentum along the resident stop. Removing torque sounds safest, but it also removes motor braking, so the base coasts. A powered hold suits a base already at standstill.
+
+*Learning Objective*: Choose a fallback that matches the machine's motion and surviving hardware
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A person steps into the base's path. Which protection carries the formal safety claim on this machine?
+
+a. The barrier filter in the safety microcontroller
+b. The evidence-age check on each proposal
+c. The feasibility test on each correction
+d. The protective scanner and drive-level stop functions
+
+::: {.answer}
+These functions are designed and validated to a required performance level. The barrier filter runs on the safety microcontroller, but it is an unrated performance layer that keeps the policy from tripping the certified floor.
+
+*Learning Objective*: Classify protections as certified functions or unrated performance checks
+:::
+:::
+
 ## Runtime Enforcement Failure Modes {#sec-enforcement-failure-modes}
 
 Every guarantee in this chapter has rested on premises about the computer that runs the filter and the plant it models: a held-up logic rail, a bounded cycle, a credible deceleration, and a bus that delivers the admitted command on time. On the warehouse mobile manipulator each of those premises already carries a concrete spatial price. A missed tick costs `{python} EnforcementStoppingBudget.missed_tick_str` of travel at the aisle speed. A lease honored by the host instead of the MCU turns a `{python} EnforcementStoppingBudget.t_stall_str` planning stall into `{python} EnforcementStoppingBudget.stall_added_str` of additional unbraked travel beyond the lease and a `{python} EnforcementStoppingBudget.stall_breach_str` pre-dispatch overrun. An unprotected integrator spends `{python} EnforcementAuthorityLoss.windup_travel_str` against a `{python} EnforcementAuthorityLoss.spare_str` spare. Gravity on the arm and mug takes `{python} EnforcementAuthorityLoss.bias_pct_str` of the joint's peak torque and quadruples the descending stop. Runtime enforcement failures trace back to four classes, one for each premise:
@@ -2818,6 +3013,21 @@ Every guarantee in this chapter has rested on premises about the computer that r
 4. **Interconnect contention and transport delays**: State reads and command writes must cross physical buses. Unprioritized telemetry or logging can queue a joint reading until it is stale, or hold a filtered command in a transmit queue while the drive keeps executing the previous high-speed setpoint. The running machine carries its admitted command in a cyclic EtherCAT frame (stage 5 of the cycle budget) and charges the board link to the dispatch-to-admission budget.
 
 None of the four yields to a better solver or an automotive-grade microcontroller. Each is answered by evidence. Common causes and contention need isolation and bounded interference, which @sec-placement tests on silicon. Overruns need a verified execution bound with an independent fallback. Plant mismatch needs worst-case rather than nominal parameter margins. All four need a record of every enforcement decision, with its solver latency, active constraints, and sensor timestamps, so that an incident can be traced to the policy, the plant, or the infrastructure.
+
+::: {.quiz type="mcq" answer="C"}
+An unnoticed oil film lowers floor friction. The filter solves on time, and the drive responds. Why can the base overrun its stop?
+
+a. The motors can no longer produce their rated torque
+b. The filter and the policy share one fault
+c. The filter credits braking the floor cannot supply
+d. Gravity uses up part of the motors' braking torque
+
+::: {.answer}
+The filter's model still assumes the old friction, so it admits a stop the tires cannot deliver. The motors may still have full torque, but a slippery floor cannot turn it into braking.
+
+*Learning Objective*: Diagnose an enforcement failure caused by a mismatched plant model
+:::
+:::
 
 ## The Enforcement Record {#sec-enforcement-telemetry}
 
@@ -2995,6 +3205,16 @@ When onboard estimators detect a state outside the validity envelope, such as an
 ↪ The floor-friction premise is enforced as an entry of the residual-claims register in @sec-frontier-residual-claims-register.
 :::
 
+::: {.quiz type="short"}
+A base halts during a run. Why should the log name the failed check and its detector, not just record the stop?
+
+::: {.answer}
+Different faults can produce the same stop. The failed check and its detector help show whether the policy, the plant, or the infrastructure was responsible. Check that you traced the stop to a cause.
+
+*Learning Objective*: Explain what makes an enforcement decision auditable
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-enforcement-fallacies-pitfalls}
 
 A physical safety filter prevents collisions only as long as its control loop meets hard real-time execution deadlines and its state feedback accurately reflects reality. Safety qualification cannot rely solely on evaluating nominal control barrier equations under idealized laboratory conditions; real systems fail when host processors lock up, state estimators drift, or perception pipelines misclassify obstacles. Production testing must therefore exercise system response precisely when these core execution and sensing assumptions break down.
@@ -3033,6 +3253,41 @@ Checking a continuous-time barrier inequality at discrete sampling instants does
 
 A software exception handler on an application processor cannot arrest physical momentum when the operating system kernel panics. Consider a warehouse mobile manipulator whose high-level application processor experiences an operating system kernel panic\index{Fault Tolerance!kernel panic} while navigating an aisle at `{python} EnforcementStoppingBudget.v_aisle_str`. Once the host kernel crashes, it can no longer generate deceleration trajectories or dispatch motor setpoints. Cutting the drive enable line to zero torque is equally hazardous, leaving the unbraked base to coast under momentum directly into the aisle racks. Relying on an operating system shutdown handler or a user-space exception hook assumes that the host software stack remains functional, an assumption that fails during kernel panics, hardware lockups, or memory exhaustion. Physical fail-safety decouples stopping authority from host processor lifecycles through two MCU timers that the host cannot service on the MCU's behalf: the heartbeat timer\index{Networking!heartbeat monitor}, which catches a silent host within its `{python} EnforcementLeaseStop.heartbeat_timeout_ms_str` timeout, and the chunk lease, refreshed only by a valid admitted proposal, which catches a host that continues sending heartbeats without delivering valid motion. When either expires, the downstream MCU intervenes without waiting for host acknowledgment, executing its resident jerk-limited stop suffix to bring the base to rest in `{python} EnforcementStopRung.duration_str` across `{python} EnforcementStopRung.distance_str`.
 
+:::
+
+::: {.quiz type="tf"}
+True or False: A correctly solved barrier check keeps the base clear of a rack even when position drift exceeds the localization allowance.
+
+::: {.answer}
+False. The filter protects the estimated state. With drift beyond the reserved allowance, the check can pass while the real clearance runs out.
+
+*Learning Objective*: Predict how a drifted state estimate affects a barrier check
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Sensors show an object close ahead, but its assigned class keeps changing. What should decide whether to trigger the emergency stop?
+
+a. The most likely object class
+b. The predicted path of the object
+c. The occupied space and closing speed
+d. The confidence of the classifier
+
+::: {.answer}
+Occupied space and closing speed show that a collision is near, whatever the object is. A predicted path sounds useful, but it can depend on the class and fail when the class keeps changing.
+
+*Learning Objective*: Choose the evidence that should trigger emergency braking
+:::
+:::
+
+::: {.quiz type="short"}
+A barrier check passes with no margin to spare at one sample. Why can the machine cross the boundary before the next sample?
+
+::: {.answer}
+The drive holds the same command between samples while the machine keeps moving. Its state can cross before another check acts. Check that you linked the held command to the need for a buffer.
+
+*Learning Objective*: Explain why sampled barrier checks need a buffer between samples
+:::
 :::
 
 ## Summary {#sec-enforcement-summary}

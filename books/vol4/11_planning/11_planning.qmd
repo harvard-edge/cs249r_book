@@ -575,6 +575,31 @@ Two stopping responses back these deadlines. A matched stop suffix, latched at a
 
 The two execution consumers read distinct subsets of the trajectory record. The downstream tracking controller interpolates admitted setpoints, timestamps, and feedforward torque terms to drive the motor inverters along a continuous profile fetched from the real-time execution jitter buffer. Simultaneously, the independent permission path inspects the record's lineage, timing bounds, dynamic assumptions, validity envelopes, and verified stopping continuation ($\StoppingDistance \le \ClearDistance$). The permission path monitors current limits and physical tracking error on every millisecond tick without inheriting the planner's feasibility claim as proof. An unmodeled obstacle, payload slip, or contact wrench immediately revokes TRACK authority and activates the state-matched fallback. Because every field in the record maps to an explicit hardware or software check, the Nervous System executes fast physical motion without presuming that subsequent neural inference cycles will complete on schedule. If no successor is admitted in time, tracking authority ends and the MCU initiates a controlled stop.
 
+::: {.quiz type="mcq" answer="C"}
+Why does a tool-speed limit fail to protect the joints when the elbow is nearly straight?
+
+a. Holding the payload at full reach then takes more torque
+b. The links then sweep space that the tool never enters
+c. Motion along the arm then demands very high joint rates
+d. The same joint rate then sweeps the tool sideways faster
+
+::: {.answer}
+Near a straight elbow, joint motion barely moves the tool along the arm, so even modest tool speed in that direction needs very fast joints. Holding torque does rise with reach, but torque is not joint speed.
+
+*Learning Objective*: Explain why tool-speed limits do not bound joint rates near singularities
+:::
+:::
+
+::: {.quiz type="short"}
+What does damped least squares give up near a singularity, and what does it gain?
+
+::: {.answer}
+It accepts some tool error, so the tool lags its target in the arm's weak direction. In return, the commanded joint step stays bounded instead of growing without limit. Check that you named both the error and the bound.
+
+*Learning Objective*: Explain the trade that damped least squares makes near a singularity
+:::
+:::
+
 ## Replacement Timing and the Planning Horizon {#sec-planning-goal-to-trajectory}
 
 On the mug reach, the arm needs an admitted replacement every `{python} PlanningLeaseRule.t_renew_str` and loses tracking authority `{python} PlanningLeaseRule.t_lease_str` after the last one. Whether a replacement can arrive that often depends on how long it takes to produce one, and producing one is more than a single inference pass. The observation behind the candidate must be captured, the proposer must run, and the candidate must cross to the safety MCU and pass validation before it is admitted. Every generator, from numerical trajectory optimization to an autoregressive policy, pays for that pipeline. The timing questions therefore come before the choice of generator: how long a replacement takes, how deep into its latency tail the design must look, how much motion one record must cover, and from which state the next candidate must be planned.
@@ -1057,6 +1082,46 @@ Verify your understanding of replacement timing budgets, tail latency exposure, 
 - [ ] **Horizon sizing trade-offs**: Why can a long prediction horizon coexist with a short executed prefix, and which scheduling parameter sets how many inference passes the accelerator runs per second?
 - [ ] **Projected seam state**: Why must a trajectory synthesized from a forward-projected reference still undergo reachable-set verification at admission and measured state bridge validation at activation?
 
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Producing a replacement chunk takes longer than the chunk lease lasts. How can the arm still receive replacements on time?
+
+a. Predict more future setpoints in every chunk
+b. Execute a longer prefix of each admitted chunk
+c. Keep several replacement requests in flight at once
+d. Start each new request after the last admission
+
+::: {.answer}
+Each request still takes its full latency, but staggered requests finish at shorter intervals, so each admission renews the lease in time. Predicting more setpoints lengthens the proposal without bringing the next admission any sooner.
+
+*Learning Objective*: Choose a request schedule that renews a lease shorter than replacement latency
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+The arm keeps following its old chunk while a replacement is computed. From which state should the replacement be planned?
+
+a. The measured state when the planning request starts
+b. The reference state expected at the handoff seam
+c. The measured state when the camera frame was captured
+d. The final state of the old chunk's last setpoint
+
+::: {.answer}
+The arm advances during computation, so the new plan must start where the old reference will be at handoff. The state measured at the request is behind by then, and starting there would command a backward jump.
+
+*Learning Objective*: Identify the state from which a replacement chunk should be planned
+:::
+:::
+
+::: {.quiz type="short"}
+Each handoff almost always meets its deadline. Why should a long mission still plan for a late one, and what must protect clearance then?
+
+::: {.answer}
+Many handoffs give even a rare delay many chances to occur, so at least one late handoff can become likely. The checked stop stored on the safety MCU must protect clearance. Check that you linked mission length to lateness.
+
+*Learning Objective*: Explain why long missions need a stop that tolerates late handoffs
+:::
 :::
 
 ## Kinodynamic Feasibility {#sec-planning-kinodynamic-feasibility}
@@ -1862,6 +1927,41 @@ A collision-free candidate becomes followable only after its joint rates, its se
 
 :::
 
+::: {.quiz type="tf"}
+True or False: If every sampled joint velocity is below the limit, the velocity between samples must also be below it.
+
+::: {.answer}
+False. The joint can speed up after one sample and slow before the next. Lowering the sample ceiling leaves room for that peak.
+
+*Learning Objective*: Predict whether velocity can exceed its limit between valid samples
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Two chunks match in position and velocity at their seam but differ in acceleration. What does the drive face there?
+
+a. A sudden jump in the speed it must reach
+b. A steady rise in the torque holding the payload
+c. A sudden step in the torque it must deliver
+d. A backward move to an earlier joint position
+
+::: {.answer}
+Torque follows acceleration through the joint's inertia, including rotor inertia magnified by the gearing, so an acceleration step demands a torque step. A jump in speed does not occur because the velocities already match.
+
+*Learning Objective*: Predict what an acceleration mismatch at a seam demands of the drive
+:::
+:::
+
+::: {.quiz type="short"}
+A late admission leaves less time for the seam bridge. Why must the bridge be checked again even though its endpoints still match?
+
+::: {.answer}
+Closing the same velocity gap in less time needs higher acceleration and much higher jerk. The drive must change torque faster and may exceed its torque-rate limit. Check that you looked inside the bridge, beyond its endpoints.
+
+*Learning Objective*: Explain why a shortened seam bridge needs a new feasibility check
+:::
+:::
+
 ## Safe Stopping After a Missed Replacement {#sec-planning-behavior-seam}
 
 When the replacement does not arrive, because inference stalls on scheduling interference, a bus fault, or an unhandled exception, the arm reaches the end of its authority with no successor in hand. The runtime must then bring it to rest without violating the kinodynamic limits just derived or exhausting its stopping clearance. Three things decide the outcome: which deadline has passed, which stop the MCU runs, and how much clearance that stop consumes.
@@ -2422,6 +2522,46 @@ Before committing an autonomous machine to an action chunk, verify your understa
 
 :::
 
+::: {.quiz type="mcq" answer="D"}
+With the same peak deceleration, why does a jerk-limited stop travel farther than constant-deceleration braking?
+
+a. Peak deceleration must be lowered to protect the load
+b. The controller waits longer before it starts to brake
+c. The arm leaves its checked path while it slows
+d. Deceleration takes time to build up and to fade
+
+::: {.answer}
+During the ramps, the machine brakes below its peak, so it covers extra distance before resting. Lowering the peak would also lengthen a stop, but here both stops reach the same peak.
+
+*Learning Objective*: Explain why limiting jerk lengthens a stop
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A moving base is still clear of every obstacle, yet it is already in an inevitable collision state. What puts it there?
+
+a. Its stored stop needs more distance than now remains
+b. Its speed and distance rule out braking or steering clear
+c. Its lease lapsed before a replacement was admitted
+d. Its planner found no path to the goal in time
+
+::: {.answer}
+Momentum and limited braking force leave no allowed maneuver that avoids impact, even before contact. A stored stop that does not fit is reason to refuse a plan, but another maneuver might still work.
+
+*Learning Objective*: Identify what places a moving machine in an inevitable collision state
+:::
+:::
+
+::: {.quiz type="order"}
+A trajectory's lease stays valid, but no replacement arrives. Order these events: (1) The arm comes to rest (2) Replacement admission closes (3) The stop physically begins (4) The planner's preferred admission time passes
+
+::: {.answer}
+The correct order is: (4) The planner's preferred admission time passes, (2) Replacement admission closes, (3) The stop physically begins, (1) The arm comes to rest. Missing the preferred time still leaves room for a late replacement. Admission then closes before braking must begin, because the drives need time to respond.
+
+*Learning Objective*: Order the deadlines of a trajectory that receives no successor
+:::
+:::
+
 ## Choosing a Trajectory Generator {#sec-planning-paradigms}
 
 When a mobile manipulator reaches around a conveyor guard, a planner that searches configuration space can run out of time before finding a route. A local trajectory optimizer can get trapped in a non-convex pocket behind the guard. A learned action-chunk policy can propose a smooth reach that clips the guard or exceeds a joint's torque limit. The three algorithmic families that propose motion (geometric search, continuous optimization, and learned action chunking) each fail in a different way if treated as self-certifying. Geometric search leaves timing to a later step, whereas trajectory optimization and learned action chunking can propose path and timing together. Regardless of which family generates a proposal, the resulting trajectory remains an unverified candidate that requires exhaustive dynamic validation before the execution engine commits it to the hardware.
@@ -2703,6 +2843,41 @@ Local base planners enforce nonholonomic constraints by planning directly in vel
 
 The admissibility test applies the core stopping requirement across candidate arcs, yet its classical textbook formulation assumes instantaneous, constant-deceleration braking. On a straight trajectory with `{python} PlanningMobileBase.d_clear_str` of rack-end clearance, this simplified test admits forward speeds up to `{python} PlanningMobileBase.v_admissible_str`, well above the physical drive limit of `{python} PlanningMobileBase.v_drive_str`. However, when evaluated against the conditional stopping subtotal derived in @sec-planning-base-stopping-budget (which accounts for sensor latency, communication delays, localization uncertainty margins, and jerk-limited deceleration), that same clearance fails to guarantee safety even at the nominal drive limit. A mobile-base trajectory generator, whether a classical DWA planner or a learned chunk policy, is therefore a proposer of candidate velocities. The real-time permission path must also charge dispatch-to-admission travel before validating each proposed trajectory against the full stopping budget.
 
+::: {.quiz type="mcq" answer="A"}
+A sampling planner returns a collision-free path. What must still be added before the joints can follow it?
+
+a. A schedule of speeds and accelerations along the path
+b. A denser set of collision-free samples near the path
+c. A proof that no shorter path reaches the goal
+d. A roadmap that connects the path to other goals
+
+::: {.answer}
+Search supplies only geometry, so time parameterization must assign speeds and accelerations that fit the drives. A proof of the shortest path concerns route quality and would still leave the path without timing.
+
+*Learning Objective*: Identify what a geometric path lacks before execution
+:::
+:::
+
+::: {.quiz type="short"}
+A trajectory optimizer already includes torque limits in its problem. Why must its output still pass an independent admission check?
+
+::: {.answer}
+Its result holds only if its assumptions about payload, obstacles, and the arm's model are right. The admission check tests the plan without trusting the optimizer's claim. Check that you named an assumption that can fail.
+
+*Learning Objective*: Explain why an optimizer's output remains only a proposal
+:::
+:::
+
+::: {.quiz type="fill"}
+A constraint that limits which way a wheeled base can move at each instant, but not which poses it can reach, is called ____.
+
+::: {.answer}
+nonholonomic. Wheels that cannot slide sideways impose one, so the base turns, drives, and turns back to shift sideways.
+
+*Learning Objective*: Classify the motion constraint on a differential-drive base
+:::
+:::
+
 ## Trajectory Planning Failure Modes and Infeasible Seams {#sec-planning-failure-modes}
 
 On the mug reach, a replacement trajectory can fail in three distinct regimes: within the candidate itself, along the boundary where it joins the executing motion, or during execution when the environment changes. The point where a failure first manifests dictates which subsystem has the sensory evidence to reject the trajectory, as well as how much time and clearance remain to bring the machine to a safe stop. Pre-execution candidate and boundary checks intercept the first two failure modes before setpoints can reach actuator registers, whereas runtime monitoring guards against the third.
@@ -2723,6 +2898,16 @@ Pre-execution checks validate only the assumptions that held at admission, so li
 A trajectory plan can also exhaust its nominal setpoints before a subsequent candidate passes admission. The safety MCU cannot simply allow the execution pointer to overrun the trajectory buffer, nor can it treat a stationary position-hold setpoint as an active, verified stop. Instead, the window of validity ends when the first of the two deadlines in @sec-planning-two-tier-deadlines expires on the MCU's monotonic clock.
 
 Pre-execution bound checks, seam bridge checks, and per-tick tracking monitors therefore share one dependency, because each check compares candidate or live motion against the deadlines, clearance margins, payload assumptions, and stopping suffix under which the plan was cleared. Safe autonomous execution requires packaging geometry, dynamics, timing, and those assumptions together before setpoints ever reach actuator registers.
+
+::: {.quiz type="tf"}
+True or False: When the safety MCU rejects a replacement chunk, the arm must stop at once.
+
+::: {.answer}
+False. The arm keeps following the admitted trajectory while its lease, evidence, and stop remain valid. The rejected chunk simply does not renew the lease.
+
+*Learning Objective*: Predict how the arm behaves after a replacement is rejected
+:::
+:::
 
 ## The Trajectory Record {#sec-planning-trajectory-contract}
 
@@ -2793,6 +2978,31 @@ In this concrete trajectory, the temporal ordering strictly satisfies $\Tracking
 
 Every artifact in this runtime chain, from the observation contract and the belief record through the intent lease to the trajectory record itself, declares its physical dependencies and its expiration deadline. The trajectory record proves only what the planner could verify at plan time: that a collision-free stop remains physically feasible from any state the robot might reach before commitment, given the obstacle scene and dynamic payload asserted in its sidecar. That guarantee holds only while those premises match the live state of the moving machine.
 
+::: {.quiz type="mcq" answer="D"}
+Why does a trajectory record list the payload and obstacle map that the planner assumed?
+
+a. Its setpoints must be recomputed from them on every tick
+b. Its deadlines must be converted to the MCU's clock
+c. Its author must be identified before admission begins
+d. Its checks hold only while those conditions remain true
+
+::: {.answer}
+Torque and clearance were checked for one load and one scene, so a change in either removes the basis for tracking. Setpoints are not recomputed each tick; the controller follows those already admitted.
+
+*Learning Objective*: Explain why a trajectory record declares its physical assumptions
+:::
+:::
+
+::: {.quiz type="short"}
+Why does a trajectory record carry a digest of its parent intent lease?
+
+::: {.answer}
+The digest ties the motion to the exact lease that granted its target. The MCU can then check the motion against that lease's target and effort limits. Check that you linked the motion to one specific lease.
+
+*Learning Objective*: Explain why a trajectory record is bound to its intent lease
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-planning-fallacies-pitfalls}
 
 In embodied systems, planning failures rarely stem from minor mathematical errors along the nominal interior of a path. Instead, they emerge at operational and physical seams: when dynamic obstacles intrude into an active swept volume, when concatenated action chunks excite mechanical resonances, when host inference pipelines miss scheduling deadlines, or when controllers attempt to stop faster than actuator dynamics permit. Admission checks and per-tick execution monitors must work together to catch failures across all of those seams.
@@ -2835,6 +3045,46 @@ Feedforward model inversion without closed-loop disturbance bounds can drive an 
 
 Without a pre-latched stopping continuation, the machine depends on every replacement passing admission before its deadline. Traveling at its drive limit of `{python} PlanningC2Stop.v_drive_str`, a mobile manipulator's base requires `{python} PlanningC2Stop.s_drive_time_str` for even the shortest deceleration profile its kinematic bounds permit. That minimum stop follows an S-curve profile $\StoppingDuration=\SpeedAtDetection/\ProfileAccelerationBound+\ProfileAccelerationBound/\JerkLimit$ evaluated at a credible braking acceleration `{python} PlanningC2Stop.a_brake_str` and jerk limit `{python} PlanningC2Stop.j_base_str`.\index{Trajectory!braking time} Sizing a proposed stopping suffix using the idealized constant-deceleration formula $\SpeedAtDetection/\CredibleBrakingDeceleration$ yields `{python} PlanningC2Stop.t_const_drive_str`. However, no physical actuator can ramp deceleration instantaneously without infinite jerk. Forcing a stop into that truncated duration inevitably violates the acceleration bound, the jerk limit, or both, exceeding what the chassis and its payload can tolerate. Expecting the next plan to arrive on time does not make an infeasible fallback executable. Require every candidate trajectory record to carry a complete, closed-form $\DifferentiabilityClass^2$ termination path\index{Fallback trajectory!achievability} validated against @eq-plan-c2-stopping-suffix with $\StoppingDistance \le \ClearDistance$ inside verified clear space, and reject any record at admission that lacks this independently executable stopping guarantee.
 
+:::
+
+::: {.quiz type="mcq" answer="D"}
+The admission cutoff arrives, and the host reports that a new plan is nearly finished. What should the MCU do?
+
+a. Extend the cutoff until the plan arrives
+b. Follow the old setpoints until they run out
+c. Admit the plan later with a shorter seam bridge
+d. Dispatch the stored stop without waiting
+
+::: {.answer}
+The time after the cutoff is reserved for the drives to respond so braking begins while clearance remains. Following the old setpoints until they run out would spend the distance the stop needs.
+
+*Learning Objective*: Choose the MCU's response when a plan misses the admission cutoff
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Every chunk from a learned policy passes its own checks, yet the gearbox wears quickly. What should be examined next?
+
+a. Torque reversals where successive chunks disagree
+b. Position limits at the setpoints of each chunk
+c. Obstacle clearance along the path of each chunk
+d. Inference time used to generate each new chunk
+
+::: {.answer}
+Chunks that are fine alone can disagree in acceleration where they join, and the repeated torque reversals wear the transmission. Position limits within each chunk were already checked and reveal nothing about the joins.
+
+*Learning Objective*: Diagnose gearbox wear when every chunk passes its own checks
+:::
+:::
+
+::: {.quiz type="short"}
+The gripper drops a heavy part mid-lift, but the feedforward torque is unchanged. Why does the arm speed up, and what should catch it?
+
+::: {.answer}
+The torque was computed for the loaded arm, so the lighter arm accelerates too much. Tracking-error checks and torque limits should catch it and trigger a safe response. Check that you linked the extra acceleration to the missing mass.
+
+*Learning Objective*: Predict the effect of sudden payload loss under feedforward torque
+:::
 :::
 
 ## Summary {#sec-planning-summary}

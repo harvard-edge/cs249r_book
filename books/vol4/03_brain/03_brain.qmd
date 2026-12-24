@@ -232,6 +232,21 @@ plt.close()
 
 Testing the two-speed design takes five steps. Classical pipelines built on hand-authored geometry and rigid state machines show why a learned proposer is needed at all, because open-world variability exhausts manual rule sets (@sec-brain-classical-wall). Learned representations restore semantic breadth but pay for it in tokens, cache, and bus traffic (@sec-brain-learned-representations). Pricing one fresh evaluation of the intent model on the application processor then exposes the memory wall and what quantization can and cannot do about it (@sec-brain-cognitive-pipeline). Sizing the chunks that keep the arm supplied next separates the motion a chunk supplies from the time its evidence stays true (@sec-brain-chunk-supply). Because a proposal can arrive on schedule and still be wrong, the last step examines the failures that leave the permission path to refuse an on-time proposal (@sec-brain-cognitive-vulnerabilities).
 
+::: {.quiz type="mcq" answer="D"}
+What does the small chunk policy do that the large intent model cannot?
+
+a. It recognizes a wider variety of objects
+b. It approves motion without waiting for checks
+c. It turns a spoken instruction into a target
+d. It renews motion before the arm runs out
+
+::: {.answer}
+A small model finishes an evaluation quickly, so it can keep replacing the arm's planned motion. Recognizing a wide variety of objects is the strength of the large model, which pays for it with slower updates.
+
+*Learning Objective*: Explain why a small fast policy runs beneath a large model
+:::
+:::
+
 ## Limits of Classical Robotics {#sec-brain-classical-wall}
 
 In a fixed industrial workcell, a robotic gripper can approach the exact same fixture along an identical trajectory on every production cycle. Engineers can specify such repetitive motions through analytical geometry, rigid-body equations of motion, and deterministic state transitions. Classical control theory and traditional robotics flourish within this analytical formulation [@wiener1948cybernetics; @kalman1960new; @craig2005introduction]. The engineering challenge sharpens, however, when the work moves from a rigid fixture to an unconstrained scenario, such as retrieving a randomly oriented mug from a moving conveyor belt. There the engineer cannot enumerate every combination of object geometry, pose, and physical contact in advance.
@@ -259,6 +274,21 @@ When an embodied machine steps outside the structured factory cage into unstruct
 Outside structured fixtures, each stage of the analytical perception-and-control pipeline breaks down once scenes vary beyond its hand-coded rules. A rigid CAD template fails on deformable cloth or irregular food items. Glare or cast shadows wipe out the depth edges needed to separate adjacent parcels, and an unexpected obstacle invalidates the guard conditions of a preauthored grasping state machine. Engineers can add templates, heuristic thresholds, and recovery branches to patch each failure, but the cases multiply faster than they can be tuned and tested.
 
 Machine learning exits this trap by learning from diverse physical interactions and demonstrations rather than enumerating geometric rules by hand. Neural models extract graspable features and motion policies directly from high-dimensional sensor streams without a bespoke CAD model for every object. Those learned models do not replace the downstream analytical controller, because deterministic feedback loops still enforce kinematic bounds and track trajectories at high rates. Instead, learning inserts a compute-heavy proposal stage whose memory traffic, arithmetic cost, and latency must fit inside the timing contract of the real-time controller.
+
+::: {.quiz type="mcq" answer="C"}
+Why do hand-written templates and state machines break down outside a fixed workcell?
+
+a. Servo loops run too slowly to track the moving joints
+b. Metric coordinates cannot describe objects with irregular shapes
+c. New cases multiply faster than engineers can cover them
+d. Motion demonstrations cover too few of the needed tasks
+
+::: {.answer}
+Open scenes vary in shape, lighting, and contact, so each patched rule leaves more cases uncovered. Too few demonstrations would limit a learned policy, but templates and state machines are written by hand, not trained.
+
+*Learning Objective*: Explain why hand-authored rules fail in open-world scenes
+:::
+:::
 
 ## Learned Representations {#sec-brain-learned-representations}
 
@@ -531,6 +561,31 @@ To grasp the mug, the model turns camera images and a language instruction into 
 [^fn-flow-matching-steps]: **Flow Matching**: A method that trains a neural network to predict a continuous velocity field carrying samples from Gaussian noise to the target data distribution along nearly straight paths [@lipman2022flow]. When the predicted velocity varies little along a sampling trajectory, numerical solvers can generate useful samples in a handful of Euler steps, whereas older denoising diffusion models needed hundreds of sequential steps [@ho2020denoising]. On an embedded robot processor, the step count directly sets latency because each solver step rereads the action expert's weights and cached visual context from off-chip memory. \index{Flow matching!integration steps}
 
 The choice of sensory representation and action decoder dictates the memory traffic and latency profile of every control cycle. Retained token context enlarges the KV cache, and rereading that cache takes bandwidth on the memory bus. A multi-billion-parameter backbone whose weights cannot stay on chip must also stream them from off-chip DRAM. An embodied machine needs both open-world semantic breadth and rapid trajectory renewal, and those hardware costs decide whether a single model on an embedded processor can deliver both.
+
+::: {.quiz type="fill"}
+When a transformer retains more context tokens, the memory its KV cache occupies grows ____ with the number of tokens.
+
+::: {.answer}
+linearly. Every layer stores keys and values for each token, so each added token costs the same amount of memory.
+
+*Learning Objective*: Identify how KV cache memory scales with retained tokens
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Why does a decoder that emits one token at a time slow down as its chunk grows?
+
+a. Each added setpoint needs its own camera frame
+b. Each added token needs another sequential model evaluation
+c. Each added setpoint needs another round of noise removal
+d. Each added token must pass permission checks first
+
+::: {.answer}
+Each token depends on the ones before it, so a longer chunk means more evaluations in a row. Repeated noise removal belongs to iterative action experts, which refine the whole chunk together at each step.
+
+*Learning Objective*: Compare how decoder designs scale with chunk length
+:::
+:::
 
 ## The Cost of Onboard Inference {#sec-brain-cognitive-pipeline}
 
@@ -1279,6 +1334,31 @@ For the intent model and observation above, prefill is compute-bound and decode 
 - [ ] **Weight-only quantization**: Which term of @eq-brain-eval-latency does INT4 shrink, and why does that leave a rate ceiling that no weight-only format can pass?
 - [ ] **Shorter-input estimate**: The INT4 evaluation is a `{python} IntentModelLatency.prefill_whole_str` prefill of $\SequenceLength =$ `{python} IntentModelLatency.s_in_str` tokens plus `{python} IntentModelLatency.decode_steps_str` sweeps of `{python} IntentModelLatency.sweep_int4_str`. Treating the prefill as proportional to $\SequenceLength$, estimate whether halving the input tokens would fit one evaluation inside the `{python} IntentModelLatency.period_5hz_str` period of a `{python} IntentModelLatency.rate_5hz_str` rate.
 
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A model decodes one token at a time, with weights too large to stay on chip. Which ratio most tightly limits its token rate?
+
+a. Sustained bandwidth divided by bytes of weights
+b. Peak arithmetic rate divided by number of weights
+c. DRAM capacity divided by bytes of weights
+d. Sustained bandwidth divided by number of input tokens
+
+::: {.answer}
+Every token streams all the weights from off-chip memory, so the bus sets the pace. Peak arithmetic rate gives a much looser limit, because the arithmetic units mostly wait for weights that are each used once.
+
+*Learning Objective*: Identify what limits batch-one decoding with off-chip weights
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: A model that passed its task evaluation can be quantized and deployed on the same evaluation evidence.
+
+::: {.answer}
+False. Quantization changes the weights and the loop timing, so task success can change. The quantized checkpoint needs its own evaluation at the deployed precision.
+
+*Learning Objective*: Explain why a quantized checkpoint needs new evaluation
+:::
 :::
 
 ## Chunk Supply and Evidence Validity {#sec-brain-chunk-supply}
@@ -2517,6 +2597,51 @@ Before analyzing runtime failure modes, check that you can separate what a chunk
 
 :::
 
+::: {.quiz type="mcq" answer="A"}
+What does predicting a whole chunk in one evaluation reduce?
+
+a. The weight traffic for each setpoint executed
+b. The drift of the target after capture
+c. The prefill time for each new observation
+d. The delay before new evidence changes the motion
+
+::: {.answer}
+One evaluation's weight traffic is shared by all the setpoints the arm executes from it. The delay before new evidence matters does not shrink, because that still takes a new capture and a new inference.
+
+*Learning Objective*: Identify what action chunking saves
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Suppose the design must allow for the mug slipping harder on the belt. How does a chunk's evidence horizon change?
+
+a. It stays fixed because the tracker removes belt motion
+b. It stays fixed because the chunk length is unchanged
+c. It shrinks because drift uses up the tolerance sooner
+d. It shrinks because the chunk runs out of setpoints
+
+::: {.answer}
+The evidence lasts only until possible drift since capture fills the tolerance margin, and harder slip fills it sooner. The tracker removes the belt's steady motion, but it cannot foresee a speed change after capture.
+
+*Learning Objective*: Predict how target slip changes the evidence horizon
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Which handoff from the slow model can be compared with measured depth and aged against target drift?
+
+a. A timestamped subtask reading 'pick up the mug'
+b. A latent vector trained together with the fast policy
+c. A set of embeddings from a middle layer
+d. A pose stamped with its frame's capture time
+
+::: {.answer}
+A pose gives a position to compare with depth, and the capture time gives its age. The timestamped subtask has an age too, but it names no location to check or to compare with drift.
+
+*Learning Objective*: Choose a proposer interface that can be independently checked
+:::
+:::
+
 ## Failure Modes of Learned Proposals {#sec-brain-cognitive-vulnerabilities}
 
 A chunk proposed by a mobile manipulator's policy can arrive within its `{python} ActionChunkingLPDDR5.chunk_latency_str` p99 inference budget, with every joint setpoint smooth and within kinematic limits, and yet still drive the gripper into the rim of the mug. The trajectory meets its real-time deadline, but its physical content is wrong, and the most consequential failures of learned physical AI systems sit in that gap. Learned foundation models expand task coverage across open-world environments, but no general proof of their integrated, closed-loop behavior across unconstrained state spaces is available. Engineering practice must instead analyze verified components within explicitly bounded operating regions.
@@ -2661,6 +2786,41 @@ A proposal can meet every deadline and still target the wrong thing, so the rece
 
 :::
 
+::: {.quiz type="mcq" answer="D"}
+A policy plans to grasp a mug handle that is only printed on a carton. Which evidence can expose the mistake?
+
+a. Attention weights concentrated on the printed handle
+b. Smooth joint motion along the whole planned path
+c. An arrival time well inside the inference budget
+d. Calibrated depth measured where the jaws will close
+
+::: {.answer}
+Depth shows a flat surface where a real handle would stand out. Attention weights only show which pixels the model found relevant, and a printed handle can draw attention just as a real one does.
+
+*Learning Objective*: Diagnose a semantic hallucination using independent evidence
+:::
+:::
+
+::: {.quiz type="short"}
+Why can a softmax score be close to one on an input unlike anything in the training data?
+
+::: {.answer}
+Softmax only compares the model's outputs with one another and makes them sum to one. If one output dominates, its score is high, even on an unfamiliar input. Check that you separated relative preference from chance of success.
+
+*Learning Objective*: Explain why softmax scores can mislead on unfamiliar inputs
+:::
+:::
+
+::: {.quiz type="fill"}
+Requiring a new label to persist for several frames suppresses flicker, but the waiting time adds to the observation's ____.
+
+::: {.answer}
+age. Genuine changes must wait through the same frames, so debouncing trades slower response for steadier labels.
+
+*Learning Objective*: Identify the timing cost of debouncing labels
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-brain-fallacies-pitfalls}
 
 Learned proposers expand the behavioral repertoire of robotic systems, yet their outputs remain ungrounded hypotheses until verified against physical dynamics, memory-bandwidth budgets, and environmental constraints. In deployed machines, critical failures emerge when software architectures treat statistical confidence, offline benchmark accuracy, or kinematic smoothness as an unconditional license to command hardware. Avoiding these hazards requires keeping candidate generation strictly separate from deterministic safety enforcement.
@@ -2717,6 +2877,41 @@ Modern action-chunking architectures generate sequences of future setpoints to b
 
 Because executing an outdated chunk causes the arm to track a phantom path, a motor controller must reject stale packets regardless of their internal smoothness. Action chunks must therefore carry the capture time of their oldest underlying sensor observation and an expiry time bounded by the evidence horizon. The real-time receiver may execute an active trajectory only while both its evidence and the separately granted chunk lease remain valid. If an expected chunk fails to arrive before the lease expires, the controller must execute a qualified deceleration or compliant hold to keep the hardware within safe operational limits. Kinematic smoothness cannot compensate for expired temporal validity.
 
+:::
+
+::: {.quiz type="tf"}
+True or False: A chunk whose evidence has expired may still run if its motion is smooth and within joint limits.
+
+::: {.answer}
+False. Smoothness and joint limits describe the motion, not where the target is now. The object may have moved outside the grasp tolerance since capture.
+
+*Learning Objective*: Explain why smooth motion cannot make up for expired evidence
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+Glare makes a camera policy mistake a glass partition for open space, with high confidence. Which check adds independent evidence about the glass?
+
+a. A stricter threshold on the policy's confidence score
+b. An acoustic range reading along the planned reach
+c. A second policy reading the same camera image
+d. A limit check on the commanded joint coordinates
+
+::: {.answer}
+Sound reflects from the glass, so this sensor can register the hazard the camera missed. A second policy may seem independent, but it reads the same misleading image and can make the same mistake.
+
+*Learning Objective*: Choose independent evidence that can register the hazard
+:::
+:::
+
+::: {.quiz type="short"}
+A learned policy routes flexible cables well but sometimes proposes motions that violate clearance. How can a design keep its skill without trusting it?
+
+::: {.answer}
+Let the policy only propose. An independent permission path checks each motion against clearance and actuator limits, then corrects it or refuses it and uses a fallback. Check that you separated proposing motion from permitting it.
+
+*Learning Objective*: Explain how learned skill and deterministic checks work together
+:::
 :::
 
 ## Summary {#sec-brain-summary}

@@ -109,6 +109,21 @@ A record can be consistent in software and still be geometrically wrong. To prev
 
 Because the physical world keeps moving during a blind interval, the central operational question of spatial memory is how long a stored state may continue to authorize machine motion. The answer is a physical deadline rather than an arbitrary software timeout, determined by the initial measurement error, the rate at which unobserved dynamics can expand that error, and the clearance margins permitted by the task. Computing and enforcing that deadline requires five capabilities: an estimator that fuses dated measurements into a calibrated state distribution, a memory record that couples every geometric value to its capture epoch and an error-growth law, coordinate transforms and map structures that preserve those timestamps across aggregation, an invalidation mechanism derived directly from the growth model, and an accounting of unobservable environmental drift. Even with all five in place, a belief can be wrong while it still looks healthy, through a frozen transform, a phantom track, or a corrupted map. Those failures are therefore examined separately, and the belief record lets the permission path check the age and validity of each estimate (@sec-memory-spatial-state-schema).
 
+::: {.quiz type="mcq" answer="C"}
+Which event moves a belief's evidence epoch forward?
+
+a. A forward prediction to the current time
+b. A republished copy of the stored estimate
+c. A new sensor measurement of that state
+d. A fresh read by the safety controller
+
+::: {.answer}
+The evidence epoch dates the last physical measurement that constrained the belief, so only new sensing advances it. Republishing gives the message a newer software timestamp, but it adds no information about the world.
+
+*Learning Objective*: Identify what renews the evidence behind a stored belief
+:::
+:::
+
 ## Estimating State from Dated Measurements {#sec-perception-state-estimation}
 
 A single LiDAR return or stereo match localizes the rack-end upright at one isolated instant. The permission path, however, requires a continuous range estimate that stays current between sweeps, fuses observations across different sensors, and reports an uncertainty bound that matches actual error. A recursive **state estimator**\index{State estimation!recursive estimator} satisfies all three demands by alternating two complementary operations: a prediction step that projects the state forward through a dynamic motion model, and an update step that incorporates each newly arrived, dated measurement. The discrete Kalman filter[^fn-kalman-filter-apollo] [@kalman1960new] provides the classical formulation of this recursion, establishing the mathematical foundation for this chapter [@thrun2005probabilistic, ch. 3; @barshalom2001estimation].
@@ -622,6 +637,46 @@ Every belief the rest of the chapter ages is the output of this estimator. These
 
 The state estimator outputs the core data record that persistent spatial memory maintains: a kinematic state vector, its verified covariance, the physical instant the state describes, and the capture epochs of the raw sensor observations that last constrained it. Forward prediction and rewind-and-replay keep the estimate current from cycle to cycle, but only external sensor measurements add physical evidence, so neither computation by itself advances the evidence timestamps. Because downstream consumers must independently audit when a stored belief expires once an obstacle slips into occlusion, this state record must carry explicit temporal provenance alongside its numerical estimates. The handoff challenge is defining the exact contract a downstream consumer requires to evaluate stored spatial beliefs when direct line of sight is lost.
 
+::: {.quiz type="mcq" answer="A"}
+In the scalar drift model, how do prediction and an independent measurement update change the reported variance?
+
+a. Prediction widens it; the update narrows it
+b. Prediction narrows it; the update widens it
+c. Both steps narrow it by adding information
+d. Both steps widen it by adding noise
+
+::: {.answer}
+Prediction adds motion uncertainty without new evidence, while an independent measurement adds information. A measurement is noisy, but weighting it by its relative uncertainty still leaves the combined estimate tighter than either input.
+
+*Learning Objective*: Compare how predict and update steps change uncertainty
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Tested against ground truth, a filter's average NEES falls above its acceptance band. What does this reveal?
+
+a. The filter overstates its actual error
+b. The filter receives too few measurements
+c. The filter correctly states its actual error
+d. The filter understates its actual error
+
+::: {.answer}
+NEES compares squared actual error with the reported covariance, so a high average means errors are larger than claimed. A filter that overstates its error would fall below the band, which costs speed rather than safety.
+
+*Learning Objective*: Diagnose an overconfident filter from its consistency test
+:::
+:::
+
+::: {.quiz type="short"}
+A new detection has only a tentative track. Why must its occupied region reach the clearance check before the track is confirmed?
+
+::: {.answer}
+Confirmation takes several frames, and a real obstacle would stay invisible to collision avoidance during that wait. Clearance needs only occupied space, while identity and velocity serve planning. Check that you separated occupancy from identity.
+
+*Learning Objective*: Explain why occupancy must not wait for track confirmation
+:::
+:::
+
 ## The Spatial Memory Handoff and State Invariants {#sec-memory-handoff}
 
 Three bare floating-point numbers arriving over an inter-process communication bus could denote a workpiece center in meters, a joint angle in radians, or a contact force in newtons. Because a raw state vector cannot identify the entity, physical quantity, or units it describes, a consumer requires those distinctions before executing a control law; a confusion between meters and millimeters alone scales the interpreted displacement by a factor of one thousand. The belief record therefore explicitly packages entity identity, physical quantity, and measurement units at its foundation, rather than relying on conventions hidden in the producing model or transport wrapper.
@@ -643,6 +698,21 @@ At the spring-latched cage door, the gripper finger must enter a narrow latch-re
 The fields a consumer needs for this check travel together as the **belief record**\index{Belief record!definition}, the seventh record in the record chain (@sec-appendix-spa-belief summarizes this Sense–Plan epistemic handoff and its diagnostic checks). At this stage, the record binds an identified physical quantity, with its unit, to a reference frame, an evidence epoch, an initial error bound, an uncertainty-growth law, and the validity region in which that law holds. The sections that follow add the fields each new problem demands (the estimate and publication epochs, clock-conversion bound, a per-consumer query-work limit, the expiry deadline, provenance, and lifecycle status), and @sec-memory-spatial-state-schema assembles the complete record. A classification score, a map publication time, or a transform value alone cannot supply that contract, because none couples physical units and evidence age to an error-growth law. The record makes the claims checkable; qualification must establish that they hold. A consumer cannot wait for an upstream publisher to announce expiry. If that publisher's thread hangs or its message stream stops, the consumer must still age the evidence autonomously and enforce its own safety deadline.
 
 Evaluating the belief record depends on calculating the elapsed time $\FiniteChange \TimeInstant = \CurrentTime - \EvidenceEpoch$ against physical reality. If the consumer cannot bound the physical instant when energy transduction occurred, the consumer cannot establish a physical basis for the calculated error bound $\BeliefErrorBound(\FiniteChange \TimeInstant)$. Software compute time cannot establish when the sensor acquired the evidence. Protecting that anchor is the job of the next two fields, the estimate epoch and the clock-conversion bound.
+
+::: {.quiz type="mcq" answer="A"}
+Why can a clearance check not use a detector's class confidence as the position uncertainty in a belief record?
+
+a. It has no length units and no growth rate
+b. It is computed later than the position estimate
+c. It describes only one object at a time
+d. It falls whenever part of the object is hidden
+
+::: {.answer}
+A clearance check needs a physical error bound and how fast it grows as evidence ages. Confidence may fall when an object is partly hidden, but that change still gives no distance to reserve.
+
+*Learning Objective*: Explain why beliefs need physical error bounds, not confidence scores
+:::
+:::
 
 ## State Epochs and Temporal Anchoring {#sec-memory-state-epoch}
 
@@ -800,6 +870,16 @@ plt.show()
 :::
 
 Equipped with these explicit epochs and the clock-synchronization bound carried in the record of @sec-memory-handoff, downstream consumers can evaluate the elapsed duration between the evidence epoch and the execution deadline. They can then compute the worst-case expansion of the spatial error bound and verify whether the state remains within task tolerances. Omitting the acquisition epoch leaves the consumer blind to transport delays and scheduling jitter, degrading deterministic closed-loop control into open-loop guesswork. Because physical geometry continuously evolves as bodies move through space, spatial transforms between reference frames are subject to the same temporal decay, carrying their own distinct evidence epochs and bounded uncertainties.
+
+::: {.quiz type="short"}
+A camera frame and a joint encoder sample were captured at different instants. What must happen before they are fused, and why?
+
+::: {.answer}
+One state must be carried to the other's acquisition epoch with a motion model and bounded velocity. Otherwise, motion during the gap becomes position error. Check that you linked the time gap to physical displacement.
+
+*Learning Objective*: Explain how to align measurements captured at different instants
+:::
+:::
 
 ## Coordinate Transform Expiry and Localization Drift {#sec-memory-reference-frames}
 
@@ -1330,6 +1410,36 @@ The REP 105 frame convention met in @tbl-08-rep105-tree already separates the tw
 Spatial memory assigns each representation to the frame that matches its continuity requirement. The permission controller evaluates its local collision-checking snapshots in the continuous `odom` frame, so a correction never moves an obstacle inside a snapshot that is in use. Over a snapshot's short lifespan (typically hundreds of milliseconds to several seconds), the drift that calibrated odometry accumulates is small and is charged against $\LocalizationBound$ in proportion to distance traversed; uncalibrated odometry, which spends the whole bound within `{python} OdometryDrift.d_uncal_str`, cannot rely on this. Anchoring safety snapshots in the `map` frame instead would make obstacle bounding hulls teleport discontinuously upon every map correction. Global mission planners and long-term semantic maps operate in `map`, and the host's snapshot construction routines read that geometry from `map` and express it in `odom`. When a major map correction occurs, the host invalidates and rebuilds the local snapshot rather than forcing real-time controllers to absorb discontinuous jumps. The `map`-to-`odom` edge remains subject to the same temporal expiration rules as any kinematic transform.
 
 A stale transform displaces both the tool estimate and any observations mapped through it. The surrounding world ages too, but it has no joint encoders to report its motion. Memory must therefore record which surfaces and empty regions the sensors actually verified, as well as the frames in which those observations hold.
+
+::: {.quiz type="mcq" answer="B"}
+A wrist camera measures a fixed slot while the wrist is turning. Which wrist pose correctly places that measurement in the robot's base frame?
+
+a. The pose when the image arrives
+b. The pose when the image was exposed
+c. The newest pose from the joint encoders
+d. The pose predicted for the next command
+
+::: {.answer}
+The measurement describes the slot relative to the camera at exposure, so it needs the wrist pose from that instant. The newest encoder pose is accurate for now, but it swings the computed slot away from the real one.
+
+*Learning Objective*: Choose the wrist pose that matches an older camera measurement
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+What does a loop closure change about a remembered obstacle cell that no sensor has revisited?
+
+a. Its evidence epoch, but not its map coordinates
+b. Its map coordinates, but not its evidence epoch
+c. Both its map coordinates and its evidence epoch
+d. Its occupied state, but not its map coordinates
+
+::: {.answer}
+Correcting past robot poses moves the cells attached to them, but nothing new was sensed there. Assuming the evidence is renewed too confuses a better position estimate with a fresh look at the obstacle.
+
+*Learning Objective*: Predict how loop closure affects remembered map cells
+:::
+:::
 
 ## Maps, Scene Graphs, and Episodic Memory {#sec-memory-scene-attention-buffers}
 
@@ -2048,6 +2158,41 @@ When a transformer policy's sliding context window evicts older tokens as new ca
 Learned policies frequently use attention mechanisms over past interaction tokens to infer task progress. However, maintaining unconstrained sequence histories is computationally intractable. A **streaming window**\index{Streaming ring-buffer attention} bounds transformer attention buffers by evicting historical tokens based on recency or attention sink criteria [@xiao2024streamingllm]. Such eviction policies operate independently of physical causality; an observation confirming that a container latch was secured a hundred navigation cycles ago is precisely the type of token dropped by a sliding context window. The durable metric record and structured episodic state anchors must therefore persist outside the transformer's transient attention buffer whenever their physical consequences continue to constrain manipulation. Retrieval augmentation supplies the policy with task context and relevant geometry, while the underlying belief record carries the evidence epochs and error bounds that the permission path independently checks before admitting execution.
 
 For reactive motion permission, any spatial assertion lacking an explicit evidence timestamp is treated as unverified, and any state estimate whose spatial uncertainty bound exceeds certified safety tolerances must be rejected before trajectory commands reach the hardware controller. Nevertheless, an embodied system cannot trigger emergency braking on every dropped sensor packet. Sustaining safe, fluid motion across transient sensor dropouts requires state estimators that propagate spatial belief forward in time under a declared error-growth law, with a deadline that governs execution until fresh observations either corroborate or correct the state.
+
+::: {.quiz type="fill"}
+A map cell that no sensor has ever observed must be stored as ____ so that the clearance check treats it as an obstacle.
+
+::: {.answer}
+Unknown. Storing it as free would hide the occlusion, and only space observed to be empty can support a clearance claim.
+
+*Learning Objective*: Classify map space that no sensor has observed
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Why does an ESDF suit the permission tick's clearance query better than a dense occupancy grid?
+
+a. It stores values only near surfaces, which saves memory
+b. It merges cells in open space to shorten scans
+c. It predicts what a camera would see from any pose
+d. It returns nearest-obstacle distance from one interpolated lookup
+
+::: {.answer}
+The distance is already stored, so the query avoids scanning every cell around the robot's body. Storing values only near surfaces describes a TSDF, which saves memory but does not give clearance in all directions.
+
+*Learning Objective*: Choose a map representation for a fast clearance query
+:::
+:::
+
+::: {.quiz type="short"}
+A robot unlatched a door many frames ago. Why should that event live in an episodic record outside the policy's streaming attention window?
+
+::: {.answer}
+The window evicts old tokens to limit its size, even when the event still matters physically. A timestamped record keeps the unlatching available for checking later task steps. Check that you contrasted token capacity with lasting physical consequences.
+
+*Learning Objective*: Explain why task events need storage outside policy attention
+:::
+:::
 
 ## Error Growth Under Occlusion {#sec-memory-belief-through-occlusion}
 
@@ -2777,6 +2922,31 @@ Every deadline in @tbl-09-belief-decay-horizons comes from a growth law, a toler
 
 Every invalidation horizon is only as trustworthy as its error growth model. Such a model remains dependable only to the extent that the physical system can detect when its assumptions fail, whether through innovation monitoring upon reacquisition or systematic validation during sensor dropout trials. When unmodeled disturbances act along unobservable degrees of freedom, the system can drift far outside its tolerance without generating any detectable residual, which is why conservative geometric clearance and explicit physical bounds remain indispensable.
 
+::: {.quiz type="fill"}
+A belief stops supporting motion when its growing error bound first reaches the ____.
+
+::: {.answer}
+Task tolerance. Beyond that point, the true state may lie outside the error the task can absorb, so dependent motion is refused.
+
+*Learning Objective*: Identify the condition that ends a belief's useful life
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Localization error and protective clearance are fixed. What sets how long an observed empty aisle stays certified near a hidden cross aisle?
+
+a. The camera's frame rate and the delay in delivering frames
+b. The map's cell size and the time per lookup
+c. The vehicle's braking strength and the load it carries
+d. Distance to the unseen boundary and a person's assumed speed
+
+::: {.answer}
+A hidden person could enter from the unseen boundary, so certified space shrinks inward at the assumed walking speed. Frame delay uses up part of that lifetime, but it does not set the lifetime.
+
+*Learning Objective*: Explain what sets the lifetime of remembered free space
+:::
+:::
+
 ## Limits of Observability {#sec-memory-state-estimation-bounds}
 
 A force sensor can report the exact same reading when mechanical contact force increases as when its analog conditioning circuit drifts thermally. Sampling that stream repeatedly cannot distinguish the two physical causes. The underlying question is observability, whether a system's available sensor outputs and known physical dynamics suffice to reconstruct the internal states required for control. Consider an instantaneous observation model $\MeasurementVector = \MeasurementFunction(\EstimatorState)$. When distinct physical states $\EstimatorState_1 \neq \EstimatorState_2$ yield identical measurements ($\MeasurementFunction(\EstimatorState_1) = \MeasurementFunction(\EstimatorState_2)$), the sensor mapping alone cannot separate them. In the opening example the state has two components, the contact force and the sensor bias, and the sensor reports only their sum. Raising the force and lowering the bias by the same amount leaves the reading unchanged. A direction in state space along which the state can move without changing the measurement is said to lie in the null space of the observation Jacobian $\MeasurementMatrix = \partial \MeasurementFunction / \partial \EstimatorState$, and a single reading cannot constrain the state along it.
@@ -2879,6 +3049,31 @@ When no admissible excitation separates two states that call for different respo
 :::
 
 Deterministic observability establishes whether system dynamics and sensor equations can distinguish trajectories over time, independent of stochastic noise assumptions. Nevertheless, practical estimator convergence and calibrated covariance bounds demand further conditions: accurately identified kinematic parameters, persistent trajectory excitation, and well-characterized sensor noise statistics. A manipulator trajectory can, for instance, leave a required state direction unconstrained by the available measurements; this estimator observability condition must be checked separately from the arm’s kinematic singularities. Robust physical AI systems therefore deploy runtime monitors that track the validity conditions of each estimator. These watchdogs cross-check redundant sensing channels, track kinematic condition numbers, and enforce re-zeroing schedules. While runtime monitors cannot guarantee the truth of every modeling assumption, any detected violation must immediately invalidate the dependent state estimate. When an estimator explicitly revokes its own confidence, downstream controllers can transition cleanly to a validated fallback policy. An estimator that invalidates its own output fails safely and visibly; the dangerous failures in physical AI occur when an estimator reports tight confidence along an unobservable manifold, silently blinding the controller to physical reality.
+
+::: {.quiz type="tf"}
+True or False: An innovation that stays near zero proves that the estimated state is accurate.
+
+::: {.answer}
+False. Errors that cancel in the measurement leave no innovation. Contact force and sensor bias can drift in opposite directions while their sum stays constant.
+
+*Learning Objective*: Explain why a near-zero innovation can hide state error
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A wrist sensor reports only the sum of contact force and unknown bias. Which action lets the robot separate them?
+
+a. Average many more readings during the same steady contact
+b. Briefly break contact so the true force is zero
+c. Train a larger recurrent model on the same readings
+d. Raise the sensor's sampling rate while contact stays steady
+
+::: {.answer}
+With no contact, the force is known to be zero, so the reading exposes the bias. Averaging more readings reduces random noise, but every sample still contains the same ambiguous sum.
+
+*Learning Objective*: Choose an action that restores observability
+:::
+:::
 
 ## Spatial Belief Failure Modes and Map Corruption {#sec-memory-failure-modes}
 
@@ -2987,6 +3182,16 @@ Engineers identify overconfidence during system qualification by executing stage
 :::
 
 Frozen transforms, phantom tracks, misassigned frames, and overconfident predictors each demand distinct validation checks. The belief record of @sec-memory-handoff makes their provenance, age, frame, and growth assumptions available to consumers; independent physical checks still have to establish whether those claims hold. The filled schema in the next section collects those obligations for the latch-slot finger and the moving mug.
+
+::: {.quiz type="short"}
+A tracker stops, but another node keeps republishing its last transform on schedule. Why can middleware deadline and liveliness checks still pass?
+
+::: {.answer}
+Those checks monitor message timing and whether the publisher is alive, not whether the pose matches the world. The frozen transform arrives on time while the object moves. Check that you separated message health from physical evidence.
+
+*Learning Objective*: Diagnose a frozen transform that passes communication checks
+:::
+:::
 
 ## The Belief Record Schema {#sec-memory-spatial-state-schema}
 
@@ -3140,6 +3345,21 @@ These items close the chapter's body: the epochs a record carries, the deadline 
 
 :::
 
+::: {.quiz type="mcq" answer="C"}
+A mug's belief record assumes it stays upright on the conveyor. The mug tips before the deadline. What should happen to the record?
+
+a. Use it until the deadline, since its timestamps are valid
+b. Widen its error bound and keep the same deadline
+c. Expire it now, since its growth law no longer applies
+d. Mark it degraded and predict the pose forward
+
+::: {.answer}
+The deadline came from a growth law that holds only while the mug stays upright. Valid timestamps still give the evidence's age, but age no longer bounds the error once that assumption fails.
+
+*Learning Objective*: Predict how leaving the validity region affects a record
+:::
+:::
+
 ## Fallacies and Pitfalls {#sec-memory-fallacies-pitfalls}
 
 Evaluating a spatial memory architecture requires auditing how separate state beliefs interact across time, coordinate frames, and physical occupancy. In physical AI, planning failures frequently occur when systems treat software records as static facts rather than time-decaying physical hypotheses. Two records can each be internally valid and fresh according to local timestamps, yet combining them without temporal reconciliation yields an inconsistent or hazardous model of the workspace. Before authorizing mechanical motion, a real-time controller must reconcile disparate sensor epochs, velocity bounds, and physical occlusion boundaries.
@@ -3234,6 +3454,41 @@ In 3D scene representations such as neural radiance fields (NeRFs), 3D Gaussian 
 
 Traversability represents a time-decaying physical hypothesis rather than an immutable geometric property. The certified safe depth beside any unobserved region shrinks continuously from that region's boundary, at the maximum velocity bound of dynamic agents that could emerge from it. The free-space erosion law in @eq-mem-free-space-expiry establishes the precise operational lifetime of each clearance hull: $\BeliefInvalidationHorizon = \max(0, (\FreeSpaceDepth - \LocalizationBound - \ProtectiveClearanceMargin)/\HumanWalkingSpeedBound)$. Once this deadline passes, eroded voxels must be marked expired, compelling motion planners and safety interlocks to treat them as potential hazards or bring the machine to a controlled stop. Beside the warehouse rack end, this validity deadline is `{python} RackEndBelief.t_exp_abreast_str`, so the claim lapses at the instant of capture.
 
+:::
+
+::: {.quiz type="tf"}
+True or False: A small position covariance on a hidden track shows that the object is still there.
+
+::: {.answer}
+False. Covariance describes position spread assuming the object exists. A hidden worker could have left the aisle, so existence needs its own evidence.
+
+*Learning Objective*: Compare position uncertainty with evidence of existence
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+Position records for a robot and a walking coworker each pass their own freshness check. Why can the computed gap still be unsafe?
+
+a. They may describe the two bodies at different instants
+b. Their covariances cannot be combined across sensors
+c. Their error bounds grow at different rates over time
+d. Their identities were confirmed over several frames
+
+::: {.answer}
+Both bodies can move between the capture times, so subtracting the positions gives a separation that may never have existed. Different growth rates are expected, and each record's own freshness check already accounts for its rate.
+
+*Learning Objective*: Diagnose a clearance computed from mismatched timestamps
+:::
+:::
+
+::: {.quiz type="short"}
+A planner keeps a hidden voxel free because a ray once crossed it and no obstacle has appeared since. What mistaken assumption does this make?
+
+::: {.answer}
+It assumes the world stays still when unwatched, the static world fallacy. A person could enter the hidden voxel without any sensor return, so silence is not evidence of emptiness. Check that you named unseen entry.
+
+*Learning Objective*: Diagnose the static world assumption behind stale free space
+:::
 :::
 
 ## Summary {#sec-memory-summary}

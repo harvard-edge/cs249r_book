@@ -190,6 +190,21 @@ Both failures expose dependencies hidden from validation loss and episodic rewar
 
 The regimes that learn from recorded data come first (@sec-training-synthesis-regimes). Learning by trial can discover what no demonstration contains, but every trial costs time and wear (@sec-training-learning-by-trial), so most trials move into a simulator (@sec-training-simulator-component). The simulator introduces its own errors (@sec-training-sim-to-real-gap), and limited adaptation on the machine corrects part of them (@sec-training-real-machine-tuning). The assumptions that remain must be checked while the machine runs (@sec-training-failure-modes) and recorded with the checkpoint (@sec-training-policy-manifest).
 
+::: {.quiz type="mcq" answer="C"}
+Two latch policies open the door under nominal conditions, one cloned from demonstrations and one trained in simulation. Why might they fail differently elsewhere?
+
+a. Each runs on a different real-time execution schedule
+b. Each reached its final score at a different rate
+c. Each learned from experience that left different conditions unsupported
+d. Each sends its commands through a different permission path
+
+::: {.answer}
+Weights keep what training rewarded, so missing recovery examples and a misleading simulated contact cause different failures. How fast each score rose says nothing about which conditions the experience covered.
+
+*Learning Objective*: Explain why different training experience leaves different hidden dependencies
+:::
+:::
+
 ## Policy Training Regimes {#sec-training-synthesis-regimes}
 
 When `latch-bc-01` binds against a sagged strike plate and `latch-sim-02` plunges into the nominal plate at `{python} LatchContactDeadline.v_fast_str`, neither failure can be repaired by training the same network for more epochs on the same dataset. Fixing an unvisited recovery state or an exploited contact solver requires changing the experience the learner sees. Training a control policy for the latch task can draw on five sources of experience: teleoperated door openings, logged archives of imperfect or scripted trajectories, a physics simulator of the door and cage, direct physical trial on the arm itself, and a generalist foundation checkpoint pretrained across multi-robot corpora. Each source buys distinct sensorimotor capabilities at a characteristic physical cost and leaves its own failure mode behind (@tbl-06-regimes).
@@ -833,6 +848,56 @@ The decoder question also carries over, because post-training often changes the 
 
 Supervised behavioral cloning, action chunking, batch offline RL, and generalist post-training all generate action proposals beyond the state-action support of their logging archives. A low training loss or an inflated Q-value does not constitute physical evidence of safety or success. When an archive lacks the recovery trajectories that a physical perturbation demands, the system must generate new closed-loop experience through direct environment interaction.
 
+::: {.quiz type="mcq" answer="C"}
+Half the demonstrations pass left of a column and half pass right. What does a policy trained with squared error propose there?
+
+a. One of the two routes, picked at random
+b. The route whose demonstrations were recorded more smoothly
+c. The average action, which heads toward the column
+d. The route closest to the robot's current heading
+
+::: {.answer}
+Squared error is smallest at the mean action, so equal left and right turns cancel to straight ahead. Picking one route at random needs a decoder that represents both routes, which point regression lacks.
+
+*Learning Objective*: Predict what squared-error regression proposes when demonstrations split
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+A decoder's renewal slack is smaller than the jitter allowance. What happens when one run stretches by the full allowance?
+
+a. The renewal is missed while the old chunk's lease runs down
+b. The old chunk's lease extends until the new proposal arrives
+c. The permission path admits the chunk before refinement is finished
+d. The sampler skips its last refinement steps to meet the renewal
+
+::: {.answer}
+The stretch exceeds the slack, so the proposal finishes after the renewal. The old chunk may play only while its lease and evidence stay valid. Waiting for a proposal does not extend that lease.
+
+*Learning Objective*: Predict the effect of jitter on a decoder with little slack
+:::
+:::
+
+::: {.quiz type="short"}
+Why can standard Q-learning on a fixed log end up choosing actions the log never tried?
+
+::: {.answer}
+Untried actions get no value target, so the network may guess their value too high. Picking the highest value then selects those errors, and no new trial corrects them. Check that you linked missing data to inflated values.
+
+*Learning Objective*: Explain why a fixed log inflates values of untried actions
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: If a base model pretrained on other robots moves smoothly toward a displaced plate, that position counts as supported for this machine.
+
+::: {.answer}
+False. The skill is borrowed. None of the pretraining episodes came from this machine and door, so none adds support to its scenario table.
+
+*Learning Objective*: Classify pretrained skill as competence rather than evidence
+:::
+:::
+
 ## Reinforcement Learning and Environment Interaction {#sec-training-learning-by-trial}
 
 Generating that closed-loop experience on the physical machine for a displaced strike plate means paying for every failed trial-and-error attempt in motor winding heat ($\WindingJouleHeat = \int \TorqueProducingCurrent(\TimeInstant)^2 \ElectricalResistance\,d\TimeInstant$), gearbox fatigue reversals, jammed latch cams, and human reset labor. Yet when expert corrections are unavailable or a task demands strategies no demonstrator can supply, closed-loop trial is the only way to generate experience in the states the learner's own actions reach. Executing actions on the physical system and observing the resulting state transitions forces the policy to experience the consequences of its own exploratory deviations. In online policy search,[^fn-reinforce-policy-gradient] the agent updates its parameter weights along the policy gradient accumulated across its own rollouts:
@@ -1016,6 +1081,31 @@ At the latch task's per-trial duration with automated fixture resets, the `{pyth
 :::
 
 Even with demonstration seeding, direct on-hardware reinforcement learning fits only tasks whose interaction budget stays within the physical plant's thermal endurance, fatigue life, and available calendar time. When broader exploration is needed and narrowing the task or adding stronger priors is insufficient, engineers offload rollouts to simulation. Moving exploration into a virtual workcell removes hardware wear and reset latency during training, but makes the learned policy vulnerable to every unmodeled dynamic, softened contact constraint, and missing transport delay in the simulator.
+
+::: {.quiz type="mcq" answer="B"}
+A team spreads the same number of physical trials across more parallel rigs. What stays about the same?
+
+a. The calendar time for the campaign
+b. The total wear on the drivetrains
+c. The floor space for the campaign
+d. The capital cost for the campaign
+
+::: {.answer}
+Every trial still loads a drivetrain, so the same trials cause the same total wear, only shared among machines. Calendar time is different because it falls when trials run side by side.
+
+*Learning Objective*: Identify the physical training cost that parallel rigs cannot reduce
+:::
+:::
+
+::: {.quiz type="short"}
+What does starting reinforcement learning from demonstrations save on a real machine, and what does the policy come to depend on?
+
+::: {.answer}
+Early updates begin in useful states and recorded transitions are reused, so far fewer trials and less wear are needed. The policy then depends on which states the demonstrations covered. Check that you named both a saving and a dependency.
+
+*Learning Objective*: Explain the trade made by seeding physical trials with demonstrations
+:::
+:::
 
 ## The Simulator as a System Component {#sec-training-simulator-component}
 
@@ -1432,6 +1522,31 @@ Unlike a physics engine, a neural world model provides no explicit list of the p
 
 Because structural simulation assumptions, numerical integrator time steps, and contact approximations become encoded in the policy's weights during training, the simulation configuration is an immutable part of the model's lineage. Every deployable policy artifact must trace its complete provenance through the `simulation_provenance` metadata block (@sec-training-policy-manifest). Deploying policy weights without explicit simulator provenance severs the trained model from the kinematic limits, noise distributions, and solver thresholds under which it was derived, and a single scalar completion rate cannot reveal where simulation and hardware diverge.
 
+::: {.quiz type="mcq" answer="D"}
+A simulator models a steel strike plate as a spring much softer than the real one. What does this softness hide during training?
+
+a. The delay that commands pick up on the bus
+b. The heat that exploration adds to the motors
+c. The wear that repeated trials put on gears
+d. The high peak force of a fast approach
+
+::: {.answer}
+A softer spring stops the arm over more travel, so the simulated peak force is lower and a fast plunge looks harmless. Bus delay may also be missing, but plate softness is not what hides it.
+
+*Learning Objective*: Identify what an overly soft simulated contact hides from training
+:::
+:::
+
+::: {.quiz type="short"}
+Why does a contact-force tripwire leave much less braking margin at a fast approach than at a slow one?
+
+::: {.answer}
+Under constant drive, contact force climbs faster at higher speed, so the limit arrives sooner. The response from tripwire to brake onset takes the same time, which uses up most of the interval. Check that you compared two times.
+
+*Learning Objective*: Explain how approach speed shrinks the margin after contact
+:::
+:::
+
 ## Physical Channels of the Sim-to-Real Gap {#sec-training-sim-to-real-gap}
 
 In the cage-door latch mechanism, the simulator departs from physical hardware through both a penalty spring far softer than the steel strike plate and an idealized command path that omits bus transport lag. Collapsing these discrepancies into a single scalar trajectory error blends them into an uninformative aggregate that obscures both mechanisms. Errors in different physical channels carry different units, propagate along distinct paths within the closed loop, and trigger different failure modes. The sim-to-real mismatch must therefore be treated as a coupled vector of physical components spanning dynamics, sensing, appearance, and timing\index{Sim-to-real gap!physical vector decomposition}. Sizing this vector requires an explicit accounting of physical errors against task tolerances, evaluated from paired command-response traces recorded under identical excitations. Each channel demands its own mitigation and runtime interceptor. @Tbl-06-reality-gap lists these interceptors across actuator dynamics, contact mechanics, sensing, and timing; appearance mismatch is sized separately and charted in panel (d) of @fig-06-sim2real-gap.
@@ -1726,6 +1841,46 @@ A simulator supplies cheap experience only for the mechanisms it models, and the
 
 Even after system identification, domain randomization, and privileged state distillation, residual discrepancies persist in high-precision, contact-rich operational regimes, and for the latch both omission-log entries remain open. When localized kinematic or friction mismatches survive transfer, teams often fine-tune the policy directly on the physical fixture, trading simulation's modeling gaps for hardware wear and the obligation to re-qualify changed weights.
 
+::: {.quiz type="fill"}
+A simulator applies commands instantly, but the real machine acts after inference and bus delays. This mismatch belongs to the reality gap's ____ channel.
+
+::: {.answer}
+timing. The real machine travels farther before it corrects, so this channel needs its own measurement and its own tolerance.
+
+*Learning Objective*: Classify an unmodeled delay by its reality-gap channel
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+A simulator leaves out gearbox backlash, so a team widens its friction and mass ranges. Why does this not prepare the policy for backlash?
+
+a. Randomization needs a policy with memory to adapt
+b. Randomization optimizes average return, not the worst case
+c. Randomization can favor a compromise across different plants
+d. Randomization varies only effects already in the equations
+
+::: {.answer}
+Changing friction or mass rescales terms the simulator already has, and no setting of them creates backlash. Memory helps a policy adapt to varied parameters, but backlash never appears in its training experience.
+
+*Learning Objective*: Explain why randomization cannot supply an omitted mechanism
+:::
+:::
+
+::: {.quiz type="mcq" answer="B"}
+In simulation, a teacher policy reads the exact plate offset. When can its student recover that hidden information on the real machine?
+
+a. When its imitation phase runs for much longer
+b. When its onboard observations over time reveal it
+c. When its network matches the teacher's in size
+d. When its teacher practiced on many plate positions
+
+::: {.answer}
+The student sees only onboard sensors, so it can recover a hidden quantity only if that quantity leaves a trace in them. Longer imitation improves the fit but cannot add information the sensors never carry.
+
+*Learning Objective*: Identify when a student can recover privileged simulator information
+:::
+:::
+
 ## Real-Robot Fine-Tuning and Residual Control {#sec-training-real-machine-tuning}
 
 On a physical warehouse cage door, the strike plate may sit at a small mounting offset relative to its nominal location in simulation, and non-smooth cam friction can depart from every curve the solver sampled. On-robot fine-tuning computes gradient updates directly from physical rollouts, so it can adapt policy parameters to the true structural compliance, contact dynamics, and bus latencies of the hardware. Because end-to-end policy gradients optimize cumulative task return rather than identifying individual system parameters, however, they do not isolate or quantify specific physical mechanisms. Unmodeled simulation discrepancies, such as an idealized contact spring or an omitted communication transport lag, therefore remain open in the engineering omission log until dedicated system-identification probes characterize them.
@@ -1836,6 +1991,31 @@ Regression scope follows where the composite output can change and which executi
 
 Whether a system freezes weights, trains in GPU-parallel simulation, or learns a world model, its claims carry operational weight only through the digests, omission logs, and regression records in the policy manifest (@tbl-06-state-of-practice). Bounding adaptation on the machine limits what the final update can disturb, yet a multi-stage checkpoint such as `latch-res-03` still carries every unclosed dependency from the demonstrations and simulated rollouts that preceded it. Qualifying a candidate therefore requires mapping each stage's training assumptions to the physical failure signature it predicts and the runtime check that must intercept it.
 
+::: {.quiz type="mcq" answer="A"}
+A policy is fine-tuned on a real fixture and improves there. Why do its earlier test results no longer qualify it?
+
+a. The changed weights may behave differently elsewhere
+b. The fine-tuning used real trials instead of simulated ones
+c. The updates raised return without identifying physical parameters
+d. The simulator still contains its original modeling errors
+
+::: {.answer}
+An update produces a new checkpoint, and gains at contact can disturb free motion or stopping. Real trials supply more faithful contact experience, but the earlier tests still observed a different policy.
+
+*Learning Objective*: Explain why fine-tuning reopens a policy's evaluation
+:::
+:::
+
+::: {.quiz type="short"}
+A learned correction is added to a frozen base policy. What does an independent gate provide that a training penalty on large corrections cannot?
+
+::: {.answer}
+The gate forces the correction to exactly zero outside the contact region, whatever the network outputs. A penalty only encourages small corrections during training and guarantees nothing at run time. Check that you separated enforcement from encouragement.
+
+*Learning Objective*: Compare an enforced residual gate with a soft training penalty
+:::
+:::
+
 ## Training Failure Modes and Permission-Path Interceptors {#sec-training-failure-modes}
 
 When a learned policy commands motion that drives an end-effector into a strike plate or makes it chatter against a fixture, the command reflects the training data, loss formulation, and simulator model, where one was used. The two failures that opened the chapter arose from different training assumptions. Because the assumptions baked into optimization leave a predictable footprint on closed-loop behavior, engineers can identify the required runtime safeguard before hardware ever runs. The **policy vulnerability inference chain**\index{Policy vulnerability inference chain}\index{Vulnerability analysis!training regimes} makes this causal trace explicit across five links: $\text{Exposure} \to \text{Dependency} \to \text{Violated Assumption} \to \text{Observable Signature} \to \text{Permission-Path Interceptor}$. Training exposure establishes a learned dependency. An unmodeled deployment condition violates that dependency. The violation produces a measurable signature in the commands or physical plant telemetry. That signature names the specific runtime interceptor that the execution permission path requires. Reading the three latch checkpoints back through this chain shows how distinct optimization regimes produce different failure modes.
@@ -1849,6 +2029,16 @@ For `latch-res-03`, adaptation concentrates real-robot experience on the contact
 Subsequent training stages do not automatically heal the unresolved dependencies of earlier stages. In the simulation-and-residual lineage (`latch-sim-02` through `latch-res-03`), simulation artifacts persist until physical hardware evidence explicitly closes them. Conversely, the recovery-imitation branch adopts an alternative architectural path. The checkpoint `latch-bc-recovery-02` incorporates targeted, human-guided recovery demonstrations for a named displaced-plate condition, expanding the candidate domain submitted for evaluation without relying on an uncalibrated simulator. Its remaining engineering uncertainties, chiefly closed-loop trajectory stability and potential regression on nominal openings, are made explicit through targeted qualification requests.
 
 Each inference chain connects a specific training assumption to an empirical bench test and an active execution limit. Preserving those links from training into evaluation and deployment requires a formal record that travels with the checkpoint weights rather than leaving its training lineage scattered across lab notebooks and launch scripts.
+
+::: {.quiz type="order"}
+Order from training to safeguard for the cloned latch policy: (1) Sensors show displaced plate (2) Policy depends on nominal plate (3) Monitor revokes authority (4) Demonstrations cover nominal plate (5) Sagging door moves plate
+
+::: {.answer}
+The correct order is: (4) Demonstrations cover nominal plate, (2) Policy depends on nominal plate, (5) Sagging door moves plate, (1) Sensors show displaced plate, (3) Monitor revokes authority. Training exposure creates a dependency, a real condition violates it, and the violation leaves a measurable sign. That sign names the safeguard.
+
+*Learning Objective*: Order the links from training exposure to runtime interceptor
+:::
+:::
 
 ## The Policy Manifest {#sec-training-policy-manifest}
 
@@ -1907,6 +2097,31 @@ Before releasing a trained policy checkpoint to physical verification, confirm t
 :::
 
 The manifest turns a training history into a claim with stated limits. The original record sends `latch-bc-01` to evaluation and keeps `latch-res-03` out of service until paired probes and regression tests close its gaps. The stipulated recovery record sends `latch-bc-recovery-02` with a wider, explicitly testable candidate claim. The common ways that decision goes wrong all let a training score stand in for that evidence.
+
+::: {.quiz type="mcq" answer="C"}
+What sets the upper bound on the operating region a checkpoint's manifest may declare?
+
+a. Conditions its simulator randomized across during training
+b. States where its network proposes actions with confidence
+c. Cells its demonstrations support, minus unresolved simulator gaps
+d. Tasks its pretrained base performed on other robots
+
+::: {.answer}
+The claim starts from demonstrated conditions and loses any states affected by open simulator omissions. Randomized conditions can improve a policy, but simulated episodes never add a supported cell.
+
+*Learning Objective*: Identify what bounds a checkpoint's declared operating region
+:::
+:::
+
+::: {.quiz type="short"}
+Suppose the latch team had demonstrations of the fast approach. Why would the manifest still leave that speed out of the declared region?
+
+::: {.answer}
+Demonstrations add support, but physical limits can still exclude a condition. At that speed, braking starts just before the force limit is reached, and no qualified braking motion stays below it. Check that you named the braking limit.
+
+*Learning Objective*: Explain why demonstrated conditions can remain outside the declared region
+:::
+:::
 
 ## Fallacies and Pitfalls {#sec-training-fallacies-pitfalls}
 
@@ -1999,6 +2214,46 @@ When a simulation-trained policy shows steady-state positioning error on a physi
 
 Aiming to capture multimodal trajectory distributions observed in offline demonstration logs, an engineer replaces the single-pass ACT feedforward decoder in `latch-bc-01` with an iterative `{python} DecoderBudget.k_ddim_str`-step diffusion denoising head. The team deploys the new architecture synchronously into the robot's real-time inner control loop, scheduling a complete iterative sampling cycle for every `{python} LatchContactDeadline.t_step_str` actuator setpoint. Under the hardware inference budget evaluated in @sec-training-decoder-costs, encoding the observation and executing all denoising steps together consume `{python} DecoderBudget.t_ddim_str`, exceeding the allowable control step deadline. Because the synchronous dispatch pipeline stalls awaiting model convergence, the system routinely misses setpoint deadlines, forcing the low-level controller to freeze on stale setpoints or trip safety watchdogs on every overrun. The weight-streaming floor of @sec-brain-memory-wall bounds each evaluation from below, and @sec-brain-action-chunking shows that re-reading the action head on every evaluation can dominate the decoder's cost; at the assumed cost per evaluation, the `{python} DecoderBudget.k_ddim_str` dependent evaluations alone exceed the setpoint deadline before scheduling jitter is even counted. To meet this deadline, an asynchronous planner can generate chunks with this diffusion head while the inner controller tracks admitted prefixes under qualified execution leases. If a lease expires without a valid replacement, the execution path invokes a state-dependent, physically qualified fallback.
 
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A team removes hesitations and retries from its latch demonstrations, and validation loss falls. What has the policy lost?
+
+a. Examples of smooth motion along the usual path
+b. Examples of getting back from a caught latch
+c. Examples of different routes around the same obstacle
+d. Examples of contact with a stiff metal plate
+
+::: {.answer}
+Retries show how to back off and re-align, so removing them leaves the policy pushing ahead when the latch catches. Smooth motion along the usual path remains, which is why the loss looks better.
+
+*Learning Objective*: Diagnose the harm in removing retries from demonstrations
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+Switching from cloning to simulated reinforcement learning cures a policy's drift, but rapid torque reversals now overheat the real motors. What explains the new failure?
+
+a. The demonstrations had too few examples of recovery
+b. The decoder averaged two valid torque commands together
+c. The policy weights changed during tests on hardware
+d. The simulator let torque reverse without any penalty
+
+::: {.answer}
+The simulator ignored rotor inertia and allowed instant reversals, so chatter cost nothing in training. Missing recovery examples explain the earlier drift, but the new regime replaced that dependency with one on the simulator.
+
+*Learning Objective*: Diagnose motor chatter that appears after simulated training
+:::
+:::
+
+::: {.quiz type="short"}
+An iterative decoder takes longer than one setpoint interval. What goes wrong if the control loop waits for it at every setpoint?
+
+::: {.answer}
+The loop stalls and misses setpoint deadlines, so the low-level controller holds stale setpoints or trips a watchdog. Running the decoder ahead while an admitted chunk plays avoids the wait. Check that you linked waiting to missed setpoints.
+
+*Learning Objective*: Predict what happens when a control loop waits for a slow decoder
+:::
 :::
 
 ## Summary {#sec-training-summary}

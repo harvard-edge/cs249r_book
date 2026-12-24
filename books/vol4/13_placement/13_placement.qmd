@@ -91,6 +91,21 @@ Assigning the permission filter to a dedicated processor core does not create an
 
 Every placement claim must therefore name the physical and architectural resources that could delay or disable enforcement, alongside the mechanisms that bound their mutual interference (@sec-appendix-spa-permission summarizes the tripartite permission handoff and its shared-memory, electrical, and premise-invalidation checks). A shared die and a discrete safety microcontroller are competing hypotheses about those hardware dependencies, not interchangeable processor choices. Testing either hypothesis starts with what each path computes and the deadline it must meet. The couplings on a shared die are then examined one at a time, first contention for memory and electrical supply (@sec-placement-resource-contention) and then heat and the clock slowdown it causes (@sec-placement-thermal-timing-coupling). Paths that are separated must still exchange records, which requires a contract at the boundary (@sec-placement-boundary-contract). With the couplings and the contract known, the possible remedies can be compared (@sec-placement-isolation-decisions), a loaded test can try to refute the chosen placement (@sec-placement-testing-separation), and the placement record can carry that evidence to release (@sec-placement-hardware-allocation).
 
+::: {.quiz type="mcq" answer="D"}
+A permission check runs on its own core with memory protection correctly configured, yet it finishes late. What does memory protection leave uncontrolled?
+
+a. Which addresses the proposer may write
+b. Which regions the check may read
+c. Which regions stay read-only for both
+d. When shared memory serves each request
+
+::: {.answer}
+Memory protection decides where a transaction may go, but the interconnect and memory controller decide when it completes. Limiting which addresses the proposer may write prevents corruption, yet its permitted traffic can still delay the check.
+
+*Learning Objective*: Explain why memory protection does not guarantee timely memory access
+:::
+:::
+
 ## Two Paths and the Resources They Share {#sec-placement-two-paths-one-die}
 
 The third law, proposal is not permission, separates the machine's two paths in authority; placement decides whether the hardware keeps them separate in time when the proposer is working hardest. Whether a candidate placement preserves that separation depends on the execution profile of each path, the physical resources that could couple them beneath software access controls, and which of those resources remain shared across the compute board.
@@ -528,6 +543,31 @@ On the inventory alone, candidate (c) is a strong contender. It separates the ca
 Commercial platform exposure is therefore itself an architectural constraint. A vendor block diagram illustrating isolated silicon domains establishes what the hardware could theoretically execute, but system developers can use only the execution resources unlocked by board support packages and platform firmware. Specific commercial product tiers change over time, but the need to audit software accessibility before committing to a workload placement does not.
 
 Choosing candidate (d) before pricing the shared die does not make the quantitative analysis of shared resources superfluous, for three reasons. First, the analysis in @sec-placement-resource-contention and @sec-placement-thermal-timing-coupling shows which mechanisms threaten the declared bound on candidates (a) and (b) and which leave it intact under the stated assumptions. Second, each mechanism names an obligation that the discrete design carries in miniature, because the microcontroller has its own DMA engines, interrupt controller, internal buses, and power supply, as detailed in @sec-placement-dispatch-admission and @sec-placement-testing-separation. Finally, the same analysis provides the qualification blueprint for an integrator whose platform firmware exposes an on-die safety island. Unless a passage says otherwise, the calculations in @sec-placement-resource-contention and @sec-placement-thermal-timing-coupling evaluate the permission tick placed hypothetically on the application die, using the sub-costs and timing budget assigned to the microcontroller. On a shared die, the first place proposal-side load encounters that tick is the memory system.
+
+::: {.quiz type="mcq" answer="A"}
+The permission tick moves from the application die to a discrete microcontroller. Which dependency does it still share with the proposer?
+
+a. The battery and board supply
+b. The on-chip last-level cache
+c. The clock source and governor
+d. The DRAM controller and channels
+
+::: {.answer}
+A separate chip brings its own memory and clock, but both chips still draw from one battery and board supply. The clock governor is a tempting choice, but it stays behind on the application die.
+
+*Learning Objective*: Identify the dependency that remains after moving to separate silicon
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: An on-die safety island with its own crystal, supply rail, and memory is free of every coupling to the proposer.
+
+::: {.answer}
+False. It still shares the package's heat path, the fabric that carries proposals, and the board supply, and its reset chain needs evidence.
+
+*Learning Objective*: Classify which couplings an on-die safety island removes
+:::
+:::
 
 ## Contention for Shared Resources {#sec-placement-resource-contention}
 
@@ -1066,6 +1106,46 @@ Queueing, miss handling, and rail droop all delay the permission tick through ha
 
 A separate permission rail removes the modeled shared core-supply path, but the common battery, wiring, converter behavior, and return paths remain qualification obligations that rail probes and independent timing instruments must observe under simultaneous motor and proposal load. Even when memory queues and supply rails stay bounded during an inference burst, the power dissipated by that burst accumulates as heat inside the shared package.
 
+::: {.quiz type="mcq" answer="B"}
+A shared memory bus is mostly idle on average, yet one safety read waits a long time. What determines that wait?
+
+a. The bus bandwidth averaged over the period
+b. The backlog ahead and the controller's policy
+c. The number of bytes in the read
+d. The software priority of the permission task
+
+::: {.answer}
+The controller serves individual bursts, so the read waits for traffic already queued and for any later requests allowed to pass it. Average bandwidth hides both the queue at that instant and the order of service.
+
+*Learning Objective*: Explain what sets the delay of a safety read
+:::
+:::
+
+::: {.quiz type="short"}
+Partitioning shared-cache capacity keeps the proposer from evicting the enforcer's lines. Why can the enforcer still stall at that cache?
+
+::: {.answer}
+Partitioning divides the lines but leaves the miss status holding registers and writeback buffer shared. When proposer traffic fills them, the cache can stop accepting requests, even for lines already present. Check that you named a shared miss-handling structure.
+
+*Learning Objective*: Explain why cache partitioning leaves miss-handling contention in place
+:::
+:::
+
+::: {.quiz type="mcq" answer="D"}
+An accelerator's current step makes a shared core rail droop for a few nanoseconds. What does this threaten most directly?
+
+a. The total length of the permission tick
+b. The order of requests at the memory controller
+c. The junction temperature that trips the clock governor
+d. The time for signals to settle before clock edges
+
+::: {.answer}
+Lower voltage slows the gates, so a signal may not settle before the clock edge that latches it. The whole tick does not stretch in the same proportion, because the droop lasts only nanoseconds.
+
+*Learning Objective*: Predict the direct effect of a brief supply droop
+:::
+:::
+
 ## Thermal and Timing Coupling {#sec-placement-thermal-timing-coupling}
 
 A permission core can suffer execution delays long after a heavy proposal workload has terminated, because thermal capacitance traps heat inside the package. While electrical droop and interconnect contention manifest over nanoseconds and microseconds, thermal coupling operates over seconds. When an accelerator and a real-time permission core share a silicon die, a cooling path, and an on-chip power management governor, sustained neural network inference can lower the clock frequency available to safety enforcement, and keep it lowered after the inference stops.
@@ -1394,6 +1474,31 @@ The cooldown and overrun in @fig-13-thermal-hysteresis follow from the stipulate
 
 :::
 
+::: {.quiz type="mcq" answer="D"}
+A long inference burst has throttled a shared clock. Why does the clock stay slow for seconds after the burst ends?
+
+a. The memory controller must drain its remaining backlog
+b. The supply rail must recover from its droop
+c. The package must return to its idle temperature
+d. The package must cool below a clearance threshold
+
+::: {.answer}
+The package stores heat, and the governor restores the clock only once the temperature falls below a threshold set lower than the trip point. Cooling all the way to idle temperature is not required.
+
+*Learning Objective*: Explain why clock throttling outlasts the load that caused it
+:::
+:::
+
+::: {.quiz type="order"}
+Order these couplings from fastest to slowest: (1) clock throttling after a burst, (2) supply rail droop, (3) heat building up in the chassis, (4) queueing at the memory controller.
+
+::: {.answer}
+The correct order is: (2) supply rail droop, (4) queueing at the memory controller, (1) clock throttling after a burst, (3) heat building up in the chassis. They act over nanoseconds, microseconds, seconds, and minutes to hours. The timescale helps separate an electrical fault from a thermal one.
+
+*Learning Objective*: Order hardware couplings by the timescale on which they act
+:::
+:::
+
 ## The Boundary Contract {#sec-placement-boundary-contract}
 
 Relocating the permission path isolates the execution domains on separate processors, but the two still have to talk. Consider an upstream proposal writer, such as the chunk policy on the application processor, that stalls or crashes halfway through publishing an action chunk. The downstream safety enforcer running on the real-time microcontroller still owes the physical plant a deterministic actuation decision on its very next tick. Partitioning the compute engines isolates them only if the protocol lets the real-time reader inspect and reject an incomplete or in-flight record without ever waiting for the producer. The boundary contract therefore ties memory consistency directly to the deadline of the sensing and constraint-checking pipeline, and it is the one piece of the design that every placement, discrete or shared, must get right.
@@ -1444,6 +1549,36 @@ Setting a multi-tick timeout is an engineered fault-detection latency, not proof
 To catch control-flow corruption where a broken loop still passes through the watchdog service call inside the valid time window, high-integrity designs add **challenge-response checkpointing**\index{Watchdog timer!challenge-response}. An external hardware supervisor or isolated safety coprocessor sends pseudo-random seeds to the enforcer at runtime. Instead of writing a fixed value to a register, the enforcer must return a signature computed from the seed and from a token contributed by each checkpoint it passes, such as sensor ingestion, constraint evaluation, and setpoint staging. The supervisor knows the correct signature for each seed, so a skipped checkpoint produces a wrong answer. Diagnostic coverage depends on whether a corrupted execution path can replay or compute a valid signature by chance. If the enforcer fails the challenge or misses the window, the external supervisor asserts a hardware torque-inhibit line (such as Safe Torque Off on an electric drive). Direct torque removal stops the drives from producing further torque, but it is not a controlled powered stop; the resulting passive coast-down or mechanical braking profile needs its own qualification and safety-case evidence.
 
 Both the boundary contract and its hardware supervision apply to every workload placement. Whether the learned policy and the real-time safety enforcer sit on separate boards, separate chiplets, or partitioned cores on one SoC, the design must pass records without blocking and verify liveness in hardware. What changes from one placement to another is how much cross-domain interference the tick must absorb, and every mechanism that bounds that interference carries its own price in silicon area, bus bandwidth, and board complexity.
+
+::: {.quiz type="mcq" answer="C"}
+A proposal travels from the host to the enforcer. Which step must fit inside the permission tick's declared worst-case execution time?
+
+a. The transfer of the record across the board link
+b. The inference that produces the action chunk
+c. The bounded local read of the published record
+d. The host's geometry check of the proposed path
+
+::: {.answer}
+The tick makes one bounded read from local memory, so that read is part of its execution time. The board-link transfer finishes before publication and has its own timing budget, so the tick never waits for it.
+
+*Learning Objective*: Classify exchange steps by the timing budget that covers them
+:::
+:::
+
+::: {.quiz type="mcq" answer="C"}
+Which fault does a windowed watchdog catch that a standard countdown watchdog misses?
+
+a. A loop that hangs before reaching its feed
+b. A tick stalled by heavy memory traffic
+c. A jump that feeds the timer too soon
+d. A skipped check that leaves feed timing unchanged
+
+::: {.answer}
+The window's lower limit rejects a feed that arrives too soon, which a countdown timer accepts. A skipped check that leaves feed timing unchanged escapes both designs, because the timer sees only when feeds arrive.
+
+*Learning Objective*: Identify the fault that a watchdog's lower limit detects
+:::
+:::
 
 ## Silicon Isolation Decisions {#sec-placement-isolation-decisions}
 
@@ -1732,6 +1867,46 @@ For an assigned physical workload with steady-state compute power and baseline c
 $$\MissionEnergy = (\ComputeChipPower + \StaticChassisPower) \times \MissionDuration$$
 Evaluating this expression requires an empirical or rigorously modeled mission duration $\MissionDuration$ for each candidate silicon configuration. Transient motor acceleration spikes, DC-DC converter losses, task retries, and quiescent dwell intervals demand explicit energy accounting whenever they diverge across platforms. Systems engineers cannot rank candidate SoCs simply by comparing datasheet figures such as peak tera-operations per second (TOPS) or nominal thermal design power (TDP). The workload to measure is the machine's own proposal pipeline, from camera ingestion through the chunk policy, and final silicon placement requires evaluating the compiled neural graph, its memory footprint, and the thermal assembly as one system. This chapter does not rank accelerators for the running machine, whose record carries no measured mission duration for any candidate; the relation states what such a ranking must measure. Reserved memory bandwidth, board-link transport latency, and mission energy remain analytical allocations until the assembled board runs under worst-case concurrent load.
 
+::: {.quiz type="mcq" answer="A"}
+Tests show the enforcer stalling behind accelerator traffic in a shared DRAM controller queue. Which remedy acts on that coupling?
+
+a. Capping the accelerator's memory traffic in hardware
+b. Reserving more processor time for the enforcer
+c. Coloring the shared cache between the domains
+d. Giving the enforcer an isolated supply rail
+
+::: {.answer}
+A traffic cap limits how much work can queue ahead of the enforcer's read, which helps bound its wait. Reserving processor time leaves the stall in place, because the enforcer already has its core and is waiting on memory.
+
+*Learning Objective*: Choose a remedy that matches the measured coupling
+:::
+:::
+
+::: {.quiz type="short"}
+A board link does not delay a tick that is checking already admitted evidence. Why does the link still use up stopping clearance?
+
+::: {.answer}
+The transfer lengthens the dispatch-to-admission interval, so the observation behind each new plan is older when admitted. The base keeps moving during that time, which spends spare clearance. Check that you linked the added delay to distance traveled.
+
+*Learning Objective*: Explain how board-link delay spends stopping clearance
+:::
+:::
+
+::: {.quiz type="mcq" answer="A"}
+When does an accelerator that draws more average power reduce the total energy of a mission?
+
+a. When it shortens the mission enough to offset its draw
+b. When motion limits already set the mission's length
+c. When its peak throughput rating beats the other candidates
+d. When its rated thermal power suits the chassis cooling
+
+::: {.answer}
+Compute and chassis loads both draw power for the whole mission, so finishing sooner can save more than the faster chip adds. A higher peak throughput rating saves nothing if the arm or base sets the pace.
+
+*Learning Objective*: Predict when faster compute lowers mission energy
+:::
+:::
+
 ## Empirical Verification of Silicon Isolation {#sec-placement-testing-separation}
 
 The thermal hangover refuted candidate (b) from a model, but a placement that survives every model still has to face a measurement that could refute it. A claim of silicon isolation between an unverified learned workload and a safety enforcer must therefore reduce to a testable bound on enforcement latency and refusal availability. This bound must hold across all declared proposal workloads, junction temperatures, and operational modes. If shared-resource contention delays an enforcer refusal past its physical deadline, the claimed operational separation has failed, whatever architectural isolation was promised on paper.
@@ -1920,6 +2095,31 @@ A placement claim is only as strong as the test that could have refuted it. Veri
 
 :::
 
+::: {.quiz type="mcq" answer="C"}
+Under load, one tick exceeds its declared worst-case execution time but still meets its deadline. What does this result establish?
+
+a. The deadline was set too loosely
+b. The proposer's traffic caused the whole overrun
+c. The placement's timing premise is refuted
+d. The permission path still has safe margin
+
+::: {.answer}
+The placement claims a valid isolated bound with no added interference, and later margins depend on that claim. Blaming the proposer's traffic goes too far, because the isolated bound may have been underestimated.
+
+*Learning Objective*: Diagnose what a loaded tick above its declared bound means
+:::
+:::
+
+::: {.quiz type="short"}
+On a shared die, why should the refusal branch be tested while diagnostic logging floods memory, rather than testing each one alone?
+
+::: {.answer}
+Refusal runs rarely used code that may have to come from shared memory. An obstacle can trigger refusal and logging together, so their collision can stall a refusal that looked fast alone. Check that you described both happening at once.
+
+*Learning Objective*: Explain why stress tests combine loads with the refusal branch
+:::
+:::
+
 ## The Placement Record {#sec-placement-hardware-allocation}
 
 Selecting the discrete safety microcontroller on paper does not clear the mobile manipulator for release while its loaded execution fields remain unpopulated on the target hardware. The machine now has an assigned placement for its permission path, an explicit deadline, an unloaded execution estimate, and a factorial stress campaign designed to falsify hardware isolation, but none of those timing properties can support a release sign-off until they are recorded alongside the exact environmental and operational conditions under which they hold.
@@ -1975,6 +2175,16 @@ When hardware placement supports the deterministic execution contribution to the
 * **Commitment semantics change.** The latched zero-velocity trajectory suffix established in @sec-planning-behavior-seam is replaced by a certified recovery stepping trajectory. Rather than terminating in a stationary rest configuration, this contingency plan must be admitted alongside the nominal motion command to guarantee safe foot placement inside a region where the biped can arrest its fall.
 * **The safety inset changes.** The geometric obstacle clearance margins derived in @sec-enforcement-safe-sets-conditional-permission no longer suffice to guarantee dynamic balance. A recovery step must stay inside the set of foot placements and body velocities from which the joints can still catch the fall without saturating torque, accounting for tracking uncertainty and ground-contact disturbances before a valid safety inset can be calculated.
 * **The placement record expands.** Because a zero-joint-velocity command mid-stride does not establish a balanced terminal state, the hardware isolation boundary must encompass all computational, interconnect, and power resources required to execute the active recovery step. Just as the wheeled manipulator must show that its drive power and regenerative sink survive a powered stop, the biped's placement record must certify dedicated bus bandwidth, joint controller execution enclaves, and surviving drive-energy paths for active balance recovery. Rail hold-up preserves supervisory logic; it does not by itself supply the recovery step.
+:::
+
+::: {.quiz type="short"}
+A placement record reports a loaded maximum below the declared bound. Why must the evidence also list the conditions left untested?
+
+::: {.answer}
+The maximum supports the bound only for the workload, temperature, supply, and settings exercised. Other conditions could still produce a longer tick, so reviewers must see where the evidence stops. Check that you limited the claim to tested conditions.
+
+*Learning Objective*: Explain why placement evidence must state its untested conditions
+:::
 :::
 
 ## Fallacies and Pitfalls {#sec-placement-fallacies-pitfalls}
@@ -2059,6 +2269,41 @@ Average utilization leaves the arrival order and longest queue unspecified. Plai
 
 A mutex held by a stalled proposer transfers control of the enforcement deadline to that proposer. An unbounded seqlock retry loop has the same defect when a stalled writer leaves the sequence counter odd. The selected boundary protocol makes one read attempt per tick and discards a collision. That discard leaves an active valid command in force only while its own evidence, state, and lease remain admissible; it neither resets the lease nor forces premature revocation. Memory ordering and bounded copy time remain part of the placement evidence.
 
+:::
+
+::: {.quiz type="mcq" answer="B"}
+A vendor calls a controller a safety island. What evidence best supports the claim that the host cannot stop or slow it?
+
+a. Firewall settings read back from the chip
+b. Clock and reset sources traced and fault-tested
+c. A separate core shown on the block diagram
+d. Timing traces from long runs of normal operation
+
+::: {.answer}
+A host-controlled reset can stop a separate core, and a shared governor can slow it, so each source must be traced and tested. Firewall settings show which accesses are blocked, not who controls the clock or reset.
+
+*Learning Objective*: Choose evidence that a controller's clock and reset are independent
+:::
+:::
+
+::: {.quiz type="tf"}
+True or False: Matching outputs from two lockstep cores on one supply rail show that the permission check is independent of that supply.
+
+::: {.answer}
+False. A droop reaches both cores, so they can fail in the same way and still match. Agreement between them cannot reveal a shared cause.
+
+*Learning Objective*: Diagnose why matching lockstep outputs do not show supply independence
+:::
+:::
+
+::: {.quiz type="short"}
+A team replaces a mutex with a seqlock whose reader retries until the record is complete. Why can a crashed proposer still stall the enforcer?
+
+::: {.answer}
+A writer that crashes mid-update leaves the sequence counter odd, so the reader retries forever, just as it would wait on a held lock. One attempt per tick removes the wait. Check that you found the unbounded wait.
+
+*Learning Objective*: Explain why unbounded retries stall enforcement like a held lock
+:::
 :::
 
 ## Summary {#sec-placement-summary}
