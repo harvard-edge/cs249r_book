@@ -18,9 +18,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[3]
 STATIC_REVIEW_REVISION = '99cc75bfed2c434e73b30be25523ce85d4c9d2dd'
-STATIC_DELIVERY = ROOT / 'books/_prototypes/vol1-web-animations/figure-plan/static-delivery.json'
-SECTION_REVIEW = 'books/_prototypes/vol1-web-animations/figure-plan/section-integration-review.json'
-INTEGRATION_REVIEW = 'books/_prototypes/vol1-web-animations/figure-plan/dev-integration.json'
+STATIC_DELIVERY = ROOT / 'books/_animations/figure-lessons/figure-plan/static-delivery.json'
+SECTION_REVIEW = 'books/_animations/figure-lessons/figure-plan/section-integration-review.json'
+# The delivery manifest was recorded under the folder's earlier name.
+RECORDED_SECTION_REVIEW = 'books/_prototypes/vol1-web-animations/figure-plan/section-integration-review.json'
+INTEGRATION_REVIEW = 'books/_animations/figure-lessons/figure-plan/dev-integration.json'
 
 
 def source(path):
@@ -154,13 +156,13 @@ def static_source_provenance(refresh=False):
     if refresh:
         manifest['reviewed_source_revision'] = STATIC_REVIEW_REVISION
         manifest['source_hash_scope'] = note
-        manifest['approved_prose_edits'] = dict(source=SECTION_REVIEW, edits_sha256=approved_digest,
+        manifest['approved_prose_edits'] = dict(source=RECORDED_SECTION_REVIEW, edits_sha256=approved_digest,
                                               files=6, replacements=13)
         STATIC_DELIVERY.write_text(json.dumps(manifest, indent=2) + '\n')
     else:
         assert manifest['reviewed_source_revision'] == STATIC_REVIEW_REVISION
         assert manifest['source_hash_scope'] == note
-        assert manifest['approved_prose_edits'] == dict(source=SECTION_REVIEW,
+        assert manifest['approved_prose_edits'] == dict(source=RECORDED_SECTION_REVIEW,
             edits_sha256=approved_digest, files=6, replacements=13)
     return dict(reviewed_source_revision=STATIC_REVIEW_REVISION,
                 checked_figures=len(proofs), historical_raw_hashes_match=True,

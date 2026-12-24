@@ -110,7 +110,7 @@ and `binder/tests/book/test_content_structure.py` enforces it.
 
 ## Volume III: Agentic Machine Learning Systems (`vol3`)
 
-23 chapters. Reading order:
+20 chapters. Reading order:
 
 | # | Kind | Path |
 |---:|---|---|
@@ -150,9 +150,9 @@ and `binder/tests/book/test_content_structure.py` enforces it.
 |  | backmatter | `backmatter/appendix_math.qmd` |
 |  | backmatter | `backmatter/appendix_inference.qmd` |
 |  | backmatter | `backmatter/appendix_systems.qmd` |
-| 21 | chapter | `appendices/app_a_reference_architecture.qmd` |
-| 22 | chapter | `appendices/app_b_tool_design.qmd` |
-| 23 | chapter | `appendices/app_c_failure_taxonomy.qmd` |
+|  | backmatter | `backmatter/appendix_reference_architecture.qmd` |
+|  | backmatter | `backmatter/appendix_tool_design.qmd` |
+|  | backmatter | `backmatter/appendix_failure_taxonomy.qmd` |
 |  | backmatter | `backmatter/glossary/glossary.qmd` |
 |  | backmatter | `backmatter/references.qmd` |
 

@@ -27,7 +27,7 @@
 \RequirePackage[hidelinks]{hyperref}
 
 % ---- the book's notation macros (books/shared/_includes/_macros.tex, generated from the registry)
-\InputIfFileExists{_macros.tex}{}{\ClassError{studysheet}{_macros.tex not found; run tools/build_notation.py}{}}
+\InputIfFileExists{_macros.tex}{}{\ClassError{studysheet}{_macros.tex not found; run binder/tools/notation/build_notation.py}{}}
 
 % ---- numbers: \setnum{key}{value} in the numbers file, \val{key} in the sheet
 \newcommand{\setnum}[2]{\expandafter\gdef\csname cs@num@#1\endcsname{#2}}

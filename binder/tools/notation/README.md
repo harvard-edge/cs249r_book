@@ -1,6 +1,11 @@
-# Notation KaTeX Helper (`binder/tools/notation/`)
+# Notation Tools (`binder/tools/notation/`)
 
-Private Node.js mini-package used by `./binder/binder notation verify`
+`build_notation.py` writes the LaTeX and HTML macros for every registered symbol
+into `books/shared/_includes/`. The Quarto configs run it before each render.
+`generate_notation_stub.py` regenerates `mlsysim/mlsysim/notation/registry.pyi`.
+Run both after adding or changing a symbol in the MLSys·im notation registry.
+
+The rest of the folder is a private Node.js mini-package used by `./binder/binder notation verify`
 (`binder/cli/commands/notation.py`) to compare reader-visible MathML
 output before and after notation macro edits.
 

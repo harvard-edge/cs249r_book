@@ -172,7 +172,7 @@ an entire rendered site:
 
 ```sh
 python3 binder/tools/scripts/build_original_figure_fixture.py \
-  --entry books/_prototypes/vol1-web-animations/original-v1-kv-cache-growth/entry.json
+  --entry books/_animations/figure-lessons/original-v1-kv-cache-growth/entry.json
 ```
 
 The JSON result contains the fixture path and URL. Serve `books` on port 8882,

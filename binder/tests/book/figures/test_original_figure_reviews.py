@@ -227,3 +227,13 @@ def test_missing_current_runtime_and_symlink_review_fail_closed(project):
     result = collect(p)
     assert result['accepted_keys'] == []
     assert result['entries'][0]['reasons'][0]['code'] == 'invalid-current-artifacts'
+
+
+def test_reviews_recorded_under_the_earlier_folder_name_still_resolve(project):
+    record(project)
+    path = project.entry.parent / 'technical-review.json'
+    saved = json.loads(path.read_text())
+    saved['entry'] = saved['entry'].replace(str(reviews.PROTOTYPES), str(reviews.RECORDED_PROTOTYPES))
+    dump(path, saved)
+    record(project, 'learning')
+    assert collect(project)['accepted_keys'] == ['vol1:fig-fixture']

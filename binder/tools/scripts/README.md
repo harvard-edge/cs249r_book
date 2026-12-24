@@ -36,7 +36,9 @@ Run a script with `--help` first. Several write files unless they are given `--c
 ## Interactive figures
 
 These are not in a subfolder because the review records in
-`books/_prototypes/vol1-web-animations/` name their paths.
+`books/_animations/figure-lessons/` name their paths. Records written before
+December 2026 call that folder `books/_prototypes/vol1-web-animations/`; they are
+hash-bound, so leave them as written. The tools map the earlier path on read.
 
 | Script | Purpose |
 | --- | --- |
@@ -49,6 +51,7 @@ These are not in a subfolder because the review records in
 | `check_original_player.py` | Synthetic Playwright playback-contract checks for the shared figure player. |
 | `check_original_player_speed.py` | Deterministic browser checks for per-figure playback speed. |
 | `review_original_figure.py` | Record hash-bound original-figure review sign-offs or collect readiness. |
+| `generate_stack_margin_figures.py` | Draw each chapter's HTML margin stack from the weights in its PDF macro call. |
 | `export_figure_animation.py` | Export finite, captioned GIF previews of a shared-player figure's committed states. |
 | `check_static_figure_calcs.py` | Recompute declared toy quantities and provenance checks in static figure additions. |
 

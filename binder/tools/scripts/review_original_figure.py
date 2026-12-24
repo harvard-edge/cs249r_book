@@ -19,7 +19,10 @@ import re
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-PROTOTYPES = Path('books/_prototypes/vol1-web-animations')
+PROTOTYPES = Path('books/_animations/figure-lessons')
+# Reviews recorded before December 2026 name the folder by its earlier path. The
+# records are hash-bound evidence, so they stay as written and are mapped on read.
+RECORDED_PROTOTYPES = Path('books/_prototypes/vol1-web-animations')
 EXTENSION = Path('books/_extensions/mlsysbook-ext/figure-explore')
 CATALOG = PROTOTYPES / 'animation-catalog/catalog.json'
 DEFAULT_ART_INDEX = Path('/tmp/figures-animation-art-current/index.json')
@@ -63,8 +66,16 @@ def normalized_source(data):
     return text.encode('utf-8')
 
 
-def local_path(value, root):
+def current_path(value):
+    """Map a path recorded under the folder's earlier name to its present one."""
     path = Path(value)
+    if path.is_relative_to(RECORDED_PROTOTYPES):
+        return PROTOTYPES / path.relative_to(RECORDED_PROTOTYPES)
+    return path
+
+
+def local_path(value, root):
+    path = current_path(value)
     return (path if path.is_absolute() else root / path).resolve()
 
 
@@ -231,7 +242,7 @@ def role_readiness(path, role, current, scope, root):
         required = {'schema', 'role', 'verdict', 'scope', 'basis', 'reviewed_at_utc', 'key', 'entry', 'artifacts', 'artifact_fingerprint', 'evidence'}
         if not isinstance(record, dict) or set(record) != required or type(record['schema']) is not int or record['schema'] != 1:
             raise ReviewError('Expected exact review schema 1')
-        if record['role'] != role or record['key'] != current['key'] or record['entry'] != current['entry']:
+        if record['role'] != role or record['key'] != current['key'] or current_path(record['entry']).as_posix() != current['entry']:
             raise ReviewError('Review role/key/entry identity mismatch')
         if record['verdict'] not in ('passed', 'blocked') or record['scope'] not in SCOPES or not isinstance(record['basis'], str) or not record['basis'].strip():
             raise ReviewError('Invalid verdict, scope, or basis')

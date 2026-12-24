@@ -1,7 +1,7 @@
 r"""Registry entries are well formed, used by the book, and compiled for LaTeX.
 
 Bad: an entry with a missing field, one that no chapter uses, or an entry
-added without running ``python3 tools/build_notation.py``.
+added without running ``python3 binder/tools/notation/build_notation.py``.
 
 The last two need the whole book, so a run on part of it reports only the first.
 """
@@ -61,7 +61,7 @@ def _unused(pages: Sequence[Page]) -> Iterator[tuple[Page, Finding]]:
                     line=1,
                     code="notation-registry-unused",
                     message=f"\\{name} is registered but no chapter uses it",
-                    suggestion=f"Remove \\{name} from {page.path} and run `python3 tools/build_notation.py`",
+                    suggestion=f"Remove \\{name} from {page.path} and run `python3 binder/tools/notation/build_notation.py`",
                 ),
             )
 
@@ -82,8 +82,8 @@ def _not_compiled(compiled: Page) -> Iterator[tuple[Page, Finding]]:
                     f"(e.g., {', '.join(sorted(different)[:5])})"
                 ),
                 suggestion=(
-                    "Run `python3 tools/build_notation.py` and "
-                    "`python3 tools/generate_notation_stub.py`"
+                    "Run `python3 binder/tools/notation/build_notation.py` and "
+                    "`python3 binder/tools/notation/generate_notation_stub.py`"
                 ),
             ),
         )

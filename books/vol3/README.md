@@ -37,9 +37,8 @@ vol3/
 ├── index.qmd              volume home page
 ├── frontmatter/           author note, about, notation
 ├── parts/                 part openers and part summaries
-├── NN_chapter/            one directory per chapter: NN_chapter.qmd plus images/, data/, scripts/
-├── appendices/            reference appendices
-└── backmatter/            references, math appendix, glossary
+├── NN_chapter/            one directory per chapter: NN_chapter.qmd plus its images and data
+└── backmatter/            references, appendices, glossary
 ```
 
 Chapter order comes from `books/config/_quarto-pdf-vol3.yml`, and `books/shared/STRUCTURE.md` lists it for every volume.

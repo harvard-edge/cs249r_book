@@ -29,9 +29,10 @@ from binder.cli.core.explore_figures import (  # noqa: E402
     normalized_source,
     sha1,
 )
+from binder.tools.scripts.review_original_figure import current_path  # noqa: E402
 
 EXT = ROOT / 'books/_extensions/mlsysbook-ext/figure-explore'
-CATALOG = ROOT / 'books/_prototypes/vol1-web-animations/animation-catalog/catalog.json'
+CATALOG = ROOT / 'books/_animations/figure-lessons/animation-catalog/catalog.json'
 def structural_svg(data):
     """Ignore metadata and generated identifiers, retain geometry and labels."""
     text = data.decode('utf-8')
@@ -282,7 +283,7 @@ def apply_review_record(catalog_data, registry, lessons, outputs, build_root, re
         for evidence in review['evidence']:
             fields(evidence,'path sha256'); string(evidence['path'],True); string(evidence['sha256'],True)
             require(not Path(evidence['path']).is_absolute(),f'{key}: evidence path must be repository-relative')
-            report=(ROOT/evidence['path']).resolve()
+            report=(ROOT/current_path(evidence['path'])).resolve()
             require(report.is_relative_to(evidence_dir) and report.is_file(),f'{key}: evidence must be an existing public catalog/evidence report')
             require(evidence['sha256']==digest(report.read_bytes()),f'{key}: review evidence hash mismatch')
         row=by_key[key]

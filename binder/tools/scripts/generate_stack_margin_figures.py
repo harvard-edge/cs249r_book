@@ -17,8 +17,8 @@ The chapter .qmd files are read, never written. The HTML block that displays
 the SVG already sits next to each Purpose marginfigure.
 
 Usage:
-    python3 tools/generate_stack_margin_figures.py            # all volumes
-    python3 tools/generate_stack_margin_figures.py vol1 vol3  # some volumes
+    python3 binder/tools/scripts/generate_stack_margin_figures.py            # all volumes
+    python3 binder/tools/scripts/generate_stack_margin_figures.py vol1 vol3  # some volumes
 """
 
 import glob
@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 BOOKS_DIR = REPO_ROOT / "books"
 
 FONT = "Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif"

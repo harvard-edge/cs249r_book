@@ -1,4 +1,23 @@
-# Volume 1 web animation prototype
+# Interactive figure lessons
+
+Source material and review records for the step-by-step figures on the book's
+website, for all four volumes. The code that readers run is in
+`books/_extensions/mlsysbook-ext/figure-explore/`; nothing here is published.
+
+| Folder | Holds |
+|---|---|
+| `original-*/` | One figure each: its lesson, calculations, checks, and two reviews |
+| `animation-catalog/` | The list of every figure considered, and the review evidence |
+| `original-art-catalog/` | The builder and data for the review page |
+| `figure-plan/` | The plan and proofs for static figures added in October 2026 |
+| `learner-study/` | The kit for the moderated reader pilot |
+| `diagram-life/`, `original-figure-life/`, and the loose HTML files | Early previews, kept for reference |
+
+This folder was `books/_prototypes/vol1-web-animations/` until December 2026.
+The review records name files by that path and are bound by hash, so do not
+rewrite them; the tools in `binder/tools/scripts/` map the earlier path.
+
+The rest of this file is the original prototype record.
 
 ## Current status: shared integration across Volumes I–IV
 
@@ -24,7 +43,7 @@ A chapter-context ETL/ELT animation and a passage-level opportunity map for Volu
 From the repository root:
 
 ```sh
-python3 -m http.server 8765 --bind 127.0.0.1 --directory books/_prototypes/vol1-web-animations
+python3 -m http.server 8765 --bind 127.0.0.1 --directory books/_animations/figure-lessons
 ```
 
 Open http://127.0.0.1:8765/etl-chapter-preview.html. Alternatively, open the HTML file directly; it has no external dependencies. Choose another port if 8765 is already occupied.
