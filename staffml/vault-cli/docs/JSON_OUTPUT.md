@@ -176,48 +176,14 @@ On mismatch (`match: false`, exit 1), `errors` enumerates the first 10 differing
 }
 ```
 
-### `vault ship --json`
-
-```json
-{
-  "ok": true,
-  "data": {
-    "version": "1.0.0",
-    "env": "production",
-    "journal_path": "releases/1.0.0/.ship-journal.json",
-    "outcome": "success",
-    "legs": [
-      { "name": "d1",     "state": "deployed" },
-      { "name": "nextjs", "state": "deployed" },
-      { "name": "paper",  "state": "deployed" }
-    ],
-    "point_of_no_return": true
-  }
-}
-```
-
-On failure:
-
-```json
-{
-  "ok": false,
-  "exit_code": 4,
-  "exit_symbol": "NETWORK_ERROR",
-  "data": {
-    "outcome": "failed_auto_rolled_back" | "failed_needs_manual",
-    "legs": [ ... ]
-  }
-}
-```
-
 ### `vault new --json`
 
 ```json
 {
   "ok": true,
   "data": {
-    "id": "cloud-l4-diagnosis-kv-cache-7f3a9c-0001",
-    "path": "staffml/vault/questions/cloud/l4/diagnosis/kv-cache-7f3a9c-0001.yaml",
+    "id": "cloud-4579",
+    "path": "staffml/vault/questions/cloud/memory/cloud-4579.yaml",
     "registry_appended": true
   }
 }
@@ -236,28 +202,14 @@ On failure:
 }
 ```
 
-### `vault move --json`
-
-```json
-{
-  "ok": true,
-  "data": {
-    "id": "global-0000",
-    "from": "global/l1/recall",
-    "to": "cloud/l4/diagnosis",
-    "renamed_path": "..."
-  }
-}
-```
-
 ### `vault renumber --json`
 
 ```json
 {
   "ok": true,
   "data": {
-    "old_id": "global-l1-recall-foo-7f3a9c-0001",
-    "new_id": "global-l1-recall-foo-7f3a9c-0002",
+    "old_id": "global-0442",
+    "new_id": "global-0443",
     "old_path": "...",
     "new_path": "..."
   }
@@ -341,35 +293,6 @@ On failure:
 
 ```json
 { "ok": true, "data": { "tag": "v0.9.0", "pushed": false } }
-```
-
-### `vault deploy --json`
-
-```json
-{
-  "ok": true,
-  "data": {
-    "env": "staging" | "production",
-    "release_id": "1.0.0",
-    "snapshot": "r2://staffml-vault-backups/pre-deploy-1.0.0.sqlite",
-    "migration_applied": true,
-    "pop_propagation": { "sampled": 8, "stale": 0 }
-  }
-}
-```
-
-### `vault rollback --json`
-
-```json
-{
-  "ok": true,
-  "data": {
-    "method": "snapshot" | "sql",
-    "env": "production",
-    "restored_to": "0.9.0",
-    "duration_seconds": 87
-  }
-}
 ```
 
 ### `vault serve --json`

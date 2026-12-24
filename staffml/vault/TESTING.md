@@ -108,8 +108,7 @@ Scope: multi-component, hits filesystem/SQLite but no network.
 - `test_publish_atomicity.py`: simulated mid-publish failure (step 5 kill) leaves `.pending-<v>/`, `vault publish --resume` completes cleanly.
 - `test_migrations_round_trip.py`: forward-then-rollback on SQL path produces byte-identical pre-state (via content-hash, not binary diff).
 - `test_migrations_snapshot.py`: pre-deploy-snapshot → forward migration → snapshot-restore → `vault verify` passes.
-- `test_chain_integrity.py`: `vault rm --hard` on chained question refuses; `vault move` of single member of chain refuses.
-- `test_rename_on_move.py`: `vault move` preserves filename (topic+hash+seq); git follows rename.
+- `test_chain_integrity.py`: `vault rm --hard` on chained question refuses.
 - `test_renumber_recovery.py`: simulated post-rebase collision → `vault renumber` produces valid state.
 - `test_scenario_dedup_lsh.py`: MinHash buckets detect near-duplicates within LSH; embedding check catches templated-but-distinct.
 
@@ -120,14 +119,10 @@ Scope: end-to-end Typer CliRunner invocations.
 - `test_vault_new.py`: new question creates file at correct path, ID allocated, YAML validates. `--count N --batch` opens N drafts in `$EDITOR`. Validation failure injects error comment + stderr.
 - `test_vault_edit.py`: edit persists changes, re-validates, exits 1 on invalid save.
 - `test_vault_rm.py`: default soft-delete sets `status: deprecated`; `--hard` without typed confirmation refuses; typed confirmation hard-deletes.
-- `test_vault_move.py`: reclassify via `git mv`; refuses on dirty tree; refuses chain-breaking move.
 - `test_vault_restore.py`: deprecated → published round-trip.
 - `test_vault_build.py`: builds vault.db with correct release_hash; `--local-json` emits corpus.json.
 - `test_vault_check.py`: fast-tier <1s, structural-tier <30s on fixture; `--json` emits LSP-diagnostic shapes.
-- `test_vault_publish.py`: composed product equivalent to primitive sequence; `.ship-journal.json` absent on pre-ship state.
-- `test_vault_ship_journal.py`: simulated sub-step failure populates journal; `--resume` continues; paper-leg failure pages (mock alerting).
-- `test_vault_deploy.py`: pre-deploy R2 snapshot synchronous; POP propagation probe blocks on unverified stale.
-- `test_vault_rollback.py`: snapshot method restores to verified state; sql method works on content-only release.
+- `test_vault_publish.py`: composed product equivalent to primitive sequence.
 - `test_vault_verify.py`: exit 0 on match, exit 1 on any divergence (id-registry, content-hash, release_hash).
 - `test_vault_api.py`: local shim mirrors Worker endpoint surface; schemas match shared-types codegen.
 - `test_vault_doctor.py`: each subcheck runnable independently; `--json` emits stable schema.
@@ -300,23 +295,6 @@ jobs:
       - run: vault smoke-test --env production --samples 100
 ```
 
-### 4.3 `.github/workflows/vault-worker-deploy.yml` (invoked by `vault ship`)
-
-```yaml
-on:
-  workflow_dispatch:
-    inputs: { version: {required: true}, env: {required: true} }
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.env }}  # gates production behind env-protection review
-    steps:
-      - run: vault verify ${{ inputs.version }}
-      - run: vault deploy ${{ inputs.version }} --env ${{ inputs.env }}
-      - run: vault smoke-test --env ${{ inputs.env }} --samples 50
-```
-
 ---
 
 ## 5. Phase-entry gates
@@ -340,7 +318,6 @@ Summary:
 
 - **Transport**: 5xx rate alert (>1% over 5 min), p99 latency alert (>500ms sustained), request anomaly.
 - **Data-plane**: row-count parity, content-hash sampling, FTS5 parity, schema_fingerprint parity, manifest-release_id-propagation across POPs. Any divergence → red.
-- **Canary**: `vault ship --canary-percent 10 → 50 → 100`, soak = `max(15 min, ≥100 sessions observed)`.
 - **Rollback**: `NEXT_PUBLIC_VAULT_FALLBACK=static` redeploy. Rehearsed on staging pre-cutover.
 - **Dashboards**: Cloudflare Analytics + Grafana (scraped from `vault stats --format prometheus`).
 - **Alerting**: PagerDuty on any red SLI; Slack on yellow.

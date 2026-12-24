@@ -21,13 +21,12 @@ Python ≥3.12 required. CI pins 3.12 exactly for hash stability (see
 Authoring:
 
 ```bash
-vault new --track cloud --level l4 --zone diagnosis \
-          --topic kv-cache --title "..."        # content-addressed ID + registry append + authors
+vault new --track cloud --level L4 --zone diagnosis \
+          --topic kv-cache-management --title "..."        # next free ID + registry append + authors
 vault edit <id>                                   # $EDITOR; failure injects comment block, re-opens
-vault move <id> --to <track>/<level>/<zone>       # dirty-tree / chain / applicability refusals
 vault rm <id> [--hard]                            # soft (deprecate) by default; --hard needs typed confirm
 vault restore <id>                                # undo soft-delete
-vault renumber <id>                               # recover from post-rebase dedup-seq collision
+vault renumber <path>                             # new ID for a draft that clashes after a rebase
 vault mark-exemplar <id>                          # promote to the reviewed exemplar pool
 ```
 
@@ -52,9 +51,6 @@ vault tag 1.0.0                                   # git commit + tag
 vault publish 1.0.0 [--resume|--sign]             # composed product; atomic POSIX rename
 vault verify 1.0.0 [--git-ref v1.0.0]             # academic-citability round-trip
 vault diff 0.9.0 1.0.0 --classify                 # cosmetic|semantic|structural
-vault deploy 1.0.0 --env staging                  # D1 migration + snapshot + POP probe
-vault rollback <v> --env production [--method snapshot|sql]
-vault ship 1.0.0 --env production [--resume] [--skip-legs paper]
 vault promote <id> | --all-drafts                 # drafts → published with provenance bump
 ```
 
@@ -70,6 +66,8 @@ vault build --local                               # YAML → vault.db AND mirror
 vault api --db <path>.db --port 8002              # mirror Worker endpoint surface from local vault.db
 vault serve                                       # Datasette over vault.db (127.0.0.1 only)
 ```
+
+The [publish workflow](../../.github/workflows/staffml-publish-live.yml) puts a release live.
 
 All commands support `--json` for machine-readable output per
 [`docs/JSON_OUTPUT.md`](docs/JSON_OUTPUT.md). Exit codes are stable per

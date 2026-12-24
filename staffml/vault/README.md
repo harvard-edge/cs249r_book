@@ -92,7 +92,7 @@ git commit -m "question: KV cache bandwidth"
 On `vault new`:
 - The file goes in `questions/<track>/<area>/`, using the topic's area unless you
   pass `--area`.
-- An ID is allocated (`<track>-<yyyymm>-<4hex>`).
+- An ID is allocated (`<track>-<NNNN>`, the next free number).
 - `id-registry.yaml` is appended with `{id, created_at, created_by}`.
 - `authors:` is auto-populated from `git config user.email`.
 - A `git pull --rebase` runs first to reduce collision rate. Skip it with
