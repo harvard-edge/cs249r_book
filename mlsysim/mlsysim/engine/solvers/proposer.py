@@ -28,7 +28,7 @@ from ...physics.robotics import (
 from ...physics.transformer import calc_transformer_prefill_flops, calc_vla_inference_latency
 from ...physics.memory import calc_kv_cache_size
 from .base import ForwardModel
-from mlsysim.core._rounding import at_most
+from mlsysim.core._rounding import exceeds
 
 
 def _ratio(a, b) -> float:
@@ -585,7 +585,7 @@ class EvidenceHorizonModel(ForwardModel):
             age_at_replacement=age,
             drift_at_replacement=drift_age,
             horizon_spare=(horizon - age).to(ms),
-            fits=not at_most(horizon, age),
+            fits=exceeds(horizon, age),
             min_supply_setpoints=sched["min_supply_setpoints"],
             chunk_span=span,
             drift_at_chunk_end=drift_span,

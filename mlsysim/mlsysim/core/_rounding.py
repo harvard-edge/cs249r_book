@@ -61,6 +61,15 @@ def at_most(value, limit) -> bool:
     return bool(value <= limit + slack)
 
 
+def exceeds(value, limit) -> bool:
+    """Whether ``value > limit`` by more than rounding error.
+
+    A missing measurement (NaN) exceeds nothing. ``not at_most(value, limit)`` would
+    say that it does.
+    """
+    return bool(value > limit) and not at_most(value, limit)
+
+
 def same(a, b) -> bool:
     """Whether two numbers or quantities are equal up to rounding error."""
     return at_most(a, b) and at_most(b, a)

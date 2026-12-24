@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from ....core.types import Quantity
 from ....core.units import Q_
 from ..base import BaseScenario
-from mlsysim.core._rounding import at_most, ceil_count, floor_count, same
+from mlsysim.core._rounding import at_most, ceil_count, exceeds, floor_count, same
 
 
 class CorrelatedLogScenario(BaseScenario):
@@ -1208,7 +1208,7 @@ class GripperTransferScenario(BaseScenario):
 
         Equation: donor opening must exceed part width.
         """
-        return not at_most(self.donor_opening, self.part_width)
+        return exceeds(self.donor_opening, self.part_width)
 
     @property
     def target_clears(self) -> bool:
@@ -1216,7 +1216,7 @@ class GripperTransferScenario(BaseScenario):
 
         Equation: target opening must exceed part width.
         """
-        return not at_most(self.target_opening, self.part_width)
+        return exceeds(self.target_opening, self.part_width)
 
     @property
     def result(self):

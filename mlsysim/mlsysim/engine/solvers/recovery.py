@@ -13,6 +13,8 @@ limits how many can tie up workers if the dependency stops answering.
 from __future__ import annotations
 
 
+import math
+
 from ..results import (
     BulkheadAdmissionResult,
     IrreversibleLossResult,
@@ -36,6 +38,7 @@ from ...physics.tool_calls import (
     calc_layered_retry_attempts,
 )
 from mlsysim.core._rounding import floor_count
+from mlsysim.core._validation import validate_positive
 
 
 def _tokens_usd(tokens: int, price: Quantity) -> Quantity:
@@ -243,6 +246,7 @@ class IrreversibleLossModel(ForwardModel):
         >>> r.loss_with_check < r.loss_without_check
         True
         """
+        validate_positive(defect_probability, "defect_probability")
         p, impact = defect_probability, consequence.to(USD)
         first = calc_expected_irreversible_loss(p, impact, 0)
 
@@ -261,8 +265,9 @@ class IrreversibleLossModel(ForwardModel):
             loss_caught=caught,
             loss_missed=missed,
             loss_with_check=total,
-            reduction=_ratio(first / total),
-            missed_share=_ratio(missed / total),
+            # A check that catches and reverts everything leaves no loss to divide by.
+            reduction=_ratio(first / total) if total.magnitude else math.inf,
+            missed_share=_ratio(missed / total) if total.magnitude else 0.0,
             loss_per_catch_step=per_step,
             raised_catch_rate=raised,
             loss_caught_raised=caught_r,
@@ -585,6 +590,6 @@ class RetryJitterModel(ForwardModel):
         return RetryJitterResult(
             synchronized_rate=sync,
             jittered_mean_rate=mean,
-            spread_ratio=_ratio(sync / mean),
+            spread_ratio=_ratio(jitter_span / burst_window),
             expected_in_window=calc_jitter_expected_arrivals(retries, burst_window, jitter_span),
         )

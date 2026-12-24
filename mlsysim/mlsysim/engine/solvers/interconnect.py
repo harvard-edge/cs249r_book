@@ -21,6 +21,7 @@ from typing import Dict
 from ..results import (AlphaBetaResult, BisectionResult,
                        CommunicationIntensityResult, GradientSyncResult, IncastResult,
                        TensorParallelCommResult, TransferLadderResult)
+from ...core._validation import validate_at_least
 from ...core.types import Quantity
 from ...core.units import BYTES_FP16, Q_
 from ...models.types import TransformerWorkload
@@ -506,6 +507,7 @@ class BisectionModel(ForwardModel):
         True
         """
         from ...physics.communication import calc_bisection_bandwidth, calc_oversubscription_effect
+        validate_at_least(oversubscription_ratio, 1.0, "oversubscription_ratio")
         side = n_devices // 2
         full = calc_bisection_bandwidth(side, link_bandwidth)
         over = calc_bisection_bandwidth(side, link_bandwidth, oversubscription_ratio=oversubscription_ratio)

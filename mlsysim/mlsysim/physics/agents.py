@@ -31,7 +31,7 @@ from mlsysim.core._validation import (
     validate_positive,
     validate_range,
 )
-from mlsysim.core._rounding import at_most, floor_count
+from mlsysim.core._rounding import at_most, exceeds, floor_count
 
 
 def calc_kv_cache_bytes_per_token(
@@ -258,7 +258,7 @@ def calc_first_horizon_below(step_success: float, threshold: float) -> int:
         raise ValueError(f"threshold must be in (0, 1), got {threshold}")
     n = max(1, math.floor(math.log(threshold) / math.log(step_success)) + 1)
     # Treat a rounded power as a tie when it falls just below the threshold.
-    while n > 1 and not at_most(threshold, step_success ** (n - 1)):
+    while n > 1 and exceeds(threshold, step_success ** (n - 1)):
         n -= 1
     while at_most(threshold, step_success**n):
         n += 1

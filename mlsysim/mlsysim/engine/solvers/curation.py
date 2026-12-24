@@ -131,7 +131,8 @@ class FailureTriageModel(ForwardModel):
         # Round once so the individual counts add up to the number of failures removed.
         system = round(math.fsum(quotas.values()))
         removed = {name: floor_count(quota) for name, quota in quotas.items()}
-        remainder_order = sorted(quotas, key=lambda name: quotas[name] - removed[name], reverse=True)
+        # Equal remainders keep the order given; rounding must not reorder them.
+        remainder_order = sorted(quotas, key=lambda name: round(quotas[name] - removed[name], 9), reverse=True)
         for name in remainder_order[:system - sum(removed.values())]:
             removed[name] += 1
         residual = failures - system

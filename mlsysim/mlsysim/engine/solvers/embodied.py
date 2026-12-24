@@ -165,6 +165,8 @@ class StoppingBudgetModel(ForwardModel):
                     else (approach_speed * (delay + stop_time)).to(m))
         required = (stop + overhead + inset + approach).to(m)
         delay_positive = delay.to(ureg.second).magnitude > 0
+        # A machine at rest needs no distance, and ratios of its two travels are undefined.
+        moving = speed.magnitude > 0
         out = dict(
             speed=speed, delay=delay, deceleration=deceleration,
             delay_travel=delay_travel, braking_travel=braking, stop_distance=stop,
@@ -175,12 +177,12 @@ class StoppingBudgetModel(ForwardModel):
         if jerk is not None:
             out.update(jerk=jerk, jerk_ramp_travel=ramp, stop_time=stop_time, scurve_travel=(braking + ramp).to(m),
                        jerk_plateau_speed=(deceleration ** 2 / jerk).to(m / ureg.second),
-                       ramp_delay=(ramp / speed).to(ureg.millisecond))
+                       ramp_delay=(ramp / speed).to(ureg.millisecond) if moving else None)
         if tracking_bound is not None:
             out["tracking_inset"] = inset
         if approach_speed is not None:
             out["approach_travel"] = approach
-        if delay_positive:
+        if delay_positive and moving:
             out["braking_over_delay"] = _ratio(braking, delay_travel)
             out["delay_share_of_braking"] = _ratio(delay_travel, braking)
         if clear_distance is not None:

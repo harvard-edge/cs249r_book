@@ -45,7 +45,7 @@ from ...physics.robotics.perception import calc_free_space_expiry
 from ...physics.robotics.sensing import calc_lever_arm_error
 from ...physics.statistics import calc_chi2_gate, calc_chi2_mean_band, calc_noncentral_gate_detection
 from .base import ForwardModel
-from mlsysim.core._rounding import at_most, ceil_count
+from mlsysim.core._rounding import ceil_count, exceeds
 
 _MM = ureg.millimeter
 _MS = ureg.millisecond
@@ -1031,8 +1031,8 @@ class FrozenTransformModel(ForwardModel):
         err = calc_belief_error_bound(0 * _MM, speed, window)
         return FrozenTransformResult(
             republish_rate=(1 / republish_period).to(ureg.hertz), error=err,
-            passes_freshness=not at_most(freshness_threshold, republish_period),
-            exceeds_tolerance=not at_most(err, tolerance),
+            passes_freshness=exceeds(freshness_threshold, republish_period),
+            exceeds_tolerance=exceeds(err, tolerance),
         )
 
 

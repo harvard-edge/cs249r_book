@@ -1,0 +1,94 @@
+"""Undefined ratios, missing measurements, and allowances outside their range."""
+
+import math
+
+import pytest
+
+from mlsysim import Hardware, Models, Q_, Scenarios
+from mlsysim.core._rounding import exceeds
+from mlsysim.core.optimization.exhaustive_backend import ExhaustiveBackend
+from mlsysim.solvers import (
+    BisectionModel,
+    CompressionModel,
+    DutyCycledPowerModel,
+    FailureTriageModel,
+    IrreversibleLossModel,
+    KingmanQueueModel,
+    RetryJitterModel,
+    StoppingBudgetModel,
+)
+
+
+def test_a_missing_measurement_exceeds_nothing():
+    nan = float("nan")
+    assert not exceeds(nan, 1.0) and not exceeds(1.0, nan)
+    assert exceeds(1.1, 1.0) and not exceeds(0.1 + 0.2, 0.3)
+    drift = Scenarios.FraudAmountKs
+    assert not drift.flags_statistic(nan)
+    gripper = Scenarios.GripperStrokeTransfer
+    assert not type(gripper)(**{**vars(gripper), "part_width": nan * gripper.part_width}).donor_clears
+
+
+@pytest.mark.parametrize("jerk", [None, Q_("5 m/s**3")])
+def test_a_machine_at_rest_needs_no_stopping_distance(jerk):
+    r = StoppingBudgetModel().solve(Q_("0 m/s"), Q_("100 ms"), Q_("1 m/s**2"), jerk=jerk)
+    assert r.stop_distance.magnitude == 0
+    assert r.braking_over_delay is None and r.delay_share_of_braking is None
+
+
+def test_a_queue_without_variability_has_no_wait_ratio():
+    r = KingmanQueueModel().solve(Q_("500 ms"), 0, 0, 0.5, 0.75, 1)
+    assert r.wait_low.magnitude == r.wait_high.magnitude == 0
+    assert r.wait_ratio is None and r.unit_wait_utilization is None
+
+
+def test_equal_remainders_go_to_the_first_category():
+    # Quotas of 0.3 and 1.3 round to two removals; the tie goes to the category named first.
+    r = FailureTriageModel().solve(
+        5, 1, {"a": 0.06, "b": 0.26}, Q_("1e6 param"), 10, 1, 1, Q_("1 TFLOPs/s"), 1, Q_("1 USD/hour")
+    )
+    assert r.removed == {"a": 1, "b": 1}
+
+
+def test_stages_that_never_run_draw_no_power():
+    r = DutyCycledPowerModel().solve({"x": Q_("1 W")}, {"x": 0}, Q_("1 W"))
+    assert r.average_power.magnitude == 0 and r.reduction == math.inf
+
+
+def test_a_perfect_check_leaves_no_loss():
+    r = IrreversibleLossModel().solve(0.1, Q_("100 USD"), 1.0, 1.0, Q_("1 USD"), 0.0)
+    assert r.loss_with_check.magnitude == 0 and r.reduction == math.inf and r.missed_share == 0
+
+
+def test_no_retries_still_have_a_spread():
+    r = RetryJitterModel().solve(0, Q_("10 ms"), Q_("10 s"))
+    assert r.spread_ratio == pytest.approx(1000) and r.synchronized_rate.magnitude == 0
+
+
+def test_a_fabric_cannot_be_undersubscribed_below_one():
+    with pytest.raises(ValueError, match="oversubscription_ratio"):
+        BisectionModel().solve(4, Q_("100 GB/s"), 0.5, Q_("1 GB"), 0.5, Q_("100 USD"))
+
+
+def test_compression_reports_a_rate_the_device_does_not_register():
+    solve = CompressionModel().solve
+    noted = solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, target_bitwidth=4)
+    assert "int4" in noted.constraint_trace[0]
+    assert not solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, target_bitwidth=8).constraint_trace
+
+
+def test_grid_search_never_selects_an_undefined_cost():
+    cost = lambda x: float("nan") if x[0] == 0 else x[0]  # noqa: E731
+    r = ExhaustiveBackend().compile(cost, [(0, 1)], 2).solve()
+    assert r.best_configuration["optimal_variable"] == 1.0 and r.feasible
+
+
+def test_an_explicit_zero_is_not_replaced_by_the_default():
+    feedback = Scenarios.CreditServiceBiasFeedback
+    assert feedback.gap_at(1, 0) != feedback.gap_at(1)
+
+
+def test_operational_load_reports_when_no_count_reaches_capacity():
+    sketch = Scenarios.OperationalLoadSketch.model_copy(update={"team_capacity": float("inf")})
+    with pytest.raises(ValueError, match="capacity"):
+        _ = sketch.crossing_models

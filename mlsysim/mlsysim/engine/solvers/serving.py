@@ -75,7 +75,7 @@ from ...core._validation import (
     validate_positive,
     validate_range,
 )
-from mlsysim.core._rounding import at_most, floor_count
+from mlsysim.core._rounding import exceeds, floor_count
 
 
 def _request_latency(ttft: Quantity, itl: Quantity, output_tokens: int) -> Quantity:
@@ -617,8 +617,10 @@ class ServingCapacityModel(ForwardModel):
         Equation: T = TTFT + (output_tokens - 1) * ITL. A replica completes
         one active batch of requests in T seconds, giving capacity B/T.
         Candidate P99 adds the queue wait to the run time of a request at the
-        99th percentile of length, which equals T when every request is alike. The plan minimizes replicas
-        across admitted batch sizes, preferring the larger batch on ties.
+        99th percentile of length, which equals T when every request is alike. That run
+        time assumes a batch in which every request is as long, so it is an upper estimate; such
+        a batch need not fit in memory. The plan minimizes replicas across admitted batch
+        sizes, preferring the larger batch on ties.
 
         Assumptions: identical replicas, continuous batching, replies of one length, prompts of
         capped exponential length,
@@ -1505,7 +1507,7 @@ class TailLatencyModel(ForwardModel):
             p50_w = p50_w * kingman_factor
             p99_w = p99_w * kingman_factor
 
-        is_stable = not at_most(1.0, rho)
+        is_stable = exceeds(1.0, rho)
 
         # Rule of thumb: a P99 wait beyond five service times is a service in trouble.
         slo_threshold = service_latency_ms * 5

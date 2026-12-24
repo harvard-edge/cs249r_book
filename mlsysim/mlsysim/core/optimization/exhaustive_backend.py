@@ -98,9 +98,8 @@ class ExhaustiveBackend(OptimizerProtocol):
         the minimum over the continuous domain, and constraints must be encoded
         in the objective by the caller.
 
-        The first minimum wins a tie. With a finite minimum the search ignores NaNs. If costs
-        contain only NaNs and positive infinity, the selected cost can be NaN. An all-NaN grid
-        returns the first point as infeasible.
+        The first minimum wins a tie. A NaN cost counts as infinite, so a grid without a finite
+        cost returns its first point as infeasible.
 
         Examples
         --------
@@ -118,7 +117,7 @@ class ExhaustiveBackend(OptimizerProtocol):
             lo, hi = self.ranges[0]
             grid = np.linspace(lo, hi, self.grid_size)
             values = np.array([self.objective_fn(np.array([x])) for x in grid], dtype=float)
-            best_idx = 0 if bool(np.all(np.isnan(values))) else int(np.nanargmin(values))
+            best_idx = int(np.argmin(np.where(np.isnan(values), np.inf, values)))
             best_val = float(grid[best_idx])
             optimal_obj = float(values[best_idx])
         else:
@@ -126,7 +125,7 @@ class ExhaustiveBackend(OptimizerProtocol):
             mesh = np.meshgrid(*axes, indexing="ij")
             flat_points = np.column_stack([m.ravel() for m in mesh])
             values = np.array([self.objective_fn(pt) for pt in flat_points], dtype=float)
-            best_idx = 0 if bool(np.all(np.isnan(values))) else int(np.nanargmin(values))
+            best_idx = int(np.argmin(np.where(np.isnan(values), np.inf, values)))
             best_val = [float(v) for v in flat_points[best_idx]]
             optimal_obj = float(values[best_idx])
 

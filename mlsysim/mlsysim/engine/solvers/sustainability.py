@@ -830,7 +830,9 @@ class DutyCycledPowerModel(ForwardModel):
         contributions = {k: (p * duty_cycles[k]).to("uW") for k, p in powers.items()}
         avg = sum(contributions.values(), 0 * contributions[next(iter(contributions))])
         return DutyCycledPowerResult(
-            contributions=contributions, average_power=avg.to("uW"), reduction=_ratio(reference_power, avg)
+            contributions=contributions, average_power=avg.to("uW"),
+            # Stages that never run draw nothing.
+            reduction=_ratio(reference_power, avg) if avg.magnitude else float("inf"),
         )
 
 

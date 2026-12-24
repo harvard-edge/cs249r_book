@@ -54,7 +54,7 @@ from ...physics.policy_gradient import (
     calc_ratio_clip_room,
 )
 from ...physics.serving import calc_littles_law_occupancy
-from mlsysim.core._rounding import at_most
+from mlsysim.core._rounding import exceeds
 
 
 def _ratio(a, b) -> float:
@@ -643,7 +643,7 @@ class RatioClipModel(ForwardModel):
         True
         """
         ceiling, rise = calc_ratio_clip_room(probability, epsilon)
-        return RatioClipResult(ceiling=ceiling, rise=rise, binds=not at_most(1.0, ceiling))
+        return RatioClipResult(ceiling=ceiling, rise=rise, binds=exceeds(1.0, ceiling))
 
 
 class RolloutSlotCycleModel(ForwardModel):

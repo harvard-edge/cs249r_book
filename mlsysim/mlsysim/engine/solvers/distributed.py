@@ -709,9 +709,9 @@ class DistributedModel(ForwardModel):
                 f"step latency {step_latency_total.to('ms'):~P}."
             )
         ]
-        if ep_size > 1 and moe_routing_imbalance_factor > 1.0:
+        if ep_size > 1 and hidden_dim and experts_hit > top_k:
             constraint_trace.append(
-                f"MoE Routing: expert-parallel traffic inflated by {moe_routing_imbalance_factor:.2f}x for hot-expert imbalance."
+                f"MoE Routing: expert-parallel traffic inflated by {experts_hit / top_k:.2f}x for hot-expert imbalance."
             )
 
         return DistributedResult(

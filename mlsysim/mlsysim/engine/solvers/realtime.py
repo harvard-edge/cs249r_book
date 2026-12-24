@@ -39,7 +39,7 @@ from ...physics.robotics.control import (
 )
 from .base import ForwardModel
 from .embodied import StoppingBudgetModel
-from mlsysim.core._rounding import at_most, ceil_count, floor_count
+from mlsysim.core._rounding import at_most, ceil_count, exceeds, floor_count
 
 _MS = ureg.millisecond
 _US = ureg.microsecond
@@ -526,7 +526,7 @@ class LeaseBudgetModel(ForwardModel):
             lease_floor=floor, lease_ceiling=lease_ceiling,
             lease_ceiling_after_age=(lease_ceiling - observation_age).to(_MS),
             lease_ceiling_at_admission=at_admission,
-            fits=not at_most(lease, floor) and in_time,
+            fits=exceeds(lease, floor) and in_time,
             stall_last_admission=last, stall_lease_expiry=(last + lease).to(_MS),
             stall_brake_onset=(last + to_onset).to(_MS),
             renewal_lateness_limit=(lease - renewal_period).to(_MS),

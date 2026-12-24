@@ -1087,16 +1087,16 @@ class KingmanQueueModel(ForwardModel):
         v = (arrival_scv + service_scv) / 2
         wait_low = calc_kingman_wait_ratio(low, arrival_scv, service_scv) * service
         wait_high = calc_kingman_wait_ratio(high, arrival_scv, service_scv) * service
-        # Compare load factors even when zero variability makes both waits zero.
         return KingmanQueueResult(
             variability=v,
             wait_low=wait_low,
             wait_high=wait_high,
             holding_low=wait_low.to("second").magnitude * holding_rate,
             holding_high=wait_high.to("second").magnitude * holding_rate,
-            wait_ratio=calc_kingman_wait_ratio(high, 1, 1) / calc_kingman_wait_ratio(low, 1, 1),
+            # Without variability nobody waits, so the two waits have no ratio.
+            wait_ratio=calc_kingman_wait_ratio(high, 1, 1) / calc_kingman_wait_ratio(low, 1, 1) if v > 0 else None,
             throughput_gain=high / low - 1,
-            unit_wait_utilization=1 / (1 + v),
+            unit_wait_utilization=1 / (1 + v) if v > 0 else None,
         )
 
 
@@ -1339,6 +1339,8 @@ class ConservedBudgetModel(ForwardModel):
         r_after = r_deleg - b_first
         f_after = f_deleg + refund
         free_at_stop = b_second - e_second - pending
+        if refund < 0 or free_at_stop < 0:
+            raise ValueError("a child has settled or reserved more than its allocation")
         apparent = b_second - e_second
         applied: Dict[str, int] = {}
         settled_second = e_second

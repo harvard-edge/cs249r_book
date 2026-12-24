@@ -479,10 +479,10 @@ def test_edges_that_used_to_crash():
     from mlsysim.solvers import KingmanQueueModel, PrunedSearchTreeModel
 
     assert calc_membership_tpr_ceiling(0.5, 1000) == 1.0
-    # Regular arrivals and equal jobs: nobody waits, and load still sets the ratio (3 / 1).
+    # Regular arrivals and equal jobs: nobody waits, so the two waits have no ratio.
     queue = KingmanQueueModel().solve(Q_("1 s"), 0.0, 0.0, 0.5, 0.75, 1.0)
     assert queue.wait_high.m_as("s") == 0
-    assert queue.wait_ratio == pytest.approx(3.0)
+    assert queue.wait_ratio is None
     with pytest.raises(ValueError, match="depth"):
         PrunedSearchTreeModel().solve(2, 0.5, 0)
 

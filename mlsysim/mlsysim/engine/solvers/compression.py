@@ -191,6 +191,7 @@ class CompressionModel(ForwardModel):
         inference_speedup = 1.0
         reported_delta = float(accuracy_delta)
 
+        rate_note = None
         if method == "quantization":
             effective_bits = float(target_bitwidth) + (
                 float(scale_bits) / float(group_size) if group_size is not None else 0.0
@@ -200,20 +201,29 @@ class CompressionModel(ForwardModel):
             # Speedup is the ratio of the two weight-only Roofline times, so it
             # follows bandwidth until the compute ceiling takes over.
             graph = model.lower(baseline_bytes)
-            target_key = f"int{target_bitwidth}" if target_bitwidth <= 8 else f"fp{target_bitwidth}"
+            target_key = self._format_key(target_bitwidth)
 
-            def roofline_time(precision_key, weight_bytes):
+            def peak_rate(precision_key):
                 # A format the device does not list computes at its headline rate.
                 try:
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
-                        rate = hardware.peak_for_precision(precision_key)
+                        return hardware.peak_for_precision(precision_key)
                 except ValueError:
-                    rate = hardware.compute.peak_flops
-                compute = graph.total_ops / rate
+                    return hardware.compute.peak_flops
+
+            def roofline_time(precision_key, weight_bytes):
+                compute = graph.total_ops / peak_rate(precision_key)
                 read = weight_bytes * graph.weight_passes / hardware.memory.bandwidth
                 return max(compute.m_as("second"), read.m_as("second"))
 
+            try:
+                hardware.registered_rate(target_key)
+            except ValueError:
+                rate_note = (
+                    f"Compute rate: {hardware.name} registers no {target_key} rate, so the speedup "
+                    f"assumes {peak_rate(target_key).to('TFLOPs/s'):~.4g}."
+                )
             inference_speedup = roofline_time(baseline_precision, graph.weight_bytes) / roofline_time(
                 target_key, graph.weight_bytes / compression_ratio
             )
@@ -234,12 +244,16 @@ class CompressionModel(ForwardModel):
         else:  # distillation: the caller supplies the student as its own workload
             compression_ratio = 1.0
 
-        curve_fields = {}
+        trace = []
         if accuracy_curve is not None:
             if accuracy_delta != 0.0:
                 raise ValueError("pass either accuracy_delta or accuracy_curve, not both")
             reported_delta, accuracy_trace = self._curve_delta(accuracy_curve, method, target_bitwidth, sparsity)
-            curve_fields["constraint_trace"] = accuracy_trace
+            trace += accuracy_trace
+
+        if rate_note:
+            trace.append(rate_note)
+        traced = {"constraint_trace": trace} if trace else {}
 
         compressed_size = original_size / compression_ratio
 
@@ -251,7 +265,7 @@ class CompressionModel(ForwardModel):
             estimated_accuracy_delta=reported_delta,
             memory_savings_pct=(1.0 - 1.0 / compression_ratio) * 100,
             inference_speedup=inference_speedup,
-            **curve_fields,
+            **traced,
         )
 
     def candidate(
@@ -607,12 +621,10 @@ class CompressionModel(ForwardModel):
                 # An explicit format list takes precedence over inferred support.
                 # Match the naming convention used in candidate labels.
                 names = {s.lower() for s in supported}
-                kind = "fp" if target_bitwidth >= 16 else "int"
-                return f"{kind}{target_bitwidth}" in names
+                return CompressionModel._format_key(target_bitwidth) in names
             if target_bitwidth >= 16:
                 return True
-            precision_key = f"int{target_bitwidth}" if target_bitwidth <= 8 else f"fp{target_bitwidth}"
-            return precision_key in precision_flops
+            return CompressionModel._format_key(target_bitwidth) in precision_flops
         if method == "pruning":
             if sparsity_type == "structured":
                 return True
@@ -620,6 +632,10 @@ class CompressionModel(ForwardModel):
                 return any(p in {"int8", "fp8", "tf32"} or p.endswith("_sparse") for p in precision_flops)
             return False
         return True
+
+    @staticmethod
+    def _format_key(bits: int) -> str:
+        return f"{'fp' if bits >= 16 else 'int'}{bits}"
 
     @staticmethod
     def _candidate_label(
@@ -630,7 +646,7 @@ class CompressionModel(ForwardModel):
             groups = f", groups of {group_size}" if group_size else ""
             if group_size and scale_bits != 16:
                 groups += f" with {scale_bits}-bit scales"
-            return f"{'FP' if target_bitwidth >= 16 else 'INT'}{target_bitwidth} quantization{groups}"
+            return f"{CompressionModel._format_key(target_bitwidth).upper()} quantization{groups}"
         if method == "pruning":
             return f"{sparsity_type} pruning {sparsity:.0%}"
         return method.replace("_", " ").title()

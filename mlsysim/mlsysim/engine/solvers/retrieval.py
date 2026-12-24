@@ -27,6 +27,7 @@ from ..results import (
     StorageAmplificationResult,
 )
 from .base import ForwardModel
+from ...core._rounding import ceil_count
 from ...core.units import KB, byte, flop, millisecond, microsecond, second
 from ...physics.context import calc_observation_budget
 from ...physics.retrieval import (
@@ -426,6 +427,8 @@ class AnnFootprintModel(ForwardModel):
         >>> result.graph_total > result.raw > result.codes
         True
         """
+        if centroids > 256 ** (code_bytes.m_as(byte) if hasattr(code_bytes, "m_as") else code_bytes):
+            raise ValueError(f"{centroids} centroids need more than {code_bytes} per code")
         raw = vectors * dimension * bytes_per_value
         graph = vectors * links_per_node * link_bytes
         codes = vectors * subvectors * code_bytes
@@ -758,7 +761,8 @@ class StorageAmplificationModel(ForwardModel):
         links = chunks * links_per_node * link_bytes
         aux_a = postings + graph
         aux_b = postings + vectors + links
-        edited_chunks = edited_files * tokens_per_file // passage_tokens
+        # An edit that ends inside a passage embeds the whole passage again.
+        edited_chunks = ceil_count(edited_files * tokens_per_file / passage_tokens)
         t_a = ((edited_files / lexical_rate + edited_files / parse_rate) * second).to(millisecond)
         t_b = ((edited_files / lexical_rate + edited_chunks / embed_rate) * second).to(millisecond)
         return StorageAmplificationResult(

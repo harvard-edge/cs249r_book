@@ -22,7 +22,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from .base import BaseScenario
 from .reliability import AccuracyDecayScenario
-from mlsysim.core._rounding import at_most, ceil_count
+from mlsysim.core._rounding import at_most, ceil_count, exceeds
 
 
 class ConfidenceRegimesScenario(BaseScenario):
@@ -435,14 +435,14 @@ class KsDriftScenario(BaseScenario):
         Equation: Flag when the observed gap exceeds the critical value beyond rounding
         tolerance.
         """
-        return not at_most(self.observed_statistic, self.critical_value)
+        return exceeds(self.observed_statistic, self.critical_value)
 
     def flags_statistic(self, statistic: float) -> bool:
         """Whether a proposed gap crosses the statistical threshold.
 
         Equation: Apply the same strict threshold to the proposed gap.
         """
-        return not at_most(statistic, self.critical_value)
+        return exceeds(statistic, self.critical_value)
 
 
 class BinShareShiftScenario(BaseScenario):
@@ -4059,7 +4059,7 @@ class SubgroupEvaluationBudgetScenario(BaseScenario):
         """
         from ...physics.fairness import calc_gap_samples_per_group
 
-        return calc_gap_samples_per_group(self.rate, half_width or self.gap_half_width, self.z)
+        return calc_gap_samples_per_group(self.rate, self.gap_half_width if half_width is None else half_width, self.z)
 
     def gap_half_width_at(self, n_per_group: int) -> float:
         """Margin of error on the rate difference for a given count per group.
@@ -4294,7 +4294,7 @@ class BiasFeedbackScenario(BaseScenario):
         """
         from ...physics.fairness import calc_feedback_disparity
 
-        return calc_feedback_disparity(self.launch_gap, factor or self.factor, cycles)
+        return calc_feedback_disparity(self.launch_gap, self.factor if factor is None else factor, cycles)
 
     @property
     def gap_at_breach(self) -> float:

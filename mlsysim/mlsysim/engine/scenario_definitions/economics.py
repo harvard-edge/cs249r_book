@@ -742,14 +742,17 @@ class OperationalLoadScenario(BaseScenario):
 
     @property
     def crossing_models(self) -> int:
-        """First model count at capacity, or the first count if none qualifies.
+        """First model count whose work reaches the team's capacity.
 
-        Equation: smallest n with total work at least team capacity, assuming a crossing.
+        Equation: smallest n with total work at least team capacity. Raises if no count reaches it.
         """
         import numpy as _np
 
         n = self.model_counts()
-        return int(n[int(_np.argmax(self.total(n) >= self.team_capacity))])
+        full = self.total(n) >= self.team_capacity
+        if not _np.any(full):
+            raise ValueError("no model count in the scenario reaches the team's capacity")
+        return int(n[int(_np.argmax(full))])
 
 
 class FeatureHistoryScenario(BaseScenario):

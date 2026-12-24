@@ -17,7 +17,7 @@ from ...core.units import Q_
 from ...core.types import Quantity
 from ...hardware.types import HardwareNode
 from .base import ForwardModel
-from mlsysim.core._rounding import at_most
+from mlsysim.core._rounding import exceeds
 
 class DataModel(ForwardModel):
     """
@@ -109,7 +109,7 @@ class DataModel(ForwardModel):
 
         # This ratio measures load on the link. It can exceed capacity.
         utilization = (demand_bw / supply_bw).magnitude if supply_bw.magnitude > 0 else float('inf')
-        is_stalled = not at_most(utilization, 1.0)
+        is_stalled = exceeds(utilization, 1.0)
 
         return DataResult(
             is_stalled=is_stalled,

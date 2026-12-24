@@ -179,10 +179,13 @@ These corrections change results.
 - `CheckpointModel` caps the stall at the whole interval.
 - `SeriesFailureModel` warns when a job leaves much of a node unused, because it then
   understates the risk from parts that a node shares.
+- `CompressionModel` notes in `constraint_trace` when the device registers no rate
+  for the target format.
 - `CompressionModel` rejects pruning every weight. It reported 100x at sparsity 1 and
   1000x at 0.999.
 - `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
   sweep labels name the quantization group size.
+- L4 has TF32, FP8, and INT8 rates; those requests used to return the FP16 rate.
 - H100 PCIe has FP8 and INT8 rates; both used to return the FP16 rate.
 
 **Networks and distributed training**
@@ -243,6 +246,9 @@ These corrections change results.
 - `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
   probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
   `calc_pass_pow_k_unbiased` reject impossible counts.
+- `KingmanQueueModel` reports no wait ratio when nobody waits.
+- `FailureTriageModel` breaks equal remainders in the order given.
+- A missing value (NaN) no longer counts as over a limit in drift and clearance checks.
 - `calc_first_horizon_below` no longer returns the step that only equals the threshold.
 - `KingmanQueueModel` accepts a queue without variability, `PrunedSearchTreeModel`
   rejects a depth of zero with a clear message, `calc_membership_tpr_ceiling` accepts
@@ -254,6 +260,12 @@ These corrections change results.
 
 **Inputs, units, and errors**
 
+- Zero speed, no retries, a perfect check, and stages that never run return results
+  instead of a division error.
+- `StorageAmplificationModel` counts a partly edited passage as edited, `BisectionModel`
+  rejects oversubscription below one, `AnnFootprintModel` rejects more centroids than a
+  code can name, and `ConservedBudgetModel` rejects a child that overspends.
+- Grid search never selects a point whose cost is NaN.
 - `DSE` converts each metric to one unit before ranking.
 - YAML files reject integers such as `01024`, which YAML reads as octal.
 - `EconomicsModel` and `CheckpointModel` warn when a price or a storage rate
