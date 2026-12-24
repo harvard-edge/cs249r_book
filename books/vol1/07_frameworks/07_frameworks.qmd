@@ -203,13 +203,13 @@ The third layer automated gradient computation. NumPy users still derived and co
 
 The fourth layer automated kernel construction. With one tuned kernel per operation, speeding up a chain of small operations still meant writing a combined kernel by hand. Graph compilers such as Accelerated Linear Algebra (XLA) and TorchInductor take over that work by compiling a captured region of the program into kernels fused for the target device.
 
-[^fn-blas-routine-acceleration]: **BLAS (basic linear algebra subprograms)**\index{BLAS!performance foundation}: The 1979 API specification at the bottom layer of the stack; it fixed a set of Fortran-callable vector operations and separated the public routine names from the machine-specific implementation beneath them. Every framework above it inherits the same division: call a standard linear-algebra routine from any language and let a tuned vendor library target the processor. On NVIDIA GPUs, the tuned path for general matrix multiply (GEMM), a Level 3 routine added in 1990, is cuBLAS [@nvidia_cublas].
+[^fn-blas-routine-acceleration]: **BLAS (basic linear algebra subprograms)**\index{BLAS!performance foundation}: The 1979 API specification at the bottom layer of the stack; it fixed a set of Fortran-callable vector operations and separated the public routine names from the machine-specific implementation beneath them. Every framework above it inherits the same division: call a standard linear-algebra routine from any language and let a tuned vendor library target the processor. On NVIDIA GPUs, the tuned path for general matrix multiply (GEMM), a Level 3 routine described in the 1990 specification, is cuBLAS [@nvidia_cublas].
 
-[^fn-gemm-hardware-utilization]: **GEMM**\index{GEMM!hardware utilization}: The matrix-matrix primitive behind `C = A @ B`. Hardware vendors hand-tune GEMM for their specific chips because dense layers, attention projections, and convolution lowering all rely on matrix multiplication, making this one routine a performance floor for many frameworks above it in the stack. Its high arithmetic intensity makes GEMM the operation most able to approach peak compute throughput, while small or misaligned shapes often fall back to much lower utilization.
+[^fn-gemm-hardware-utilization]: **GEMM**\index{GEMM!hardware utilization}: The matrix-matrix primitive behind `C = A @ B`. Hardware vendors hand-tune GEMM for their specific chips because dense layers, attention projections, and convolution lowering all rely on matrix multiplication, making the speed of this one routine a foundation for the performance of many frameworks above it in the stack. Its high arithmetic intensity makes GEMM the operation most able to approach peak compute throughput, while small or misaligned shapes often fall back to much lower utilization.
 
-[^fn-numpy-array-abstraction]: **NumPy (numerical Python)**\index{NumPy!framework lineage}: In 2005, Travis Oliphant unified two competing Python array libraries (Numeric and Numarray) into a single BLAS-backed package. Its pattern of writing logic in Python and executing loops in compiled code became the design template for ML frameworks: PyTorch tensors and TensorFlow arrays extend the same $\TensorAxisCount$-dimensional array abstraction to GPUs.
+[^fn-numpy-array-abstraction]: **NumPy (numerical Python)**\index{NumPy!framework lineage}: In 2005, Travis Oliphant unified two competing Python array libraries (Numeric and Numarray) into a single BLAS-backed package. PyTorch tensors and TensorFlow arrays extend the same $\TensorAxisCount$-dimensional array abstraction to GPUs.
 
-[^fn-theano-framework-origin]: **Theano**\index{Theano!computational graph origin}: Developed at the Montreal Institute for Learning Algorithms (MILA) under Yoshua Bengio starting in 2007, Theano was an early and influential Python framework that compiled symbolic mathematical expressions into optimized CPU and GPU code via computational graphs [@bergstra2010; @al2016theano]. It demonstrated that a Python-defined computation graph could be compiled for GPU execution without requiring the researcher to write CUDA code. Mila ended active development of Theano in 2017 [@milaTheanoDevelopment].
+[^fn-theano-framework-origin]: **Theano**\index{Theano!computational graph origin}: Developed starting in 2007 in Yoshua Bengio's laboratory at the Université de Montréal, later known as the Montreal Institute for Learning Algorithms (MILA), Theano was an early and influential Python framework that compiled symbolic mathematical expressions into optimized CPU and GPU code via computational graphs [@bergstra2010; @al2016theano]. It demonstrated that a Python-defined computation graph could be compiled for GPU execution without requiring the researcher to write CUDA code. Mila ended active development of Theano in 2017 [@milaTheanoDevelopment].
 
 Across that history (@fig-mlfm-timeline), the milestones run from BLAS and LAPACK routines through NumPy vectorization to symbolic graph capture in Theano and TensorFlow, dynamic graphs in PyTorch, and functional transformations in JAX. Each generation preserved the vendor-tuned kernel layer beneath it while raising the level of abstraction at which engineers express and differentiate models.
 
@@ -576,7 +576,45 @@ This graph representation is more than a visualization; it is the data structure
 
 ### The memory wall and kernel fusion {#sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8}
 
-That isolation is costly whenever an unoptimized runtime evaluates a sequence of memory-bound operations such as $\text{LayerNorm} \to \text{Dropout} \to \text{ReLU}$ as three separate GPU kernels. Dropout and ReLU are purely element-wise; LayerNorm also computes a mean and variance across each row, but in the idealized count, like the other two, it reads each element once and writes each result once. The first kernel reads inputs from off-chip high-bandwidth memory (HBM) and writes intermediate results back to HBM, the second reads those results and writes back again, and the third reads them a final time. Shuttling intermediate tensors across the external memory bus three times dwarfs the arithmetic time and leaves compute units idle.
+That isolation is costly whenever an unoptimized runtime evaluates a sequence of memory-bound operations such as $\text{LayerNorm} \to \text{Dropout} \to \text{ReLU}$ as three separate GPU kernels. Dropout and ReLU are purely element-wise; LayerNorm also computes a mean and variance across each row, but in the idealized count, like the other two, it reads each element once and writes each result once. The first kernel reads inputs from off-chip high-bandwidth memory (HBM)[^fn-hbm-capacity-constraint] and writes intermediate results back to HBM, the second reads those results and writes back again, and the third reads them a final time. Shuttling intermediate tensors across the external memory bus three times dwarfs the arithmetic time and leaves compute units idle.
+
+```{python}
+#| echo: false
+#| label: hbm-capacity-footnote-anchor
+# ┌─────────────────────────────────────────────────────────────────────────────
+# │ HBM CAPACITY FOOTNOTE ANCHOR
+# ├─────────────────────────────────────────────────────────────────────────────
+# │ Context: HBM capacity footnote immediately below.
+# │
+# │ Goal: Keep the H100 HBM capacity and bandwidth local to the first use of HBM.
+# │ Show: H100 HBM capacity and bandwidth as hardware-memory prose anchors.
+# │ How: Read the H100 memory constants and format them for prose.
+# │
+# └─────────────────────────────────────────────────────────────────────────────
+
+from mlsysim import GiB, Hardware, TB, second
+from mlsysim.fmt import check, fmt_bandwidth, fmt_memory_capacity
+
+class HbmCapacityFootnote:
+    """H100 HBM3 capacity and bandwidth for the HBM footnote."""
+
+    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
+    h100_mem = Hardware.Cloud.H100.memory.capacity
+    h100_bw = Hardware.Cloud.H100.memory.bandwidth
+
+    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
+    # Direct hardware-constant lookup.
+
+    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
+    check(h100_mem.to(GiB).magnitude == 80, f"Footnote says 80 GB on the H100, got {h100_mem}.")
+    check(3.3 < h100_bw.to(TB / second).magnitude < 3.4, f"Footnote says 3.35 TB/s, got {h100_bw}.")
+
+    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
+    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
+    h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
+```
+
+[^fn-hbm-capacity-constraint]: **HBM (high bandwidth memory)**\index{HBM!capacity constraint}: Provides `{python} HbmCapacityFootnote.h100_bw_tb_per_s_str` on the H100, making it the main off-chip source of data for accelerator arithmetic; HBM bandwidth, together with each operation's arithmetic intensity and the peak compute rate, determines whether the operation is memory bound or compute bound, and its `{python} HbmCapacityFootnote.h100_mem_gb_str` capacity\index{H100!HBM capacity} sets the hard ceiling on total live training state. Weights, activations, gradients, optimizer state, and temporary workspace must fit during execution. When they do not, the framework must resort to offloading, selective recomputation, or placement across devices, each adding complexity to what the programmer perceives as a single `loss.backward()` call.
 
 This bottleneck stems from the memory wall\index{Memory wall!execution strategy impact}\index{Memory wall!framework execution}, the widening gap between compute growth and memory-bandwidth growth that @eq-memory-wall quantifies. An accelerator performs arithmetic far faster than it fetches operands from off-chip memory. Most individual operation types in a neural network (activations, normalizations, and other element-wise operations) are therefore memory bound\index{Memory-bound!operation classification}, limited by data movement, whereas the large matrix multiplications that dominate total arithmetic can be compute bound\index{Compute-bound!operation classification}, limited by arithmetic throughput. @Sec-hardware-acceleration-roofline-model-42ff formalizes the boundary between the two regimes, both of which trace back to the memory hierarchy, where on-chip storage (registers and SRAM scratchpads) is fast but small while off-chip HBM is large but far slower to reach.
 
@@ -627,7 +665,7 @@ Attention kernels[^fn-flashattention-fusion-fw] use the same principle at larger
 ↪ The on-chip limits that decide which intermediates a fused kernel can keep on a specific accelerator are developed in @sec-hardware-acceleration-kernel-fusion-7faf.
 :::
 
-[^fn-flashattention-fusion-fw]: **Fused attention kernel**\index{Attention mechanism!fused kernel}: A fused attention kernel combines the $\AttentionQueryMatrix\AttentionKeyMatrix^T$ product, softmax, and value-weighted output into one kernel. FlashAttention\index{FlashAttention!framework fusion example}, introduced in @sec-network-architectures-memory-requirements-72c3, is the canonical named example. The framework lesson is broader than the specific algorithm: fusion can shift an operation's position on the Roofline Model from bandwidth-limited toward throughput-limited execution by reducing round-trips through external memory.
+[^fn-flashattention-fusion-fw]: **Fused attention kernel**\index{Attention mechanism!fused kernel}: A fused attention kernel combines the $\AttentionQueryMatrix\AttentionKeyMatrix^T$ product, softmax, and value-weighted output into one kernel. FlashAttention\index{FlashAttention!framework fusion example}, introduced in @sec-network-architectures-memory-requirements-72c3, is the canonical named example. The framework lesson is broader than the specific algorithm: fusion can shift an operation from memory-bound toward compute-bound execution by reducing round-trips through external memory.
 
 Framework compilers can fuse only operations that are visible to them simultaneously. When an eager runtime dispatches operations individually\index{Eager execution!optimization limitations}, each kernel launch executes in isolation, concealing cross-operation fusion and buffer-reuse opportunities. Capturing a broader region of computation into a deferred graph\index{Graph execution!optimization advantages} removes that isolation: the compiler can examine an entire sequence of dependencies, establish intermediate tensor lifetimes, and fuse compatible operations before dispatching work to the accelerator.
 
@@ -1159,7 +1197,7 @@ Because the framework has the complete graph before execution, it can perform ah
 
 These optimizations map directly to iron law terms: kernel fusion can reduce $\DataVolume$ by avoiding intermediate memory writes, constant folding reduces repeated work, planned allocation can reduce runtime overhead, and dead code elimination removes work and associated data movement when unused computations are present. Compilers such as **XLA**\index{XLA!definition}\index{XLA!graph compilation}[^fn-xla-graph-compiler] [@GoogleXLA] extend this approach, compiling captured subgraphs into fused machine code specialized for target hardware.
 
-[^fn-dce-graph-optimization]: **Dead code elimination (DCE)**\index{Dead code elimination!graph optimization}: Removes graph nodes whose results do not affect observable outputs or side effects. In ML graphs, dead code arises from unused branches or post-transform artifacts; side-effect analysis ensures safe removal to prevent execution of dead operations and reduce kernel launch overhead.
+[^fn-dce-graph-optimization]: **Dead code elimination (DCE)**\index{Dead code elimination!graph optimization}: Removes graph nodes whose results do not affect observable outputs or side effects. In ML graphs, dead code arises from unused branches or from earlier graph transformations. An operation whose return value is unused must still remain if it has a side effect, such as updating a running statistic, and removing truly dead operations avoids needless kernel launches.
 
 [^fn-xla-graph-compiler]: **XLA (accelerated linear algebra)**\index{XLA!compilation speedup}: XLA fuses subgraphs, specializes layouts, and lowers high-level operations into backend-specific code, so its fusion attacks both launch overhead $(\Latency)$ and intermediate memory writes $(\DataVolume)$. Its speedup is therefore not a fixed multiplier. Large GEMM-heavy regions may already be compute bound, while chains of small elementwise operations benefit more because fusion removes repeated trips through external memory, so gains depend on graph structure, backend support, and input-shape stability.
 
@@ -1585,7 +1623,7 @@ Graph-capture compilers such as PyTorch 2.0's `torch.compile`[^fn-torch-compile-
 
 [^fn-torch-compile-hybrid]: **`torch.compile`**\index{torch.compile!hybrid execution}: PyTorch's capture front end analyzes Python bytecode as each frame runs, rather than recording tensor operations alone. That vantage lets it keep capturing across Python control flow it can resolve from guarded values and insert a graph break where it cannot, which is why graph breaks rather than tracing errors are its characteristic failure mode.
 
-[^fn-cuda-dispatch-overhead]: **CUDA (compute unified device architecture)**\index{CUDA!dispatch overhead}: NVIDIA's parallel computing platform, released in 2007, serving as the foundational layer between high-level Python operations and GPU silicon; when PyTorch executes `torch.matmul(A, W)`, the call traverses the framework's dispatcher, selects a cuBLAS kernel, and launches it on the GPU. Each launch adds the `{python} FusionSpeedup.kernel_launch_only_us_str` kernel-launch share of the per-operation overhead on top of the framework's Python dispatch. For small operations, this dispatch overhead $(\Latency)$ can exceed useful compute time. Fusing compatible groups of operations then reduces launch count as well as intermediate memory traffic; capturing the graph alone does not imply a single kernel.
+[^fn-cuda-dispatch-overhead]: **CUDA (compute unified device architecture)**\index{CUDA!dispatch overhead}: NVIDIA's parallel computing platform, released in 2007, serving as the foundational layer between high-level Python operations and GPU silicon; when PyTorch executes `torch.matmul(A, W)`, the call traverses the framework's dispatcher, selects a cuBLAS kernel, and launches it on the GPU. Each launch adds the `{python} FusionSpeedup.kernel_launch_only_us_str` kernel-launch share of the per-operation overhead on top of the framework's Python dispatch. For small operations, this dispatch overhead $(\Latency)$ can exceed useful compute time. Capturing the graph alone does not imply a single kernel, so every launch that fusion cannot merge still pays this cost.
 
 The backends that compile those captured regions occupy different points on the flexibility-performance spectrum. A JIT\index{Just-in-time compilation} compiler compiles captured regions at runtime and pays warmup latency on the first pass. An **ahead-of-time (AOT)**\index{Ahead-of-time compilation} compiler instead compiles captured computation before deployment, shifting compilation out of the hot path and enabling a standalone runtime when the export target supports one. A general JIT backend, such as TorchInductor behind `torch.compile` or XLA, optimizes ordinary training and serving workloads with moderate compilation cost. A specialized ahead-of-time inference compiler, such as NVIDIA's TensorRT, can apply deeper fusion, precision lowering, and autotuning (empirically benchmarking candidate kernel schedules on the target chip) when the deployment target is fixed. An ahead-of-time mobile or embedded runtime, such as ExecuTorch or TensorFlow Lite (renamed LiteRT in 2024), removes even more flexibility to gain footprint and predictability. The same rule governs all of them: the narrower the target and the more stable the graph, the more optimization the compiler can safely perform.
 
@@ -2063,7 +2101,7 @@ Applying @eq-dispatch-overhead means comparing the software overhead $\HostSoftw
 
 The compilation continuum ends at the far edge\index{Edge deployment!TinyML frameworks}, where the limiting cost on a microcontroller is not each dispatch but the runtime itself, whose memory and latency footprint exceeds the device. While cloud frameworks such as PyTorch and TensorFlow 2.x prioritize flexibility through eager execution, TinyML\index{TinyML!micro-runtimes}[^fn-tinyml-aot-extreme] systems operating on microcontrollers (MCUs) with kilobytes of memory cannot afford the overhead of a Python interpreter or a fully dynamic runtime. A micro-runtime may still step through the model one operator at a time, yet it sits at the specialized end of the continuum because the operator list, the kernels linked into the binary, and the memory plan are all fixed before the device ships, leaving almost nothing to decide at run time.
 
-[^fn-tinyml-aot-extreme]: **TinyML**\index{TinyML!memory planning}: Systems designed for MCUs cannot afford a Python interpreter. Micro-runtimes instead use small C/C++ runtimes, fixed memory planning, and model-specific operators. TensorFlow Lite Micro remains interpreter-based: the application supplies a tensor arena whose buffers are planned and reused without heap allocation after setup. Predictable memory is mandatory because exceeding a 256 KB device budget can prevent initialization or inference.
+[^fn-tinyml-aot-extreme]: **TinyML**\index{TinyML!memory planning}: Systems designed for MCUs cannot afford a full Python interpreter. Micro-runtimes instead use small C/C++ runtimes, fixed memory planning, and model-specific operators. TensorFlow Lite Micro remains interpreter-based: the application supplies a tensor arena whose buffers are planned and reused without heap allocation after setup. Predictable memory is mandatory because exceeding a 256 KB device budget can prevent initialization or inference.
 
 ```{python}
 #| echo: false
@@ -2287,7 +2325,7 @@ Training requires the derivative of a scalar loss $\LossFunction$ with respect t
 
 [^fn-gradient-descent-memory]: **Gradients**\index{Gradient!memory footprint}: A gradient holds one value for every parameter it differentiates, so each weight tensor acquires a gradient tensor of the same shape. Computing gradients automatically therefore doubles the parameter-sized state before any optimizer runs, which is why training-memory accounts, such as the one in @sec-neural-computation-memory-training-vs-inference, list gradients as a full copy of the weights.
 
-[^fn-autodiff-reverse-mode]: **Reverse-mode AD**\index{Automatic differentiation!reverse mode}: Reverse mode's single backward pass has a concrete memory cost, because the operation-dependent values that derivative rules read must be retained until the backward traversal reaches them.
+[^fn-autodiff-reverse-mode]: **Reverse-mode AD**\index{Automatic differentiation!reverse mode}: Reverse mode's single backward pass has a concrete memory cost, because the operation-dependent values that derivative rules read must be retained until the backward traversal reaches them, unless the framework recomputes them.
 
 The systems engineering of differentiation extends the backpropagation algorithm. It addresses how frameworks represent computation graphs, manage memory for intermediate values, and orchestrate the backward pass efficiently across accelerators. The framework mechanizes the chain rule as large-scale systems bookkeeping: tracking operator dependencies, staging activation buffers, and dispatching backward kernels. The function in @lst-auto_diff_intro reduces the core idea to three elementary operations.
 
@@ -2763,7 +2801,7 @@ out = checkpoint(
 
 The second strategy is the kernel fusion\index{Kernel fusion!eliminating intermediate allocations} that the memory wall motivated in @sec-ml-frameworks-execution-strategy-matters-memory-wall-1ce8, applied here to the body of a layer. Rather than executing matrix multiplication, bias addition, and activation functions as separate kernels that serialize intermediate tensors to accelerator global memory (HBM), compilers fuse compatible operators into a single kernel that passes intermediate values through registers or on-chip shared memory. Fusion's capacity benefit is narrower than its traffic benefit. Temporaries that pass only between the fused operators are never allocated in HBM, so they add nothing to peak memory, while any value a backward rule reads must still be stored.[^fn-operation-fusion-bandwidth]
 
-[^fn-operation-fusion-bandwidth]: **Fusion and saved state**\index{Kernel fusion!backward-pass interaction}: Fusion removes the forward round-trip of an intermediate through HBM, but it does not remove the backward pass's need for that value. If a derivative rule reads a fused intermediate, such as the pre-activation whose sign forms the ReLU mask, the fused kernel must still write that value (or a compact mask) to memory, or the backward pass must recompute it. Fusion and checkpointing therefore interact, because the compiler decides which intermediates to materialize from what the backward graph will read.
+[^fn-operation-fusion-bandwidth]: **Fusion and saved state**\index{Kernel fusion!backward-pass interaction}: If a derivative rule reads a fused intermediate, such as the pre-activation whose sign forms the ReLU mask, the fused kernel must still write that value (or a compact mask) to memory, or the backward pass must recompute it. Fusion and checkpointing therefore interact, because the compiler decides which intermediates to materialize from what the backward graph will read.
 
 The backward pass itself relies on specialized hardware-optimized kernels. Rather than synthesizing backward passes from naive elementary operations, frameworks invoke tuned backward kernels (such as those of cuDNN, NVIDIA's library of neural network primitives) that optimize memory access strides and register usage on accelerator hardware [@chetlur2014cudnn]. Checkpointing and kernel fusion are what let large architectures train within physical accelerator memory limits without out-of-memory faults; the specialized backward kernels make the backward pass faster without reducing what it must store.
 
@@ -3071,7 +3109,7 @@ Whether a framework must rely on that runtime caching allocator or can pre-plan 
 
 The execution models of @sec-ml-frameworks-execution-problem-e1e1 dictate these designs. PyTorch\index{PyTorch!autograd implementation} [@paszke2019pytorch] builds its tape during forward execution, which grants unconstrained Python control flow and direct debugging but retains tape metadata and saved tensors until backward traversal completes. Early TensorFlow\index{TensorFlow!symbolic differentiation} [@abadi2016tensorflow] differentiated symbolically during graph construction, producing a fixed backward graph amenable to whole-graph dead-code elimination and memory reuse before execution. TensorFlow 2.x executes eagerly by default and compiles differentiation graphs through `tf.function` when throughput requires it [@tensorflowFunctionGuide]. JAX\index{JAX!transform-based AD}[^fn-jax-functional-transforms] [@frostig2018compiling] treats differentiation as a transformation that turns one function into its derivative function, which composes with vectorization (`jax.vmap()`) and compilation (`jax.jit()`) at the cost of requiring pure functions.
 
-[^fn-jax-functional-transforms]: **JAX**\index{JAX!composable transformations}: JAX exposes `grad`, `jit`, and `vmap` as transformations on functions; they can be composed when one transformation's outputs match what the next expects as inputs, but order matters: vectorizing gradients is not generally the same operation as differentiating a vector-valued result. Compilation can produce fused regions, library calls, and multiple kernels rather than one universal kernel. Transformed functions should be pure; Python side effects may occur during tracing but are not represented in the compiled program, while supported callbacks express intentional runtime effects.
+[^fn-jax-functional-transforms]: **JAX**\index{JAX!composable transformations}: JAX exposes `grad`, `jit`, and `vmap` as transformations on functions; they can be composed when one transformation's outputs match what the next expects as inputs, but order matters: vectorizing gradients is not generally the same operation as differentiating a vector-valued result.
 
 These implementation differences determine how much debugging visibility, compiler optimization, and deployment portability a team can expect from each framework. Each design also resolves a tension common to all of them. Backward rules need forward information, while device memory limits how much of it can be kept, so every framework must choose which activations to save, which operations to fuse, and how much recomputation to accept. Those choices decide which models can train on a given accelerator.
 
@@ -3181,7 +3219,9 @@ In the ResNet-50 workload from @sec-ml-frameworks-principle-2-memorycompute-trad
 
 #### What a tensor carries {#sec-ml-frameworks-tensors-1cb7}
 
-A kernel cannot run until it knows the shape, element type, layout, and device of the data it receives, and that data ranges from 1D sequences to 5D video. Every framework therefore describes data with one uniform descriptor, the **tensor**\index{Tensor!n-dimensional arrays}\index{Tensor!etymology}. Its small metadata header, which includes differentiation state, sits apart from the raw data pointer, so operators can dispatch the right kernel without copying the underlying buffer.
+A kernel cannot run until it knows the shape, element type, layout, and device of the data it receives, and that data ranges from 1D sequences to 5D video. Every framework therefore describes data with one uniform descriptor, the **tensor**\index{Tensor!n-dimensional arrays}\index{Tensor!etymology}.[^fn-tensor-hardware-contract] Its small metadata header, which includes differentiation state, sits apart from the raw data pointer, so operators can dispatch the right kernel without copying the underlying buffer.
+
+[^fn-tensor-hardware-contract]: **Tensor**\index{Tensor!metadata and storage}: In mathematics, tensors obey coordinate-transformation laws; ML frameworks use the term for any typed multidimensional array, with no requirement that its values obey such laws.
 
 ```{python}
 #| echo: false
@@ -3225,9 +3265,7 @@ class TensorFootprint:
     product_math = fmt_math(rf"{rows}{{\times}}{cols}{{\times}}{fmt_int(dtype_bytes.to('B').magnitude)}")
 ```
 
-Every computation in a neural network operates on this single structure,[^fn-tensor-hardware-contract] which formalizes the boundary between mathematical array semantics and hardware storage.
-
-[^fn-tensor-hardware-contract]: **Tensor**\index{Tensor!metadata and storage}: In mathematics, tensors obey coordinate-transformation laws; ML frameworks use the term more broadly. A transpose commonly creates a strided view, while reshape may return either a view or a copy depending on the layout. These storage semantics make layout relevant to kernel selection and data movement.
+Every computation in a neural network operates on this single structure, which formalizes the boundary between mathematical array semantics and hardware storage.
 
 ::: {#dfn-frameworks-tensor .callout-definition title="Tensor"}
 
@@ -4276,7 +4314,7 @@ Coordinating the `{python} ResNetModuleParams.resnet_params_m_str` parameters of
 
 Every major framework implements this through a module abstraction that packages parameter tensors, forward computation, and lifecycle hooks into a unified interface. PyTorch's `nn.Module`\index{Module abstraction!PyTorch nn.Module}[^fn-nn-module-composition] provides an instructive case study because its design patterns recur across frameworks. Keras uses similar layer abstractions [@chollet2018keras], JAX's Flax employs analogous module structures, and TensorFlow's functional API shares conceptual parallels. Three enduring design principles recur regardless of syntax or programming paradigm: automatic parameter discovery, mode-dependent behavior, and hierarchical composition with serialization.
 
-[^fn-nn-module-composition]: **nn.Module**\index{nn.Module!parameter management}: The pattern recurs across frameworks because the organizational problem is universal. `nn.Module` automatically registers any assigned submodule or parameter into a hierarchical tree, enabling a single `.to('cuda')` call to recursively place millions of parameters onto a GPU. Keras layers, JAX Flax modules, and TensorFlow's `tf.Module` all implement the same tree-walking pattern. Without it, managing model state would require manual bookkeeping that scales linearly with architectural depth, a cost that grows prohibitive for models with hundreds of layers.
+[^fn-nn-module-composition]: **nn.Module**\index{nn.Module!parameter management}: PyTorch registers a submodule assigned directly to a module attribute. Submodules stored only in an ordinary Python list escape that registration. A call to `.to('cuda')` can then leave their parameters on the CPU, and `.parameters()` can omit them from the optimizer. An `nn.ModuleList` registers its contents and preserves list-style access.
 
 ### Automatic parameter discovery {#sec-ml-frameworks-nn-module-parameter-discovery-4a91}
 
@@ -4612,46 +4650,8 @@ During the forward pass\index{Forward pass!kernel dispatch}, executing `h = torc
 1. Python dispatch\index{Python dispatch!overhead}: The Python interpreter invokes `torch.matmul`, which routes through PyTorch's C++ dispatcher to select the CUDA backend, incurring the Python-dispatch share of the per-operation overhead (about `{python} FusionSpeedup.python_dispatch_us_str` in this chapter's model) before issuing work to the device.
 2. Kernel selection\index{Kernel dispatch!BLAS kernel selection}: cuBLAS selects a GEMM kernel configured for dimensions `{python} TrainingStepDims.train_batch_str` $\times$ `{python} TrainingStepDims.train_input_str` $\times$ `{python} TrainingStepDims.train_hidden_str`, one that splits the matrix product into blocks sized to fit the accelerator's on-chip memory.
 3. Kernel launch: The host thread enqueues the launch descriptor into the GPU command stream, consuming driver launch latency while asynchronous execution allows host execution to proceed without blocking on completion.
-4. GPU execution: The streaming multiprocessors stream `W1` from HBM[^fn-hbm-capacity-constraint] through L2 cache into registers and the FP32 arithmetic units, evaluate the matrix product, and write the output activations back to HBM. Tensor Cores engage only when a reduced-precision matrix format is enabled, either a 16-bit data type or TF32 (TensorFloat-32, NVIDIA's `{python} FrameworkPrecision.tf32_bits_str`-bit format pairing FP32 range with FP16 mantissa precision).
+4. GPU execution: The streaming multiprocessors stream `W1` from HBM through L2 cache into registers and the FP32 arithmetic units, evaluate the matrix product, and write the output activations back to HBM. Tensor Cores engage only when a reduced-precision matrix format is enabled, either a 16-bit data type or TF32 (TensorFloat-32, NVIDIA's `{python} FrameworkPrecision.tf32_bits_str`-bit format pairing FP32 range with FP16 mantissa precision).
 5. Autograd recording: Concurrently on the host, PyTorch's autograd engine instantiates an `MmBackward` node on the dynamic tape, saving references to the device tensors needed for the requested gradients. Here the weight gradient requires `x`; no input gradient is requested.
-
-```{python}
-#| echo: false
-#| label: hbm-capacity-footnote-anchor
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ HBM CAPACITY FOOTNOTE ANCHOR
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: HBM capacity footnote immediately below.
-# │
-# │ Goal: Keep the H100 HBM capacity and bandwidth local to the training-step narrative.
-# │ Show: H100 HBM capacity and bandwidth as hardware-memory prose anchors.
-# │ How: Read the H100 memory constants and format them for prose.
-# │
-# └─────────────────────────────────────────────────────────────────────────────
-
-from mlsysim import GiB, Hardware, TB, second
-from mlsysim.fmt import check, fmt_bandwidth, fmt_memory_capacity
-
-class HbmCapacityFootnote:
-    """H100 HBM3 capacity and bandwidth for the training-step HBM footnote."""
-
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    h100_mem = Hardware.Cloud.H100.memory.capacity
-    h100_bw = Hardware.Cloud.H100.memory.bandwidth
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # Direct hardware-constant lookup.
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(h100_mem.to(GiB).magnitude == 80, f"Footnote says 80 GB on the H100, got {h100_mem}.")
-    check(3.3 < h100_bw.to(TB / second).magnitude < 3.4, f"Footnote says 3.35 TB/s, got {h100_bw}.")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    h100_mem_gb_str = fmt_memory_capacity(h100_mem, unit=GiB, precision=0, commas=False)
-    h100_bw_tb_per_s_str = fmt_bandwidth(h100_bw, unit=TB / second, precision=2, commas=False)
-```
-
-[^fn-hbm-capacity-constraint]: **HBM (high bandwidth memory)**\index{HBM!capacity constraint}: Provides `{python} HbmCapacityFootnote.h100_bw_tb_per_s_str` on the H100, making it the memory tier that most directly feeds accelerator arithmetic; HBM bandwidth determines whether operations are memory bound or compute bound, and its `{python} HbmCapacityFootnote.h100_mem_gb_str` capacity\index{H100!HBM capacity} sets the hard ceiling on total live training state. Weights, activations, gradients, optimizer state, and temporary workspace must fit during execution. When they do not, the framework must resort to offloading, selective recomputation, or placement across devices, each adding complexity to what the programmer perceives as a single `loss.backward()` call.
 
 The subsequent bias addition (`+ b1`) and activation (`torch.relu`) follow an identical eager path, with each operation dispatching a separate kernel, executing round-trips to HBM, and appending a node to the tape. By the time the forward pass reaches the loss function, the autograd graph holds a complete chain of backward functions and saved activation pointers ready for reverse traversal.
 
@@ -5158,9 +5158,13 @@ fast_batched_grad = jax.jit(batched_grad)
 
 :::
 
-This functional approach requires **pure functions**\index{Pure function!JAX} (no side effects) and **immutable data**\index{Immutable data!JAX} (arrays cannot be modified in place). These constraints are stricter than PyTorch's mutable object model, and they are what make the transformations safe. Because function outputs depend only on inputs, the compiler can reorder, fuse, and parallelize operations without changing results, and one transformation can be applied to the output of another.
+This functional approach requires **pure functions**\index{Pure function!JAX}[^fn-pure-function-jax] (no side effects) and **immutable data**\index{Immutable data!JAX} (arrays cannot be modified in place). These constraints are stricter than PyTorch's mutable object model, and they are what make the transformations safe. Because function outputs depend only on inputs, the compiler can reorder, fuse, and parallelize operations without changing results, and one transformation can be applied to the output of another.
 
-Each transformation does one job. `jax.grad`\index{JAX!gradient transformation} returns a gradient function; `jax.vmap`\index{JAX!automatic vectorization}\index{Vectorization!automatic batching} can vectorize a compatible function over mapped axes; and `jax.jit`\index{JAX!JIT compilation} can trace and compile a stable transformed function for a particular argument signature. Unlike an iterative Python loop that issues individual operations sequentially with repeated dispatch overhead, `jax.vmap` pushes the batch dimension directly into the underlying primitives, allowing compatible per-sample matrix-vector operations to become batched matrix-matrix multiplications (GEMM). The compiled program can contain multiple kernels and library calls. The same transformation style extends across devices, where `jax.shard_map`\index{JAX!device-parallel mapping} (the successor to the older `jax.pmap`) maps a function over a group of accelerators. These transformations compose according to their types and semantics, and different orders can compute different quantities.
+[^fn-pure-function-jax]: **Pure function**\index{Pure function!JIT requirement}: Returns outputs determined by its inputs without relying on untracked side effects; JAX transformations are designed for pure functions. Ordinary Python effects may run during tracing but are not represented in the compiled computation, and impure code can fail or behave unexpectedly. Runtime printing or external effects require supported mechanisms such as `jax.debug.print` or callbacks; random draws require explicitly managed keys.
+
+Each transformation does one job. `jax.grad`\index{JAX!gradient transformation} returns a gradient function; `jax.vmap`\index{JAX!automatic vectorization}\index{Vectorization!automatic batching} can vectorize a compatible function over mapped axes; and `jax.jit`\index{JAX!JIT compilation} can trace and compile a stable transformed function for a particular argument signature.[^fn-jit-compilation-tradeoff] Unlike an iterative Python loop that issues individual operations sequentially with repeated dispatch overhead, `jax.vmap` pushes the batch dimension directly into the underlying primitives, allowing compatible per-sample matrix-vector operations to become batched matrix-matrix multiplications (GEMM). The compiled program can contain multiple kernels and library calls. The same transformation style extends across devices, where `jax.shard_map`\index{JAX!device-parallel mapping} (the successor to the older `jax.pmap`) maps a function over a group of accelerators. These transformations compose according to their types and semantics, and different orders can compute different quantities.
+
+[^fn-jit-compilation-tradeoff]: **Just-in-time (JIT) compilation**\index{JIT compilation!shape specialization}: Traces a function for an argument signature and lowers it to backend-specific executable code; the first call pays tracing and compilation costs; compatible later calls can reuse the cached executable. New shapes, dtypes, devices, or static arguments may trigger another compilation. Both compilation time and cached-call overhead depend on the program, backend, and hardware.
 
 The same minimalist core delegates neural network abstractions to companion libraries (Flax and Equinox) and optimization to Optax. This separation reflects the functional philosophy: the core provides transformations, while libraries build conventional abstractions on top. The trade-off is that production readiness depends on both the transformation model and the maturity of the surrounding libraries, export paths, and operational tooling for the target environment.
 
@@ -5228,11 +5232,7 @@ params = {
 
 :::
 
-These three implementations solve the same mathematical problem, yet each reveals where its framework keeps state and when its computation graph comes into existence. PyTorch couples state and computation through class inheritance (`nn.Module`) and evaluates eagerly, building the graph as Python runs. Standard debuggers and control flow therefore work naturally, at the cost of hiding the full computation from an optimizer unless a graph-capture pass is invoked. TensorFlow and Keras also execute eagerly by default in TensorFlow 2, whereas structured models can be captured with `tf.function` and exported to supported deployment runtimes whenever operator coverage and target conversion allow. By contrast, JAX treats the model as a pure function[^fn-pure-function-jax] over immutable arrays with no internal object state. It turns `grad`, `vmap` (automatic vectorization), and `jit` (just-in-time compilation[^fn-jit-compilation-tradeoff]) into composable transformations on stateless functions, in exchange for explicit parameter passing.
-
-[^fn-jit-compilation-tradeoff]: **Just-in-time (JIT) compilation**\index{JIT compilation!shape specialization}: Traces a function for an argument signature and lowers it to backend-specific executable code; the first call pays tracing and compilation costs; compatible later calls can reuse the cached executable. New shapes, dtypes, devices, or static arguments may trigger another compilation. Both compilation time and cached-call overhead depend on the program, backend, and hardware.
-
-[^fn-pure-function-jax]: **Pure function**\index{Pure function!JIT requirement}: Returns outputs determined by its inputs without relying on untracked side effects; JAX transformations are designed for pure functions. Ordinary Python effects may run during tracing but are not represented in the compiled computation, and impure code can fail or behave unexpectedly. Runtime printing or external effects require supported mechanisms such as `jax.debug.print` or callbacks; random draws require explicitly managed keys.
+These three implementations solve the same mathematical problem, yet each reveals where its framework keeps state and when its computation graph comes into existence. PyTorch couples state and computation through class inheritance (`nn.Module`) and evaluates eagerly, building the graph as Python runs. Standard debuggers and control flow therefore work naturally, at the cost of hiding the full computation from an optimizer unless a graph-capture pass is invoked. TensorFlow and Keras also execute eagerly by default in TensorFlow 2, whereas structured models can be captured with `tf.function` and exported to supported deployment runtimes whenever operator coverage and target conversion allow. By contrast, JAX treats the model as a pure function over immutable arrays with no internal object state. It turns `grad`, `vmap` (automatic vectorization), and `jit` (just-in-time compilation) into composable transformations on stateless functions, in exchange for explicit parameter passing.
 
 No single design serves every goal at once, and the three short programs make the trade visible in source code rather than buried in compiler internals: where state lives, when the graph exists, and what the compiler is allowed to see. Each design trades what the compiler can see against how quickly a person can iterate. Graph capture and ahead-of-time compilation can reduce runtime overhead and intermediate data movement. Eager evaluation shortens the human iteration loop, which sits outside the iron-law runtime equation, at the cost of compiler visibility until a graph-capture path is used. Functional purity gives XLA more freedom to transform a stable traced program. Each philosophy also shapes code syntax, team workflows, debugging practices, and deployment pipelines, so migration costs grow with project-specific integrations and assumptions.
 
