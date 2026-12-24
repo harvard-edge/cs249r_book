@@ -87,7 +87,7 @@ def steps(stem, rows, **kw):
         bars_lines(out / f'{stem}_step{k}.svg', rows, step=k, **kw)
 def price_trend():
     rows = load_series('vol1/04_data_engineering/data/storage_price_per_tb.csv').entries
-    series = [('dram', 'DRAM', C['danger']), ('ssd', 'Solid-state drive', C['data']), ('hdd', 'Hard disk', C['memory'])]
+    series = [('dram', 'Main memory', C['danger']), ('ssd', 'Solid-state drive', C['data']), ('hdd', 'Hard disk', C['memory'])]
     for k in (1, 2):
         fig, ax = plt.subplots(figsize=(4.4, 3.1))
         label_y = {'dram': 10000.0, 'ssd': 150.0, 'hdd': 1.5}
@@ -100,7 +100,7 @@ def price_trend():
         a = 1.0 if k == 2 else 0.0
         ax.annotate('\\$88B per TB, 1956', xy=(first['year'], first['hdd']), xytext=(1957, 1000000.0), fontsize=11, fontweight='bold', color=C['memory'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1, alpha=a))
         ax.annotate('\\$10.6 per TB, 2023', xy=(last['year'], last['hdd']), xytext=(1980, 0.08), fontsize=11, fontweight='bold', color=C['memory'], alpha=a, arrowprops=dict(arrowstyle='-', color=C['memory'], lw=1, alpha=a))
-        ax.text(1956, 700.0, '2023: DRAM 42× SSD,\nSSD 2.4× hard disk', fontsize=11, fontweight='bold', color=C['text'], alpha=a, va='center')
+        ax.text(1956, 200.0, '2023: Main memory 42× SSD,\nSSD 2.4× hard disk', fontsize=11, fontweight='bold', color=C['text'], alpha=a, va='center', linespacing=1.4)
         ax.set_yscale('log')
         ax.set_xlim(1954, 2025)
         ax.set_ylim(0.01, 1e+17)

@@ -94,7 +94,7 @@
   \mlsysactivity{Predict}{2 min}
   \centering
   \safeimg[width=0.80\textwidth,height=3.9cm,keepaspectratio]{scoreboard_step1.pdf}\\[0.2cm]
-  {\normalsize Same model, same batch of 32, same arithmetic per update.}\\[0.2cm]
+  {\normalsize Same model, same batch of 32, same model FLOPs per update.}\\[0.2cm]
   {\large\choice{A}{8}\qquad\choice{B}{4}\qquad\choice{C}{2}\qquad\choice{D}{1}}
   \mlsyscredit{Model Training, Napkin Math 8.9 (FP32, standard attention, batch 32 of 1,024 tokens). The H100's 80 GB is 80 GiB, or 85.9 GB in the decimal units used for tensor sizes.}
   \note{%
@@ -163,7 +163,7 @@
   \mlsyscredit{Model Training, Fig.\ 9 (NVIDIA datasheets, dense rates). Photo: Zinskauf (CC BY-SA 4.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
-    Memory is one reason to leave FP32, and this chart gives a second. Each group of bars is one generation of NVIDIA accelerator, and each color is a number format. The axis is logarithmic, so equal steps up are equal multiples. On the H100, FP32 peaks at 67 TFLOP/s and the 16-bit formats peak at 989. A program that stays in FP32 therefore leaves about 14 of every 15 available operations unused. The gap exists because a multiplier for narrow numbers takes less silicon and needs fewer bytes delivered to it, so designers can place many more on a chip. The gap has also widened, since most of the growth from one generation to the next went to the narrow formats. Google's TPUs, on the right, made the same choice and introduced BF16, one of the two 16-bit formats we compare next.
+    Memory is one reason to leave FP32, and this chart gives a second. Each group of bars is one generation of NVIDIA accelerator. The green bars show FP16 alone on the V100 and both FP16 and BF16 on the later chips. The axis is logarithmic, so equal steps up are equal multiples. On the H100, FP32 peaks at 67 TFLOP/s and the 16-bit formats peak at 989. A program that stays in FP32 therefore leaves about 14 of every 15 available operations unused. The gap exists because a multiplier for narrow numbers takes less silicon and needs fewer bytes delivered to it, so designers can place many more on a chip. The gap has also widened, since most of the growth from one generation to the next went to the narrow formats. Google's TPUs, on the right, made the same choice and introduced BF16, one of the two 16-bit formats we compare next.
   }
 \end{frame}
 
@@ -216,7 +216,7 @@
   \mlsyssteps[width=0.95\textwidth,height=4.2cm,keepaspectratio]{mixed_precision_step}{3}\\[0.1cm]
   {\normalsize\uncover<3->{Master copy and moments stay 32-bit, so a parameter still costs \textbf{16 B}.}}\\[0.1cm]
   {\small\uncover<3->{\textcolor{midgray}{BF16 needs no loss scaling (steps 3 and 5) but keeps the master weights.}}}
-  \mlsyscredit{Model Training, \S8.6.3 (interactive Explore figure: FP16 Mixed-Precision Training).}
+  \mlsyscredit{Model Training, \S8.6.3 (interactive Explore figure: Conventional FP16 Mixed-Precision Training).}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     We now have both repairs, a master copy against rounding and loss scaling against underflow, and this loop puts them together. Start at the top left with the 32-bit master weights. They are copied down to 16 bits, and the forward pass runs on the copy and saves 16-bit activations. That is where the memory is saved. The loss is scaled, the backward pass produces 16-bit gradients, and those are divided by $S$ in 32 bits. The update is then applied to the master weights, where small changes are not rounded away. The rule behind the design is to compute in 16 bits and accumulate in 32. The master copy uses up what the smaller weights and gradients saved, so a parameter still costs 16 bytes.
@@ -289,7 +289,7 @@
   \mlsyscredit{Model Training, Napkin Math 8.3 and \S8.6.4. The split of the score bar follows its byte counts.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
-    To find the large tensor, we open up a single transformer layer. The top bar is everything the layer saves for the backward pass. The projections and the feed-forward block are the two short pieces on the left. The red piece is the attention scores, and it takes 83 percent of the layer. It is so large because attention compares every token with every other token, so its size grows with the square of the sequence length. The lower bar shows that the layer saves this square matrix in three forms, namely the softmax probabilities, the dropout mask, and the probabilities after dropout. Over 48 layers they come to 201 GB of the 287 GB. FlashAttention, the method this section develops, saves none of the three. It keeps two numbers for each row and rebuilds the scores when the backward pass needs them.
+    To find the large tensor, we open up a single transformer layer. The top bar shows the listed activation terms for one layer. The projections and the feed-forward block are the two short pieces on the left. The red piece is the attention scores, and it takes 83 percent of the layer. It is so large because attention compares every token with every other token, so its size grows with the square of the sequence length. The lower bar shows that the layer saves this square matrix in three forms, namely the softmax probabilities, the dropout mask, and the probabilities after dropout. Over 48 layers they come to 201 GB of the 287 GB. FlashAttention, the method this section develops, saves none of the three. It keeps two numbers for each row and rebuilds the scores when the backward pass needs them.
 
     \notecue{Watch for}{Multiplying this bar by 48 gives about 242 GB, less than 287. The larger figure also counts tensors this simple breakdown leaves out, such as the inputs to linear and normalization layers.}
   }
@@ -766,7 +766,7 @@
 \begin{frame}{Further reading}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.04cm}
-    \item \textbf{Explore:} \textit{FP16 Mixed-Precision Training} (\S8.6.3), \textit{Attention Across the Memory Boundary} (\S8.6.4), \textit{Gradient Accumulation} and \textit{Activation Checkpointing} (\S8.6.5) on mlsysbook.ai/vol1/.
+    \item \textbf{Explore:} \textit{Conventional FP16 Mixed-Precision Training} (\S8.6.3), \textit{Attention Across the Memory Boundary} (\S8.6.4), \textit{Gradient Accumulation} and \textit{Activation Checkpointing} (\S8.6.5) on mlsysbook.ai/vol1/.
     \item Micikevicius et al., ``Mixed Precision Training,'' ICLR 2018; Kalamkar et al., ``A Study of BFLOAT16,'' 2019.
     \item Dao et al., ``FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness,'' NeurIPS 2022.
     \item Chen et al., ``Training Deep Nets with Sublinear Memory Cost,'' 2016; Korthikanti et al., MLSys 2023.

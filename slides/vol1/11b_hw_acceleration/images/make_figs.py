@@ -30,17 +30,13 @@ FONT = 'font-family="Helvetica, Arial, sans-serif"'
 def svg_text(x, y, s, size=20, weight='400', fill=C['text'], anchor='middle', opacity=1.0):
     """Text with simple subscripts: 'a_{00}' sets 00 as a subscript."""
     parts = re.split('_\\{([^}]*)\\}', s)
-    body = []
-    for i, piece in enumerate(parts):
-        if not piece:
-            continue
-        esc = html.escape(piece, quote=False)
-        if i % 2 == 0:
-            body.append(esc)
-        else:
-            sub = round(size * 0.68)
-            shift = round(size * 0.28)
-            body.append(f'<tspan dy="{shift}" font-size="{sub}">{esc}</tspan><tspan dy="-{shift}"></tspan>')
+    body = [html.escape(parts[0], quote=False)]
+    for index, following in zip(parts[1::2], parts[2::2]):
+        sub = round(size * 0.68)
+        shift = round(size * 0.28)
+        body.append(f'<tspan dy="{shift}" font-size="{sub}">{html.escape(index, quote=False)}</tspan>')
+        # Inkscape ignores dy on an empty span, so reset on the following text.
+        body.append(f'<tspan dy="-{shift}">{html.escape(following, quote=False)}</tspan>')
     return f'''<text x="{x}" y="{y}" {FONT} font-size="{size}" font-weight="{weight}" fill="{fill}" text-anchor="{anchor}" dominant-baseline="central" opacity="{opacity}">{''.join(body)}</text>'''
 
 def svg_open(width, height, colors=()):

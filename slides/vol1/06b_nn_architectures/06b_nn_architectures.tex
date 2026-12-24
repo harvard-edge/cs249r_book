@@ -536,7 +536,7 @@ x = x + self.mlp(self.ln_2(x))
   \uncover<2->{%
     \begin{mlsyscard}{mlsysaccent}\raggedright\footnotesize
       \textbf{1.\ \textcolor{GreenLine}{True.}} BERT learned embeddings for only 512 positions, and memory cannot add more.\\
-      \textbf{2.\ \textcolor{mlsysaccent}{False.}} Tiling removes $S^2$ storage (memory $\times 2$/doubling); all $S^2$ MACs remain (runtime $\times 4$).
+      \textbf{2.\ \textcolor{mlsysaccent}{False.}} Tiling removes $S^2$ storage (memory $\times 2$/doubling); all $S^2$ pairs remain (runtime $\times 4$).
     \end{mlsyscard}}
   \mlsyscredit{Network Architectures, Example 6.3 (Devlin et al. 2019) and \S6.6.4. Plot: Dao et al., NeurIPS 2022, Tables 20 and 21 (A100, batch 16, 8 heads of 64, FP16).}
   \note{%
@@ -559,7 +559,13 @@ x = x + self.mlp(self.ln_2(x))
 
 \begin{frame}{One model runs a prompt in parallel and a reply one token at a time}
   \centering
-  \begin{tikzpicture}[font=\footnotesize]
+  \leavevmode
+  \only<1|handout:0>{\mlsysaltbegin{\promptMaskAlt}}%
+  \only<2|handout:0>{\mlsysaltbegin{\promptPrefillAlt}}%
+  \only<3-|handout:1>{\mlsysaltbegin{\promptDecodeAlt}}%
+  \begin{tikzpicture}[font=\footnotesize,
+    prediction/.style={font=\small\bfseries, text=darktext},
+    cache/.style={blk=VioletLine, font=\footnotesize, minimum height=1.05cm}]
     % Step 1: the causal mask on the prompt
     \foreach \w/\i in {The/1, cat/2, sat/3, on/4} {
       \node[anchor=east, text=darktext] at (-0.05,2.3-0.42*\i) {\w};
@@ -571,37 +577,40 @@ x = x + self.mlp(self.ln_2(x))
         \node[draw=white, fill=OrangeLine!45, minimum size=0.42cm, inner sep=0pt] at (0.42*\c-0.21,2.3-0.42*\r) {};
       \fi}
     \node[text width=2.9cm, align=center, text=darktext, anchor=north] at (0.5,0.1) {Causal mask: each token sees itself and earlier tokens};
-    % Step 2: prefill writes the KV cache
+    % Step 2: prefill caches the prompt and predicts the first reply token
     \uncover<2->{
       \node[font=\small\bfseries, text=OrangeLine] at (4.1,2.75) {Prefill: compute bound};
       \foreach \i/\w in {0/The,1/cat,2/sat,3/on}
         \node[blk=midgray, font=\footnotesize, minimum width=0.8cm, minimum height=0.55cm] (p\i) at (2.75+0.9*\i,1.95) {\w};
       \node[blk=OrangeLine, minimum width=3.6cm, minimum height=0.9cm] (pp) at (4.1,0.7) {One pass, all prompt\\tokens: matrix $\times$ matrix};
       \foreach \i in {0,...,3} \draw[arr] (p\i) -- (p\i |- pp.north);
-      \node[draw=VioletLine, fill=VioletLine!10, line width=1pt, rounded corners=2pt, minimum height=0.6cm,
-        minimum width=10.25cm, anchor=west, text=darktext, font=\footnotesize] (kv) at (2.3,-0.75)
-        {\textbf{KV cache:} the keys and values of every token so far};
+      \node[prediction] (o0) at (7.1,1.95) {the};
+      \draw[arr, color=OrangeLine] (pp.north east) -- (o0.west);
+      \node[cache, minimum width=3.85cm] (kv) at (4.1,-0.95)
+        {\textbf{KV cache}\\Prompt keys and values};
       \draw[arr, color=OrangeLine] (pp.south) -- (pp.south |- kv.north) node[pos=0.45, right, font=\scriptsize, text=OrangeLine] {writes};}
-    % Step 3: decode, one token per step, each step reading the whole cache
+    % Step 3: each decode step caches its input and predicts the next token
     \uncover<3->{
-      \node[font=\small\bfseries, text=BlueLine] at (9.6,2.75) {Decode: memory bound};
-      \foreach \i/\w in {0/the,1/mat,2/end} {
-        \node[blk=BlueLine, minimum width=1.45cm, minimum height=0.9cm] (d\i) at (7.4+2.2*\i,0.7) {matrix $\times$\\vector};
-        \node[font=\small\bfseries, text=darktext] (o\i) at (7.4+2.2*\i,1.95) {\w};
-        \draw[arr] (d\i.north) -- (o\i.south);
-        \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, line width=0.9pt, color=VioletLine] (d\i.south) -- (d\i.south |- kv.north);}
-      \draw[arr] (pp.east) -- (d0.west);
-      \draw[arr] (d0) -- (d1); \draw[arr] (d1) -- (d2);}
-  \end{tikzpicture}\\[0.35cm]
+      \node[font=\small\bfseries, text=BlueLine] at (9.15,2.75) {Decode: memory bound};
+      \node[prediction] (o1) at (9.15,1.95) {mat};
+      \node[prediction] (o2) at (11.2,1.95) {today};
+      \node[prediction] (o3) at (12.85,1.95) {[end]};
+      \foreach \i/\next/\w in {0/1/the,1/2/mat,2/3/today} {
+        \node[blk=BlueLine, minimum width=1.45cm, minimum height=0.9cm] (d\i) at (o\i |- pp) {matrix $\times$\\vector};
+        \draw[arr] (o\i.south) -- (d\i.north);
+        \draw[arr, color=BlueLine] (d\i.north east) -- (o\next.west);
+        \node[cache, minimum width=1.85cm] (k\i) at (o\i |- kv) {Add KV for\\\textbf{``\w''}};
+        \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, line width=0.9pt, color=VioletLine] (d\i.south) -- (k\i.north);}}
+  \end{tikzpicture}\mlsysaltend\\[0.35cm]
   \uncover<3->{\normalsize The same weights are compute bound in prefill and memory bound in decode.}
   \mlsyscredit{After the chapter's prefill and decode figure, \S6.7.2 (figure 13). Mask: \S6.7.2.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    In this example the prompt is ``The cat sat on,'' and the model continues with ``the mat.'' The grid on the left shows what each token may read. A token sees itself and the tokens before it, and the gray cells hide everything later.
+    In this example the prompt is ``The cat sat on,'' and the model continues with ``the mat today.'' The grid on the left shows what each token may read. A token sees itself and the tokens before it, and the gray cells hide everything later.
 
-    Because the whole prompt is known, the model processes its tokens together, in a stage called prefill. Each weight read from memory serves every prompt token, so the processor stays busy with arithmetic. We call that compute bound.
+    Because the whole prompt is known, the model processes its tokens together, in a stage called prefill. Prefill stores the prompt tokens' keys and values in the KV cache and predicts ``the.'' Each weight read from memory serves every prompt token, so the processor stays busy with arithmetic. We call that compute bound.
 
-    The reply is written in a second stage, called decode. The model cannot work on ``mat'' until it has chosen ``the,'' because ``the'' is part of the input that leads to ``mat.'' The order comes from the data, not from the way the software is written. Each step therefore reads all the weights to produce a single token, and it also reads the KV cache that prefill filled. Most of its time goes to waiting for memory. The same model has two different limits, depending on the stage it is in.
+    The first decode step takes ``the'' as input, appends its key and value to the cache, and predicts ``mat.'' The next step takes ``mat'' and predicts ``today.'' Each step must wait for the previous prediction. It reads all the weights and the entire cache to produce a single token, so most of its time goes to waiting for memory. The same model has two different limits, depending on the stage it is in.
   }
 \end{frame}
 

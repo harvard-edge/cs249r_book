@@ -497,7 +497,7 @@ def secagg_drop():
             ax.text(x, 0.95, n, ha='center', va='center', fontsize=14.6, fontweight='bold', color=V['bad_t'] if dropped else V['c1'])
             if dropped:
                 ax.plot([x - 0.2, x + 0.2], [0.75, 1.15], color=V['bad'], lw=2)
-                ax.text(x, 0.6, 'drops after\nagreeing masks', ha='center', va='top', fontsize=11.8, color=V['bad_t'])
+                ax.text(x, 0.6, 'drops after\nagreeing on masks', ha='center', va='top', fontsize=11.8, color=V['bad_t'])
             else:
                 arrow(ax, x, 1.21, x, 1.62, V['c2'], lw=1.8)
         box(ax, 0.3, 1.65, 3.6, 0.55, V['c3_l'], V['c3'], "sum still holds C's masks with A, B, D, E", fs=12.9)

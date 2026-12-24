@@ -113,7 +113,7 @@ for k in (1, 2, 3):
     ax.spines['left'].set_visible(False)
     ax.set_xticks([0, 250, 500, 750, 1000])
     ax.set_xlabel('Time (ms)')
-    tag(ax, 'Mechanism only (Benchmarking, §12.2.4)', (0.0, -0.36))
+    tag(ax, 'Mechanism only (Benchmarking, §12.3.4)', (0.0, -0.36))
     sp.save(fig, out / f'loop_step{k}.svg')
 
 # 3-step Asynchronous Accelerator Timing (matching vol1:fig-benchmark-async-timing, §12.2.4)
@@ -478,11 +478,11 @@ for k in (1, 2, 3, 4):
         ax.add_patch(Rectangle((x, 20), 31, 35.5, fc='none', ec='#A51C30', lw=2.6 if lit else 1.2, alpha=al))
         for j, item in enumerate(inside):
             ax.add_patch(Rectangle((x + 1.6, 48 - j * 6.9), 27.8, 5.6, fc=C['compute_l'], ec=C['compute'], lw=0.8, alpha=al))
-            ax.text(x + 15.5, 50.6 - j * 6.9, item, ha='center', va='center_baseline', fontsize=9.5, color=C['text'], alpha=al)
+            ax.text(x + 15.5, 50.8 - j * 6.9, item, ha='center', va='center', fontsize=9.5, color=C['text'], alpha=al)
         ax.text(x + 15.5, 23.4, cap, ha='center', va='center_baseline', fontsize=10, color='#A51C30', fontweight='bold', alpha=al)
         for j, item in enumerate(outside):
             ax.add_patch(Rectangle((x + 1.6, 12.2 - j * 6.9), 27.8, 5.6, fc='white', ec=C['neutral'], lw=0.8, ls='--', alpha=al))
-            ax.text(x + 15.5, 14.8 - j * 6.9, item, ha='center', va='center_baseline', fontsize=9.5, color=C['neutral'], alpha=al)
+            ax.text(x + 15.5, 15.0 - j * 6.9, item, ha='center', va='center', fontsize=9.5, color=C['neutral'], alpha=al)
     ax.text(1, -8, 'Crimson: measured.  Dashed: left out.', fontsize=9.5, color=C['neutral'])
     sp.save(fig, out / f'powerbound_step{k}.svg')
 fig, ax = plt.subplots(figsize=(4.4, 1.15))

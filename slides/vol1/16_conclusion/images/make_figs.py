@@ -170,7 +170,7 @@ for i, (lab, stroke, fill, tag) in enumerate(stages):
     if i < 3:
         g.line(x + 202, 49, x + 223, 49, C['neutral'], sw=3)
     g.text(x + 100, 124, tag, 19, CRIMSON, 'bold', first=2)
-g.text(450, 172, 'Every team met its own target; no test crossed the interfaces.', 20, C['neutral'], 'normal', italic=True, first=2)
+g.text(450, 172, 'Every team met its own target, but no accuracy test compared the two paths.', 20, C['neutral'], 'normal', italic=True, first=2)
 g.rect(10, 196, 425, 108, C['data_l'], C['data'], first=3)
 g.text(222, 224, 'Skew check (principle 11)', 21, C['data'], 'bold', first=3)
 g.text(222, 268, 'same captured images through\nboth preprocessing paths', 19, C['text'], first=3)

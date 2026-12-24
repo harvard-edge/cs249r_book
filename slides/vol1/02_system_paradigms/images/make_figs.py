@@ -164,7 +164,7 @@ def roofline_col(name, point=None, peak2=False, arrow=False, qmark=False):
         ax.annotate('', xy=(110, 110 * BW * 0.45), xytext=(2.2, 2.2 * BW * 0.45), arrowprops=dict(arrowstyle='-|>', color=C['neutral'], lw=2))
         ax.text(14, 9, 'more\nusers', color=C['neutral'], fontsize=12, fontweight='bold', ha='left', va='top')
     if qmark:
-        ax.text(1.0, 6, '???', color=C['danger'], fontsize=18, fontweight='bold', ha='center')
+        ax.text(0.8, 8, '???', color=C['danger'], fontsize=18, fontweight='bold', ha='center')
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlim(0.1, 10000.0)
@@ -179,7 +179,7 @@ def roofline_col(name, point=None, peak2=False, arrow=False, qmark=False):
     sp.save(fig, out / f'{name}.svg')
 roofline_col('roofline_resnet', point=('ResNet-50,\nbatch 1: 85', 84.55, 'memory', -10, 4, 'right', 'bottom'))
 roofline_col('roofline_decode_q', peak2=True, qmark=True)
-roofline_col('roofline_decode_a', point=('Decode,\nbatch 1: ≈1', 1.0, 'danger', 6, -8, 'left', 'top'), peak2=True, arrow=True)
+roofline_col('roofline_decode_a', point=('Decode,\nbatch 1: ≈1', 1.0, 'danger', 6, -5.5, 'left', 'top'), peak2=True, arrow=True)
 
 def tpu_roofline():
     peak, ridge = (mag(Q_(92, 'TOPS'), 'TOPS'), 1350.0)

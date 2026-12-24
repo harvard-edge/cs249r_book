@@ -123,7 +123,7 @@
     \mlsysnotemeta{1.5 min}{Core}%
     When a deployed model gets worse, the first question is what went into it. Part 1 answered that question in advance by writing a record for every clip in the keyword spotting (KWS) release. Try to name two of the recorded fields, and say what would go wrong without each one, before you read the table.
 
-    \notecue{Check}{The content hash identifies the audio itself, so the same clip cannot sit in both training and test. The hash of the speaker key decides the split, so one person's voice stays on one side. These two are easy to confuse, since both keep test data separate, but the first catches repeated clips and the second catches repeated people. The rubric version says which labeling rules were in force. The feature configuration and code commit let us rebuild the exact preprocessing, which guards against training-serving skew, where the live system computes features differently from training.}
+    \notecue{Check}{The content hash identifies duplicate clips, so they can be removed before the split. The hash of the speaker key decides the split, so one person's voice stays on one side. These two are easy to confuse, since both keep test data separate, but the first catches repeated clips and the second catches repeated people. The rubric version says which labeling rules were in force. The feature configuration, code commit, and frozen statistics let us rebuild the exact preprocessing, which guards against training-serving skew, where the live system computes features differently from training.}
 
     \notecue{Next}{We will need these fields again at the end of the lecture, when we debug the keyword spotter.}
   }
@@ -264,7 +264,7 @@
 \mlsysdivider{Can storage keep the accelerator fed?}{Data Engineering, \S4.10.1, \S4.11.3, and \S4.11.4}
 \section{Feeding}
 
-\begin{frame}{The A100 can consume 12,682 images a second; it sustains 3,200}
+\begin{frame}{The A100's ceiling is 12,682 images/s. We assume 3,200.}
   \centering
   \begin{tikzpicture}[>={Stealth[length=3mm]}, line width=1.2pt]
     \node[stage=midgray] (s) at (0,0) {Storage\\[-1pt]\footnotesize\mdseries JPEG files};
@@ -477,7 +477,7 @@
 
     Storing a column together also helps compression, because similar values sit side by side. The country code column has 100 million rows but only 200 different values. We can store each value once in a dictionary and give every row a small index into it. Long runs of the same index can then be stored as one index and a count. Together these two encodings shrink the column by 20 to 50 times.
 
-    \notecue{Check}{Does Parquet still help a model that reads all 100 columns? Only through compression, because there are no columns to skip.}
+    \notecue{Check}{Does Parquet still help a model that reads all 100 columns? Compression still helps, and filters can skip entire row groups.}
   }
 \end{frame}
 
@@ -716,7 +716,7 @@ pil_dataset = wds.WebDataset(url) \textbackslash
     \mlsysnotemeta{3 min}{Core}%
     The population stability index, or PSI, measures the size of a shift, whatever the number of clips. We cut the training clips into five loudness groups of equal size, so each blue bar is 20\%. The red bars show where recent clips fall in the same groups. The quietest group has grown to 30\%, and the loudest has shrunk to 10\%.
 
-    For each group we multiply two things, the change in its share and the logarithm of the ratio between the new share and the old. If a group grows, both are positive. If it shrinks, both are negative, and their product is still positive. Every change therefore adds to the total. The five terms sum to 0.135. By common practice, a value below 0.1 is stable, 0.1 to 0.25 is a moderate shift, and anything above 0.25 calls for investigation.
+    For each group we multiply two things, the change in its share and the logarithm of the ratio between the new share and the old. If a group grows, both are positive. If it shrinks, both are negative, and their product is still positive. Every change therefore adds to the total. The five terms sum to 0.135. By common practice, a value below 0.1 is stable, 0.1 to 0.25 is a moderate shift that calls for investigation, and anything above 0.25 needs an immediate response.
 
     \notecue{Check}{What is the PSI if the recent shares equal the training shares? Zero, because no share has changed.}
 
@@ -872,7 +872,7 @@ elif reference_data.shape[0] > 1000:
     \toprule
     \textbf{Debt} & \textbf{In the KWS regression} & \textbf{Metric} & \textbf{Warn / critical} \\
     \midrule
-    Freshness & New microphone; training set now stale & PSI vs.\ baseline & $\ge$ 0.1 / $>$ 0.25 \\
+    Freshness & New microphone, stale training set & PSI vs.\ baseline & $\ge$ 0.1 / $>$ 0.25 \\
     Quality & Labels follow a revised rubric & Known label error rate & $>$ 1\% / $>$ 5\% \\
     Schema & Device metadata changed silently & Schema version branches & $>$ 3 / $>$ 10 \\
     Documentation & Nobody recorded what changed & Datasets with data cards & $<$ 80\% / $<$ 50\% \\

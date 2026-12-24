@@ -381,7 +381,9 @@ def dagger(step):
         s.box(x, 274, 160, 40, lab, (), role, tsize=17, show=sh)
         s.rect(x, 316, 160, 34, SKY if m else 'white', SKY if m else '#cbd5e1', sw=2, show=sh)
         s.text(x + 80, 340, f'mask {m}', 18, 'white' if m else GRY, bold=True, show=sh)
-    s.arrow([(12 + (w + gap) + w / 2, 268), (12 + (w + gap) + w / 2, 152)], GRY, show=sh)
+    record_x = 14 + 168 + 80
+    verifier_in = vx - w / 4
+    s.arrow([(record_x, 268), (record_x, 180), (verifier_in, 180), (verifier_in, 152)], GRY, show=sh)
     s.box(560, 262, 330, 88, 'Check every round', ('on fresh rollouts',), 'ok', tsize=19, ssize=19, show=step >= 3)
     s.save(f'dagger_step{step}.svg')
 for k in (1, 2, 3):

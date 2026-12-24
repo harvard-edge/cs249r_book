@@ -862,6 +862,11 @@ def record_chain(accent, lit=None, thumb=False, upto=None):
     for p, x, y, w, h, label, ly in bands:
         if upto is not None and p > upto:
             continue
+        if lit == 15 and p in (1, 2):
+            # Use the top margin to clear the boxes without moving the records.
+            y -= 6
+            h += 6
+            ly -= 6
         out.append(rect(x, y, w, h, band, rx=8))
         if not thumb:
             out.append(text(x + 8, ly, label, size=fb, weight=700, fill=V4["line"]))

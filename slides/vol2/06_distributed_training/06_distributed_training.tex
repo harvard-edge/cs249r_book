@@ -390,7 +390,7 @@
       Critical batch, from gradient noise:\\[0.15cm]
       {\Large $\Bcrit \approx \dfrac{\operatorname{tr}(\Sigma)}{\lVert\nabla \mathcal{L}\rVert^2}$}\\[0.2cm]
       {\small noise in one sample's gradient over the true gradient's strength}\\[0.3cm]
-      \uncover<2->{Useful data-parallel width:\\[0.1cm]
+      \uncover<2->{Data-parallel crossover width:\\[0.1cm]
       {\Large $N \approx \Bcrit / b$}}
     \end{column}
   \end{columns}
@@ -401,7 +401,7 @@
 
     A gradient computed from a few examples is a noisy estimate of the true direction. More examples average out the noise, so each update is better and fewer updates are needed. Once the noise is small, more examples mostly confirm a direction we already know. The critical batch marks the turning point. It compares the noise in one example's gradient with the strength of the true gradient (McCandlish et al., 2018).
 
-    On the left of the chart, doubling the batch almost halves the number of steps. On the right, the step count is flat and the extra samples are largely wasted. Dividing the critical batch by the batch on each GPU gives the number of replicas that are useful.
+    On the left of the chart, doubling the batch almost halves the number of steps. On the right, the step count approaches a floor while the samples used keep climbing. Dividing the critical batch by the batch on each GPU gives the crossover number of replicas, an estimate and not a hard limit.
 
     \notecue{Watch for}{The critical batch differs from model to model and usually grows as training proceeds, so it has to be measured.}
   }
@@ -443,8 +443,8 @@
     \begin{column}{0.48\textwidth}
       \normalsize
       \uncover<2->{$\Bcrit \approx 1.6 \times 10^6 / 100 = \mathbf{16{,}000}$\\[0.14cm]
-      {\small 8,192 is about half of it, still in the near-proportional regime.}\\[0.18cm]}
-      \uncover<3->{Width at crossover: $16{,}000 / 128 = \mathbf{125}$ GPUs.\\[0.18cm]
+      {\small 8,192 is about half of it, so a larger batch still saves steps.}\\[0.18cm]}
+      \uncover<3->{Crossover: $16{,}000 / 128 = \mathbf{125}$~GPUs.\\[0.18cm]
       {\scriptsize\textcolor{midgray}{DeepSpeed config:}\\
       \ttfamily "train\_micro\_batch\_size\_per\_gpu": 4,\\
       "gradient\_accumulation\_steps": 32}}
@@ -545,7 +545,7 @@
   \centering
   \mlsyssteps[width=0.96\textwidth,height=4.9cm,keepaspectratio]{fsdp_life_step}{4}\\[0.06cm]
   {\small\uncover<4->{Three model-sized transfers per step, against two without sharding.}}
-  \mlsyscredit{Distributed Training, \S6.3.3 (Definition 6.3, figure 8; interactive Explore figure: FSDP Parameter Lifetime).}
+  \mlsyscredit{Distributed Training, \S6.3.3 (Definition 6.3, figure 8; interactive Explore figure: FSDP Parameter Lifetimes).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     To see where the extra traffic comes from, we can follow one layer through a step. The columns are moments in time, and the rows are what one GPU holds. At rest it keeps only its own $1/N$ of the weights and the optimizer state.
@@ -575,12 +575,12 @@
       \only<2-|handout:1>{\safeimg[width=\textwidth,height=5.2cm,keepaspectratio]{zero3_175b_step2.pdf}}
     \end{column}
   \end{columns}
-  \mlsyscredit{Distributed Training, Napkin Math 6.7 and \S6.5 (flat transfer on one 50 GB/s port; compute from the \S6.6 reference step).}
+  \mlsyscredit{Distributed Training, Napkin Math 6.7 and \S6.5 (64 GPUs, one 50 GB/s port), \S6.6 (compute on the 1,024-GPU reference fleet).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     Stage 3 made the 7B model fit with room to spare, so we now try it on the 175B model. The job gets 64 H100s. Activations, the intermediate results that the backward pass needs, are discarded and recomputed later to save memory. There are two separate questions. Does the job fit in 80 GB per GPU, and does it run at a reasonable speed? Decide on both before reading on.
 
-    \notecue{Check}{It fits, but it is slow. Divided by 64, the state is about 44 GB per GPU, and activations bring the total to 48.6 GB. Many people expect memory to fail, because 2,800 GB sounds enormous. The difficulty is the network. In every step each GPU moves about three times the weights, or 1.03 TB. Over one port that takes 20.7 s, against 7.25 s of computation. ZeRO divides what each GPU stores, but every GPU still runs every layer, so every layer's weights must travel to every GPU.}
+    \notecue{Check}{It fits, but it is slow. Divided by 64, the state is about 44 GB per GPU, and activations bring the total to 48.6 GB. Many people expect memory to fail, because 2,800 GB sounds enormous. The difficulty is the network. In every step each of the 64 GPUs moves about three times the weights, or 1.03 TB. That transfer takes 20.7 s over one port, about three times the 7.25 s each GPU spends computing a step on the 1,024-GPU reference fleet. The bars compare two fleets, so adding the times would give the wrong step time. ZeRO divides what each GPU stores, but every GPU still runs every layer, so every layer's weights must travel to every GPU.}
   }
 \end{frame}
 
@@ -595,11 +595,11 @@ from torch.distributed.fsdp import (
   FullyShardedDataParallel as FSDP,
   ShardingStrategy)
 
-model = DDP(model, device_ids=[rank])
+model = DDP(model, device_ids=[rank]) # or
 model = FSDP(model, sharding_strategy=
   ShardingStrategy.FULL_SHARD)
 \end{verbatim}
-      {\footnotesize Same loop; \texttt{FULL\_SHARD} $=$ ZeRO-3, \texttt{SHARD\_GRAD\_OP} $=$ ZeRO-2.}
+      {\footnotesize Same loop; \texttt{FULL\_SHARD} $=$ ZeRO-3,\\ \texttt{SHARD\_GRAD\_OP} $=$ ZeRO-2.}
     \end{column}
     \begin{column}{0.40\textwidth}
       \centering\safeimg[width=\textwidth,height=4.4cm,keepaspectratio]{ddp_vs_fsdp.pdf}
@@ -624,7 +624,7 @@ model = FSDP(model, sharding_strategy=
 \mlsysdivider{How do we split the model's computation, and what does each cut cost?}{Distributed Training, \S6.5.1 to \S6.5.5}
 \section{Splitting}
 
-\begin{frame}{Microbatches keep pipeline stages busy except at fill and drain}
+\begin{frame}{Microbatches reduce pipeline idle time without eliminating it}
   \centering
   \mlsyssteps[width=0.96\textwidth,height=5.5cm,keepaspectratio]{pipe_step}{3}
   \mlsyscredit{Distributed Training, \S6.5.1--\S6.5.2, figures 13--14 (interactive Explore figure: Pipeline Parallelism). F: forward; B: backward; red: idle.}
@@ -632,7 +632,7 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{2 min}{Core}%
     Cutting between layers is the easier idea. Each GPU takes a block of consecutive layers, called a stage, and passes its output to the next. It works like an assembly line and has the same weakness. The upper diagram sends one whole batch through, and only one GPU works at a time.
 
-    The remedy is to cut the batch into smaller pieces, called microbatches. While GPU 1 works on the first piece, GPU 0 can start the second. This is the schedule of GPipe, published by Google in 2019. In the lower diagram the idle share falls from 6 of 8 slots to 43\%. What remains is at the two ends, where the line fills and drains.
+    The remedy is to cut the batch into smaller pieces, called microbatches. While GPU 1 works on the first piece, GPU 0 can start the second. This is the schedule of GPipe, published by Google in 2019. In the lower diagram the idle share falls from 6 of 8 slots to 43\%. What remains comes from filling and draining the line, and on the early stages it falls between the forward and backward passes.
 
     GPipe has a drawback. GPU 0 runs all its forward passes before any backward pass, so it must keep the activations of every microbatch until then.
 
@@ -719,7 +719,7 @@ model = FSDP(model, sharding_strategy=
   }
 \end{frame}
 
-\begin{frame}{Tensor-parallel exchanges fit only inside the NVLink domain}
+\begin{frame}{Tensor parallelism needs a fast domain, such as NVLink}
   \begin{columns}[c]
     \begin{column}{0.40\textwidth}
       \centering
@@ -759,7 +759,7 @@ model = FSDP(model, sharding_strategy=
 \begin{frame}{Long contexts, experts, and embeddings add more split axes}
   \centering
   \mlsyssteps[width=0.98\textwidth,height=4.8cm,keepaspectratio]{axes_extra_step}{3}
-  \mlsyscredit{Distributed Training, \S6.5.4--\S6.5.6 (interactive Explore figures: Ulysses Sequence Transpose; MoE All-to-All Routing).}
+  \mlsyscredit{Distributed Training, \S6.5.4--\S6.5.6 (interactive Explore figures: Ulysses Ownership Transpose; MoE All-to-All Routing).}
   \note{%
     \mlsysnotemeta{1.5 min}{Optional}%
     Data, pipeline, and tensor splits cover most language models, but some models run out of something else. The three panels here share one pattern. Data is divided one way, the next operation needs it divided another way, and an AllToAll, in which every GPU sends a different piece to every other, rearranges it.
@@ -784,7 +784,7 @@ model = FSDP(model, sharding_strategy=
   \centering
   \safeimg[width=0.96\textwidth,height=4.0cm,keepaspectratio]{grid3d.pdf}\\[0.04cm]
   {\footnotesize\texttt{-{}-tensor-model-parallel-size 8 -{}-pipeline-model-parallel-size 4}}\\[0.06cm]
-  {\small A joint placement must divide the model, fit memory, and keep the batch below $\Bcrit$.}
+  {\small A joint placement must divide the model, fit memory, and support a viable batch size.}
   \mlsyscredit{Distributed Training, \S6.2, \S6.6 (configuration C), Definition 6.12. Flags: Megatron-LM arguments.}
   \note{%
     \mlsysnotemeta{1.5 min}{Core}%
@@ -792,7 +792,7 @@ model = FSDP(model, sharding_strategy=
 
     Each box is one node, and its eight GPUs share every layer through tensor parallelism (TP), so the most frequent exchanges stay on NVLink. The four boxes in a row are pipeline stages (PP), which pass activations from node to node over a slower link. Each row is one complete copy of the model, and there are 32 rows for data parallelism (DP). Each GPU holds 1/32 of the model, so the gradient it exchanges with other rows is 10.9 GB instead of 350 GB.
 
-    The busiest traffic thus gets the fastest link. A plan must also divide the attention heads and layers evenly, fit in memory, and keep the batch below its critical size.
+    The busiest traffic thus gets the fastest link. A plan must also divide the attention heads and layers evenly, fit in memory, and keep the global batch at a useful size.
 
     \notecue{Watch for}{The three numbers cannot be chosen separately. With 1,024 GPUs, raising one means lowering another.}
   }
@@ -923,7 +923,7 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{1 min}{Optional}%
     Everything so far trained one model. After pretraining, a model is usually tuned to follow human preferences, and this stage can keep several models in memory at once.
 
-    Proximal Policy Optimization (PPO), a reinforcement learning method, uses four. The policy is the model being tuned. A frozen reference keeps it from drifting too far, a reward model scores its answers, and a value model predicts those scores. Models that train need full training state, which is why the policy takes 1,120 GB and the reference, at the same size, only 140 GB.
+    Proximal Policy Optimization (PPO), a reinforcement learning method, uses four. The policy is the model being tuned. A frozen reference keeps it from drifting too far, a reward model scores its answers, and a value model estimates the expected future reward. Models that train need full training state, which is why the policy takes 1,120 GB and the reference, at the same size, only 140 GB.
 
     Direct Preference Optimization (DPO) learns from stored comparisons between answers, so it needs neither the reward model nor the value model. It saves 15.7\% of the memory but gets no feedback on new answers. Group Relative Policy Optimization (GRPO) can use a program to check answers. It then holds the same two models as DPO and still learns from what the policy generates.
   }
@@ -948,9 +948,9 @@ model = FSDP(model, sharding_strategy=
     \textbf{Claim} & \uncover<2->{\textbf{Verdict}} \\
     \midrule
     Enough engineering makes speedup linear. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} Overhead $\times N$ grows.} \\
-    Gradient accumulation is free. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A 14 GB buffer for 7B; fewer, larger updates.} \\
+    Gradient accumulation is free. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} A 14 GB buffer for 7B; larger batches, fewer updates.} \\
     A learning rate tuned on 8 GPUs works on 256. & \uncover<2->{\textbf{\textcolor{RedLine}{False.}} The batch grew; revalidate with warmup.} \\
-    45\% node MFU at 81\% scaling gives about 37\% fleet MFU. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} Do not apply the 81\% twice.} \\
+    45\% node MFU at 81.13\% scaling gives about 37\% fleet MFU. & \uncover<2->{\textbf{\textcolor{GreenLine}{True.}} Do not apply the scaling factor twice.} \\
     \bottomrule
   \end{tabular}
   \mlsyscredit{Distributed Training, \S6.10 (fallacies and pitfalls).}
@@ -958,7 +958,7 @@ model = FSDP(model, sharding_strategy=
     \mlsysnotemeta{2.5 min}{Core}%
     Each of these claims can sound reasonable in a planning meeting. Judge each one true or false, and have a reason ready.
 
-    \notecue{Check}{The first is false. Overhead on every GPU is multiplied by $N$ while the total computation is fixed, and even the largest MLPerf runs kept only 71\% to 84\%. The second is false because the accumulating gradient occupies memory, 14 GB for a 7B model, and because updates become larger and less frequent. The third is false for the reason we saw with ResNet-50. More GPUs meant a larger batch, which needed a new learning rate and a warmup. The fourth is true, since 81\% of 45\% is about 37\%. The mistake to avoid comes afterward. A figure measured across the whole cluster already includes the scaling loss, so applying the 81\% again would lead a team to buy too many GPUs.}
+    \notecue{Check}{The first is false. Overhead on every GPU is multiplied by $N$ while the total computation is fixed, and even the largest MLPerf runs kept only 71\% to 84\%. The second is false because the accumulating gradient occupies memory, 14 GB for a 7B model, and because effective batches grow and updates become less frequent. The third is false for the reason we saw with ResNet-50. More GPUs meant a larger batch, which needed a new learning rate and a warmup. The fourth is true, since 81.13\% of 45\% is 36.5085\%, about 37\%. The mistake to avoid comes afterward. A figure measured across the whole cluster already includes the scaling loss, so applying the scaling factor again would lead a team to buy too many GPUs.}
   }
 \end{frame}
 
@@ -1039,7 +1039,7 @@ model = FSDP(model, sharding_strategy=
 \begin{frame}{Further reading}
   \footnotesize
   \begin{itemize}\setlength{\itemsep}{0.08cm}
-    \item \textbf{Explore:} \emph{FSDP Parameter Lifetime} (\S6.3.3), \emph{Pipeline Parallelism} \& \emph{1F1B} (\S6.5.2), \emph{Ulysses Transpose} (\S6.5.4), and \emph{MoE Routing} (\S6.5.5) on mlsysbook.ai/vol2/.
+    \item \textbf{Explore:} \emph{FSDP Parameter Lifetimes} (\S6.3.3), \emph{Pipeline Parallelism} \& \emph{1F1B} (\S6.5.2), \emph{Ulysses Transpose} (\S6.5.4), and \emph{MoE Routing} (\S6.5.5) on mlsysbook.ai/vol2/.
     \item Goyal et al., ``Accurate, Large Minibatch SGD: Training ImageNet in 1 Hour,'' 2017.
     \item Rajbhandari et al., ``ZeRO: Memory Optimizations Toward Training Trillion Parameter Models,'' SC 2020.
     \item Narayanan et al., ``Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM,'' SC 2021.
@@ -1059,7 +1059,7 @@ model = FSDP(model, sharding_strategy=
   {\small\textcolor{lightgray}{NEXT LECTURE \textbar{} FAULT TOLERANCE}}\\[0.5cm]
   {\LARGE\bfseries How often does a large job fail,\\and how often should it save itself?}\\[0.4cm]
   \safeimg[width=0.5\textwidth,height=3.2cm,keepaspectratio]{photo-summit.jpg}\\[0.15cm]
-  {\normalsize\textcolor{midgray}{Every plan today assumed all 1,024 GPUs arrive on time with correct data.}}
+  {\normalsize\textcolor{midgray}{Every synchronous plan today assumed that all data eventually arrives intact.}}
   \mlsyscredit{Photo: Carlos Jones/ORNL (CC BY 2.0), Wikimedia Commons.}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%

@@ -7,7 +7,7 @@ minutes: 75
 notes_minutes: 71
 core_minutes: 49.5
 target_ideas: 30
-thesis: "Serving reverses training's priorities. Every request must finish before its deadline, so a service is sized by its latency budget and its queue's headroom, and each millisecond it will not spend waiting for a batch is paid for in accelerators."
+thesis: "Serving reverses training's priorities. Each request has its own deadline, so a service is sized by its latency budget and its queue's headroom, and each millisecond it will not spend waiting for a batch is paid for in accelerators."
 
 hook:
   minutes: "0-4"
@@ -16,7 +16,7 @@ hook:
   payoff: "C: $3.92 against $0.52, 7.5x, for about 0.2 ms. The fixed cost of each forward pass (174 kernel launches, one weight read) is paid once per request at batch 1 and once per eight requests at batch 8. Students who answer A reason from latency; students who answer D remember Lecture 12's batch-32 or Offline ratios. The synthesis returns to these bars with the capacity plan: 36 H100s at batch 1 against 3 batched, for the same 5,000 requests/s."
   sources: ["§13.6.1, Example 13.3 (batch 1: 3.5 ms, 283 req/s, $3.92; batch 8: 3.8 ms, 2,129 req/s, $0.52; $4/hour); ratio 7.5x", "§13.4.2 (174 kernels, 2.6 ms of launch at batch 1)"]
 
-driving_question: "What does it take for every request, including the slowest, to finish before its deadline, and what does that cost?"
+driving_question: "What does it take for nearly every request to finish before its deadline, and what does that cost?"
 
 goals:
   - "Split one request's time across its stages, and predict what a faster model buys."
@@ -24,7 +24,7 @@ goals:
   - "Choose how long to wait for a batch, and plan for model copies that start slowly."
   - "Price a request in accelerators and dollars, and say when cheaper hardware wins."
 
-recall: "Lecture 12 measured one RTX 4090 two ways in MLPerf: one query at a time (SingleStream, 0.28 ms) and everything at once (Offline, 44,411 samples/s, 12.5x the one-at-a-time rate). Ask which of the two a photo-upload service runs. Answer: neither. Requests arrive at random and each must meet a tail deadline: MLPerf's Server scenario, Poisson arrivals scored against a p99 bound. Lecture 12 handed this lecture batching policy, queueing, and cold starts (TTFT and TPOT go to Lecture 13b). (Answered in segment 2 with measured Server against Offline data.)"
+recall: "Lecture 12 measured one RTX 4090 two ways in MLPerf: one query at a time (SingleStream, 0.28 ms) and everything at once (Offline, 44,411 samples/s, 12.5x the one-at-a-time rate). Ask which of the two a photo-upload service runs. Answer: neither. Requests arrive at random and the service must meet a tail-latency target: MLPerf's Server scenario, Poisson arrivals scored against a p99 bound. Lecture 12 handed this lecture batching policy, queueing, and cold starts (TTFT and TPOT go to Lecture 13b). (Answered in segment 2 with measured Server against Offline data.)"
 
 running_example: "First half: the book's ResNet-50 image service on the reference H100 (reference profile, modeled from the iron law, not measured): 3.5 ms batch-1 forward pass, 8.6 ms end to end, 280 to 283 requests/s at batch 1, 7,040 images/s at batch 32, affine service time 3.50 ms + 0.033 ms per image. Measured anchors: MLPerf Inference v5.0 ResNet-50 on 8x H100-SXM (Offline 715,761 samples/s, Server 652,002 queries/s under a 15 ms p99 bound, submission 5.0-0010) and on L4 (SingleStream 0.414 ms, MultiStream batch 8 0.770 ms, Offline 38,566 samples/s on three L4s, 5.0-0047). A second model for the budget: DLRM (Lighthouse 13.1, embedding lookups 6 of 9 ms). The economics frame uses Example 13.12's three instance types (c5.xlarge CPU $0.17/h at 50 img/s; g4dn.xlarge T4 $0.53/h at 400 img/s; H100 $4/h at 7,040 img/s; illustrative cloud prices). LLM serving is Lecture 13b."
 
@@ -39,13 +39,13 @@ segments:
     divider_question: "How much idle capacity must a service keep?"
     read: "§13.5"
     concept_questions: [5, 6, 7, 8, 13]
-    land: "Waiting time grows as 1 / (1 - utilization), so a tail target fixes the highest safe utilization, and that utilization, not the peak rate, sizes the fleet; fan-out multiplies the tail."
+    land: "Mean time in system grows as 1 / (1 - utilization), so a tail target fixes the highest safe utilization, and that utilization, not the peak rate, sizes the fleet; fan-out multiplies the tail."
     minutes: 17.5
   - name: Batching
     divider_question: "What does a batch buy, and who pays for it?"
     read: "§13.6"
     concept_questions: [9, 14, 10, 15]
-    land: "A batch shares fixed costs and raises throughput almost for free in compute time, but every request pays the wait for the batch to form; the deadline sets the largest useful batch."
+    land: "A batch shares fixed costs and raises throughput almost for free in compute time, but early arrivals pay the wait for the batch to form; latency, memory, or the engine sets the largest useful batch."
     minutes: 17
   - name: Cold Start
     divider_question: "How long before a new replica can help?"
@@ -59,7 +59,7 @@ concept_questions:
     q: "Why does serving one request at a time cost so much more than serving eight?"
     picture: "New hbars (slideplot): cost per million requests, batch 1 against batch 8, latency labeled on each bar; annotation '0.2 ms faster, 7.5x the cost'."
     numbers: "Example 13.3: batch 1 3.5 ms, 283 req/s, $3.92 per million; batch 8 3.8 ms, 2,129 req/s, $0.52; GPU at $4/hour. Ratio 7.5x. Modeled, the book's reference profile."
-    example: "Training would never run at batch 1; a live service often must."
+    example: "Training rarely runs at batch 1; a live service often must."
     read: "§13.2.1"
   - id: 2
     q: "Where does one request's time go?"
@@ -74,9 +74,9 @@ concept_questions:
     example: "Amdahl's law (Lecture 1, Lecture 11) applied to a request path."
     read: "§13.4.2 (Systems Perspective 13.1)"
   - id: 4
-    q: "How does overlapping host work with accelerator work raise the accelerator's duty cycle?"
+    q: "How does overlapping host work with accelerator work raise accelerator stage occupancy?"
     picture: "Final step of the timeline frame: book fig-serving-pipeline-timing (serial against pipelined rows)."
-    numbers: "Serial: accelerator busy 41 percent (3.5 ms of the 8.6 ms request); pipelined with one preprocessing worker: 78 percent; a second worker removes the cap (§13.4.4)."
+    numbers: "Accelerator stage occupancy rises from 41 percent in serial execution (3.5 ms of the 8.6 ms request) to 78 percent in a full pipeline with one preprocessing worker. Both percentages are upper bounds on GPU duty cycle. A second worker removes the occupancy cap (§13.4.4)."
     example: "Double buffering from Lecture 7, now on the request path."
     read: "§13.4.4"
   - id: 5
@@ -94,7 +94,7 @@ concept_questions:
   - id: 7
     q: "How many accelerators does a 5,000 request/s service need to meet a p99 target?"
     picture: "Worked-example card (given values left, steps right, revealed line by line)."
-    numbers: "Napkin Math 13.3: 50 ms queue-plus-GPU p99 sub-budget, 5,000 QPS, 3.5 ms service; rho <= 1 - 4.6 x 3.5 / 50 = 0.68; 5,000 / 0.68 = 7,403 req/s; / 283 = 26.1 -> 27 GPUs; x 1.3 headroom = 36; N+1 check: 35 GPUs at 50.4 percent."
+    numbers: "Napkin Math 13.3: 50 ms queue-plus-GPU p99 sub-budget, 5,000 QPS, 3.528 ms service, rho <= 1 - 4.6 x 3.528 / 50 ≈ 0.6754, 5,000 / 0.6754 ≈ 7,403 req/s, divided by 283.4 ≈ 26.1 -> 27 GPUs; x 1.3 headroom = 36; N+1 check: 35 GPUs at 50.4 percent."
     example: "The same arithmetic with batched service (7,040 img/s): 2 GPUs before headroom, 3 after (§13.11.2), held for the synthesis."
     read: "§13.5.3, §13.11.2"
   - id: 8
@@ -111,7 +111,7 @@ concept_questions:
     read: "§13.6.1"
   - id: 10
     q: "What does a batch cost the request that waits for it?"
-    picture: "One icon, one change per frame: a 10 ms window on a time axis with Poisson arrivals; step 1 mean wait = window / 2; step 2 three Poisson histograms of requests per window at 50, 200, and 1,000 QPS (61 percent empty windows at 50 QPS); step 3 the dual trigger (dispatch at max batch or at the timeout, whichever first) and the 500 QPS envelope: mean 8.7 ms, p99 envelope 13.9 ms."
+    picture: "One icon, one change per frame: a 10 ms window on a time axis with Poisson arrivals; step 1 mean wait = window / 2; step 2 three Poisson histograms of requests per window at 50, 200, and 1,000 QPS (61 percent empty windows at 50 QPS); step 3 the dual trigger (eligibility at the batch cap or timeout, whichever comes first) and the 500 QPS envelope: mean 8.7 ms, p99 envelope 13.9 ms."
     numbers: "E[wait] = window / 2 (equation 7); 20 ms window adds 10 ms mean, 20 percent of a 50 ms budget. Window 10 ms: 50 QPS mean 0.5, 61 percent empty; 200 QPS mean 2; 1,000 QPS mean 10 (§13.6.4). At 500 QPS: request-seen batch mean 6, p99 12; mean 8.7 ms, envelope 13.9 ms, 1.6x (equation 11)."
     example: "Example 13.4 trace (arrivals 0, 2, 5, 9 ms; timer at 12 ms; worker free at 18 ms; done at 25.6 ms) told in the notes."
     read: "§13.6.2 to §13.6.4"
@@ -131,12 +131,12 @@ concept_questions:
     q: "Which stage dominates latency when the model is a recommender?"
     picture: "Two stacked bars on one axis: ResNet-50 (8.6 ms, model 41 percent) and DLRM (9 ms: parse 0.5, embedding lookup 6, MLP 1.5, rank 1)."
     numbers: "Book: Lighthouse 13.1, table 4 (10 ms p99 budget; MLP about 17 percent of latency; tables of about 100 GB in the reference model)."
-    example: "Adding arithmetic does not help DLRM; serving its tables faster does."
+    example: "More arithmetic helps DLRM only a little; serving its tables faster helps more."
     read: "§13.4.2 (Lighthouse 13.1)"
   - id: 13
     q: "What happens to the tail when one request fans out to 100 servers, and what does hedging cost?"
     picture: "Curve of the share of requests on time against fan-out, 0.99^N, with points at 10 (90.4 percent) and 100 (36.6 percent, revealed after a predict); a hedging card."
-    numbers: "Book: 0.99^10 = 90.4 percent, 0.99^100 = 36.6 percent (§13.5.4); a hedge at the historical p95 duplicates about 5 percent of requests; under overload duplicates deepen the queue (§13.5.4)."
+    numbers: "Derived for independent servers: 0.99^10 = 90.4 percent, 0.99^100 = 36.6 percent; a hedge at the historical p95 duplicates about 5 percent of requests; under overload duplicates deepen the queue (§13.5.4)."
     example: "Search over 100 index shards; an ensemble of models. Lecture 12 showed Dean and Barroso's measured table; not repeated."
     read: "§13.5.4"
   - id: 14
@@ -162,7 +162,7 @@ worked_examples:
   - name: "Systems Perspective 13.1 and Table 3: what a 10x faster model buys"
     steps: ["given: request 8.6 ms; preprocessing 4.5 ms, transfer 0.5 ms, model 3.5 ms, postprocessing 0.1 ms", "model 10x faster: 3.5 -> 0.35 ms", "new total 5.5 ms", "result: 1.6x end to end", "meaning: optimize the stage that holds the time; measured face-recognition pipelines show the same ceiling (detection 1.74x)"]
   - name: "Napkin Math 13.3: ResNet-50 capacity plan"
-    steps: ["given: 5,000 QPS peak, 3.5 ms batch-1 service, 50 ms p99 queue-plus-GPU sub-budget", "safe utilization: 1 - 4.6 x 3.5 / 50 = 0.68", "required service rate: 5,000 / 0.68 = 7,403 req/s", "GPUs: 7,403 / 283 = 26.1 -> 27; with 30 percent headroom 36", "check N+1: 35 GPUs at 50.4 percent, under 0.68", "meaning: the tail target, not the peak rate, sizes the fleet; batched service needs 3 (§13.11.2)"]
+    steps: ["given: 5,000 QPS peak, 3.528 ms batch-1 service, 50 ms p99 queue-plus-GPU sub-budget", "safe utilization: 1 - 4.6 x 3.528 / 50 ≈ 0.6754", "required service rate: 5,000 / 0.6754 ≈ 7,403 req/s", "GPUs: 7,403 / 283.4 ≈ 26.1 -> 27, or 36 with 30 percent headroom", "check N+1: 35 GPUs at 50.4 percent, under 0.6754", "meaning: the tail target, not the peak rate, sizes the fleet; batched service needs 3 (§13.11.2)"]
   - name: "Equations 7 to 11: a 10 ms window at 500 QPS"
     steps: ["given: 500 QPS, 10 ms calendar window, service 3.50 ms + 0.033 ms per image", "mean wait: 5 ms", "request-seen batch: mean 6, p99 12 (1 + Poisson(5))", "mean latency 5 + 3.7 = 8.7 ms; envelope 10 + 3.9 = 13.9 ms", "meaning: the tail of the batch distribution, not its mean, must fit the SLO"]
   - name: "Example 13.4: a dual-trigger batch through a busy worker"
@@ -189,8 +189,8 @@ active_learning:
     answer: "35.3 ms (table 6). Students who extrapolate linearly write about 25 ms."
   - at_minute: 25
     type: estimate
-    prompt: "5,000 requests/s, 3.5 ms per request on one H100, p99 for queue plus GPU under 50 ms. How many H100s? Use p99 ~= 4.6 S / (1 - rho)."
-    answer: "rho <= 0.68; 7,403 req/s; 27 GPUs; 36 with 30 percent headroom; N+1 holds at 50.4 percent (Napkin Math 13.3)."
+    prompt: "5,000 requests/s, 3.528 ms per request on one H100, p99 for queue plus GPU under 50 ms. How many H100s? Use p99 ~= 4.6 S / (1 - rho)."
+    answer: "rho <= 0.6754; 7,403 req/s; 27 GPUs; 36 with 30 percent headroom; N+1 holds at 50.4 percent (Napkin Math 13.3)."
   - at_minute: 31
     type: concept_question
     prompt: "80 percent utilization, 3.5 ms service; the model becomes 2x faster. Mean time in system improves by: A) under 2x B) exactly 2x C) about 6x D) not at all"
@@ -256,7 +256,7 @@ closing:
   further_reading:
     - cite: "Model Serving, §13.5, §13.6, and §13.11.1 to §13.11.2"
       url: ""
-      why: "The queueing derivations and the LLM serving section this lecture compresses."
+      why: "The queueing derivations, batching, serving costs, and capacity planning."
     - cite: "Harchol-Balter, Performance Modeling and Design of Computer Systems: Queueing Theory in Action, 2013"
       url: "https://doi.org/10.1017/CBO9781139226424"
       why: "The standard text for Little's law, M/M/1, and why the tail behaves as it does."

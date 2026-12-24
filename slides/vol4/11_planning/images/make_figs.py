@@ -108,23 +108,25 @@ def obligations(step):
     ax.text(395, 0.95, 'predicted to 400 ms', color=V4['proposal'], fontsize=FS_S, ha='right', va='top')
     ax.plot([0, 50.0], [1, 1], color=V4['nervous'], lw=3.5)
     ax.plot(np.arange(0, 50.0 + 1, 25.0), [1, 1, 1], 'o', color=V4['nervous'], ms=6)
-    ax.text(5, 0.86, '1. timed prefix', color=V4['nervous'], fontsize=FS, fontweight='bold', va='top')
+    ax.text(5, 0.80, '1. timed prefix', color=V4['nervous'], fontsize=FS, fontweight='bold', va='top')
     if step >= 2:
-        tb = np.linspace(0, 1, 60)
-        vb = 1 + 0.2 * (10 * tb ** 3 - 15 * tb ** 4 + 6 * tb ** 5)
+        # Ramp braking up for one setpoint interval, then back down.
+        jerk = 200 / 3  # m/s³, TP PlanningLeaseRule.j_arm_stop
+        ramp = 25 / 1000  # seconds per setpoint
+        tb = np.linspace(0, 2 * ramp, 51)
+        vb = 1 - jerk * (tb ** 2 / 2 - np.maximum(tb - ramp, 0) ** 2)
         ab = 0.55 if step >= 3 else 1.0
-        ax.plot(50 + 50 * tb, vb, color=V4['nervous'], lw=3.5, alpha=ab)
-        ax.plot([100, 160], [1.2, 1.2], color=V4['proposal'], lw=1.6, ls='--', alpha=ab)
-        ax.plot([50, 50], [1.0, 1.2], color=V4['veto'], lw=1.4, ls=':', alpha=ab)
-        ax.text(105, 1.27, '2. smooth join', color=V4['nervous'], fontsize=FS, fontweight='bold', va='bottom')
+        ax.plot(50 + 1000 * tb, vb, color=V4['nervous'], lw=3.5, alpha=ab)
+        ax.plot([100, 160], [vb[-1], vb[-1]], color=V4['proposal'], lw=1.6, ls='--', alpha=ab)
+        ax.text(50, 1.10, '2. smooth join', color=V4['nervous'], fontsize=FS, fontweight='bold', va='bottom')
     if step >= 3:
         d = RK['arm']
         t0 = 82.0
         ax.plot(t0 + 1000 * d['t'], d['v'], color=V4['veto'], lw=3)
         ax.plot([60.0, t0], [1, 1], color=V4['lag'], lw=3)
         ax.text(88, 0.22, '3. stop without\nthe proposer', color=V4['veto'], fontsize=FS, fontweight='bold', ha='left', va='center')
-    ax.set_xlim(0, 410)
-    ax.set_ylim(0, 1.45)
+    ax.set_xlim(-10, 410)
+    ax.set_ylim(-0.04, 1.45)
     ax.set_xlabel('Time after admission (ms)', fontsize=FS)
     ax.set_ylabel('Tool speed (m/s)', fontsize=FS)
     ax.tick_params(labelsize=FS_S)
@@ -205,15 +207,15 @@ def dls():
     save_slot(fig, 'dls.svg')
 dls()
 
-def box(ax, x, y, w, h, title, lines, ec, fc, alpha=1.0, dashed=False):
+def box(ax, x, y, w, h, title, lines, ec, fc, alpha=1.0, dashed=False, spacing=0.082):
     ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle='round,pad=0.01,rounding_size=0.015', ec=ec, fc=fc, lw=1.8, alpha=alpha, ls='--' if dashed else '-'))
     ax.text(x + 0.015, y + h - 0.025, title, fontsize=FS, fontweight='bold', color=ec, va='top', alpha=alpha)
     for i, ln in enumerate(lines):
-        ax.text(x + 0.015, y + h - 0.115 - i * 0.082, ln, fontsize=FS_S, color=V4['text'], va='top', alpha=alpha)
+        ax.text(x + 0.015, y + h - 0.115 - i * spacing, ln, fontsize=FS_S, color=V4['text'], va='top', alpha=alpha)
 
 def record(step):
     fig, ax = plt.subplots(figsize=cm(14.6, 5.6))
-    fig.subplots_adjust(0, 0, 1, 1)
+    fig.subplots_adjust(0.004, 0.01, 0.996, 0.99)
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     hide_axis(ax)
@@ -224,7 +226,7 @@ def record(step):
     box(ax, 0.35, 0.015, 0.31, 0.445, 'Deadlines (MCU clock)', ['chunk lease: 60 ms', 'commitment: 300 ms', 'nominal end: 400 ms', 'at rest: 575 ms'], V4['lag'], V4['lag_l'], alpha=a)
     b = 1 if step >= 3 else 0
     box(ax, 0.70, 0.54, 0.285, 0.445, 'Sidecar', ['payload at most 3 kg', 'obstacle-map epoch', 'inside the ODD'], V4['plant'], V4['plant_l'], alpha=b)
-    box(ax, 0.70, 0.015, 0.285, 0.445, 'Read by', ['tracking controller:', '  setpoints, feedforward', 'permission path:', '  every field, every tick'], V4['nervous'], V4['nervous_l'], alpha=b)
+    box(ax, 0.70, 0.015, 0.285, 0.445, 'Read by', ['tracking controller:', '  setpoints, feedforward', 'permission path:', '  live state, local reference'], V4['nervous'], V4['nervous_l'], alpha=b)
     save_slot(fig, f'record_step{step}.svg')
 for s in (1, 2, 3):
     record(s)

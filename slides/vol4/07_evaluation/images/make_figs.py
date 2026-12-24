@@ -160,7 +160,7 @@ def contact():
     ax.set_yscale('log')
     ax.set_xlim(0.001, 4)
     ax.set_ylim(0.4, 4000)
-    ax.set_xlabel('Penetration into the latch (mm)')
+    ax.set_xlabel('Penetration into a hypothetical surface (mm)')
     ax.set_ylabel('Reaction force (N)')
     ax.text(0.0012, 1500, 'stiffness 5×10⁵ N/m', fontsize=12, color=C['neutral'])
     ax.grid(color=C['grid'], lw=0.5)

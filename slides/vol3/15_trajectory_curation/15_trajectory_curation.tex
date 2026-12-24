@@ -169,14 +169,14 @@
     \item Decide whether a failure should be fixed by training or by repairing the system around the model.
     \item Split training and test data by task, so that no test task was seen in training.
     \item Put the checks on a training record in the order that takes the least time.
-    \item Choose which steps of a recovery run the model should learn to imitate.
+    \item Choose which policy tokens in a recovery run the model should imitate.
     \item Keep a collector from overflowing, and record where every example came from.
   \end{enumerate}\endgroup
   \vspace{0.3cm}
   \hsathread{This lecture changes what the model learns, not what the agent is allowed to do.}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    The answer comes in five parts, in the order a team would meet them. First we decide whether a failure calls for training. If it does, we set aside the test tasks before collecting any runs. Then we check each record before admitting it. Inside an admitted record, we choose which steps the model should imitate, and we ask what happens when a model learns from its own runs. Last, we keep the collection system from overflowing and keep track of where every record came from.
+    The answer comes in five parts, in the order a team would meet them. First we decide whether a failure calls for training. If it does, we set aside the test tasks before collecting any runs. For imitation, we select policy tokens as targets and check that the record supports those targets before admitting it. We also ask what happens when a model learns from its own runs. Last, we keep the collection system from overflowing and keep track of where every record came from.
 
     Two cases run through all five parts. One is the repair agent's recovery record, named trace\_r19\_01. The other is the public corpus.
   }
@@ -402,7 +402,7 @@
       \wstep{4}{A leak is more likely than not from \textbf{7} attempts}
     \end{column}
   \end{columns}
-  \mlsyscredit{Trajectory Curation, \S15.13, Exercise 1 (hypothetical inputs). Derived.}
+  \mlsyscredit{Trajectory Curation, \S15.4 (hypothetical inputs). Derived.}
   \note{%
     \mlsysnotemeta{2 min}{Core}%
     A smaller test set might seem to reduce the leak, since fewer runs land in it. This exercise tries a 90/10 split with 5 attempts per task. Work out how many of the 2,000 tasks appear on both sides. Then find the number of attempts at which a leak becomes more likely than not.
@@ -516,9 +516,9 @@ Choosing the shorter check gives the right answer here, but not always. If the a
   \mlsyscredit{Trajectory Curation, \S15.6.1 and \S15.6.2, figure 3 (redrawn); target manifest recovery\_targets\_v1.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    One response to mistakes is to keep only clean runs. A model trained that way never sees what to do after a slip, so one early error can sink a long task. The middle row shows how to keep the recovery. This is our record, trace\_r19\_01. At e2 the agent proposes a malformed edit and the runtime refuses it. At e3 it looks up the schema, at e4 it sends a corrected edit, and at e6 it reports the result.
+    One response to mistakes is to keep only clean runs. A model trained that way never sees what to do after a slip, so one early error can sink a long task. The middle row shows how to keep the recovery. This is our record, trace\_r19\_01. At e1 the agent receives the task, tool definitions, and repository context. At e2 the agent proposes a malformed edit and the runtime refuses it. At e3 it looks up the schema, at e4 it sends a corrected edit, and at e6 it reports the result.
 
-    The blue bars mark the steps that receive training loss, the error signal that updates the weights. The refused edit receives none, so the model is not taught to produce it. It stays in the record because the next two steps make no sense without it. The top row is a direct success, where each of the agent's own steps can be a target. The bottom row is a hard negative. It looks right under a narrow check and fails a required one, so its edit is never imitated.
+    The blue bars mark events that contain targets. Only the policy tokens in e3, e4, and e6 contribute to the recovery loss. Tool replies stay in context. The refused edit receives none, so the model is not taught to produce it. It stays in the record because the next two steps make no sense without it. The top row is a direct success, where the model can learn from its own tokens in each successful step. The bottom row is a hard negative. It looks right under a narrow check and fails a required one, so its edit is never imitated.
 
     \notecue{Watch for}{A success and a failure that came from different prompts or tool replies cannot be paired as a preference comparison.}
   }
@@ -600,15 +600,15 @@ Choosing the shorter check gives the right answer here, but not always. If the a
     \end{column}
   \end{columns}
   \vspace{0.2cm}
-  \centering\uncover<2->{\small A preference comparison needs a pass and a failure on the same task.}
+  \centering\uncover<2->{\small Under pass/fail grading, a preference pair needs one of each on the same task.}
   \mlsyscredit{Trajectory Curation, \S15.7.1, eq.~3; nebius/SWE-agent-trajectories (CC BY 4.0).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
     When demonstrations are scarce, a team can let the model make its own. The model attempts each task several times, a verifier keeps the passing runs, and the model trains on them. This is called rejection-sampling fine-tuning, and its yield depends on how hard the tasks are. The left chart assumes eight attempts per task. The blue curve is the chance of at least one pass, which is what imitation needs. For a task solved 5 percent of the time, that chance is only 0.34, and one harvested success takes about 24 attempts.
 
-    The purple curve is the chance of seeing both a pass and a failure, which a preference comparison needs. It is low for very hard tasks, where everything fails, and just as low for very easy ones, where everything passes. The right chart shows how real tasks fall. In the public corpus, 76.7 percent of issues were never solved, and fewer than a quarter offer both outcomes.
+    The purple curve is the chance of seeing both a pass and a failure, which a preference comparison based on pass or fail needs. It is low for very hard tasks, where everything fails, and just as low for very easy ones, where everything passes. The right chart shows how real tasks fall. In the public corpus, 76.7 percent of issues were never solved, and fewer than a quarter offer both outcomes.
 
-    \notecue{Watch for}{A task on which every run passes offers no contrast, but its runs are still valid demonstrations.}
+    \notecue{Watch for}{A task on which every run passes offers no contrast, but its runs are still candidate demonstrations.}
   }
 \end{frame}
 
@@ -695,9 +695,9 @@ Choosing the shorter check gives the right answer here, but not always. If the a
   \mlsyscredit{Trajectory Curation, Napkin Math 15.4 (hypothetical collector), figure 4; Kung et al., SIGCOMM 1994. Photo: Barcex, CC BY-SA 3.0, Wikimedia Commons (FORE Systems ForeRunnerLE 25).}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    In a collector, agents produce records and verifiers check them. Between the two sits a staging store, where records wait. In normal operation the verifiers are only 75 percent busy, so the store looks safe. Then a broken fixture makes every test hang until its 120-second timeout. Verifiers can now check 4.3 records a second, while 22.8 arrive. The red line shows the store filling in 216 seconds, less than four minutes.
+    In a collector, agents produce records and verifiers check them. Between the two sits a staging store, where records wait. In normal operation the verifiers are only 75 percent busy, so the store looks safe. Then a broken fixture makes every test hang until its 120-second timeout. Verifiers can now check 4.3 records a second, while 22.8 arrive. The red line shows that the store would fill in 216 seconds if dispatch continued at that rate.
 
-    Stopping just before the store is full would be too late, because the runs already under way will still deliver their records. That is why the dashed line sits at 60 percent. Designers of network switches faced the same problem. In the scheme that Kung and colleagues published in 1994, for asynchronous transfer mode (ATM) networks, a sender transmits only while it holds a credit for a free slot at the receiver. We borrow the rule. Each run takes one credit before it starts, large enough for the biggest record it could produce.
+    Set the alert threshold at or below 60 percent of capacity. The dashed line marks 19.2 GB. Crossing it slows dispatch, leaving room for records in flight and arrivals during the reaction delay. Dispatch stops when credits run out. Designers of network switches faced the same problem. In the scheme that Kung and colleagues published in 1994, for asynchronous transfer mode (ATM) networks, a sender transmits only while it holds a credit for a free slot at the receiver. We borrow the rule. Each run takes one credit before it starts, large enough for the biggest record it could produce.
   }
 \end{frame}
 
@@ -711,18 +711,18 @@ Choosing the shorter check gives the right answer here, but not always. If the a
     \mlsysnotemeta{2 min}{Core}%
     A credit protects the store only if it comes back at the right moment. The diagram follows one run from left to right. The run takes a credit, the agent works, and the record waits in staging until the verifier has checked it. The record is then committed to permanent storage or discarded. Decide at which of the three points the credit can safely be returned.
 
-    \notecue{Check}{The answer is C. A credit stands for space in the staging store, so it should return only when that space is free again. At A the run has finished, but its record is about to enter the store. At B the record has been written, which can feel like the end of the work, yet its space has only now been taken. Returning the credit at either point lets a new run start while the old record still waits, and during a stall the store overflows. With C, a stall keeps credits from coming back. The pool runs out, and new runs stop before the store is full.}
+    \notecue{Check}{The answer is C. A credit stands for space in the staging store, so it should return only when that space is free again. At A the run has finished, but its record is about to enter the store. At B the record has been written, which can feel like the end of the work, yet its space has only now been taken. Returning the credit at either point lets a new run start while the old record still waits, and during a stall the store overflows. With C, a stall slows credit returns. The pool runs out, and new runs stop before the store is full.}
   }
 \end{frame}
 
-\begin{frame}{A derived record inherits its split and permission}
+\begin{frame}{A derived record keeps its split but needs its own approval}
   \centering
   \mlsyssteps[width=0.97\textwidth,height=5.12cm,keepaspectratio]{lineage_step}{2}\\[-0.04cm]
   {\footnotesize Real corpus card: ``please respect the license of each specific repository'' (1,276 of them)}
   \mlsyscredit{Trajectory Curation, \S15.9, figure 5 (redrawn). Excerpt: nebius/SWE-agent-trajectories dataset card, License section, CC BY 4.0.}
   \note{%
     \mlsysnotemeta{2.5 min}{Core}%
-    Credits keep the collector running today. Months later, the team will need to know where a training record came from and whether it may still be used. Suppose trace\_r19\_01 contains a private file path that must be removed. Editing the record in place would destroy the only copy of what happened, so redaction creates a new record that points back to its parent. The new record keeps the parent's split group and use permission, because hiding a path does not create a new problem or a new license. It does not keep the parent's assessment. The path may have been the clue behind the agent's next step, so the new version must be checked again.
+    Credits keep the collector running today. Months later, the team will need to know where a training record came from and whether it may still be used. Suppose trace\_r19\_01 contains a private file path that must be removed. Editing the record in place would destroy the only copy of what happened, so redaction creates a new record that points back to its parent. We must verify that permission covers this redacted view for imitation training. The new record keeps the parent's split group, because hiding a path does not create a new problem. It does not keep the parent's assessment. The path may have been the clue behind the agent's next step, so the new version must be checked again.
 
     The source also points forward to every copy made from it. If one of the 1,276 repositories in the public corpus withdrew permission, a team with these links could find every record affected. The information attached to each record is called its lineage envelope.
 
@@ -769,7 +769,7 @@ Choosing the shorter check gives the right answer here, but not always. If the a
     \mlsysnotemeta{3 min}{Core}%
     We can now return to the 3,000 failures from the opening, and to the question of why an accepted run is not automatically a good training example. Try to follow one record from a failure to a published dataset. Name each decision and the evidence it needs. Then decide whether trace\_r19\_01 could also serve as a preference pair.
 
-    \notecue{Check}{Triage comes first. Probes trace 2,700 failures to the schema and the sandbox, and 300 remain. The task's whole group is assigned to training before any run is collected. The recovery run then passes all five checks for this use. Target selection marks e3, e4, and e6 and leaves the refused edit e2 as context. Finally, the redacted copy inherits its split and permission, is checked again, and is published.
+    \notecue{Check}{Triage comes first. Probes trace 2,700 failures to the schema and the sandbox, and 300 remain. The task's whole group is assigned to training before any run is collected. Admission starts by selecting only the policy tokens in e3, e4, and e6 as targets. The refused edit e2 stays as context. The redacted view keeps the source split and links back to the source. All five checks apply to this view. U verifies permission for imitation, and T checks that the redacted context still supports the selected tokens. Once all five checks pass, we publish trace\_r19\_01\_redacted\_v1 in the manifest.
 
 The record cannot serve as a preference pair. By the time the agent wrote e4, it had seen the refusal and read the schema, so e2 and e4 are not two answers to the same situation.}
 
@@ -810,18 +810,18 @@ The record cannot serve as a preference pair. By the time the agent wrote e4, it
 \draw[RedLine,fill=RedL,densely dashed,line width=1.1pt,rounded corners=1.5pt] (0.46,0.35) rectangle ++(0.36,0.5);
 \fill[midgray!25] (0.46,0.12) rectangle ++(0.36,0.11);
 \node[font=\tiny\bfseries,text=RedLine,inner sep=0pt] at (0.64,0.6) {e2};}}
-    \take{Collection}{Stop starting new runs before storage fills, and recheck every edited copy.}{\takepic{%
+    \take{Collection}{Slow dispatch at the alert threshold and recheck every edited copy.}{\takepic{%
 \fill[OrangeL] (0,0.51) rectangle (2.6,0.85);
 \draw[midgray,line width=0.8pt] (0,1.03) -- (0,0) -- (2.6,0);
 \draw[darktext,line width=1.2pt] (0,0.85) -- (2.6,0.85);
 \draw[OrangeLine,densely dashed,line width=1.2pt] (0,0.51) -- (2.6,0.51);
 \draw[RedLine,line width=1.8pt] (0,0) -- (1.85,0.85); \fill[RedLine] (1.85,0.85) circle (0.09);
 \node[font=\tiny,text=darktext,inner sep=0pt,anchor=west] at (0.07,0.96) {full};
-\node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt,anchor=west] at (0.07,0.63) {stop};}}
+\node[font=\tiny\bfseries,text=OrangeLine,inner sep=0pt,anchor=west] at (0.07,0.67) {alert};}}
   \end{takerows}
   \note{%
     \mlsysnotemeta{1 min}{Core}%
-    Each line on this slide gives part of the answer. Many failures are not the model's to fix, so we probe before we train. Runs of the same task are related, so we split whole groups. Passing the tests is one check of five, so we run them all and save time by choosing the order. A mistake may stay in the record as long as the model is not taught to copy it, and a model that learns only from its own successes grows narrower. The last line concerns the system around the data. We plan storage for the day the verifiers stall, and we check every derived record afresh.
+    Each line on this slide gives part of the answer. Many failures are not the model's to fix, so we probe before we train. Runs of the same task are related, so we split whole groups. Passing the tests is one check of five, so a record must pass them all, and we save time by choosing the order. A mistake may stay in the record as long as the model is not taught to copy it, and a model that learns only from its own successes grows narrower. The last line concerns the system around the data. We plan storage for the day the verifiers stall, and we check every derived record afresh.
 
     An accepted run tells us that the task was done. These five decisions tell us what a model should learn from it.
   }
@@ -867,7 +867,7 @@ The record cannot serve as a preference pair. By the time the agent wrote e4, it
 
     For a hands-on exercise, change the split rule in images/data/corpus\_stats.py and see how the leakage changes.
 
-    \notecue{In the book}{Trajectory Curation, \S15.2 to \S15.10; Checkpoints 15.1 and 15.2; Napkin Math 15.1 to 15.4 by hand; exercises 1, 2, and 4.}
+    \notecue{In the book}{Trajectory Curation, \S15.2 to \S15.10; Checkpoints 15.1 and 15.2; Napkin Math 15.1 to 15.4 by hand.}
   }
 \end{frame}
 
@@ -878,7 +878,7 @@ The record cannot serve as a preference pair. By the time the agent wrote e4, it
   {\centering\safeimg[width=\textwidth,height=2.8cm,keepaspectratio]{recovery_row.pdf}\par}
   \note{%
     \mlsysnotemeta{0.5 min}{Core}%
-    We end with one admitted record. Its split, permission, and targets are settled, but no model has learned from it yet. Most of the text in a stored run was written by tools, and only some of it by the model. If the training loss covered everything, the model would learn to make up tool replies.
+    We end with the admitted view trace\_r19\_01\_redacted\_v1. Only the policy tokens in e3, e4, and e6 are targets. Its split, permission, and targets are settled, but no model has learned from it yet. Most of the text in a stored run was written by tools, and only some of it by the model. If the training loss covered everything, the model would learn to make up tool replies.
 
     \notecue{Next}{Lecture 16 turns this record into a weight update, and it begins by asking which tokens the loss should touch.}
   }

@@ -202,7 +202,7 @@ for k in (1, 2, 3):
 
 def supply_fig(k):
     fig, ax = plt.subplots(figsize=cm(8.4, 3.7))
-    fig.subplots_adjust(left=0.3, right=0.97, top=0.82, bottom=0.3)
+    fig.subplots_adjust(left=0.3, right=0.94, top=0.82, bottom=0.3)
     rows = [('one setpoint\nper pass', 560000000000.0 / 1000000000.0, C['danger'], '560'), ('chunk of 16', 35000000000.0 / 1000000000.0, C['data'], '35')]
     ax.axvline(142800000000.0 / 1000000000.0, color=C['memory'], ls='--', lw=1.5, zorder=1)
     ax.text(142800000000.0 / 1000000000.0, -0.62, 'sustained 142.8 GB/s', color=C['memory'], fontsize=SFS, fontweight='bold', ha='center', va='bottom')
@@ -302,13 +302,18 @@ def twospeed_fig():
     box(ax, 0.1, 2.05, 3.6, 0.9, 'Chunk policy, 80M\n20 Hz, 40 ms', NAVY, '#EFF6FF')
     box(ax, 0.1, 0.25, 3.6, 0.95, '16 setpoints,\n25 ms apart', PROP, '#F8FAFC', ls='--')
     arrow(ax, (1.9, 3.95), (1.9, 2.95), NAVY)
-    ax.text(2.05, 3.45, 'target +\ncapture time', fontsize=SFS, color=NAVY, va='center')
+    target = 'target pose +\ncapture time'
+    ax.text(2.05, 3.45, target, fontsize=SFS, color=NAVY, va='center')
     arrow(ax, (1.9, 2.05), (1.9, 1.2), PROP, ls='--')
     ax.plot([4.25, 4.25], [0.1, 4.9], color='#475569', ls=(0, (4, 3)), lw=1.3)
-    ax.text(4.35, 4.75, 'proposal\nboundary', fontsize=SFS, color='#475569', va='top')
+    ax.text(4.45, 4.92, 'proposal\nboundary', fontsize=SFS, color='#475569', va='top')
     box(ax, 4.55, 1.85, 2.15, 1.3, 'Permission\npath\n1 kHz', GREEN, '#F0FDF4')
     box(ax, 4.55, 0.25, 2.15, 1.0, 'Drives', SLATE, '#FFFFFF')
-    arrow(ax, (3.7, 0.85), (4.55, 2.2), PROP, ls='--')
+    proposal = '#B87333'  # Both proposals cross independently in the chapter figure.
+    ax.text(4.45, 3.62, target, fontsize=SFS, color=proposal, va='center')
+    ax.add_patch(FancyArrowPatch((3.7, 4.1), (6.42, 3.15), connectionstyle='angle,angleA=0,angleB=-90',
+                                 arrowstyle='-|>', mutation_scale=11, color=proposal, lw=1.6, ls='--'))
+    arrow(ax, (3.7, 0.85), (4.55, 2.2), proposal, ls='--')
     arrow(ax, (5.62, 1.85), (5.62, 1.25), GREEN)
     save_slot(fig, out / 'twospeed.svg')
 twospeed_fig()
@@ -359,7 +364,7 @@ def strip_fig(k):
         if cap + T <= 400.0:
             # chunk 3's number sits left of the evidence-horizon line
             ax.text(cap + (T / 2 if j != 3 else 14), lanes['in force'], f'{j}', ha='center', va='center', fontsize=SFS, color='white' if j == 0 else SLATE, fontweight='bold')
-    for s in np.arange(0, 400.0 + 1, 25.0):
+    for s in np.arange(0, 400.0, 25.0):
         ax.plot([s, s], [lanes['setpoints'] - 0.18, lanes['setpoints'] + 0.18], color=PROP, lw=1.3)
     y = lanes['chunk 0']
     ax.add_patch(Rectangle((0, y - 0.3), 40.0, 0.6, fc=C['neutral_l'], ec='none'))

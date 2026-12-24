@@ -167,7 +167,7 @@ def scoreboard():
             ck = 'danger' if i == 3 else 'neutral' if i == 0 else 'data'
             ax.text(score + train + 3, y, txt, va='center', fontsize=12, fontweight='bold', color=C[ck], alpha=a)
         a3 = 1.0 if k == 3 else 0.0
-        ax.text(35, -0.62, 'scoring', color=C['compute'], fontsize=11, fontweight='bold', ha='center', va='top', alpha=a3)
+        ax.text(25, -0.46, 'scoring', color=C['compute'], fontsize=11, fontweight='bold', ha='center', va='top', alpha=a3)
         ax.set_yticks([])
         ax.set_xlim(0, 300)
         ax.set_ylim(-1.0, 3.5)

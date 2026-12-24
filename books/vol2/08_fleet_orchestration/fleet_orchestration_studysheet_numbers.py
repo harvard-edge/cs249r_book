@@ -149,7 +149,7 @@ def numbers() -> dict:
     near(idle.gpus * mag(idle.device_hour_rate, "USD/hour"), idle.cost, 1e-9)
     n.update(gang=f"{gang:,}", gangheld=f"{gang // 2}", cluster=f"{idle.gpus:,}", clusterhour=f"{idle.cost:,.0f}")
 
-    # ---- Mistake: quotas sized to peaks (chapter: fallacy "Setting static quotas based on peak demand";
+    # ---- Mistake: quotas sized to peaks (chapter: pitfall "Setting static quotas based on peak demand";
     # the peaks and the shared cluster size are the chapter's own prose inputs)
     peak_a, peak_b, shared = 500, 300, 600
     assert shared >= max(peak_a, peak_b)

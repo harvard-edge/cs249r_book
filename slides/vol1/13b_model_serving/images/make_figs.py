@@ -339,7 +339,7 @@ for k in (1, 2, 3):
     ax.get_yticklabels()[1].set_color(C['danger'])
     ax.get_yticklabels()[1].set_fontweight('bold')
     ax.text(0, DEC + 1.5, '2.8 ms', ha='left', fontsize=8.5, color=C['memory'], fontweight='bold')
-    ax.set_ylabel('Step time (ms)', fontsize=8.5, labelpad=1)
+    ax.set_ylabel('Step time (ms)', fontsize=8.5, labelpad=5)
     save_slot(fig, out / f'stall_step{k}.svg')
 ctx8 = np.linspace(0, 16384, 200)
 fig, ax = plt.subplots(figsize=cm(8.7, 4.6))
@@ -347,7 +347,7 @@ fig.subplots_adjust(left=0.13, right=0.8, top=0.88, bottom=0.21)
 FREE_GB = 69.83934592
 ax.axhspan(FREE_GB, 125, color=C['danger_l'], alpha=0.6, lw=0)
 ax.axhline(FREE_GB, color=C['danger'], lw=2, ls='--')
-ax.text(16200, FREE_GB + 2, 'budget: 69.8 GB', ha='right', va='bottom', fontsize=9, color=C['danger'], fontweight='bold')
+ax.text(16200, FREE_GB + 2, '69.8 GB', ha='right', va='bottom', fontsize=9, color=C['danger'], fontweight='bold')
 N8 = 65
 for b, ck in ((16, 'data'), (32, 'compute'), (N8, 'network')):
     kv = b * ctx8 * 131072 / 1000000000.0
@@ -383,8 +383,8 @@ for k in (2, 3):
             xe = 102000000000.0 / (b * 327680)
             lx, ly = (94e9 / (b * 327680) - 700, 116) if b == 32 else (22900, 116)
         else:
-            lx = 32200
-            ly = (b * lx * 327680 / 1000000000.0 + 2) if b == 1 else (b * lx * 327680 / 1000000000.0 - 17.0)
+            lx = 32200 if b == 1 else 24000
+            ly = b * lx * 327680 / 1000000000.0 + 5
         full = {32: '\nfull at 4.8K', 16: '\nfull at 9.7K' if k >= 3 else ''}.get(b, '')
         ax.text(lx, ly, f"{b} chat{'s' if b > 1 else ''}{full}", ha='left' if b == 16 else 'right', va='top' if b > 4 else 'baseline', fontsize=8.5, color=C[ck], fontweight='bold')
     ax.plot([x32], [B70], 'o', ms=7, color=C['network'], mec='white', mew=1.5, zorder=5)

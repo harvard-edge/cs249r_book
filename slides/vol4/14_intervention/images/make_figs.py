@@ -524,10 +524,10 @@ def masks():
     ]
     xs = [10, 233, 456, 679]
     w = 211
-    stamps = ['divergence', 'commit', 'blend end', 'stabilized']
+    boundaries = [('reconstructed', 'divergence'), ('logged', 'commit'),
+                  (None, 'blend end'), (None, 'stabilized')]
     for step in (1, 2):
         b = []
-        b.append(text(10, 26, 'Four intervals from MCU timestamps', 22, TXT, anchor='start', weight='bold'))
         b.append(text(890, 26, 'M = training mask (1 trains, 0 excluded)', 21.5, SLATE, anchor='end', weight='bold'))
         for (name, who, dur, m, f, s), x in zip(cells, xs):
             b.append(box(x, 88, w, 118, f if (name == 'stable' and step >= 2) else 'white', s, sw=3))
@@ -538,12 +538,15 @@ def masks():
                 b.append(text(x + w / 2, 238, 'M = ?', 24, GRAY, weight='bold'))
             else:
                 b.append(text(x + w / 2, 238, m, 25, TXT if m == 'M = 1' else SLATE, weight='bold'))
-        for x, st in zip(xs, stamps):
+        for x, (source, event) in zip(xs, boundaries):
             xx = x if x == 10 else x - 6
-            b.append(line(xx, 64, xx, 212, SLATE, 2, dash='4,4'))
-            b.append(text(xx, 58, st, 22, SLATE, anchor='start' if x == 10 else 'middle'))
+            anchor = 'start' if x == 10 else 'middle'
+            if source:
+                b.append(text(xx, 26, source, 22, TXT, anchor=anchor, weight='bold'))
+            b.append(line(xx, 68, xx, 212, SLATE, 2, dash='4,4'))
+            b.append(text(xx, 58, event, 22, SLATE, anchor=anchor))
         if step == 2:
-            b += bracket(679, 890, 264, 'trains', BLUE, 22, up=False)
+            b += lines(xs[-1] + w / 2, 265, ['only after passing', 'task validation'], 22, BLUE, weight='bold')
         svg(f'masks_step{step}', 900, 304, b)
 
 def main():

@@ -214,7 +214,7 @@ def shift(path, k):
     b.append(f'''<line x1="{x0 + 40}" y1="360" x2="{x0 + 250}" y2="130" stroke="{V['ink']}" stroke-width="2.5" stroke-dasharray="8,6" opacity="{op}"/>''')
     for cx, cy, filled in [(65, 200, 0), (95, 245, 0), (125, 215, 0), (90, 330, 1), (130, 345, 1)]:
         b.append(circle(x0 + cx, cy, 10, V['blue'] if filled else '#fff', V['blue'], 3, op))
-    for cx, cy, filled in [(200, 145, 0), (235, 170, 0), (215, 280, 1), (255, 262, 1), (240, 315, 1)]:
+    for cx, cy, filled in [(200, 145, 0), (175, 170, 0), (215, 280, 1), (255, 262, 1), (240, 315, 1)]:
         b.append(circle(x0 + cx, cy, 10, V['amber'] if filled else '#fff', V['amber'], 3, op))
     b.append(text(x0 + 75, 168, 'train', V['blue'], 21, 700, op=op))
     b.append(text(x0 + 225, 360, 'deploy', V['amber'], 21, 700, op=op))
@@ -231,16 +231,27 @@ def shift(path, k):
     b.append(text(x0 + 210, 145, 'deploy', V['amber'], 21, 700, op=op))
     x0 = 605
     op = 1.0 if k >= 3 else 0
-    b.append(f'''<line x1="{x0 + 40}" y1="350" x2="{x0 + 250}" y2="130" stroke="{V['ink']}" stroke-width="2.5" stroke-dasharray="8,6" opacity="{op}"/>''')
-    b.append(f'''<line x1="{x0 + 30}" y1="160" x2="{x0 + 255}" y2="335" stroke="{V['green']}" stroke-width="3.5" opacity="{op}"/>''')
+    old = (40, 350, 250, 130)
+    new = (30, 160, 255, 335)
+    for (x1, y1, x2, y2), color, width, dash in [
+        (old, V['ink'], 2.5, ' stroke-dasharray="8,6"'),
+        (new, V['green'], 3.5, ''),
+    ]:
+        b.append(f'<line x1="{x0 + x1}" y1="{y1}" x2="{x0 + x2}" y2="{y2}" stroke="{color}" stroke-width="{width}"{dash} opacity="{op}"/>')
     b.append(text(x0 + 215, 135, 'old', V['ink'], 21, 700, op=op))
     b.append(text(x0 + 60, 145, 'new', V['green'], 21, 700, op=op))
-    for cx, cy in [(55, 205), (90, 255), (150, 340), (215, 345)]:
-        b.append(circle(x0 + cx, cy, 10, V['blue'], V['blue'], 3, op))
-    for cx, cy in [(170, 185), (215, 215), (245, 245)]:
-        b.append(circle(x0 + cx, cy, 10, '#fff', V['blue'], 3, op))
-    for cx, cy in [(120, 215), (180, 270), (222, 292)]:
-        b.append(circle(x0 + cx, cy, 10, V['red'], V['red'], 3, op))
+
+    def below(boundary, x, y):
+        x1, y1, x2, y2 = boundary
+        # SVG y increases downward. Points below the line belong to class 0.
+        return y > y1 + (x - x1) * (y2 - y1) / (x2 - x1)
+
+    points = [(55, 205), (90, 255), (150, 340), (215, 345), (170, 185),
+              (215, 215), (245, 245), (130, 205), (190, 255), (230, 285)]
+    for cx, cy in points:
+        filled = below(new, cx, cy)
+        color = V['red'] if filled != below(old, cx, cy) else V['blue']
+        b.append(circle(x0 + cx, cy, 10, color if filled else '#fff', color, 3, op))
     svg(path, b, 900, 388)
 for k in (1, 2, 3):
     shift(out / f'shift_step{k}.svg', k)
@@ -351,7 +362,8 @@ def riskcov(path, k):
         ax.plot([x], [y], 'o', ms=11, color=C['danger'], zorder=5)
         ax.annotate('90% answered,\n6.5% error', (x, y), xytext=(-10, 4), textcoords='offset points', ha='right', fontsize=11, fontweight='bold', color=C['danger'])
         ax.axvspan(90, 100, color=C['danger_l'], alpha=0.55, zorder=0)
-        ax.text(95, 1.3, '10%\nrouted', ha='center', va='bottom', fontsize=10, fontweight='bold', color=C['danger'])
+        ax.text(88.5, 1.25, '10% routed', ha='right', va='center', fontsize=10, fontweight='bold', color=C['danger'],
+                bbox=dict(facecolor='white', edgecolor='none', pad=1))
     ax.text(32, 12.3, 'illustrative', fontsize=10.5, color=C['neutral'], va='top')
     sp.save(fig, path)
 for k in (1, 2):
@@ -547,7 +559,7 @@ for k in (1, 2):
     badnets(out / f'badnets_step{k}.svg', k)
 
 def layers(path, k):
-    stages = [('Ingress', 'source identity,', 'least privilege', 'trusted source', 'turns bad', V['blue'], V['blue_l']), ('Sanitize', 'outliers, clusters,', 'spectral filters', 'clean-label poison', 'is not an outlier', V['violet'], V['violet_l']), ('Robust training', 'Huber loss,', 'robust aggregation', 'bounds a residual,', 'not an update', V['amber'], V['amber_l']), ('Release checks', 'triggers, canaries,', 'target slices', 'a trigger nobody', 'tested', V['green'], V['green_l'])]
+    stages = [('Ingress', 'source identity,', 'least privilege', 'trusted source', 'turns bad', V['blue'], V['blue_l']), ('Sanitize', 'outliers, clusters,', 'spectral filters', 'clean-label poison', 'is not an outlier', V['violet'], V['violet_l']), ('Robust training', 'Huber loss,', 'robust aggregation', 'caps the residual', 'derivative only', V['amber'], V['amber_l']), ('Release checks', 'triggers, canaries,', 'target slices', 'a trigger nobody', 'tested', V['green'], V['green_l'])]
     b = []
     for i, (n, d1, d2, b1, b2, s, f) in enumerate(stages):
         x = 10 + i * 222

@@ -140,7 +140,7 @@ def harness():
             s.line(x, 72, x, 96, GRAY, 2, dash=True)
             s.cross(x, 104, 9)
         s.box(360, 178, 180, 42, 'memory', 'message list', fs=21)
-        s.text(346, 234, 'all state lives here', 20, GRAY, anchor='end')
+        s.text(450, 241, 'no separate control record', 20, GRAY)
         s.arrow(0, 0, 0, 0, 'gray', path='M795,159 L795,199 L542,199')
         s.arrow(0, 0, 0, 0, 'gray', path='M358,199 L105,199 L105,161')
         s.line(10, 250, 890, 250, '#cbd5e1', 2, dash=True)

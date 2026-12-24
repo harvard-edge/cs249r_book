@@ -639,7 +639,7 @@ for k in (1, 2):
     ax.plot([15, 15], [0.7, 1.3], color=V['c1'], lw=2.4)
     txt(ax, 15, 1.34, 'RPO target: 15 min', V['c1'], ha='center', va='bottom', fontsize=10)
     txt(ax, 7.5, 1, '30 min interval', '#b45309', ha='center', va='center', fontsize=10.5)
-    txt(ax, 31.2, 1, 'FAIL (up to 30 min lost)' if k >= 2 else '?', V['bad'] if k >= 2 else C['neutral'], ha='left', va='center', fontsize=11)
+    txt(ax, 31.2, 1, 'FAIL\n(30 min or more possible)' if k >= 2 else '?', V['bad'] if k >= 2 else C['neutral'], ha='left', va='center', fontsize=11)
     # Bottom row: RTO check (12 min reload vs 10 min promise)
     ax.barh(0, 12, color=V['c3_l'], edgecolor=V['c3'], height=0.5, lw=1.5)
     ax.plot([10, 10], [-0.3, 0.3], color=V['c1'], lw=2.4)

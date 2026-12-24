@@ -42,13 +42,13 @@ segments:
     divider_question: "When must the intent reach storage, and which storage counts?"
     read: "§11.3"
     concept_questions: [4, 5, 6, 7, 8]
-    land: "The intent becomes durable under a named failure domain before the request leaves; a crash after it leaves an operation in doubt that only evidence or the endpoint's contract settles."
+    land: "The intent becomes durable under a named failure domain before the request leaves; a crash after it leaves an operation in doubt that only evidence settles."
     minutes: 16.5
   - name: Checkpoints
     divider_question: "How do record and files restart together, and who may act?"
     read: "§11.4, §11.5"
     concept_questions: [9, 10, 11, 12]
-    land: "A checkpoint binds record and files to one log position; logging stretches the optimal stride; resume proves, owns, restores, reconciles, then admits."
+    land: "A checkpoint binds record and files to one log position; logging stretches the optimal stride; resume locates the log, takes ownership, verifies the tail, restores, reconciles, then admits."
     minutes: 16
   - name: Replay
     divider_question: "How do we reproduce and debug a run that already happened?"
@@ -91,12 +91,12 @@ concept_questions:
   - q: "What does each acknowledgment cost?"
     picture: "acks: measured bars"
     numbers: "write 0.024 ms, fsync 0.043 ms, F_FULLFSYNC 3.0 ms (70x), 300 appends of 512 B, Apple M5 Max"
-    example: "chapter exercise 1's 6.5 ms quorum (illustrative)"
+    example: "two durable off-volume copies (§11.3.1)"
     read: "§11.3.1"
   - q: "When does a missing intent prove non-dispatch?"
     picture: "replica_step1-2: authoritative log with intent vs lagging replica"
     numbers: "none"
-    example: "pitfall: incomplete replica (§11.9), exercise 8"
+    example: "pitfall: incomplete replica (§11.9)"
     read: "§11.3.3"
   - q: "What does a checkpoint bind?"
     picture: "ckpt_step1-3: record_R_ckpt and ws_r18 bound at position c; manifest published after bytes; torn checkpoint"
@@ -109,7 +109,7 @@ concept_questions:
     example: "NM 11.1 crash trace"
     read: "§11.4.2, §11.4.3"
   - q: "What must happen before a resumed worker acts?"
-    picture: "resume_step1-3: prove, own, restore, reconcile, admit"
+    picture: "resume_step1-3: locate the log, take ownership and verify the tail after fencing, restore, reconcile (retry only if safe), admit"
     numbers: "equation 7; measured next-call prefill 0.12 s warm vs 8.7 s cold (10,202 tokens); chapter 2.3 s for 32,768 tokens"
     example: "test_r18 probed by id"
     read: "§11.5"
@@ -124,7 +124,7 @@ concept_questions:
     example: "fallacy §11.9"
     read: "§11.6, §11.9"
   - q: "What does each replay mode answer, and how does replay fail?"
-    picture: "replay_step1-2 (live vs replay) and the real Temporal NondeterminismError for a reordered harness"
+    picture: "replay_step1-2 (live vs regression replay) and the real Temporal NondeterminismError for a reordered harness"
     numbers: "none"
     example: "revised harness that runs the test before the model"
     read: "§11.6"
@@ -155,7 +155,7 @@ concept_trace:
     shows: "resume_step1-3: five stages built in order; resume protocol time equation"
   - concept: Record and replay
     frame: "Replay substitutes recorded inputs; three modes, three answers"
-    shows: "replay_step1-2 live vs replay with stubbed model and disconnected tools; the three modes named on the slide; next frame's real replay failure"
+    shows: "replay_step1-2 live vs regression replay with an active policy check, stubbed model and disconnected tools; the three modes named on the slide; next frame's real replay failure"
 
 worked_examples:
   - name: "The real crash run (Temporal)"
@@ -163,7 +163,7 @@ worked_examples:
   - name: "Napkin Math 11.1: checkpoint cadence on a fixed crash trace"
     steps: ["given: 100 turns, crashes after 37 and 83, 0.5 s pause, 1 s restore, 0.1 s per logged turn", "stride 10: 5 + 2 + 1 = 8 s; stride 25: 2 + 2 + 2 = 6 s; stride 50: 1 + 2 + 7 = 10 s", "optimum sqrt(2 x 0.5 / (0.02 x 0.1)) = 22 turns; re-executed at 20 s: 1.6 turns", "result: 25 wins; logging lengthens the stride 14.1x", "meaning: a crash costs reconstruction, not resampling; the minimum is flat"]
   - name: "Measured acknowledgment ladder"
-    steps: ["given: 512-byte intent appends, 300 each, laptop SSD", "write 0.024 ms, fsync 0.043 ms, F_FULLFSYNC 3.0 ms", "map to the three failure tiers", "meaning: a fast acknowledgment from the wrong tier is a false durability claim"]
+    steps: ["given: 512-byte intent appends, 300 each, laptop SSD", "write 0.024 ms, fsync 0.043 ms, F_FULLFSYNC 3.0 ms", "map to the two local tiers; volume loss needs off-volume copies", "meaning: a fast acknowledgment from the wrong tier is a false durability claim"]
   - name: "Napkin Math 11.2: the price of keeping every recovery input"
     steps: ["given: 30 turns x (4 + 128) KB, 50 MB snapshot, $23 per TB-month, 12 months", "log 3.96 MB, total 54 MB", "1.5 cents a year, 0.7% of a $2.10 attempt; log alone 0.05%", "meaning: retention follows the promise; share workspace bases"]
 
@@ -203,7 +203,7 @@ active_learning:
   - at_minute: 64.5
     type: retrieval
     prompt: "List, in order, what the replacement worker does before it runs anything."
-    answer: "Prove the log, own with epoch 8, restore and fold, probe test_r18 by id, admit under current limits."
+    answer: "Locate the log, own with epoch 8, verify the tail, restore and fold, probe test_r18 by id, admit under current limits."
 
 open_questions:
   - "Many tools offer no status query and no idempotency key. Should a runtime refuse them, wrap them, or escalate every in-doubt call to a person?"
@@ -220,16 +220,16 @@ more_examples:
 left_to_reading:
   - concept: "Event schema table (table 1) in full"
     why: "detail better read; the fold slide names the event families"
-  - concept: "Full vs incremental restore time and consolidation (exercise 9)"
-    why: "the snapshot-bytes slide gives the write side; restore arithmetic is exercise work"
+  - concept: "Full vs incremental restore cost and consolidation (§11.4.2)"
+    why: "the snapshot-bytes slide gives the write side; §11.4.2 covers restore cost"
   - concept: "Storage engine contract (§11.8.4): semantic deduplication, LSM compaction"
     why: "engineering detail; Checkpoint 11.4 covers it"
   - concept: "In-doubt action (secondary)"
     why: "taught on the predict crash-run slide, not separately"
 
 closing:
-  return_to_hook: "Synthesis frame: the restart from the prompt sampled a new path and reran the test; the durable runtime proves the log, takes epoch 8, restores and folds, probes test_r18 by id (job_tests_1 found in the keyed run), then admits."
-  read_and_practice: ["§11.2 to §11.8", "Checkpoints 11.1 to 11.4", "Napkin Math 11.1 and 11.2", "exercises 1, 3, 8", "images/data scripts rerun every measurement"]
+  return_to_hook: "Synthesis frame: the restart from the prompt sampled a new path and reran the test; the durable runtime locates the log, takes epoch 8, verifies the tail, restores and folds, probes test_r18 by id (job_tests_1 found in the keyed run), then admits."
+  read_and_practice: ["§11.2 to §11.8", "Checkpoints 11.1 to 11.4", "Napkin Math 11.1 and 11.2", "images/data scripts rerun every measurement"]
   further_reading:
     - cite: "Mohan et al., ARIES, ACM TODS 1992"
       url: "https://doi.org/10.1145/128765.128770"

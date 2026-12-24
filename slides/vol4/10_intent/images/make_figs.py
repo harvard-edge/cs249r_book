@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'assets' / 'kit'))
 import slideplot as sp
 plt = sp.plt
 from matplotlib.patches import Circle, Ellipse, FancyArrowPatch, FancyBboxPatch, Rectangle, Wedge
+from matplotlib.path import Path as MplPath
 V = dict(tau_u=60.0, tau_t=219.089023, t_infer=335.6050222, t_period=500.0, onset=22.0, r_tol=15.0, e0=3.0, v_belt=200.0, a_slip=500.0, f_brake=39.0, f_stall=2400.0, f_trip=15.0, f_limit=100.0, semi=[11.18193393, 13.97741741, 33.54580179], d_u=96.0, d_t=350.5424368, aisle_w=1.3, t_transit=300.0, v_human=1.6, norm_in=0.6666666667, norm_out=1.333333333, p_mug=0.5636363636, p_jar=0.4363636364, thresh=0.4, p_mug_low=0.8611111111, p_jar_low=0.1388888889, t_admin=100.0, t_stop=115.6470588, t_expiry=100.0, okr={'trials': 375.0, 'success': 254.0, 'nav_wrong_object': 35.0, 'nav_other': 7.0, 'grasp_model': 45.0, 'hardware': 28.0, 'placing': 6.0}, vla=[('RT-2 55B', 333.3333333, 1000.0), ('RT-1', 333.3333333, 333.3333333), ('RT-2 5B', 200.0, 200.0), ('OpenVLA 7B', 166.6666667, 166.6666667), ('pi0 chunk', 73.0, 73.0)], walk=[('men 20s', 1.393, 2.533), ('men 50s', 1.393, 2.069), ('women 20s', 1.407, 2.467), ('women 50s', 1.395, 2.01)])
 OUT = Path(__file__).parent
 P = {'navy': '#1F407A', 'navy_l': '#EFF6FF', 'blue': '#2563EB', 'blue_l': '#DBEAFE', 'green': '#059669', 'green_l': '#DCFCE7', 'green_d': '#047857', 'red': '#DC2626', 'red_l': '#FEE2E2', 'red_d': '#991B1B', 'petrol': '#0D9488', 'petrol_l': '#CCFBF1', 'slate': '#334155', 'slate_l': '#F1F5F9', 'amber': '#D97706', 'amber_l': '#FEF3C7', 'gray': '#64748B', 'gray_l': '#E2E8F0', 'text': '#1A1A2E'}
@@ -196,17 +197,17 @@ def imprecise():
     ax.set_ylim(-40, 40)
     ax.axis('off')
     ax.add_patch(Ellipse((0, 0), 2 * sx, 2 * sz, fc=P['blue_l'], ec=P['blue'], lw=2.2))
-    ax.add_patch(Rectangle((-r, -r), 2 * r, 2 * r, fc='none', ec=P['green'], lw=2.4, ls='--'))
+    ax.add_patch(Circle((0, 0), r, fc='none', ec=P['green'], lw=2.4, ls='--'))
     ax.plot([0], [0], 'o', color=P['navy'], ms=7)
     ax.annotate('', xy=(sx + 9, sz), xytext=(sx + 9, 0), arrowprops=dict(arrowstyle='<|-|>', color=P['red'], lw=2))
     ax.text(sx + 11, sz / 2, '33.5\nmm', fontsize=14, color=P['red_d'], fontweight='bold', va='center')
     ax.annotate('', xy=(-sx, -r - 7), xytext=(sx * 0, -r - 7), arrowprops=dict(arrowstyle='<|-|>', color=P['navy'], lw=1.6))
     ax.text(-sx - 2, -r - 7, '11.2 mm', fontsize=13, color=P['navy'], ha='right', va='center', fontweight='bold')
-    ax.text(r + 2, -r + 1, '15 mm\ntolerance', fontsize=12.5, color=P['green_d'], fontweight='bold', ha='left', va='bottom')
+    ax.text(r + 2, -r + 1, f'{r:g} mm\nradius', fontsize=12.5, color=P['green_d'], fontweight='bold', ha='left', va='bottom')
     save(fig, 'imprecise')
 
 def wrong_object():
-    """The jar drawn against the same 15 mm box and scale as imprecise(); its region is schematic."""
+    """The jar uses the same 15 mm radius and scale as imprecise(). Its region is schematic."""
     r = V['r_tol']
     fig = plt.figure(figsize=(3.0, 2.8))
     ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
@@ -214,11 +215,11 @@ def wrong_object():
     ax.set_xlim(-46, 40)
     ax.set_ylim(-40, 40)
     ax.axis('off')
-    ax.add_patch(Rectangle((-r, -r), 2 * r, 2 * r, fc='none', ec=P['green'], lw=2.4, ls='--'))
+    ax.add_patch(Circle((0, 0), r, fc='none', ec=P['green'], lw=2.4, ls='--'))
     ax.add_patch(Ellipse((0, 0), 10, 12, fc=P['blue_l'], ec=P['blue'], lw=2.2))
     ax.plot([0], [0], 'o', color=P['navy'], ms=5)
     ax.text(0, r + 3, 'sharp estimate', fontsize=13, color=P['navy'], fontweight='bold', ha='center', va='bottom')
-    ax.text(r + 2, -r + 1, '15 mm\ntolerance', fontsize=12.5, color=P['green_d'], fontweight='bold', ha='left', va='bottom')
+    ax.text(r + 2, -r + 1, f'{r:g} mm\nradius', fontsize=12.5, color=P['green_d'], fontweight='bold', ha='left', va='bottom')
     save(fig, 'wrong_object')
 
 def latch():
@@ -281,7 +282,7 @@ def cadence():
     for step in (1, 2, 3):
         fig = plt.figure(figsize=(5.8, 3.2))
         ax1 = fig.add_axes([0.13, 0.52, 0.84, 0.44])
-        ax2 = fig.add_axes([0.13, 0.13, 0.84, 0.33], sharex=ax1)
+        ax2 = fig.add_axes([0.13, 0.155, 0.84, 0.33], sharex=ax1)
         ax1.plot(t, e_u, color=P['amber'], lw=2.5, ls='--')
         ax1.plot(t, e_t, color=P['petrol'], lw=2.5, alpha=a(step >= 3))
         ax1.axhline(V['r_tol'], color=P['red'], lw=1.6, ls='--')
@@ -296,7 +297,7 @@ def cadence():
         ax2.barh(2, V['t_infer'], color=P['navy'], height=0.6, alpha=a(s2))
         ax2.text(V['t_infer'] / 2, 2, 'inference 336 ms', va='center', ha='center', fontsize=11.5, color='white', fontweight='bold', alpha=a(s2))
         ax2.plot([V['t_period']], [2], 'v', color=P['navy'], ms=10, alpha=a(s2))
-        ax2.text(V['t_period'] + 14, 2, 'next\nproposal', fontsize=10.5, color=P['navy'], ha='left', va='center', alpha=a(s2))
+        ax2.text(V['t_period'] - 16, 2, 'next inference\nstarts', fontsize=10.5, color=P['navy'], ha='right', va='center', alpha=a(s2))
         for y, tau, c in ((1, V['tau_u'], P['amber']), (0, V['tau_t'], P['petrol'])):
             ax2.barh(y, tau, color=c, height=0.6, alpha=a(s3))
             ax2.barh(y, V['onset'], left=tau, color='white', edgecolor=P['red'], hatch='///', height=0.6, alpha=a(s3))
@@ -359,7 +360,7 @@ def aisle():
         ax.text(5600, y0 - 170, 'goal', ha='center', va='top', fontsize=11.5, color=P['navy'])
         cx, cy = (2850, w * 0.55 - 260)
         ax.plot([cx], [cy], 'o', ms=4, color=P['red'])
-        ax.text(cx, cy - V['d_t'] - 40, 'coworker', fontsize=11.5, color=P['red_d'], va='top', ha='center')
+        ax.text(cx, -420 / 2, 'coworker', fontsize=11.5, color=P['red_d'], va='center', ha='center')
         ax.add_patch(Circle((cx, cy), V['d_u'], fc='none', ec=P['red'], lw=1.8, ls='--'))
         s2 = step >= 2
         ax.add_patch(Circle((cx, cy), V['d_t'], fc='none', ec=P['red'], lw=2.2, ls='--', alpha=a(s2)))
@@ -394,7 +395,7 @@ def lease_terms():
 
 def lifecycle():
     for step in (1, 2):
-        fig, ax = canvas(5.9, 3.2, (0, 11.8), (0, 6.4))
+        fig, ax = canvas(5.9, 3.2, (0, 11.8), (-0.18, 6.22))
         box(ax, 0.2, 3.6, 1.9, 1.0, 'Pending', P['navy_l'], P['navy'], fs=13.5)
         ax.add_patch(FancyBboxPatch((2.8, 2.6), 5.6, 3.1, boxstyle='round,pad=0,rounding_size=0.2', fc=P['green_l'], ec=P['green'], lw=1.8))
         ax.text(5.6, 5.85, 'lease held, MCU timer armed', ha='center', fontsize=11.5, color=P['green_d'], fontweight='bold')
@@ -415,6 +416,9 @@ def lifecycle():
         ax.text(4.35, 1.75, 'timer\nexpires', ha='left', fontsize=12, color=P['red_d'])
         ax.text(7.25, 1.75, 'contact limit or\nevidence lost', ha='left', fontsize=12, color=P['red_d'])
         arrow(ax, 8.0, 0.8, 9.2, 0.8, P['red'])
+        # Route expiry below Aborted so the two exits stay independent.
+        expiry_path = MplPath([(4.15, 0.3), (4.15, -0.04), (10.4, -0.04), (10.4, 0.3)])
+        ax.add_patch(FancyArrowPatch(path=expiry_path, arrowstyle='-|>', mutation_scale=16, color=P['red'], lw=2))
         s2 = step >= 2
         ax.add_patch(FancyArrowPatch((3.55, 4.2), (4.75, 4.2), connectionstyle='arc3,rad=-1.0', arrowstyle='-|>', mutation_scale=14, color=P['red'], lw=2, alpha=a(s2)))
         ax.text(5.0, 4.95, 'same capture:\nrejected, timer runs', ha='center', fontsize=11.5, color=P['red_d'], fontweight='bold', alpha=a(s2))

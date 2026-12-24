@@ -82,7 +82,7 @@ def numbers() -> dict:
     stall = cad.stall.to("ms").magnitude
     n.update(stall=f(stall, 0), erru=f(cad.stall_error_untracked.to("mm").magnitude, 0))
 
-    # ---- Mistake: effort ceiling at the cage-door latch (chapter: latch ceilings notebook)
+    # ---- Mistake: effort ceiling at the cage-door latch (chapter, Sec. 10.5)
     ftrip = aisle.f_latch_tripwire.to("N").magnitude
     klatch = aisle.k_latch.to("N/mm").magnitude
     vlatch = aisle.v_latch_approach.to("m/s").magnitude

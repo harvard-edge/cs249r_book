@@ -176,7 +176,8 @@ def multiplier():
         ax.plot([acc * 100], [m], 'o', ms=12, color=col, mec='white', mew=1.5, zorder=5)
         ax.annotate(f'{m:.2f}' if m < 1 else f'{m:.0f}', (acc * 100, m), xytext=(10, 10), textcoords='offset points', fontsize=17, fontweight='bold', color=col)
     ax.text(30, 4.3, 'low price: 25 of 100 accepted', fontsize=14, color=RED, va='center')
-    ax.text(58, 1.9, 'frontier: 75 of 100', fontsize=14, color=GRN, va='center')
+    ax.text(58, 1.9, 'frontier: 75 of 100', fontsize=14, color=GRN, va='center',
+            bbox=dict(facecolor='white', edgecolor='none', pad=2))
     ax.set_xlabel('Acceptance rate α (percent)', fontsize=15)
     ax.set_ylabel('Rejected per accepted', fontsize=15)
     ax.set_ylim(0, 7.5)

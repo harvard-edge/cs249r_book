@@ -24,9 +24,9 @@ goals:
   - "Estimate how often a job fails from its parts' failure rates."
   - "Classify a fault by whether it recurs, how it shows, and how far it spreads."
   - "Choose how often to save, and calculate the time one failure costs."
-  - "Explain why serving relies on spare copies, not checkpoints."
+  - "Explain why serving needs ready replicas and state recovery."
 
-running_example: "The chapter's 175B-parameter reference job: mixed-precision Adam, 14-byte-per-parameter resumable checkpoint of 2.45 TB, written at 100 GB/s in 24.5 s. Failure-rate and interval arithmetic use the chapter's 10,000-GPU cluster (full-system MTBF 3.87 h: GPU 2.0 + PCIe 0.5 + NIC share 0.083 x 1e-5 per hour per GPU). Recovery, straggler, and elastic examples use the 1,024-GPU reference cluster. Llama 3 405B on 16,384 H100s is the measured counterpart and the real system shown in the hook and synthesis."
+running_example: "The chapter's 175B-parameter reference job: mixed-precision Adam, 14-byte-per-parameter resumable checkpoint of 2.45 TB, written at 100 GB/s in 24.5 s. Failure-rate and interval arithmetic use the chapter's 10,000-GPU cluster (full-system MTBF 3.87 h: (GPU 2.0 + PCIe 0.5 + NIC share 0.083) x 1e-5 per hour per GPU). Recovery, straggler, and elastic examples use the 1,024-GPU reference cluster. Llama 3 405B on 16,384 H100s is the measured counterpart and the real system shown in the hook and synthesis."
 
 mtbf_bases: "Each slide names its basis. GPU-only: 50,000 h / N (ladder, predict, daily recovery rows, T/F). Full system: 3.87 h at 10,000 GPUs (estimate, Young-Daly, hot-spare note). Measured: Meta RSC 1,145 h at 8 GPUs and 7.9 h at 1,024 (Kokolis et al. 2025), Llama 3 3.1 h at 16,384 (Dubey et al. 2024); projected 1.8 h at 16,384."
 
@@ -36,7 +36,7 @@ segments:
     read: "§7.1, §7.2, §7.3.4"
     concept_questions: [1, 2, 3, 4]
     minutes: 17.5
-    land: "A job needing every one of N components fails N times as often as one component, measured clusters fail sooner than that, and shared power, switches, and software make failures arrive together."
+    land: "A job needing every one of N components fails N times as often as one component, measured clusters fail about as often or sooner, and shared power, switches, and software make failures arrive together."
   - name: Fault Types
     divider_question: "What kind of failure arrived, and does anyone notice?"
     read: "§7.3 to §7.5"
@@ -54,7 +54,7 @@ segments:
     read: "§7.9, §7.10"
     concept_questions: [12, 13, 14, 15]
     minutes: 14
-    land: "Each failure costs detection, restart, load, and warmup on top of rework; fencing keeps stale workers out, slow workers get mitigation rather than restart, and elastic recovery is valid only while its invariants hold."
+    land: "Each failure costs detection, restart, load, and warmup on top of rework; fencing keeps stale workers out, slow workers are replaced only when waiting costs more than recovery, and elastic recovery is valid only while its invariants hold."
   - name: Serving
     divider_question: "What changes when a user is waiting?"
     read: "§7.11 to §7.13"
@@ -72,8 +72,8 @@ concept_questions:
   - id: 2
     q: "What do PCIe links, NICs, and power add, and why do the chapter's MTBF values differ?"
     picture: "Estimate slide: given card beside an 8-GPU baseboard photo; arithmetic revealed; then a log-log plot of measured MTTF against N with the 50,000/N line, Meta RSC points, Llama 3, projections, and the chapter's 3.87 h model point"
-    numbers: "Per GPU 2.0 + 0.5 + 0.083 = 2.583e-5 per hour; 0.258 per hour on 10,000; MTBF 3.87 h; 6.2 a day (§7.2.2). Kokolis et al. 2025: 1,145 h at 8, 7.9 h at 1,024 measured; 1.8 h at 16,384 projected; Llama 3 3.1 h measured. Measured sits 5.5 and 6.2 times below the GPU-only line (derived)"
-    example: "Three bases for one question: GPU-only 5 h, full system 3.87 h, measured 2 to 3 h at 16,384"
+    numbers: "Per GPU (2.0 + 0.5 + 0.083) x 1e-5 = 2.583e-5 per hour; 0.258 per hour on 10,000; MTBF 3.87 h; 6.2 a day (§7.2.2). Kokolis et al. 2025: 1,145 h at 8, 7.9 h at 1,024 measured; 1.8 h at 16,384 projected; Llama 3 3.1 h measured. The RSC points sit 5.5 and 6.2 times below the GPU-only line (derived)"
+    example: "Three bases for one question: GPU-only 5 h, full system 3.87 h, projected 1.8 h and measured 3.1 h at 16,384"
     read: "§7.2.2"
   - id: 3
     q: "What do correlated failures add?"
@@ -144,13 +144,13 @@ concept_questions:
   - id: 14
     q: "What should happen to a node that is slow but alive?"
     picture: "Five representative ranks against the AllReduce barrier, normal then with rank 517 at half speed"
-    numbers: "1,024 GPUs, 1 s step, one at half speed: 50% throughput, $1,024 per hour idle at $2 per GPU-hour (Napkin Math 7.4); break-even n(T_slow - T_healthy) > T_restart + T_replay"
+    numbers: "1,024 GPUs, 1 s step, one at half speed: 50% throughput, $1,024 per hour idle at $2 per GPU-hour (Napkin Math 7.4); break-even n(T_slow - T_healthy) > T_restart + T_load + T_warmup + T_replay"
     example: "Thermal throttling as a gray failure"
     read: "§7.9.5"
   - id: 15
     q: "When can a job shrink and continue?"
     picture: "Four-node ring, failure and rendezvous, three-node ring at 75%; torchrun elastic command; three invariants"
-    numbers: "99.2% of devices kept after losing one node of 1,024 (definition 7.2); 75% assumes unchanged per-worker rate"
+    numbers: "99.2% of devices kept after losing one 8-GPU node of 1,024 GPUs (definition 7.2); 75% assumes unchanged per-worker rate"
     example: "1,024 to 1,016 GPUs with no spare"
     read: "§7.10"
   - id: 16
@@ -200,7 +200,7 @@ worked_examples:
   - name: "Napkin Math 7.3: the recovery-time budget"
     steps: ["given: detect 60 s, restart 3 min, load 24.5 s, warm up 2 min", "sum 6.4 min", "plus rework of half an interval", "GPU-only daily cost: 3 min at 1,024, 31 min at 10,000", "hot spare $384 a day pays off at 11 s per recovery (full-system basis)"]
   - name: "Napkin Math 7.4: the cost of a straggler"
-    steps: ["given: 1,024 GPUs, 1 s step, one GPU at half speed", "every step waits 2 s at the barrier", "50% throughput, $1,024 per hour idle", "replace when n(T_slow - T_healthy) > T_restart + T_replay"]
+    steps: ["given: 1,024 GPUs, 1 s step, one GPU at half speed", "every step takes 2 s, so healthy GPUs wait 1 s at the barrier", "50% throughput, $1,024 per hour idle", "replace when n(T_slow - T_healthy) > T_restart + T_load + T_warmup + T_replay"]
 
 active_learning:
   - at_minute: 3.5
@@ -234,7 +234,7 @@ active_learning:
   - at_minute: 61
     type: diagnose
     prompt: "p99 80 to 800 ms, errors 0.1 to 15%, GPUs healthy: which component failed?"
-    answer: "The user-embedding cache; load moved to the database. Trip the breaker and serve validated default embeddings."
+    answer: "The user-embedding cache became unavailable; load moved to the database. Trip the breaker and serve validated default embeddings."
   - at_minute: 64
     type: concept_question
     prompt: "True or false: ECC makes SDC negligible; jobs can fail several times sooner than MTTF/N; elastic lets a job checkpoint less; hourly saves are safe."

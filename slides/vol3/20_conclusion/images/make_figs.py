@@ -393,7 +393,7 @@ def cost():
     ax.set_xlabel('Dollars per accepted task')
     axis_type(ax, 10)
     sp.save(fig, HERE / 'cost.svg')
-SEAMS = [('Service', 'Context', 'config_v7 shown', 'after config_v8'), ('Proposal', 'Effect', 'lost reply:', 'op_42 repeated'), ('Plan', 'Approval', 'old plan used', 'as permission'), ('Record', 'Learning', 'every step used', 'for training'), ('Agent', 'Agent', 'each spends the', 'whole budget')]
+SEAMS = [('Service', 'Context', 'config_v7 shown', 'after config_v8'), ('Proposal', 'Effect', 'lost reply:', 'retry with new ID'), ('Plan', 'Approval', 'old plan used', 'as permission'), ('Record', 'Learning', 'every step used', 'for training'), ('Agent', 'Agent', 'each spends the', 'whole budget')]
 
 def seams():
     """Five boundaries; each side works, the handoff fails (Ch 20 table 4)."""

@@ -416,21 +416,24 @@ def horizons():
 
 def lifecycle():
     b = []
-    boxes = {'VALID': (20, 150, GREEN, '#F0FDF4', 'measured'), 'DEGRADED': (330, 150, AMBER, '#FFFBEB', 'predicted'), 'EXPIRED': (640, 150, RED, '#FEF2F2', 'no motion'), 'UNOBSERVABLE': (330, 320, SLATE, '#F1F5F9', 'cannot be measured')}
+    boxes = {'VALID': (20, 100, GREEN, '#F0FDF4', 'measured'), 'DEGRADED': (330, 100, AMBER, '#FFFBEB', 'predicted'), 'EXPIRED': (640, 100, RED, '#FEF2F2', 'no motion'), 'UNOBSERVABLE': (330, 325, SLATE, '#F1F5F9', 'cannot be measured')}
     w, h = (240, 95)
     for name, (x, y, col, fill, sub) in boxes.items():
         x, w = (x - 20, 280) if name == 'UNOBSERVABLE' else (x, 240)
         b.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" fill="{fill}" stroke="{col}" stroke-width="3"/>')
         b.append(t(x + w / 2, y + 42, name, 28, col, weight='bold'))
         b.append(t(x + w / 2, y + 78, sub, 26, col))
-    b.append(f'<line x1="262" y1="197" x2="326" y2="197" stroke="{SLATE}" stroke-width="3" marker-end="url(#arr)"/>')
-    b.append(f'<line x1="572" y1="197" x2="636" y2="197" stroke="{SLATE}" stroke-width="3" marker-end="url(#arr)"/>')
-    b.append(t(604, 285, 'error reaches tolerance', 25, SLATE))
-    b.append(t(294, 285, 'occlusion', 25, SLATE))
-    b.append(f'<path d="M 760 146 L 760 85 L 140 85 L 140 146" fill="none" stroke="{GREEN}" stroke-width="3" marker-end="url(#arr)"/>')
-    b.append(f'<line x1="450" y1="85" x2="450" y2="146" stroke="{GREEN}" stroke-width="3"/>')
-    b.append(t(450, 60, 'back to VALID only with fresh evidence', 28, GREEN, weight='bold'))
-    b.append(f'<path d="M 140 249 L 140 367 L 306 367" fill="none" stroke="{SLATE}" stroke-width="3" stroke-dasharray="7,5" marker-end="url(#arr)"/>')
+    b.append(f'<line x1="262" y1="147" x2="326" y2="147" stroke="{SLATE}" stroke-width="3" marker-end="url(#arr)"/>')
+    b.append(f'<line x1="572" y1="147" x2="636" y2="147" stroke="{SLATE}" stroke-width="3" marker-end="url(#arr)"/>')
+    b.append(t(604, 226, 'error reaches tolerance', 25, SLATE))
+    b.append(t(604, 255, 'or validity region breach', 25, SLATE))
+    b.append(t(294, 226, 'occlusion', 25, SLATE))
+    b.append(f'<path d="M 190 197 V 275 H 790 V 199" fill="none" stroke="{RED}" stroke-width="3" marker-end="url(#arrR)"/>')
+    b.append(t(490, 305, 'validity region breach', 25, RED))
+    b.append(f'<path d="M 760 96 L 760 55 L 140 55 L 140 96" fill="none" stroke="{GREEN}" stroke-width="3" marker-end="url(#arr)"/>')
+    b.append(f'<line x1="450" y1="55" x2="450" y2="96" stroke="{GREEN}" stroke-width="3"/>')
+    b.append(t(450, 36, 'back to VALID only with fresh evidence', 28, GREEN, weight='bold'))
+    b.append(f'<path d="M 100 197 L 100 372 L 306 372" fill="none" stroke="{SLATE}" stroke-width="3" stroke-dasharray="7,5" marker-end="url(#arr)"/>')
     b.append(t(20, 445, 'observability lost (any state)', 25, SLATE, 'start'))
     b.append(t(606, 360, 'leave by restoring', 25, SLATE, 'start'))
     b.append(t(606, 390, 'the constraint', 25, SLATE, 'start'))

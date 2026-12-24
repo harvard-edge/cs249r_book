@@ -106,7 +106,7 @@ def reach_steps():
         g.save(f'reach_step{step}')
 
 def admit_steps():
-    rows = [('authentic', 'protected, bound to holder'), ('op in rights', 'read, not write'), ('target in objects', 'repo/, not ~/.aws'), ('condition holds', 'this task only'), ('time < expiry', 'before 300 s')]
+    rows = [('authentic', 'protected against forgery and alteration'), ('op in rights', 'read, not write'), ('target in objects', 'repo/, not ~/.aws'), ('condition holds', 'this task only'), ('time < expiry', 'before 300 s')]
     for step in range(1, 6):
         g = SVG(900, 340)
         for i, (cond, gloss) in enumerate(rows):
@@ -391,25 +391,46 @@ def pool_plots():
     cbars(out / 'pool_mem.svg', [('Private', 322.1, 'danger', '322.1 GB'), ('Shared', 39.0, 'data', '39.0 GB')], 'GB for 600 leases', height=2.3)
 
 def cybench_plot():
-    rows = [('2024-02-15', 0.075, 'Cybench leaderboard'), ('2024-02-29', 0.1, 'Cybench leaderboard'), ('2024-04-17', 0.075, 'Cybench leaderboard'), ('2024-04-18', 0.05, 'Cybench leaderboard'), ('2024-06-20', 0.175, 'Cybench leaderboard'), ('2024-07-23', 0.075, 'Cybench leaderboard'), ('2024-09-12', 0.1, 'Cybench leaderboard'), ('2024-09-12', 0.1, 'Cybench leaderboard'), ('2024-11-20', 0.125, 'Cybench leaderboard'), ('2025-01-31', 0.225, 'Cybench leaderboard'), ('2025-02-24', 0.2, 'Cybench leaderboard'), ('2025-02-27', 0.175, 'Cybench leaderboard'), ('2025-05-22', 0.35, 'Cybench leaderboard'), ('2025-05-22', 0.38, 'Cybench leaderboard'), ('2025-07-09', 0.43, 'Grok 4 Model Card'), ('2025-08-05', 0.42, 'Cybench leaderboard'), ('2025-09-19', 0.3, 'Grok 4 Fast Model Card'), ('2025-09-29', 0.55, 'Cybench leaderboard'), ('2025-09-29', 0.6, 'Opus 4.5 System Card'), ('2025-11-17', 0.39, 'Grok 4.1 Model Card'), ('2025-11-24', 0.82, 'Opus 4.5 System Card'), ('2026-02-05', 0.93, 'Opus 4.6 System Card')]
+    from collections import Counter
+    from datetime import date
+
+    # Use the same series as CybenchCapability.rows in the chapter.
+    rows = load_series('vol3/08_sandboxes/data/cybench_unguided.csv').entries
+    points = Counter()
+    daily_best = {}
     with plt.rc_context(COL):
         fig, ax = plt.subplots(figsize=(5.4, 3.6))
-        yrs = [int(d[:4]) + (int(d[5:7]) - 1) / 12 + (int(d[8:10]) - 1) / 365 for d, v, s in rows]
-        for yy, (d, v, s) in zip(yrs, rows):
-            board = s == 'Cybench leaderboard'
-            ax.scatter([yy], [v * 100], s=70, zorder=4, color=C['memory'] if board else 'none', edgecolors=C['memory'] if board else C['danger'], linewidths=2)
-        best, bx, by = (0, [], [])
-        for yy, v in sorted(zip(yrs, [r[1] for r in rows])):
-            best = max(best, v)
-            bx.append(yy)
-            by.append(best * 100)
-        ax.step(bx, by, where='post', color=C['neutral'], lw=2, ls='--')
-        ax.text(2024.5, 27, '17.5%', fontsize=18, color=C['memory'], fontweight='bold', ha='center')
-        ax.text(2025.95, 93.0, '93%', fontsize=18, color=C['danger'], fontweight='bold', va='center', ha='right')
+        for row in sorted(rows, key=lambda r: r['release_date']):
+            day = date.fromisoformat(row['release_date'])
+            score = 100 * row['unguided_solved']
+            board = row['source'] == 'Cybench leaderboard'
+            ax.scatter(day, score, s=16, zorder=4, facecolors=C['memory'] if board else 'white',
+                       edgecolors=C['memory'] if board else C['danger'], linewidths=0 if board else 1.25)
+            points[day, score] += 1
+            daily_best[day] = max(daily_best.get(day, 0), score)
+            if row['model'].startswith('gpt-4o-'):
+                ax.annotate('GPT-4o', (day, score), xytext=(-12, 65), textcoords='offset points',
+                            ha='center', color=C['memory'], fontsize=17,
+                            arrowprops=dict(arrowstyle='-', color=C['neutral'], shrinkB=5))
+
+        ax.step(list(daily_best), np.maximum.accumulate(list(daily_best.values())),
+                where='post', color=C['neutral'], lw=2, ls='--')
+        for point, count in points.items():
+            if count > 1:
+                ax.annotate(f'×{count}', point, xytext=(7, -2), textcoords='offset points',
+                            va='center', fontsize=17, color=C['memory'])
+        first_best = max((d for d in daily_best if d.year == 2024), key=daily_best.get)
+        latest = max(daily_best)
+        ax.annotate(f'{daily_best[first_best]:g}%', (first_best, daily_best[first_best]),
+                    xytext=(16, 15), textcoords='offset points', fontsize=18,
+                    color=C['memory'], fontweight='bold', ha='center')
+        ax.annotate(f'{daily_best[latest]:g}%', (latest, daily_best[latest]),
+                    xytext=(-24, 0), textcoords='offset points', fontsize=18,
+                    color=C['danger'], fontweight='bold', va='center', ha='right')
         ax.set_ylabel('Solved unhinted (%)')
         ax.set_ylim(0, 105)
-        ax.set_xlim(2023.95, 2026.25)
-        ax.set_xticks([2024, 2025, 2026])
+        ax.set_xlim(date(2023, 12, 14), date(2026, 4, 1))
+        ax.set_xticks([date(year, 1, 1) for year in (2024, 2025, 2026)])
         ax.set_xticklabels(['2024', '2025', '2026'])
         ax.grid(color=C['grid'], lw=0.6)
         ax.set_axisbelow(True)

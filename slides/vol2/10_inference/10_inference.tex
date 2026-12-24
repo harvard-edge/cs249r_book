@@ -59,7 +59,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Last lecture kept a fleet busy with work that was always waiting. A deployed model has a different job, because requests arrive when users send them and each user is waiting for an answer. This lecture asks how many requests a fleet can answer on time, and what each answer costs. We begin inside one replica, which is a single complete copy of the model running on eight GPUs, and later spread traffic over many replicas. For a language model, the limit we will keep meeting is memory. Every conversation in progress must keep its attention state on the GPU until the answer is finished.
+  Last lecture kept a fleet busy with work that was always waiting. A deployed model has a different job, because requests arrive when users send them and each user is waiting for an answer. This lecture asks how many requests a fleet can answer on time, and what each answer costs. We begin inside one replica, which is a single complete copy of the model running on eight GPUs, and later spread traffic over many replicas. For a language model, the limit we will keep meeting is memory. Every conversation needs its attention state on the GPU while its answer is being generated.
 }
 \mlsystitle{Serving at Scale}{Serving capacity is the rate at which a fleet returns acceptable responses on time. For language models, memory for attention state bounds that rate.}{cover_inference_blueprint.png}
 
@@ -286,7 +286,7 @@
   \mlsysnotemeta{2 min}{Core}%
   Sharing helps because part of the work costs the same however many requests take part. To produce a token, the GPU reads the model's weights from memory, and one read can serve every request in the batch. That fixed cost is $t_0$. Each request then adds a little work of its own, $t_{\text{req}}$. In a small batch the fixed cost dominates, so each added request is nearly free and throughput climbs. In a large batch the requests' own work dominates, and adding more gains little.
 
-  The knee lies where the two costs are equal, so its batch size is their ratio. The vision model reaches it at 2 images. The language model reaches it near 80, because streaming the weights takes about 40 ms on one H100 while each added sequence costs only half a millisecond. Spreading the model over eight GPUs shortens both costs equally, so the knee stays where it is.
+  The knee lies where the two costs are equal, so its batch size is their ratio. The vision model reaches it at 2 images. The language model reaches it near 80, because streaming the weights takes about 40 ms on one H100 while each added sequence costs only half a millisecond. If eight GPUs shorten both costs by the same factor, the knee stays where it is.
 
   \notecue{Watch for}{The knee is a starting point for choosing a batch. The batch must still finish in the time left after queueing.}
 }
@@ -300,7 +300,7 @@
   \mlsysnotemeta{1.5 min}{Optional}%
   The knee came from a simple model with assumed times, so we check the trade against a real machine. This sweep runs DeepSeek-R1 on eight B200 GPUs and raises the number of requests served at once from 1 to 512. In the upper panel, the output of each GPU grows 63-fold. In the lower panel, the text reaching each user slows from 139 to 18 tokens per second. Where two dots share a column, the two setups divide the model across the GPUs differently.
 
-  A product must choose a point along this sweep. If it promises each user 50 tokens per second, it has to stop near 64 requests, even though the GPUs could produce far more with a larger group. The promise to the user sets the batch size here, well before the hardware runs out.
+  A product must choose a point along this sweep. If it targets a median of 50 tokens per second per user, it has to stop near 64 requests, even though the GPUs could produce far more with a larger group. The promise to the user sets the batch size here, well before the hardware runs out.
 }
 \end{frame}
 
@@ -404,7 +404,7 @@
     {\footnotesize A speech endpoint streams audio frames to the fleet}
   \end{column}
   \end{columns}
-  \mlsyscredit{Serving at Scale, \S10.5.1 (tables 4 and 9); Gupta et al., HPCA 2020; Hazelwood et al., HPCA 2018. Photo: Pittigrilli, CC BY-SA 4.0, Wikimedia Commons.}
+  \mlsyscredit{Serving at Scale, \S10.5.1 (table 4) and \S10.6.10 (table 9); Gupta et al., HPCA 2020; Hazelwood et al., HPCA 2018. Photo: Pittigrilli, CC BY-SA 4.0, Wikimedia Commons.}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
   Continuous batching was designed for answers of unknown length, and not every model has that problem. The table asks what runs out first in four kinds of model, because that decides how to batch them. Images have a fixed size, so a vision service can wait briefly, collect a batch, and run it in one go. A recommender spends its time fetching small entries from very large tables of user and item data, so it groups its lookups by the server that holds them. Speech arrives as a stream of short audio frames, and each frame has a deadline, which keeps batches small.
@@ -431,7 +431,7 @@
 % =============================================================================
 \mlsysnote{%
   \mlsysnotemeta{0.5 min}{Core}%
-  Batching tells us how many requests we would like to run together, and memory tells us how many we can. Every open request keeps its KV cache on the GPU until it finishes, so the thousands of chats we counted all need room at once. This section finds the cost of one token and then counts how many requests fit.
+  Batching tells us how many requests we would like to run together, and memory tells us how many we can. Every request needs its KV cache on the GPU while it is generating, so the thousands of chats we counted all need room at once. This section finds the cost of one token and then counts how many requests fit.
 }
 \mlsysdivider{How many requests can one replica hold?}{Serving at Scale, \S10.7 and \S10.9}
 \section{KV Memory}
@@ -511,7 +511,7 @@
   \mlsysnotemeta{2 min}{Core}%
   Our count assumed that each request takes only the memory it uses. Earlier servers did not work that way. They could not know how long an answer would be, so they set aside room for the longest one allowed. In the top row, A and B each reserve eight slots and fill three and five of them, so half the memory holds nothing. The vLLM authors measured even more waste in the systems they studied (Kwon et al. 2023).
 
-  Paging borrows its solution from operating systems. Memory is cut into small blocks, a request receives a new block only when it needs one, and a table records where its blocks are. At most, the last block is partly empty. Blocks can also be shared. If a thousand users begin with the same system prompt, the server stores that prompt once.
+  Paging borrows its solution from operating systems. Memory is cut into small blocks, a request receives a new block only when it needs one, and a table records where its blocks are. Only the final page of each sequence can be partly filled. A's three tokens fit in one page. Blocks can also be shared. If a thousand users begin with the same system prompt, the server stores that prompt once.
 
   \notecue{Watch for}{Paging lets more requests in, but it does not make a step faster. The 6.6 TB example uses 64 KV heads, so each token takes eight times the memory it does in our replica.}
 }
@@ -609,7 +609,7 @@
     \begin{column}{0.31\textwidth}
       \small
       {\bfseries Time to move the cache}\\[0.1cm]
-      Median chat, 377 MB:\\ 0.8 ms over NVLink,\\ 7.5 ms over InfiniBand\\[0.3cm]
+      Median prompt, 334 MB:\\ 0.7 ms over NVLink,\\ 6.7 ms over InfiniBand\\[0.3cm]
       128K request, 42.9 GB:\\ 95 ms over NVLink\\[0.3cm]
       {\footnotesize\textcolor{midgray}{Per direction: NVLink 450 GB/s, InfiniBand NDR 50 GB/s.}\par}
     \end{column}
@@ -620,7 +620,7 @@
   \mlsyscredit{Serving at Scale, \S10.8.3 and eq.~10; Zhong et al., OSDI 2024. Bars: InferenceX, DeepSeek-R1, FP8.}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
-  Chunking limits the interference, but both phases still run on the same GPUs. The other choice is to separate them, so that one pool reads prompts and another writes answers, as in DistServe (Zhong et al., OSDI 2024). The KV cache is built in the first pool and needed in the second, so it must travel. For a typical chat the trip takes less than 10 ms even between nodes. A 128K-token request needs 95 ms over NVLink, and that time delays its first token.
+  Chunking limits the interference, but both phases still run on the same GPUs. The other choice is to separate them, so that one pool reads prompts and another writes answers, as in DistServe (Zhong et al., OSDI 2024). The KV cache is built in the first pool and needed in the second, so it must travel. For a typical chat the trip takes less than 10 ms even between nodes. A 128K-token request needs 95 ms over NVLink, and that time delays its first token or the one after it.
 
   The bars show when the separation pays. Each pair compares the best measured output of split and colocated pools under the same promise to the user. At 25 and 50 tokens per second, split pools produce 1.7 to 2.9 times as much. At 100 the advantage is gone, and on the B200 the split pools fall behind.
 
@@ -633,12 +633,12 @@
   {\small $T_{\text{step}}(N) = \dfrac{T_{\text{compute}}}{N} + T_{\text{comm}}(N) + T_{\text{sync}}(N) - T_{\text{overlap}}$}\\[0.1cm]
   \mlsyssteps[width=0.95\textwidth,height=3.5cm,keepaspectratio]{tp_step}{2}\\[0.05cm]
   \uncover<2->{\small 80 layers: 2,400 ms $\rightarrow$ 348 ms (6.9$\times$ on 8 GPUs).\\ Weights set the minimum shard count; the SLO chooses the serving parallelism.}
-  \mlsyscredit{Serving at Scale, equations 12 and 13, Example 10.6 (assumed 30 ms serial layer, 0.3 ms per AllReduce).}
+  \mlsyscredit{Serving at Scale, equations 12 and 13, Example 10.6 (assumed 30 ms serial reference per layer, 0.3 ms per AllReduce).}
   \note{%
   \mlsysnotemeta{2 min}{Core}%
   Whether or not the phases are split, a replica spans several GPUs, and we should ask how many. The Fleet Law from Lecture 1 applies directly. Splitting a layer across $N$ GPUs divides its compute by $N$, but the GPUs must then combine their partial results with an AllReduce, and each layer needs two of them.
 
-  In the chapter's example, reading a long prompt takes 30 ms per layer on one GPU. Eight GPUs cut the compute to 3.75 ms, and the two AllReduces add 0.6 ms. The result is 6.9 times faster rather than 8, and the difference is communication. Decode loses more, because it has much less compute to divide and still pays for both AllReduces. The weights therefore set the smallest number of GPUs that will do, and the latency target decides whether to use more.
+  For a long prompt, the serial reference assumes 30 ms of compute per layer. This reference is independent of how many GPUs hold the weights. Eight GPUs cut the compute to 3.75 ms, and the two AllReduces add 0.6 ms. The result is 6.9 times faster rather than 8, and the difference is communication. Decode loses more, because it has much less compute to divide and still pays for both AllReduces. The weights therefore set the smallest number of GPUs that will do, and the latency target decides whether to use more.
 
   \notecue{Watch for}{An 80-layer model performs 160 AllReduces for every decode step. Any added network delay is paid 160 times, so the group should stay inside one NVLink domain.}
 }
@@ -820,11 +820,11 @@ class TenantQuota:
   \mlsyscredit{Serving at Scale, \S10.12, listing 1, Example 10.9 (scenario values).}
   \note{%
   \mlsysnotemeta{1.5 min}{Optional}%
-  Users can suffer even when every replica is healthy, if one customer takes more than a fair share. In the chapter's example, ten tenants share a pool, and each sends 100 requests per second. Then one of them sends five times as many. Without limits, the p99 latency of the others rises from 15 ms to as much as 45 ms. With a cap of 120 requests per second, they stay at 15 ms, and only the tenant that caused the burst is delayed or refused.
+  Users can suffer even when every replica is healthy, if one customer takes more than a fair share. In the chapter's example, ten tenants share a pool, and each sends 100 requests per second. Then one of them sends five times as many. Without a quota, pool-wide p99 rises to between 22 and 45 ms. With a cap of 120 requests per second, the other tenants' p99 stays at 15 ms. Only the tenant that caused the burst faces delays or refusals.
 
   Counting requests is not enough for language models, because one request may carry 20 tokens and another 100,000. The quota on the left therefore also limits tokens, KV memory, and the number of requests running at once.
 
-  \notecue{Watch for}{Even without a quota, the other tenants stay inside the 50 ms target in this example. What they lose is the margin that would absorb a larger burst.}
+  \notecue{Watch for}{Even without a quota, p99 across all tenants stays inside the 50 ms target in this example. What they lose is the margin that would absorb a larger burst.}
 }
 \end{frame}
 
@@ -853,7 +853,7 @@ class TenantQuota:
   \mlsysnotemeta{3 min}{Core}%
   We opened with an assumed price of a tenth of a cent per request. Now we can derive a price from measured throughput and see what moves it. Before reading the list, name four things that set the cost of a served request.
 
-  \notecue{Check}{Each section supplied one. The contract limits how many users share a GPU. Batching keeps the shared slots full, and KV memory limits how many requests fit. Phases and shards set how fast each step runs. The fleet needs spare capacity to protect its tail. The contract is the easiest to leave out, because it is not hardware, yet the chart shows how much it matters. On the same H100, a million output tokens cost \$2.32 when each user is promised 13 tokens per second and \$80.46 when each is promised 100. At the middle promise, an average answer of 211 tokens costs about three tenths of a cent, roughly three times what we assumed.}
+  \notecue{Check}{Each section supplied one. The contract limits how many users share a GPU. Batching keeps the shared slots full, and KV memory limits how many requests fit. Phases and shards set how fast each step runs. The fleet needs spare capacity to protect its tail. The contract is the easiest to leave out, because it is not hardware, yet the chart shows how much it matters. On the same H100, a million output tokens cost \$2.32 at a minimum median rate of 13 tokens per second and \$80.46 at 100. At the middle target, an average answer of 211 tokens costs about three tenths of a cent, roughly three times what we assumed.}
 
   \notecue{Watch for}{These runs use DeepSeek-R1, not our 70B model, and the GPU price is hypothetical. The trend carries over, but the dollar amounts do not.}
 }

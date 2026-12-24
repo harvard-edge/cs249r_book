@@ -199,8 +199,8 @@ t_end = S['chat synthesize_report'][1]
 rows_base = rows + [('late callback', None, None, 'danger')]
 rows_late = rows + [('late callback', t_end, t_end + 0.85, 'danger')]
 gantt('run_step1.svg', rows_base, 13.0, size=(5.4, 3.55), late=('late callback',), fs=16.5, show_dur=True)
-gantt('run_step2.svg', rows_base, 13.0, size=(5.4, 3.55), crit=('retrieve', 'model: propose', 'run_tests', 'model: report'), gap=(S['execute_tool run_tests'][1], S['chat synthesize_report'][0]), late=('late callback',), notes=[(S['execute_tool run_lint'][1] + 0.3, 2, 'off the path', C['neutral'], 'left'), (9.9, 3, f"{run['gap']:.1f} s gap", C['danger'], 'left')], fs=16.5, show_dur=True)
-gantt('run_step3.svg', rows_late, 13.0, size=(5.4, 3.55), crit=('retrieve', 'model: propose', 'run_tests', 'model: report'), gap=(S['execute_tool run_tests'][1], S['chat synthesize_report'][0]), late=('late callback',), notes=[(S['execute_tool run_lint'][1] + 0.3, 2, 'off the path', C['neutral'], 'left'), (9.9, 3, f"{run['gap']:.1f} s gap", C['danger'], 'left'), (9.0, 0, 'attaches after root close', C['danger'], 'right')], fs=16.5, show_dur=True)
+gantt('run_step2.svg', rows_base, 13.0, size=(5.4, 3.55), crit=('retrieve', 'model: propose', 'run_tests', 'model: report'), gap=(S['execute_tool run_tests'][1], S['chat synthesize_report'][0]), late=('late callback',), notes=[(S['execute_tool run_lint'][1] + 0.3, 2, 'off path', C['neutral'], 'left'), (9.9, 3, f"{run['gap']:.1f} s gap", C['danger'], 'left')], fs=16.5, show_dur=True)
+gantt('run_step3.svg', rows_late, 13.0, size=(5.4, 3.55), crit=('retrieve', 'model: propose', 'run_tests', 'model: report'), gap=(S['execute_tool run_tests'][1], S['chat synthesize_report'][0]), late=('late callback',), notes=[(S['execute_tool run_lint'][1] + 0.3, 2, 'off path', C['neutral'], 'left'), (9.9, 3, f"{run['gap']:.1f} s gap", C['danger'], 'left'), (9.0, 0, 'attaches after root close', C['danger'], 'right')], fs=16.5, show_dur=True)
 iv = {'retrieve': (0.0, 0.2), 'propose': (0.2, 3.2), 'tests': (3.2, 9.2), 'lint': (3.2, 5.2), 'synthesize': (9.7, 11.7)}
 t_ret, t_pro = (iv['retrieve'][1], iv['propose'][1])
 t_chk = t_pro

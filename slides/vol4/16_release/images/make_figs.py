@@ -79,12 +79,13 @@ def oring(k):
     ax = fig.add_axes([0.1, 0.22, 0.88, 0.75])
     seen = {}
     for _, t, d in [(1, 66.0, 0), (2, 70.0, 1), (3, 69.0, 0), (4, 68.0, 0), (5, 67.0, 0), (6, 72.0, 0), (7, 73.0, 0), (8, 70.0, 0), (9, 57.0, 1), (10, 63.0, 1), (11, 70.0, 1), (12, 78.0, 0), (13, 67.0, 0), (14, 53.0, 2), (15, 67.0, 0), (16, 75.0, 0), (17, 70.0, 0), (18, 81.0, 0), (19, 76.0, 0), (20, 79.0, 0), (21, 75.0, 2), (22, 76.0, 0), (23, 58.0, 1)]:
+        n = seen.get((t, d), 0)
+        seen[t, d] = n + 1
+        y = d + 0.13 * n
         if d > 0:
-            ax.plot(t, d, 'o', ms=8, color=RED, mec='white', mew=1.0, zorder=5)
+            ax.plot(t, y, 'o', ms=8, color=RED, mec='white', mew=1.0, zorder=5)
         else:
-            n = seen.get(t, 0)
-            seen[t] = n + 1
-            ax.plot(t, 0.13 * n, 'o', ms=7, color=SLATE, mec='white', mew=1.0, zorder=4, alpha=1.0 if k >= 2 else 0.0)
+            ax.plot(t, y, 'o', ms=7, color=SLATE, mec='white', mew=1.0, zorder=4, alpha=1.0 if k >= 2 else 0.0)
     ax.text(84, 2.85, 'Flights with O-ring distress only' if k == 1 else 'All 23 flights in the record', ha='right', va='center', fontsize=11, fontweight='bold', color=TXT)
     ax.text(84, 2.42, '63 °F or colder: 4 of 4 had distress\n66 °F or warmer: 3 of 19', ha='right', va='center', fontsize=10, color=SLATE, alpha=1.0 if k >= 2 else 0.0, linespacing=1.15)
     a3 = 1.0 if k >= 3 else 0.0
@@ -187,7 +188,17 @@ def door(k):
     ax.minorticks_off()
     ax.tick_params(labelsize=10)
     save_slot(fig, f'door_step{k}')
-TREE = [('C1a  Base stop', '969.0 of 1,100 mm; braking 2 m/s²', 'ill'), ('C1b  Door latch', '39 N at onset; arm stops in 0.15 mm', 'unk'), ('C1c  Mug handover', '20.7 N free hand; no clamping', 'unk'), ('C2  Permission timing', 'onset ≤ 82 ms; WCET 250 of 400 µs', 'dec'), ('C3  Braking traction', 'floor friction μ ≥ 0.204', 'ill'), ('C4  Observation age', 'dispatch age 51.6 ms', 'ill'), ('C5  Independence', 'placement test report missing', 'unk'), ('C6  Authority transfer', 'handover test records missing', 'unk')]
+TREE = [
+    ('C1a  Base stop', [('969.0 of 1,100 mm; braking 2 m/s²', 'ill')]),
+    ('C1b  Door latch', [('39 N at onset, 0.15 mm left to stop', 'ill')]),
+    ('C1c  Mug handover', [('20.7 N on a freely moving hand', 'ill'),
+                           ('no clamping, object is the mug', 'unk')]),
+    ('C2  Permission timing', [('onset ≤ 82 ms; WCET 250 of 400 µs', 'dec')]),
+    ('C3  Braking traction', [('floor friction μ ≥ 0.204', 'ill')]),
+    ('C4  Observation age', [('dispatch age 51.6 ms', 'ill')]),
+    ('C5  Independence', [('placement test report missing', 'unk')]),
+    ('C6  Authority transfer', [('handover test records missing', 'unk')]),
+]
 DASH = {'ill': '8,5', 'dec': '10,4,2,4', 'unk': '2,4'}
 MAT = {'ill': 'illustrative', 'dec': 'declared', 'unk': 'unknown'}
 
@@ -195,26 +206,36 @@ def tree(k):
     W, H = (984, 376)
     b = []
     b.append(box(4, 96, 152, 92, GREEN_F, GREEN, sw=2.4))
-    b += lines(80, 125, ['C0  Restricted', 'mug delivery', '(all must hold)'], 19, weight='bold', gap=23)
-    for i, (c, leaf, m) in enumerate(TREE):
-        y = 8 + i * 45
-        b.append(line(156, 142, 172, y + 19, SLATE, 1.6))
-        b.append(box(172, y, 234, 38, 'white', SLATE, sw=1.8))
-        b.append(text(181, y + 26, c, 19, TXT, 'start', 'bold'))
-        b.append(line(406, y + 19, 416, y + 19, SLATE, 1.6))
-        b.append(box(416, y, 326, 38, 'white', GRAY if k == 1 else SLATE, dash=DASH[m], sw=2.1))
-        b.append(text(425, y + 26, leaf, 18, TXT, 'start'))
-        if k >= 3:
-            b.append(line(742, y + 19, 758, y + 19, RED, 1.8))
+    b += lines(80, 125, ['C0  Nominal', 'mug delivery', '(all must hold)'], 19, weight='bold', gap=23)
+    y, pitch, height = 8, 40, 34
+    for c, leaves in TREE:
+        claim_height = height + (len(leaves) - 1) * pitch
+        center = y + claim_height // 2
+        if c.startswith('C3 '):
+            traction_y = center
+        b.append(line(156, 142, 172, center, SLATE, 1.6))
+        b.append(box(172, y, 234, claim_height, 'white', SLATE, sw=1.8))
+        b.append(text(181, center + 7, c, 19, TXT, 'start', 'bold'))
+        for leaf, m in leaves:
+            mid = y + height // 2
+            b.append(line(406, mid, 416, mid, SLATE, 1.6))
+            b.append(box(416, y, 326, height, 'white', GRAY if k == 1 else SLATE, dash=DASH[m], sw=2.1))
+            b.append(text(425, mid + 7, leaf, 18, TXT, 'start'))
+            if k >= 3:
+                link_y = mid + 12 if c.startswith('C3 ') else mid
+                b.append(line(742, link_y, 758, link_y, RED, 1.8))
+            y += pitch
     if k >= 3:
-        b.append(box(758, 8, 96, 353, RED_F, RED, rx=6, sw=2.2))
+        b.append(box(758, 8, 96, y - pitch + height - 8, RED_F, RED, rx=6, sw=2.2))
         b += lines(806, 156, ['every', 'claim:', 'REFUSE'], 19, RED, weight='bold', gap=26)
     if k >= 2:
-        y3 = 8 + 4 * 45
-        b.append(box(886, y3 - 7, 94, 52, RED_F, RED, sw=2.2))
-        b += lines(933, y3 + 14, ['clear oil', 'film'], 18, RED, weight='bold', gap=21)
-        b.append(arrow(886, y3 + 19, 858 if k >= 3 else 746, y3 + 19, RED, 2.4, marker='ahr'))
-        b.append(text(933, y3 - 15, 'defeater', 18, RED, weight='bold'))
+        b.append(box(886, traction_y - 26, 94, 52, RED_F, RED, sw=2.2))
+        b += lines(933, traction_y - 5, ['clear oil', 'film'], 18, RED, weight='bold', gap=21)
+        if k >= 3:
+            # Leave a clear channel for the defeater below the verdict text.
+            b.append(line(754, traction_y, 858, traction_y, 'white', 18))
+        b.append(arrow(886, traction_y, 746, traction_y, RED, 2.4, marker='ahr'))
+        b.append(text(933, traction_y - 34, 'defeater', 18, RED, weight='bold'))
         for j, mm in enumerate(('ill', 'dec', 'unk')):
             yy = 216 + j * 34
             b.append(box(6, yy, 36, 24, 'white', SLATE, dash=DASH[mm], sw=2.1, rx=3))

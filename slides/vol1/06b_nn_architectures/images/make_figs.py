@@ -362,7 +362,7 @@ def flash_measured():
         last, prev = (rows[-1][name], rows[-2][name])
         return f'×{last / prev:.0f}'
     fig, axs = plt.subplots(1, 2, figsize=(5.6, 1.4))
-    panels = [(axs[0], col('pytorch_runtime_ms'), col('flashattention_runtime_ms'), 'Runtime (ms)', f"FlashAttention:\n{per_doubling('flashattention_runtime_ms')} per doubling", (0.1, 30000.0), 0.45), (axs[1], col('pytorch_memory_mb', 1000.0), col('flashattention_memory_mb', 1000.0), 'Memory (GB)', f"FlashAttention:\n{per_doubling('flashattention_memory_mb')} per doubling", (0.01, 3000), 0.045)]
+    panels = [(axs[0], col('pytorch_runtime_ms'), col('flashattention_runtime_ms'), 'Runtime (ms)', f"FlashAttention:\n{per_doubling('flashattention_runtime_ms')} per doubling", (0.1, 30000.0), 0.65), (axs[1], col('pytorch_memory_mb', 1000.0), col('flashattention_memory_mb', 1000.0), 'Memory (GB)', f"FlashAttention:\n{per_doubling('flashattention_memory_mb')} per doubling", (0.01, 3000), 0.065)]
     for ax, pt, fa, ylab, lab, ylim, ylab_y in panels:
         ax.plot(seq[:len(pt)], pt, color=C['danger'], lw=2.8, marker='o', ms=4.5)
         ax.plot(seq, fa, color=C['memory'], lw=2.8, marker='o', ms=4.5)

@@ -106,7 +106,7 @@ ax.set_xlim(0, 24)
 ax.set_ylim(-0.5, 0.5)
 ax.axis('off')
 sp.save(fig, out / 'static_bytes.svg')
-fmts = [('FP32', '#333333'), ('TF32', C['memory']), ('FP16/BF16', C['data']), ('FP8', C['compute']), ('FP4', C['danger'])]
+fmts = [('FP32', '#333333'), ('TF32', C['memory']), ('FP16/BF16 (FP16 only on V100)', C['data']), ('FP8', C['compute']), ('FP4', C['danger'])]
 gens = [('V100\n(2017)', [15.7, None, 125.0, None, None]), ('A100\n(2020)', [19.5, 156.0, 312.0, None, None]), ('H100\n(2022)', [67.0, 494.5, 989.0, 1979.0, None]), ('B200\n(2024)', [75.0, 1125.0, 2250.0, 4500.0, 9000.0])]
 show_label = {(0, 0), (0, 2), (1, 0), (1, 2), (2, 0), (2, 2), (3, 0), (3, 2), (3, 4)}
 for k in (1, 2, 3):
@@ -123,9 +123,11 @@ for k in (1, 2, 3):
             ax.bar(xpos, v, w * 0.92, color=fmts[j][1], alpha=a)
             if (g, j) in show_label:
                 txt = f'{v:,.4g}' if v < 100 else f'{v:,.0f}'
-                label(ax, xpos, v * 1.18, txt, fmts[j][1], shown and (not dim), ha='center', va='bottom', fontsize=10)
-    for (fname, col), xk in zip(fmts, [-0.45, 0.15, 0.8, 1.9, 2.45]):
-        ax.text(xk, 32000.0, fname, color=col, fontsize=11, fontweight='bold', va='bottom')
+                # Keep wide labels clear of the taller bar to their right.
+                offset = {(1, 0): 0.05, (2, 2): 0.04, (3, 2): 0.09}.get((g, j), 0)
+                label(ax, xpos - offset, v * 1.18, txt, fmts[j][1], shown and (not dim), ha='center', va='bottom', fontsize=10)
+    for (fname, col), xk in zip(fmts, [-0.45, 0.04, 0.53, 2.75, 3.15]):
+        ax.text(xk, 35500.0, fname, color=col, fontsize=11, fontweight='bold', va='baseline')
     label(ax, 2.0, 5000, '67 against 989: 15×', C['danger'], k == 3, ha='center', fontsize=13)
     ax.set_yscale('log')
     ax.set_ylim(5, 60000.0)
@@ -555,7 +557,7 @@ def grad_accum_steps():
             s.append(_box(x0, 10, 305, 128, C['data_l'], C['data'], 2.4))
             s.append(text(x0 + 152, 40, f'Micro-batch {idx}', C['data'], 25, 700, 'middle'))
             s.append(text(x0 + 152, 76, '16 sequences', C['text'], 24, 400, 'middle'))
-            s.append(text(x0 + 152, 110, 'activations freed after', C['text'], 24, 400, 'middle'))
+            s.append(text(x0 + 152, 110, 'activations freed afterward', C['text'], 24, 400, 'middle'))
             s.append(_arr(x0 + 152, 142, x0 + 152, 196, C['compute']))
             s.append(text(x0 + 168, 168, f'mean gradient g{idx}', C['compute'], 22, 700, 'start'))
         s.append(_box(18, 200, 630, 80, C['compute_l'], C['compute'], 2.6))

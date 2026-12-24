@@ -332,6 +332,31 @@ def convergence():
                 s.text(256, y + 27, b, size=8.5, color=INK)
         s.save(f'convergence_step{step}')
 
+def record_chain_build(step):
+    """Keep the top headings clear of the record boxes throughout the build."""
+    import xml.etree.ElementTree as ET
+    import make_kit
+
+    ns = 'http://www.w3.org/2000/svg'
+    ET.register_namespace('', ns)
+    root = ET.fromstring(make_kit.record_chain(make_kit.ACCENT[4], upto=step))
+    rects = root.findall(f'{{{ns}}}g/{{{ns}}}rect')
+    bands = [r for r in rects if r.get('fill') == make_kit.V4['band']]
+    labels = root.findall(f'{{{ns}}}g/{{{ns}}}text')
+    # Use the kit's top margin without moving the records or resizing the canvas.
+    lift = 5
+    for band, label in zip(bands[:2], labels):
+        band.set('y', str(-lift))
+        band.set('height', str(int(band.get('height')) + lift))
+        label.set('y', str(int(label.get('y')) - lift))
+    if step == 4:
+        # End the Part IV band between L17 and L18, as in fig-01-spine.
+        approval, register = rects[-2:]
+        right = float(approval.get('x')) + float(approval.get('width'))
+        band_end = (right + float(register.get('x'))) / 2
+        bands[-1].set('width', str(band_end - float(bands[-1].get('x'))))
+    (OUT / f'record_chain_build{step}.svg').write_text(ET.tostring(root, encoding='unicode') + '\n')
+
 def main():
     chain()
     recovery()
@@ -344,6 +369,8 @@ def main():
     venn()
     tempe_track()
     convergence()
+    for step in range(1, 5):
+        record_chain_build(step)
     print('ok')
 if __name__ == '__main__':
     main()

@@ -238,24 +238,39 @@ def order():
     rows = [('process audit first', t_best, 'data', '6.24'), ('tests first', t_worst, 'danger', '7.50')]
     sp.hbars(str(HERE / 'order.svg'), [(a, v, c, f'{shown} s') for a, v, c, shown in rows], 's', log=False, xlabel='Slot time per attempted record (s)', size=(3.6, 1.6))
 
+RECOVERY_CELLS = [
+    ('e1 task and', 'delivered', 'context', 'c'),
+    ('e2 malformed', 'edit, refused', 'x'),
+    ('e3 inspect', 'the schema', 't'),
+    ('e4 corrected', 'edit', 't'),
+    ('e5 check', 'summary', 'c'),
+    ('e6 report', 'and scope', 't'),
+]
+
+def event_label(x, y, lines):
+    spacing = 23 if len(lines) == 3 else 28
+    middle = (len(lines) - 1) / 2
+    return ''.join(text(x, y + int((i - middle) * spacing), line, 21)
+                   for i, line in enumerate(lines))
+
 def typology():
     """Drawn 900 x 460 for a full-width slot about 13 cm wide."""
     W, H = (900, 460)
-    rows = [('Direct-success demonstration', [('task and', 'context', 'c'), ('inspect the', 'failing check', 't'), ('edit the', 'pool wakeup', 't'), ('required', 'checks pass', 'c'), ('report the', 'result', 't')]), ('Recovery demonstration', [('earlier', 'context', 'c'), ('e2 malformed', 'edit, refused', 'x'), ('e3 inspect', 'the schema', 't'), ('e4 corrected', 'edit', 't'), ('e5 check', 'summary', 'c'), ('e6 report', 'and scope', 't')]), ('Hard-negative candidate', [('task and', 'context', 'c'), ('plausible', 'edit', 'x'), ('targeted', 'check passes', 'c'), ('required', 'check fails', 'c')])]
+    rows = [('Direct-success demonstration', [('task and', 'context', 'c'), ('inspect the', 'failing check', 't'), ('edit the', 'pool wakeup', 't'), ('required', 'checks pass', 'c'), ('report the', 'result', 't')]), ('Recovery demonstration', RECOVERY_CELLS), ('Hard-negative candidate', [('task and', 'context', 'c'), ('plausible', 'edit', 'x'), ('targeted', 'check passes', 'c'), ('required', 'check fails', 'c')])]
     for step in (1, 2, 3):
         b = ''
         for r, (title, cells) in enumerate(rows):
             y = 2 + r * 140
             body = text(4, y + 22, title, 24, INK, 'start', 'bold')
-            for i, (l1, l2, kind) in enumerate(cells):
+            for i, (*lines, kind) in enumerate(cells):
                 x = 4 + i * 149
                 fill, st, dash = {'c': (GRAY_L, LINE, False), 't': (BLUE_L, BLUE, False), 'x': (RED_L, RED, True)}[kind]
                 body += box(x, y + 32, 143, 80, fill, st, dash=dash)
-                body += text(x + 71.5, y + 66, l1, 21) + text(x + 71.5, y + 94, l2, 21)
+                body += event_label(x + 71.5, y + 80, lines)
                 bar = BLUE if kind == 't' else '#e2e8f0'
                 body += f'<rect x="{x}" y="{y + 118}" width="143" height="10" fill="{bar}"/>'
             b += g(body, 1 if r < step else 0)
-        b += box(4, 430, 28, 20, BLUE_L, BLUE, rx=3) + text(40, 447, 'selected target', 21, INK, 'start') + box(230, 430, 28, 20, GRAY_L, LINE, rx=3) + text(266, 447, 'context only', 21, INK, 'start') + box(440, 430, 28, 20, RED_L, RED, rx=3, dash=True) + text(476, 447, 'never imitated', 21, INK, 'start') + f'<rect x="680" y="435" width="28" height="10" fill="{BLUE}"/>' + text(716, 447, 'in the loss', 21, INK, 'start')
+        b += box(4, 430, 28, 20, BLUE_L, BLUE, rx=3) + text(40, 447, 'has targets', 21, INK, 'start') + box(230, 430, 28, 20, GRAY_L, LINE, rx=3) + text(266, 447, 'context only', 21, INK, 'start') + box(440, 430, 28, 20, RED_L, RED, rx=3, dash=True) + text(476, 447, 'never imitated', 21, INK, 'start') + f'<rect x="680" y="435" width="28" height="10" fill="{BLUE}"/>' + text(716, 447, 'policy tokens only', 21, INK, 'start')
         svg(f'typology_step{step}.svg', W, H, b)
 
 def denominators():
@@ -320,7 +335,7 @@ def plateau():
 def staging():
     store = 32.0
     t_full = 216.3461538
-    wm = 0.6053333333 * store
+    wm = 0.60 * store
     for step in (1, 2):
         fig, ax = plt.subplots(figsize=(5.8, 2.6))
         ax.plot([0, t_full], [0, store], color=RED, lw=3)
@@ -332,9 +347,12 @@ def staging():
         if step == 2:
             ax.axhspan(wm, store, color=AMBER_L)
             ax.axhline(wm, color=AMBER, lw=2, ls='--')
-            ax.text(4, wm + 1.0, 'stop at 19.4 GB (60%)', fontsize=12.5, color=AMBER, fontweight='bold')
-            ax.text(222, wm + 6.2, '8.2 GB in flight', fontsize=12, color=AMBER)
-            ax.text(222, wm + 2.2, '+4.4 GB in 30 s', fontsize=12, color=AMBER)
+            label_bg = dict(facecolor=AMBER_L, edgecolor='none', pad=1)
+            ax.text(5, wm + 1.7, f'Alert threshold\n{wm:.1f} GB ({wm / store:.0%})\nDispatch slows',
+                    fontsize=12.5, color=AMBER, fontweight='bold', linespacing=1.3,
+                    bbox=label_bg)
+            ax.text(222, wm + 6.2, '8.2 GB in flight', fontsize=12, color=AMBER, bbox=label_bg)
+            ax.text(222, wm + 2.2, '+4.4 GB in 30 s', fontsize=12, color=AMBER, bbox=label_bg)
         ax.set_xlim(0, 310)
         ax.set_ylim(0, 37)
         ax.set_xlabel('Seconds after the fixture breaks (hypothetical)', fontsize=12)
@@ -368,7 +386,7 @@ def lineage():
         body += box(540, 144, 340, 56, GREEN_L, GREEN, rx=5, sw=2.5)
         body += text(710, 181, 'same split group', 23, INK, weight='bold')
         body += box(540, 212, 340, 56, GREEN_L, GREEN, rx=5, sw=2.5)
-        body += text(710, 249, 'same use permission', 23, INK, weight='bold')
+        body += text(710, 249, 'verify permitted use', 23, INK, weight='bold')
         body += box(540, 280, 340, 44, '#f1f5f9', GRAY, rx=5, sw=2, dash=True)
         body += text(710, 309, 'assessment: pending', 20, INK)
         body += arrow(540, 104, 294, 104, 'p', PURPLE)
@@ -400,7 +418,7 @@ def dispositions():
 def synthesis():
     """The five curation decisions on the opening case, one box each; 900 x 230, full width."""
     W, H = (900, 230)
-    steps = [('Triage', '300 remain', '2,700 of 3,000', 'fixed below'), ('Split', 'one side', 'task group set', 'before collecting'), ('Admission', '5 checks', 'all pass for', 'this route'), ('Targets', 'e3, e4, e6', 'mistake e2 stays', 'as context'), ('Lineage', 'redacted copy', 're-admitted on', 'its own evidence')]
+    steps = [('Triage', '300 remain', '2,700 of 3,000', 'fixed below'), ('Split', 'one side', 'task group set', 'before collecting'), ('Targets', 'policy tokens', 'in e3, e4, e6', 'e2 is context'), ('Lineage', 'redacted view', 'keeps the split', 'links to source'), ('Admission', '5 checks pass', 'T reviews the', 'target tokens')]
     b = ''
     for i, (head, t, l1, l2) in enumerate(steps):
         x = 4 + i * 182
@@ -415,14 +433,13 @@ def synthesis():
 def recovery_row():
     """The recovery record alone (middle row of typology), for the bridge to Lecture 16."""
     W, H = (900, 176)
-    cells = [('earlier', 'context', 'c'), ('e2 malformed', 'edit, refused', 'x'), ('e3 inspect', 'the schema', 't'), ('e4 corrected', 'edit', 't'), ('e5 check', 'summary', 'c'), ('e6 report', 'and scope', 't')]
     b = ''
-    for i, (l1, l2, kind) in enumerate(cells):
+    for i, (*lines, kind) in enumerate(RECOVERY_CELLS):
         x = 4 + i * 149
         fill, st, dash = {'c': (GRAY_L, LINE, False), 't': (BLUE_L, BLUE, False), 'x': (RED_L, RED, True)}[kind]
-        b += box(x, 4, 143, 90, fill, st, dash=dash) + text(x + 71.5, 43, l1, 21) + text(x + 71.5, 71, l2, 21)
-        b += text(x + 71.5, 124, {'c': 'context', 't': 'target', 'x': 'never imitated'}[kind], 19, {'c': GRAY, 't': BLUE, 'x': RED}[kind], weight='bold')
-    b += text(450, 166, 'the recovery record trace_r19_01, as admitted today', 20, GRAY)
+        b += box(x, 4, 143, 90, fill, st, dash=dash) + event_label(x + 71.5, 57, lines)
+        b += text(x + 71.5, 124, {'c': 'context', 't': 'policy tokens', 'x': 'never imitated'}[kind], 19, {'c': GRAY, 't': BLUE, 'x': RED}[kind], weight='bold')
+    b += text(450, 166, 'Only policy tokens are targets in the admitted view trace_r19_01_redacted_v1.', 20, GRAY)
     svg('recovery_row.svg', W, H, b)
 
 def recall_thumb():
