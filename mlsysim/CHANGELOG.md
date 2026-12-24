@@ -257,7 +257,11 @@ These corrections change results.
   probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
   `calc_pass_pow_k_unbiased` reject impossible counts.
 - `DistributedModel` reads the weights once per pipeline microbatch and accumulation
-  step. One read per optimizer step made short-sequence pipelines look too fast.
+  step, for every kind of model. One read per optimizer step made short-sequence
+  pipelines look too fast. `Engine.solve` takes `microbatch_count` for the same purpose.
+- LoRA training counts the adapters among the weights it reads.
+- In the distributed-training lab, full activation checkpointing now costs a forward
+  pass, and uneven microbatches no longer retain more samples than the replica holds.
 - `ServingModel` reports no decode stall when decode runs on its own device.
 - `TailLatencyModel` returns an infinite wait for a queue exactly at capacity and
   reports how far demand exceeds it; utilization used to stop at one.

@@ -239,7 +239,8 @@ class Engine:
               is_lora: bool = False, activation_recomputation: bool = False,
               activation_bytes_per_sample: Optional[Quantity] = None,
               layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
-              include_attention_flops: bool = False, use_flash_attention: bool = False) -> PerformanceProfile:
+              include_attention_flops: bool = False, use_flash_attention: bool = False,
+              microbatch_count: int = 1) -> PerformanceProfile:
         """Estimate one device's compute, memory, and capacity limits.
 
         Parameters
@@ -308,6 +309,10 @@ class Engine:
             Use tiled attention's saved activation footprint during Transformer training.
             Both kernels use the same residual-stream traffic floor and pass count.
             Timing excludes dense attention spills and kernel-internal softmax replay.
+        microbatch_count : int, default: 1
+            Training only. Pieces the batch is split into and run one after another. Each
+            piece that holds a sample reads the weights again. The memory footprint and
+            layer overhead still describe the whole batch run at once.
 
         Returns
         -------
@@ -329,7 +334,8 @@ class Engine:
         Here ``T_compute = F_batch / (eta * F_peak)``.
         Total traffic is ``M_traffic = W * weight_passes + B * A_sample``, where ``A_sample`` comes
         from ``model.activation_traffic_bytes`` (or ``activation_bytes_per_sample``).
-        Inference reads weights once per graph weight pass. Training counts one read.
+        Inference reads weights once per graph weight pass. Training reads the weights, and any
+        LoRA adapters, once per nonempty microbatch.
         Without host offload, ``T_mem = M_traffic / BW``. With host offload, the
         resident fraction ``f_res = M_cap / M_footprint`` uses HBM bandwidth and
         spilled fraction ``1 - f_res`` uses ``min(BW_HBM, BW_PCIe)``, giving
@@ -377,6 +383,7 @@ class Engine:
         validate_count(batch_size, "batch_size")
         validate_count(seq_len, "seq_len")
         validate_count(dp_size, "dp_size")
+        validate_count(microbatch_count, "microbatch_count")
         validate_zero_stage(zero_stage)
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
         validate_nonnegative(hardware.memory.capacity, "memory capacity")
@@ -509,8 +516,8 @@ class Engine:
         else:
             compute_time = (batch_ops / effective_flops).to("ms")
 
-        # Memory traffic for batched workloads: weights are loaded once from HBM,
-        # while architecture-derived activation read/write traffic scales with batch_size.
+        # Weight traffic grows with the number of passes through the model, and activation
+        # traffic grows with the number of samples.
         if activation_bytes_per_sample is not None:
             per_sample_activation_bytes = activation_bytes_per_sample.to(ureg.byte) * ops_multiplier
         elif is_training:
@@ -526,8 +533,14 @@ class Engine:
                 )
         activation_bytes = per_sample_activation_bytes * batch_size
         # One training step runs the network at one noise level, so only inference repeats the read.
-        weight_passes = 1 if is_training else graph.weight_passes
-        actual_memory_traffic = graph.weight_bytes * weight_passes + activation_bytes
+        # Training repeats it for each microbatch that holds a sample.
+        weight_passes = min(batch_size, microbatch_count) if is_training else graph.weight_passes
+        weights_read = graph.weight_bytes
+        if is_training and is_lora:
+            # Adapters are weights too. Other models use the 10% allowance from the footprint.
+            adapters = model._lora_trainable_fraction(16, 1, 1, 1) if isinstance(model, TransformerWorkload) else 0.1
+            weights_read = weights_read * (1 + adapters)
+        actual_memory_traffic = weights_read * weight_passes + activation_bytes
 
         # An execute-in-place MCU has no host tier behind its flash and SRAM,
         # so an infeasible step there gets no PCIe spill estimate; its timing

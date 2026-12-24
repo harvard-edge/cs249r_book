@@ -84,6 +84,7 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
             layer_overhead_ms=layer_overhead_ms,
             include_attention_flops=include_attention_flops,
             use_flash_attention=use_flash_attention,
+            microbatch_count=microbatch_count * gradient_accumulation_steps,
         )
 
     precision, bpp = resolve_precision(precision)
@@ -133,6 +134,8 @@ def _replica_profile(model: Workload, fleet: Fleet, *, batch_size: int,
         weight_shard = sharded_params.to(ureg.count).magnitude * bpp.to(ureg.byte).magnitude * ureg.byte
     else:
         weight_shard = graph.weight_bytes / replica_accelerators
+    if is_transformer and is_lora:
+        weight_shard = weight_shard * (1 + model._lora_trainable_fraction(_LORA_RANK, tp_size, pp_size, ep_size))
     act_traffic = (
         model.activation_traffic_bytes(bpp, tokens_per_sample=tokens_per_sample, ops_multiplier=ops_multiplier)
         * local_batch
@@ -308,7 +311,7 @@ class DistributedModel(ForwardModel):
       per-DP local batch (``_replica_profile``): step FLOPs shared across the
       replica's TP * PP * EP accelerators, with per-accelerator sharded
       training state deciding feasibility. Each nonempty microbatch reads the
-      weight shard from memory once.
+      weight shard, and any LoRA adapters, from memory once.
     - Exposed communication = unhidden DP gradient time + TP activation
       collectives (2 forward and 2 backward AllReduces per layer per
       microbatch, plus 2 for full forward recomputation) + EP dispatch and

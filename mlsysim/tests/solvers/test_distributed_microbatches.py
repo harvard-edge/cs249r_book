@@ -2,7 +2,7 @@
 
 import pytest
 
-from mlsysim import Hardware, Models, Systems
+from mlsysim import Engine, Hardware, Models, Systems
 from mlsysim.solvers import DistributedModel, ServingModel
 
 
@@ -26,3 +26,26 @@ def test_prefill_on_another_device_does_not_stall_decode():
     )
     assert result.prefill_chunk_time.magnitude > 0
     assert result.decode_stall_bound.magnitude == 0
+
+
+@pytest.mark.parametrize("model", [Models.Vision.ResNet50, Models.Language.GPT2])
+@pytest.mark.parametrize("is_lora", [False, True])
+def test_accumulating_costs_the_same_traffic_as_separate_steps(model, is_lora):
+    fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 1})
+
+    def memory_ms(batch, steps):
+        profile = DistributedModel().solve(
+            model, fleet, batch_size=batch, seq_len=16, gradient_accumulation_steps=steps, is_lora=is_lora
+        ).node_profile
+        return profile.latency_memory.m_as("ms")
+
+    assert memory_ms(256, 4) == pytest.approx(4 * memory_ms(64, 1))
+
+
+def test_lora_reads_its_adapters():
+    # GPT-2 XL: two rank-16 matrices for each of four 1600-wide projections in 48 layers, at 2 bytes.
+    adapters = 2 * 16 * 1600 * 4 * 48 * 2
+    solve = lambda lora: Engine.solve(  # noqa: E731
+        Models.Language.GPT2, Hardware.Cloud.H100, batch_size=1, seq_len=16, is_training=True, is_lora=lora
+    ).latency_memory.m_as("ms")
+    assert solve(True) - solve(False) == pytest.approx(adapters / 3.35e12 * 1e3, rel=1e-6)
