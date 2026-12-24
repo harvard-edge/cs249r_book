@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import urllib.error
@@ -55,6 +56,19 @@ GA4_PROPERTY_ID = os.environ.get("GA4_PROPERTY_ID", "419684623")
 PLUS_STYLE = {"merged_prs", "subscribers"}
 
 GA4_METRICS = ("readers", "countries", "readers_monthly")
+
+# Screen sizes that automated browsers report and readers almost never do. On
+# 2026-11-04 one burst of headless Chrome at 800x600 added 501,685 users in a
+# day. Of the 50 most common sizes from 2023-01-01 to 2026-12-23, these six
+# averaged one second or less of reading per user, and every other size averaged
+# at least eight. Engaged sessions cannot separate them: 22% of the burst's
+# sessions counted as engaged. Judge a new size by the same test before adding it.
+BOT_SCREEN_SIZES = ("800x600", "600x800", "1080x600", "1280x1200", "1400x900", "2560x1600")
+
+# Names the counting rule behind the reader figures. Change it whenever the rule
+# changes, so the drop check restarts from the first reading under the new rule
+# instead of treating the correction as lost readers.
+READER_RULE = "bot-screens-1"
 
 # When set, the figures currently on the live page are read back and used as the
 # fallback and comparison evidence. The scheduled refresh publishes stats.json without
@@ -137,6 +151,16 @@ def seed_from_published(values: dict, source: dict, published: dict) -> None:
         if live is not None:
             values[key] = live
             source[key] = "published"
+    # The rule travels with the figures it produced. Older published files have
+    # none, and must not inherit one from this checkout's cache.
+    if published_count(published.get("readers")) is not None:
+        rule = published.get("diag_reader_rule")
+        if isinstance(rule, str) and rule:
+            values["diag_reader_rule"] = rule
+            source["diag_reader_rule"] = "published"
+        else:
+            values.pop("diag_reader_rule", None)
+            source.pop("diag_reader_rule", None)
     last_success = published.get("diag_ga4_last_success")
     if isinstance(last_success, str) and last_success:
         values["diag_ga4_last_success"] = last_success
@@ -319,11 +343,21 @@ def fetch_merged_prs() -> int | None:
 # tier 3: credentialed
 # --------------------------------------------------------------------------
 
+def typical_month(months: list[int]) -> int | None:
+    """Middle of three 30-day reader counts, or None unless all three are present.
+
+    A mean let one burst set the published figure: windows of 15,787, 554,965
+    and 24,235 averaged 198,329. The median of all three ignores one outlier;
+    with only two windows it would be a mean again, so that case yields nothing.
+    """
+    return statistics.median(months) if len(months) == 3 else None
+
+
 def fetch_ga4() -> dict:
     """Readership figures from the GA4 Data API.
 
     Returns a dict with any of: readers (all-time users), countries (distinct
-    countries), readers_monthly (mean users across three 30-day windows),
+    countries), readers_monthly (median users across three 30-day windows),
     top_countries (a
     display string of the largest few). Missing keys mean that query did not
     run, and the caller leaves the cached value in place.
@@ -341,7 +375,7 @@ def fetch_ga4() -> dict:
     try:
         from google.analytics.data_v1beta import BetaAnalyticsDataClient
         from google.analytics.data_v1beta.types import (
-            DateRange, Dimension, Metric, RunReportRequest,
+            DateRange, Dimension, Filter, FilterExpression, Metric, RunReportRequest,
         )
     except ImportError:
         warn("google-analytics-data not installed; keeping cached readership numbers")
@@ -358,14 +392,13 @@ def fetch_ga4() -> dict:
     # 2015-08-14 is the earliest date the Data API accepts, so it stands in for
     # "all time" regardless of when the property started collecting.
     all_time = [DateRange(start_date="2015-08-14", end_date="today")]
-    # Three consecutive 30-day windows. The monthly figure is their mean, which
-    # is a genuine average of monthly readers and can honestly be labelled one.
+    # Three consecutive 30-day windows. The monthly figure is their median, a
+    # typical month that a single burst of traffic cannot move far.
     #
     # It cannot be done by dividing a 90-day count by three. These are distinct
     # user counts, so somebody who reads in all three months counts once across
     # 90 days but three times across three months; the shortcut would understate
-    # the average badly. Averaging three separate windows is the correct form,
-    # and it also damps both the weekly traffic swings and the HLL++ noise.
+    # a typical month badly. Each window has to be counted separately.
     month_windows = [
         [DateRange(start_date="30daysAgo", end_date="today")],
         [DateRange(start_date="60daysAgo", end_date="31daysAgo")],
@@ -376,12 +409,16 @@ def fetch_ga4() -> dict:
 
     try:
         client = BetaAnalyticsDataClient()
+        without_bots = FilterExpression(not_expression=FilterExpression(filter=Filter(
+            field_name="screenResolution",
+            in_list_filter=Filter.InListFilter(values=list(BOT_SCREEN_SIZES)))))
 
         def run(ranges, dims=(), mets=("totalUsers",), limit=1):
             return client.run_report(RunReportRequest(
                 property=prop, date_ranges=ranges,
                 dimensions=[Dimension(name=d) for d in dims],
                 metrics=[Metric(name=m) for m in mets],
+                dimension_filter=without_bots,
                 limit=limit,
             ))
 
@@ -422,10 +459,10 @@ def fetch_ga4() -> dict:
                 monthly = response          # the most recent, for the quality check
             if response.rows:
                 months.append(int(response.rows[0].metric_values[0].value))
+        typical = typical_month(months)
+        if typical is not None:
+            out["readers_monthly"] = typical
         if months:
-            # Average whatever came back, so a single failed window degrades to
-            # a two-month mean rather than losing the figure entirely.
-            out["readers_monthly"] = round(sum(months) / len(months))
             out["diag_month_windows"] = " / ".join(f"{m:,}" for m in months)
 
         # The country breakdown supplies a row count and the leading names.
@@ -464,7 +501,7 @@ def fetch_ga4() -> dict:
                  + "); figures may be less reliable this run")
 
         print(f"  GA4: {out.get('readers', 0):,} readers all-time, "
-              f"{out.get('readers_monthly', 0):,} a month on average, "
+              f"{out.get('readers_monthly', 0):,} in a typical month, "
               f"{out.get('countries', 0)} countries",
               file=sys.stderr)
         return out
@@ -578,6 +615,9 @@ def main() -> int:
         reference = prior_readers if count_value(prior_readers) else 0
     streak = previous.get("diag_readers_drop_streak")
     streak = streak if count_value(streak) else 0
+    if complete and previous.get("diag_reader_rule") != READER_RULE:
+        reference, streak = 0, 0
+        record("diag_reader_rule", READER_RULE, "derived")
     if complete:
         fresh = ga4["readers"]
         if reference and fresh * 100 < reference * (100 - READER_DROP_PERCENT):
