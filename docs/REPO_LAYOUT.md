@@ -70,11 +70,12 @@ Every volume has the same folders:
 ```
 volN/
   index.qmd  README.md
+  studysheets.qmd     web page listing every chapter's study sheet
   frontmatter/        about, author note, acknowledgements, AI use, dedication, notation
   parts/              one *_principles.qmd per part, plus summaries.yml
   NN_chapter/         NN_chapter.qmd, chapter_concepts.yml, chapter_studysheet.tex,
                       chapter_studysheet_numbers.py, images/; data/ and chapter_pins.yml if needed
-  backmatter/         appendix_*.qmd, glossary/, references.qmd, studysheets.qmd
+  backmatter/         appendix/ (one page per topic, with its images/ and data/), glossary/, references.qmd
   covers/  styles/  tex/
 ```
 

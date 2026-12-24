@@ -71,7 +71,7 @@ def test_html_matches_complete_quantities_and_expressions(tmp_path, audit_chapte
 
 
 def test_html_discovery_includes_numbered_and_front_backmatter(tmp_path):
-    expected = ["vol1/01_intro/01_intro", "vol2/frontmatter/about", "vol3/appendices/a", "vol4/backmatter/appendix_a"]
+    expected = ["vol1/01_intro/01_intro", "vol2/frontmatter/about", "vol3/appendices/a", "vol4/backmatter/appendix/a"]
     for path in expected + ["vol1/parts/no_ref"]:
         qmd = tmp_path / "books" / f"{path}.qmd"
         qmd.parent.mkdir(parents=True, exist_ok=True)

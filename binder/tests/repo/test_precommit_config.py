@@ -103,7 +103,7 @@ def test_which_hooks_there_are_and_the_files_that_start_them() -> None:
     reg = hooks_by_id["mlsysim-check-registry-gates"]
     reg_re = re.compile(reg["files"])
     assert not reg_re.search("books/vol1/01_introduction/01_introduction.qmd")
-    assert reg_re.search("books/vol1/backmatter/appendix_assumptions.qmd")
+    assert reg_re.search("books/vol1/backmatter/appendix/assumptions.qmd")
     assert reg_re.search("mlsysim/mlsysim/core/defaults.py")
     assert reg_re.search("labs/example.py")
     assert reg_re.search("books/vol1/01_introduction/data/series.csv")

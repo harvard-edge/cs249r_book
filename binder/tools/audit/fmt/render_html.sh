@@ -54,7 +54,7 @@ disc = ChapterDiscovery(books_dir)
 for ch in disc.get_all_chapters(volume=vol):
     rel = ch["path"].relative_to(vol_dir).with_suffix("").as_posix()
     top = rel.split("/", 1)[0]
-    if re.match(r"^\d+_", top) or rel.startswith("backmatter/appendix_"):
+    if re.match(r"^\d+_", top) or rel.startswith("backmatter/appendix/"):
         print(rel)
 PY
 )" || exit $?

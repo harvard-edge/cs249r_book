@@ -52,12 +52,22 @@
     return Object.prototype.hasOwnProperty.call(CHAPTERS, name) ? CHAPTERS[name] : null;
   }
 
+  // Appendices moved into their own folder and the study sheet list to the top of
+  // the volume in December 2026. The pages did not change, so anchors still work.
+  function moved(p) {
+    var m = p.match(/^\/(vol[1-4])\/(?:contents\/)?(?:\1\/)?(?:backmatter\/appendix_|appendices\/app_[abc]_)([a-z0-9_]+)\.html$/);
+    if (m) return "/" + m[1] + "/backmatter/appendix/" + m[2] + ".html";
+    m = p.match(/^\/(vol[1-4])\/(?:contents\/)?(?:\1\/)?backmatter\/studysheets\.html$/);
+    return m ? "/" + m[1] + "/studysheets.html" : null;
+  }
+
   // The new address for `path`, or null when it is not a known old address.
   function resolve(path) {
     var p = path.replace(/\/{2,}/g, "/").replace(/(.)\/$/, "$1");
     var m;
 
     if (Object.prototype.hasOwnProperty.call(PAGES, p)) return PAGES[p];
+    if (moved(p)) return moved(p);
 
     // A volume's PDF or EPUB asked for in the wrong folder.
     m = p.match(/\/Machine-Learning-Systems-Vol([1-4])\.(pdf|epub)$/i);
@@ -86,12 +96,12 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { resolve: resolve, CHAPTERS: CHAPTERS, PAGES: PAGES };
+    module.exports = { resolve: resolve, moved: moved, CHAPTERS: CHAPTERS, PAGES: PAGES };
     return;
   }
   var to = resolve(root.location.pathname);
   if (to && to !== root.location.pathname) {
-    // Anchors belonged to the old page, so they are not carried over.
-    root.location.replace(to);
+    // Anchors carry over only when the same page moved; others belonged to the old page.
+    root.location.replace(to + (moved(root.location.pathname) ? root.location.hash : ""));
   }
 })(typeof window !== "undefined" ? window : this);

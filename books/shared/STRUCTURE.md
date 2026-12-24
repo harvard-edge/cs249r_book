@@ -14,11 +14,12 @@ Every volume uses the same layout:
 ```
 books/<vol>/
 ├── index.qmd            volume home
+├── studysheets.qmd      list of the chapters' study sheets (website only)
 ├── README.md            volume readme
 ├── frontmatter/         *.qmd
 ├── parts/               <name>_principles.qmd + summaries.yml
 ├── <chapter>/           <chapter>.qmd + images/
-└── backmatter/          references.qmd, appendix_*.qmd, glossary/
+└── backmatter/          appendix/, glossary/, references.qmd
 ```
 
 The load-bearing invariant is `<chapter>/<chapter>.qmd`: a chapter directory
@@ -57,11 +58,11 @@ and `binder/tests/book/test_content_structure.py` enforces it.
 | 14 | chapter | `14_ml_ops/14_ml_ops.qmd` |
 | 15 | chapter | `15_responsible_engr/15_responsible_engr.qmd` |
 | 16 | chapter | `16_conclusion/16_conclusion.qmd` |
-|  | backmatter | `backmatter/appendix_dam.qmd` |
-|  | backmatter | `backmatter/appendix_data.qmd` |
-|  | backmatter | `backmatter/appendix_algorithm.qmd` |
-|  | backmatter | `backmatter/appendix_machine.qmd` |
-|  | backmatter | `backmatter/appendix_assumptions.qmd` |
+|  | backmatter | `backmatter/appendix/dam.qmd` |
+|  | backmatter | `backmatter/appendix/data.qmd` |
+|  | backmatter | `backmatter/appendix/algorithm.qmd` |
+|  | backmatter | `backmatter/appendix/machine.qmd` |
+|  | backmatter | `backmatter/appendix/assumptions.qmd` |
 |  | backmatter | `backmatter/glossary/glossary.qmd` |
 |  | backmatter | `backmatter/references.qmd` |
 
@@ -99,13 +100,13 @@ and `binder/tests/book/test_content_structure.py` enforces it.
 | 16 | chapter | `16_responsible_ai/16_responsible_ai.qmd` |
 | 17 | chapter | `17_conclusion/17_conclusion.qmd` |
 |  | backmatter | `backmatter/references.qmd` |
-|  | backmatter | `backmatter/appendix_dam.qmd` |
-|  | backmatter | `backmatter/appendix_c3.qmd` |
-|  | backmatter | `backmatter/appendix_fleet.qmd` |
-|  | backmatter | `backmatter/appendix_communication.qmd` |
-|  | backmatter | `backmatter/appendix_reliability.qmd` |
-|  | backmatter | `backmatter/appendix_inference.qmd` |
-|  | backmatter | `backmatter/appendix_assumptions.qmd` |
+|  | backmatter | `backmatter/appendix/dam.qmd` |
+|  | backmatter | `backmatter/appendix/c3.qmd` |
+|  | backmatter | `backmatter/appendix/fleet.qmd` |
+|  | backmatter | `backmatter/appendix/communication.qmd` |
+|  | backmatter | `backmatter/appendix/reliability.qmd` |
+|  | backmatter | `backmatter/appendix/inference.qmd` |
+|  | backmatter | `backmatter/appendix/assumptions.qmd` |
 |  | backmatter | `backmatter/glossary/glossary.qmd` |
 
 ## Volume III: Agentic Machine Learning Systems (`vol3`)
@@ -147,12 +148,12 @@ and `binder/tests/book/test_content_structure.py` enforces it.
 | 19 | chapter | `19_agent_economics/19_agent_economics.qmd` |
 |  | part | `parts/synthesis_principles.qmd` |
 | 20 | chapter | `20_conclusion/20_conclusion.qmd` |
-|  | backmatter | `backmatter/appendix_math.qmd` |
-|  | backmatter | `backmatter/appendix_inference.qmd` |
-|  | backmatter | `backmatter/appendix_systems.qmd` |
-|  | backmatter | `backmatter/appendix_reference_architecture.qmd` |
-|  | backmatter | `backmatter/appendix_tool_design.qmd` |
-|  | backmatter | `backmatter/appendix_failure_taxonomy.qmd` |
+|  | backmatter | `backmatter/appendix/math.qmd` |
+|  | backmatter | `backmatter/appendix/inference.qmd` |
+|  | backmatter | `backmatter/appendix/systems.qmd` |
+|  | backmatter | `backmatter/appendix/reference_architecture.qmd` |
+|  | backmatter | `backmatter/appendix/tool_design.qmd` |
+|  | backmatter | `backmatter/appendix/failure_taxonomy.qmd` |
 |  | backmatter | `backmatter/glossary/glossary.qmd` |
 |  | backmatter | `backmatter/references.qmd` |
 
@@ -192,8 +193,8 @@ and `binder/tests/book/test_content_structure.py` enforces it.
 | 17 | chapter | `17_responsibility/17_responsibility.qmd` |
 | 18 | chapter | `18_frontier/18_frontier.qmd` |
 |  | backmatter | `backmatter/references.qmd` |
-|  | backmatter | `backmatter/appendix_ml.qmd` |
-|  | backmatter | `backmatter/appendix_control.qmd` |
-|  | backmatter | `backmatter/appendix_systems.qmd` |
-|  | backmatter | `backmatter/appendix_spa.qmd` |
+|  | backmatter | `backmatter/appendix/ml.qmd` |
+|  | backmatter | `backmatter/appendix/control.qmd` |
+|  | backmatter | `backmatter/appendix/systems.qmd` |
+|  | backmatter | `backmatter/appendix/spa.qmd` |
 |  | backmatter | `backmatter/glossary/glossary.qmd` |

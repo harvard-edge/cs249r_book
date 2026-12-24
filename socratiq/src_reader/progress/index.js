@@ -72,7 +72,7 @@ function chapterLinks(volume) {
 
 function isChapter(volume, path) {
   const tail = path.split('/' + volume + '/')[1];
-  return Boolean(tail && !/^(index\.html$|frontmatter\/|shared\/|backmatter\/|parts\/)/.test(tail));
+  return Boolean(tail && !/^(index\.html$|studysheets\.html$|frontmatter\/|shared\/|backmatter\/|parts\/)/.test(tail));
 }
 
 function bookmark(volume, chapters) {

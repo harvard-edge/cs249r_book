@@ -150,7 +150,7 @@ def test_live_volumes_match_the_slides_release():
 
 @pytest.mark.parametrize("vol", build.VOLUMES)
 def test_study_sheets_page_is_in_the_volume_site(vol):
-    page = f"{vol}/backmatter/studysheets.qmd"
+    page = f"{vol}/studysheets.qmd"
     assert (REPO_ROOT / "books" / page).exists()
     assert "{#studysheet-list}" in (REPO_ROOT / "books" / page).read_text()
     config = (REPO_ROOT / f"books/config/_quarto-html-{vol}.yml").read_text()

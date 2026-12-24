@@ -21,7 +21,7 @@ def find(page: Page) -> Iterator[Finding]:
     """Report each set of macros that a section shows as the same letter."""
     known = registry()
     # Each derivation in an appendix keeps the notation of the chapter it serves.
-    level = 3 if "/backmatter/appendix_" in "/" + page.path else 2
+    level = 3 if "/backmatter/appendix/" in "/" + page.path else 2
     headings = sections(page, level)
     lines: dict[tuple[str, str], dict[str, int]] = defaultdict(dict)
     for math in page_math(page):

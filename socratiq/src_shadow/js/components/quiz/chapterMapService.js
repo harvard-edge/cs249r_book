@@ -123,7 +123,7 @@ async function getChaptersFromChapterMap() {
             if (!page.url) return [];
             const path = new URL(page.url).pathname;
             if (/\/(frontmatter|backmatter|parts)(?:\/|$)/i.test(path) ||
-                /\/(?:vol\d+|index\.html?|(?:toc|table-of-contents|preface)(?:\.html?)?)\/?$/i.test(path) || path === '/') return [];
+                /\/(?:vol\d+|index\.html?|(?:toc|table-of-contents|preface|studysheets)(?:\.html?)?)\/?$/i.test(path) || path === '/') return [];
             const volume = path.match(/\/vol([1-9]\d{0,2})(?:\/|$)/i)?.[1];
             const heading = page.tocData?.find(item => item.level === 1)?.text?.trim();
             const slug = path.split('/').filter(Boolean).pop()?.replace(/\.html?$/i, '').replace(/[_-]+/g, ' ');

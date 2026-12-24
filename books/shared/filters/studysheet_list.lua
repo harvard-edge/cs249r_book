@@ -1,6 +1,6 @@
 -- studysheet_list.lua
 --
--- Fills the volume's Study Sheets page (volN/backmatter/studysheets.qmd): a
+-- Fills the volume's Study Sheets page (volN/studysheets.qmd): a
 -- download link for the whole volume, then every chapter's sheet in book order,
 -- grouped under the book's parts. The page holds only an empty marker,
 --
@@ -24,7 +24,7 @@ local function current_volume()
   local input = (quarto and quarto.doc and quarto.doc.input_file)
     or (PANDOC_STATE and PANDOC_STATE.input_files and PANDOC_STATE.input_files[1])
     or ""
-  return input:gsub("\\", "/"):match("(vol%d+)/backmatter/")
+  return input:gsub("\\", "/"):match("(vol%d+)/studysheets%.")
 end
 
 local function load_volume(vol)
