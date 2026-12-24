@@ -3,8 +3,7 @@
 Authoring, building, and releasing the StaffML question vault.
 
 > **Status**: v1.1 — sidecar chain architecture + tier-aware UI in place.
-> Design baseline is [`../vault/ARCHITECTURE.md`](../vault/ARCHITECTURE.md)
-> (§3.6 captures the v1.1 deltas).
+> For how the parts fit together, see [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
 
 ## Install (local editable)
 
@@ -15,7 +14,7 @@ vault --version
 ```
 
 Python ≥3.12 required. CI pins 3.12 exactly for hash stability (see
-[`docs/EXIT_CODES.md`](docs/EXIT_CODES.md) and ARCHITECTURE.md §3.5).
+[`src/vault_cli/hashing.py`](src/vault_cli/hashing.py)).
 
 ## Quickstart
 
@@ -135,8 +134,7 @@ vault-cli/
 
 See the sibling [`vault/`](../vault/) directory:
 
-- [`ARCHITECTURE.md`](../vault/ARCHITECTURE.md) — full design doc.
-- [`REVIEWS.md`](../vault/REVIEWS.md) — adversarial review ledger.
+- [`ARCHITECTURE.md`](../ARCHITECTURE.md) — how the parts fit together.
 - [`TESTING.md`](../vault/TESTING.md) — test plan.
 - [`schema/EVOLUTION.md`](../vault/schema/EVOLUTION.md) — schema-version rules.
 

@@ -235,7 +235,7 @@ function PracticePage() {
   const [dailyDone, setDailyDone] = useState(false);
   const [sourceTopic, setSourceTopic] = useState<{ id: string; name: string; href?: string } | null>(null);
   const [showStarGate, setShowStarGate] = useState(false);
-  // Submit-gradient safeguard (per Chip Huyen's UX review).
+  // Submit-gradient safeguard.
   // Rationale: with the restructured layout, the Reveal button sits
   // directly below the answer textarea — removing the eye-travel
   // friction that previously enforced deliberation. Without this
@@ -1060,8 +1060,7 @@ function PracticePage() {
       </button>
 
       {/*
-        Main content — restructured 2026-04-24 based on UX feedback from
-        Emma (beginner), David (power user), and Chip Huyen (practitioner).
+        Main content — restructured 2026-04-24.
         Key shifts:
           - LEFT column = problem + answer + reveal + post-reveal (one
             vertical reading/typing flow). No more 500px eye-travel from
@@ -1557,7 +1556,7 @@ function PracticePage() {
       </div>
 
       {/*
-        Submit-gradient confirm dialog (per Chip Huyen's UX review).
+        Submit-gradient confirm dialog.
         Fires when a user clicks Reveal with <15s elapsed AND <50
         chars typed — indicating they likely didn't really try. One
         dismissal (either choice) calibrates the guard off for the

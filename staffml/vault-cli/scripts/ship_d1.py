@@ -2,7 +2,9 @@
 """Ship the current vault.db to the live Cloudflare D1 database.
 
 Generates a full-reload SQL script (DROP + CREATE + INSERT) from a fresh
-vault.db build, then applies it via `wrangler d1 execute --remote`.
+vault.db build, then applies it via `wrangler d1 execute --remote`. Before the
+reload it prints the database's Time Travel bookmark and the command that
+restores it, and it stops if there is no bookmark.
 
 Usage:
     # Fresh build + push to production D1:
@@ -22,6 +24,7 @@ Requires:
 from __future__ import annotations
 
 import argparse
+import json
 import shlex
 import sqlite3
 import subprocess
@@ -95,6 +98,31 @@ def generate_sql(vault_db: Path, d1_schema: Path, out: Path) -> None:
     out.write_text("\n".join(parts) + "\n")
 
 
+def database_name(env: str) -> str:
+    """D1 database for ``env``, as named in vault-worker/wrangler.toml."""
+    return "staffml-vault" if env == "production" else f"staffml-vault-{env}"
+
+
+def wrangler_d1(env: str, *args: str) -> list[str]:
+    """Build a ``wrangler d1`` command, selecting the environment when needed."""
+    env_args = [] if env == "production" else ["--env", env]
+    return ["npx", "wrangler", "d1", *args, *env_args]
+
+
+def restore_bookmark(env: str) -> str:
+    """Return the live database's current Time Travel bookmark."""
+    cmd = wrangler_d1(env, "time-travel", "info", database_name(env), "--json")
+    out = subprocess.run(cmd, cwd=WORKER_DIR, check=True, stdout=subprocess.PIPE, text=True).stdout
+    try:
+        # Skip any banner wrangler prints before the JSON.
+        bookmark = json.loads(out[out.index("{"):])["bookmark"]
+    except (ValueError, KeyError) as exc:
+        raise RuntimeError(f"no restore bookmark in wrangler output: {out!r}") from exc
+    if not bookmark:
+        raise RuntimeError("wrangler returned an empty restore bookmark")
+    return bookmark
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Ship vault.db to Cloudflare D1.")
     ap.add_argument("--env", choices=["production", "staging"], default="production",
@@ -124,10 +152,15 @@ def main() -> int:
         print("==> dry-run; skipping wrangler d1 execute", flush=True)
         return 0
 
-    env_flag = "" if args.env == "production" else f"--env {args.env}"
-    cmd = f"npx wrangler d1 execute staffml-vault --remote {env_flag} --file={sql_path}".strip()
-    print(f"==> {cmd}", flush=True)
-    subprocess.check_call(shlex.split(cmd), cwd=WORKER_DIR)
+    db = database_name(args.env)
+    bookmark = restore_bookmark(args.env)
+    restore = wrangler_d1(args.env, "time-travel", "restore", db, f"--bookmark={bookmark}")
+    print(f"==> to undo this reload, run in {WORKER_DIR.relative_to(REPO)}:", flush=True)
+    print(f"    {shlex.join(restore)}", flush=True)
+
+    cmd = wrangler_d1(args.env, "execute", db, "--remote", f"--file={sql_path}")
+    print(f"==> {shlex.join(cmd)}", flush=True)
+    subprocess.check_call(cmd, cwd=WORKER_DIR)
     print("==> done", flush=True)
     return 0
 

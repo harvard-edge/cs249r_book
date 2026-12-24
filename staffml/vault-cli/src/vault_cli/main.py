@@ -61,7 +61,7 @@ app = typer.Typer(
     name="vault",
     help=(
         "StaffML question vault — authoring, building, and releasing the corpus.\n\n"
-        "See ARCHITECTURE.md in the vault directory for full design intent."
+        "See staffml/ARCHITECTURE.md for how the parts fit together."
     ),
     no_args_is_help=True,
     rich_markup_mode="rich",

@@ -22,14 +22,14 @@ The [mechanical inventory](inventory.json) covers all 879 concepts and 2,010 rel
 
 | Check | Receipt and scope |
 |---|---|
-| Regression tests | [Test log](validation/tests.log): 205 passed. Covers schema, editorial replay, lifecycle guards, SKOS representation, recovery, and existing taxonomy behavior. |
-| Source and provenance | [Check log](validation/check.log): full canonical/provenance validation passes. |
-| Downstream consumers | [StaffML strict check](validation/vault.log) passes after assignment changes; schema enum/pattern synchronization also passes. |
-| Historical judgments | [Coverage](validation/coverage.log) and [agreement](validation/agreement.log) recompute retained inputs. These logs do not verify their historical independence or constitute new human results. |
-| Rendered site | [Render log](validation/render.log): taxonomy pages and downloads rebuilt; staging parity checked and internal evidence excluded from the public tree. |
-| Concept maps | [Map log](validation/map-layout.log): every current concept map checked for label overlap and exact relationship wording/conditions. |
+| Regression tests | Test log: 205 passed. Covers schema, editorial replay, lifecycle guards, SKOS representation, recovery, and existing taxonomy behavior. |
+| Source and provenance | Check log: full canonical/provenance validation passes. |
+| Downstream consumers | StaffML strict check passes after assignment changes; schema enum/pattern synchronization also passes. |
+| Historical judgments | Coverage and agreement recompute retained inputs. These checks do not verify their historical independence or constitute new human results. |
+| Rendered site | Render log: taxonomy pages and downloads rebuilt; staging parity checked and internal evidence excluded from the public tree. |
+| Concept maps | Map log: every current concept map checked for label overlap and exact relationship wording/conditions. |
 | Mobile and desktop | [Viewport checks](validation/visual-checks.json); screenshots of the new bank-conflict entry, isolated safety entry, and search-term display were inspected. No horizontal overflow in those views. This is not a full accessibility audit. |
-| Frozen downloads | [Archive log](validation/archive.log): freshness check and local versioned snapshot; the archive manifest fingerprints its included source, provenance, methodology, schema, and downloads. |
+| Frozen downloads | Archive log: freshness check and local versioned snapshot; the archive manifest fingerprints its included source, provenance, methodology, schema, and downloads. |
 | Exact files | [Candidate manifest](candidate-manifest.json) identifies the reviewed local source, tools, documentation, outputs, and receipts. |
 
 The assignment changes altered usage counts in JSON/CSV downloads. The archive freshness guard caught this; the downloads were rebuilt before the final snapshot. Remote CI has not run. Original staged proposals remain intact; inspect the full working-tree diff before committing.

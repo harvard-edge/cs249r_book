@@ -1,7 +1,7 @@
 """``vault stats`` — scorecard over vault.db (B.8).
 
 Also wires the ``--exemplar-coverage`` audit from scripts/exemplar_coverage_audit.py
-into the CLI surface (ARCHITECTURE.md §14 Phase 0 milestone; Chip R3-H3).
+into the CLI surface.
 """
 
 from __future__ import annotations

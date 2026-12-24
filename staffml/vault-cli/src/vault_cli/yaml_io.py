@@ -4,7 +4,7 @@ Wraps ``yaml.safe_load`` with limits that defeat billion-laughs, unbounded
 string allocation, and deeply nested payloads. Every vault YAML load goes
 through this module — never call ``yaml.load`` directly.
 
-Implements REVIEWS.md H-7 (YAML DoS defenses).
+Implements YAML DoS defenses.
 """
 
 from __future__ import annotations

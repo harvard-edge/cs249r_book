@@ -1,6 +1,6 @@
 """Canonical hashing for content_hash and release_hash.
 
-Implements ARCHITECTURE.md §3.5. The hashes are over *inputs* (canonicalized
+The hashes are over *inputs* (canonicalized
 JSON of whitelisted semantic fields), never over SQLite binary. This is what
 makes the corpus academically citable and reproducible.
 

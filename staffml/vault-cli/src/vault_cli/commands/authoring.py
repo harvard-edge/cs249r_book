@@ -115,7 +115,7 @@ def _new_chain_id(track: str, topic: str, existing_ids: set[str]) -> str:
 
 
 def _git_user_email() -> str | None:
-    """Resolve the committer identity for auto-populating ``authors:`` (David H4)."""
+    """Resolve the committer identity for auto-populating ``authors:``."""
     try:
         res = subprocess.run(
             ["git", "config", "user.email"], capture_output=True, text=True, check=True
@@ -138,7 +138,7 @@ def _working_tree_dirty() -> bool:
 
 def _append_registry(entry: dict) -> None:
     """Append a single ``{id, created_at, created_by}`` line to id-registry.yaml
-    (append-only; fixes David H3 + C-5 enforcement)."""
+    (append-only)."""
     line = (
         f"  - {{id: {entry['id']}, created_at: {entry['created_at']}, "
         f"created_by: {entry['created_by']}}}\n"
@@ -156,7 +156,7 @@ def _append_registry(entry: dict) -> None:
 
 def _inject_validation_error_comment(path: Path, error: str) -> None:
     """Prepend a YAML comment block describing the validation error so the next
-    ``vault edit`` opens the file with the error visible inline (David H1)."""
+    ``vault edit`` opens the file with the error visible inline."""
     existing = path.read_text(encoding="utf-8")
     header = "# ─── VALIDATION FAILURE ──────────────────────────────────────\n"
     body_lines = [f"# {line}" for line in error.splitlines()]
@@ -200,14 +200,14 @@ def register(app: typer.Typer) -> None:
         """Create a new draft question with a content-addressed ID.
 
         Appends to ``id-registry.yaml`` (append-only) and auto-populates
-        ``authors`` from ``git config user.email`` (David R3-H3, R3-H4).
+        ``authors`` from ``git config user.email``.
         Runs ``git pull --rebase`` on the registry first to reduce collision
-        rate, per §3.3 concurrency contract.
+        rate.
         """
         # v1.0: classification lives in YAML, filesystem uses track only.
         # v2 ID scheme: <track>-<yyyymm>-<4hex> (see docs/ID_SCHEMES.md).
 
-        # §3.3: git pull --rebase on the registry before allocation.
+        # git pull --rebase on the registry before allocation.
         if not skip_rebase:
             import contextlib
             with contextlib.suppress(FileNotFoundError):
@@ -276,13 +276,12 @@ def register(app: typer.Typer) -> None:
         vault_dir: Path = typer.Option(Path("staffml/vault"), "--vault-dir"),
         retries: int = typer.Option(
             3, "--retries",
-            help="Max re-open attempts on validation failure (David R3-H1).",
+            help="Max re-open attempts on validation failure.",
         ),
     ) -> None:
         """Open an existing question in $EDITOR. On validation failure, inject
         an error-comment block at the top of the file and re-open for iteration
-        — preserving the authoring flow instead of raising a terminal error
-        (David R3-H1 authoring-UX fix).
+        — preserving the authoring flow instead of raising a terminal error.
         """
         # Path may not exist if we're editing a file that failed to load (e.g.,
         # because it has an injected error block). Look by both loaded-match and
@@ -292,7 +291,7 @@ def register(app: typer.Typer) -> None:
         if match:
             target_path = match.path
         else:
-            # Chip R4-M-1 fix: parse each YAML's `id:` field for an EXACT match
+            # Parse each YAML's `id:` field for an EXACT match
             # rather than substring-matching the file body (which could open the
             # wrong file if the id appears in a chain reference elsewhere).
             # Strip any prior validation-error header comments so bypassed
@@ -400,8 +399,8 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Reclassify a question by moving its file. Uses git mv for history.
 
-        Refuses on dirty tree (David R3-H2), on chain-breakage, and on target
-        cells excluded by the applicability matrix — matching the §4.1 contract.
+        Refuses on dirty tree, on chain-breakage, and on target
+        cells excluded by the applicability matrix.
         """
         parts = to.split("/")
         if len(parts) != 3:
@@ -465,7 +464,7 @@ def register(app: typer.Typer) -> None:
         vault_dir: Path = typer.Option(Path("staffml/vault"), "--vault-dir"),
     ) -> None:
         """Recover from a dedup-seq collision by bumping the seq suffix and
-        renaming + updating the id field (David R3-N-2 resolution in code).
+        renaming + updating the id field.
 
         Post-rebase workflow: if a rebase/merge lands another PR's file at
         your seq slot, run ``vault renumber <old-id>`` to allocate the next
@@ -528,8 +527,7 @@ def register(app: typer.Typer) -> None:
         """Promote a question to the curated exemplar pool.
 
         Refuses unless provenance is ``human`` or
-        ``llm-then-human-edited`` with a verified ``human_reviewed`` record — per §12.2
-        (David R3-N-9 resolution in code). For external PRs, CI gates on a
+        ``llm-then-human-edited`` with a verified ``human_reviewed`` record. For external PRs, CI gates on a
         maintainer-approval label ``exemplar-approved``.
         """
         loaded, _ = load_all(vault_dir)

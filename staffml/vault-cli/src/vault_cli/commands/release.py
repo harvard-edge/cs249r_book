@@ -26,7 +26,7 @@ from vault_cli.release import (
 )
 from vault_cli.ship import LegPlan, ShipError, run_ship
 
-# Soumith R10-F-1: extracted helpers shared between `deploy_cmd` and
+# Extracted helpers shared between `deploy_cmd` and
 # `ship_cmd`'s d1 leg. Previously ship bypassed deploy's R2-snapshot step
 # entirely; composition now goes through these helpers so snapshots are
 # taken whether the operator runs `vault deploy` directly or `vault ship`.
@@ -107,7 +107,7 @@ def _do_deploy(
 def _ensure_tag(version: str) -> str:
     """Create v<version> tag if missing; return status.
 
-    Soumith R10-F-3: shared between `tag_cmd` and `ship_cmd.paper_forward`
+    Shared between `tag_cmd` and `ship_cmd.paper_forward`
     so the skip-if-exists logic doesn't drift between two implementations.
     """
     existing = subprocess.run(
@@ -124,7 +124,7 @@ def _ensure_tag(version: str) -> str:
         raise RuntimeError(f"git tag failed: {r.stderr}")
     return "created"
 
-# Chip R4-L-1: version-string validator. Enforced at entry of every command
+# Version-string validator. Enforced at entry of every command
 # that accepts a ``version`` argument so maintainer typos (e.g., ``1..0``,
 # ``HEAD``) don't cascade into weird on-disk layouts or git-tag names.
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$")
@@ -170,7 +170,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Emit forward + inverse SQL migrations between two releases."""
         prev = releases_dir / from_version / "vault.db"
-        # Chip R4-M-2: cleaned up dead-code pending-path band-aid.
+        # Cleaned up dead-code pending-path band-aid.
         new = releases_dir / f".pending-{to_version}" / "vault.db"
         # Fall back: new release might already be at final path (re-emitting).
         if not new.exists():
@@ -201,7 +201,7 @@ def register(app: typer.Typer) -> None:
         """Emit LaTeX macros + corpus_stats.json from the release vault.db.
 
         Replaces paper/scripts/generate_macros.py — reads vault.db via SQL so
-        paper and site agree by construction (fixes H-21). Emits BOTH the new
+        paper and site agree by construction. Emits BOTH the new
         \\staffml* namespace and the legacy \\num* namespace the existing
         paper.tex uses so the paper keeps compiling without edits.
         """
@@ -480,7 +480,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """git-commit release artifacts and create a v<version> tag.
 
-        Gemini R5-M-1: raises on git failures instead of swallowing. Previously
+        Raises on git failures instead of swallowing. Previously
         check=False masked "tag already exists", "nothing to commit", merge
         conflicts — operator saw green output while the release was broken.
         """
@@ -589,13 +589,13 @@ def register(app: typer.Typer) -> None:
         skip_snapshot: bool = typer.Option(
             False, "--skip-snapshot",
             help="Skip pre-deploy R2 snapshot. Only for dev/test — production "
-                 "requires the snapshot per §6.3.",
+                 "requires the snapshot.",
         ),
     ) -> None:
         """Deploy a release to D1 with synchronous pre-deploy R2 snapshot.
 
-        Dean R8-M-3 + Soumith R10-F-1: this primitive + `_do_deploy()`
-        helper is now shared with `vault ship`'s d1 leg. §6.2's "default
+        This primitive + `_do_deploy()`
+        helper is now shared with `vault ship`'s d1 leg. The "default
         rollback = snapshot restore — always works" depends on this
         having taken a real R2 backup; ship now uses the same code path
         so the snapshot is guaranteed.
@@ -628,7 +628,7 @@ def register(app: typer.Typer) -> None:
         env: str = typer.Option(..., "--env", help="staging | production"),
         method: str = typer.Option(
             "snapshot", "--method",
-            help="snapshot (restore R2 backup — primary path §6.2) | sql (apply d1-rollback.sql — debug)",
+            help="snapshot (restore R2 backup — primary path) | sql (apply d1-rollback.sql — debug)",
         ),
         releases_dir: Path = typer.Option(Path("staffml/vault/releases"), "--releases-dir"),
         worker_dir: Path = typer.Option(Path("staffml/vault-worker"), "--worker-dir"),
@@ -640,7 +640,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Roll back a release. Default method: R2 snapshot restore.
 
-        Dean R8-M-3 closure: this is the §6.2 primary-rollback path. `--method sql`
+        This is the primary-rollback path. `--method sql`
         falls back to the inverse migration for targeted repairs.
         """
         import subprocess
@@ -722,7 +722,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Atomic three-surface release: D1 → Next.js → paper-tag.
 
-        Ordering is load-bearing per §6.1.1: D1 first (rollback-cheap via R2
+        Ordering is load-bearing: D1 first (rollback-cheap via R2
         snapshot), Next.js second (rollback-cheap via `wrangler pages rollback`),
         paper-tag LAST (remote-durable; never force-pushed; rollback = manual
         forward-fix release).
@@ -744,9 +744,9 @@ def register(app: typer.Typer) -> None:
             return result.stdout
 
         def d1_forward() -> dict:
-            # Soumith R10-F-1: ship's d1 leg now goes through _do_deploy so
+            # Ship's d1 leg now goes through _do_deploy so
             # the R2 snapshot is taken as part of shipping. Previously ship
-            # bypassed the snapshot, which nulled §6.2's "default rollback
+            # bypassed the snapshot, which nulled the "default rollback
             # = snapshot restore" contract.
             console.print(f"[cyan]leg 1/3[/cyan] D1 deploy (with R2 snapshot) → {d1_env_name}")
             return _do_deploy(version, env, release_dir, worker_dir, skip_snapshot=False)
@@ -791,7 +791,7 @@ def register(app: typer.Typer) -> None:
             return {"method": "pages-rollback"}
 
         def paper_forward() -> dict:
-            # Soumith R10-F-3: use the shared _ensure_tag helper so this
+            # Use the shared _ensure_tag helper so this
             # doesn't drift vs tag_cmd's implementation.
             console.print(f"[cyan]leg 3/3[/cyan] paper-tag push (v{version})")
             status = _ensure_tag(version)
@@ -842,7 +842,7 @@ def register(app: typer.Typer) -> None:
             "--git-ref",
             help="Reconstruct YAML source from this git ref (e.g., 'v1.0.0') for "
                  "historical releases. Default: auto-pick 'v<version>' if it exists, "
-                 "else HEAD. (Dean R3-NC-2: C-3 academic-citability requires that "
+                 "else HEAD. (Academic citability requires that "
                  "verifying a released version reconstructs from THAT version's source, "
                  "not HEAD.)",
         ),

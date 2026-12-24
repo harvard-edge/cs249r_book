@@ -2,7 +2,6 @@
 
 > **Purpose**: Stable per-command JSON schemas for scripting, editor integration,
 > and CI. Every subcommand that supports `--json` documents its schema here.
-> **Referenced from**: ARCHITECTURE.md §4.5.
 > **Contract**: Schemas are versioned with the CLI. Breaking changes bump the
 > CLI minor version. Additive changes (new optional fields) don't.
 

@@ -27,8 +27,6 @@ Both feed the Phase-5 engagement gates in `vault stats` / Grafana.
 
 ## Gate thresholds for promoting to multi-intervention
 
-Per ARCHITECTURE.md §8:
-
 1. CTR on the badge > 15% (clicked/shown).
 2. Within-chain completion rate on chained questions > 1.5× completion on non-chained at matched level/zone.
 

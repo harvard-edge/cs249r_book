@@ -41,7 +41,7 @@ def _row(qid: str, solution: str) -> tuple:
 
 def _with_chain(path: Path, rows: list[tuple], chain_rows: list[tuple]) -> None:
     """Extend the test DB with a chain + chain_questions + tags for
-    multi-table rollback-symmetry coverage (Dean R3-NC-1)."""
+    multi-table rollback-symmetry coverage."""
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE IF NOT EXISTS chains (id TEXT PRIMARY KEY, name TEXT, topic TEXT)")
     conn.execute(
@@ -83,7 +83,7 @@ def test_migrations_emit_added_modified_removed(tmp_path: Path) -> None:
     stats = emit_migrations(prev_db=prev, new_db=new, out_forward=fwd, out_rollback=rbk)
     assert stats == {"added": 1, "removed": 1, "modified": 1}
     assert fwd.exists() and rbk.exists()
-    # Rollback must embed prior-row body for DELETEs (fixes C-1).
+    # Rollback must embed prior-row body for DELETEs.
     assert "INSERT OR REPLACE INTO questions" in rbk.read_text()
     assert "old" in rbk.read_text()  # prior body of 'a' embedded for rollback
 
@@ -115,7 +115,7 @@ def test_rollback_symmetry_property(tmp_path: Path) -> None:
 
 
 def test_emit_migrations_covers_all_tables(tmp_path: Path) -> None:
-    """Dean R3-NC-1: emit_migrations must diff questions, chains,
+    """emit_migrations must diff questions, chains,
     chain_questions, and tags — not just questions."""
     prev = tmp_path / "prev.db"
     new = tmp_path / "new.db"

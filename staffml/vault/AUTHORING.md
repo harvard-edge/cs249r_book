@@ -327,4 +327,3 @@ issue; don't sneak it in.
 - `staffml/vault/schema/question_schema.yaml` — the LinkML schema (canonical)
 - `staffml/vault/schema/enums.py` — the Python frozensets (mirror)
 - `staffml/vault-cli/src/vault_cli/models.py` — the Pydantic model (derived)
-- `staffml/vault/ARCHITECTURE.md` § 3.6.1 — the markup-convention rationale

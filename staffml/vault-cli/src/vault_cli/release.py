@@ -1,9 +1,8 @@
 """Release artifact management.
 
-Implements ARCHITECTURE.md §4.2 primitives (snapshot, migrations emit,
-export paper, tag) and §4.3 composed `publish`. Staging uses
-``releases/.pending-<v>/`` with atomic ``rename(2)`` as the final step
-(fixes C-7 non-atomic publish).
+Implements the release primitives (snapshot, migrations emit,
+export paper, tag) and the composed `publish`. Staging uses
+``releases/.pending-<v>/`` with atomic ``rename(2)`` as the final step.
 """
 
 from __future__ import annotations
@@ -103,7 +102,7 @@ def _sql_quote(s: Any) -> str:
     not external untrusted input). Do not reuse this helper for dialects
     other than SQLite.
 
-    Chip R4-H-1: Python ``bool`` is a subclass of ``int``, so ``isinstance(True, int)``
+    Python ``bool`` is a subclass of ``int``, so ``isinstance(True, int)``
     is True — we must handle bool BEFORE the numeric branch to avoid emitting
     ``True``/``False`` (Python repr) as SQL tokens.
     """
@@ -121,9 +120,9 @@ def _sql_quote(s: Any) -> str:
 
 # Tables whose content participates in migrations, and the primary-key columns
 # used to diff rows. Driven by PRAGMA at runtime to tolerate schema evolution
-# without silent column drift (Dean R3-NH-2).
+# without silent column drift.
 #
-# release_metadata MUST be in this set (Gemini R5-C-1): without it, the new
+# release_metadata MUST be in this set: without it, the new
 # release_id / release_hash never reach D1 after ``vault ship``, so the worker
 # keeps serving the old release forever.
 _MIGRATION_TABLES = {
@@ -160,7 +159,7 @@ def _dump_table(db: Path, table: str, pk_cols: tuple[str, ...]) -> tuple[list[st
 
 
 def _insert_stmt(table: str, cols: list[str], row: dict[str, Any]) -> str:
-    # Gemini R5-H-2: only emit columns actually present in ``row``. When we
+    # Only emit columns actually present in ``row``. When we
     # roll back to a state that predates a new column, emitting an explicit
     # NULL for that column breaks against future NOT NULL schemas. Omitting
     # the column lets SQLite apply the column default (or NULL-if-nullable)
@@ -190,7 +189,7 @@ def _diff_table(
     new_cols, new = _dump_table(new_db, table, pk_cols)
     # Use the new schema's columns for INSERTs; rollback uses the prev schema's
     # columns for anything only the prev had. If columns diverge, the release
-    # is schema-changing and must ship hand-authored up/down SQL (see §6.2).
+    # is schema-changing and must ship hand-authored up/down SQL.
     write_cols = new_cols or prev_cols
     if not write_cols:
         return {"added": 0, "removed": 0, "modified": 0}
@@ -216,9 +215,9 @@ def emit_migrations(prev_db: Path, new_db: Path, out_forward: Path, out_rollback
     """Emit forward + inverse migrations between two vault.db snapshots.
 
     Diffs ALL migration-participating tables (questions, chains, chain_questions,
-    tags) — not just ``questions`` (Dean R3-NC-1 correctness fix). Column names
+    tags) — not just ``questions``. Column names
     are read from the live DB via PRAGMA so schema evolution doesn't silently
-    misalign column positions (Dean R3-NH-2).
+    misalign column positions.
 
     Inverse migration embeds FULL PRIOR ROW BODIES for UPDATEs and DELETEs so
     rollback reconstructs state without relying on mechanical inversion. When
