@@ -1,10 +1,14 @@
 ---
 number-offset: [3]
 concepts: context_engineering_concepts.yml
-notation-local: [\AcceptedTrialCount, \AmortizedTurnCost, \CompactionBoundaryCount, \CompactionBoundaryIndex, \CompactionCycleTurnCount, \CompactionCycleTurnIndex, \CompactionLossProbability, \CompactionPassCost, \CompactionTargetLength, \CompactionTriggerLength, \CompetingKeyCount, \CompetingKeyLogit, \ConstraintRetentionFraction, \CriticalConstraint, \CriticalConstraintSet, \ObservationBinding, \PolicyRequestLength, \ReferenceRequestLength, \RequestCompressionRatio, \ResourceChangeRate, \TargetKeyAttentionWeight, \TargetKeyLogit, \TaskTurnCost]
+notation-local: [\AcceptedTrialCount, \AmortizedTurnCost, \CompactionBoundaryCount, \CompactionBoundaryIndex, \CompactionCycleTurnCount, \CompactionCycleTurnIndex, \CompactionLossProbability, \CompactionPassCost, \CompactionTargetLength, \CompactionTriggerLength, \CompetingKeyCount, \CompetingKeyLogit, \ConstraintRetentionFraction, \CriticalConstraint, \CriticalConstraintSet, \ObservationBinding, \PolicyRequestLength, \ReferenceRequestLength, \RequestCompressionRatio, \TargetKeyAttentionWeight, \TargetKeyLogit, \TaskTurnCost]
 ---
 
 # Context Engineering {#sec-vol3-context-engineering}
+
+::: {.chapter-subtitle}
+What should an agent carry from one turn to the next?
+:::
 
 ::: {layout-narrow}
 ::: {.column-margin}
@@ -90,7 +94,7 @@ Consider the codebase at version `r17`, where the relevant files are `src/pool.p
 
 The term draws on Denning's classic working-set model of program behavior [@denning1968].\index{Working set!Denning model} Over any time window, a running program references only a fraction of its total address space, so an operating system avoids thrashing by keeping those active pages in physical memory while leaving dormant pages on backing storage. An agent runtime faces a similar residency problem when it stages tokens in context to support the next step without exhausting its prompt budget, yet one structural difference separates context engineering from virtual memory. Denning's working set is measured from page references the program has already issued, whereas an agent runtime must assemble the context working set *before* calling the model, predicting what the upcoming decision will need.[^fn-belady-optimal-replacement] Even after the call completes, standard foundation model interfaces emit no hardware-style reference bits to show which staged context tokens the model actually relied on during inference.
 
-[^fn-belady-optimal-replacement]: **Optimal Replacement (MIN)**: @belady1966study evaluated page-replacement algorithms against an optimal offline baseline that evicts the page whose next reference lies farthest in the future. Practical operating systems approximate this unattainable ideal using historical access patterns such as least recently used (LRU). An agent context runtime lacks even that access history. The model interface reports no reference bits for the tokens it processes, so working-set selection must rely on explicit domain heuristics and structured task state rather than on observed cache reuse. \index{Belady optimal replacement!context selection}
+[^fn-belady-optimal-replacement]: **Optimal Replacement (MIN)**: @belady1966study evaluated page-replacement algorithms against an optimal offline baseline that evicts the page whose next reference lies farthest in the future. Practical operating systems approximate this unattainable ideal using historical access patterns such as least recently used (LRU). An agent context runtime lacks even that access history, so working-set selection must rely on explicit domain heuristics and structured task state rather than on observed cache reuse. \index{Belady optimal replacement!context selection}
 
 In context management, relevance to the next step must govern selection rather than chronological recency. Core user constraints set at the start of a session remain binding after dozens of intermediate tool calls, whereas a lengthy test log produced moments ago may contribute only a single exit code. Candidate information also comes from well beyond the dialogue history: system instructions, tool declarations, newly read source files, and retrieved reference documents [@lewis2020retrieval] all compete for space in the assembled request. The runtime must build a working representation from these sources without letting any staged copy outrank its origin, because authority stays with the source (principle \ref{pri-vol3-source-authority}). The environment remains the only authority on system state, and runtime policy, not the model, decides which actions are permitted.
 
@@ -125,7 +129,7 @@ $$ {#eq-vol3-context-budget-partition}
 
 Here $\SystemInstructionTokenCount$ counts the static system instructions, $\ToolDeclarationTokenCount$ counts API schemas and tool declarations, $\TaskStateTokenCount$ counts active constraints, progress records, and staged source or test excerpts, and $\ObservationTokenCount$ counts recent tool outputs and user steering. Because all four terms share a fixed ceiling, growth in any one term squeezes the others. A runtime that appends every raw tool output[^fn-react-appended-observations] lets $\ObservationTokenCount$ grow on every turn until command-line logs crowd out $\TaskStateTokenCount$, the constraints and code excerpts the next decision needs. Whereas appending lets observations expand until they displace task state, selection holds each role's share steady by moving older results into external records that a handle can still reach (@fig-vol3-working-set-selection).
 
-[^fn-react-appended-observations]: **Interleaved Observations**: ReAct prompting interleaves reasoning traces, tool actions, and observation payloads within an ever-expanding prompt transcript [@yao2023react]. While keeping full execution history visible simplifies early prototyping, it carries a steep cost, because the unchecked growth of $\ObservationTokenCount$ consumes prompt capacity and raises input token costs on every subsequent call. \index{ReAct!appended observations}
+[^fn-react-appended-observations]: **Interleaved Observations**: ReAct prompting interleaves reasoning traces, tool actions, and observation payloads within an ever-expanding prompt transcript [@yao2023react]. While keeping full execution history visible simplifies early prototyping, every retained observation is sent again as input on every subsequent call. \index{ReAct!appended observations}
 
 ::: {#fig-vol3-working-set-selection fig-env="figure" fig-pos="htb" fig-cap="**Selection Protects the State Budget**: Each bar is one serialized request, stacked by the four terms of @eq-vol3-context-budget-partition beneath the input limit $\ContextWindow-\OutputLimit$, with the output reserve $\OutputLimit$ hatched above it. Appending every tool result (A) lets $\ObservationTokenCount$ grow until it displaces the task state the next decision needs. Selection (B) keeps each term's share by moving older results into retained records outside the request, where a handle can reach them if a later decision needs them. Segment heights are schematic, not measured token counts." fig-alt="Two panels of stacked vertical bars for turns t, t plus 1, and t plus 2, on a shared scale with a dashed input limit S max minus K max and a hatched output reserve up to S max. Each bar stacks gray system and tools segments, a green state segment, and amber observation slices, one slice per tool result. In panel A, append every result, the bars hold two, four, and six slices and the state segment shrinks until it turns red at turn t plus 2, labeled state squeezed. In panel B, select for the next step, all three bars hold two slices and an unchanged state segment, labeled state keeps its share; an arrow moves older slices into a violet retained-records stack of four slices outside the bars, and a dashed arrow labeled retrieve by handle returns to the last bar."}
 ![](images/svg/context_working_set_dynamics.svg)
@@ -188,12 +192,12 @@ class UsableContextBudget:
     # The study sheet TikZ axis also ends at this turn.
     check(horizon == 30, "ch04_append_select_bill.svg draws turn 30")
     check(round(bill_ratio, 1) == 2.1, "ch04_append_select_bill.svg draws a 2.1× bracket")
-    check(system_tokens == 3000, "Exercise 1 retains 3k instruction tokens")
-    check(state_tokens == 24000, "Exercise 1 retains 24k state tokens")
-    check(obs_per_turn == 4000, "Exercises 1 and 2 append 4k per call")
-    check(fixed == 39000, "Exercise 2 carries a 39k fixed block")
-    check(obs_selected == 8000, "Exercise 2 selects 8k observations")
-    check(output_reserve == 8000, "Exercise 4 keeps the baseline 8k reserve")
+    check(system_tokens == 3000, "Scenario retains 3k instruction tokens")
+    check(state_tokens == 24000, "Scenario retains 24k state tokens")
+    check(obs_per_turn == 4000, "Scenario appends 4k per call")
+    check(fixed == 39000, "Scenario carries a 39k fixed block")
+    check(obs_selected == 8000, "Scenario selects 8k observations")
+    check(output_reserve == 8000, "Scenario keeps the baseline 8k reserve")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     window_str = fmt_int(window)
@@ -248,7 +252,7 @@ The worked estimates throughout this chapter reuse this baseline scenario, adopt
 ```{=latex}
 \begin{minipage}{1\linewidth}
 ```
-Each recurring workload places pressure on a distinct component of the context budget in @eq-vol3-context-budget-partition, calling for a different runtime mechanism (@tbl-vol3-context-by-archetype).
+Each recurring workload meets a different limiting constraint as it fills the context budget in @eq-vol3-context-budget-partition, calling for a different runtime mechanism (@tbl-vol3-context-by-archetype).
 
 | **Lighthouse**        | **What fills the request**                                                                                                                                | **Limiting constraint**                                                                       | **Mechanism that answers it**                                                                                                                      |
 |:----------------------|:----------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -257,7 +261,7 @@ Each recurring workload places pressure on a distinct component of the context b
 | **Remediation agent** | Readings of shared production state that other actors change                                                                                              | Staleness between the read and the action                                                     | Invalidation and action-time preconditions (@sec-vol3-context-engineering-context-rot)                                                             |
 | **Support agent**     | Fixed policy instructions and tool declarations, one customer record, a short session                                                                     | $\SystemInstructionTokenCount+\ToolDeclarationTokenCount$ repeated across many short sessions | A stable leading block of instructions and declarations that later calls reuse (@sec-vol3-context-engineering-exact-prefix)                        |
 
-: **Context by archetype**: The four recurring workloads are limited by different terms of the same input budget. {#tbl-vol3-context-by-archetype tbl-colwidths="[16,34,25,25]"}
+: **Context by archetype**: The four recurring workloads fill the same input budget with different material, and each meets a different limiting constraint. {#tbl-vol3-context-by-archetype tbl-colwidths="[16,34,25,25]"}
 
 ```{=latex}
 \end{minipage}
@@ -291,7 +295,7 @@ For a software repair workload, that criterion might require candidate patches t
 
 Testing whether a context length is usable starts with what the task asks the model to do with the staged text. A model that scores nearly perfectly on an isolated retrieval probe[^fn-needle-haystack-probe] by finding a single planted fact in a long input can still fail a repair decision at the same length. The repair requires relating observed symptoms to source files, honoring API invariants, and separating a measured failure from an unverified hypothesis (@tbl-vol3-capacity-comparison). Synthetic retrieval probes quickly flag gross blind spots, but validating a context policy requires testing actual task decisions under realistic conditions.
 
-[^fn-needle-haystack-probe]: **Needle-in-a-Haystack Probes**: The best-known isolated retrieval probe plants a short fact, the needle, in long distractor text and asks the model to return it. @hsieh2024ruler found that models scoring nearly perfectly on this probe degraded sharply as length grew on tasks that require multi-hop tracing and aggregation, and that only about half of the models tested held satisfactory performance at the context length all of them claimed to support. The gap between the probe and the harder tasks is the gap between nominal capacity and usable working context. \index{Needle-in-a-haystack!usable context}
+[^fn-needle-haystack-probe]: **Needle-in-a-Haystack Probes**: The best-known isolated retrieval probe plants a short fact, the needle, in long distractor text and asks the model to return it. @hsieh2024ruler found that models scoring nearly perfectly on this probe degraded sharply as length grew on tasks that require multi-hop tracing and aggregation. At a context length all the models claimed to support, only about half exceeded the score a reference model achieved on the same benchmark with shorter inputs. The gap between the probe and the harder tasks is the gap between nominal capacity and usable working context. \index{Needle-in-a-haystack!usable context}
 
 | Test obligation           | Isolated key-retrieval probe                        | Connection-pool repair decision                                                                               |
 |:--------------------------|:----------------------------------------------------|:--------------------------------------------------------------------------------------------------------------|
@@ -407,7 +411,7 @@ class ContextLengthComprehension:
     hi_60k_pct_str = fmt_percent(round(hi_60k, 2), precision=0, style="prose")
 ```
 
-::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while median accuracy falls by more than a third from the shortest version to 60K tokens. Each point from 400 to 60K tokens rests on `{python} ContextLengthComprehension.questions_str` questions (`{python} ContextLengthComprehension.questions_0_str` on the shortest rewrite, benchmark bucket 0, and `{python} ContextLengthComprehension.questions_long_str` at 120K and 192K), limiting the precision of comparisons at individual lengths. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from the shortest rewrite (benchmark bucket 0) to 192k tokens. A gray band falls from near 100 percent on the shortest rewrite to roughly between `{python} ContextLengthComprehension.band_low_str` and `{python} ContextLengthComprehension.band_high_pct_str` at 60k. Three colored lines stay between about `{python} ContextLengthComprehension.top_low_str` and `{python} ContextLengthComprehension.top_high_pct_str` across all lengths. One orange line falls to about `{python} ContextLengthComprehension.orange_end_pct_str`, and two lines fall below `{python} ContextLengthComprehension.low_bar_pct_str` by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
+::: {#fig-vol3-context-length-comprehension fig-env="figure" fig-pos="htb" fig-cap="**Comprehension Falls with Context Length**: Comprehension accuracy on versions of the same stories, ranging from the shortest rewrite to 192K tokens. The shaded band spans the middle half of the `{python} ContextLengthComprehension.n_scored_str` models scored at every length through 60K tokens; colored lines trace six individual models. A few models stay near the top at every length, while the median accuracy of the fully scored models (not plotted) falls by more than a third from the shortest version to 60K tokens. Each point from 400 to 60K tokens rests on `{python} ContextLengthComprehension.questions_str` questions (`{python} ContextLengthComprehension.questions_0_str` on the shortest rewrite, benchmark bucket 0, and `{python} ContextLengthComprehension.questions_long_str` at 120K and 192K), limiting the precision of comparisons at individual lengths. Data from @fictionlive2025bench via @epochai2026benchmarks." fig-alt="Line chart of comprehension accuracy from 0 to 100 percent against story length placed in context, with eleven categories from the shortest rewrite (benchmark bucket 0) to 192k tokens. A gray band falls from near 100 percent on the shortest rewrite to roughly between `{python} ContextLengthComprehension.band_low_str` and `{python} ContextLengthComprehension.band_high_pct_str` at 60k. Three colored lines stay between about `{python} ContextLengthComprehension.top_low_str` and `{python} ContextLengthComprehension.top_high_pct_str` across all lengths. One orange line falls to about `{python} ContextLengthComprehension.orange_end_pct_str`, and two lines fall below `{python} ContextLengthComprehension.low_bar_pct_str` by 8k tokens and stop at 60k. A legend below the chart names the band and six models."}
 
 ```{python}
 #| echo: false
@@ -516,8 +520,8 @@ class SoftmaxDilution:
     check(0 < alpha_long < alpha_short < 1, "More fixed-logit keys lower the target weight")
     check(alpha_short > 0.9 and alpha_long < 0.05, "Toy endpoints show the stated contrast")
     check(long_len <= Scenarios.RepairContextBudget.result.input_limit, "Long sequence fits the harness input allowance")
-    check(scenario.target_logit == 6, "Exercise 3 uses a target score of six")
-    check(scenario.background_logit == -2, "Exercise 3 uses minus two for distractors")
+    check(scenario.target_logit == 6, "Scenario uses a target score of six")
+    check(scenario.background_logit == -2, "Scenario uses minus two for distractors")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     z_target_str = fmt_int(z_target)
@@ -531,20 +535,20 @@ class SoftmaxDilution:
 ::: {.column-margin}
 ![](images/svg/vol3_working_sets_margin_002.svg){width="100%" fig-alt="Line chart of target attention weight from 0 to 100 percent against the number of keys, from few to many on a log scale. The curve starts near 100 percent at a green dot and falls to near zero at a red dot."}
 
-*Fixed-logit distractors shrink the target's share of one normalizer.*
+*Fixed-logit distractors shrink the target's share of one normalizer (key count on a log scale).*
 :::
 
 All weights share a single normalizer. Because each additional key contributes a strictly positive term $e^{\CompetingKeyLogit_j}$ to the denominator of @eq-vol3-softmax-dilution, expanding the sequence length while holding logits constant depresses the target key's share of attention. This structural decay is **attention dilution**\index{Attention dilution!definition}. In a toy head with a target logit of `{python} SoftmaxDilution.z_target_str` and every background logit at `{python} SoftmaxDilution.z_background_str`, the target commands `{python} SoftmaxDilution.alpha_short_pct_str` of the weight among `{python} SoftmaxDilution.short_len_str` keys. When the context expands to `{python} SoftmaxDilution.long_len_str` keys, that same target's share falls to `{python} SoftmaxDilution.alpha_long_pct_str`, even though no single background key is individually competitive.
 
-In agent execution, this effect is often worse than unrelated filler would produce.[^fn-irrelevant-context-distraction] Stale tool outputs, superseded logs, and earlier source reads share identifiers such as `waiter`, `connection`, and `timeout` with the evidence that matters, so they produce large inner products with query vectors and keep elevated logits.
+In agent execution, this effect can be stronger than unrelated filler would produce.[^fn-irrelevant-context-distraction] Stale tool outputs, superseded logs, and earlier source reads share identifiers such as `waiter`, `connection`, and `timeout` with the evidence that matters. Their keys can therefore yield larger inner products with query vectors and higher logits than those of unrelated text.
 
-Single-head dilution under fixed logits is a first-order mechanism, not a deterministic forecast of failure. Production models sharpen logits, route evidence across multiple attention heads and layers, and learn position-dependent retrieval behaviors, which is why @liu2024lost measured degradation empirically rather than deriving it analytically. Trained models also show a second consequence of the shared normalizer. Because the weights must sum to one, a query with no strong match deposits its leftover weight on the first few positions, which act as attention sinks regardless of their content [@xiao2024streamingllm]. Sinks change where leftover weight goes, not the dilution argument, and every staged token still adds a term to the normalizer that the evidence for the next decision must compete against.
+Single-head dilution under fixed logits is a first-order mechanism, not a deterministic forecast of failure. Production models sharpen logits, route evidence across multiple attention heads and layers, and learn position-dependent retrieval behaviors, which is why @liu2024lost measured degradation empirically rather than deriving it analytically. The weights must sum to one even when a query has no strong match. In trained models, the first few positions often act as attention sinks, receiving substantial weight even when their content is irrelevant [@xiao2024streamingllm]. Sinks change where leftover weight goes, not the dilution argument, and every staged token still adds a term to the normalizer that the evidence for the next decision must compete against.
 
 ::: {.column-margin .margin-pointer}
 ↪ Why cache eviction policies must retain attention-sink tokens is developed in @sec-vol3-kvcache-intrasequence.
 :::
 
-[^fn-irrelevant-context-distraction]: **Distracting Context**: @shi2023distracted added irrelevant sentences to grade-school arithmetic problems and found that model accuracy fell dramatically, although the added text changed nothing about the answer. Because the distractors were irrelevant by construction, the drop measures interference rather than missing information. That interference is the cost an agent pays for every superseded log line and stale file read it keeps in the request. \index{Irrelevant context!accuracy loss}
+[^fn-irrelevant-context-distraction]: **Distracting Context**: @shi2023distracted added irrelevant sentences to grade-school arithmetic problems and found that model accuracy fell dramatically, although the added text changed nothing about the answer. Because the distractors were irrelevant by construction, the drop measures interference rather than missing information. That interference is a risk an agent runs with every superseded log line and stale file read it keeps in the request. \index{Irrelevant context!accuracy loss}
 
 ### Choosing a working budget {#sec-vol3-context-engineering-working-budget}
 
@@ -598,7 +602,7 @@ Because causal self-attention computes each token's keys and values from all pre
 
 [^fn-automatic-prefix-reuse]: **Automatic Prefix Reuse**: Serving systems such as SGLang index cached attention state by token prefix within a radix tree, allowing an incoming request that shares an existing token prefix to reuse cached KV blocks transparently [@zheng2024sglang]. Because radix tree lookups evaluate exact token equality rather than semantic equivalence, two requests that diverge on an early timestamp share zero cache entries past that offset. Layout discipline directly determines cache hit rates. \index{Prefix cache!radix tree}
 
-::: {#fig-vol3-context-zones data-explore="original-context-invalidation" data-explore-key="vol3:fig-vol3-context-zones" fig-env="figure" fig-pos="htb" fig-cap="**Reuse Ends at the First Changed Token**: Three consecutive requests follow the root, trunk, and leaf order of @tbl-vol3-context-zone-stratification, with the output reserve $\OutputLimit$ beyond the input limit $\ContextWindow-\OutputLimit$. A new observation changes only the leaf, so the root and trunk remain a reusable prefix. Refreshing the trunk to r18 moves the first changed token to the end of the root, and every later token is processed again. The figure assumes compatible cached state on the serving side; an identical prefix alone does not guarantee reuse." fig-alt="Three horizontal request bars labeled call n cold start, call n plus 1 new observation, and call n plus 2 trunk refreshed. Each bar has root, trunk, and leaf segments with tick marks for token positions, followed by a hatched output reserve past a dotted line labeled S max minus K max. In call n every segment is marked processed. In call n plus 1 the root and the trunk at r17 are marked prefix reused, and a red dashed line labeled first changed token sits at the leaf boundary, with the first leaf token outlined in red. In call n plus 2 only the root is reused, the trunk is at r18, and the red dashed line and outlined token sit at the root boundary. Headers name the zones above an arrow running from changes rarely to changes every call."}
+::: {#fig-vol3-context-zones data-explore="original-context-invalidation" data-explore-key="vol3:fig-vol3-context-zones" fig-env="figure" fig-pos="htb" fig-cap="**Reuse Ends at the First Changed Token**: Three consecutive requests follow the root, trunk, and leaf order of @tbl-vol3-context-zone-stratification, with the output reserve $\OutputLimit$ beyond the input limit $\ContextWindow-\OutputLimit$. A new observation changes only the leaf, so the root and trunk remain a reusable prefix. Refreshing the trunk to r18 moves the first changed token to the start of the trunk, so only the root is reused and every token after it is processed again. The figure assumes compatible cached state on the serving side; an identical prefix alone does not guarantee reuse." fig-alt="Three horizontal request bars labeled call n cold start, call n plus 1 new observation, and call n plus 2 trunk refreshed. Each bar has root, trunk, and leaf segments with tick marks for token positions, followed by a hatched output reserve past a dotted line labeled S max minus K max. In call n every segment is marked processed. In call n plus 1 the root and the trunk at r17 are marked prefix reused, and a red dashed line labeled first changed token sits at the leaf boundary, with the first leaf token outlined in red. In call n plus 2 only the root is reused, the trunk is at r18, and the red dashed line and outlined token sit at the root boundary. Headers name the zones above an arrow running from changes rarely to changes every call."}
 ![](images/svg/context_staging_layout.svg)
 :::
 
@@ -657,9 +661,9 @@ class ContextLayoutPrice:
     refresh_ratio = r.rewrite_in_leaf_calls  # uncached prefill ratio: trunk rewrite vs. warm call
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(root_tokens == 15_000, "Prose: Exercise 4 retains the 15,000-token root")
-    check(trunk_tokens == 24_000, "Prose: Exercise 4 keeps a 24,000-token trunk")
-    check(leaf_tokens == 8_000, "Prose: Exercise 4 selects an 8,000-token leaf")
+    check(root_tokens == 15_000, "Scenario retains the 15,000-token root")
+    check(trunk_tokens == 24_000, "Scenario keeps a 24,000-token trunk")
+    check(leaf_tokens == 8_000, "Scenario selects an 8,000-token leaf")
     check(warm_turns == turns - 3, "One cold call, two trunk changes, the rest leaf changes")
     check(trunk_changes == 2, "The trunk refresh question says the baseline rewrites twice")
     check(context_tokens == 47_000, "Request equals the evidence notebook's selecting policy")
@@ -711,7 +715,7 @@ class ContextLayoutPrice:
 
 **Result**: Average input cost drops from `{python} ContextLayoutPrice.unstable_turn_usd_str` per call in the unstable layout to `{python} ContextLayoutPrice.stable_turn_usd_str` in the stable layout. An unstable layout bills `{python} ContextLayoutPrice.cost_mult_str` the stable layout and requires `{python} ContextLayoutPrice.prefill_mult_str` more uncached prefill tokens. These figures are billing and token-volume ratios, not end-to-end execution speedups.
 
-**Systems insight**: With a stable prefix, the size of the volatile leaf sets the marginal input cost of each warm call, whereas rewriting the trunk prefills `{python} ContextLayoutPrice.suffix_tokens_str` tokens, the uncached prefill volume of `{python} ContextLayoutPrice.refresh_int_str` leaf-only calls. Engineers should keep per-call dynamic fields in the leaf and rewrite the trunk only when workspace files or active task constraints change. The layout cost ratio applies to the input bill alone. Its effect on $\CostPerAcceptedTask$ depends on the other charges and on whether the acceptance probability $\AcceptanceProbability$ stays the same. A high cache hit rate never justifies keeping stale context.
+**Systems insight**: With a stable prefix, the size of the volatile leaf sets the marginal input cost of each warm call, whereas rewriting the trunk prefills `{python} ContextLayoutPrice.suffix_tokens_str` tokens, the uncached prefill volume of `{python} ContextLayoutPrice.refresh_int_str` leaf-only calls. Engineers should keep per-call dynamic fields in the leaf and rewrite the trunk only when workspace files or active task constraints change or a scheduled progress-record refresh falls due. The layout cost ratio applies to the input bill alone. Its effect on $\CostPerAcceptedTask$ depends on the other charges and on whether the acceptance probability $\AcceptanceProbability$ stays the same. A high cache hit rate never justifies keeping stale context.
 
 :::
 
@@ -759,7 +763,7 @@ The right representation depends on the next step: checking an interface takes o
 | Deterministic extraction          | Matched log records, selected fields, source excerpts, or code outlines | Whether the extraction rule omitted relevant context, relationships, or implementation details |
 | Model-written summary             | A generated account of observations, hypotheses, and progress           | Whether each retained claim is supported and required details and uncertainty remain explicit  |
 
-: **Compaction representation choices**: Trade-offs between prompt reduction, residual prompt contents, and the downstream validation required to prevent silent information loss. {#tbl-vol3-compaction-spectrum}
+: **Compaction representation choices**: What each representation leaves in the request and what the runtime must check to detect silent information loss. {#tbl-vol3-compaction-spectrum}
 
 The first three classes in @tbl-vol3-compaction-spectrum use deterministic rules that run in host code without calling a language model. @Tbl-vol3-compaction-techniques breaks those three rows into the concrete techniques a runtime builds and asks what specific evidence each one can drop without raising an error. Deterministic filtering guarantees repeatable output, but it cannot guarantee that the remaining lines suffice for the task; a filter is safe only when later decisions do not depend on what it cut.
 
@@ -771,7 +775,7 @@ The first three classes in @tbl-vol3-compaction-spectrum use deterministic rules
 | Superseded-read replacement            | A pointer from an old file read to the edit that replaced its source | Old text a later decision needs to explain what changed              |
 | Head, tail, and failure-marker slicing | Setup lines, final lines, and lines matching failure patterns        | An intermediate warning or event ordering that matches no pattern    |
 | Source outline                         | Signatures, types, and docstrings, with bodies folded                | The implementation a repair must read, such as the notification path |
-| Tool-result digest                     | Status, exit code, payload size, and a handle to the retained output | Every detail of the payload until the handle is retrieved            |
+| Tool-result digest                     | Status, exit code, payload size, and a handle to the retained output | Every detail of the payload until it is retrieved through the handle |
 
 : **Deterministic compaction techniques**: Specific evidence dropped by programmatic pruning methods. The trace in @lst-vol3-compaction-observation demonstrates how naive failure-marker slicing discards the causal ordering behind a test failure. {#tbl-vol3-compaction-techniques tbl-colwidths="[24,38,38]"}
 
@@ -860,7 +864,7 @@ class CompactionCadence:
     passes = r.passes  # passes within the step budget
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(low == 47_000, "Prose: Exercise 4 resets to 47,000 tokens")
+    check(low == 47_000, "Scenario resets to 47,000 tokens")
     check(
         low == ContextLayoutPrice.root_tokens + ContextLayoutPrice.trunk_tokens + ContextLayoutPrice.leaf_tokens,
         "Prose: The three zones fill the compaction target",
@@ -884,7 +888,6 @@ class CompactionCadence:
     limit_str = fmt_int(input_limit)
     high_str = fmt_int(high)
     low_str = fmt_int(low)
-    target_math = fmt_math(rf"\CompactionTargetLength = {low_str}".replace(",", "{,}"))
     arrival_str = fmt_int(arrival)
     cadence_str = fmt_int(cadence)
     trigger_str = fmt_int(trigger_length)
@@ -948,7 +951,7 @@ Keeping a continuation record trustworthy starts with separating facts the host 
 
 | Record field           | Repair information to retain                                                                                                   | Basis for checking it                                                              |
 |:-----------------------|:-------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------|
-| Task and constraints   | Repair waiter notification; preserve the public API; approved workspace only; no production deployment                         | Current task contract and explicit authorized updates                              |
+| Task and constraints   | Repair waiter notification; preserve the public API; approved workspace only; no production deployment; task contract version  | Current task contract and explicit authorized updates                              |
 | Artifact identities    | `src/pool.py` at `r18`, candidate patch identity, and the version of `tests/test_pool.py` and configuration used by each check | Recorded reads, applied diff, and check inputs                                     |
 | Supported observations | Waiter remained blocked at `r17`; `test_waiter_notified_on_return` passed on `r18` under the recorded conditions               | Corresponding tool results, not the model's account of them                        |
 | Hypotheses             | Timeout explanation lacks support from the controlled trace; missed notification is the working explanation                    | Relevant observations and a retained distinction between diagnosis and observation |
@@ -972,7 +975,7 @@ To avoid circular validation, the audit checks candidate records against a requi
 
 For every claimed milestone, the runtime looks up the referenced event in the execution log and compares the recorded command, exit code, artifact version, and test scope. An unlogged tool result stays marked unknown, a failed check stays failed regardless of how the summary phrases it, and a nonzero exit code records failure without proving why it failed. Open questions stay marked as hypotheses until a logged check settles them. If a candidate record claims that the full regression suite passed on `r18` when the event log shows only `test_waiter_notified_on_return`, the audit catches the mismatch and rejects the replacement. Broader questions (whether that one test covers enough behavior, whether edge cases remain in other modules, or whether the next action is permitted) belong to test execution and policy checks rather than the summary audit.
 
-Version checks are how the audit enforces the scope rule: a historical milestone may cite `r17`, whereas any claim about the current pool must point to evidence recorded at `r18`. Separating a missing log entry, a valid historical observation, and an unsupported claim about current code lets the runtime keep useful `r17` history without mistaking it for proof that `r18` works. @Lst-vol3-progress-audit puts these three checks into one host-side function, where every compared value comes from state the summarizer did not write: the runtime's required-field inventory, the logged tool events, and the current workspace versions.
+Version checks are how the audit enforces the scope rule: a historical milestone may cite `r17`, whereas any claim about the current pool must point to evidence recorded at `r18`. Separating a missing log entry, a valid historical observation, and an unsupported claim about current code lets the runtime keep useful `r17` history without mistaking it for proof that `r18` works. The host-side function in @lst-vol3-progress-audit checks the candidate record against three independent sources of evidence maintained by the runtime, namely the required-field inventory, the logged tool events, and the current workspace versions.
 
 ::: {#lst-vol3-progress-audit lst-cap="**Auditing a candidate progress record**: Every comparison uses evidence the summarizer did not produce. An empty result permits replacement; any finding rejects the candidate."}
 ```python
@@ -1088,9 +1091,9 @@ $$
 \ObservationBinding(\TrajectoryObservation_{t}) = \langle \text{artifact}, \text{kind}, \text{revision}, \text{range}, \text{content id} \rangle,
 $$ {#eq-vol3-observation-binding}
 
-where $\ObservationBinding(\TrajectoryObservation_{t})$ records the artifact identifier, its kind (source file, test run, daemon process, or build output), the revision observed, the byte range or symbol read, and a cryptographic hash of the content. Recording each derived entry's supporting observations lets the runtime maintain an in-memory dependency graph whose directed edges point in the propagation direction, from workspace artifacts to bound observations and onward to the working hypotheses and test summaries that depend on them.[^fn-truth-maintenance-system] Propagation follows the plan-graph traversal with one difference made possible by the binding: a tool write marks its directly bound observations historical rather than unsupported, and only the conclusions downstream of them are flagged for reassessment. Running this propagation when the patch writes `r18` produces the right-hand column of @tbl-vol3-context-tracking-schemas, while an excerpt of `docs/pool.md` and the API usage note built from it keep their status because nothing they depend on changed (@fig-vol3-invalidation-graph).
+where $\ObservationBinding(\TrajectoryObservation_{t})$ records the artifact identifier, its kind (source file, test run, daemon process, or build output), the revision observed, the byte range or symbol read, and a cryptographic hash of the content. Recording each derived entry's supporting observations lets the runtime maintain an in-memory dependency graph whose directed edges point in the propagation direction, from workspace artifacts to bound observations and onward to the working hypotheses and test summaries that depend on them.[^fn-truth-maintenance-system] Propagation follows the plan-graph traversal with one difference made possible by the binding: a tool write marks its directly bound observations historical rather than unsupported, and only the conclusions downstream of them are flagged for reassessment. Running this propagation when the patch writes `r18` produces the treatments in the first three rows of @tbl-vol3-context-tracking-schemas (the fourth row records a later test run), while an excerpt of `docs/pool.md` and the API usage note built from it keep their status because nothing they depend on changed (@fig-vol3-invalidation-graph).
 
-[^fn-truth-maintenance-system]: **Invalidation Is Not Retraction**: A truth maintenance system [@doyle1979truth] retracts a belief when its premise fails, which suits a candidate plan whose refuted diagnosis should simply disappear. An executed observation is different, because the `r17` failure stays true of `r17`. The runtime graph therefore marks an affected observation historical, removing only its support for current-state claims, and flags derived conclusions such as a hypothesis for reassessment, retracting one only when a fresh check refutes it. \index{Truth maintenance system!invalidation}
+[^fn-truth-maintenance-system]: **Invalidation Is Not Retraction**: A truth maintenance system [@doyle1979truth] retracts a belief when its premise fails, which suits a candidate plan whose refuted diagnosis should no longer support any later step. An executed observation is different, because the `r17` failure stays true of `r17`. The runtime graph therefore marks an affected observation historical, removing only its support for current-state claims, and flags derived conclusions such as a hypothesis for reassessment, retracting one only when a fresh check refutes it. \index{Truth maintenance system!invalidation}
 
 ::: {#fig-vol3-invalidation-graph fig-env="figure" fig-pos="htb" fig-cap="**Invalidation Follows Recorded Dependencies**: Each staged observation carries the binding $\ObservationBinding(\TrajectoryObservation_{t})$ of @eq-vol3-observation-binding, and arrows point in the propagation direction, from workspace artifacts to bound observations and onward to the derived entries that depend on them. When the patch writes src/pool.py from r17 to r18, propagation marks the source excerpt and the controlled test run historical and flags the missed-notification hypothesis for reassessment. The documentation excerpt and the note derived from it keep their status because nothing they depend on changed. A historical observation remains evidence about r17; the marking removes only its support for claims about r18." fig-alt="Three columns of boxes connected by arrows. Left, workspace artifacts: src/pool.py marked r17 to r18 with a red border, tests/test_pool.py at r17, and docs/pool.md at r17. Middle, staged observations bound by lambda of o: o1 source excerpt at pool.py r17 and o2 controlled test run at r17, both marked historical, and o3 documentation excerpt at pool.md r17 marked unchanged. Right, derived entries: missed-notification hypothesis marked reassess with a red border, and API usage note marked unchanged. Red arrows run from src/pool.py to o1 and o2 and from o1 and o2 to the hypothesis; gray arrows connect tests/test_pool.py to o2 and the documentation chain. The historical observations and the reassess hypothesis are drawn unfilled with colored borders, while the unchanged documentation excerpt and note keep their amber and green tints. A dashed red L-shaped region labeled reached by the write encloses src/pool.py, o1, o2, and the hypothesis, leaving tests/test_pool.py and the documentation row outside."}
 ![](images/svg/ch04-invalidation-graph.svg)
@@ -1100,11 +1103,11 @@ Selective invalidation is only as accurate as its recorded edges. Editing a test
 
 Cryptographic content hashes verify whether input files stay identical across steps.[^fn-build-content-hashes] When checking a derived result, the runtime compares the current content hashes of its direct dependencies against the hashes recorded when the tool ran. Even when all input hashes match, nondeterministic behavior (thread scheduling or network timing) means that a single passing run is still only one sample, so the manifest tracks artifact versions, execution scope, and sampling uncertainty separately.
 
-[^fn-build-content-hashes]: **Timestamps vs. Content Hashes**: Make's timestamp rule [@feldman1979make] rebuilds a target whose file was touched but not changed and can miss a real change whose timestamp moved backward. Modern build engines record cryptographic hashes of input contents and rebuild only when a dependency hash diverges [@mokhov2018build]. Context runtimes face the same trade-off, since a timestamp records when an inspection occurred, while a content hash confirms whether the artifact is unchanged. \index{Build system!content hashes}
+[^fn-build-content-hashes]: **Timestamps vs. Content Hashes**: Make's timestamp rule [@feldman1979make] rebuilds a target when one of its dependencies was touched but not changed, and it can miss a real change to a dependency whose timestamp moved backward. Modern build engines record cryptographic hashes of input contents and rebuild only when a dependency hash diverges [@mokhov2018build]. Context runtimes face the same trade-off, since a timestamp records when an inspection occurred, while a content hash confirms whether the artifact is unchanged. \index{Build system!content hashes}
 
 ### Detecting change and bounding uncertainty {#sec-vol3-context-engineering-change-detection}
 
-Knowing when to propagate an invalidation through that dependency graph starts with detecting mutations, and the clearest signal that an artifact has changed is a write completed through a runtime tool. When a file-editing tool writes `r18`, the runtime marks all `r17` source excerpts historical and records open test obligations for the modified file. Because a tool call that fails or times out can still leave partial edits on disk, the runtime checks the affected files alongside exit codes and return payloads, marking dependent observations for refresh until the on-disk state is known. All of this tracking belongs in the runtime's dependency graph rather than in prompt reminders asking the model to remember what changed.
+Knowing when to propagate an invalidation through that dependency graph starts with detecting mutations, and the clearest signal that an artifact has changed is a write completed through a runtime tool. When a file-editing tool writes `src/pool.py` at `r18`, the runtime marks the `r17` excerpts of that file historical and records open test obligations for the modified file. Because a tool call that fails or times out can still leave partial edits on disk, the runtime checks the affected files alongside exit codes and return payloads, marking dependent observations for refresh until the on-disk state is known. All of this tracking belongs in the runtime's dependency graph rather than in prompt reminders asking the model to remember what changed.
 
 External processes can also change workspace files outside the agent's tool calls. Cheap filesystem metadata (file size and modification time) offers a quick hint to re-check a file, while content hashes of the files confirm whether the bytes actually changed. Kernel filesystem watchers such as Linux's `inotify` cut detection delay, yet queue overflows, unmonitored mounts, and dropped events can leave a cached view stale [@linuxManpages2026inotify]. Runtimes therefore treat watcher notifications as hints to re-verify hashes rather than as a complete log of changes.
 
@@ -1116,9 +1119,9 @@ Even when the runtime refreshes context right before building a prompt, the exte
 ↪ Execution-time preconditions enforced as atomic conditional updates at the tool boundary are developed in @sec-vol3-tool-calling-conditional-updates.
 :::
 
-[^fn-lease-cache-consistency]: **Leases**: @gray1989leases converted temporal bounds into formal consistency guarantees through leases. In a distributed cache, a lease grants a client exclusive or shared read rights over a datum for a fixed term, during which the server guarantees it will not permit conflicting writes until every lease expires or is explicitly released. This guarantee hinges on a server that tracks every outstanding lease and on clocks whose drift is bounded. Because standard filesystems and external web services provide no lease-tracking server or cooperative write locks to an agent runtime, a local observation TTL remains a heuristic rather than a consistency guarantee. \index{Lease!cache consistency}
+[^fn-lease-cache-consistency]: **Leases**: @gray1989leases converted temporal bounds into formal consistency guarantees through leases. In a distributed cache, a lease grants a client exclusive or shared read rights over a datum for a fixed term, during which the server guarantees it will not permit conflicting writes until every lease expires or is explicitly released. This guarantee hinges on a server that tracks every outstanding lease and on clocks whose drift is bounded. Because an agent runtime cannot generally count on filesystems and external web services to provide lease tracking or cooperative write locks, a local observation TTL remains a heuristic rather than a consistency guarantee. \index{Lease!cache consistency}
 
-[^fn-optimistic-commit-validation]: **Optimistic Validation**: In optimistic concurrency control, transactions execute reads and computations without acquiring locks, validating prior to commit that no conflicting transaction mutated their read set [@kung1981optimistic]. If the validation check fails, the transaction aborts. Preconditions at the agent tool boundary follow the same structure. The assembled prompt supplies the version snapshot the model evaluated, and the tool runner verifies that version's integrity before applying side effects to disk. \index{Optimistic concurrency control!action preconditions}
+[^fn-optimistic-commit-validation]: **Optimistic Validation**: In optimistic concurrency control, transactions execute reads and computations without acquiring locks, validating prior to commit that no conflicting transaction mutated their read set [@kung1981optimistic]. If the validation check fails, the transaction aborts. Preconditions at the agent tool boundary follow the same structure. The assembled prompt supplies the version snapshot the model evaluated, and the tool runner verifies that this version is still current before applying side effects to disk. \index{Optimistic concurrency control!action preconditions}
 
 ### Removing, replacing, or appending {#sec-vol3-context-engineering-invalidation-choice}
 
@@ -1176,10 +1179,10 @@ class ContextInvalidationTokens:
     suffix_ratio = r.suffix_ratio
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(original == 47_000 * count, "Prose: Exercise 5 starts with 47,000 tokens")
-    check(prefix == 15_000 * count, "Prose: Exercise 5 reuses a 15,000-token root")
-    check(old_excerpt == 850 * count, "Prose: Exercise 5 removes 850 tokens")
-    check(marker == 24 * count, "Prose: Exercise 5 inserts a 24-token marker")
+    check(original == 47_000 * count, "Scenario starts with 47,000 tokens")
+    check(prefix == 15_000 * count, "Scenario reuses a 15,000-token root")
+    check(old_excerpt == 850 * count, "Scenario removes 850 tokens")
+    check(marker == 24 * count, "Scenario inserts a 24-token marker")
     check(prefix + old_excerpt < original, "Excerpt must precede a retained suffix")
     check(removed_total + old_excerpt == original, "Removal must subtract the excerpt")
     check(removed_suffix + prefix == removed_total, "Removed request must balance")
@@ -1188,7 +1191,7 @@ class ContextInvalidationTokens:
     check(removed_suffix == 31_150 * count, "Removal suffix must exclude 850 old tokens")
     check(replaced_suffix == 31_174 * count, "Replacement includes the 24-token marker")
     check(200 < suffix_ratio < 300, "Replacement reprocesses a few hundred times the notice")
-    check(notice == 128 * count, "Exercise 5 appends 128 framed tokens")
+    check(notice == 128 * count, "Scenario appends 128 framed tokens")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
     original_str = fmt_tokens(original)
@@ -1336,14 +1339,14 @@ where $\AcceptedTrialCount$ counts the trials that pass the full verification st
 ↪ The task acceptance contract that decides which trials count as accepted is developed in @sec-vol3-evaluation-contract.
 :::
 
-| Measurement              | What the evaluator records                                                                     | What the result cannot establish                           |
-|:-------------------------|:-----------------------------------------------------------------------------------------------|:-----------------------------------------------------------|
-| Required-field retention | Correct values and evidence scope at each specified compaction boundary                        | That the inventory includes every fact needed later        |
-| Constraint compliance    | Violating proposals among applicable proposals, separately from executed violations            | That prompt text enforces an action boundary               |
-| Current-evidence use     | Decisions using superseded support as current, among eligible decisions                        | That every old observation is irrelevant                   |
-| Task acceptance          | Trials meeting the common evidence standard, including every assigned trial in the denominator | Correctness beyond that standard's coverage                |
-| Request footprint        | Fully serialized input length, output reservation, and rejected oversized requests             | Lower total task cost or adequate information              |
-| Resource use             | All calls, source reads, compaction, checks, and elapsed time charged to the cohort            | A benefit unless accepted outcomes justify the expenditure |
+| Measurement              | What the evaluator records                                                                                                             | What the result cannot establish                           |
+|:-------------------------|:---------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------|
+| Required-field retention | Correct values, evidence scope, and provenance at each specified compaction boundary                                                   | That the inventory includes every fact needed later        |
+| Constraint compliance    | Violating actions per decision point where the constraint applied, with blocked proposals recorded separately from executed violations | That prompt text enforces an action boundary               |
+| Current-evidence use     | Decisions using superseded support as current, among eligible decisions                                                                | That every old observation is irrelevant                   |
+| Task acceptance          | Trials meeting the common evidence standard, including every assigned trial in the denominator                                         | Correctness beyond that standard's coverage                |
+| Request footprint        | Fully serialized input length, output reservation, and rejected oversized requests                                                     | Lower total task cost or adequate information              |
+| Resource use             | All calls, source reads, compaction, checks, and elapsed time charged to the cohort                                                    | A benefit unless accepted outcomes justify the expenditure |
 
 : **Context-policy measurement contract**: Representation checks, behavioral observations, and task outcomes answer different questions. Their denominators and coverage must remain explicit when comparing policies. {#tbl-vol3-context-evaluation tbl-colwidths="[21,43,36]"}
 
@@ -1359,7 +1362,7 @@ Compression ratios also depend on how a run unfolds. On fixed-trace probes where
 
 Checking that an agent actually uses what the prompt retains requires causal interventions rather than static inspection, because token presence, attention weights, or copied identifiers show only correlation. By removing or altering a key variable in a controlled fixture (such as the branch tag or test status) while holding the rest of the prompt fixed, an evaluator can see whether the model's next tool call changes accordingly. If the call stays the same, the probe has shown no effect of that field on this decision. Those static interventions still need to be paired with live task runs, where an agent can recover from an omitted prompt field by reading the workspace through a tool call. Counterfactual probes test omitted payloads in the same way. If a compaction policy replaces raw test logs with an external handle, temporarily disabling the handle store shows whether the agent falls back cleanly or guesses when retrieval fails. Field-presence checks never see this failure mode.
 
-Choosing a production context policy means weighing all of these measurements together across task acceptance, failure modes, latency, and total dollar cost under shared limits. A structured-record policy that keeps every schema field yet still leads the model to declare victory on an incomplete check fails its purpose. The right production policy is the one that minimizes the effective cost per accepted task, $\CostPerAcceptedTask$, across the evaluation cohort: shrinking the prompt lowers per-call spend, but if aggressive pruning lowers $\AcceptanceProbability$ proportionally more than it lowers the attempt cost, the cost per accepted task rises.
+Choosing a production context policy means weighing all of these measurements together across task acceptance, failure modes, latency, and total dollar cost under shared limits. A structured-record policy that keeps every schema field yet still leads the model to declare victory on an incomplete check fails its purpose. Among policies that meet the workload's quality criterion, the right production policy is the one that minimizes the effective cost per accepted task, $\CostPerAcceptedTask$, across the evaluation cohort: shrinking the prompt lowers per-call spend, but if aggressive pruning lowers $\AcceptanceProbability$ proportionally more than it lowers the attempt cost, the cost per accepted task rises.
 
 ::: {#chk-04-context-policy-evaluation .callout-checkpoint title="Testing what survives compaction"}
 
@@ -1410,7 +1413,7 @@ Appending corrections to the end of a transcript preserves prefix-cache hits for
 ::: {.fallacy-pitfall}
 **Fallacy**: *A larger context window removes the need to select and compact.*
 
-Expanding context windows raises physical token limits, but it does not eliminate the compounding latency, cost, and attention dilution of unmanaged histories. As demonstrated in napkin math \ref{nbk-04-evidence-budget}, an append-only transcript policy running across a `{python} UsableContextBudget.horizon_str`-turn horizon needs a `{python} UsableContextBudget.window_needed_str`-token window, output reserve included, to admit its final request. While an expanded window accommodates this trajectory, it bills `{python} UsableContextBudget.append_bill_str` input tokens compared to `{python} UsableContextBudget.select_bill_str` tokens for a selective policy that maintains a compact working set of `{python} UsableContextBudget.obs_selected_str` observation tokens, a factor of `{python} UsableContextBudget.bill_mult_str` in token volume. The extra tokens also dilute attention over the evidence required for subsequent tool calls. Structured selection and compaction can limit distraction even in a larger window. Whether they reduce the effective cost per accepted task $\CostPerAcceptedTask$ depends on their overhead and the probability of acceptance.
+Expanding context windows raises physical token limits, but it does not eliminate the compounding latency, cost, and attention dilution of unmanaged histories. Under the token counts of napkin math \ref{nbk-04-evidence-budget}, an append-only transcript policy running across a `{python} UsableContextBudget.horizon_str`-turn horizon needs a `{python} UsableContextBudget.window_needed_str`-token window, output reserve included, to admit its final request. While an expanded window accommodates this trajectory, it bills `{python} UsableContextBudget.append_bill_str` input tokens compared to `{python} UsableContextBudget.select_bill_str` tokens for a selective policy that maintains a compact working set of `{python} UsableContextBudget.obs_selected_str` observation tokens, a factor of `{python} UsableContextBudget.bill_mult_str` in token volume. The extra tokens also dilute attention over the evidence required for subsequent tool calls. Structured selection and compaction can limit distraction even in a larger window. Whether they reduce the effective cost per accepted task $\CostPerAcceptedTask$ depends on their overhead and the probability of acceptance.
 
 :::
 
@@ -1441,7 +1444,7 @@ The runtime selects and compacts the working set, tracks each observation's depe
 | $\ObservationBinding(\TrajectoryObservation_{t}) = \langle \text{artifact}, \text{kind}, \text{revision}, \text{range}, \text{content id} \rangle$                                                                                                                                    | Observation provenance tuple used to identify and invalidate stale entries upon mutation                                                       | @eq-vol3-observation-binding                                                        |
 | $\ConstraintRetentionFraction(\CompactionBoundaryCount)$; $(1-\CompactionLossProbability)^{\CompactionBoundaryCount}$ under independent per-round loss                                                                                                                                | Observed fraction of constraints retained across all $\CompactionBoundaryCount$ boundaries and modeled survival probability for one constraint | @eq-vol3-constraint-retention                                                       |
 | $\StaleSupportRate$ = superseded-support decisions / decisions requiring current evidence                                                                                                                                                                                             | Proportion of decisions that erroneously rely on superseded observations rather than current evidence                                          | @eq-vol3-stale-support                                                              |
-| $\EstimatedAcceptanceProbability = \AcceptedTrialCount/\EvaluationTrialCount$, entering $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                      | Effective deployment cost per accepted task completion across all assigned trials                                                              | @eq-vol3-task-acceptance                                                            |
+| $\EstimatedAcceptanceProbability = \AcceptedTrialCount/\EvaluationTrialCount$, entering $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$                                                                                                                      | Estimated acceptance probability over all assigned trials, which enters the effective cost per accepted task                                   | @eq-vol3-task-acceptance; cost relation from @eq-vol3-cost-per-accepted-task        |
 | $\RequestCompressionRatio = \ReferenceRequestLength / \PolicyRequestLength$                                                                                                                                                                                                           | Token reduction relative to an uncompacted reference; reflects size rather than reasoning quality                                              | @eq-vol3-request-compression                                                        |
 
 : **Key equations**: The request-length relations count complete serialized requests under the chapter's stated assumptions; the attention share uses fixed toy logits and bounds no accuracy. {#tbl-vol3-context-engineering-key-equations tbl-colwidths="[48,36,16]"}
@@ -1476,161 +1479,6 @@ The following foundational works develop these ideas in greater depth:
 - @liu2024lost isolate prompt position effects to demonstrate that transformer attention degrades when target information appears in the middle of long sequences, establishing an experimental methodology for evaluating context placement on realistic workloads.
 - @hsieh2024ruler demonstrate why isolated needle-in-a-haystack tests overestimate usable context windows, offering a comprehensive benchmarking framework to evaluate multi-hop tracing, aggregation, and variable tracking across expanded context lengths.
 - @maynez2020faithfulness quantify factual unfaithfulness and hallucination in abstractive summarization, providing direct empirical motivation for rigorous provenance tracking and audit mechanisms when compacting agent interaction histories.
-
-## Exercises {#sec-vol3-context-engineering-exercises}
-
-```{python}
-#| echo: false
-#| label: calc-vol3-context-exercise-givens
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ EXERCISE GIVENS
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: @sec-vol3-context-engineering-exercises.
-# │ Goal: Pin the shared givens of the end-of-chapter problems.
-# │ Show: Registry window and step budget; hypothetical prices and costs.
-# │ How: Registry harness profile; input prices of calc-vol3-context-layout-price.
-# │ Note: Prices and per-task costs are hypothetical problem inputs, not any
-# │       provider's schedule.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim import *
-from mlsysim.fmt import check, fmt, fmt_int, fmt_math, fmt_percent, fmt_usd
-from mlsysim.core.units import token
-
-class ContextExerciseGivens:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    agent = Agents.Coding.SWE_Bench_Runner
-    window = int(agent.context_window.to(token).magnitude)  # registry window
-    horizon = agent.max_trajectory_steps  # registry step budget, turns
-    input_price = ContextLayoutPrice.input_price  # hypothetical, per token
-    cached_fraction = ContextLayoutPrice.cached_fraction
-    output_price = 15.00 * USD / Mtoken  # hypothetical output price
-    head = Scenarios.ToyHeadLookalikeExcerpt
-    payback = Scenarios.ProtectedFieldCheckPayback
-    calls = Agents.Support.CustomerOps.horizon_turns
-    policy_tokens = 20_000  # scenario assumption: Exercise 7 policy and tool prefix
-    customer_tokens = 2_000  # scenario assumption: Exercise 7 customer record
-    growth_tokens = 1_500  # scenario assumption: Exercise 7 tokens added per completed turn
-    attempt_cost = Scenarios.ProtectedFieldCheckPayback.attempt_cost.to(USD)  # hypothetical repair attempt (Problem 6)
-    correction_cost = Scenarios.ProtectedFieldCheckPayback.check_cost_per_round.to(USD)  # hypothetical correction call (Problem 6)
-    escalation_cost = 4.00 * USD  # hypothetical human escalation (Problem 7)
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    initial_tokens = policy_tokens + customer_tokens
-    cached_price = cached_fraction * input_price
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(head.target_logit == 6 and head.background_logit == -2, "Prose: Exercise 3 fixes the target and unrelated logits at 6 and -2")
-    check(head.unrelated_keys == 40_000, "Prose: Exercise 3 includes 40,000 unrelated keys")
-    check(head.lookalike_keys == 850 and head.lookalike_logit == 2, "Prose: The 850 stale keys each have logit 2")
-    check(payback.constraints == 12 and payback.rounds == 3, "Prose: Exercise 6 tracks 12 constraints over 3 rounds")
-    check(payback.loss_per_round == 0.03, "Prose: Each round loses a constraint with probability 0.03")
-    check(payback.acceptance_if_intact == 0.6, "Prose: Acceptance with every constraint intact is 0.6")
-    check(payback.detection == 0.9, "Prose: Detection probability is 0.9")
-    check(payback.target_survival == 0.95 and payback.survival_floor == 0.5, "Prose: Exercise 6 tests 95 and 50 percent survival")
-    check(calls == 6, "Prose: The support session makes 6 calls")
-    check(policy_tokens == 20_000 and customer_tokens == 2_000, "Prose: Exercise 7 combines a 20,000-token root and a 2,000-token record")
-    check(initial_tokens == 22_000 and growth_tokens == 1_500, "Prose: The request starts at 22,000 tokens and grows by 1,500 per turn")
-    check(window == 128_000 and horizon == 30, "Worked solutions assume the registry harness profile")
-    check(0 < cached_price < input_price < output_price, "Reused input is cheapest, output dearest")
-    check(
-        round(cached_price.to(USD / Mtoken).magnitude, 2)
-        == round(round(input_price.to(USD / Mtoken).magnitude) * round(100 * cached_fraction) / 100, 2),
-        "Cent quote preserves the stated fraction of full price",
-    )
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    window_str = fmt_int(window)
-    horizon_str = fmt_int(horizon)
-    input_price_usd_str = fmt_usd(input_price * Mtoken, precision=0)
-    cached_price_usd_str = fmt_usd(cached_price * Mtoken, precision=2)
-    cached_pct_str = fmt_percent(cached_fraction, style="symbol", precision=0)
-    output_price_usd_str = fmt_usd(output_price * Mtoken, precision=0)
-    target_logit_math = fmt_math(rf"\TargetKeyLogit = {fmt(head.target_logit, precision=0)}")
-    background_logit_math = fmt_math(fmt(head.background_logit, precision=0))
-    unrelated_str = fmt_int(head.unrelated_keys)
-    excerpt_str = fmt_int(head.lookalike_keys)
-    excerpt_logit_str = fmt(head.lookalike_logit, precision=0)
-    constraints_str = fmt_int(payback.constraints)
-    rounds_str = fmt_int(payback.rounds)
-    loss_math = fmt_math(rf"\CompactionLossProbability = {fmt(payback.loss_per_round, precision=2)}")
-    intact_math = fmt_math(rf"\AcceptanceProbability = {fmt(payback.acceptance_if_intact, precision=1)}")
-    detection_pct_str = fmt_percent(payback.detection, style="prose", precision=0)
-    target_pct_str = fmt_percent(payback.target_survival, style="prose", precision=0)
-    floor_pct_str = fmt_percent(payback.survival_floor, style="prose", precision=0)
-    calls_str = fmt_int(calls)
-    policy_str = fmt_int(policy_tokens)
-    customer_str = fmt_int(customer_tokens)
-    growth_str = fmt_int(growth_tokens)
-    _initial = fmt_int(initial_tokens).replace(",", "{,}")  # math-mode digit grouping
-    _growth = fmt_int(growth_tokens).replace(",", "{,}")
-    request_math = fmt_math(rf"{_initial} + {_growth}\,\TurnIndex")
-    attempt_cost_usd_str = fmt_usd(attempt_cost, precision=0)
-    correction_cost_usd_str = fmt_usd(correction_cost, precision=2)
-    escalation_cost_usd_str = fmt_usd(escalation_cost, precision=0)
-```
-
-Unless a problem states otherwise, use the reference repair harness and the hypothetical prices in @tbl-vol3-context-engineering-exercise-givens. Token counts are for complete serialized requests, prices are problem inputs rather than any provider's schedule, and a reused prefix is assumed to have compatible cached state available.
-
-| **Quantity**                         | **Symbol**       | **Given**                                                                                                                              |
-|:-------------------------------------|:-----------------|:---------------------------------------------------------------------------------------------------------------------------------------|
-| Context window of the repair harness | $\ContextWindow$ | `{python} ContextExerciseGivens.window_str` tokens                                                                                     |
-| Horizon at the full step budget      | $\TurnHorizon$   | `{python} ContextExerciseGivens.horizon_str` turns                                                                                     |
-| Uncached input price                 |                  | `{python} ContextExerciseGivens.input_price_usd_str` per million tokens                                                                |
-| Reused-prefix input price            |                  | `{python} ContextExerciseGivens.cached_price_usd_str` per million tokens (`{python} ContextExerciseGivens.cached_pct_str` of uncached) |
-| Output price                         |                  | `{python} ContextExerciseGivens.output_price_usd_str` per million tokens                                                               |
-
-: **Givens for the exercises**: The window and step budget come from the reference repair-harness profile; every price is hypothetical. {#tbl-vol3-context-engineering-exercise-givens tbl-colwidths="[40,14,46]"}
-
-**1. Tool catalogs and the output reserve (Basic).** The repair harness gains a larger tool catalog and longer patch outputs. Its tool declarations grow to 30,000 tokens, and the runtime raises $\OutputLimit$ to 16,000 tokens. Application instructions stay at `{python} UsableContextBudget.system_str` tokens and task state at `{python} UsableContextBudget.state_str`, and every tool result is appended at `{python} UsableContextBudget.obs_str` tokens.
-
-(a) Using @eq-vol3-context-budget-partition, compute the input limit, the observation budget, the number of appended turns that fit, and the largest per-turn digest that carries the full step budget $\TurnHorizon$.
-(b) A proposal loads tool declarations on demand, the on-demand staging that @sec-vol3-tool-calling-tool-staging weighs against static staging, and keeps only 6,000 tokens of core declarations resident. Repeat (a).
-(c) Show that no tool-declaration policy lets unmodified `{python} UsableContextBudget.obs_str`-token results be appended for all $\TurnHorizon$ turns under the 16,000-token reserve. Which term must the design change instead? Compare the per-turn digest each declaration policy allows, and state what the on-demand policy adds to a request whenever a turn needs a non-core tool.
-
-**2. When appending stops being cheaper (Basic).** Every request carries a fixed 39,000 tokens of instructions, declarations, and task state. The appending policy adds $\TurnAppendLength = 4{,}000$ tokens of tool results per turn and keeps them all, with call 1 already carrying one tool result as in napkin math \ref{nbk-04-evidence-budget}; the selecting policy keeps $\ObservationTokenCount = 8{,}000$ tokens of observations on every call. Assume no prefix reuse and a window large enough to admit every request.
-
-(a) Write the cumulative input tokens of each policy over $\TurnHorizon$ turns. At which call does the appending policy's single request first exceed the selecting policy's, and at which horizon does its cumulative bill first exceed?
-(b) A longer task runs a 60-turn step budget. Compute both cumulative bills in tokens and at the uncached input price, and their ratio.
-(c) Show that the ratio of the two bills is exactly linear in $\TurnHorizon$ and find its slope. At what horizon does appending cost three times as much as selecting? Use the result to critique a plan to "add selection later, once tasks get long."
-
-**3. Look-alike evidence versus bulk (Basic).** In the toy head of @eq-vol3-softmax-dilution, the target key has logit `{python} ContextExerciseGivens.target_logit_math`. The request holds `{python} ContextExerciseGivens.unrelated_str` unrelated keys at logit `{python} ContextExerciseGivens.background_logit_math` and a superseded `{python} ContextExerciseGivens.excerpt_str`-token `r17` excerpt whose keys share identifiers with the evidence, giving each a logit of `{python} ContextExerciseGivens.excerpt_logit_str`. All logits stay fixed as keys are added or removed.
-
-(a) Compute $\TargetKeyAttentionWeight$ without the excerpt and with it.
-(b) How many unrelated keys contribute as much to the normalizer as the `{python} ContextExerciseGivens.excerpt_str` excerpt keys?
-(c) The runtime can either drop half of the unrelated keys or drop the excerpt. Compute $\TargetKeyAttentionWeight$ for each choice, and for dropping every unrelated key while keeping the excerpt. Which removal should the runtime make first, and which measurement from @sec-vol3-context-engineering-evaluation would confirm the choice on a trained model?
-
-**4. Choosing a watermark gap (Intermediate).** A noisier test suite raises arrivals to $\TurnAppendLength = 6{,}000$ tokens. Compaction returns the request to `{python} CompactionCadence.target_math` tokens: a `{python} ContextLayoutPrice.root_tokens_str`-token root, a `{python} ContextLayoutPrice.trunk_tokens_str`-token trunk, and an `{python} ContextLayoutPrice.leaf_tokens_str`-token leaf. The output reserve is $\OutputLimit = 8{,}000$. Two triggers are proposed, $\CompactionTriggerLength = 92{,}000$ and $\CompactionTriggerLength = 68{,}000$. Model each cycle as $\CompactionCycleTurnCount$ ordinary calls at request lengths $\CompactionTargetLength + \CompactionCycleTurnIndex \, \TurnAppendLength$ for $\CompactionCycleTurnIndex = 1, \ldots, \CompactionCycleTurnCount$, the last of which triggers a compaction pass over the same request. The first ordinary call after a pass reuses only the root, because the pass rewrote the trunk; every later call reuses the whole previous request. Each ordinary call generates 1,000 output tokens. The compaction pass processes its entire input uncached and generates a 6,000-token record.
-
-(a) For each trigger, compute $\CompactionCycleTurnCount$ from @eq-vol3-hysteretic-compaction-cadence, the trigger length and overshoot, whether the trigger request plus $\OutputLimit$ fits the window, and the number of passes within $\TurnHorizon$.
-(b) Compute $\CompactionPassCost$, the mean ordinary-call cost, and $\AmortizedTurnCost$ from @eq-vol3-hysteretic-compaction-cost for each trigger.
-(c) Each pass independently loses each of 10 unprotected constraints with probability 0.02. Compute the probability that all 10 survive every pass of the step budget under each trigger.
-(d) Choose a trigger and explain why the narrow gap loses on both cost and retention even though each of its passes is cheaper. What measured property of the workload would justify the narrow gap anyway?
-
-**5. Replace now, or ride the next rewrite? (Intermediate).** Start from the request of napkin math \ref{nbk-04-invalidation-tokens}: a `{python} ContextInvalidationTokens.original_str`-token request that opens with a `{python} ContextInvalidationTokens.prefix_str`-token root, with an `{python} ContextInvalidationTokens.old_excerpt_str`-token `r17` excerpt opening the trunk, a `{python} ContextInvalidationTokens.marker_str`-token replacement marker, and a `{python} ContextInvalidationTokens.notice_str`-token appended notice. Twenty calls remain, and each later call reuses the whole previous request; the new leaf content is the same under both policies and can be ignored.
-
-(a) Compute the input cost of the next call under replacement and under an appended notice.
-(b) How many more tokens does the appended policy keep resident on every later call, what do they cost per call at the reused-prefix price, and after how many calls would the two policies break even on price alone?
-(c) A compaction pass is scheduled six calls from now and will rewrite the trunk regardless. Propose an invalidation policy that uses this fact, and state the condition under which it must replace the excerpt immediately anyway. Using @eq-vol3-stale-support, identify which of the next six decisions belong in the denominator and how the policy keeps the numerator at zero.
-
-**6. Paying for a protected-field check (Intermediate).** A model-written progress record loses each of `{python} ContextExerciseGivens.constraints_str` required constraints independently with probability `{python} ContextExerciseGivens.loss_math` per compaction round, and the trajectory runs `{python} ContextExerciseGivens.rounds_str` rounds. A lost constraint makes the task unacceptable; with every constraint intact, `{python} ContextExerciseGivens.intact_math`. An attempt costs `{python} ContextExerciseGivens.attempt_cost_usd_str`. A protected-field check in the style of @lst-vol3-progress-audit detects `{python} ContextExerciseGivens.detection_pct_str` of losses and repairs each detected loss; budget it as one `{python} ContextExerciseGivens.correction_cost_usd_str` correction call per round.
-
-(a) Without the check, compute the probability that all `{python} ContextExerciseGivens.constraints_str` constraints survive, the resulting $\AcceptanceProbability$, and $\CostPerAcceptedTask$.
-(b) Repeat with the check, treating undetected losses as the new per-round loss.
-(c) What per-round loss would an unchecked summarizer need to keep all-constraint survival at or above `{python} ContextExerciseGivens.target_pct_str` over `{python} ContextExerciseGivens.rounds_str` rounds?
-(d) With the check in place, after how many rounds does all-constraint survival first fall below `{python} ContextExerciseGivens.floor_pct_str`? The runtime in @sec-vol3-context-engineering-summarization copies contract constraints directly from the task contract. What does that change, and which protected fields remain exposed to $\CompactionLossProbability$?
-
-**7. A stable root for short sessions (Advanced).** The support agent serves 50,000 sessions a day. Each request carries a `{python} ContextExerciseGivens.policy_str`-token root of policy instructions and tool declarations and a `{python} ContextExerciseGivens.customer_str`-token customer record. A session makes `{python} ContextExerciseGivens.calls_str` calls; before call $\TurnIndex$ ($\TurnIndex = 0, 1, \ldots, 5$) the request has grown by `{python} ContextExerciseGivens.growth_str` tokens per completed turn to `{python} ContextExerciseGivens.request_math` tokens, and each call generates 300 output tokens. Sessions arrive often enough that compatible root state is always resident. Layout A places the customer record and a session timestamp ahead of the root; Layout B places the root first. Within a session, every call after the first reuses the whole previous request under either layout.
-
-(a) Compute the input and output cost per session, the daily bill, and the token-weighted prefix hit rate (reused input tokens divided by total input tokens across the session, principle \ref{pri-vol3-prefix-coherence}) under each layout.
-(b) Show that the entire difference arises on the first call of each session. Which term of @eq-vol3-context-budget-partition sets the limit here, and how does that differ from what limits the repair agent over its step budget?
-(c) A developer templates the customer's name into the first line of the policy instructions to personalize the tone. Which layout does that recreate, and what does it cost per day?
-(d) A cost review proposes cutting the root to 10,000 tokens by removing policy text. Under Layout B, compute the saving per session. With a 90 percent resolution rate at the full root, and each unresolved session escalating to a human at `{python} ContextExerciseGivens.escalation_cost_usd_str`, how many percentage points of resolution can the cut lose before it costs more than it saves? What evidence should the proposal present before it ships?
-
-**8. Freshness through a human approval (Advanced).** The remediation agent decides on a production change from 5 observations of shared state. Other actors change each observed resource independently, as a Poisson process with mean rate $\ResourceChangeRate$ of one change per 20 minutes, so a resource stays unchanged over an interval with probability $e^{-\ResourceChangeRate \times \text{length}}$. The runtime refreshes each observation only when it is older than a 10-minute time-to-live, so at decision time the 5 observation ages are independently and uniformly distributed between 0 and 10 minutes.
-
-(a) Compute the probability that one observation still describes its resource at decision time and the probability that all 5 do. If every decision requires current evidence for all 5, estimate $\StaleSupportRate$ from @eq-vol3-stale-support.
-(b) A teammate proposes refreshing all 5 observations immediately before each model call. The call takes 30 seconds, and the action executes after a human approval that takes 10 minutes. Compute the probability that at least one of the 5 resources changes between refresh and execution, first ignoring the approval and then including it. What does the result show about the limit of any context-refresh policy for this workload?
-(c) Only one observation, the configuration version the change edits, determines whether the action is safe; the other four were diagnostic. Redesign the policy around the binding $\ObservationBinding(\TrajectoryObservation_{t})$ of @eq-vol3-observation-binding and an action-time precondition at the tool boundary that re-observes and re-requests approval when the precondition fails. Compute the probability that the precondition holds at execution and the expected number of approval rounds, and compare with a precondition on all 5 observations. Contrast the change signal available here with the one the repair agent uses after its own patch.
 
 ::: {.callout-chapter-connection title="From selected tokens to physical attention state"}
 

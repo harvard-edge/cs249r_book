@@ -5,8 +5,8 @@ const spec = {
   "viewBox": "0 0 760 370",
   "asset": "vol3-event-sourcing.svg",
   "question": "What survives a crash, and what must remain unknown?",
-  "intro": "Trace how a replacement worker folds 5 durable log events through the deterministic reducer after a crash to reconstruct trajectory state without re-invoking the model or test tool.",
-  "scope": "Crash recovery worksheet for operation test_r18 against workspace ws_r18: volatile runtime memory (top panel) is lost on a crash, while the durable append-only trajectory log (bottom panel) retains 5 ordered events (e1 TaskStarted through ej ToolIntent test_r18) up to boundary j with no recorded ToolResult. Moving packets represent deterministic reducer fold steps R_k = apply(R_{k-1}, e_k), not network or tool calls.",
+  "intro": "After a crash, a replacement worker folds the events in 5 log cells through the deterministic reducer to reconstruct trajectory state without calling the model or test tool again.",
+  "scope": "A crash erases runtime memory (top panel). The durable append-only log (bottom panel) retains 5 ordered cells from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The reservation in e2 covers the model call. The reservation in e4 covers test_r18 on workspace ws_r18. The log contains no ToolResult. Each moving packet represents a deterministic fold step R_k = apply(R_{k-1}, e_k) without a network or tool call.",
   "purpose": "Make the durable log survive while volatile state disappears, then rebuild admission, reservation, and unresolved intent without replaying external effects.",
   "guard": "The log is authoritative only within its declared durability and payload-retention contract. Missing outcomes remain unknown. Reducer replay is not a model call or a tool invocation; crash recovery does not release an unresolved reservation.",
   "slots": {
@@ -52,7 +52,7 @@ const spec = {
   "states": [
     {
       "label": "Retain the durable event tape",
-      "description": "Before the crash, the durable append-only log (bottom tape) holds 5 committed events from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j, while the dashed cell beyond boundary j shows that no ToolResult was recorded.",
+      "description": "Before the crash, the durable append-only log spans 5 cells from e1 (TaskStarted) through ej (ToolIntent test_r18) at boundary j. The dashed cell beyond boundary j shows that no ToolResult was recorded.",
       "text": {
         "header": "Live record before crash",
         "admit": "admission held",
@@ -61,9 +61,9 @@ const spec = {
         "reducer": "apply(R, e)"
       },
       "values": [
-        "5 events durable (e1..ej at boundary j)",
+        "5 durable cells (e1..ej at boundary j)",
         "Live R_j in runtime memory",
-        "Held in log and live projection",
+        "Test reservation held in log and live projection",
         "No recorded ToolResult past boundary j",
         "0 model or tool calls during replay"
       ],
@@ -88,7 +88,7 @@ const spec = {
     },
     {
       "label": "Lose the volatile projection",
-      "description": "A worker crash wipes the dashed top region (Runtime memory), erasing the in-memory trajectory projection. The replacement worker starts from initial base state R0 and prepares to fold the 5 surviving log events in sequence order.",
+      "description": "A worker crash wipes the dashed top region (Runtime memory), erasing the in-memory trajectory projection. The replacement worker starts from initial base state R0 and prepares to fold the events in the 5 surviving cells in log order.",
       "text": {
         "header": "Projection lost on crash",
         "admit": "volatile record lost",
@@ -97,9 +97,9 @@ const spec = {
         "reducer": "apply(R, e)"
       },
       "values": [
-        "5 events intact on durable tape (e1..ej)",
-        "Lost on crash; reset to base R0 (0 / 5 folded)",
-        "Durable in e4; not yet folded into R",
+        "5 cells intact on durable tape (e1..ej)",
+        "Reset to base R0 after crash (0 / 5 folded)",
+        "Log retains reservations for the model call (e2) and test (e4)",
         "No recorded ToolResult",
         "0 model or tool re-executions"
       ],
@@ -137,9 +137,9 @@ const spec = {
         "reducer": "apply(R, e1)"
       },
       "values": [
-        "Folding e1 (TaskStarted) — 1 / 5",
+        "Folding e1 (TaskStarted), 1 / 5",
         "R1 = apply(R0, e1): task, grants, limits",
-        "Durable in e4; not yet folded into R1",
+        "Reservations in e2 and e4 await replay",
         "No recorded ToolResult",
         "Deterministic reducer only (no I/O)"
       ],
@@ -198,19 +198,19 @@ const spec = {
       }
     },
     {
-      "label": "Fold ContextBuilt",
-      "description": "Event e2 (ContextBuilt) folds through R2 = apply(R1, e2), reinstating the exact immutable prompt manifest delivered before the crash rather than re-running context assembly against live files.",
+      "label": "Fold ContextBuilt and BudgetReserved",
+      "description": "Cell e2 records the input manifest (ContextBuilt) and the budget reservation for the model call (BudgetReserved) before dispatch. The reducer restores both without rebuilding the prompt from live files.",
       "text": {
         "header": "Reconstructed record",
         "admit": "context reconstructed",
-        "reserved": "no admitted reservation",
+        "reserved": "model budget reserved",
         "result": "no tool result replayed",
         "reducer": "apply(R, e2)"
       },
       "values": [
-        "Folding e2 (ContextBuilt) — 2 / 5",
-        "R2 = apply(R1, e2): delivered prompt restored",
-        "Durable in e4; not yet folded into R2",
+        "Folding e2 (ContextBuilt + BudgetReserved), 2 / 5",
+        "R2 = apply(R1, e2) restores the input manifest and model reservation",
+        "R2 includes only the model reservation (e2)",
         "No recorded ToolResult",
         "Deterministic reducer only (no I/O)"
       ],
@@ -218,7 +218,7 @@ const spec = {
         "crashed": true,
         "folded": 2,
         "authorized": false,
-        "projection_reserved": false,
+        "projection_reserved": true,
         "durable_reservation": true,
         "projection_intent": false,
         "durable_intent": true,
@@ -237,7 +237,7 @@ const spec = {
         "route": [
           [
             205,
-            292
+            276
           ],
           [
             205,
@@ -274,14 +274,14 @@ const spec = {
       "text": {
         "header": "Reconstructed record",
         "admit": "proposal recorded",
-        "reserved": "no admitted reservation",
+        "reserved": "model budget reserved",
         "result": "no tool result replayed",
         "reducer": "apply(R, e3)"
       },
       "values": [
-        "Folding e3 (ModelReplied) — 3 / 5",
+        "Folding e3 (ModelReplied), 3 / 5",
         "R3 = apply(R2, e3): model proposal restored",
-        "Durable in e4; not yet folded into R3",
+        "R3 retains the model reservation (e2)",
         "No recorded ToolResult",
         "0 model calls (saved completion replayed)"
       ],
@@ -289,7 +289,7 @@ const spec = {
         "crashed": true,
         "folded": 3,
         "authorized": false,
-        "projection_reserved": false,
+        "projection_reserved": true,
         "durable_reservation": true,
         "projection_intent": false,
         "durable_intent": true,
@@ -340,8 +340,8 @@ const spec = {
       }
     },
     {
-      "label": "Fold authorization and reservation",
-      "description": "Event e4 (Authorized, BudgetReserved) folds through R4 = apply(R3, e4), populating the top two green rows of Reconstructed R_j (admission held, reservation held) so locked budget stays encumbered across the crash.",
+      "label": "Fold test authorization and reservation",
+      "description": "Cell e4 records authorization for test_r18 (Authorized) and its separate budget reservation (BudgetReserved). The reducer restores the test admission and reservation in the green rows. Both survive the crash.",
       "text": {
         "header": "Reconstructed record",
         "admit": "admission held",
@@ -350,9 +350,9 @@ const spec = {
         "reducer": "apply(R, e4)"
       },
       "values": [
-        "Folding e4 (Authorized + BudgetReserved) — 4 / 5",
-        "R4 = apply(R3, e4): admission + reservation",
-        "Held in both log and reconstructed R4",
+        "Folding e4 (Authorized + BudgetReserved), 4 / 5",
+        "R4 = apply(R3, e4) restores test admission and reservation",
+        "Test reservation held in log and reconstructed R4",
         "No recorded ToolResult",
         "Crash does not release locked budget"
       ],
@@ -421,9 +421,9 @@ const spec = {
         "reducer": "apply(R, ej)"
       },
       "values": [
-        "Folded ej (ToolIntent test_r18) — 5 / 5",
+        "Folded ej (ToolIntent test_r18), 5 / 5",
         "R_j = fold(R0, [e1..ej]) complete at boundary j",
-        "Held in log and reconstructed R_j",
+        "Test reservation held in log and reconstructed R_j",
         "test_r18 unresolved (ToolResult absent)",
         "0 tool calls; reconcile in-doubt test_r18"
       ],

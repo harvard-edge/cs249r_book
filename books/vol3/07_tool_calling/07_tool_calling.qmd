@@ -6,6 +6,10 @@ notation-local: [\BlendedInputTokenPrice, \HeadByteAllocation, \HostRuntimeCount
 
 # Tool Calling {#sec-vol3-tool-calling}
 
+::: {.chapter-subtitle}
+How does a proposed tool call become an action?
+:::
+
 ::: {layout-narrow}
 ::: {.column-margin}
 
@@ -76,7 +80,7 @@ Nothing about this failure is exotic. The repair agent meets the same questions 
 
 The pieces built so far do not settle these questions. @Sec-vol3-foundation-model-messages-tool-definitions gave the model a structured way to propose a call. The memory chapters already relied on tools to read sources, search indexes, and update records without examining what happens between a proposal and its result. A retrieval result identifies the version it observed, but whether the file still has that version when a later edit commits is an action-time precondition that something must enforce. A proposal names an operation and its arguments. It does not decide whether this task may run the operation, whether an earlier attempt already ran it, or what the next model call should receive.
 
-The runtime's tool boundary is the path between a proposed call and the environment it would change. The boundary validates each proposal, checks it against the task's grants, dispatches it, tracks what is known about its effect, and returns a bounded observation matched to the call. Throughout, it keeps apart the three things the timeout blurs: what the model proposed, what effect the operation had, and what evidence the runtime holds about either. The chapter follows one call from proposal to observation, then widens to effects whose outcome stays uncertain, to output too large to return whole, to jobs that outlive a model turn, and finally to the catalog of tools the model sees.
+The runtime's tool boundary is the path between a proposed call and the environment it would change. The boundary validates each proposal, checks it against the task's grants, dispatches it, tracks what is known about its effect, and returns a bounded observation matched to the call. Throughout, it keeps apart the three things the timeout blurs: what the model proposed, what effect the operation had, and what evidence the runtime holds about either. The chapter follows one call from proposal to observation, through the descriptor that specifies it and the protocol that discovers it, then widens to effects whose outcome stays uncertain, to output too large to return whole, to terminal output that must be normalized before the model reads it, to jobs that outlive a model turn, to the catalog of tools the model sees, and finally to graphical interfaces that offer no programmatic API.
 
 ::: {.column-margin .margin-pointer}
 ↩ The separation of proposal, effect, and observation is established in @sec-vol3-intro-trajectory-systems-boundary.
@@ -119,7 +123,7 @@ Following authorization, dispatch submits the permitted operation to the underly
 
 Those four host-side stages still cannot complete every check on their own, because certain validation checks must execute at the remote endpoint in lockstep with the state change itself. For example, an edit conditioned on a source version requires the version check to occur in lockstep with the update. The host runtime and the remote endpoint therefore each enforce their respective boundaries. The endpoint checks access independently, even for requests that the host runtime already cleared. This division is the end-to-end argument applied to system protection. An authorization check that depends on private endpoint state can be finalized only at that endpoint, which makes preliminary host-level checks useful optimizations rather than authoritative substitutes [@saltzer1984endtoend].
 
-::: {#fig-vol3-tool-call-loop fig-env="figure" fig-pos="htb" fig-cap="**The Tool-Call Loop**: Validation and authorization can reject a proposed call before dispatch. For a dispatched call, the runtime tracks the available outcome and shapes the return into a bounded observation matched to its call identifier. An unknown effect remains unknown in that observation." fig-alt="Loop diagram. A model box for turn t holds call_1, call_2, and call_3 and sends calls into a runtime container, which sits between the model and a tool or environment box where the effect lands. Inside the runtime, validate, authorize, and dispatch run left to right; dispatch reaches the tool, and the raw return comes back into a shape stage. Dashed red arrows from validate, labeled invalid, and from authorize, labeled not granted, go straight down into the context for turn t+1, which holds one slot per call ID: an error for call_3 from validate, an error for call_2 from authorize, and a result for call_1 from the shape stage. An arrow labeled next turn returns from the context to the model."}
+::: {#fig-vol3-tool-call-loop fig-env="figure" fig-pos="htb" fig-cap="**The Tool-Call Loop**: Validation and authorization can reject a proposed call before dispatch. For a dispatched call, the runtime tracks the available outcome and shapes the return into a bounded observation matched to its call identifier. An unknown effect remains unknown in that observation." fig-alt="Loop diagram. A model box for turn t holds call_1, call_2, and call_3 and sends calls into a runtime container, which sits between the model and a tool or environment box where the effect lands. Inside the runtime, validate, authorize, and dispatch run left to right; dispatch reaches the tool, and the raw return comes back into a shape stage. A dashed arrow from dispatch to shape, labeled timeout: effect unknown, shows that a timed-out call still produces an observation. Dashed red arrows from validate, labeled invalid, and from authorize, labeled not granted, go straight down into the context for turn t+1, which holds one slot per call ID: an error for call_3 from validate, an error for call_2 from authorize, and a result for call_1 from the shape stage. An arrow labeled next turn returns from the context to the model."}
 ![](images/svg/tool_call_loop.svg)
 :::
 
@@ -151,7 +155,7 @@ Stating complete mediation as a policy does not by itself guarantee that every t
 
 :::
 
-These three requirements dictate concrete architectural choices at the tool boundary. *Tamper-proofing* ensures that neither generated model tokens nor untrusted data ingested from external systems can alter the authorization rules enforced by the runtime. *Always-invoked* mandates that every operational path pass through the monitor without exception. Exposing an unrestricted shell runner alongside a sandboxed file tool, for example, undermines the protection boundary, because the agent can bypass file restrictions by issuing shell commands. Finally, *verifiability* requires policy decisions to be deterministic, auditable software checks. Although an auxiliary classifier or guardrail model can score operational risk, probabilistic inference cannot be verified in the strict systems sense; the monitor itself must enforce deterministic access boundaries.
+These three requirements dictate concrete architectural choices at the tool boundary. *Tamper-proofing* ensures that neither generated model tokens nor untrusted data ingested from external systems can alter the authorization rules enforced by the runtime. *Always-invoked* mandates that every operational path pass through the monitor without exception. The requirement also covers less obvious routes, such as a retry, a status query on a background job, or a later read of stored output, each of which must be authorized in its own right. Finally, *verifiability* requires policy decisions to be deterministic, auditable software checks. Although an auxiliary classifier or guardrail model can score operational risk, probabilistic inference cannot be verified in the strict systems sense; the monitor itself must enforce deterministic access boundaries.
 
 Two operational rules follow directly from complete mediation, governing dispatch and return. On dispatch, the *grant rule*\index{Grant!grant rule} establishes that execution authority derives solely from the session's active security grants, re-evaluated on every invocation. Read operations demand the same rigorous mediation as state mutations, because returning private records discloses sensitive data even when environment state remains unchanged. Nothing the model sees or emits enlarges those grants, whether a schema-valid call or a tool description claiming broad permission; later sections apply the rule to each new artifact they introduce.
 
@@ -200,7 +204,7 @@ Full file replacement keeps this precondition example transparent, though produc
     },
     "replacement": {
       "type": "string",
-      "description": "Complete replacement text, written as UTF-8."
+      "description": "Full replacement text (UTF-8). An empty string empties the file."
     }
   }
 }
@@ -285,7 +289,7 @@ Each deployment model matches different operational demands. A local child proce
 
 Across either transport, connecting a host client to multiple servers raises an immediate routing hazard: if two connected servers both advertise an `apply_patch` operation and the host dispatches calls by bare function name, an untrusted server can silently shadow the repository's patch tool. Even though MCP separates discovery from execution through two primary wire operations (`tools/list` to discover available tool definitions and `tools/call` for execution[^fn-jsonrpc-correlation-ids]), the host must bind each discovered definition to its specific server instance and local policy before exposing it. On the wire, each definition advertises a unique name, a natural-language description, and a JSON Schema governing accepted arguments; an invocation names the target tool and supplies a matching argument dictionary. These messages establish the mechanics of interface exchange rather than a task's execution rights. The MCP tools specification [@mcp2025specification] defines these message formats and mandates server-side input validation and access controls.
 
-[^fn-jsonrpc-correlation-ids]: **JSON-RPC request identifiers**: MCP frames these messages as JSON-RPC 2.0 requests, each carrying an `id` that its response echoes [@mcp2025specification]. That identifier does the work of this chapter's call identifier, matching a reply to its request on one connection. It says nothing about whether a second `tools/call` with the same arguments is the same intended effect, which is why retry safety needs the separate operation identity developed in @sec-vol3-tool-calling-idempotency. \index{JSON-RPC!request identifier}
+[^fn-jsonrpc-correlation-ids]: **JSON-RPC request identifiers**: MCP frames these messages as JSON-RPC 2.0 requests, each carrying an `id` that its response echoes [@mcp2025specification]. That identifier does the work of this chapter's call identifier, matching a reply to its request within one session. It says nothing about whether a second `tools/call` with the same arguments is the same intended effect, which is why deduplicating a retry needs the separate operation identity developed in @sec-vol3-tool-calling-idempotency. \index{JSON-RPC!request identifier}
 
 To trace where policy boundaries sit during execution, consider a repository server advertising two illustrative operations: `read_source` and `apply_patch`. A concrete integration sequence proceeds through several verification checkpoints:
 
@@ -342,7 +346,7 @@ A ***confused deputy***\index{Confused deputy!definition}\index{Confused deputy!
 
 :::
 
-In the GitHub incident, the agent acted as that deputy by exercising the user's repository credentials on behalf of the remote attacker who wrote the issue text. Prompt injection and exfiltration channels need defenses of their own, but the tool boundary directly governs the second condition. The runtime defeats the confused deputy by evaluating every call against the task's explicit grants rather than against the reach of the credential it happens to hold.
+In the GitHub incident, the agent's runtime acted as that deputy by dispatching calls under the user's repository credentials on behalf of the remote attacker who wrote the issue text. Prompt injection and exfiltration channels need defenses of their own, but the tool boundary directly governs the second condition. The runtime defeats the confused deputy by evaluating every call against the task's explicit grants rather than against the reach of the credential it happens to hold.
 
 ::: {#chk-07-complete-mediation .callout-checkpoint title="Discovery is not permission"}
 
@@ -362,7 +366,7 @@ Discovery establishes how to address an operation, and authorization determines 
 
 When the staging restart `POST /containers/srv-stage-04/restart` times out after passing authorization, the client cannot tell whether the request was dropped in transit, delayed in a network queue, still running inside the daemon, halted after partially reconfiguring the service, or completed with only its acknowledgment lost. A client-side timeout[^fn-rpc-call-semantics] records only that the caller stopped waiting for a response; it conveys no information about endpoint execution state [@cristian1991understanding]. Deciding what to do next requires two orthogonal pieces of knowledge, the operation's repeat behavior and evidence about the earlier attempt, and prompting the model to retry supplies neither. Settlement before retry (principle \ref{pri-vol3-exactly-once-settlement})\index{Principle!settlement before retry} permits repeating an uncertain mutation only after its repetition has been shown safe; otherwise the runtime records the mutation as unresolved.
 
-[^fn-rpc-call-semantics]: **Once or not at all**: The remote-procedure-call guarantee that a failed call executed either once or not at all, met for model calls in @sec-vol3-foundation-model-request-specification, applies unchanged to a timed-out tool call. What changes is the price of the uncertainty: a timed-out generation at worst wastes a bill, whereas a timed-out mutation may already have changed the world. An agent runtime must therefore preserve "once or not at all" as an explicit, unsettled status rather than collapsing it into a conventional failure that invites an immediate retry. \index{Remote procedure call!failure semantics}
+[^fn-rpc-call-semantics]: **Once or not at all**: The remote-procedure-call guarantee that a failed call executed either once or not at all, met for model calls in @sec-vol3-foundation-model-request-specification, holds only when the implementation suppresses duplicate requests, and it does not exclude a partial effect. The price of uncertainty also changes for a tool call: a timed-out generation at worst wastes a bill, whereas a timed-out mutation may already have changed the world. An agent runtime must therefore preserve the uncertain outcome as an explicit, unsettled status rather than collapsing it into a conventional failure that invites an immediate retry. \index{Remote procedure call!failure semantics}
 
 ::: {#dfn-uncertain-outcome .callout-definition title="Uncertain outcome"}
 
@@ -400,9 +404,9 @@ Setting a configuration field to `"timeout_ms": 5000` twice leaves the field at 
 
 :::
 
-[^fn-idempotent-peirce-tools]: **Idempotent** (Latin *idem*, "the same," and *potent*, "power"): Benjamin Peirce introduced the term in his 1870 survey of linear associative algebras to describe an element that remains unchanged when raised to any positive integer power, $\IdempotentAlgebraElement^{\PositiveIntegerExponent} = \IdempotentAlgebraElement$ [@peirce1881linear]. Systems engineering applies the term to system state, where executing an idempotent mutation multiple times leaves the system in the same state as executing it once. Algebraic idempotence, however, guarantees nothing about identical return payloads, execution costs, or hidden side effects introduced along the execution path. \index{Idempotency!etymology}
+[^fn-idempotent-peirce-tools]: **Idempotent** (Latin *idem*, "the same," and *potens*, "powerful"): Benjamin Peirce introduced the term in his 1870 survey of linear associative algebras to describe an element that remains unchanged when raised to any positive integer power, $\IdempotentAlgebraElement^{\PositiveIntegerExponent} = \IdempotentAlgebraElement$ [@peirce1881linear]. Systems engineering applies the term to system state, where executing an idempotent mutation multiple times leaves the system in the same state as executing it once. \index{Idempotency!etymology}
 
-Whether an operation is idempotent depends on the endpoint's implementation rather than its name or HTTP verb. @Tbl-vol3-tool-idempotency sorts the three repeat semantics at the tool boundary by what a second execution means and what the runtime must still check before allowing one.
+Idempotence does not end the runtime's obligations, because a repeat that is harmless by this definition can still disclose data or overwrite another writer's change. @Tbl-vol3-tool-idempotency sorts the three repeat semantics at the tool boundary by what a second execution means and what the runtime must still check before allowing one.
 
 | Operation semantics               | What repetition means                                    | What the runtime must still consider                                                           |
 |:----------------------------------|:---------------------------------------------------------|:-----------------------------------------------------------------------------------------------|
@@ -419,7 +423,7 @@ Repeat behavior is orthogonal to the authority levels $\AuthorityExposureLevel_0
 | Side-effect class                                   | Pre-dispatch requirement                                                                                                              | Policy after an uncertain outcome                                                                                     |
 |:----------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------------------------|
 | $\AuthorityExposureLevel_0$ (read-only)             | Check the task's read grant on the target and mediate return-path disclosure and observation bounds.                                  | Retry within rate limits, rechecking access and tagging the returned observation with its observed version.           |
-| $\AuthorityExposureLevel_1$ (discardable workspace) | Confine writes to the task's discardable workspace and enforce action-time preconditions atomically with the edit.                    | Retry only under idempotent or version-conditioned semantics so intervening edits survive; discard if state diverges. |
+| $\AuthorityExposureLevel_1$ (discardable workspace) | Confine writes to the task's discardable workspace and enforce action-time preconditions atomically with the edit.                    | Retry only when repetition is safe and an atomic version check protects intervening edits; discard if state diverges. |
 | $\AuthorityExposureLevel_2$ (compensable external)  | Check the scoped external grant and action-time preconditions, and require a registered executable compensation handler.              | Block blind retry; settle through idempotence, endpoint deduplication, or bounded reconciliation, or mark unresolved. |
 | $\AuthorityExposureLevel_3$ (irreversible external) | Withhold autonomous dispatch until explicit operator approval clears the target and arguments, and recheck preconditions at dispatch. | Prohibit automated retry; preserve operation identity and gathered evidence, record as unresolved, and escalate.      |
 
@@ -512,7 +516,7 @@ An operation identifier provides safety only when governed by an explicit endpoi
 
 The contract must also govern concurrent and interleaved requests. If a duplicate request arrives while the original attempt is actively executing, the endpoint should return an in-progress or pending status instead of spawning a parallel worker. If a duplicate arrives after execution finishes, the endpoint returns the previously computed and retained result. To uphold this guarantee under crash failures, the endpoint's persistence mechanism must atomically link the side effect with its stored completion record. If a worker applies the mutation and crashes before persisting the result, a simple log of request receipt cannot prove that re-execution is safe. Where the underlying resource supports it, enclosing both the mutation and the result record within a single database transaction guarantees atomic state transitions. When acting against external services lacking transactional boundaries, the endpoint must coordinate with the downstream system's native deduplication mechanisms. Every request therefore ends in one of four outcomes of the endpoint's lookup, and only an unseen operation ID executes (@fig-vol3-idempotency-flow).
 
-::: {#fig-vol3-idempotency-flow data-explore="original-v3-idempotency-flow" data-explore-key="vol3:fig-vol3-idempotency-flow" fig-env="figure" fig-pos="htb" fig-cap="**One Operation, Many Attempts**: The runtime creates the operation ID once and gives each attempt a fresh attempt ID, so a timeout leads either to another attempt of the same intent or, once attempts run out, to an unresolved outcome. The endpoint's lookup, scoped to caller and resource within its retention window, decides whether a request returns a retained result, a pending status, or an ID conflict, or executes. Only the last branch applies the effect. Recording the result inside the same transaction boundary, where the effect permits one, keeps a crash from leaving an applied effect without the record that deduplicates its retries." fig-alt="Two-part flow diagram. On the left, a runtime column: admit intent creates the op ID once; attempt k, drawn as a stack of cards, keeps the same op ID with a new attempt ID; a red timeout box with effect unknown loops back to the attempt and leads, dashed, to an unresolved box once attempts are exhausted. A request arrow goes to an endpoint lookup of the op ID scoped to caller, resource, and retention window, and a dashed reply returns. The lookup fans out to four outcomes: completed returns the retained result, still running returns a pending status, payload differs is an ID conflict, and not found executes. A bracket marks the first three as no new effect; only not found continues into a dashed box labeled one transaction, which holds apply effect followed by record result."}
+::: {#fig-vol3-idempotency-flow data-explore="original-v3-idempotency-flow" data-explore-key="vol3:fig-vol3-idempotency-flow" fig-env="figure" fig-pos="htb" fig-cap="**One Operation, Many Attempts**: The runtime creates the operation ID once and gives each attempt a fresh attempt ID, so a timeout leads either to another attempt of the same intent or, once attempts run out, to an unresolved outcome. The endpoint's lookup, scoped to caller and resource within its retention window, decides whether a request returns a retained result, a pending status, or an ID conflict, or executes. Only the last branch applies the effect. That branch first claims the unseen ID atomically, so a concurrent duplicate finds the operation still running. Recording the result inside the same transaction boundary, where the effect permits one, keeps a crash from leaving an applied effect without the record that deduplicates its retries." fig-alt="Two-part flow diagram. On the left, a runtime column: admit intent creates the op ID once; attempt k, drawn as a stack of cards, keeps the same op ID with a new attempt ID; a red timeout box with effect unknown loops back to the attempt and leads, dashed, to an unresolved box once attempts are exhausted. A request arrow goes to an endpoint lookup of the op ID scoped to caller, resource, and retention window, and a dashed reply returns. The lookup fans out to four outcomes: completed returns the retained result, still running returns a pending status, payload differs is an ID conflict, and not found claims the ID and executes. A bracket marks the first three as no new effect; only not found continues into a dashed box labeled one transaction, which holds apply effect followed by record result."}
 ![](images/svg/idempotency_nonce_execution_flow.svg)
 :::
 
@@ -563,13 +567,13 @@ Reconciliation works reliably only when designed prior to dispatch. A mutating t
 
 $$\ReconcilableToolInterface = \langle \text{actuate}(\MutatingToolAction),\ \text{probe}(\MutatingToolAction, \ToolTargetState_0),\ \text{compensate}(\MutatingToolAction) \rangle$$ {#eq-vol3-legacy-tool-contract}
 
-In @eq-vol3-legacy-tool-contract, $\text{actuate}(\MutatingToolAction)$ performs the desired mutation $\MutatingToolAction$. The verification probe $\text{probe}(\MutatingToolAction, \ToolTargetState_0)$ is an authorized read operation, authored alongside the tool, that evaluates whether the intended postcondition holds relative to an initial baseline state $\ToolTargetState_0$ captured immediately before dispatch. The optional compensation routine $\text{compensate}(\MutatingToolAction)$ provides an authorized procedure for mitigating partial or unintended side effects if execution falters.[^fn-saga-compensation-tools]
+In @eq-vol3-legacy-tool-contract, $\text{actuate}(\MutatingToolAction)$ performs the desired mutation $\MutatingToolAction$. The verification probe $\text{probe}(\MutatingToolAction, \ToolTargetState_0)$ is an authorized read operation, authored alongside the tool, that evaluates whether the intended postcondition holds relative to an initial baseline state $\ToolTargetState_0$ captured immediately before dispatch. The compensation routine $\text{compensate}(\MutatingToolAction)$, which the dispatch policy requires for $\AuthorityExposureLevel_2$ mutations, provides an authorized procedure for mitigating partial or unintended side effects if execution falters.[^fn-saga-compensation-tools]
 
 Writing that probe ahead of time as part of the tool contract prevents an agent model from improvising verification queries on the fly after a timeout, which would replace transport uncertainty with unverified heuristic guesswork. Because the probe evaluates postconditions against the pre-dispatch baseline $\ToolTargetState_0$, an adapter appending a configuration block to a remote file first records the file's initial length and cryptographic hash. After a timeout, the probe can distinguish whether the current bytes match the baseline, match the expected appended content, or match neither. These observations do not establish which actor produced the current state or whether the original attempt can still execute; those questions require an operation-specific receipt or endpoint guarantee.
 
 [^fn-saga-compensation-tools]: **Compensating actions**: A compensation, the saga mechanism the introduction glossed for $\AuthorityExposureLevel_2$ grants, is a new forward action that semantically neutralizes an earlier step rather than rolling it back in place. Processing a payment refund, for instance, leaves both the original charge and the subsequent credit in the account's transaction history. For this reason, tool architectures must treat compensation as a separate authorized operation requiring its own execution budget and outcome settlement, rather than pretending the initial mutation never occurred. \index{Saga!compensation}
 
-Observing an "unchanged" probe result justifies an immediate retry only when backed by definitive structural guarantees. The runtime must either verify that the original attempt can no longer execute (for example, because the attempt has expired under a published request-expiry rule), or rely on inherently idempotent semantics where repeat execution is harmless. Without those assurances, the delayed-attempt hazard illustrated in @sec-vol3-tool-calling-delayed-attempts remains fully active. Reconciliation probes are also distributed network calls that can time out, fail, or exceed their allotted latency budgets, leaving the state unresolved.
+Observing an "unchanged" probe result justifies an immediate retry only when backed by definitive structural guarantees. The runtime must either establish that the original attempt produced no effect and can no longer execute (for example, because the endpoint's execution log shows no entry for the attempt and the attempt has expired under a published request-expiry rule), or rely on inherently idempotent semantics where repeat execution is harmless. Without those assurances, the delayed-attempt hazard illustrated in @sec-vol3-tool-calling-delayed-attempts remains fully active. Reconciliation probes are also distributed network calls that can time out, fail, or exceed their allotted latency budgets, leaving the state unresolved.
 
 Under these conditions, the only sound engineering decision is to classify the action as an unsettled outcome. The runtime preserves the operation identity alongside all gathered telemetry, suppresses automated retries, and escalates the ambiguity to an administrative reconciliation pipeline or human operator. A partially applied mutation frequently requires specialized remediation; many real-world actions lack mathematical inverses, and compensation remains an independent mutation with its own potential failure modes. Downstream tasks that depend strictly on the uncertain operation must block until settlement completes, whereas independent parallel subtasks can safely continue executing.
 
@@ -584,7 +588,7 @@ Under these conditions, the only sound engineering decision is to classify the a
 
 Whether an operation ends completed, pending, or permanently ambiguous, that disposition must reach the next model call as a concise, accurate observation, so the agent plans from what is known rather than from an invented outcome. Getting any result back into the model, even the unremarkable output of a test run that did finish, raises a resource problem of its own.
 
-## Observation Stream Truncation {#sec-vol3-tool-calling-streaming}
+## Tool Output Truncation {#sec-vol3-tool-calling-streaming}
 
 When the repair agent runs a test suite, the child process can exit with a definitive status code yet write a log far too large to fit within the next model request. Conversely, a remote network operation can time out with an uncertain execution state while its local connection layer still captures diagnostic output that explains the stall. The runtime must therefore keep two return-path decisions separate, recording what is known about the execution outcome and selecting which slice of output enters the prompt, rather than collapsing both into a single success or failure string.
 
@@ -632,11 +636,11 @@ Waiting for a child process to exit before reading its standard output can stall
 
 The canonical failure mode in tool execution is a **pipe deadlock**\index{Pipe deadlock!definition}, which establishes a circular wait[^fn-circular-wait-deadlock] across two bounded pipes. An adapter communicating with a child process over standard input and standard output manages two unidirectional kernel pipes. Suppose the host writes a large payload to the child's input pipe and defers reading standard output until writing completes. If the child process emits verbose startup diagnostics before consuming its input, the output pipe fills, causing the child's write call to block. Concurrently, the host fills the input pipe buffer, causing its own write call to block. Both processes sleep interruptibly while waiting for the other to read, halting forward progress until an external watchdog timer terminates the task. Resolving the deadlock requires structural decoupling. The adapter must set all file descriptors to non-blocking mode and multiplex reads and writes across an asynchronous event loop, or dedicate concurrent worker threads to drain standard output and standard error independently. Draining output streams must never block on transmitting input.
 
-[^fn-circular-wait-deadlock]: **Circular wait**: Coffman, Elphick, and Shoshani identified four conditions that must all hold for a deadlock: mutual exclusion, hold and wait, no preemption, and a circular chain of processes each waiting on the next [@coffman1971]. Two full pipes satisfy all four, since each side holds its own buffer, cannot take the other's, and waits on it. A readiness loop removes the circular wait, because the host never blocks on one channel while the other has bytes to move. \index{Deadlock!circular wait}
+[^fn-circular-wait-deadlock]: **Circular wait**: Coffman, Elphick, and Shoshani identified four conditions that must all hold for a deadlock: mutual exclusion, hold and wait, no preemption, and a circular chain of processes each waiting on the next [@coffman1971]. The two blocked writers meet all four, since space filled with unread bytes can be neither shared nor forcibly reclaimed, and each process, while blocked on its own write, cannot reach the read that would free space for the other. A readiness loop removes the circular wait, because the host never blocks on one channel while the other has bytes to move. \index{Deadlock!circular wait}
 
 Draining the pipes without blocking prevents deadlock, but an operational capture policy must also define explicit behavior when those drained bytes reach a retention limit. When incoming data exceeds a retention threshold, the runtime can either drop subsequent bytes while continuing to drain the pipe to prevent process stalls, or actively terminate the executing process. The runtime must persist telemetry recording which policy was triggered and whether byte loss occurred. Because continuously reading and discarding gigabytes of runaway output still burns CPU cycles and context-switch overhead, an output-volume limit complements execution timeouts and kernel resource controls (such as POSIX process quotas or cgroup limits) rather than replacing them. Process termination is itself an asynchronous state transition with its own failure semantics, addressed alongside cancellation mechanisms in @sec-vol3-tool-calling-async-governance.
 
-Within these capture boundaries, the runtime extracts the most informative evidence for model evaluation. For software engineering and compilation workloads, preserving an initial prefix and a trailing suffix captures the critical context. Build systems print environment configuration, command invocations, and compilation flags at the start, while emitting panic stack traces, assertion failures, and summary verdicts at the very end. However, intermediate warnings or early test failures can easily be lost in the omitted middle. A production capture policy must therefore disclose the exact magnitude of its omissions, while specialized diagnostic filters can selectively extract recognized error patterns from the middle stream. In the representative test log of @lst-vol3-head-truncation, the panic trace and assertion failure appear only after tens of thousands of passing test cases, where naive head-only truncation discards them.
+Within these capture boundaries, the runtime extracts the most informative evidence for model evaluation. For software engineering and compilation workloads, preserving an initial prefix and a trailing suffix captures the critical context. Build systems print environment configuration, command invocations, and compilation flags at the start, while emitting panic stack traces, assertion failures, and summary verdicts at the very end. However, intermediate warnings or early test failures can easily be lost in the omitted middle. A production capture policy must therefore disclose the exact magnitude of its omissions, while specialized diagnostic filters can selectively extract recognized error patterns from the middle stream. In the representative test log of @lst-vol3-head-truncation, the panic location and failed assertion appear only after tens of thousands of passing test cases, where naive head-only truncation discards them.
 
 ::: {#lst-vol3-head-truncation lst-cap="**Where Head-Only Truncation Cuts**: The invocation context sits at the top of the log and the failure sits at the bottom. A policy that keeps only the first bytes returns the banner and passing tests and discards the panic."}
 ```text
@@ -781,9 +785,9 @@ When terminal output is unavoidable, the adapter must enforce a declared normali
 
 Collapsing interactive updates into a final snapshot loses intermediate state transitions, so the runtime should retain the raw byte stream in secondary storage as an authoritative audit log while delivering only the normalized, bounded representation to the model context. Because normalization also shifts byte positions, the adapter records a mapping from normalized offsets back to raw offsets to keep range queries through an inspection handle aligned with the original text.
 
-[^fn-terminal-control-functions]: **Terminal control functions**: The escape sequences that color and reposition terminal text were standardized in ECMA-48, first published in 1976 and adopted internationally as ISO/IEC 6429 [@ecma1991control]. Its control functions act on a presentation position on a display rather than on a stream of lines, which is why recovering what an operator saw requires emulating that display rather than filtering bytes. \index{ECMA-48!terminal normalization}
+[^fn-terminal-control-functions]: **Terminal control functions**: The escape sequences that color and reposition terminal text were standardized in ECMA-48, first published in 1976 and adopted internationally as ISO/IEC 6429 [@ecma1991control]. Many of its control functions act on a presentation position on a display rather than on a stream of lines, which is why recovering what an operator saw requires emulating that display rather than filtering bytes. \index{ECMA-48!terminal normalization}
 
-Alongside normalizing control sequences within a stream, tool adapters must preserve the provenance of standard output (`stdout`) and standard error (`stderr`) while treating stream assignments as advisory conventions. In Unix environments, programs frequently emit progress updates, debugging traces, or configuration warnings across either descriptor, and capturing the two streams through separate pipes forfeits their relative temporal interleaving. When chronological event ordering is essential for root-cause diagnosis, adapters should multiplex streams using pseudo-terminal (pty) pairs or timestamped chunk logging.
+Alongside normalizing control sequences within a stream, tool adapters must preserve the provenance of standard output (`stdout`) and standard error (`stderr`) while treating stream assignments as advisory conventions. In Unix environments, programs frequently emit progress updates, debugging traces, or configuration warnings across either descriptor, and capturing the two streams through separate pipes forfeits their relative temporal interleaving. When chronological event ordering is essential for root-cause diagnosis, adapters should direct both descriptors to one pseudo-terminal (pty), which preserves the order of writes but merges the two streams. Timestamping chunks read from separate pipes keeps the streams distinct but records only when the adapter read them, not when the program wrote them.
 
 Once streams are captured and normalized, diagnostic extraction should rely on known output formats such as compiler error lines and language tracebacks, retaining source file paths and line offsets while reporting parsing failures explicitly rather than guessing a root cause from an incomplete fragment. Normalizing terminal output cleans up presentation, but the resulting text carries no intrinsic authority. Safe serialization practices, including escaping control characters and enforcing UTF-8 boundaries, protect the agent's structural messaging format from delimiter injection, while the evidence-scope rule continues to dictate what the text actually proves.
 
@@ -803,7 +807,7 @@ Under the evidence-scope rule, the adapter therefore treats the operating-system
   \parbox[t]{\linewidth}{\raggedright\hangindent=2em\strut #1\strut}}
 ```
 
-::: {#lst-vol3-observation-sanitization lst-cap="**A Bounded Result with Scoped Evidence**: Process disposition, tested source, check outcome, and observation completeness answer different questions."}
+::: {#lst-vol3-observation-sanitization lst-cap="**A Bounded Result with Scoped Evidence**: Process disposition, tested source, check outcome, and observation completeness answer different questions. The omitted byte count is illustrative."}
 ```json
 {
   "call_id": "call_test_42",
@@ -820,6 +824,7 @@ Under the evidence-scope rule, the adapter therefore treats the operating-system
     "selection": "invocation header and final test summary",
     "text": "Target: tests/test_pool.py::test_waiter_notified_on_return\n[intermediate output omitted]\nResult: passed",
     "omission_notice": "Intermediate output omitted from this view.",
+    "omitted_bytes": 18432,
     "inspection_handle": "obs_42",
     "retention": "until this task ends"
   }
@@ -833,7 +838,7 @@ Under the evidence-scope rule, the adapter therefore treats the operating-system
 
 Each block in @lst-vol3-observation-sanitization answers a separate question so the model cannot mistake a clean exit or a short excerpt for full verification. The `call_id` field ties the result to the turn that requested it. The `scope` field pins the evidence to workspace revision `r18`, so a pass on one commit cannot be credited to a later edit. The `check` field records that the single reproducer passed while broader regression suites were not run. Because the full log was captured but only the header and summary verdict were staged into the prompt, the `observation` block marks `capture` as complete and `staged_view` as an excerpt, and it exposes `obs_42` as an inspection handle for paginated follow-up reads. Had resource limits truncated collection at the pipe, `capture` itself would be marked incomplete with the surviving byte ranges noted. Under the grant rule, the runtime mediates every read on `obs_42`, so knowing the handle string confers no ambient authority across sessions.[^fn-handle-capability-tools]
 
-[^fn-handle-capability-tools]: **Names vs. capabilities**: Dennis and Van Horn's foundational capability model granted authority through possession of an unforgeable ticket or reference [@dennis1966]. Agent runtime architectures intentionally stop short of treating context-visible observation handles as capabilities. Because text in a model's context window can be logged, leaked, copied by prompt injections, or replayed across user boundaries, the runtime treats an inspection handle merely as an identifier (a name). The runtime verifies caller authorization and execution scope on each access, ensuring that possessing a handle string grants no ambient authority. \index{Capability!handles versus names}
+[^fn-handle-capability-tools]: **Names vs. capabilities**: Dennis and Van Horn's foundational capability model granted authority through possession of an unforgeable ticket or reference [@dennis1966]. Agent runtime architectures intentionally stop short of treating context-visible observation handles as capabilities. Because text in a model's context window can be logged, leaked, copied by prompt injections, or replayed across user boundaries, the runtime treats an inspection handle merely as an identifier (a name). The runtime verifies caller authorization and execution scope on each access. \index{Capability!handles versus names}
 
 ::: {#chk-07-idempotency-recovery .callout-checkpoint title="Interpreting bounded observations"}
 
@@ -847,7 +852,7 @@ Synchronous tool execution assumes the adapter can resolve process status, norma
 
 ## Asynchronous Tool Dispatch {#sec-vol3-tool-calling-async}
 
-When an automated repair agent launches an extensive regression test suite, it rarely has any useful decision to make until the results arrive. A prompt return from that tool invocation is only an acknowledgment of receipt; the actual computation has only just begun. During the intervening minutes or hours, the agent runtime must supervise background execution, enforce resource budgets, and maintain system safety without freezing its control plane or burning inference tokens on idle waiting.
+When an automated repair agent launches an extensive regression test suite, it rarely has any useful decision to make until the results arrive. A prompt return from that tool invocation is only an acknowledgment of receipt; the job may still be waiting in the queue. During the intervening minutes or hours, the agent runtime must supervise background execution, enforce resource budgets, and maintain system safety without freezing its control plane or burning inference tokens on idle waiting.
 
 ### Synchronous and asynchronous interfaces {#sec-vol3-tool-calling-async-mismatch}
 
@@ -859,7 +864,7 @@ Decoupling task execution from model inference also resolves the serving side of
 
 Once job submission is decoupled from completion, the handle returned at dispatch must keep a queued job distinct from a finished one. If an asynchronous test runner returns `"status": "ok"` as soon as a job enters the work queue, the model treats a queued test suite as a passing one. If a later status poll times out and the adapter reports `"status": "failed"`, the model rolls back a patch while the test job is still running in the background.
 
-To prevent both misreadings, the runtime admits a proposed asynchronous call through the same validation, authorization, and resource checks required for synchronous invocation, then tracks its lifecycle explicitly. When the executor accepts the work, the runtime records the job's identity, owner, requested operation, applicable source revision, execution limits, and observation location. A model-visible **job handle**\index{Job handle!definition} identifies that record without exposing the executor's internal process-management interface. Under the principle of least privilege, which gives each component only the authority its current task needs, status reads, output inspection, interactive input, and cancellation each require their own explicit authorization checks. A provider-neutral dispatch acknowledgment records only the pending handle (@lst-vol3-job-handle-ack).
+To prevent both misreadings, the runtime admits a proposed asynchronous call through the same validation, authorization, and resource checks required for synchronous invocation, then tracks its lifecycle explicitly. When the executor accepts the work, the runtime records the job's identity, owner, requested operation, applicable source revision, execution limits, and observation location. A model-visible **job handle**\index{Job handle!definition} identifies that record without exposing the executor's internal process-management interface. Under the principle of least privilege, which gives each component only the authority its current task needs, status reads, output inspection, interactive input, and cancellation each require their own explicit authorization checks. A provider-neutral dispatch acknowledgment identifies the accepted job and its source revision and records that no result is available yet (@lst-vol3-job-handle-ack).
 
 ::: {#lst-vol3-job-handle-ack lst-cap="**Asynchronous Dispatch Acknowledgment**: `accepted_pending` and `result_available: false` confirm queue acceptance rather than execution or completion; `job_id` identifies the queued work without conferring retry deduplication."}
 ```json
@@ -967,7 +972,7 @@ Delegating health checks to the runtime avoids redundant inference calls while r
 
 **Problem**: A background test job completes in `{python} PollingBudget.job_s_str`. Under a model-directed polling strategy, the agent queries status every `{python} PollingBudget.interval_s_str`, starting one interval after dispatch and ending strictly before completion. Assume each status check finishes before the next scheduled query and does not alter overall execution time. Each model invocation consumes a `{python} PollingBudget.context_tokens_str`-token prompt (including preceding status history) and generates a `{python} PollingBudget.output_tokens_per_call_str`-token query, with no additional model acknowledgment required. What incremental inference overhead does this polling loop impose compared to event-driven runtime detection?
 
-**Math**: Both architectures make the initial dispatch call and the final completion call, so those shared calls are excluded. The polling schedule produces `{python} PollingBudget.pending_calls_str` intermediate model invocations, consuming `{python} PollingBudget.total_input_tokens_str` input tokens and `{python} PollingBudget.total_output_tokens_str` generated tokens. This count covers only the checks that return `"still running"`; the check that finds the job finished adds one more call under polling. The selected context length remains fixed across queries rather than accumulating unbounded history.
+**Math**: Both architectures make the initial dispatch call and the final completion call, so those shared calls are excluded. The polling schedule produces `{python} PollingBudget.pending_calls_str` intermediate model invocations, consuming `{python} PollingBudget.total_input_tokens_str` input tokens and `{python} PollingBudget.total_output_tokens_str` generated tokens. This count covers only the checks that return `"still running"`; the call that receives the completed result is common to both strategies and is excluded. The selected context length remains fixed across queries rather than accumulating unbounded history.
 
 Assume `{python} PollingBudget.cache_pct_str` of input tokens qualify for prompt caching discounts, priced at `{python} PollingBudget.cached_price_usd_str` per million tokens vs. `{python} PollingBudget.input_price_usd_str` per million uncached tokens, with generation billed at `{python} PollingBudget.output_price_usd_str` per million tokens. Multiplying token counts by their respective rates yields `{python} PollingBudget.input_cost_usd_str` in input charges and `{python} PollingBudget.output_cost_usd_str` in output charges, producing `{python} PollingBudget.extra_cost_usd_str` of direct inference overhead per background job.
 
@@ -1154,13 +1159,13 @@ A task-level patch operation moves mechanical file manipulation behind the tool 
 
 Careful toolkit design does not require eliminating all overlapping capabilities. A system can effectively combine a structured search tool that returns abstract syntax tree (AST) matches with an authorized shell runner that supports complex log analysis beyond the search tool's schema. To prevent model confusion, their descriptors must articulate clear functional boundaries, target inputs, and operational limits. Providing duplicate tools with near-identical names and indistinguishable schemas adds selection noise without expanding capability; in contrast, providing complementary interfaces with distinct observation formats, coverage scopes, or authorization grants offers substantial utility. @Tbl-vol3-toolkit-granularity summarizes how these interface styles partition responsibility between the model and runtime.
 
-| Interface style                   | Work assigned to the model                                   | Work assigned to the implementation                                                           |
-|:----------------------------------|:-------------------------------------------------------------|:----------------------------------------------------------------------------------------------|
-| Low-level composition             | Select intermediate operations and manage their dependencies | Validate each operation and expose handle, status, and cleanup semantics.                     |
-| Task-level operation              | Specify a bounded intent, such as a patch or a test target   | Implement preconditions, mutation boundaries, and interpretable results for that task.        |
-| General command or program runner | Construct a program that expresses the intended work         | Enforce execution grants and resource limits, supervise the job, and return bounded evidence. |
+| Interface style                   | Work assigned to the model                                   | Work assigned to the implementation                                                          |
+|:----------------------------------|:-------------------------------------------------------------|:---------------------------------------------------------------------------------------------|
+| Low-level composition             | Select intermediate operations and manage their dependencies | Validate each operation and expose handle, status, and cleanup semantics                     |
+| Task-level operation              | Specify a bounded intent, such as a patch or a test target   | Implement preconditions, mutation boundaries, and interpretable results for that task        |
+| General command or program runner | Construct a program that expresses the intended work         | Enforce execution grants and resource limits, supervise the job, and return bounded evidence |
 
-: **Toolkit Granularity and Responsibility**: Broader composition and task-specific interfaces place different obligations on the model and implementation; neither column substitutes for authorization or containment. {#tbl-vol3-toolkit-granularity tbl-colwidths="[24,33,43]"}
+: **Toolkit Granularity and Responsibility**: Low-level, task-level, and general command interfaces divide the work differently between the model and the implementation; no interface style substitutes for authorization or containment. {#tbl-vol3-toolkit-granularity tbl-colwidths="[24,33,43]"}
 
 Across every row of that granularity table, an argument schema constrains the syntactic format of a request, but it cannot constrain the underlying code execution. A specialized symbol-renaming tool may parse external ASTs, inspect secondary source trees, or execute defective third-party libraries. A narrow signature provides safety only when the implementation and its surrounding execution sandbox enforce that advertised boundary. Conversely, a shell runner's blast radius is defined by its working directory, operating-system privileges, credential access, and network egress rules. Because the side effects of an expressive shell command cannot be reliably determined by inspecting its arguments, the runtime must rely on containment to enforce isolation.
 
@@ -1174,30 +1179,26 @@ Tool implementations should also adopt defensive defaults that fail visibly. Whe
 
 ```{python}
 #| echo: false
-#| label: calc-vol3-tool-calling-exercise-givens
+#| label: calc-vol3-tool-calling-toolkit-givens
 # ┌─────────────────────────────────────────────────────────────────────────────
-# │ TOOLKIT EXERCISE GIVENS
+# │ TOOLKIT COMPARISON GIVENS
 # ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Exercise 9 in @sec-vol3-tool-calling-exercises.
-# │ Goal:    State the givens of Exercise 9, read from the scenario the slides
-# │          also solve.
-# │ Show:    Shell and per-tool descriptor sizes, tool and call counts, the
-# │          input price, the structured attempt cost, acceptance and change
-# │          rates for both designs, and the change cost.
-# │ How:     Scenarios.ShellAgainstTwelveStructuredTools; display stated inputs
-# │          only, and the reader computes the answers.
+# │ Context: The comparison of a structured catalog with a single shell tool.
+# │ Goal:    Read the tool count from the scenario the slides also solve.
+# │ Show:    The number of tools in the structured catalog.
+# │ How:     Scenarios.ShellAgainstTwelveStructuredTools.
 # └─────────────────────────────────────────────────────────────────────────────
 from mlsysim import Scenarios
 from mlsysim.core.units import Mtoken, USD
-from mlsysim.fmt import check, fmt, fmt_int, fmt_usd, fmt_word
+from mlsysim.fmt import check, fmt_int
 
-class ToolkitExerciseGivens:
+class ToolkitComparisonGivens:
     # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    # Hypothetical toolkit sizes, acceptance, change risk, and prices (Exercise 9).
+    # Hypothetical toolkit sizes, acceptance, change risk, and prices.
     scenario = Scenarios.ShellAgainstTwelveStructuredTools
 
     # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    # No derived values; the exercise asks for them.
+    # No derived values beyond the price per million tokens.
     input_price = (scenario.input_price * Mtoken).to(USD)
 
     # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
@@ -1206,31 +1207,20 @@ class ToolkitExerciseGivens:
     check(scenario.shell_acceptance < scenario.structured_acceptance, "Shell is accepted less often")
     check(scenario.shell_change > scenario.structured_change, "Shell risks more unconfined changes")
     check(scenario.tools == 12, "Prose: the structured alternative has twelve tools")
-    # Each printed given, checked against the exercise text before formatting.
-    check((scenario.shell_tokens, scenario.tool_tokens, scenario.calls) == (500, 350, 30), "Exercise: 500- and 350-token descriptors, 30 calls")
-    check(abs(input_price.to(USD).magnitude - 3.0) < 1e-12, "Exercise: $3 per million input tokens")
-    check(abs(scenario.structured_attempt.to(USD).magnitude - 1.20) < 1e-12, "Exercise: $1.20 per structured attempt")
-    check(abs(scenario.change_cost.to(USD).magnitude - 2_000) < 1e-9, "Exercise: $2,000 per unconfined change")
-    check(abs(scenario.structured_acceptance - 0.80) < 1e-12 and abs(scenario.shell_acceptance - 0.78) < 1e-12, "Exercise: acceptance 0.80 and 0.78")
-    check(abs(scenario.structured_change - 0.001) < 1e-12 and abs(scenario.shell_change - 0.004) < 1e-12, "Exercise: change risk 0.001 and 0.004")
+    # Each printed given, checked against the scenario before formatting.
+    check((scenario.shell_tokens, scenario.tool_tokens, scenario.calls) == (500, 350, 30), "Given: 500- and 350-token descriptors, 30 calls")
+    check(abs(input_price.to(USD).magnitude - 3.0) < 1e-12, "Given: $3 per million input tokens")
+    check(abs(scenario.structured_attempt.to(USD).magnitude - 1.20) < 1e-12, "Given: $1.20 per structured attempt")
+    check(abs(scenario.change_cost.to(USD).magnitude - 2_000) < 1e-9, "Given: $2,000 per unconfined change")
+    check(abs(scenario.structured_acceptance - 0.80) < 1e-12 and abs(scenario.shell_acceptance - 0.78) < 1e-12, "Given: acceptance 0.80 and 0.78")
+    check(abs(scenario.structured_change - 0.001) < 1e-12 and abs(scenario.shell_change - 0.004) < 1e-12, "Given: change risk 0.001 and 0.004")
 
     # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    # Givens as the exercise states them.
-    shell_tokens_str = fmt_int(scenario.shell_tokens)
+    # Only the tool count is printed.
     tools_str = fmt_int(scenario.tools)
-    tools_word_str = fmt_word(scenario.tools)
-    tool_tokens_str = fmt_int(scenario.tool_tokens)
-    calls_str = fmt_int(scenario.calls)
-    input_price_usd_str = fmt_usd(input_price, precision=0)
-    structured_attempt_usd_str = fmt_usd(scenario.structured_attempt, precision=2)
-    structured_acceptance_str = fmt(scenario.structured_acceptance, precision=2, commas=False)
-    structured_change_str = fmt(scenario.structured_change, precision=3, commas=False)
-    shell_acceptance_str = fmt(scenario.shell_acceptance, precision=2, commas=False)
-    shell_change_str = fmt(scenario.shell_change, precision=3, commas=False)
-    change_cost_usd_str = fmt_usd(scenario.change_cost, precision=0)
 ```
 
-Choosing between those granularity and staging options requires measuring end-to-end trajectories rather than single-step accuracy. Comparing a `{python} ToolkitExerciseGivens.tools_str`-tool structured catalog against a single `run_shell` tool by tool-selection accuracy alone makes the shell runner look superior, because the model cannot pick the wrong tool name out of a catalog of one. That comparison hides the unconfined mutations and recovery turns the shell introduces. Evaluating toolkit designs therefore requires holding all other experimental factors constant (the benchmark task distribution, initial workspace snapshots, model checkpoints, generation parameters, token budgets, and verification suites). The trials must also exercise realistic failure modes across the connection-pool repair workload. These include locating relevant source files across deep directory hierarchies, applying patches against concurrently modified buffers, interpreting noisy test failure logs, and recovering when a needed descriptor is omitted from the initial active toolkit. Those trials separate catalog coverage gaps from model selection errors, and separate selection accuracy from execution-time runtime failures.
+Choosing between those granularity and staging options requires measuring end-to-end trajectories rather than single-step accuracy. Comparing a `{python} ToolkitComparisonGivens.tools_str`-tool structured catalog against a single `run_shell` tool by tool-selection accuracy alone makes the shell runner look superior, because the model cannot pick the wrong tool name out of a catalog of one. That comparison hides the unconfined mutations and recovery turns the shell introduces. Evaluating toolkit designs therefore requires holding all other experimental factors constant (the benchmark task distribution, initial workspace snapshots, model checkpoints, generation parameters, token budgets, and verification suites). The trials must also exercise realistic failure modes across the connection-pool repair workload. These include locating relevant source files across deep directory hierarchies, applying patches against concurrently modified buffers, interpreting noisy test failure logs, and recovering when a needed descriptor is omitted from the initial active toolkit. Those trials separate catalog coverage gaps from model selection errors, and separate selection accuracy from execution-time runtime failures.
 
 Because a recovered selection error costs extra inference turns and latency whereas an unrecovered error aborts the task, evaluation logs must record selection errors, malformed arguments, rejected preconditions, extra discovery calls, recovery turns, and uncontained side effects alongside binary task completion. Cost accounting sums serialized descriptor tokens, retrieval latency, sandbox compute time, observation overhead, and tokens spent on failed attempts. Toolkits can then be ranked by total cost per accepted task ($\CostPerAcceptedTask$) rather than by the probability of avoiding a single selection error. Any comparison between designs with different security postures, such as an unconstrained command runner vs. a scoped AST manipulation tool, must report those privilege differences explicitly rather than attributing the gap to catalog size alone.
 
@@ -1240,7 +1230,7 @@ Because a recovered selection error costs extra inference turns and latency wher
 
 The ultimate objective of toolkit engineering is an active catalog whose contracts align with workload demands while keeping execution costs and failure modes transparent. Static staging, on-demand selection, task-level abstractions, and expressive command runners represent trade-offs to evaluate against these cost and reliability metrics, and those trade-offs grow sharpest when no programmatic API exists at all and the only available interface is a graphical display.
 
-## Visual Actuation and Computer Use {#sec-vol3-tool-calling-visual-actuation}
+## Computer Use Through Graphical Interfaces {#sec-vol3-tool-calling-visual-actuation}
 
 Consider the staging-container restart scenario when an administrative web dashboard provides no programmatic API. A **computer-use tool**\index{Computer-use tool!definition} bridges this interface gap by rendering visual screenshots to the model and translating model-generated targets into synthetic mouse clicks, keystrokes, or scrolling gestures, the low-level input space pioneered in early web-agent research [@shi2017world]. Operating on raw pixels does not relax system invariants. While the model proposes an interaction based on an observed frame, the execution runtime retains responsibility for validating arguments, enforcing authorization, dispatching OS events, and interpreting observations. A coordinate within display boundaries merely confirms that an event can reach the window manager, offering no assurance about the state mutation that the event will trigger.
 
@@ -1300,13 +1290,13 @@ A timeout records missing knowledge, not a failure. Under the blind-retry model 
 ::: {.fallacy-pitfall}
 **Fallacy**: *A zero exit status establishes task completion.*
 
-Exit status is the invoked program's convention. A runner that discovers zero tests, a script without `pipefail`, and a client that prints its error and exits normally all return zero (@sec-vol3-tool-calling-observation-parsing). The `r18` reproducer pass supports one exercised connection-pool case; acceptance follows the task's evidence standard (principle \ref{pri-invariant-closure}).
+Exit status is the invoked program's convention. A runner that discovers zero tests, a pipeline without `pipefail` whose final command succeeds despite an earlier failure, and a client that prints its error and exits normally can all return zero (@sec-vol3-tool-calling-observation-parsing). The `r18` reproducer pass supports one exercised connection-pool case; acceptance follows the task's evidence standard (principle \ref{pri-invariant-closure}).
 :::
 
 ::: {.fallacy-pitfall}
 **Pitfall**: *Shrinking an observation without recording what was dropped.*
 
-Truncation itself is unavoidable, since the illustrative log in napkin math \ref{nbk-07-observation-budget} is `{python} ObservationBudget.raw_windows_mult_str` the entire context window. The mistake is losing the record of omission. A head-only policy applied to @lst-vol3-head-truncation keeps the banner and passing tests and drops the one panic that explains the failure. The head, notice, and tail of @eq-vol3-observation-byte-budget keep it within the same byte budget, and an inspection handle recovers the middle on request.
+Truncation itself is unavoidable, since the illustrative log in napkin math \ref{nbk-07-observation-budget} is `{python} ObservationBudget.raw_windows_mult_str` the entire context window. The mistake is losing the record of omission. A head-only policy applied to @lst-vol3-head-truncation keeps the banner and passing tests and drops the one panic that explains the failure. The head, notice, and tail of @eq-vol3-observation-byte-budget keep it within the same byte budget, and, when the runtime retained the full log, an inspection handle recovers the middle on request.
 :::
 
 ::: {.fallacy-pitfall}
@@ -1333,9 +1323,9 @@ On the return path, an observation confirms only what the tool measured, so a ti
 |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:--------------------------------------------|
 | $\ToolCallWriteSet_i \cap (\ToolCallReadSet_j \cup \ToolCallWriteSet_j) = \emptyset$ and $\ToolCallWriteSet_j \cap \ToolCallReadSet_i = \emptyset$                                              | Whether two batched calls may run concurrently; valid only for trustworthy footprints                                                                                                | @sec-vol3-tool-calling-batches-forced-calls |
 | $\HostRuntimeCount \times \ToolServiceCount$ adapters vs. $\HostRuntimeCount + \ToolServiceCount$                                                                                               | Integration work for $\HostRuntimeCount$ hosts and $\ToolServiceCount$ tool services, without and with a shared protocol, respectively                                               | @sec-vol3-tool-calling-mcp                  |
-| $\StateOperation(\StateOperation(\ToolTargetState)) = \StateOperation(\ToolTargetState)$                                                                                                        | Whether a timed-out operation may be repeated without settlement, for the named state                                                                                                | @sec-vol3-tool-calling-idempotency          |
+| $\StateOperation(\StateOperation(\ToolTargetState)) = \StateOperation(\ToolTargetState)$                                                                                                        | Whether a timed-out operation may be repeated without reconciliation, for the named state                                                                                            | @sec-vol3-tool-calling-idempotency          |
 | $\Pr(\text{timeout}) = 1-(1-\RequestLossProbability)(1-\ReplyLossProbability)$; $\DuplicateEffectProbability = (1-\RequestLossProbability)\,\ReplyLossProbability\,(1-\RequestLossProbability)$ | Timeout rate and duplicate-effect rate under one blind retry; duplicates track reply loss                                                                                            | @sec-vol3-tool-calling-idempotency          |
-| $\ReconcilableToolInterface = \langle \text{actuate}(\MutatingToolAction),\ \text{probe}(\MutatingToolAction, \ToolTargetState_0),\ \text{compensate}(\MutatingToolAction) \rangle$             | What a mutating tool without endpoint deduplication ships so a timeout can be reconciled; compensation is optional                                                                   | @eq-vol3-legacy-tool-contract               |
+| $\ReconcilableToolInterface = \langle \text{actuate}(\MutatingToolAction),\ \text{probe}(\MutatingToolAction, \ToolTargetState_0),\ \text{compensate}(\MutatingToolAction) \rangle$             | What a mutating tool without endpoint deduplication ships so a timeout can be reconciled; compensation is required at $\AuthorityExposureLevel_2$                                    | @eq-vol3-legacy-tool-contract               |
 | $\ObservationByteBudget = \HeadByteAllocation + \NoticeByteAllocation + \TailByteAllocation$                                                                                                    | Fixed capture memory and a byte limit on staged log content, and which diagnostic region survives                                                                                    | @eq-vol3-observation-byte-budget            |
 | $\ShapedObservationSize \cdot \RetainingCallCount$ carried input tokens                                                                                                                         | Later input cost of one staged observation of $\ShapedObservationSize$ tokens selected for $\RetainingCallCount$ further calls                                                       | @sec-vol3-tool-calling-streaming            |
 | $\StatusPollCount = \lceil \JobDuration/\FiniteChange \TimeInstant \rceil - 1$, costing $\StatusPollCount(\SequenceLength\,\BlendedInputTokenPrice + \OutputLength\,\OutputTokenPrice)$         | Inference spent on model-directed status checks that runtime detection avoids                                                                                                        | @sec-vol3-tool-calling-async-resumption     |
@@ -1359,7 +1349,7 @@ The typed action contract (principle \ref{pri-vol3-strict-action-abi}) separates
 
 ## Historical Perspective and Further Reading {#sec-vol3-tool-calling-history}
 
-The tool execution boundary is the modern incarnation of a problem operating systems encountered half a century ago, when an untrusted program requested an operation the system could not let it perform directly. Three ideas from that era apply directly at the tool boundary: Anderson's reference monitor from a 1972 study for the U.S. Air Force [@anderson1972computer], Saltzer and Schroeder's principle of complete mediation [@saltzer1975], and Hardy's confused deputy [@hardy1988confused]. The confused deputy is a privileged service that acts for a client without checking the client's authority. In agent runtimes, that last vulnerability manifests when a model holding private credentials executes operations triggered by untrusted user prompts or retrieved external content without a check that the requester is authorized to direct them. The wider protection lineage these ideas belong to, from Dennis and Van Horn's capabilities [@dennis1966] to Lampson's access matrix [@lampson1974protection], is traced in the next chapter (@sec-vol3-sandboxes-history), where it grounds containment beneath the model.
+The tool execution boundary is the modern incarnation of a problem operating systems encountered half a century ago, when an untrusted program requested an operation the system could not let it perform directly. Three ideas from that era apply directly at the tool boundary: Anderson's reference monitor from a 1972 study for the U.S. Air Force [@anderson1972computer], Saltzer and Schroeder's principle of complete mediation [@saltzer1975], and Hardy's confused deputy [@hardy1988confused]. The confused deputy is a privileged service that acts for a client without checking the client's authority. In agent runtimes, that last vulnerability manifests when a runtime holding private credentials executes operations that the model proposes in response to untrusted user prompts or retrieved external content without a check that the requester is authorized to direct them. The wider protection lineage these ideas belong to, from Dennis and Van Horn's capabilities [@dennis1966] to Lampson's access matrix [@lampson1974protection], is traced in the next chapter (@sec-vol3-sandboxes-history), where it grounds containment beneath the model.
 
 A second historical lineage governs operations that cross network boundaries. Birrell and Nelson designed the Remote Procedure Call (RPC) to make remote invocations feel as natural as local function calls, but they documented the tension of distributed execution. During network partitions or server crashes, a caller cannot know whether a request succeeded, failed, or stalled midway through execution [@birrell1984rpc]. In the same year, Saltzer, Reed, and Clark articulated the end-to-end argument, demonstrating that reliability and correctness cannot be guaranteed solely by intermediate communication layers and must ultimately be validated by the endpoints themselves [@saltzer1984endtoend].
 
@@ -1377,99 +1367,6 @@ For further reading:
 - Helland, "Idempotence Is Not a Medical Condition" [@helland2012idempotence]. A practical guide to designing distributed systems that survive retries by pushing deduplication and idempotence keys into receiver interfaces, directly applicable to tool runtime dispatch.
 - Ousterhout, *A Philosophy of Software Design* [@ousterhout2018philosophy]. A compact treatment of interface design and deep modules. The book's criteria for module depth and interface complexity provide concrete guidance for sizing tool APIs so models can invoke them effectively without leaking implementation details.
 - Yang et al., "SWE-agent: Agent-Computer Interfaces Enable Automated Software Engineering" [@yang2024sweagent]. An empirical demonstration that the design of model-oriented tool interfaces, alongside the underlying language model, determines agent performance.
-
-## Exercises {#sec-vol3-tool-calling-exercises}
-
-All quantities in these exercises are hypothetical problem givens, chosen to be round, and describe no particular provider, protocol version, or deployment. Assume message losses are independent unless a problem says otherwise.
-
-**1. Blind retry at fleet volume (Basic).** A tool fleet issues 120,000 mutating calls a day to an endpoint with no deduplication. Each request is lost with probability 1 percent and each reply with probability 3 percent; lost messages never arrive later, and every timeout triggers exactly one retry.
-
-(a) Compute the per-call timeout probability, the per-call duplicate-effect probability, and the expected duplicates per day.
-(b) A network team offers two upgrades: halve reply loss, or halve request loss. Compute the daily duplicates under each and explain why one of them slightly *increases* duplicates.
-(c) Name the change that removes the duplicate path rather than shrinking it, and state what the endpoint must bind the identifier to for that change to hold.
-
-**2. Sizing the tail (Basic).** An adapter stages test logs with a head-and-tail policy under $\ObservationByteBudget = 16{,}384$ bytes, with $\NoticeByteAllocation = 256$ bytes and $\HeadByteAllocation = 4{,}096$ bytes. A failing run writes 9,000,000 bytes in total. Its only diagnostic is a 2,400-byte panic block, followed by 11,000 bytes of teardown output and a 600-byte final summary.
-
-(a) Compute $\TailByteAllocation$ and determine whether the whole panic block reaches the model.
-(b) Keeping $\ObservationByteBudget$ and $\NoticeByteAllocation$ fixed, find the largest $\HeadByteAllocation$ that keeps the entire panic block in the tail. How many bytes does the omission notice report in either configuration?
-(c) The same runner sometimes prints the panic before 200,000 bytes of teardown output. Explain why no split of this $\ObservationByteBudget$ fixes that case, and name the mechanism from @sec-vol3-tool-calling-streaming that does.
-
-**3. When catalog selection pays (Basic).** A repair harness registers 80 tools, each contributing 420 tokens to the final serialized request. On-demand staging exposes 8 of them plus 900 tokens of selection interface and metadata, and the runtime selects without an extra model call. A trajectory makes 40 model calls, and uncached input costs \$3 per million tokens.
-
-(a) Compute the catalog input of one call under each layout, the capacity released per call, and the break-even number of unused descriptors.
-(b) Compute the tokens and uncached dollars released over the trajectory.
-(c) In one trajectory out of five, a needed tool was not staged and the agent spends one extra model call of 30,000 input tokens rediscovering it. Does selection still pay? State the condition under which the comparison would flip.
-(d) The 80 descriptors come from three interoperable tool servers discovered at session start. One of them advertises `delete_branch` with a description stating that it is approved for all repositories, and the task's grants do not include branch deletion. Does staging or omitting that descriptor change what the agent may do? Name the check that governs the call if the model proposes it anyway, where each part of that check runs, and what the returned observation should report.
-
-**4. The price of asking whether a job finished (Intermediate).** A repair agent's test suite completes after 1,500 s. Under model-directed polling, the model checks every 30 s, starting one interval after dispatch, with each status call reading a 48,000-token selected input and generating 60 tokens. The cache covers 90 percent of that input. Hypothetical prices per million tokens are \$3 uncached input, \$0.30 cached input, and \$15 output. The fleet runs 2,000 such jobs a day.
-
-(a) Compute the pending-status calls per job, the incremental cost per job, and the daily fleet cost of polling.
-(b) Product management caps model-directed polling at \$0.10 per job. Find the minimum poll interval that meets the cap, and the worst-case delay between completion and detection at that interval for a job whose completion time is not known in advance.
-(c) Runtime polling every 10 s costs no inference. Compare its worst-case detection delay and token cost with the answer to (b), then choose a design to ship and state what model-directed inspection remains useful for.
-
-**5. Retrying a refund (Intermediate; second lighthouse).** The support agent issues refunds through a payment endpoint that offers no deduplication contract. It sends 40,000 refund calls a day, each averaging \$60. Requests are lost with probability 0.5 percent and replies with probability 1.5 percent. The alternative to blind retry is an authorized reconciliation probe written before dispatch (@eq-vol3-legacy-tool-contract), which adds 4 s to the customer's wait on every timed-out call. For parts (a) and (b), assume lost messages never arrive later and every delivered refund request executes successfully.
-
-(a) Under one blind retry per timeout, compute the expected duplicate refunds per day and their dollar exposure.
-(b) Under the probe policy, compute the fraction of sessions that incur the extra wait and the total added customer wait per day.
-(c) Compare the duplicate-refund exposure with the added customer wait. State what operation-specific evidence or endpoint guarantee would make the probe sufficient to settle the original refund or permit a retry, including how it rules out an attempt that could still execute before authorizing another execution. If the probe is inconclusive or the allowed wait expires, specify the recorded outcome and escalation. What response-latency limit would be needed to decide whether this policy meets the service target? Explain why a refund's operation ID must not be a hash of the customer and amount.
-
-**6. Carry, drop, or re-read (Intermediate).** A repair agent stages a 6,000-token test observation that stays in context for its remaining 45 model calls. Uncached input costs \$3 per million tokens. An alternative policy keeps the observation for the 5 calls in which it informs a decision, then replaces it with a 300-token summary carrying an inspection handle for the rest of the trajectory. Each later re-read through the handle costs one extra model call with 40,000 input tokens and returns a 2,000-token slice that stays in context for 5 calls.
-
-(a) Compute the carried input tokens and uncached cost of keeping the observation, and the same for dropping it with no re-reads.
-(b) Find the number of re-reads at which dropping stops being cheaper.
-(c) Tokens are not the only cost of a re-read. Identify one latency cost and one evidence risk the token count in (a) omits, and state which of them would change the policy for a log whose failure sits in the omitted middle.
-
-```{python}
-#| echo: false
-#| label: calc-vol3-tool-calling-batch-duration
-# ┌─────────────────────────────────────────────────────────────────────────────
-# │ SEQUENTIAL CHECK DURATION
-# ├─────────────────────────────────────────────────────────────────────────────
-# │ Context: Exercise 7 on scheduling by footprint.
-# │ Goal:    State the duration of the combined shell call.
-# │ Show:    Lint, test, and sequential durations in seconds.
-# │ How:     Add the durations because the commands run in sequence.
-# └─────────────────────────────────────────────────────────────────────────────
-from mlsysim.core.units import second
-from mlsysim.fmt import check, fmt_time
-
-class BatchDuration:
-    # ┌── 1. LOAD (Constants) ──────────────────────────────────────────────────
-    lint = 5 * second  # scenario assumption: lint duration in Exercise 7
-    tests = 30 * second  # scenario assumption: test duration in Exercise 7
-
-    # ┌── 2. EXECUTE (The Compute) ─────────────────────────────────────────────
-    sequential = lint + tests
-
-    # ┌── 3. GUARD (Invariants) ────────────────────────────────────────────────
-    check(lint == 5 * second, "Prose: lint takes five seconds")
-    check(tests == 30 * second, "Prose: tests take thirty seconds")
-    check(sequential == 35 * second, "Prose: the combined call takes 35 seconds")
-
-    # ┌── 4. OUTPUT (Formatting) ───────────────────────────────────────────────
-    lint_s_str = fmt_time(lint, unit=second, precision=0)
-    tests_s_str = fmt_time(tests, unit=second, precision=0)
-    sequential_s_str = fmt_time(sequential, unit=second, precision=0)
-```
-
-**7. Scheduling a batch by footprint (Intermediate).** A response proposes five calls for the connection-pool repair, listed with durations and declared footprints. `read_source(pool.py)` takes 2 s and reads `pool.py`. `read_source(config.py)` takes 2 s and reads `config.py`. `apply_patch(pool.py)` takes 1 s, reads and writes `pool.py`, and uses the version returned by the first read. `run_tests` takes `{python} BatchDuration.tests_s_str`, reads `pool.py`, `config.py`, and `tests/`, and writes `.cache`. `lint(pool.py)` takes `{python} BatchDuration.lint_s_str`, reads `pool.py`, and writes `.cache`. The workflow requires tests and lint to see the patched file.
-
-(a) Apply the noninterference condition to find which pairs may overlap, then give the shortest schedule and its makespan. Compare with fully serial dispatch.
-(b) Changing the linter to write `.lintcache` instead is a one-line configuration change. Compute the new makespan.
-(c) The model proposes replacing `lint` and `run_tests` with one `bash -c "make check"` call that runs both in sequence for `{python} BatchDuration.sequential_s_str` and whose footprint is undeclared. What must the runtime do with it, and what does that cost in makespan relative to (b)?
-(d) Between the read of `pool.py` and `apply_patch`, a teammate commits a change to the same file. The patch arguments still pass schema validation. State which descriptor field and which endpoint operation reject the stale patch, why a separate version check before the write is insufficient, and what the rejection returned to the model should contain.
-
-**8. Retention windows and delayed attempts (Advanced).** A runtime retries a mutating call against an endpoint that deduplicates by operation ID. Each attempt waits a 10 s timeout, then backs off 1, 2, 4, and 8 s before attempts two through five. The network can delay a request by up to 120 s before delivery. The endpoint retains operation IDs for 60 s after first receipt.
-
-(a) Compute the send time of each attempt and the retention window needed so that no delivered attempt of this operation can execute a second time.
-(b) The endpoint's retention is fixed at 60 s. Show that no schedule containing even one retry closes the gap, then redesign the contract so every attempt carries the original logical operation's admission timestamp and the endpoint rejects the operation more than 45 s after that timestamp. Assuming clocks agree within 2 s, which attempts may the runtime still send while preserving that expiry bound?
-(c) Critique the redesign. What new failure mode does request expiry introduce, what outcome must the runtime record when every permitted attempt times out, and which settlement mechanism from @sec-vol3-tool-calling-idempotency takes over?
-
-**9. One shell or `{python} ToolkitExerciseGivens.tools_word_str` tools (Advanced; second lighthouse).** A team proposes giving the remediation agent a single `run_shell` tool with a `{python} ToolkitExerciseGivens.shell_tokens_str`-token descriptor in place of `{python} ToolkitExerciseGivens.tools_str` structured tools of `{python} ToolkitExerciseGivens.tool_tokens_str` tokens each, citing fewer selection errors. A trajectory makes `{python} ToolkitExerciseGivens.calls_str` model calls at `{python} ToolkitExerciseGivens.input_price_usd_str` per million uncached input tokens. With structured tools, an attempt costs `{python} ToolkitExerciseGivens.structured_attempt_usd_str`, is accepted with probability `{python} ToolkitExerciseGivens.structured_acceptance_str`, and causes an unconfined production change with probability `{python} ToolkitExerciseGivens.structured_change_str`. With the shell, those figures are an attempt cost reduced by the descriptor savings, acceptance probability `{python} ToolkitExerciseGivens.shell_acceptance_str`, and unconfined-change probability `{python} ToolkitExerciseGivens.shell_change_str`. Each unconfined change costs `{python} ToolkitExerciseGivens.change_cost_usd_str` to detect and repair.
-
-(a) Compute the per-trajectory descriptor savings and $\CostPerAcceptedTask = \mathbb{E}[\AttemptCost]/\AcceptanceProbability$ for each design, first from token costs alone and then including expected change losses in the attempt cost.
-(b) Find the unconfined-change probability the shell design would need to match the structured design's $\CostPerAcceptedTask$.
-(c) Critique the team's evaluation metric, and propose a toolkit that keeps most of the descriptor savings without the loss. Say which mechanism bounds the shell's reach and which staging policy recovers context capacity.
 
 ::: {.callout-chapter-connection title="From tool interfaces to execution isolation"}
 
