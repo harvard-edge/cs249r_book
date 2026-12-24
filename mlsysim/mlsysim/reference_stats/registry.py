@@ -711,8 +711,9 @@ class NetworkEconomicsProfile(Registry):
     """Reusable cluster network-economics scenario anchors."""
 
     ClusterCapex = sourced_qty(
-        300 * MILLION * USD, pc.NETWORK_ECONOMICS_SCENARIO,
-        name="Cluster capital cost", description="Capital cost of the reference training cluster.")
+        50 * MILLION * USD, pc.NETWORK_ECONOMICS_SCENARIO,
+        name="Cluster capital cost",
+        description="Assumed capital cost of the 1,024-GPU reference training cluster, about $400K per eight-GPU node with networking.")
     CommunicationFraction = sourced(
         0.30, pc.NETWORK_ECONOMICS_SCENARIO,
         name="Communication fraction of step time", description="Fraction of step time spent in exposed communication.")

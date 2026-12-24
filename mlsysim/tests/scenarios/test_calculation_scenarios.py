@@ -1390,9 +1390,9 @@ def test_credit_window_allowances_and_delegation_cohort():
     assert c.backlog_wait.m_as('hour') == pytest.approx(10.25) and c.window_residence.m_as('s') == pytest.approx(100)
     assert c.window_for_target == 4
     m = Scenarios.MatchedDelegationCohort
-    assert m.spend(m.single).m_as('USD') == pytest.approx(12) and m.spend(m.delegated).m_as('USD') == pytest.approx(18)
-    assert m.discarded(m.single).m_as('USD') == pytest.approx(3) and m.discarded(m.delegated).m_as('USD') == pytest.approx(6)
-    assert m.cost_ratio == pytest.approx(1.5) and m.marginal_on_time_cost.m_as('USD') == pytest.approx(0.75)
+    assert m.spend(m.single).m_as('USD') == pytest.approx(120) and m.spend(m.delegated).m_as('USD') == pytest.approx(180)
+    assert m.discarded(m.single).m_as('USD') == pytest.approx(30) and m.discarded(m.delegated).m_as('USD') == pytest.approx(60)
+    assert m.cost_ratio == pytest.approx(1.5) and m.marginal_on_time_cost.m_as('USD') == pytest.approx(7.5)
     assert not m.passes(m.single) and m.passes(m.delegated) and (m.discard_share == pytest.approx(1 / 3))
 
 def test_responsibility_scenarios():
