@@ -201,7 +201,7 @@ def classify(host: str, hipo: dict[str, dict],
         if host.endswith("." + platform):
             slug = host[: -len(platform) - 1].split(".")[-1]
             candidates = slug_index.get(slug, [])
-            if len(candidates) == 1:
+            if len(slug) > 1 and len(candidates) == 1:   # s.brightspace.com is no school
                 uni = hipo[candidates[0]]
                 return {"domain": candidates[0], "name": uni["name"],
                         "country": uni.get("country", ""), "channel": name}
