@@ -79,8 +79,8 @@ def _load_rules(
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)(\s*\{[^}]*\})?\s*$")
 TOKEN_RE = re.compile(
     r"""
-    (?:[A-Za-z\u0370-\u03ff][A-Za-z0-9\u0370-\u03ff'·³²]*
-       (?:[-/\.–][A-Za-z0-9\u0370-\u03ff'·³²]+)*
+    (?:[A-Za-zÀ-ÖØ-öø-ɏ\u0370-\u03ff][A-Za-zÀ-ÖØ-öø-ɏ0-9\u0370-\u03ff'·³²]*
+       (?:[-/\.–][A-Za-zÀ-ÖØ-öø-ɏ0-9\u0370-\u03ff'·³²]+)*
     )
     | \d+[A-Za-z]*
     | :
@@ -186,7 +186,7 @@ def _is_proper_generic(w: str) -> bool:
 
 def _is_wordlike(tok: str) -> bool:
     """Return True when a token starts with a Latin or Greek letter."""
-    return bool(re.match(r"[A-Za-z\u0370-\u03ff]", tok)) and tok != ":"
+    return bool(re.match(r"[A-Za-zÀ-ÖØ-öø-ɏ\u0370-\u03ff]", tok)) and tok != ":"
 
 
 def _parenthetical_axis(text: str) -> Optional[str]:
