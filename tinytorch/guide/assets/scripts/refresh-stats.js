@@ -9,7 +9,7 @@
 // cached value was 152 stars behind within three days.
 //
 // The star count is public and needs no credential, so it is fetched directly
-// from the API rather than waiting on the six-hourly stats.json refresh, which
+// from the API rather than waiting on the daily stats.json refresh, which
 // this site does not consume. On any failure the build-time value simply
 // stays, which is why the elements are never emptied first.
 (function () {
