@@ -26,6 +26,7 @@ def gather(tmp_path, monkeypatch):
     monkeypatch.setattr(ba, "GEO_CACHE", tmp_path / "geo.json")
     monkeypatch.setattr(ba, "PUBLISHED", (tmp_path / "live.json").as_uri())
     monkeypatch.setattr(build_institutions, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(affiliations, "_token", lambda: "x")
     monkeypatch.setattr(build_institutions, "load_hipo", dict)
     monkeypatch.setattr(build_institutions, "fetch_ga4_rows", list)
     monkeypatch.setattr(adopters_intake, "submissions", lambda *a, **k: ([], []))
@@ -42,13 +43,13 @@ def no_stargazers():
     raise RuntimeError("only 0 stargazers fetched")
 
 
-def test_courses_still_refresh_when_the_stargazers_cannot_be_read(gather, tmp_path, monkeypatch, capfd):
+def test_a_failed_stargazer_fetch_keeps_the_live_list(gather, tmp_path, monkeypatch, capfd):
     monkeypatch.setattr(affiliations, "fetch_companies", no_stargazers)
     (tmp_path / "live.json").write_text(json.dumps(
         {"generated": "2026-12-24T00:00:00+00:00", "readers_updated": "2026-12-20T00:00:00+00:00",
          "readers": [{**READER, "logo": "x"}]}))
     cache = gather()
-    assert cache["extra"] == [COURSE]
+    assert "extra" not in cache                                       # courses wait for the pull request
     assert cache["readers"] == [READER]                               # the live list, not the older cache
     assert cache["readers_updated"] == "2026-12-20T00:00:00+00:00"    # still shows its age
     assert cache["generated"] > cache["readers_updated"]
@@ -78,3 +79,28 @@ def test_a_short_fetch_says_why(monkeypatch):
     monkeypatch.setattr(affiliations, "_api", api)
     with pytest.raises(RuntimeError, match="0 stargazers.*403"):
         affiliations.fetch_companies()
+
+
+def test_one_failing_course_source_does_not_hide_the_other(gather, monkeypatch):
+    def broken(*a, **k):
+        raise OSError("down")
+    monkeypatch.setattr(adopters_intake, "submissions", broken)
+    out = ba.candidates()
+    assert out["courses"] == [COURSE] and "could not be read" in out["notes"][0]
+
+
+def test_only_courses_a_person_merged_are_published(gather):
+    ba.CACHE.write_text(json.dumps({"extra": [COURSE], "readers": []}))
+    assert COURSE["domain"] not in {s["domain"] for s in ba.payload()["teaching"]}
+
+
+def test_a_collection_of_courses_is_not_a_course(monkeypatch):
+    def found(desc):
+        cand = {"slug": "someone/notes", "url": "https://github.com/someone/notes", "desc": desc,
+                "via": ["links the book"], "signals": ["course code in name or description"]}
+        monkeypatch.setattr(adopters_discover, "gather", lambda tok: ({}, []))
+        monkeypatch.setattr(adopters_discover, "score", lambda *a: [cand])
+        monkeypatch.setattr(adopters_discover, "resolve_school", lambda *a: "example.edu")
+        return adopters_discover.discovered("", matcher=None, known={"example.edu": READER}, geo={}, geocode=None)[0]
+    assert not found("CMU 11-768, Berkeley CS294, Stanford CS329A/CS224V, Columbia")
+    assert len(found("Lecture notes for COE 379L")) == 1

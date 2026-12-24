@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Course repositories that use the book, found on GitHub.
 
-build_adopters.py gather calls discovered() on the scheduled refresh. It
-searches GitHub for repositories that link, name, or fork the book and lists
-a repository as a course only on strong evidence, all three of:
+The weekly pull request (course_search.py, through build_adopters.py courses)
+calls discovered(). It searches GitHub for repositories that link, name, or
+fork the book and proposes a repository only on strong evidence, all three of:
   - it links the book in a file, or names it in its README or description;
   - it carries a course code of its own (not the book's "cs249r");
   - its owner's profile names a school in the university list.
-Weaker leads are not published. Nothing is committed: the courses go into
-adopters.json with the rest of the refresh. A domain or link listed under
-`hidden:` in community/adopters.yml keeps a course off the site.
+Weaker leads are left out. A person merges what is proposed. A domain or link
+listed under `hidden:` in community/adopters.yml keeps a course off the site.
 
 Code search across public repositories needs a personal or fine-grained
 token (DISCOVERY_TOKEN in the workflow); with the Actions token alone, code
@@ -215,6 +214,8 @@ def discovered(tok: str, *, matcher, known: dict, geo: dict, geocode) -> tuple[l
         linked = any(v.startswith(("links the book", "names the book")) for v in c["via"])
         if not linked or "course code in name or description" not in c["signals"]:
             continue
+        if len({m.group(0).upper() for m in COURSE_CODE.finditer(c["desc"])}) > 2:
+            continue  # a collection of other schools' courses, not a course
         prof = owners.get(c["slug"].split("/")[0], {})
         domain = resolve_school(c, prof, matcher, known)
         if not domain:
@@ -236,8 +237,8 @@ def report(cands: list[dict], notes: list[str]) -> str:
     esc = lambda s: s.replace("|", "\\|").replace("\n", " ")  # noqa: E731
     lines = [
         f"Candidate courses that use the book: {len(cands)}, not already in `site/community/adopters.yml`. "
-        "Only those with a course code, a link to the book, and an identifiable school are published "
-        "automatically; the rest are listed here for review.",
+        "Only those with a course code, a link to the book, and an identifiable school are proposed "
+        "in the weekly pull request; the rest are listed here for review.",
         "",
     ]
     for c in cands:
