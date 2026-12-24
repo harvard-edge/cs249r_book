@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Figures for Volume IV, Lecture 18 (Engineering Physical AI).
+"""Figures for Volume IV, Lecture 18 (Conclusion).
 
 Run:  python3 make_figs.py   (writes SVGs here; `make deck V=4 D=18_frontier`
 converts them to PDF). Every value comes from calcs.py, which reads MLSysIM;
