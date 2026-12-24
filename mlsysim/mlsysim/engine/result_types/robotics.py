@@ -1530,7 +1530,7 @@ class ExponentialRareEventResult(SolverResult):
     failure_probability: float  # exp(-threshold / mean)
     monte_carlo_runs: float  # (1 - p) / (p r^2)
     zero_failure_runs: int  # clean runs that bound p at the stated confidence
-    levels: list  # cross-entropy levels (Quantity each)
+    levels: List[Quantity]  # cross-entropy levels
     n_levels: int
     proposal_mean: Quantity  # final cross-entropy proposal mean
     proposal_failure_share: float  # share of proposal draws past the threshold

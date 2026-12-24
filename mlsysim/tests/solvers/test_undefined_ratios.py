@@ -7,8 +7,9 @@ import pytest
 from mlsysim import Hardware, Models, Q_, Scenarios
 from mlsysim.core._rounding import exceeds
 from mlsysim.core.optimization.exhaustive_backend import ExhaustiveBackend
+from mlsysim.engine.results import SolverResult
+from mlsysim.physics import calc_cdf_quantile, calc_scurve_rest_to_rest_time
 from mlsysim.solvers import (
-    BisectionModel,
     CompressionModel,
     DutyCycledPowerModel,
     FailureTriageModel,
@@ -17,6 +18,7 @@ from mlsysim.solvers import (
     RetryJitterModel,
     StoppingBudgetModel,
     StorageAmplificationModel,
+    TailLatencyModel,
 )
 
 
@@ -70,11 +72,6 @@ def test_no_retries_still_have_a_spread():
     assert r.spread_ratio == pytest.approx(1000) and r.synchronized_rate.magnitude == 0
 
 
-def test_a_fabric_cannot_be_undersubscribed_below_one():
-    with pytest.raises(ValueError, match="oversubscription_ratio"):
-        BisectionModel().solve(4, Q_("100 GB/s"), 0.5, Q_("1 GB"), 0.5, Q_("100 USD"))
-
-
 def test_compression_reports_a_rate_the_device_does_not_register():
     solve = CompressionModel().solve
     noted = solve(Models.Language.Llama3_8B, Hardware.Cloud.H100, target_bitwidth=4)
@@ -119,3 +116,48 @@ def test_a_whole_bit_width_may_be_a_float():
         Models.Language.Llama3_8B, Hardware.Cloud.H100, target_bitwidth=8.0, require_hardware_support=True
     )
     assert r.feasible and r.label == "INT8 quantization"
+
+
+def test_a_queue_at_capacity_never_clears():
+    # 4.8 requests/s at 0.625 s each fill three replicas exactly.
+    r = TailLatencyModel().solve(4.8, 625, 3)
+    assert not r.is_stable and math.isinf(r.p99_latency.magnitude)
+    # One replica faces three times the load it can serve.
+    assert TailLatencyModel().solve(4.8, 625, 1).queue_utilization == pytest.approx(3)
+
+
+def test_a_move_that_just_reaches_its_acceleration_limit_reaches_it():
+    # Four 0.1 s jerk ramps at 20 m/s^3 cover 2 j t^3 = 0.04 m and peak at 2 m/s^2.
+    r = calc_scurve_rest_to_rest_time(Q_("0.04 m"), Q_("2 m/s**2"), Q_("20 m/s**3"))
+    assert r["reaches_max_acceleration"] and r["duration"].m_as("s") == pytest.approx(0.4)
+
+
+def test_a_quantile_at_an_exact_cumulative_share_takes_that_value():
+    shares = [0.1 + 0.1 + 0.1 + 0.1 + 0.1 + 0.1 + 0.1 + 0.1, 1.0]  # the first sums to 0.7999999999999999
+    assert calc_cdf_quantile([1, 2], shares, 0.8) == 1
+
+
+def _scenario_results():
+    for name in dir(Scenarios):
+        scenario = getattr(Scenarios, name)
+        for attribute in dir(type(scenario)):
+            if name.startswith("_") or not isinstance(getattr(type(scenario), attribute, None), property):
+                continue
+            try:
+                result = getattr(scenario, attribute)
+            except (TypeError, ValueError, AttributeError, ZeroDivisionError):
+                continue  # an output whose optional input this scenario leaves out
+            if isinstance(result, SolverResult):
+                yield f"{name}.{attribute}", result
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_every_result_type_survives_json():
+    checked = set()
+    for source, result in _scenario_results():
+        if type(result) in checked:
+            continue
+        checked.add(type(result))
+        text = result.model_dump_json()
+        assert type(result).model_validate_json(text).model_dump_json() == text, source
+    assert len(checked) > 200

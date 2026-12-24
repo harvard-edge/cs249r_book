@@ -25,7 +25,7 @@ import numpy as np
 from mlsysim.core.types import require_dimensionality
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive, validate_range
-from mlsysim.core._rounding import at_most, ceil_count
+from mlsysim.core._rounding import at_most, ceil_count, exceeds
 
 
 CANFD_DATA_FIELD_SIZES = (0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64)
@@ -365,13 +365,13 @@ def calc_watchdog_lease_bound(
     d_clear = clearance_distance.to(ureg.meter)
 
     d_brake = ((v0**2) / (2.0 * a)).to(ureg.meter)
-    if d_clear < d_brake:
+    if exceeds(d_brake, d_clear):
         raise ValueError(
             f"Clearance {d_clear} is insufficient to stop even with zero lease timeout "
             f"(braking distance requires {d_brake})."
         )
 
-    d_drift = d_clear - d_brake
+    d_drift = max(d_clear - d_brake, 0 * d_clear)
     t_total_delay = (d_drift / v0).to(ureg.millisecond)
 
     return {

@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 
 from mlsysim.core.units import ureg
+from mlsysim.core._rounding import at_most
 from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_positive
 
 from ._units import _ensure_unit
@@ -43,7 +44,8 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
     Returns
     -------
     tuple
-        Utilization capped at unity, median queue wait, and p99 queue wait in seconds.
+        Utilization, capped at one, and the median and P99 queue waits in seconds. A queue
+        at or above capacity, up to rounding error, waits forever.
 
     Notes
     -----
@@ -92,7 +94,7 @@ def calc_queue_latency_mmc(arrival_rate_hz, service_rate_hz, num_servers):
 
     # At capacity there is no spare service time to clear a burst.
     capacity = c * mu
-    if lam >= capacity:
+    if at_most(capacity, lam):
         return 1.0, float("inf") * ureg.second, float("inf") * ureg.second
 
     offered = lam / mu

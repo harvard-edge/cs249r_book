@@ -38,7 +38,7 @@ from numbers import Integral
 
 
 from mlsysim.core._optional import import_scipy
-from mlsysim.core._rounding import ceil_count, floor_count
+from mlsysim.core._rounding import at_most, ceil_count, floor_count
 
 def calc_population_stability_index(expected, actual, epsilon=1e-12):
     """Measure drift between two aligned binned distributions.
@@ -1229,7 +1229,7 @@ def calc_cdf_quantile(values, cumulative, fraction):
     3
     """
     for v, c in zip(values, cumulative):
-        if c >= fraction:
+        if at_most(fraction, c):
             return v
     return values[-1]
 

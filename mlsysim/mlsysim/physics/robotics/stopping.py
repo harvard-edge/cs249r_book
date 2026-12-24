@@ -19,7 +19,7 @@ import math
 from mlsysim.core.units import ureg
 from mlsysim.core._validation import validate_nonnegative, validate_positive
 from .actuation import calc_tripwire_contact_force_accumulation
-from mlsysim.core._rounding import ceil_count
+from mlsysim.core._rounding import at_most, ceil_count
 
 
 def calc_safe_stopping_distance(
@@ -592,7 +592,7 @@ def calc_scurve_rest_to_rest_time(distance, max_acceleration, max_jerk):
     # Try a full ramp first. The plateau lasts x - t_j, so x below t_j rules it out.
     t_j = a / j
     x = (-t_j + math.sqrt(t_j**2 + 4 * d / a)) / 2
-    if x >= t_j:
+    if at_most(t_j, x):
         duration = 2 * (x + t_j)
         v_peak = a * x
         plateau = True
@@ -720,7 +720,7 @@ def calc_latch_contact_stopping_profile(
 
     df_dt = (k * v).to(ureg.newton / ureg.second)
     f_cmd = calc_tripwire_contact_force_accumulation(f_trip, k, v, t_resp).to(ureg.newton)
-    if f_cmd >= f_lim:
+    if at_most(f_lim, f_cmd):
         raise ValueError(f"Brake onset force {f_cmd} already exceeds or meets limit {f_lim}")
 
     x_rem = ((f_lim - f_cmd) / k).to(ureg.millimeter)

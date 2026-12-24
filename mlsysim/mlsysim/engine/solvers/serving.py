@@ -1521,7 +1521,8 @@ class TailLatencyModel(ForwardModel):
         return TailLatencyResult(
             p50_latency=Q_(p50_w_ms + service_latency_ms, "ms"),
             p99_latency=Q_(p99_w_ms + service_latency_ms, "ms"),
-            queue_utilization=rho,
+            # The offered load, which passes one when requests outrun the replicas.
+            queue_utilization=arrival_rate_qps * service_latency_ms / 1000 / num_replicas,
             is_stable=is_stable,
             slo_headroom_ratio=slo_headroom_ratio,
         )

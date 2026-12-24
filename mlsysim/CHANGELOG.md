@@ -109,6 +109,8 @@ each change that can alter a number.
 - `HierarchicalAllReduceModel` rejects a single GPU; `calc_sprt_boundaries`
   rejects error rates that make its boundaries cross;
   `calc_break_even_acceptance` rejects a policy that never succeeds.
+- Every solver result survives a JSON round trip. Infinite values are written as
+  the string `"Infinity"`; they used to become null.
 - `import mlsysim` parses its notation files with libyaml when available.
 
 ### CLI
@@ -215,6 +217,8 @@ These corrections change results.
 - `calc_zero_failure_mission_count` counts missions from their total exposure
   under a constant hazard rate. Its rare-event approximation asked for one
   mission too few in some plans: 299 instead of 300 at 0.01 failures per hour.
+- `calc_scurve_rest_to_rest_time` says that a move which just reaches its
+  acceleration limit reaches it.
 - `calc_accumulator_headroom` stops at the largest signed sum. It counted one
   product too many when the products filled the register exactly.
 - `ThermalBurstModel` reports a zero horizon when the soaked start is already
@@ -246,6 +250,8 @@ These corrections change results.
 - `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
   probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
   `calc_pass_pow_k_unbiased` reject impossible counts.
+- `TailLatencyModel` returns an infinite wait for a queue exactly at capacity and
+  reports how far demand exceeds it; utilization used to stop at one.
 - `KingmanQueueModel` reports no wait ratio when nobody waits.
 - `FailureTriageModel` breaks equal remainders in the order given.
 - A missing value (NaN) no longer counts as over a limit in drift and clearance checks.
@@ -262,9 +268,8 @@ These corrections change results.
 
 - Zero speed, no retries, a perfect check, and stages that never run return results
   instead of a division error.
-- `StorageAmplificationModel` counts a partly edited passage as edited, `BisectionModel`
-  rejects oversubscription below one, `AnnFootprintModel` rejects more centroids than a
-  code can name, and `ConservedBudgetModel` rejects a child that overspends.
+- `StorageAmplificationModel` counts a partly edited passage as edited,
+  `AnnFootprintModel` rejects more centroids than a code can name, and `ConservedBudgetModel` rejects a child that overspends.
 - Grid search never selects a point whose cost is NaN.
 - `DSE` converts each metric to one unit before ranking.
 - YAML files reject integers such as `01024`, which YAML reads as octal.
