@@ -26,7 +26,7 @@
     const legend = document.createElement('p');legend.className='incident-legend';legend.textContent='A, B, and C are illustrative frame identities. E contains B and C; E in each retained-copy box denotes a separate copy. A question mark is a pending review; a slash means that copy has expired.';
     const steps = [
       ['Capture a bounded history','Stage 1 of 9 in panel (a): the routine ring buffer holds frame A and pre-trigger frame B while the shaded event window marks what a future incident trigger would capture.'],
-      ['Expire routine A; select pre-trigger B','Stage 2 of 9: older frame A ages out of the bounded ring buffer (marked with a red deletion slash) before the incident trigger fires, so the trigger selects only in-window pre-trigger frame B and cannot recover expired frame A.'],
+      ['Frame A rolls off and the trigger selects B','Stage 2 of 9: frame A rolls off the routine ring buffer before the trigger fires. The trigger selects frame B within the declared pre-trigger window.'],
       ['Collect response C into event E','Stage 3 of 9: post-trigger response frame C arrives in the routine buffer and joins pre-trigger frame B inside the bounded event window E, separating the triggered slice from surrounding routine capture.'],
       ['Retain an incident copy of E','Stage 4 of 9: the left branch of panel (b) creates an incident copy of E (green token) under its declared investigation purpose, retention clock, authorized readers, and redaction policy while B and C still sit in the routine buffer.'],
       ['Let routine B and C roll off','Stage 5 of 9: routine frames B and C age out of the panel (a) ring buffer on their normal overwrite schedule, yet the retained incident copy of E in panel (b) persists intact on its own retention clock.'],
@@ -43,8 +43,7 @@
     function render(i,{stage,details}) {
       current=i;if(!canvas.isConnected){stage.append(readout,canvas);details.append(legend);}
       overlay.replaceChildren();camera();
-      if(i===0)token('A',70,100);if(i<=3)token('B',230,100);if(i>=2&&i<=3)token('C',415,100);
-      if(i===1)token('A',70,100,'#A51C30',true);
+      if(i===0)token('A',95,110);if(i<=3)token('B',230,100);if(i>=2&&i<=3)token('C',415,100);
       if(i>=2&&i<=3)token('E',210,247);
       if(i>=3&&i<7)token('E',48,345,'#1A4D3E');
       if(i===5)token('?',408,345,'#B87333');
@@ -56,7 +55,7 @@
       root.dataset.incidentState=JSON.stringify(state);
       readout.textContent=`Routine buffer: ${state.routine.join(', ')||'event frames rolled off'} · Incident copy: ${state.incidentRetained?'E retained':state.incidentDeleted?'deleted':'not retained yet'} · Training copy: ${state.trainingRetained?'E retained':state.trainingDeleted?'deleted':i===5?'not authorized; review pending':'none'}`;
     }
-    const routes={1:[[70,100],[40,100]],2:[[415,100],[415,192],[210,247]],3:[[340,269],[340,295],[160,295],[160,310]],6:[[520,400],[520,425]],7:[[160,400],[160,425]]};
+    const routes={1:[[95,110],[40,110]],2:[[415,100],[415,192],[210,247]],3:[[340,269],[340,295],[160,295],[160,310]],6:[[520,400],[520,425]],7:[[160,400],[160,425]]};
     function transition({from,to,onFrame}) {
       if(to!==from+1||!routes[to])return;
       if(view.value==='follow'){svg.setAttribute('viewBox','0 0 680 525');svg.setAttribute('width','680');svg.setAttribute('height','525');}
@@ -64,7 +63,7 @@
       const lengths=pts.slice(1).map((p,i)=>Math.hypot(p[0]-pts[i][0],p[1]-pts[i][1])),total=lengths.reduce((a,b)=>a+b,0);
       onFrame(p=>{let d=p*total,j=0;while(j<lengths.length-1&&d>lengths[j]){d-=lengths[j];j++;}const q=lengths[j]?d/lengths[j]:1;g.setAttribute('transform',`translate(${pts[j][0]+q*(pts[j+1][0]-pts[j][0])} ${pts[j][1]+q*(pts[j+1][1]-pts[j][1])})`);});
     }
-    const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:'Which copy survives when routine frames expire?',intro:'Follow frames A, B, and C across the 9 lifecycle stages to see how event window E is retained and expired separately as incident evidence and training data.',scope:'Schematic 9-stage incident evidence and retention lifecycle (ordered events with no prescribed wall-clock duration): routine capture ring buffer holding frames A, B, and C in panel (a), triggered extraction of pre-trigger frame B and response frame C into bounded event window E, and 2 independent purpose-limited retention branches in panel (b) (incident review copy E and explicitly reviewed training copy E, each with separate access controls, redaction rules, and expiration events).',viewControls:viewLabel,steps,render,transition});
+    const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',title:'Which copy survives when routine frames roll off?',intro:'Follow frames A, B, and C across the 9 lifecycle stages to see how event window E is retained and expired separately as incident evidence and training data.',scope:'Schematic 9-stage incident evidence and retention lifecycle (ordered events with no prescribed wall-clock duration): routine capture ring buffer holding frames A, B, and C in panel (a), triggered extraction of pre-trigger frame B and response frame C into bounded event window E, and 2 independent purpose-limited retention branches in panel (b) (incident review copy E and explicitly reviewed training copy E, each with separate access controls, redaction rules, and expiration events).',viewControls:viewLabel,steps,render,transition});
     const destroy=player.destroy;player.destroy=()=>{view.removeEventListener('change',camera);destroy();};return player;
   };
 })();

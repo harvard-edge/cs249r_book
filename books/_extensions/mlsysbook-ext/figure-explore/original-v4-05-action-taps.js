@@ -28,10 +28,10 @@ window.MLSysFigureLessons["original-v4-05-action-taps"]=async(root,context)=>{
  const boxes=[...svg.querySelectorAll('rect')];const by=(x,y)=>boxes.find(e=>+e.getAttribute('x')===x&&+e.getAttribute('y')===y);
  const blocks=[by(28,72),by(152,72),by(364,72),by(528,160),by(528,222)],drivesBox=by(528,72),logBox=by(16,300);
  if(blocks.some(x=>!x))throw Error('Action-tap objects changed');
- const taps=[[131,95],[272,95],[506,95],[594,262]];
- const values=['request +1.0','mapped +0.8','allowed +0.4','measured 0.0'];
+ const taps=[[131,95],[272,95],[499,95],[594,262]];
+ const values=['request +1.0','mapped +0.8','allowed +0.4','0.0 motion, current flows'];
  const log=svg.querySelector('text[x="338"][y="318"]');if(!log)throw Error('Log geometry changed');log.setAttribute('y','310');log.setAttribute('font-size','8.2');
- const cells=[131,272,506,594].map(x=>add('text',{x,y:323,'text-anchor':'middle','font-size':9.2,'font-weight':'700',fill:'#1A202C'},'—'));
+ const cells=[131,272,499,594].map(x=>add('text',{x,y:323,'text-anchor':'middle','font-size':9.2,'font-weight':'700',fill:'#1A202C'},'–'));
  const moving=dot(131,95,'#B87333',5),copy=dot(131,95,'#007A87',4);
  const steps=[
  ['One admitted command, four distinct taps','On the application processor, the policy or operator block prepares a command before any of the 4 taps are written to the hardware-synchronized telemetry log.'],
@@ -39,28 +39,28 @@ window.MLSysFigureLessons["original-v4-05-action-taps"]=async(root,context)=>{
  ['Map the command','Kinematic mapping transforms the request into the joint command interface and logs Tap 2 as a_cmd = +0.8 before crossing the black-channel proposal boundary.'],
  ['Enforce a clamp','On the discrete safety MCU, the 1 kHz permission path applies velocity and barrier limits, clamping +0.8 down to Tap 3 (a_enf = +0.4) and logging the intervention.'],
  ['Apply the admitted command','The admitted command a_enf = +0.4 drives the motor current loops and applies effort to the physical plant, where the latch strike plate resists motion.'],
- ['Measure the stalled plant','Optical joint encoders measure displacement over Δt and log Tap 4 as a_meas = 0.0 because contact stalls the joint even while motor holding torque persists.'],
- ['Keep the full tuple','The synchronized log retains all 4 taps (+1.0, +0.8, +0.4, 0.0): training on +1.0 alone hides the safety clamp, whereas training on 0.0 mistakes a mechanical stall for a stop command.']
+ ['Measure the stalled plant','Tap 4 (a_meas) records motion from joint encoders and motor current from current shunts over Δt. Contact stalls the joint, so motion is 0.0 while the motor draws current to maintain holding torque.'],
+ ['Keep the full tuple','The log retains all 4 taps. The choice of training label determines what the model learns to imitate. Using the raw request (+1.0) as the label teaches the model to repeat a demand the safety MCU clamped. Using motion alone (0.0) treats a stall as a stop command.']
  ].map(([label,description])=>({label,description}));
- const endpoints=[[131,95],[131,95],[272,95],[506,95],[594,180],[594,262],[594,262]];
- const routes={2:[[131,95],[272,95]],3:[[272,95],[506,95]],4:[[506,95],[594,95],[594,180]],5:[[594,180],[594,262]]};
+ const endpoints=[[131,95],[131,95],[272,95],[499,95],[594,180],[594,262],[594,262]];
+ const routes={2:[[131,95],[272,95]],3:[[272,95],[499,95]],4:[[499,95],[594,95],[594,180]],5:[[594,180],[594,262]]};
  const stepReadouts=[
-  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [—, —, —, —] · Active block: Policy or operator (Application processor).',
-  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, —, —, —] · Tap 1 (Asked) recorded in user space; no actuation authority.',
-  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, —, —] · Tap 2 (Mapped) recorded after inverse-kinematics retargeting.',
-  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, —] · Tap 3 (Allowed) recorded on 1 kHz safety MCU after clamping +0.8 → +0.4.',
-  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, —] · Admitted +0.4 delivered to drives and plant against latch contact.',
-  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, 0.0] · Tap 4 (Done) logs 0.0 encoder motion while holding torque persists.',
-  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, 0.0] · Complete PTP-synchronized record preserves intervention and stall attribution.'
+  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [–, –, –, –] · Active block: Policy or operator (Application processor).',
+  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, –, –, –] · Tap 1 (Asked) recorded in user space; no actuation authority.',
+  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, –, –] · Tap 2 (Mapped) recorded after inverse-kinematics retargeting.',
+  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, –] · Tap 3 (Allowed) recorded on 1 kHz safety MCU after clamping +0.8 → +0.4.',
+  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, –] · Admitted +0.4 delivered to drives and plant against latch contact.',
+  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, (0.0 motion, holding current)] · At Tap 4 (Done), the encoders detect no motion while the shunts detect motor current.',
+  'Log tuple [a_req, a_cmd, a_enf, a_meas] = [+1.0, +0.8, +0.4, (0.0 motion, holding current)] · Complete PTP-synchronized record preserves intervention and stall attribution.'
  ];
  function frame(i,p=1){
-  const known=[i>=1,i>=2,i>=3,i>=5];cells.forEach((el,j)=>{el.textContent=known[j]?values[j]:'—';el.setAttribute('fill',i===6?'#007A87':'#1A202C');});
+  const known=[i>=1,i>=2,i>=3,i>=5];cells.forEach((el,j)=>{el.textContent=known[j]?values[j]:'–';el.setAttribute('fill',i===6?'#007A87':'#1A202C');});
   blocks.forEach(el=>el.classList.remove('v4b-active'));if(drivesBox)drivesBox.classList.toggle('v4b-active',i===4);const b=[0,0,1,2,3,4,4][i];blocks[b].classList.add('v4b-active');
   if(logBox){logBox.classList.toggle('v4b-active',i===6);logBox.setAttribute('stroke',i===6?'#007A87':'#4A5568');}
   moving.setAttribute('cx',endpoints[i][0]);moving.setAttribute('cy',endpoints[i][1]);copy.style.display='none';
-  root.dataset.tapStep=String(i);root.dataset.logged=known.map((v,j)=>v?j+1:null).filter(Boolean).join(',');root.dataset.request='1';root.dataset.mapped='0.8';root.dataset.enforced='0.4';root.dataset.measured=i>=5?'0':'pending';
+  root.dataset.tapStep=String(i);root.dataset.logged=known.map((v,j)=>v?j+1:null).filter(Boolean).join(',');root.dataset.request='1';root.dataset.mapped='0.8';root.dataset.enforced='0.4';root.dataset.measured=i>=5?'0':'pending';root.dataset.current=i>=5?'holding':'pending';
   readout.textContent=stepReadouts[i];
-  equation.textContent='Declared normalized toy: request +1.0 → mapping +0.8 → clamp +0.4 → measured motion 0.0. These are interface values, not a physical unit conversion.';
+  equation.textContent='Normalized example: request +1.0 → mapping +0.8 → clamp +0.4 → motion 0.0 with holding current. The arrows show the sequence of events and do not represent unit conversions.';
  }
  function render(i,{stage,details}){root.dataset.lessonCommittedIndex=String(i);mount(stage,details);frame(i);follow(...endpoints[i]);}
  function transition({from,to,onFrame}){if(to!==from+1)return;const r=routes[to];const tap=to===1?0:to===2?1:to===3?2:to===5?3:null;
@@ -68,6 +68,6 @@ window.MLSysFigureLessons["original-v4-05-action-taps"]=async(root,context)=>{
    root.dataset.animationProgress=String(p);});
  }
 
- const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',intro:'Follow one command across 4 telemetry taps as mapping scales +1.0 to +0.8, the 1 kHz permission path clamps +0.4, and contact yields 0.0 motion.',title:"Why keep Asked, Mapped, Allowed, and Done?",scope:"Four-stream action tap tuple (a_req, a_cmd, a_enf, a_meas) across the unprivileged Linux application processor and the 1 kHz discrete safety MCU over a black-channel link. Normalized scalar values (+1.0 request, +0.8 mapped, +0.4 clamped, 0.0 measured velocity against a latch) illustrate causal stage order rather than a physical unit conversion.",steps,render,transition});
+ const player=window.MLSysOriginalPlayer.create({root,outer:context.outer,layout:'compact',intro:'Follow one command across 4 telemetry taps as mapping scales +1.0 to +0.8, the 1 kHz permission path clamps the command to +0.4, and contact stalls the joint while motor current continues to flow.',title:"Why keep Asked, Mapped, Allowed, and Done?",scope:"Four-stream action tap tuple (a_req, a_cmd, a_enf, a_meas) across the unprivileged Linux application processor and the 1 kHz discrete safety MCU over a black-channel link. The example uses normalized values for the request (+1.0), mapped command (+0.8), clamped command (+0.4), and measured velocity (0.0). Tap 4 also records motor current, which persists as the joint stalls against the latch.",steps,render,transition});
  const destroy=player.destroy;player.destroy=()=>{disposed=true;cameraResize?.disconnect();cancelAnimationFrame(resizeFrame);destroy();};return player;
 };})();
