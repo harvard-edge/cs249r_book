@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 from ....core.types import Quantity
 from ..base import BaseScenario
+from mlsysim.core._rounding import at_most
 
 
 class VlaEvaluationScenario(BaseScenario):
@@ -149,7 +150,7 @@ class RateTargetScenario(BaseScenario):
         feasibility check.
 
         Equation: ``return evaluation.result.t_total <= period``."""
-        return self.evaluation.result.t_total <= self.period
+        return at_most(self.evaluation.result.t_total, self.period)
 
     @property
     def slack(self) -> Quantity:

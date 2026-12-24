@@ -50,5 +50,6 @@ def at_most(value, limit) -> bool:
     """
     if hasattr(limit, "units"):
         value, limit = value.to(limit.units).magnitude, limit.magnitude
-    slack = _ULPS * sys.float_info.epsilon * max(abs(value), abs(limit)) if math.isfinite(limit) else 0.0
+    size = max(abs(value), abs(limit))
+    slack = _ULPS * sys.float_info.epsilon * size if math.isfinite(size) else 0.0
     return bool(value <= limit + slack)

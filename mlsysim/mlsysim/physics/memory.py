@@ -6,7 +6,7 @@ import math
 
 from mlsysim.core.types import require_unit_families
 from mlsysim.core.units import ureg, MB, BYTES_FP32
-from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
+from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive, validate_range
 
 from ._units import _ensure_unit
 
@@ -582,7 +582,7 @@ def calc_capped_exponential_scale(mean_tokens, max_tokens):
     return max_tokens / (0.5 * (lo + hi))
 
 
-def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_tokens=16):
+def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_tokens=16, fixed_tokens=0):
     """Estimate page allocation under a capped exponential request model.
 
     Parameters
@@ -593,6 +593,9 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
         Positive cap on resident tokens per request.
     page_size_tokens : int, optional
         Positive tokens per page; default 16.
+    fixed_tokens : int, optional
+        Tokens that every request holds, such as a reply of one length; default zero.
+        Only the rest of the request varies.
 
     Returns
     -------
@@ -604,7 +607,8 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     -----
     Equation: E[pages] = ``sum(exp(-j*p/mu)``, j=0..K-1) = ``(1-r**K)/(1-r)``, with
     r=exp(-p/mu), K=ceil(S_max/p). Allocation is ``p*E``[pages], and waste is
-    1-mean/allocation.
+    1-mean/allocation. With F fixed tokens, the exponential describes the rest of the
+    request, and a page that starts before token F is always allocated.
 
     Assumptions: Resident length is min(X, S_max), with an exponential X calibrated only
     to the supplied capped mean. At the fixed-length limit, allocate ``ceil(S_max/p)*p``
@@ -628,14 +632,21 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     True
     """
     validate_at_least(page_size_tokens, 1, "page_size_tokens")
-    mu = calc_capped_exponential_scale(mean_request_tokens, max_seq_len)
+    validate_range(fixed_tokens, 0, mean_request_tokens, "fixed_tokens")
     max_blocks = math.ceil(max_seq_len / page_size_tokens)
-    if math.isinf(mu):
-        expected_blocks = float(max_blocks)
+    sure_blocks = math.ceil(fixed_tokens / page_size_tokens)
+    if mean_request_tokens == fixed_tokens:
+        expected_blocks = float(sure_blocks)
     else:
-        s = page_size_tokens / mu
-        # expm1 keeps the geometric series accurate when p << mu (r close to 1).
-        expected_blocks = math.expm1(-max_blocks * s) / math.expm1(-s)
+        mu = calc_capped_exponential_scale(mean_request_tokens - fixed_tokens, max_seq_len - fixed_tokens)
+        if math.isinf(mu):
+            expected_blocks = float(max_blocks)
+        else:
+            s = page_size_tokens / mu
+            # The first uncertain page is used when the varying part reaches past the sure pages.
+            reach = math.exp(-(sure_blocks * page_size_tokens - fixed_tokens) / mu)
+            # expm1 keeps the geometric series accurate when p << mu (r close to 1).
+            expected_blocks = sure_blocks + reach * math.expm1(-(max_blocks - sure_blocks) * s) / math.expm1(-s)
     allocated_tokens = page_size_tokens * expected_blocks
     internal_frag = max(0.0, 1.0 - mean_request_tokens / allocated_tokens)
     return allocated_tokens, internal_frag

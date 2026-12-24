@@ -13,7 +13,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from ...datasets.types import DatasetProfile
 from .base import BaseScenario
-from mlsysim.core._rounding import ceil_count, floor_count
+from mlsysim.core._rounding import at_most, ceil_count, floor_count
 
 
 class DecodeScenario(BaseScenario):
@@ -3131,7 +3131,7 @@ class EmbeddingTableScenario(BaseScenario):
 
         Equation: The required capacity share is at most one.
         """
-        return self.total_bytes <= self.hardware.memory.capacity
+        return at_most(self.total_bytes, self.hardware.memory.capacity)
 
 
 class EmbeddingGatherScenario(BaseScenario):

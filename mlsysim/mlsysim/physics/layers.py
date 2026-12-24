@@ -1,11 +1,17 @@
-"""Layer-level counting laws for neural network architectures (added 2026-10-20).
+"""How does the design of a layer change what a network sees and how much work it does?
 
-Weight, multiply-add, and byte counts for one layer are products of its
-dimensions and live on the calculation scenarios (``engine/scenario_types.py``:
-``DenseLayerScenario``, ``ConvLayerScenario``, ``RecurrentStepScenario``).
-This module holds the few laws those counts compose with: how a stack of
-convolutions widens its view, how a depthwise separable factoring shrinks a
-convolution, and how a product of per-layer gradient gains decays with depth.
+Start with ``calc_receptive_field``. It traces an output back to the pixels that can affect it.
+A stack of 5 stride-one convolutions with kernels 3 pixels wide spans 11 input pixels along
+each axis. ``calc_layers_for_receptive_field`` works backward from a desired span.
+
+A wider view costs arithmetic. Use ``calc_separable_cost_fraction`` to see how much work remains
+when a layer filters each channel separately before mixing channels. For a whole network,
+``calc_resnet_bottleneck_macs`` counts multiply-adds as the image shrinks and channels widen.
+``calc_gradient_product`` follows a different consequence of depth, the change in a gradient
+as it travels back through successive layers.
+
+For individual layer dimensions and byte counts, see ``DenseLayerScenario``,
+``ConvLayerScenario`` and ``RecurrentStepScenario`` in ``engine/scenario_types.py``.
 """
 
 import math
@@ -13,6 +19,9 @@ import math
 
 def calc_receptive_field(layers: int, kernel: int) -> int:
     """Calculate receptive-field width for stride-one convolutions.
+
+    Neighboring outputs look at overlapping patches of input. Moving over by a pixel adds just a
+    strip of new pixels, so each layer extends the span by the kernel width minus one.
 
     Parameters
     ----------
@@ -50,6 +59,9 @@ def calc_receptive_field(layers: int, kernel: int) -> int:
 def calc_layers_for_receptive_field(field: int, kernel: int) -> int:
     """Find the layer count needed to reach a receptive-field width.
 
+    The output already covers its own position before any layer runs. Only the remaining span
+    needs to be covered, and even a partly needed layer must run in full.
+
     Parameters
     ----------
     field : int
@@ -85,6 +97,10 @@ def calc_layers_for_receptive_field(field: int, kernel: int) -> int:
 def calc_separable_cost_fraction(kernel: int, out_channels: int) -> float:
     """Compare depthwise-separable and dense convolution work.
 
+    A dense filter repeats spatial work for every output channel. A depthwise filter does that
+    work once per input channel. The remaining pointwise operation mixes channels at each pixel
+    without looking at neighboring pixels.
+
     Parameters
     ----------
     kernel : int
@@ -108,7 +124,8 @@ def calc_separable_cost_fraction(kernel: int, out_channels: int) -> float:
 
     References
     ----------
-    Derivation: Divide ``K**2`` C_in + C_in C_out by the dense cost ``K**2`` C_in C_out. This is the counting argument used for depthwise-separable convolutions.
+    Derivation: Divide ``K**2`` C_in + C_in C_out by the dense cost ``K**2`` C_in C_out. This is the
+    counting argument used for depthwise-separable convolutions.
 
     Examples
     --------
@@ -120,6 +137,9 @@ def calc_separable_cost_fraction(kernel: int, out_channels: int) -> float:
 
 def calc_gradient_product(gain: float, depth: int) -> float:
     """Multiply equal gradient gains through a plain layer stack.
+
+    Each layer scales the gradient it receives from the next. Even a slight loss at each layer
+    compounds with depth, while a skip connection can carry a gradient around those losses.
 
     Parameters
     ----------
@@ -161,6 +181,10 @@ def calc_resnet_bottleneck_macs(
 ) -> dict:
     """Count convolution and classifier MACs in a bottleneck ResNet.
 
+    Each output pixel needs a dot product for every output channel. Moving the stride to the
+    spatial filter leaves the first channel reduction working on the larger image, so it
+    performs more multiply-adds.
+
     Parameters
     ----------
     stages : sequence of tuple of int, optional
@@ -190,13 +214,12 @@ def calc_resnet_bottleneck_macs(
     Excludes: Bias, batch normalization, pooling, nonlinearities, and residual-add
     operations.
 
-    The original bottleneck places a downsampling stride in its first 1-by-1 convolution.
-    Moving that stride to the 3-by-3 convolution retains more first-projection work, so the
-    two variants need not have identical MAC counts.
-
     References
     ----------
-    Derivation: Enumerate the stem, three convolutions per bottleneck, stage-entry projection, and classifier; multiply each output element by its convolution reduction length. The architecture follows He et al. (2016), "Deep Residual Learning for Image Recognition," Table 1. https://arxiv.org/abs/1512.03385
+    Derivation: Enumerate the stem, three convolutions per bottleneck, stage-entry projection, and
+    classifier; multiply each output element by its convolution reduction length. The architecture
+    follows He et al. (2016), "Deep Residual Learning for Image Recognition," Table 1.
+    https://arxiv.org/abs/1512.03385
 
     Examples
     --------
@@ -212,7 +235,8 @@ def calc_resnet_bottleneck_macs(
     macs = {"7x7": 0, "3x3": 0, "1x1": 0, "fc": 0}
     h, m = conv(input_size, 3, 64, 7, 2)
     macs["7x7"] += m
-    h //= 2  # 3x3/2 max pool
+    # Pooling shrinks the next feature map without adding convolution work.
+    h //= 2
     cin = 64
     for i, (width, blocks) in enumerate(stages):
         for b in range(blocks):
@@ -223,6 +247,7 @@ def calc_resnet_bottleneck_macs(
             macs["3x3"] += m
             _, m = conv(h2, width, 4 * width, 1, 1)
             macs["1x1"] += m
+            # The shortcut must match the new stage width and spatial resolution.
             if b == 0:
                 _, m = conv(h, cin, 4 * width, 1, s)
                 macs["1x1"] += m

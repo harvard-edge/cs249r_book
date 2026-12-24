@@ -66,6 +66,7 @@ from ...hardware.types import HardwareNode
 from ...systems.types import Fleet
 from ...core.exceptions import OOMError, SLAViolation
 from ..evaluation import SystemEvaluation, EvaluationLevel, _distributed_memory_level
+from mlsysim.core._rounding import at_most
 
 
 class Scenario(BaseScenario):
@@ -249,7 +250,7 @@ class Scenario(BaseScenario):
 
         profile_scope = "training_step" if self.is_distributed else "forward_pass"
         if self.target_scope in ("profile", profile_scope):
-            meets_latency = self.sla_latency is None or actual_latency <= self.sla_latency
+            meets_latency = self.sla_latency is None or at_most(actual_latency, self.sla_latency)
             p_status = "PASS" if mem_feasible and meets_latency else "FAIL"
             p_summary = f"Latency: {actual_latency:.2f~P} (Target: {self.sla_latency or 'N/A'})"
         else:

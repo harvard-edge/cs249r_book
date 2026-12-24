@@ -409,3 +409,52 @@ def test_rare_requests_keep_requests_and_energy_consistent():
     x = calculate_lifecycle(horizon=Q_("1 h"), training_it_energy=Q_("0 kWh"), inference_it_energy_per_request=Q_("1 kWh/count"),
                             requests_per_time=Q_("0.4 count/h"), pue=1.0, carbon_intensity=Q_("1 kg/kWh"))
     assert x.inference_requests == pytest.approx(x.inference_facility_energy.m_as("kWh"))
+
+
+def test_page_count_with_a_fixed_reply():
+    """Average the pages of simulated requests whose replies are all 130 tokens."""
+    import math
+    import random
+    from mlsysim import Hardware, Models
+    from mlsysim.physics.memory import calc_capped_exponential_scale, calc_expected_paged_kv_tokens
+    from mlsysim.solvers import ServingCapacityModel
+
+    rng, reply, cap, page = random.Random(3), 130, 1024, 16
+    for mean in (133, 400):
+        scale = calc_capped_exponential_scale(mean - reply, cap - reply)
+        pages = [math.ceil((reply + min(cap - reply, rng.expovariate(1 / scale))) / page) for _ in range(200_000)]
+        allocated, _ = calc_expected_paged_kv_tokens(mean, cap, page, fixed_tokens=reply)
+        assert allocated == pytest.approx(page * sum(pages) / len(pages), rel=0.005)
+    assert calc_expected_paged_kv_tokens(reply, cap, page, fixed_tokens=reply)[0] == 144
+
+    # Every reply needs nine pages, so no batch may need more than memory holds.
+    model, gpu = Models.Language.Llama3_8B, Hardware.Cloud.L4
+    plan = ServingCapacityModel().solve(model, gpu, qps=1, target_p99_latency_ms=30_000, max_seq_len=cap,
+                                        mean_request_tokens=133, output_tokens=reply, max_batch_size=1024)
+    replies = plan.active_batch_size * model.get_kv_cache_size(seq_len=144, batch_size=1, precision="fp16")
+    assert model.size_in_bytes("fp16") + replies <= gpu.memory.capacity
+
+
+def test_ties_count_as_ties():
+    from mlsysim.core._rounding import at_most
+    from mlsysim.core.units import Q_
+    from mlsysim.physics.agents import calc_first_horizon_below
+    from mlsysim.physics.coordination import calc_earliest_schedule
+    from mlsysim.physics.robotics.control import calc_phase_lag_total
+    from mlsysim.solvers import JerkLimitedStopModel, StoppingBudgetModel, TractionLossModel
+
+    assert not at_most(float("inf"), 1.0) and at_most(1.0, float("inf"))
+    assert calc_first_horizon_below(0.7, 0.49) == 3  # 0.7 ** 2 equals 0.49, so it is not below it
+    for delay in ("1.9 ms", "1900 us", "0.0019 s"):
+        lag = calc_phase_lag_total(Q_("10 Hz"), Q_("2 ms"), Q_(delay), phase_allowance=Q_("10.44 deg"))
+        assert lag["within_allowance"]
+    # Braking at exactly the traction limit is still within it.
+    limit = TractionLossModel().solve(0.8, 0.23, Q_("1 m/s**2")).traction_ceiling
+    assert TractionLossModel().solve(0.8, 0.23, limit).premise_holds
+    # Parents may come from a generator.
+    assert calc_earliest_schedule({"a": 2, "b": 3}, {"b": iter(["a"])})[1]["b"] == 5
+    # Below the speed that reaches full deceleration, both stopping models give one ramp delay.
+    v, a, j = Q_("0.25 m/s"), Q_("2 m/s**2"), Q_("4 m/s**3")
+    budget = StoppingBudgetModel().solve(v, Q_("100 ms"), a, jerk=j)
+    assert budget.ramp_delay.m_as("ms") == pytest.approx(187.5)
+    assert JerkLimitedStopModel().solve(v, a, j).ramp_delay.m_as("ms") == pytest.approx(187.5)

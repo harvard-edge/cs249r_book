@@ -179,12 +179,13 @@ def calc_earliest_schedule(durations, predecessors):
     ({'read': 0, 'write': 2}, {'read': 2, 'write': 5})
     """
     start, finish = {}, {}
+    parents = {n: tuple(predecessors.get(n, ())) for n in durations}
     try:
-        order = list(TopologicalSorter({n: predecessors.get(n, ()) for n in durations}).static_order())
+        order = list(TopologicalSorter(parents).static_order())
     except CycleError as error:
         raise ValueError(f"dependency graph has a cycle through {error.args[1][0]!r}") from None
     for node in order:
-        ready = max((finish[p] for p in predecessors.get(node, ())), default=0 * durations[node])
+        ready = max((finish[p] for p in parents[node]), default=0 * durations[node])
         start[node] = ready
         finish[node] = ready + durations[node]
     return {n: start[n] for n in durations}, {n: finish[n] for n in durations}

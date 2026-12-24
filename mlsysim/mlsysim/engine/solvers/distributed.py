@@ -903,15 +903,16 @@ class TopologyModel(ForwardModel):
         Notes
         -----
         Equation: effective bandwidth is ``link_bandwidth * min(beta, 1) / oversubscription``;
-        the reported bisection bandwidth multiplies it by ``num_nodes / 2``.
+        the bisection bandwidth is ``link_bandwidth * beta * (num_nodes / 2) / oversubscription``.
         Beta is the number of links that an even split cuts, divided by the ``N/2``
         links of a full fat-tree. A ring's split cuts 2 links, so beta is ``4/N``. A
         three-dimensional torus's cuts ``2*N**(2/3)``, so beta is ``4*N**(-1/3)``.
         A small torus can cut more links than the fat-tree (beta above 1), but one
         node pair still gets at most the link rate.
         Assumptions: positive node count and oversubscription, homogeneous links,
-        and an aggregate bisection approximation. Other supported topologies use
-        class-level beta and hop conventions; unknown names fall back to beta one.
+        and an even number of nodes per side. For an odd side the torus figure is
+        low, because no flat cut splits an odd cube in half. Other topologies use
+        class-level beta and hop conventions.
         Excludes: routing simulation and packet contention.
 
         References

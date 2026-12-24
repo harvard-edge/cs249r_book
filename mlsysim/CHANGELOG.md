@@ -22,9 +22,7 @@ Release body. Omit any section that has no entries for a given release.
     ### Python API
     ### Documentation
     ### Packaging & Dependencies
-    - `mlsysim --version` prints the version, and `optimize` names its objective and unit.
-
-### Bug Fixes
+    ### Bug Fixes
     ### Internal
 
     ### Breaking Changes    (only if present)
@@ -97,6 +95,7 @@ Release body. Omit any section that has no entries for a given release.
 
 ### CLI
 
+- `mlsysim --version` prints the version, and `optimize` names its objective and unit.
 - `optimize placement` tries every registered grid (it tried three), accepts
   `--region`, and bills energy at the utilization the job reaches, as `eval` does.
 - `optimize parallelism` prices communication the way `eval` does, without
@@ -193,6 +192,11 @@ These corrections change results:
 - A task that uses its whole deadline, distance, or memory now fits in every unit.
   0.1 ms + 0.2 ms against 0.3 ms used to miss the deadline, and the same case in
   microseconds met it.
+- `ServingCapacityModel` counts the memory pages of a fixed-length reply in full when
+  prompts vary. It could admit slightly more requests than memory holds.
+- `StoppingBudgetModel` reports the right ramp delay when the robot stops before it
+  reaches full deceleration.
+- `calc_first_horizon_below` no longer returns the step that only equals the threshold.
 - `calc_earliest_schedule` handles long dependency chains given in any order.
 - `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
   sweep labels name the quantization group size.

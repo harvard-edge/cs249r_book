@@ -15,7 +15,7 @@ from ...physics.memory import FLASH_ATTENTION_ROW_STATISTICS
 from ...physics.layers import calc_separable_cost_fraction as _separable_fraction
 from .base import BaseScenario
 from .optimization import SelfContainedReplicaScenario
-from mlsysim.core._rounding import floor_count
+from mlsysim.core._rounding import at_most, floor_count
 
 
 class TrainingRunScenario(BaseScenario):
@@ -3106,7 +3106,7 @@ class TrainingStateFitScenario(BaseScenario):
         """Whether parameter state alone fits the selected device; false if no hardware is supplied.
 
         Equation: ``hardware is not None and total <= hardware.memory.capacity``."""
-        return self.hardware is not None and self.total <= self.hardware.memory.capacity
+        return self.hardware is not None and at_most(self.total, self.hardware.memory.capacity)
 
     @property
     def capacity_share(self) -> float:

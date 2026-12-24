@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from ....core.types import Quantity
 from ....core.units import Q_
 from ..base import BaseScenario
-from mlsysim.core._rounding import ceil_count
+from mlsysim.core._rounding import at_most, ceil_count
 
 
 class CorrelatedLogScenario(BaseScenario):
@@ -1102,7 +1102,7 @@ class ScenarioTableCoverageScenario(BaseScenario):
         """
         if speed != self.demonstrated_speed:
             return False
-        return abs(offset) <= self.logged_offset or any(offset == a for a in self.added_offsets)
+        return at_most(abs(offset), self.logged_offset) or any(offset == a for a in self.added_offsets)
 
     @property
     def supported(self) -> int:

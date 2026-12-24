@@ -163,7 +163,7 @@ class StoppingBudgetModel(ForwardModel):
         if jerk is not None:
             out.update(jerk=jerk, jerk_ramp_travel=ramp, stop_time=stop_time, scurve_travel=(braking + ramp).to(m),
                        jerk_plateau_speed=(deceleration ** 2 / jerk).to(m / ureg.second),
-                       ramp_delay=(deceleration / (2 * jerk)).to(ureg.millisecond))
+                       ramp_delay=(ramp / speed).to(ureg.millisecond))
         if tracking_bound is not None:
             out["tracking_inset"] = inset
         if approach_speed is not None:
@@ -284,7 +284,7 @@ class TractionLossModel(ForwardModel):
             braking_distance_ratio=mu_before / mu_after,
             traction_ceiling=calc_traction_deceleration_limit(mu_after, drive_load_share),
             required_friction=required,
-            premise_holds=mu_after >= required,
+            premise_holds=at_most(required, mu_after),
         )
 
 
@@ -515,7 +515,7 @@ True
             onset_margin_normalized=_ratio(onset_margin, onset_bound),
             distance_margin_normalized=_ratio(distance_margin, travel_bound),
             rest_time=(onset + stop_time).to(ms), rest_time_bound=(onset_bound + stop_time).to(ms),
-            passes=onset_margin.magnitude >= 0 and distance_margin.magnitude >= 0,
+            passes=at_most(onset, onset_bound) and at_most(travel, travel_bound),
         )
 
 

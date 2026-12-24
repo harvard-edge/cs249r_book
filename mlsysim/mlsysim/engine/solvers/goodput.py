@@ -1,7 +1,8 @@
-"""Fleet goodput solvers: ML productivity goodput and runtime goodput.
+"""How much of the accelerator time a fleet offers turns into useful training?
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). Added 2026-10-20.
+Start with GoodputModel. It follows time from the scheduler to the job and then to the
+work the job keeps. Use RuntimeGoodputModel to estimate the middle factor from the
+pauses and interruptions that occur while the job holds its devices.
 """
 
 from __future__ import annotations
@@ -16,20 +17,26 @@ from .reliability import CheckpointIntervalModel
 
 
 class GoodputModel(ForwardModel):
-    """
-    ML productivity goodput: the share of offered capacity-time that becomes
-    ideal-rate work, ``MPG = S x R x P``.
+    """The fraction of a fleet's ideal work that it delivers.
 
-    Scheduling goodput ``S`` is held over offered capacity-time, runtime
-    goodput ``R`` retained over held time, and program goodput ``P`` ideal over
-    retained time. Each factor divides by what the previous one passed, so the
-    factors multiply and every lost interval is charged once, at the first
-    boundary it fails: ``1 = (1 - S) + S(1 - R) + SR(1 - P) + SRP``. One point
-    of a factor is worth the product of the other two, and a lever that lifts a
-    factor to its ceiling multiplies MPG by the ceiling's ratio. A useful
-    accelerator-hour costs the offered rate divided by MPG.
+    **Follow the time.** Scheduling goodput (S) is the fraction of offered time that jobs
+    hold. Runtime goodput (R) is the fraction of held time spent on steps whose results
+    survive. Program goodput (P) compares the ideal time for those steps with the time they
+    took. Each fraction applies to what survived the preceding stage. Their product is ML
+    productivity goodput (MPG).
+
+    **A worked case.** Jobs hold 80% of offered time and keep steps from 90% of that time.
+    Runtime losses therefore consume 8% of offered time. At 75% program goodput the fleet
+    delivers 54% of its ideal work. A useful accelerator-hour costs 1.85 times the offered
+    hourly rate.
+
+    **Where to improve.** The gain from a percentage point at any stage depends on how much
+    survives the other stages. Each proposed ceiling changes one factor alone. If packing
+    more jobs onto the fleet slows their input reads, update both scheduling and runtime
+    before comparing costs.
 
     Literature Source:
+
     1. Wongpanich et al. (2025), "Machine Learning Fleet Efficiency: Analyzing
        and Optimizing Large-Scale Google TPU Systems with ML Productivity Goodput."
     """
@@ -51,7 +58,7 @@ class GoodputModel(ForwardModel):
             Program fraction P in (0, 1], measured over retained runtime.
         ceilings : dict of str to float, optional
             Proposed fractions in (0, 1] keyed by ``S``, ``R``, or ``P``; each change
-            is evaluated alone with the other factors held fixed.
+            is evaluated alone with the other factors unchanged.
         device_hour_rate : Quantity, optional
             Nonnegative price per offered device-hour, convertible to USD/hour.
 
@@ -89,6 +96,7 @@ class GoodputModel(ForwardModel):
         """
         f = {"S": scheduling, "R": runtime, "P": program}
         mpg = scheduling * runtime * program
+        # Dividing out a factor leaves the share that survives the other stages.
         point = {k: mpg / v for k, v in f.items()}
         ceilings = ceilings or {}
         ratio = {k: c / f[k] for k, c in ceilings.items()}
@@ -115,25 +123,28 @@ class GoodputModel(ForwardModel):
 
 
 class RuntimeGoodputModel(ForwardModel):
-    """
-    Runtime goodput of one job: the share of its held time spent on retained steps.
+    """The share of a job's time on its devices that goes to steps it keeps.
 
-    The loss is the sum of five owners' terms on one denominator, held time
-    (first order; each term is small):
+    The job pays startup once per allocation. A short allocation spreads that cost over
+    fewer steps. Waiting for input also consumes held time even when every device sits idle.
 
-    - startup: restart, checkpoint load, and warmup once per held window;
-    - input waits: complete allocations stalled on the input pipeline;
-    - checkpoint waste at the Young-Daly interval, write share plus rework;
-    - recovery: the four-term cold-restart budget over the failure interval
-      (rework is already counted in the checkpoint term);
-    - forced preemption: rate times (work since the last save + startup).
+    **Interruptions.** CheckpointIntervalModel counts writes and steps repeated after
+    failures. Recovery adds the time to detect a failure and start again. When the scheduler
+    takes the devices back, the job loses the supplied amount of work and pays startup
+    again. The scheduler already knows it stopped the job, so this restart skips detection.
 
-    Reuses ``CheckpointIntervalModel`` for the checkpoint term and the
-    recovery profile's ``cold_restart_time`` for recovery, startup, and the
-    preemption relaunch (the same source as ``RecoveryBudgetModel`` and
-    ``PreemptionTaxModel``).
+    **A worked case.** With the default recovery profile in
+    ``Systems.Reliability.Recovery``, a 1 GB checkpoint takes 5.00 minutes to start from and
+    6.00 minutes to recover from a failure, including detection. For a 24-hour allocation
+    and a 100-hour mean time between failures, runtime goodput reaches 99.53% with no input
+    waits or preemptions.
+
+    **Limits.** The model adds small losses. Overlapping pauses can charge the same time
+    twice. The suggested save interval that includes preemptions is a separate comparison.
+    Only failures set the interval used for goodput.
 
     Literature Source:
+
     1. Young (1974); Daly (2006), optimal checkpoint interval.
     2. Wongpanich et al. (2025), runtime goodput.
     """
@@ -171,12 +182,12 @@ class RuntimeGoodputModel(ForwardModel):
 
         See Also
         --------
-        mlsysim.engine.solvers.reliability.CheckpointIntervalModel.solve : Checkpoint waste accounting.
+        mlsysim.engine.solvers.reliability.CheckpointIntervalModel.solve : Checkpoint waste.
 
         Notes
         -----
         Equation: loss = startup/window + input_wait + checkpoint_waste
-        + recovery_time/mtbf + ``preemption_rate*(lost_work`` + startup).
+        + recovery_time/mtbf + ``preemption_rate*(lost_work + startup)``.
         The effective interruption interval is 1/(1/mtbf + preemption_rate).
 
         Assumptions: terms are small, disjoint first-order charges. The checkpoint
@@ -213,6 +224,8 @@ class RuntimeGoodputModel(ForwardModel):
         preempt = (lost_work + startup).to(ureg.minute)
         preempt_share = (preemption_rate * preempt).to("").magnitude
         loss = startup_share + input_wait + ckpt.waste + recovery_share + preempt_share
+        # Add event rates for the alternative schedule. The loss above already
+        # charges preemptions for the work the scheduler discards.
         interrupt = (1 / (1 / mtbf + preemption_rate)).to(ureg.hour)
         interrupt_ckpt = CheckpointIntervalModel().solve(write_time, interrupt)
         return RuntimeGoodputResult(

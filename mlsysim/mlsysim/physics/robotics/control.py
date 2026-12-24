@@ -449,7 +449,7 @@ def calc_phase_lag_total(
                 "tau_allowed": tau_allowed,
                 "tau_margin": (tau_allowed - tau_total).to(ureg.millisecond),
                 "f_crossover_max": f_max,
-                "within_allowance": bool(tau_total <= tau_allowed),
+                "within_allowance": at_most(tau_total, tau_allowed),
             }
         )
 
@@ -666,7 +666,7 @@ def calc_canfd_bus_utilization(
         "t_total_tx": t_total_tx,
         "n_frames": n_frames,
         "utilization": float(rho),
-        "is_schedulable": bool(rho <= 1.0),
+        "is_schedulable": at_most(rho, 1.0),
         **frame,
     }
 
@@ -754,7 +754,7 @@ def calc_ethercat_cycle_time(
         "t_cycle_total": t_total.to(ureg.microsecond),
         "t_margin": t_margin.to(ureg.microsecond),
         "utilization": float(rho),
-        "is_schedulable": bool(rho <= 1.0),
+        "is_schedulable": at_most(rho, 1.0),
     }
 
 

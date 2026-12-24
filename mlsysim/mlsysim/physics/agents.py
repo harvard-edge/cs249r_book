@@ -8,7 +8,7 @@ import sys
 import numpy as np
 
 from mlsysim.core._validation import validate_at_least, validate_count, validate_nonnegative, validate_range
-from mlsysim.core._rounding import floor_count
+from mlsysim.core._rounding import at_most, floor_count
 
 
 def calc_kv_cache_bytes_per_token(
@@ -220,9 +220,10 @@ def calc_first_horizon_below(step_success: float, threshold: float) -> int:
     if not (0.0 < threshold < 1.0):
         raise ValueError(f"threshold must be in (0, 1), got {threshold}")
     n = max(1, math.floor(math.log(threshold) / math.log(step_success)) + 1)
-    while n > 1 and step_success ** (n - 1) < threshold:
+    # A tie is not below the threshold: 0.7**2 and 0.49 are the same number.
+    while n > 1 and not at_most(threshold, step_success ** (n - 1)):
         n -= 1
-    while step_success**n >= threshold:
+    while at_most(threshold, step_success**n):
         n += 1
     return n
 

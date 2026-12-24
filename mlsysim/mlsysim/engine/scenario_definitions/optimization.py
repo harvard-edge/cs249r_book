@@ -13,7 +13,7 @@ from ...systems.types import Fleet
 from ...datasets.types import DatasetProfile
 from .base import BaseScenario, _usd_per_hour
 from .reliability import CheckpointIntervalScenario
-from mlsysim.core._rounding import ceil_count
+from mlsysim.core._rounding import at_most, ceil_count
 
 
 class AcceleratorComparison(BaseScenario):
@@ -3584,7 +3584,7 @@ class SparseFlashFitScenario(BaseScenario):
 
         Equation:
             return self.stored_bytes <= self.flash_budget"""
-        return self.stored_bytes <= self.flash_budget
+        return at_most(self.stored_bytes, self.flash_budget)
 
 
 class SpeedupCompositionScenario(BaseScenario):
@@ -4370,7 +4370,7 @@ class MatmulTileScenario(BaseScenario):
         """Whether live bytes fit the supplied capacity quantity; equality is feasible.
 
         Equation: ``bool(live_bytes <= capacity)``."""
-        return bool(self.live_bytes <= capacity)
+        return at_most(self.live_bytes, capacity)
 
     @property
     def a_bytes(self) -> Quantity:
@@ -4891,11 +4891,11 @@ class QuantizedDeploymentProfileScenario(BaseScenario):
         """Whether INT8 top-1 accuracy meets the preset percentage threshold.
 
         Equation: ``int_top1_pct >= top1_limit_pct``."""
-        return self.int_top1_pct >= self.top1_limit_pct
+        return at_most(self.top1_limit_pct, self.int_top1_pct)
 
     @property
     def passes_calibration(self) -> bool:
         """Whether INT8 calibration error stays below the preset percentage limit.
 
         Equation: ``int_calibration_error_pct <= calibration_error_limit_pct``."""
-        return self.int_calibration_error_pct <= self.calibration_error_limit_pct
+        return at_most(self.int_calibration_error_pct, self.calibration_error_limit_pct)

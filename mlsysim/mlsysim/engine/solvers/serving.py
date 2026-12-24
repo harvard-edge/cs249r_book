@@ -675,6 +675,7 @@ class ServingCapacityModel(ForwardModel):
             hardware=hardware,
             max_seq_len=max_seq_len,
             mean_request_tokens=mean_request_tokens,
+            fixed_request_tokens=output_tokens if mean_request_tokens is not None else 0,
             max_batch_size=max_batch_size,
             precision=precision,
             efficiency=efficiency,
@@ -898,6 +899,7 @@ class ContinuousBatchingModel(ForwardModel):
         efficiency: float = 0.5,
         causal: bool = True,
         layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
+        fixed_request_tokens: int = 0,
     ) -> ContinuousBatchingResult:
         """Compare static max-length KV reservation with paged allocation.
 
@@ -957,6 +959,9 @@ class ContinuousBatchingModel(ForwardModel):
             execution, and GPU time that compiled graphs do not remove. The 0.0
             default gives a lower bound. The solver charges this once per layer
             per decode step.
+        fixed_request_tokens : int, default: 0
+            Tokens that every request holds, such as a reply of one length. Only the rest
+            of the request varies in length.
 
         Returns
         -------
@@ -1064,7 +1069,7 @@ class ContinuousBatchingModel(ForwardModel):
         # Paged: a request takes whole blocks for the tokens it has, so only its last
         # block is partly empty.
         paged_tokens_per_request, paged_frag = calc_expected_paged_kv_tokens(
-            mean_request_tokens, max_seq_len, page_size_tokens=page_size
+            mean_request_tokens, max_seq_len, page_size_tokens=page_size, fixed_tokens=fixed_request_tokens
         )
         pool_blocks = int(budget_tokens // page_size)
         paged_capacity = floor_count(pool_blocks * page_size / paged_tokens_per_request)
