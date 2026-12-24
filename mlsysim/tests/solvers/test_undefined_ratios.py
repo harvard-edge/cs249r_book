@@ -180,3 +180,17 @@ def test_exhaustive_search_ignores_a_cost_of_minus_infinity():
     result = ExhaustiveBackend().compile(lambda x: float("-inf") if x[0] else 3.0, [(0, 1)], 2).solve()
     assert (result.best_configuration["optimal_variable"], result.optimal_value) == (0.0, 3.0)
     assert result.feasible
+
+
+def test_a_compression_sweep_names_the_candidate_that_fits():
+    from mlsysim.solvers import CompressionModel
+
+    # At four bytes a weight, 8.03e9 weights leave 12.21 GB at 62% and 12.05 GB at 62.5%.
+    result = CompressionModel().sweep(
+        Models.Language.Llama3_8B, Hardware.Cloud.H100,
+        [{"method": "pruning", "sparsity_type": "structured", "sparsity": s} for s in (0.62, 0.625)],
+        size_limit=Q_("12.1 GB"),
+    )
+    assert [(c.label, c.feasible) for c in result.candidates] == [
+        ("structured pruning 62%", False), ("structured pruning 62.5%", True)]
+    assert result.best_candidate_label == "structured pruning 62.5%"

@@ -648,7 +648,7 @@ class CompressionModel(ForwardModel):
                 groups += f" with {scale_bits}-bit scales"
             return f"{CompressionModel._format_key(target_bitwidth).upper()} quantization{groups}"
         if method == "pruning":
-            return f"{sparsity_type} pruning {sparsity:.0%}"
+            return f"{sparsity_type} pruning {100 * sparsity:.6g}%"
         return method.replace("_", " ").title()
 
     @classmethod

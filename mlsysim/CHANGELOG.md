@@ -270,6 +270,7 @@ These corrections change results.
   nodes cannot hold whole groups. Groups of 6 on 8-accelerator nodes used to pay only the
   in-node link, though one group in four spans nodes.
 - `ParallelismOptimizer` breaks ties by step time.
+- Compression sweeps label 62.5% pruning as 62.5%, not 62%.
 - The dense LLM pretraining scenario leaves spare nodes idle. It used to fail when the
   fleet held more than a whole number of replicas.
 - `CheckpointModel` sizes a recommender from its table entries. It used to fail.
