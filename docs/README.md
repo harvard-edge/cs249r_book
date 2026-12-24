@@ -5,6 +5,7 @@ Documentation that applies to the repository as a whole. Each project keeps its 
 | File | Covers |
 |---|---|
 | [`REPO_LAYOUT.md`](REPO_LAYOUT.md) | Where every area of the repository lives and why |
+| [`WORKFLOWS.md`](WORKFLOWS.md) | What each entry in the Actions tab does, and how workflows are named |
 | [`CI-VARIABLES.md`](CI-VARIABLES.md) | Repository variables the GitHub workflows read |
 | [`VERSIONING.md`](VERSIONING.md) | How book and project releases are versioned |
 | [`MOBILE_QA.md`](MOBILE_QA.md) | Book HTML mobile and tablet QA checklist |

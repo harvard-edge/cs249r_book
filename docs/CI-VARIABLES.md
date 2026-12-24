@@ -37,6 +37,8 @@ Where each project deploys on the `gh-pages` branch. The URL becomes
 | `DEV_SLIDES_PATH` | `slides` | slides-publish-live |
 | `VOL1_DEPLOY_PATH` | `vol1` | book-publish-live |
 | `VOL2_DEPLOY_PATH` | `vol2` | book-publish-live |
+| `VOL3_DEPLOY_PATH` | `vol3` | book-preview-dev, publish-all-live |
+| `VOL4_DEPLOY_PATH` | `vol4` | book-preview-dev, publish-all-live |
 
 ## Cross-cutting versions and URLs
 
@@ -57,13 +59,11 @@ Where each project deploys on the `gh-pages` branch. The URL becomes
 ## Retired: directory path variables
 
 These variables named repository directories. Workflows on `dev` no longer
-read them; each path is written in the workflow instead. `main`'s workflows
-still read them, so leave them in place until the next `dev` → `main` publish
-carries these workflows to `main`, then delete them.
+read them, and since the publish to `main` neither do `main`'s; each path is
+written in the workflow instead. `.github/scripts/retire-path-variables.sh`
+confirms that nothing reads them, and deletes them with `--apply`.
 
-For most of them the stored value already equals the path the workflows use.
-**`BOOK_*`, `STAFFML_ROOT`, `VAULT_DIR`, and `VAULT_CLI_DIR` do not match, and
-changing them before `main` has these workflows breaks `main`'s publishes.**
+Several of the stored values are out of date.
 
 | Variable | Stored value | Path the workflows now use |
 |---|---|---|
