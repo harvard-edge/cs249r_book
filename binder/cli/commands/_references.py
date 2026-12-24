@@ -131,12 +131,15 @@ def _bib_entries_to_references(bib_path: Path) -> List[Tuple[str, Any]]:
     """
     with open(bib_path, encoding="utf-8", errors="replace") as f:
         bib_str = f.read()
-    parser = bibtexparser.bparser.BibTexParser(common_strings=True)
-    parser.ignore_nonstandard_types = False
-    db = bibtexparser.loads(bib_str, parser)
+    library = bibtexparser.parse_string(bib_str)
+    # The parser sets aside an entry whose key repeats an earlier one. It still needs a lookup.
+    repeated = [block.ignore_error_block for block in library.failed_blocks
+                if isinstance(block, bibtexparser.model.DuplicateBlockKeyBlock)]
+    parsed = sorted([*library.entries, *repeated], key=lambda block: block.start_line)
     out = []
-    for entry in db.entries:
-        key = entry.get("ID", "")
+    for block in parsed:
+        key = block.key
+        entry = {field.key.lower(): " ".join(str(field.value).split()) for field in block.fields}
         title = _normalize_title(entry.get("title", ""))
         if not title or len(title.split()) < MIN_TITLE_WORDS:
             out.append((key, None))
