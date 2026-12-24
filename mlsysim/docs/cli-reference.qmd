@@ -142,14 +142,15 @@ mlsysim eval cluster.yaml -o json
 
 ### YAML Cluster Evaluation
 
-A plan supplies a workload and a hardware configuration. For a fleet, `workload.batch_size` is the global sequence count per training step and `workload.seq_len` is the number of tokens per sequence. An optional `ops` block supplies the region and operating period for cost and emissions.
+A plan supplies a workload and a hardware configuration. For a fleet, `workload.batch_size` is the global sequence count per training step and `workload.seq_len` is the number of tokens per sequence. A plan with a single accelerator is evaluated as one forward pass instead, without training state, and prints a warning. For a language model that pass covers one token per sample, and `seq_len` is used only to warn when the cache would not fit. Use `mlsysim serve` for the time to read a prompt and write a reply. An optional `ops` block supplies the region and operating period for cost and emissions.
 
 ```yaml
 version: "1.0"
-name: "llama70b-cluster"
+name: "gpt2-cluster"
 workload:
-  name: "Llama3_70B"
-  batch_size: 64
+  name: "GPT2"
+  batch_size: 128
+  seq_len: 1024
 hardware:
   name: "H100"
   node_count: 8
@@ -160,10 +161,12 @@ ops:
 constraints:
   assert:
     - metric: "performance.step_latency"
-      max: 50.0
+      max: 100.0
 ```
 
-Both `version` and `name` are required. An assertion names a metric and supplies a finite minimum, maximum, or both. The bounds use the metric’s output units. For example, `performance.step_latency` and `performance.comm_overhead` are in milliseconds, `performance.fleet_throughput` is in sequences per second, and `performance.mfu` is a fraction of peak FLOP/s. With an `ops` block, `macro.tco_usd`, `macro.energy_cost`, and `macro.capex` are in dollars, and `macro.carbon_footprint` is in metric tons of CO₂ equivalent. An assertion on an unavailable metric fails.
+Both `version` and `name` are required. An assertion names a metric and supplies a finite minimum, maximum, or both. The bounds use the metric’s output units. For example, `performance.step_latency` and `performance.comm_overhead` are in milliseconds, `performance.fleet_throughput` is in sequences per second, and `performance.mfu` is a fraction of peak FLOP/s. With an `ops` block, `macro.tco_usd`, `macro.energy_cost`, and `macro.capex` are in dollars, and `macro.carbon_footprint` is in metric tons of CO₂ equivalent. An assertion on an unavailable metric fails. A failed assertion exits with code `3`.
+
+In JSON output, `warnings` lists any substitution the models made, such as a precision that ran at another format’s compute rate.
 
 ---
 
@@ -202,6 +205,8 @@ mlsysim serve Llama3_8B H100 --seq-len 4096
 # Sarathi-Serve-style chunked prefill proxy for long prompts
 mlsysim serve Llama3_8B H100 --seq-len 8192 --prefill-chunk-tokens 512 -o json
 ```
+
+When the weights and cache do not fit in memory, the command exits with code `2` and reports no token rate. The times it prints are what the batch would take if it did fit.
 
 ---
 
@@ -245,7 +250,7 @@ mlsysim optimize COMMAND [ARGS]...
 
 ### `mlsysim optimize parallelism`
 
-Find the optimal (TP, PP, DP) split to maximize Model FLOPs Utilization.
+Find the (TP, PP, DP) split with the highest Model FLOPs Utilization. The search considers only layouts that meet the plan’s limits on `performance.step_latency`, `performance.fleet_throughput`, and `performance.mfu`. If none does, it reports the best layout, lists the limits it misses, and exits with code `3`. It warns about limits it does not check.
 
 ```
 mlsysim optimize parallelism CONFIG_FILE
@@ -258,9 +263,11 @@ mlsysim optimize parallelism CONFIG_FILE
 **Example:**
 
 ```bash
-# Find a parallel layout for the 70B model on the cluster defined above
+# Find a parallel layout for the model on the cluster defined above
 mlsysim optimize parallelism cluster.yaml
 ```
+
+Like `mlsysim eval`, the search assumes that gradient communication starts after the backward pass ends. In Python, `ParallelismOptimizer().solve(..., overlap_comm=True)` models a framework that overlaps the two.
 
 ### `mlsysim optimize batching`
 
@@ -278,13 +285,15 @@ mlsysim optimize batching [OPTIONS] CONFIG_FILE
 **Example:**
 
 ```bash
-# Max batch size for 50ms P99 at 100 QPS
-mlsysim optimize batching cluster.yaml --sla-ms 50 --qps 100
+# Max batch size for a 2-second P99 at 100 QPS
+mlsysim optimize batching cluster.yaml --sla-ms 2000 --qps 100
 ```
+
+This plan warns: 1,024 prompt tokens and 1,024 generated tokens exceed GPT-2's context of 1,024. Set `seq_len: 512` to size batches that the model can serve.
 
 ### `mlsysim optimize placement`
 
-Find the optimal datacenter region to minimize TCO and carbon footprint.
+Find the region with the lowest total cost, including a price on carbon. The search tries every grid that MLSys·im registers unless you name some with `--region`. It bills energy at the utilization the job reaches, as `mlsysim eval` does.
 
 ```
 mlsysim optimize placement [OPTIONS] CONFIG_FILE
@@ -293,12 +302,16 @@ mlsysim optimize placement [OPTIONS] CONFIG_FILE
 | Flag | Description | Default |
 |:-----|:-----------|:--------|
 | `--carbon-tax` | Carbon tax penalty in $/ton CO₂ | `100.0` |
+| `--region` | Grid to consider, such as `Quebec`; repeat for several | every registered grid |
 
 **Example:**
 
 ```bash
 # Find cheapest region with $150/ton carbon penalty
 mlsysim optimize placement cluster.yaml --carbon-tax 150
+
+# Compare two regions only
+mlsysim optimize placement cluster.yaml --region Quebec --region Iowa
 ```
 
 ---
@@ -319,14 +332,40 @@ mlsysim audit [OPTIONS]
 
 ## Custom YAML Files
 
-`eval` also accepts paths to custom hardware and workload YAML files.
+`eval` also accepts your own hardware and model. Describe each in a YAML file. Every quantity carries its unit.
+
+```yaml
+# my_chip.yaml
+name: "My accelerator"
+release_year: 2026
+compute:
+  peak_flops: "400 TFLOPs/s"
+  peak_precision: "fp16"
+memory:
+  capacity: "48 GiB"
+  bandwidth: "1.2 TB/s"
+tdp: "300 W"
+```
+
+```yaml
+# my_model.yaml
+__type__: TransformerWorkload
+name: "My 3B model"
+architecture: "Transformer"
+parameters: "3e9 param"
+inference_flops: "6e9 flop"   # for one token: two per parameter
+layers: 28
+hidden_dim: 2560
+heads: 32
+kv_heads: 8
+```
 
 ```bash
-# Custom chip spec against a Zoo model
-mlsysim eval Llama3_8B ./my_custom_chip.yaml --batch-size 32
+# Your chip with a model from the Zoo
+mlsysim eval Llama3_8B ./my_chip.yaml --batch-size 8
 
-# Both custom
+# Your chip and your model
 mlsysim eval ./my_model.yaml ./my_chip.yaml
 ```
 
-See [Getting Started: Defining Custom Models](getting-started.qmd#defining-custom-models) for the model definition format.
+`mlsysim schema --type hardware` and `mlsysim schema --type workload` list every field. See [Getting Started: Defining Custom Models](getting-started.qmd#defining-custom-models) for the model definition format.

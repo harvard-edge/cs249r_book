@@ -1,4 +1,8 @@
-"""Network latency and distance physics."""
+"""How soon a signal can return from a distant site over fiber.
+
+If you know only the endpoints, use ``calc_great_circle_distance`` first. A cable usually takes
+a longer route. Use its actual one-way length in ``calc_network_latency_ms`` when you know it.
+"""
 
 from __future__ import annotations
 
@@ -12,6 +16,9 @@ from ._units import _ensure_unit
 
 def calc_network_latency_ms(distance_km):
     """Calculate the round-trip propagation floor for an optical-fiber path.
+
+    The clock starts when the signal leaves and stops when the reply returns. Even an immediate
+    reply has to travel the full route back.
 
     Parameters
     ----------
@@ -49,9 +56,11 @@ def calc_network_latency_ms(distance_km):
     return round_trip_s.m_as(ureg.millisecond)
 
 
-# --- Great-circle distance (added 2026-10-20) --------------------------------
 def calc_great_circle_distance(lat1_deg, lon1_deg, lat2_deg, lon2_deg):
     """Calculate spherical great-circle distance between geographic coordinates.
+
+    Lines of longitude converge near the poles. The cosine factors shrink the contribution of a
+    longitude difference as the sites move away from the equator.
 
     Parameters
     ----------
@@ -71,8 +80,8 @@ def calc_great_circle_distance(lat1_deg, lon1_deg, lat2_deg, lon2_deg):
 
     Notes
     -----
-    Equation: d = 2 R ``asin(sqrt(sin(dphi/2)**2`` + cos(phi1) cos(phi2)
-    ``sin(dlambda/2)**2))``, with angles in radians and the registry mean Earth radius R.
+    Equation: ``d = 2*R*asin(sqrt(h))``, where R is the mean Earth radius and
+    ``h = sin(dphi/2)**2 + cos(phi1)*cos(phi2)*sin(dlambda/2)**2``. Angles are in radians.
 
     Assumptions: Earth is a sphere; input coordinates refer to points on its surface.
 
@@ -93,5 +102,6 @@ def calc_great_circle_distance(lat1_deg, lon1_deg, lat2_deg, lon2_deg):
     """
     la1, lo1, la2, lo2 = map(math.radians, (lat1_deg, lon1_deg, lat2_deg, lon2_deg))
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    # Roundoff near opposite points can put the argument of asin outside its domain.
     h = min(1.0, max(0.0, h))
     return (2 * math.asin(math.sqrt(h)) * EARTH_MEAN_RADIUS).to(ureg.kilometer)

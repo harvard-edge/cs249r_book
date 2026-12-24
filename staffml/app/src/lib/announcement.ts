@@ -45,6 +45,6 @@ export const ANNOUNCEMENT: AnnouncementConfig = {
   lines: [
     `<strong>StaffML</strong>: ML systems interview practice, with worked problems grounded in the physics of the hardware. <a href="${staffmlPath("/practice/")}">Start practicing →</a>`,
     `<strong>The books:</strong> <a href="${BASE}/vol1/">Introduction to Machine Learning Systems</a> · <a href="${BASE}/vol2/">Scaling Machine Learning Systems</a> (preview)<span class="mls-unreleased"> · <a href="${BASE}/vol3/">Agentic Machine Learning Systems</a> (in preparation) · <a href="${BASE}/vol4/">Physical AI</a> (in preparation)</span>. All are open access.`,
-    `<strong>Companion resources:</strong> <a href="${BASE}/tinytorch/">TinyTorch</a> (build) · <a href="${BASE}/kits/">Hardware Kits</a> (deploy) · <a href="${BASE}/mlsysim/">MLSys·im</a> (model) · <a href="${BASE}/labs/">Labs</a> (explore) · <a href="${BASE}/slides/">Lecture Slides</a> (teach) · <a href="${BASE}/instructors/">Instructor Hub</a> (teach) · <a href="${BASE}/staffml/">StaffML</a> (practice) · <a href="${BASE}/newsletter/">Newsletter</a>`,
+    `<strong>Companion resources:</strong> <a href="${BASE}/tinytorch/">TinyTorch</a> (build) · <a href="${BASE}/kits/">Hardware Kits</a> (deploy) · <a href="${BASE}/mlsysim/">MLSys·im</a> (model) · <a href="${BASE}/studysheets/">Study Sheets</a> (review) · <a href="${BASE}/slides/">Lecture Slides</a> (teach) · <a href="${BASE}/instructors/">Instructor Hub</a> (teach) · <a href="${BASE}/staffml/">StaffML</a> (practice) · <a href="${BASE}/newsletter/">Newsletter</a>`,
   ],
 };

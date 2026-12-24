@@ -1,15 +1,21 @@
-"""Sustainability solvers: facility power, run footprints, carbon placement, time shifting, and demand.
+"""How much energy, carbon, and water an ML workload costs, and which choices change them.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic
-stays reviewable. Added 2026-10-20.
+Start with FacilityPowerModel. The accelerators draw part of the power that feeds the
+computing equipment. Cooling and power delivery add to what the facility draws from the
+grid. RunFootprintModel follows those same boundaries over time. Use average device
+power for a typical run or rated power to explore a design load.
 
-Every model here works on a rated-power (TDP) basis unless a caller passes a
-measured power: these are upper-bound planning accounts, not meter readings.
-The power chain is accelerator power, times the rack's IT-to-accelerator ratio
-(hosts, switches, conversion inside the IT boundary), times PUE (facility
-overhead, applied once at the facility boundary). Carbon is facility energy
-times a grid carbon intensity.
+WaterUseModel and PueRetrofitModel isolate cooling and facility overhead.
+EmbodiedPaybackModel and ServiceLifeExtensionModel compare the consequences of replacing
+equipment or keeping it longer.
+
+GridPlacementModel compares sites. CarbonPricedPlacementModel asks whether paying for
+emissions changes the cheapest site. TemporalShiftModel keeps the site and moves the
+start time.
+
+The remaining models explain how much work the fleet does and what each operation costs.
+They cover repeated training, development runs, serving traffic, demand growth, and the
+energy spent moving data or running parts of a device.
 """
 
 from __future__ import annotations
@@ -60,21 +66,25 @@ def _whole_steps(span, step_h: float, name: str) -> int:
 
 
 class FacilityPowerModel(ForwardModel):
-    """
-    The power chain from accelerators to the facility meter.
+    """Power drawn by accelerators, all IT equipment, and the whole facility.
 
-    Accelerator power is ``devices x device_power``; the IT load multiplies it
-    by the rack's IT-to-accelerator ratio (hosts, switches, network adapters,
-    and conversion losses inside the IT boundary); the facility draws the IT
-    load times PUE. The facility figure is what the grid connection must
-    supply at every instant.
+    **The question.** How much power reaches the facility meter for a given accelerator
+    load?
+
+    Multiply the device count by power per device. The IT ratio adds hosts, networking, and
+    losses inside the equipment. Power usage effectiveness (PUE) is total facility power
+    divided by IT power. Apply it to the entire IT load so cooling also covers the hosts.
+
+    **A worked case.** At 500 W each, 100 devices draw 50 kW. An IT ratio of 1.2 brings the
+    load to 60 kW. At a PUE of 1.1 the meter reads 66 kW. This describes one operating
+    point. Sizing a connection also requires peak loads and reserve capacity.
     """
 
     requires = ()
     produces = FacilityPowerResult
 
     def solve(self, devices: float, device_power: Quantity, it_ratio: float, pue: float) -> FacilityPowerResult:
-        """The power chain from accelerators to the facility meter.
+        """Power drawn by accelerators, all IT equipment, and the whole facility.
 
         Parameters
         ----------
@@ -130,13 +140,21 @@ class FacilityPowerModel(ForwardModel):
 
 
 class WaterUseModel(ForwardModel):
-    """Water consumed for an IT energy at a water usage effectiveness: ``W = E_IT x WUE``."""
+    """Liters of water consumed at each site for the same IT energy.
+
+    **The question.** How much water does a run use under different cooling arrangements?
+
+    Water usage effectiveness (WUE) here means liters consumed per unit of IT energy.
+    Multiply by the energy used by the computing equipment. Using facility energy would
+    count the electricity for cooling in the denominator as well. Check the site's
+    definition before comparing it with another site.
+    """
 
     requires = ()
     produces = WaterUseResult
 
     def solve(self, it_energy: Quantity, wue: Dict[str, Quantity]) -> WaterUseResult:
-        """Water consumed for an IT energy at a water usage effectiveness: ``W = E_IT x WUE``.
+        """Estimate water consumption at each site for the same IT energy.
 
         Parameters
         ----------
@@ -172,16 +190,26 @@ class WaterUseModel(ForwardModel):
 
 
 class RunFootprintModel(ForwardModel):
-    """
-    One training run's energy, operational carbon, embodied carbon, and water.
+    """Energy, operational emissions, manufacturing emissions, and water for a training run.
 
-    Energy follows the power chain over the run's device-hours: accelerator
-    energy ``device_hours x device_power``, IT energy times the rack ratio,
-    facility energy times PUE. Operational carbon applies each named grid's
-    intensity to facility energy. Embodied carbon is ``devices x
-    embodied_per_device`` at manufacture; the run is charged its time share,
-    ``device_hours x embodied_per_device / service_life``. Water applies each
-    WUE to IT energy (WUE's denominator is IT energy).
+    **The question.** How much of the fleet's environmental cost belongs to this run?
+
+    Device-hours add up the time each accelerator works. Multiply by device power to get
+    energy. Apply the IT ratio to include supporting equipment and PUE to include facility
+    overhead. The grid supplies the whole facility, while the water rate uses IT energy
+    alone.
+
+    Manufacturing emits carbon before training starts. The model spreads that cost evenly
+    over each device's service life. It reports both the fleet total and the portion
+    assigned to the run. Only that portion enters the run's embodied share.
+
+    **A worked case.** Run the fleet in FacilityPowerModel for 20 hours. Its 2,000
+    device-hours use 1.2 MWh of IT energy and 1.32 MWh at the meter. At 300 g/kWh the grid
+    accounts for 396 kg of emissions. At 1 liter/kWh the site uses 1,200 liters.
+    Manufacturing at 400 kg per device spread over 40,000 hours adds 20 kg to the run.
+
+    A constant grid intensity hides changes during the day. Use TemporalShiftModel when the
+    start time matters.
     """
 
     requires = ()
@@ -199,7 +227,7 @@ class RunFootprintModel(ForwardModel):
         service_life: Quantity,
         wue: Optional[Dict[str, Quantity]] = None,
     ) -> RunFootprintResult:
-        """One training run's energy, operational carbon, embodied carbon, and water.
+        """Energy, operational emissions, manufacturing emissions, and water for a training run.
 
         Parameters
         ----------
@@ -250,7 +278,8 @@ class RunFootprintModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim import Q_, Systems, Infrastructure
-        >>> result = RunFootprintModel().solve(Q_("2 hour"), 2, Q_("100 W"), 1.2, 1.1, {"site": Q_("100 g/kWh")}, Q_("1 kg"), Q_("1 year"))
+        >>> result = RunFootprintModel().solve(Q_("2 hour"),
+        ...     2, Q_("100 W"), 1.2, 1.1, {"site": Q_("100 g/kWh")}, Q_("1 kg"), Q_("1 year"))
         >>> result.facility_energy > result.it_energy
         True
         """
@@ -281,7 +310,15 @@ class RunFootprintModel(ForwardModel):
 
 
 class PueRetrofitModel(ForwardModel):
-    """Energy and cost saved by lowering PUE under a fixed IT load over a period."""
+    """Facility energy and electricity costs saved by lowering PUE.
+
+    **The question.** How much electricity would better cooling save at the same IT load?
+
+    The IT equipment keeps drawing the same power. Multiply that load by the drop in PUE to
+    find the power freed outside the equipment. Over the operating period this gives energy
+    saved. Multiply by the electricity price for the bill reduction. Retrofit costs and
+    downtime still matter when deciding whether to invest.
+    """
 
     requires = ()
     produces = PueRetrofitResult
@@ -289,7 +326,7 @@ class PueRetrofitModel(ForwardModel):
     def solve(
         self, it_power: Quantity, pue_before: float, pue_after: float, period: Quantity, electricity_price: Quantity
     ) -> PueRetrofitResult:
-        """Energy and cost saved by lowering PUE under a fixed IT load over a period.
+        """Facility energy and electricity costs saved by lowering PUE.
 
         Parameters
         ----------
@@ -344,19 +381,21 @@ class PueRetrofitModel(ForwardModel):
 
 
 class GridPlacementModel(ForwardModel):
-    """
-    One facility energy placed on several grids, optionally after an energy cut.
+    """Grid emissions before and after a reduction in energy use.
 
-    Emissions are ``E x CI`` per grid; ``energy_cut`` is a fractional energy
-    reduction applied before the grid factor (an algorithmic saving), so a
-    placement and an efficiency gain can be compared at one energy.
+    **The question.** Would moving the run save more carbon than reducing its energy demand?
+
+    Multiply the same facility energy by each grid's emissions per unit of electricity. Then
+    reduce each result by the requested fraction. The ratio of highest to lowest intensity
+    describes the range of site choices. It assumes the same cooling needs everywhere, which
+    can mislead when climates differ.
     """
 
     requires = ()
     produces = GridPlacementResult
 
     def solve(self, energy: Quantity, intensities: Dict[str, Quantity], energy_cut: float = 0.0) -> GridPlacementResult:
-        """One facility energy placed on several grids, optionally after an energy cut.
+        """Grid emissions before and after a reduction in energy use.
 
         Parameters
         ----------
@@ -385,13 +424,15 @@ class GridPlacementModel(ForwardModel):
 
         References
         ----------
-        Derivation: At fixed energy, carbon ordering equals intensity ordering; scale
-        both by the same fractional energy saving.
+        Derivation: Multiplying by the same positive energy preserves the grid ranking. When
+        energy use drops to zero, all grids emit equally little even though their intensities
+        differ.
 
         Examples
         --------
         >>> from mlsysim import Q_, Systems, Infrastructure
-        >>> result = GridPlacementModel().solve(Q_("1 kWh"), {"low": Q_("10 g/kWh"), "high": Q_("100 g/kWh")})
+        >>> result = GridPlacementModel().solve(Q_("1 kWh"),
+        ...     {"low": Q_("10 g/kWh"), "high": Q_("100 g/kWh")})
         >>> result.lowest == "low"
         True
         """
@@ -409,13 +450,18 @@ class GridPlacementModel(ForwardModel):
 
 
 class EmbodiedPaybackModel(ForwardModel):
-    """
-    Time for a more efficient replacement to repay its manufacturing carbon.
+    """Time for electricity savings to offset a replacement device's manufacturing emissions.
 
-    The replacement does the old device's work with ``saved_fraction`` less
-    energy, running continuously at the old device's power; the carbon it
-    avoids per day is the saved energy times the grid intensity, and payback
-    is the embodied carbon divided by that daily saving.
+    **The question.** Will replacing a working device avoid enough emissions before the new
+    device retires?
+
+    The old device runs continuously. For the same useful work, the replacement saves a
+    fraction of that power on average. Multiply a day's saved energy by grid intensity and
+    divide manufacturing emissions by the daily saving.
+
+    A cleaner grid stretches payback because each saved unit of electricity avoids less
+    carbon. Idle periods can stretch it further. With no daily saving, a positive
+    manufacturing cost never pays back.
     """
 
     requires = ()
@@ -424,7 +470,7 @@ class EmbodiedPaybackModel(ForwardModel):
     def solve(
         self, embodied: Quantity, device_power: Quantity, saved_fraction: float, intensities: Dict[str, Quantity]
     ) -> EmbodiedPaybackResult:
-        """Time for a more efficient replacement to repay its manufacturing carbon.
+        """Time for electricity savings to offset a replacement device's manufacturing emissions.
 
         Parameters
         ----------
@@ -464,7 +510,8 @@ class EmbodiedPaybackModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim import Q_, Systems, Infrastructure
-        >>> result = EmbodiedPaybackModel().solve(Q_("1 kg"), Q_("1 kW"), 0.5, {"site": Q_("100 g/kWh")})
+        >>> result = EmbodiedPaybackModel().solve(Q_("1 kg"),
+        ...     Q_("1 kW"), 0.5, {"site": Q_("100 g/kWh")})
         >>> result.payback["site"] > Q_("0 day")
         True
         """
@@ -486,13 +533,21 @@ class EmbodiedPaybackModel(ForwardModel):
 
 
 class ServiceLifeExtensionModel(ForwardModel):
-    """Cut in embodied carbon charged per year when a service life grows: ``1 - short / long``."""
+    """The fractional drop in annual manufacturing emissions allocated to a device.
+
+    **The question.** How does keeping a device longer change its annual carbon charge?
+
+    Spread the same manufacturing emissions over each proposed lifetime. The old lifetime
+    divided by the new gives the fraction of the annual charge that remains. Extending service
+    from 3 to 4 years cuts the annual charge by 25%. The device still cost the same carbon to
+    make, and an older device may use more electricity.
+    """
 
     requires = ()
     produces = ServiceLifeExtensionResult
 
     def solve(self, short_life: Quantity, long_life: Quantity) -> ServiceLifeExtensionResult:
-        """Cut in embodied carbon charged per year when a service life grows: ``1 - short / long``.
+        """The fractional drop in annual manufacturing emissions allocated to a device.
 
         Parameters
         ----------
@@ -530,13 +585,22 @@ class ServiceLifeExtensionModel(ForwardModel):
 
 
 class RepeatedWorkEnergyModel(ForwardModel):
-    """Accelerator energy repeated when a fleet rolls back by each named interval."""
+    """Accelerator energy spent repeating work after a rollback.
+
+    **The question.** How much energy does a failure cost if training resumes from an
+    earlier checkpoint?
+
+    The fleet repeats the steps since the last usable save. Multiply the time lost by the
+    combined device power for each possible rollback. Saving more often shortens that
+    interval but also takes time and energy. The estimate omits checkpoint writes and
+    recovery reads.
+    """
 
     requires = ()
     produces = RepeatedWorkEnergyResult
 
     def solve(self, devices: float, device_power: Quantity, rollbacks: Dict[str, Quantity]) -> RepeatedWorkEnergyResult:
-        """Accelerator energy repeated when a fleet rolls back by each named interval.
+        """Accelerator energy spent repeating work after a rollback.
 
         Parameters
         ----------
@@ -568,7 +632,8 @@ class RepeatedWorkEnergyModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim import Q_, Systems, Infrastructure
-        >>> result = RepeatedWorkEnergyModel().solve(2, Q_("100 W"), {"short": Q_("1 hour"), "long": Q_("2 hour")})
+        >>> result = RepeatedWorkEnergyModel().solve(2,
+        ...     Q_("100 W"), {"short": Q_("1 hour"), "long": Q_("2 hour")})
         >>> result.energy["long"] == 2 * result.energy["short"]
         True
         """
@@ -578,7 +643,15 @@ class RepeatedWorkEnergyModel(ForwardModel):
 
 
 class ServingCrossoverModel(ForwardModel):
-    """Calculate serving days needed to match a one-time energy expenditure."""
+    """Days of serving needed to match a one-time energy cost.
+
+    **The question.** When will answering requests consume as much energy as training?
+
+    Multiply daily requests by energy per request. Divide training energy by that daily
+    total. Compare energies that include the same equipment. If servers stay powered between
+    requests, counting only active computation can push the estimated crossover too far into
+    the future.
+    """
 
     requires = ()
     produces = ServingCrossoverResult
@@ -586,7 +659,7 @@ class ServingCrossoverModel(ForwardModel):
     def solve(
         self, one_time_energy: Quantity, requests_per_day: float, energy_per_request: Quantity
     ) -> ServingCrossoverResult:
-        """Calculate serving days needed to match a one-time energy expenditure.
+        """Find when cumulative serving energy matches a one-time cost.
 
         Parameters
         ----------
@@ -628,10 +701,16 @@ class ServingCrossoverModel(ForwardModel):
 
 
 class CascadeEnergyModel(ForwardModel):
-    """
-    Edge-first cascade: every input runs a small edge model; a fraction
-    ``escalation`` is sent (transmit) to a large cloud model. Mean energy per
-    input ``E_edge + p (E_tx + E_cloud)`` against always sending to the cloud.
+    """Mean energy per input and savings from trying a local model first.
+
+    **The question.** How often can the local model ask the cloud for help and still save
+    energy?
+
+    Every input runs locally. Only those sent on to the cloud pay for transmission and the
+    larger model. To save energy, the fraction handled entirely on the device must exceed local
+    energy divided by the cost of a cloud trip (transmission plus processing). That trip must
+    cost positive energy for relative savings to be defined. The model cannot tell whether local
+    answers meet an accuracy target.
     """
 
     requires = ()
@@ -640,7 +719,7 @@ class CascadeEnergyModel(ForwardModel):
     def solve(
         self, edge_energy: Quantity, transmit_energy: Quantity, cloud_energy: Quantity, escalation: float
     ) -> CascadeEnergyResult:
-        """Edge-first cascade: every input runs a small edge model; a fraction.
+        """Mean energy per input and savings from trying a local model first.
 
         Parameters
         ----------
@@ -656,8 +735,8 @@ class CascadeEnergyModel(ForwardModel):
         Returns
         -------
         CascadeEnergyResult
-            Escalated, mean, and cloud-only energies in mJ, plus dimensionless relative
-            saving.
+            Energy per input in mJ and fractional savings. ``escalated_energy`` averages
+            transmission and cloud work over all inputs, including those handled locally.
 
         Notes
         -----
@@ -692,7 +771,15 @@ class CascadeEnergyModel(ForwardModel):
 
 
 class DutyCycledPowerModel(ForwardModel):
-    """Average power of stages each active a fraction of the time, against a reference always-on power."""
+    """Average power of intermittently active stages and the reduction factor.
+
+    **The question.** How much does it help to wake an expensive stage only when needed?
+
+    Each stage contributes its active power times the fraction of time awake. Add those
+    contributions and divide the always-on reference power by the sum to get the reduction
+    factor. Frequent wakeups can consume enough energy to matter even when active time is
+    short. The estimate omits those transitions and power drawn in sleep.
+    """
 
     requires = ()
     produces = DutyCycledPowerResult
@@ -700,14 +787,15 @@ class DutyCycledPowerModel(ForwardModel):
     def solve(
         self, powers: Dict[str, Quantity], duty_cycles: Dict[str, float], reference_power: Quantity
     ) -> DutyCycledPowerResult:
-        """Average power of stages each active a fraction of the time, against a reference always-on power.
+        """Average power of intermittently active stages and the reduction factor.
 
         Parameters
         ----------
         powers : Dict[str, Quantity]
             Nonempty mapping of stage names to nonnegative power quantities.
         duty_cycles : Dict[str, float]
-            Stage-name mapping to active fractions in [0, 1]; must cover powers.
+            Active fractions in [0, 1] for every stage. At least one stage must draw power for a
+            nonzero fraction of the time or the reduction factor divides by zero.
         reference_power : Quantity
             Positive always-on comparison power in watts.
 
@@ -742,18 +830,25 @@ class DutyCycledPowerModel(ForwardModel):
         contributions = {k: (p * duty_cycles[k]).to("uW") for k, p in powers.items()}
         avg = sum(contributions.values(), 0 * contributions[next(iter(contributions))])
         return DutyCycledPowerResult(
-            contributions=contributions, average_power=avg.to("uW"), reduction=_ratio(reference_power, avg)
+            contributions=contributions, average_power=avg.to("uW"),
+            # Stages that never run draw nothing.
+            reduction=_ratio(reference_power, avg) if avg.magnitude else float("inf"),
         )
 
 
 class DataMovementEnergyModel(ForwardModel):
-    """
-    Modeled dynamic energy of using one weight: arithmetic against moving it.
+    """Energy to fetch a weight and the arithmetic needed to match that cost.
 
-    A weight of ``bytes_per_param`` read once for ``flops_per_param`` FLOPs
-    costs ``bytes x E_byte`` to move and ``FLOPs x E_flop`` to compute. The
-    energy crossover ``E_byte / E_flop`` is the arithmetic intensity at which
-    the two match; ``operand_bytes`` prices one operand fetch against one FLOP.
+    **The question.** How often must a processor reuse a weight before arithmetic costs as
+    much as fetching it?
+
+    Multiply bytes read by energy per byte and operations by energy per floating-point
+    operation. Dividing the cost of a byte by the cost of an operation gives the number of
+    operations per byte that would spend as much energy as the read.
+
+    Divide that threshold by the current operations per byte to get the batch size at
+    balance. This assumes the batch shares a single read. If the weight leaves fast memory
+    between uses, the processor pays to fetch it again.
     """
 
     requires = ()
@@ -767,7 +862,7 @@ class DataMovementEnergyModel(ForwardModel):
         bytes_per_param: Quantity,
         operand_bytes: Quantity,
     ) -> DataMovementEnergyResult:
-        """Modeled dynamic energy of using one weight: arithmetic against moving it.
+        """Energy to fetch a weight and the arithmetic needed to match that cost.
 
         Parameters
         ----------
@@ -794,8 +889,9 @@ class DataMovementEnergyModel(ForwardModel):
         = bytes_per_param * energy_per_byte; crossover_intensity = energy_per_byte /
         energy_per_flop.
 
-        Assumptions: Each weight is transferred once per modeled use; energy per
-        operation and byte is fixed.
+        Assumptions: The batch shares a single weight read. If each example fetches its own
+        copy, batching cannot spread the transfer cost across examples. Energy per operation and
+        per byte stays constant.
         Excludes: Caches, static power, communication protocols, and precision-
         dependent kernel effects.
 
@@ -807,7 +903,8 @@ class DataMovementEnergyModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim import Q_, Systems, Infrastructure
-        >>> result = DataMovementEnergyModel().solve(Q_("1 pJ/flop"), Q_("10 pJ/byte"), 2, Q_("2 byte"), Q_("2 byte"))
+        >>> result = DataMovementEnergyModel().solve(Q_("1 pJ/flop"),
+        ...     Q_("10 pJ/byte"), 2, Q_("2 byte"), Q_("2 byte"))
         >>> result.movement_energy > result.compute_energy
         True
         """
@@ -833,13 +930,21 @@ class DataMovementEnergyModel(ForwardModel):
 
 
 class DemandReboundModel(ForwardModel):
-    """Fleet energy after a per-unit efficiency change and a volume change: ``e x v``."""
+    """Change in fleet energy when efficiency and demand change together.
+
+    **The question.** Can more requests erase the savings from a cheaper inference?
+
+    Total energy is energy per request times request count. Multiply the new-to-old ratios
+    for those quantities. If the product exceeds unity, the fleet consumes more energy even
+    if each request costs less. Supply the traffic change separately. The model cannot
+    predict how users respond to lower prices.
+    """
 
     requires = ()
     produces = DemandReboundResult
 
     def solve(self, per_unit_factor: float, volume_factor: float) -> DemandReboundResult:
-        """Fleet energy after a per-unit efficiency change and a volume change: ``e x v``.
+        """Change in fleet energy when efficiency and demand change together.
 
         Parameters
         ----------
@@ -857,7 +962,8 @@ class DemandReboundModel(ForwardModel):
         -----
         Equation: net_factor = per_unit_factor * volume_factor.
 
-        Assumptions: Per-unit energy and total volume factors multiply independently.
+        Assumptions: The energy factor describes average energy per unit of work at the new
+        volume. Demand can respond to the efficiency gain.
         Excludes: Causal prediction of induced demand and changes in workload mix.
 
         References
@@ -876,13 +982,20 @@ class DemandReboundModel(ForwardModel):
 
 
 class DevelopmentSweepModel(ForwardModel):
-    """Final-run equivalents a development sweep consumes: candidates x relative cost."""
+    """The cost of a development sweep in units of the final training run.
+
+    **The question.** How much training happens before the final configuration is chosen?
+
+    Express each trial's cost as a fraction of a final run and multiply by the candidate
+    count. Many short trials can outweigh the final run, which is outside this total. If
+    trials stop at different times, use their mean relative cost.
+    """
 
     requires = ()
     produces = DevelopmentSweepResult
 
     def solve(self, candidates: float, relative_cost: float) -> DevelopmentSweepResult:
-        """Final-run equivalents a development sweep consumes: candidates x relative cost.
+        """The cost of a development sweep in units of the final training run.
 
         Parameters
         ----------
@@ -900,8 +1013,8 @@ class DevelopmentSweepModel(ForwardModel):
         -----
         Equation: final_run_equivalents = candidates * relative_cost.
 
-        Assumptions: Every candidate has the same supplied relative cost.
-        Excludes: Failed runs, shared preprocessing, and variable candidate budgets.
+        Assumptions: The supplied cost is the mean across the candidates counted.
+        Excludes: Shared preprocessing and failed runs omitted from that count.
 
         References
         ----------
@@ -919,13 +1032,18 @@ class DevelopmentSweepModel(ForwardModel):
 
 
 class CarbonPricedPlacementModel(ForwardModel):
-    """
-    Placement of one run among regions with and without a carbon price.
+    """The cheapest region for a run with and without a price on carbon.
 
-    The run's duration is the days the fleet needs to spend ``it_energy`` at
-    ``mfu`` (EconomicsModel's IT energy per day is region-independent); the
-    PlacementOptimizer then ranks regions by total cost, once with the carbon
-    price and once without.
+    **The question.** Would charging for emissions change where the fleet should run?
+
+    A region with cheap electricity can lose its advantage if generating that electricity
+    emits more carbon. EconomicsModel gives daily IT energy at the supplied fraction of peak
+    arithmetic throughput. Divide the run's IT energy by that daily amount to get its
+    duration.
+
+    PlacementOptimizer ranks the same regions for that duration with and without the charge.
+    This holds throughput constant across sites. Time and money spent relocating data could
+    change the winner.
     """
 
     requires = ("fleet",)
@@ -934,7 +1052,7 @@ class CarbonPricedPlacementModel(ForwardModel):
     def solve(
         self, fleet, it_energy: Quantity, regions: List[str], carbon_price_per_ton: float, mfu: float, reference_grid
     ) -> CarbonPricedPlacementResult:
-        """Placement of one run among regions with and without a carbon price.
+        """The cheapest region for a run with and without a price on carbon.
 
         Parameters
         ----------
@@ -943,7 +1061,7 @@ class CarbonPricedPlacementModel(ForwardModel):
         it_energy : Quantity
             IT energy in kWh or compatible units; nonnegative.
         regions : List[str]
-            Nonempty list of registered grid names; unrecognized names are skipped.
+            Nonempty list of registered grid names. An unregistered name raises ``ValueError``.
         carbon_price_per_ton : float
             Nonnegative carbon price in USD per metric ton CO2e.
         mfu : float
@@ -976,7 +1094,8 @@ class CarbonPricedPlacementModel(ForwardModel):
         Examples
         --------
         >>> from mlsysim import Q_, Systems, Infrastructure
-        >>> result = CarbonPricedPlacementModel().solve(Systems.Clusters.Research_256, Q_("1 MWh"), ["Quebec"], 100, 0.5, Infrastructure.Grids.Quebec)
+        >>> result = CarbonPricedPlacementModel().solve(Systems.Clusters.Research_256,
+        ...     Q_("1 MWh"), ["Quebec"], 100, 0.5, Infrastructure.Grids.Quebec)
         >>> result.best_region == "Quebec"
         True
         """
@@ -1001,12 +1120,23 @@ class CarbonPricedPlacementModel(ForwardModel):
 
 
 class TemporalShiftModel(ForwardModel):
-    """
-    Deadline-constrained carbon-aware time shifting of one flexible run.
+    """The start time that minimizes a run's emissions while meeting its deadline.
 
-    Picks the start time with the lowest total emissions among starts that finish
-    by the deadline and have capacity. Waiting is charged the extra energy it
-    causes, so a later start wins only if it avoids more carbon than the wait adds.
+    **The question.** Is it worth waiting for cleaner electricity if the machines draw power
+    while they wait?
+
+    Try every start the deadline allows. The fleet needs capacity throughout the run.
+    Multiply energy in each time step by that step's grid intensity and add the emissions. A
+    delayed start also pays for standby during the wait and any energy spent arranging the
+    delay at release. The earliest feasible start wins a tie.
+
+    **A worked case.** A 10 kW job needs 1 hour. Grid intensity stays at 500 g/kWh for 2
+    hours and then falls to 100 g/kWh. Starting now emits 5 kg. Waiting 2 hours at 1 kW
+    emits 1 kg on standby and the run emits another 1 kg. With no other delay cost, waiting
+    saves 3 kg.
+
+    The calculation takes the forecast as given. If the fleet cannot start now, the
+    immediate run is only a comparison and the best available start can emit more.
     """
 
     requires = ()
@@ -1023,7 +1153,7 @@ class TemporalShiftModel(ForwardModel):
         standby_power: Optional[Quantity] = None,
         capacity_available: Optional[List[bool]] = None,
     ) -> TemporalShiftResult:
-        """Best deadline-feasible start of one flexible run on a time-varying grid signal.
+        """The start time that minimizes a run's emissions while meeting its deadline.
 
         Parameters
         ----------
@@ -1121,7 +1251,7 @@ class TemporalShiftModel(ForwardModel):
         if not all(type(f) is bool for f in free[: n + max_wait]):
             raise ValueError("capacity_available entries must be bool (True or False)")
 
-        # Grams of CO2e for each start k: the run itself, plus what waiting k steps costs.
+        # Charge standby only for steps before k. The device starts working in step k.
         run_g, wait_g, ok = [], [], []
         waited = 0.0  # sum of intensities over the steps spent waiting
         for k in range(max_wait + 1):

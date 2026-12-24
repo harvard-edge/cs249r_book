@@ -57,7 +57,8 @@ class ServingResult(SolverResult):
     prefill_chunk_time: Optional[Quantity] = None
     """Milliseconds for the longest prefill chunk, including dispatch. None when chunking is disabled."""
     decode_stall_bound: Optional[Quantity] = None
-    """Longest single-chunk interference with ongoing decode, in milliseconds. None when chunking is disabled."""
+    """Longest single-chunk interference with ongoing decode, in milliseconds. Zero when decode has
+    its own device. None when chunking is disabled."""
 
 
 class ServingCapacityResult(SolverResult):
@@ -66,7 +67,9 @@ class ServingCapacityResult(SolverResult):
     When ``feasible`` is true, ``required_replicas`` is the smallest count
     meeting both targets. Otherwise it carries the search limit. Check this
     flag before using the count to price a deployment. ``base_request_latency``
-    spans prefill through the last output token and excludes queueing.
+    spans prefill through the last output token at the mean request length and
+    excludes queueing. ``tail_request_latency`` is the same span for a request at
+    the 99th percentile of length; it sets the P99.
     """
 
     __module__ = "mlsysim.engine.results"
@@ -80,6 +83,7 @@ class ServingCapacityResult(SolverResult):
     target_p99_latency: Quantity
     estimated_p99_latency: Quantity
     base_request_latency: Quantity
+    tail_request_latency: Quantity
     queue_wait_p99: Quantity
     active_batch_size: int
     ttft: Quantity

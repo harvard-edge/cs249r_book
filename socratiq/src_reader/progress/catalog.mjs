@@ -68,7 +68,7 @@ book('vol2', (chapter, group) => {
   group('vol2-fleet', 'fleet_principles', 'Part I: The Fleet', 'Fleet Builder', () => {
     chapter('02_compute_infrastructure', 'Compute Infrastructure', 'Compute Cluster');
     chapter('03_network_fabrics', 'Network Fabrics', 'Fabric Weaver');
-    chapter('04_data_storage', 'Data Storage', 'Data Vault');
+    chapter('04_data_storage', 'Storage Systems', 'Data Vault');
   });
   group('vol2-distributed', 'distributed_ml_principles', 'Part II: Distributed ML', 'Parallel Pioneer', () => {
     chapter('05_collective_communication', 'Collective Communication', 'Ring Relay');

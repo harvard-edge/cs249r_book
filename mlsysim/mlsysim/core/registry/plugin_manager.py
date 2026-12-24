@@ -1,3 +1,11 @@
+"""How a simulation finds an extension by name.
+
+Start with ``Registry.get``. An installed package can advertise a name and
+the Python object it points to in its metadata. Python calls this an entry
+point. Each registry below reads a separate group of entry points, so a
+device and a solver can share a name.
+"""
+
 import logging
 from typing import Dict, Any, TypeVar
 import importlib.metadata
@@ -7,9 +15,15 @@ logger = logging.getLogger(__name__)
 T = TypeVar('T')
 
 class Registry:
-    """
-    A generic plugin registry that dynamically discovers and loads classes or constants
-    from Python entry_points, allowing third parties to inject custom hardware, models, or constants.
+    """A lookup table for local objects and installed plugins in the same group.
+
+    The first call to ``get`` or ``all`` loads the whole group. Looking up a
+    single device can therefore import several packages. Later calls read
+    the table directly, even if some imports failed.
+
+    The last registration wins. A plugin can replace a local entry on the
+    first lookup. To give a local entry priority, call ``all`` before
+    ``register``.
     """
     def __init__(self, entry_point_group: str):
         self._group = entry_point_group
@@ -17,13 +31,11 @@ class Registry:
         self._loaded = False
 
     def _load_plugins(self):
-        """Dynamically discovers and loads entry points for third-party extensions."""
+        """Try each plugin in the group and log failures so the rest can load."""
         if self._loaded:
             return
         
-        # Load from Python Entry Points (e.g., pip install mlsysim-nvidia-specs)
         try:
-            # Python 3.10+ compatible
             eps = importlib.metadata.entry_points(group=self._group)
             for ep in eps:
                 try:
@@ -38,22 +50,21 @@ class Registry:
         self._loaded = True
 
     def register(self, name: str, item: Any):
-        """Manually register an item."""
+        """Store the item under this name without triggering discovery."""
         self._items[name] = item
 
     def get(self, name: str) -> Any:
-        """Retrieve an item by name."""
+        """Look up a name or raise ``KeyError`` with the available names."""
         self._load_plugins()
         if name not in self._items:
             raise KeyError(f"Item '{name}' not found in registry '{self._group}'. Available: {list(self._items.keys())}")
         return self._items[name]
 
     def all(self) -> Dict[str, Any]:
-        """Return all registered items."""
+        """Return a shallow copy. Editing its keys leaves the registry intact."""
         self._load_plugins()
         return self._items.copy()
 
-# Global Registries
 hardware_registry = Registry("mlsysim.hardware")
 model_registry = Registry("mlsysim.models")
 constants_registry = Registry("mlsysim.constants")

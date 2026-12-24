@@ -12,7 +12,7 @@ from ....sensors.registry import Sensors as _Sensors
 from ....physics.constants import AGE_OF_UNIVERSE as _AGE_OF_UNIVERSE
 
 
-# --- Physical demonstration data (added 2026-10-20) ---
+# --- Physical demonstration data ---
 PermissionTickTelemetryHour = _st.CorrelatedLogScenario(
     name="One hour of telemetry logged at the warehouse manipulator's permission tick",
     description="A slowly varying statistic with lag-one correlation 0.999: records against "

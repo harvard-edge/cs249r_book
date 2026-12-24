@@ -313,7 +313,7 @@ class BatchingOptimizerResult(OptimizerResult):
     best_batch_size: int
     max_throughput: float
     p99_latency: Quantity
-    slo_headroom_ratio: float
+    slo_headroom_ratio: Optional[float]  # None when no batch is feasible
     is_feasible: bool
 
 

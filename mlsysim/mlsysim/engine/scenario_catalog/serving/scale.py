@@ -12,7 +12,7 @@ from ....core.units import BYTES_FP16 as _BYTES_FP16
 from ... import scenario_types as _st
 
 
-# --- Serving at scale (added 2026-10-20) --------------------------------
+# --- Serving at scale ---
 # What counts as a served request, how many one replica admits, and what a
 # fleet of replicas costs. The reference replica is the Llama-3 70B GQA
 # model on one DGX H100 node; the measured traffic is the Azure LLM

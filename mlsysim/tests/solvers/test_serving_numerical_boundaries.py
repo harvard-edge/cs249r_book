@@ -18,8 +18,9 @@ def test_replica_completions_include_prefill_and_only_inter_token_gaps(output_to
     model, device = Models.Language.Llama3_8B, Hardware.Cloud.H100
     context = 8192
     phase = ServingModel().solve(model, device, seq_len=context, batch_size=batch)
+    prompt = ServingModel().solve(model, device, seq_len=context - output_tokens, batch_size=batch)
     # The first output arrives at TTFT. Count intervals between subsequent arrivals.
-    arrivals = [phase.ttft.m_as("ms") + i * phase.itl.m_as("ms") for i in range(output_tokens)]
+    arrivals = [prompt.ttft.m_as("ms") + i * phase.itl.m_as("ms") for i in range(output_tokens)]
     per_replica = batch * 1000 / arrivals[-1]
     result = ServingCapacityModel().solve(
         model, device, qps=per_replica * 1.5, target_p99_latency_ms=1e6,
@@ -151,14 +152,18 @@ def test_prefill_reads_the_weights_once_per_pass_across_a_batch(precision, bpp, 
     read_ms = bytes_per_pass / hardware.memory.bandwidth.m_as("byte/s") * 1000
     passes = math.ceil((length - cached) / (chunk or length))
     per_pass_ms = read_ms + hardware.dispatch_tax.m_as("ms")
+    # Each pass also reads the keys and values of the tokens before it.
+    kv_token_bytes = 2 * model.layers * model.kv_heads * model.head_width * bpp
+    earlier = [cached + i * (chunk or length) for i in range(passes)]
+    kv_ms = [n * kv_token_bytes / hardware.memory.bandwidth.m_as("byte/s") * 1000 for n in earlier]
     for batch in (1, 2):
         result = ServingModel().solve(
             model, hardware, seq_len=length, batch_size=batch, cached_prefix_len=cached,
             prefill_chunk_tokens=chunk, precision=precision,
         )
-        assert result.ttft.m_as("ms") == pytest.approx(passes * per_pass_ms)
+        assert result.ttft.m_as("ms") == pytest.approx(passes * per_pass_ms + batch * sum(kv_ms))
         if chunk is not None:
-            assert result.decode_stall_bound.m_as("ms") == pytest.approx(per_pass_ms)
+            assert result.decode_stall_bound.m_as("ms") == pytest.approx(per_pass_ms + batch * kv_ms[-1])
         if not cached and not chunk:
             batching = ContinuousBatchingModel().solve(
                 model, hardware, max_seq_len=length, max_batch_size=batch, precision=precision,
@@ -199,7 +204,8 @@ def test_mixed_bound_chunks_sum_each_roofline_with_a_short_remainder():
         key_sum = sum(position + 0.5 for position in range(start, stop))
         ops = 2 * model.parameters.m_as("param") * (stop - start)
         ops += 4 * model.layers * model.heads * model.head_width * key_sum
-        expected_times.append(max(ops / rate, weight_time) + hardware.dispatch_tax.m_as("s"))
+        kv_time = start * 2 * model.layers * model.kv_heads * model.head_width * 2 / hardware.memory.bandwidth.m_as("byte/s")
+        expected_times.append(max(ops / rate, weight_time + kv_time) + hardware.dispatch_tax.m_as("s"))
     assert expected_times[0] > expected_times[1]
     result = ServingModel().solve(model, hardware, length, cached_prefix_len=cached, prefill_chunk_tokens=chunk)
     assert result.ttft.m_as("s") == pytest.approx(sum(expected_times))
@@ -225,10 +231,11 @@ def test_batch_optimizer_rejects_invalid_queue_or_search_inputs(name, bad):
 def test_serving_planner_minimizes_replicas_over_admissible_batches(qps, target_ms, cap, replica_limit):
     model, hardware = Models.Language.Llama3_8B, Hardware.Cloud.H100
     length = 2048
+    prompt = length - 1  # the request's one output token comes from prefill
     params = model.parameters.m_as("count")
     # A one-output request ends at prefill. Count dense linear operations and
     # the two causal attention products, then compare to one read of all weights.
-    ops = 2 * params * length + 2 * model.layers * model.heads * model.head_width * length**2
+    ops = 2 * params * prompt + 2 * model.layers * model.heads * model.head_width * prompt**2
     compute_s = ops / (0.5 * hardware.compute.peak_flops.m_as("flop/s"))
     read_s = 2 * params / hardware.memory.bandwidth.m_as("byte/s")
     candidates = []

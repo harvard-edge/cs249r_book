@@ -10,7 +10,7 @@ from ....literature.registry import Literature as _Literature
 from ... import scenario_types as _st
 
 
-# --- Benchmarking (added 2026-10-20) ------------------------------------
+# --- Benchmarking ---
 DatasheetVersusSustainedEdgeChip = _st.EfficiencyClaimGapScenario(
     name='A "10 TOPS at 0.5 W" datasheet line against sustained load',
     description="An edge accelerator's datasheet operating point against the same chip under sustained "

@@ -10,7 +10,7 @@ from ....core.units import BYTES_FP32 as _BYTES_FP32
 from ... import scenario_types as _st
 
 
-# --- Retrieval from long-term memory (added 2026-10-20) ------------------
+# --- Retrieval from long-term memory ---
 RetrievalRecordsInAllowance = _st.RetrievalPayloadScenario(
     name="Whole retrieval records staged in a 32,768-token call",
     description="2,048 tokens reserved for output and 24,576 for the system prompt, tool "

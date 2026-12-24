@@ -13,7 +13,7 @@ from ....core.units import BYTES_ADAM_MOMENTS as _BYTES_ADAM_MOMENTS
 from ..agents.model_calls import CodingAgentResend30Turns
 
 
-# --- Fine-tuning on trajectories (added 2026-10-20) ------------------------
+# --- Fine-tuning on trajectories ---
 # The repair agent's recovery record turned into training examples, a weight
 # update, and a release decision. Token counts, log-probabilities, prices,
 # and trial outcomes are hypothetical stipulations, not measurements.

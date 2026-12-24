@@ -14,7 +14,7 @@ from ... import scenario_types as _st
 from ....systems.registry import Systems as _Systems
 
 
-# ── ML operations at scale (added 2026-10-20) ─────────────────────────────
+# ── ML operations at scale ─────────────────────────────
 OperationalLoadSketch = _st.OperationalLoadScenario(
     name="Operational load of a model portfolio: alerts N, deployments N ln N, conflicts N^2/2",
     description="Assumed growth shapes, not measurements, against one team's capacity; the total "

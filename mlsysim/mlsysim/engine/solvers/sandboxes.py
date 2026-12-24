@@ -1,11 +1,9 @@
-"""Agent-sandbox solvers: the cost of an isolation envelope (added 2026-10-20).
+"""How much time and memory isolation adds to an agent task.
 
-Domain implementations behind ``mlsysim.solvers``. Each model is arithmetic
-on stated per-call, per-byte, or per-lease inputs: the system-call tax each
-envelope pays, setup paid per call or once per trajectory, workspace
-provisioning by copy or copy-on-write, and a warm pool sized by Little's law
-and a Poisson reserve. None models queueing inside a host, restore
-contention, or a particular hypervisor.
+Start with SyscallTaxModel for work inside a running sandbox. EnvelopeAmortizationModel
+compares starting fresh with reuse. WorkspaceProvisioningModel counts the bytes a new
+workspace needs. SandboxPoolReserveModel sizes the spare pool that hides startup from arriving
+tasks.
 """
 
 from __future__ import annotations
@@ -33,11 +31,19 @@ def _ratio(a, b) -> float:
 
 class SyscallTaxModel(ForwardModel):
     """
-    The added time of ``calls`` ordinary system calls under each envelope.
+    Time spent handling system calls under different forms of isolation.
 
-    A shared-kernel container pays a trap and an in-kernel filter per call, a
-    microVM a native trap in its guest (device exits counted separately), and
-    a user-space kernel a trap, emulation, and a switch to the emulator.
+    **The question.** Where does a call go after the application hands control to the kernel?
+
+    The handoff is a trap. A guest kernel can handle an ordinary call locally. A container pays
+    extra when the host kernel filters the call. A user-space kernel pays to switch to an emulator
+    and carry out the call there. Multiply each path cost by the number of serial calls.
+
+    **A worked case.** The example below charges 1 microsecond per guest call, 2 in the
+    container and 4 with emulation.
+
+    A guest that must exit to the host for device access pays more than the local path
+    predicts.
     """
 
     requires = ()
@@ -104,11 +110,18 @@ class SyscallTaxModel(ForwardModel):
 
 class EnvelopeAmortizationModel(ForwardModel):
     """
-    Setup paid on every call against once per trajectory, under equal useful work.
+    Time saved by keeping a sandbox across calls.
 
-    Fresh per call: ``N (T_setup + W)``; retained: ``T_setup + N W``. Setup is
-    ``T_setup / (T_setup + W)`` of a fresh call, and holding it to a share
-    ``phi`` needs ``W >= T_setup (1 - phi) / phi``. Serialized, no overlap.
+    **The question.** How much useful work makes a fresh start affordable?
+
+    A fresh sandbox pays setup before every call. Reuse pays it only at the start. To limit
+    the fraction spent on setup, hold setup time constant and lengthen the useful part of the
+    call until the fraction reaches the cap.
+
+    **A worked case.** For 4 s of useful work in the example below, fresh starts take 6 s in
+    all. Reuse avoids 1 s of setup and takes 5 s.
+
+    A sandbox can occupy memory between calls. Long idle gaps can make that saving expensive.
     """
 
     requires = ()
@@ -175,11 +188,18 @@ class EnvelopeAmortizationModel(ForwardModel):
 
 class WorkspaceProvisioningModel(ForwardModel):
     """
-    Bytes to provision ``workspaces`` by full copy or copy-on-write, and the
-    first-write payload under file or block granularity.
+    Bytes copied and time spent preparing private workspaces.
 
-    Payload only: drive times are lower bounds at the sequential rate, and
-    metadata, journaling, and caching add traffic.
+    **The question.** How much data must move before each workspace has its own changes?
+
+    A full copy moves the entire base image. Copy-on-write lets readers share the base until a
+    writer needs a private copy. A small edit can force a copy of the whole file if the system
+    cannot copy individual blocks.
+
+    **A worked case.** The example below copies 20 GB up front or writes 2 GB on demand.
+
+    Dividing bytes by sequential bandwidth gives an optimistic time for scattered writes.
+    Metadata updates can add more traffic.
     """
 
     requires = ()
@@ -231,14 +251,16 @@ class WorkspaceProvisioningModel(ForwardModel):
         References
         ----------
         Derivation: each workspace contributes either the whole image or its
-        written payload. Dividing aggregate bytes by sequential bytes per second
-        gives a transfer-time lower bound. First-write amplification divides
+        written payload. Divide total bytes by sequential bandwidth for transfer time. This gives
+        a lower bound only if the rate is a ceiling. First-write amplification divides
         file-size payload by block-size payload for the same logical change.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = WorkspaceProvisioningModel().solve(2, Q_(10,"GB"), Q_(1,"GB"), Q_(1,"GB/s"), Q_(1,"MB"), Q_(4,"KiB"), Q_(1,"KiB"))
+        >>> r = WorkspaceProvisioningModel().solve(
+        ...     2, Q_(10,"GB"), Q_(1,"GB"), Q_(1,"GB/s"),
+        ...     Q_(1,"MB"), Q_(4,"KiB"), Q_(1,"KiB"))
         >>> r.full_copy_time > r.cow_time
         True
         """
@@ -259,14 +281,22 @@ class WorkspaceProvisioningModel(ForwardModel):
 
 class SandboxPoolReserveModel(ForwardModel):
     """
-    A warm sandbox pool under steady Poisson arrivals.
+    How many warm sandboxes to hold in reserve and how much memory they use.
 
-    Active leases follow Little's law, ``N = lambda T_hold``. With ``s``
-    standby instances and a constant restore lead time ``T_init``, a request
-    misses when at least ``s`` earlier replacements are outstanding:
-    ``P(Poisson(lambda T_init) >= s)``. Resident guest memory is a private
-    image per lease, or one shared image plus dirty pages per lease and
-    private state per standby under copy-on-write.
+    **The question.** How many spares keep a new arrival from waiting for a restore?
+
+    The arrival rate times the lease duration gives the average number in use. Each arrival
+    also starts a replacement. Count arrivals during a restore to find how many replacements
+    are still pending. A request waits when that count reaches the reserve. Increase the
+    reserve until the Poisson probability of that event meets the target.
+
+    **A worked case.** The example below averages 10 active leases and 1 arrival per restore.
+    With 5 spares the miss probability is about 0.00366. Doubling restore time raises the
+    required reserve to 7.
+
+    A shared base image saves memory, but active leases still need private dirty pages and
+    spares need standby state. Bursts or competing restores can exhaust the reserve more often
+    than predicted.
     """
 
     requires = ()
@@ -319,24 +349,28 @@ class SandboxPoolReserveModel(ForwardModel):
 
         Assumptions: Steady Poisson arrivals and constant restore lead time.
 
-        Excludes: Burst correlation, restore contention, and a guaranteed tail bound for non-Poisson arrivals.
+        Excludes: Burst correlation, restore contention, and tail guarantees for other arrivals.
 
         References
         ----------
         Derivation: Little's occupancy identity multiplies arrivals per second
         by lease duration. During a fixed restore interval, Poisson arrivals have
         mean arrival_rate * restore; calc_poisson_reserve chooses the smallest
-        standby count meeting its upper-tail target. Pool memory adds one shared
-        image, dirty pages for active leases, and private standby state.
+        standby count meeting its upper-tail target. The private baseline charges a full image per
+        active lease and no standby memory. The pool holds one shared image, dirty pages per
+        active lease and private state per standby.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
-        >>> r = SandboxPoolReserveModel().solve(Q_(1,"1/s"), Q_(10,"s"), Q_(1,"s"), Q_(1,"GB"), Q_(0.1,"GB"), Q_(0.1,"GB"), 0.01, 1, 2)
+        >>> r = SandboxPoolReserveModel().solve(
+        ...     Q_(1,"1/s"), Q_(10,"s"), Q_(1,"s"), Q_(1,"GB"),
+        ...     Q_(0.1,"GB"), Q_(0.1,"GB"), 0.01, 1, 2)
         >>> r.reserve_miss <= 0.01
         True
         """
         active = float(calc_littles_law_occupancy(arrival_rate, hold).to("").magnitude)
+        # A replacement is still pending if its request arrived within the restore time.
         mu = float((arrival_rate * restore).to("").magnitude)
         reserve = calc_poisson_reserve(mu, target_miss)
         private = (active * guest_memory).to("GB")

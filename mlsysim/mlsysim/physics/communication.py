@@ -1,8 +1,19 @@
-"""Collective communication time models (α–β).
+"""How long do GPUs wait for each other when they exchange data?
 
-All collectives here are pure communication models: the local reduction
-compute term (γ in Thakur et al. 2005) is deliberately omitted, matching the
-book's α–β pedagogical treatment.
+Start with ``calc_point_to_point_time``. The sender pays a startup cost (α), then spends
+time putting bytes on the link (β per byte). A collective coordinates many such transfers.
+Count the rounds that must happen in sequence and the bytes each GPU sends in those rounds.
+
+Each participant is called a rank. Here each GPU runs a rank. In AllReduce, every GPU
+contributes an array and receives the combined result. With 8 GPUs,
+a 1 MB array per GPU, 1 GB/s links and 10 microseconds of startup per round, the ring takes
+1.89 ms and the full-message tree takes 6.06 ms. The ring saves time by sending small pieces.
+For short messages, the tree can win because it starts fewer rounds.
+
+Read the ring helpers to separate traffic from startup. The fabric functions count paths and
+links that can carry traffic in parallel. The tree and hierarchical models at the end show
+how the choice of route changes the cost. All collectives omit the time GPUs spend combining
+values locally (γ in Thakur et al. 2005).
 """
 
 from __future__ import annotations
@@ -22,6 +33,9 @@ from ._units import _ensure_unit
 
 def calc_ring_allreduce_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s):
     """Estimate ring AllReduce communication time.
+
+    Each GPU adds its contribution to chunks as they pass around the ring. Once each GPU holds a
+    different chunk of the sum, the chunks travel around again so everyone gets the whole sum.
 
     Parameters
     ----------
@@ -112,6 +126,9 @@ def ring_allreduce_data_factor_latex(n_gpus_symbol="N"):
 def calc_ring_allreduce_data_factor(n_gpus):
     """Return per-rank ring AllReduce traffic in message equivalents.
 
+    Each GPU sends all but a chunk in each phase. Adding GPUs makes the chunks smaller, so the
+    traffic per GPU approaches the size of the array sent twice.
+
     Parameters
     ----------
     n_gpus : int
@@ -149,6 +166,9 @@ def calc_ring_allreduce_data_factor(n_gpus):
 def calc_ring_collective_data_factor(n_gpus):
     """Return a single ring-phase traffic multiplier.
 
+    Each GPU sends a chunk per round. In AllGather it first sends its own chunk, then
+    forwards chunks from its neighbors until every GPU has the full array.
+
     Parameters
     ----------
     n_gpus : int
@@ -184,6 +204,9 @@ def calc_ring_collective_data_factor(n_gpus):
 
 def calc_ring_allreduce_latency_steps(n_gpus):
     """Count startup terms in ring AllReduce.
+
+    A GPU can forward a partial sum only after it arrives. This chain of dependencies grows with
+    the ring even as the chunks shrink.
 
     Parameters
     ----------
@@ -258,6 +281,10 @@ def calc_ring_allreduce_latency_time(n_gpus, latency_s):
 def calc_ring_attention_min_chunk(element_bytes, sustained_flops, link_bandwidth):
     """Estimate the token chunk needed to hide a ring-attention transfer.
 
+    A tile is a block of attention scores. Each incoming key travels over the link once
+    per hop but meets every query in the block. As the block grows, arithmetic grows faster
+    than traffic. Eventually the GPU stays busy until the next keys and values arrive.
+
     Parameters
     ----------
     element_bytes : Quantity or float
@@ -288,7 +315,8 @@ def calc_ring_attention_min_chunk(element_bytes, sustained_flops, link_bandwidth
     time 2 n d s/B and cancel n d.
 
     Liu et al. (2023), "Ring Attention with Blockwise Transformers for Near-Infinite
-    Context." https://arxiv.org/abs/2310.01889 (bibliography key: liu2023ringAttention). The threshold above is the stated
+    Context." https://arxiv.org/abs/2310.01889 (bibliography key: liu2023ringAttention). The
+    threshold above is the stated
     ideal-overlap tile accounting, not an empirical latency fit.
 
     Examples
@@ -308,6 +336,9 @@ def calc_ring_attention_min_chunk(element_bytes, sustained_flops, link_bandwidth
 
 def calc_alpha_beta_crossover(alpha_s, bandwidth_bytes_s):
     """Find the message size where startup and transfer costs are equal.
+
+    The link could carry this many bytes in the time it takes to start a transfer. Below that
+    size, cutting startup saves more time than the same percentage increase in bandwidth.
 
     Parameters
     ----------
@@ -350,6 +381,9 @@ def calc_alpha_beta_crossover(alpha_s, bandwidth_bytes_s):
 
 def calc_point_to_point_time(message_bytes, alpha_s, bandwidth_bytes_s):
     """Estimate startup plus serialization time for one transfer.
+
+    The sender must start the transfer even for a short message. Faster links shorten the time
+    spent sending bytes, but leave that startup delay unchanged.
 
     Parameters
     ----------
@@ -398,6 +432,10 @@ def calc_point_to_point_time(message_bytes, alpha_s, bandwidth_bytes_s):
 def calc_oversubscription_effect(comm_fraction, oversubscription_ratio):
     """Estimate throughput after stretching the communication portion of a step.
 
+    When senders share a narrower uplink, the same bytes take longer to cross it. Throughput
+    falls in inverse proportion to the duration of the whole step, including time spent
+    computing.
+
     Parameters
     ----------
     comm_fraction : float
@@ -408,8 +446,8 @@ def calc_oversubscription_effect(comm_fraction, oversubscription_ratio):
     Returns
     -------
     tuple of float
-        Relative throughput and throughput loss, both dimensionless; r < 1 produces a
-        gain and negative loss.
+        Relative throughput and throughput loss, both dimensionless. For r < 1, loss is
+        negative only if communication takes some of the original step time.
 
     Notes
     -----
@@ -440,6 +478,9 @@ def calc_oversubscription_effect(comm_fraction, oversubscription_ratio):
 
 def calc_bisection_bandwidth(num_ports, link_bandwidth, oversubscription_ratio=1.0):
     """Sum effective link capacity across a specified partition cut.
+
+    Links crossing the cut can carry data at the same time. If they feed a smaller set of
+    uplinks, only a fraction of their combined capacity reaches the other side.
 
     Parameters
     ----------
@@ -528,6 +569,10 @@ def calc_hop_latency(hops, hop_latency_s):
 def calc_fat_tree_hosts(radix, tiers):
     """Count hosts in the modeled nonblocking fat-tree.
 
+    Each switch below the top reserves half its ports for traffic going up. Each extra tier
+    therefore multiplies the host count by half the radix. The top switches can use all their
+    ports going down.
+
     Parameters
     ----------
     radix : int
@@ -556,7 +601,8 @@ def calc_fat_tree_hosts(radix, tiers):
     tier. For odd radix the implementation explicitly uses integer division.
 
     Al-Fares, Loukissas, and Vahdat (2008), "A Scalable, Commodity Data Center Network
-    Architecture." https://doi.org/10.1145/1402958.1402967 (bibliography key: al-fares2008). The tier-general formula
+    Architecture." https://doi.org/10.1145/1402958.1402967 (bibliography key: al-fares2008). The
+    tier-general formula
     above extends the symmetric port-count construction.
 
     Examples
@@ -572,6 +618,10 @@ def calc_fat_tree_hosts(radix, tiers):
 
 def calc_fat_tree_switches(radix, tiers):
     """Count switches in the modeled full fat-tree.
+
+    Each lower tier needs the same number of ports facing down to carry all the host traffic. A
+    top switch devotes all its ports to that traffic, so the top tier needs half as many
+    switches.
 
     Parameters
     ----------
@@ -600,7 +650,8 @@ def calc_fat_tree_switches(radix, tiers):
     (k/2)^(L - 1) switches under this regular construction.
 
     Al-Fares, Loukissas, and Vahdat (2008), "A Scalable, Commodity Data Center Network
-    Architecture." https://doi.org/10.1145/1402958.1402967 (bibliography key: al-fares2008). The tier-general expression
+    Architecture." https://doi.org/10.1145/1402958.1402967 (bibliography key: al-fares2008). The
+    tier-general expression
     follows the regular construction described above.
 
     Examples
@@ -616,6 +667,9 @@ def calc_fat_tree_switches(radix, tiers):
 
 def calc_fat_tree_path_switches(tiers):
     """Count switch traversals on the longest fat-tree path.
+
+    The route visits each lower tier on both the way up and the way down. It visits the top
+    switch only once.
 
     Parameters
     ----------
@@ -652,6 +706,9 @@ def calc_fat_tree_path_switches(tiers):
 
 def calc_torus_bisection_links(side, dims=3):
     """Count links in a planar cut through a regular torus.
+
+    Cutting a ring at a single link leaves a path around the other side. A planar split must
+    also cut the return path in every ring along the chosen axis.
 
     Parameters
     ----------
@@ -694,6 +751,9 @@ def calc_torus_bisection_links(side, dims=3):
 def calc_torus_diameter(side, dims=3):
     """Count hops in the longest shortest path of a regular torus.
 
+    A packet can go either way around each ring, so it never needs to travel more than halfway
+    around. Each hop changes only one coordinate.
+
     Parameters
     ----------
     side : int
@@ -733,6 +793,9 @@ def calc_torus_diameter(side, dims=3):
 
 def calc_tree_allreduce_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s):
     """Estimate reduction and broadcast over a binary tree.
+
+    Pairs of GPUs combine full arrays in parallel. An unpaired array advances unchanged,
+    so each level halves the array count, rounding up. The result travels back down the tree.
 
     Parameters
     ----------
@@ -794,6 +857,9 @@ def calc_double_binary_tree_allreduce_time(
     bandwidth_factor=1.05,
 ):
     """Approximate a double-tree collective with declared overhead factors.
+
+    The trees split the payload so GPUs that forward data in one tree can serve as leaves in the
+    other. The estimate combines tree depth for startup with ring traffic for transfer time.
 
     Parameters
     ----------
@@ -865,6 +931,9 @@ def calc_double_binary_tree_allreduce_time(
 def calc_ring_tree_crossover_size(n_gpus, alpha_s, bandwidth_bytes_s):
     """Estimate a large-rank ring/tree crossover payload.
 
+    The tree saves startups but sends the whole array at each level. As the array grows, the
+    extra transfer time eventually uses up that saving in a large group.
+
     Parameters
     ----------
     n_gpus : int
@@ -886,8 +955,8 @@ def calc_ring_tree_crossover_size(n_gpus, alpha_s, bandwidth_bytes_s):
     Assumptions: Large N; this is an approximation to the crossover of the ring and
     full-message tree models.
 
-    Excludes: Exact crossover solving and small-N guarantees; N = 2 returns a finite
-    estimate although those two cost models have no positive crossover.
+    Excludes: Exact crossover solving. When the ring and tree pay for the same number
+    of rounds, the ring sends fewer bytes and no positive crossover exists.
 
     References
     ----------
@@ -914,7 +983,10 @@ def calc_ring_tree_crossover_size(n_gpus, alpha_s, bandwidth_bytes_s):
 
 
 def calc_all_to_all_time(message_bytes, n_gpus, bandwidth_bytes_s, latency_s):
-    """Estimate an equal-partition ring-style All-to-All exchange.
+    """Estimate an equal-partition All-to-All exchange in sequential peer rounds.
+
+    Each GPU keeps its own slice and sends a different slice directly to each peer.
+    The model charges no extra hops for forwarding through intermediate GPUs.
 
     Parameters
     ----------
@@ -975,6 +1047,10 @@ def calc_hierarchical_allreduce_time(
 ):
     """Compose local scatter, inter-node reduction, and local gather.
 
+    GPUs in a node first combine their arrays and divide the result among themselves. Each GPU
+    exchanges only its share with peers on other nodes. The local links then carry the shares to
+    every GPU in the node.
+
     Parameters
     ----------
     message_bytes : Quantity or float
@@ -1031,21 +1107,15 @@ def calc_hierarchical_allreduce_time(
     validate_nonnegative(intra_lat, "intra_node_lat")
     g = gpus_per_node
 
-    # Phase 1 — intra-node Reduce-Scatter: each of the g ranks ends up owning a
-    # fully reduced 1/g chunk. Ring cost: (g-1)/g * M/beta + (g-1) * alpha.
+    # Each local rank now owns a different part of the node sum.
     t_reduce_scatter = (g - 1) / g * msg / intra_bw + (g - 1) * intra_lat
 
-    # Phase 2 — inter-node ring AllReduce over the M/g chunk each node owns.
+    # Matching ranks on different nodes run their rings concurrently, so time one ring.
     t_allreduce_inter = calc_ring_allreduce_time(
         msg / g, n_nodes, inter_node_bw, inter_node_lat
     )
 
-    # Phase 3 — intra-node AllGather: redistribute the reduced chunks so every
-    # rank holds the full result. Same ring cost as the Reduce-Scatter.
+    # Gathering moves the same chunks as scattering, with no further reduction.
     t_all_gather = (g - 1) / g * msg / intra_bw + (g - 1) * intra_lat
 
-    # (Audit fix 2026-06-06: the previous implementation ran a FULL intra-node
-    # AllReduce of M — already equal to RS+AG combined — plus a second intra-node
-    # AllReduce of M/g labeled "broadcast", inflating the intra-node term by
-    # (1 + 1/g) and contradicting the 3-phase algorithm documented above.)
     return (t_reduce_scatter + t_allreduce_inter + t_all_gather).to(ureg.second)

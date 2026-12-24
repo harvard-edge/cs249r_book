@@ -115,12 +115,9 @@ def _check_node(path: str, node: Any) -> list[str]:
     if hasattr(node, "mttf_hours"):
         return _validate_provenance_record(path, getattr(node.mttf_hours, "provenance", None))
     if hasattr(node, "rate"):
-        # Recurse into the rate VALUE (was `node`, an infinite loop — audit fix 2026-06-06).
+        # Recurse into the rate value.
         return _check_node(path, node.rate)
-    # A value that reaches here carries no provenance hook at all. Report it
-    # instead of silently passing (audit fix 2026-06-06: bare floats/Quantities
-    # previously returned [] and made the "every value is sourced" claim
-    # unenforced).
+    # Report values without provenance, including bare floats and quantities.
     return [f"{path}: no provenance attached ({type(node).__name__})"]
 
 
@@ -369,7 +366,7 @@ def audit_systems_reliability() -> list[str]:
 
 
 def audit_tier2_book_series() -> list[str]:
-    """Audit all Tier-2 empirical CSV series under ``books/vol*/**/data/*.csv``."""
+    """Audit all Tier-2 empirical CSV series in the volume data directories."""
     from pathlib import Path
     from mlsysim.core.series_loader import LocalSeries
 

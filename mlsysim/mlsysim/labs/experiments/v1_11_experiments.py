@@ -1,4 +1,4 @@
-"""Chapter 11 hardware-acceleration experiments.
+"""Hardware-acceleration experiments.
 
 The functions in this module compose registry hardware facts into small,
 deterministic experiments.  They are analytical teaching models, not measured
@@ -42,17 +42,14 @@ def _peak_rate(hardware: HardwareNode, precision: str) -> tuple[Quantity, str]:
 
     A rate registered for the requested format is used as is. Otherwise the
     device's headline rate stands in, with a warning, and the returned format
-    names the headline's format so results show the substitution (WP1 audit and
-    Codex WP3 audit partial 8, 2026-12-17: the iPhone's INT8 TOPS answered an
-    FP16 request silently here).
+    names the headline's format so results show the substitution.
     """
     key, _ = resolve_precision(precision)
     rate = hardware.peak_for_precision(key, strict=True)
     if rate is not None:
         return rate, key
     # The resolver's FP16/BF16 proxy answers a 16-bit request with the other
-    # 16-bit rate; name that format, not the headline's (final audit
-    # 2026-12-18: speedAI240's BF16 rate was labeled with its FP8 headline).
+    # 16-bit rate. Report that format even when the headline uses FP8.
     sibling = {"fp16": "bf16", "bf16": "fp16"}.get(key)
     if sibling is not None:
         rate = hardware.peak_for_precision(sibling, strict=True)
@@ -887,7 +884,7 @@ def _restore_contract(payload: Mapping[str, object]) -> ExecutionContract:
 
 
 def replay_experiment(packet: Mapping[str, object]):
-    """Restore a replay packet and run the named Chapter 11 experiment."""
+    """Restore a replay packet and run the named experiment."""
 
     track = packet.get("track_id")
     if not isinstance(track, str):

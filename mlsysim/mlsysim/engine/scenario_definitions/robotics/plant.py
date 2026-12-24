@@ -1,4 +1,10 @@
-"""Physical-machine scenarios for plant."""
+"""How a robot’s motors, battery and moving parts constrain a command.
+
+Start with ``FreshnessProfileScenario`` to follow a grasp from camera exposure to motion. The
+braking and drive cases connect current to wheel force and bus voltage. The joint cases trade gear
+reduction against inertia and heat. The last cases ask what a run of successful stops establishes
+and how much farther a robot moves when vision slows down.
+"""
 
 from __future__ import annotations
 from typing import Any, List, Optional, Tuple
@@ -7,24 +13,25 @@ from ..base import BaseScenario
 
 
 class FreshnessProfileScenario(BaseScenario):
-    """A target moving at ``site``'s conveyor speed, grasped through a staged capture-to-onset
-    pipeline.
+    """A gripper reaches for an object moving on a conveyor.
+
+    The belt keeps moving while the camera exposes the image and the controller issues a command.
+    Compare the deadline in ``result`` with the whole pipeline’s tail latency because adding stage
+    percentiles does not give the percentile of the total. The example allows 60.0 ms, but the
+    end-to-end latency supplied in ``system_p999`` is 68.4 ms.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.FreshnessProfileModel``.
+    Equation: ``FreshnessProfileModel`` computes grasp deadline in ms and travel in mm. Deadline =
+    (grasp tolerance − initial error) / conveyor speed.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.FreshnessProfileModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Motion continues at belt speed until the gripper starts moving.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.FreshnessProfileModel``.
+    Excludes: Prediction and a joint distribution of stage delays.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.FreshnessProfileModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.FreshnessProfileModel``.
 
     Examples
     --------
@@ -39,15 +46,14 @@ class FreshnessProfileScenario(BaseScenario):
     site: Any  # EmbodiedSiteScenario (conveyor speed, tolerance, initial error)
     stages: List[Tuple[str, Quantity, Quantity, Quantity]]  # (stage, P50, P99, max)
     focus_stage: str  # the stage a benchmark reports
-    system_p99: Quantity
-    system_p999: Quantity
+    system_p99: Quantity  # ms, for comparison only
+    system_p999: Quantity  # end-to-end tail used for travel, ms
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.FreshnessProfileModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Grasp deadline in ms and travel in mm.
+
+        Equation: deadline = (grasp tolerance − initial error) / conveyor speed.
         """
         from ...solvers import FreshnessProfileModel
 
@@ -62,24 +68,26 @@ class FreshnessProfileScenario(BaseScenario):
 
 
 class BrakingCeilingsScenario(BaseScenario):
-    """The ceilings on ``site``'s credible deceleration for its loaded machine at the drive
-    limit.
+    """A loaded robot must stop on a warehouse floor.
+
+    Stronger motors help only while the tires grip and the base stays upright. In the example, peak
+    torque and dry grip suffice. Without the center-of-gravity height and tipping arm,
+    ``result.a_tip`` is unknown and ``passes`` is false. The inspected floor is a separate
+    comparison.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.BrakingCeilingsModel``.
+    Equation: ``BrakingCeilingsModel`` computes braking limits in meters per second squared.
+    Torque-limited deceleration = wheel force / effective mass including rotating parts.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.BrakingCeilingsModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Dry traction uses the driven wheels’ share of the weight. The inspected-floor
+    estimate puts all the weight on those wheels.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.BrakingCeilingsModel``.
+    Excludes: Changing grip along the stopping path.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.BrakingCeilingsModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.BrakingCeilingsModel``.
 
     Examples
     --------
@@ -95,10 +103,10 @@ class BrakingCeilingsScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.BrakingCeilingsModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Braking limits in meters per second squared.
+
+        Equation: torque-limited deceleration = wheel force / effective mass including rotating
+        parts.
         """
         from ...solvers import BrakingCeilingsModel
 
@@ -120,24 +128,25 @@ class BrakingCeilingsScenario(BaseScenario):
 
 
 class HubDriveElectricalScenario(BaseScenario):
-    """Current rise and phase-short braking of ``site.machine``'s hub drives on a depleted bus.
+    """A hub motor must build braking current on a low battery.
+
+    Inductance slows the rise even before the wheel moves. The ramp estimate in ``result`` assumes
+    current keeps rising at its initial rate, bus voltage divided by inductance. This
+    understates the time because resistance slows the rise as current approaches bus voltage
+    divided by resistance.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.HubDriveElectricalModel``.
+    Equation: ``HubDriveElectricalModel`` computes initial ramp estimate in ms and short-circuit
+    peak speed in rpm. Initial ramp time = inductance × requested current / bus voltage.
 
-    Assumptions: The stated fields are inputs to
-    ``mlsysim.solvers.HubDriveElectricalModel``; its documented validity regime, units, and
-    modeling choices apply unchanged.
+    Assumptions: The initial slope applies at rest.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.HubDriveElectricalModel``.
+    Excludes: Current controller delay and saturation.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.HubDriveElectricalModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.HubDriveElectricalModel``.
 
     Examples
     --------
@@ -153,10 +162,9 @@ class HubDriveElectricalScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.HubDriveElectricalModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Initial ramp estimate in ms and short-circuit peak speed in rpm.
+
+        Equation: initial ramp time = inductance × requested current / bus voltage.
         """
         from ...solvers import HubDriveElectricalModel
 
@@ -167,23 +175,24 @@ class HubDriveElectricalScenario(BaseScenario):
 
 
 class GearedRotorScenario(BaseScenario):
-    """A rotor seen through a ``gear_ratio`` reduction, beside a link of ``load_inertia``.
+    """A small motor rotor spins much faster than the link it drives.
+
+    More reduction multiplies torque but also makes the rotor harder to accelerate from the link
+    side. The matched ratio in ``result`` marks where further reduction starts to hurt acceleration.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.GearedRotorModel``.
+    Equation: ``GearedRotorModel`` computes reflected inertia in kg m² and matching gear ratio.
+    Reflected inertia = rotor inertia × ratio squared.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.GearedRotorModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: The transmission is rigid and lossless. Motor torque stays constant across ratios.
+    Acceleration peaks when reflected rotor inertia equals load inertia.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.GearedRotorModel``.
+    Excludes: Gear inertia and friction.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.GearedRotorModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.GearedRotorModel``.
 
     Examples
     --------
@@ -195,18 +204,17 @@ class GearedRotorScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    gear_ratio: float
-    rotor_mass: Quantity
-    rotor_inertia: Quantity
+    gear_ratio: float  # motor turns per output turn
+    rotor_mass: Quantity  # g
+    rotor_inertia: Quantity  # kg m²
     flywheel_radius: Quantity  # radius of the comparison solid flywheel
-    load_inertia: Quantity
+    load_inertia: Quantity  # kg m²
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.GearedRotorModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Reflected inertia in kg m² and matching gear ratio.
+
+        Equation: reflected inertia = rotor inertia × ratio squared.
         """
         from ...solvers import GearedRotorModel
 
@@ -216,23 +224,23 @@ class GearedRotorScenario(BaseScenario):
 
 
 class GearRatioCostScenario(BaseScenario):
-    """``motor`` in ``joint`` holding ``output_torque`` through each of ``ratios``.
+    """A joint holds the same load through several gear ratios.
+
+    More reduction lowers motor current but raises the inertia seen at the output. In ``result``,
+    the copper loss falls as fast as reflected inertia rises, leaving their product unchanged.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.GearRatioCostModel``.
+    Equation: ``GearRatioCostModel`` computes winding loss in watts and reflected inertia in kg m².
+    Motor torque = output torque / (ratio × efficiency), and loss scales with torque squared.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.GearRatioCostModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Efficiency and winding resistance stay constant.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.GearRatioCostModel``.
+    Excludes: Gear losses that vary with speed.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.GearRatioCostModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.GearRatioCostModel``.
 
     Examples
     --------
@@ -246,16 +254,16 @@ class GearRatioCostScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     joint: Any  # ActuatorJoint (loss resistance, input inertia, gear ratio)
     motor: Any  # FramelessMotor
-    output_torque: Quantity
-    gear_efficiency: float
-    ratios: List[int]
+    output_torque: Quantity  # m N
+    gear_efficiency: float  # fraction of input power transmitted
+    ratios: List[int]  # candidate reductions
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.GearRatioCostModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Winding loss in watts and reflected inertia in kg m².
+
+        Equation: motor torque = output torque / (ratio × efficiency), and loss scales with torque
+        squared.
         """
         from ...solvers import GearRatioCostModel
 
@@ -270,26 +278,28 @@ class GearRatioCostScenario(BaseScenario):
 
 
 class ThermalBurstScenario(BaseScenario):
-    """A ``burst_factor`` times rated-current burst in ``joint``, first-order lumped, fixed
-    resistance.
+    """A motor briefly draws more than its rated current.
+
+    A warm winding reaches its limit sooner than a cold one. Check the periodic peak in ``result``
+    because resting long enough to meet the average heat budget can still leave the peak above the
+    working ceiling.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.motors.calc_first_order_temperature``,
-    ``mlsysim.solvers.ThermalBurstModel``.
+    Equation: ``ThermalBurstModel`` computes heating times in seconds and peak winding temperature
+    in kelvin. Burst heat input = current squared × resistance, and the thermal time constant equals
+    thermal resistance × heat capacity.
 
-    Assumptions: The winding is a first-order lumped thermal body with fixed resistance
-    during each burst.
+    Assumptions: The winding has a uniform temperature and constant resistance. During rest it
+    cools toward ambient with no current. For the periodic peak, the solver rounds the rest time
+    from the average heat budget up to the next tenth of a second.
 
-    Excludes: Spatial gradients, resistance-temperature feedback, and unmodeled cooling
-    changes are absent.
+    Excludes: Hot copper’s increase in resistance.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.motors.calc_first_order_temperature``,
-    ``mlsysim.solvers.ThermalBurstModel``. The methods below identify any additional
-    arithmetic.
+    Implementation reference: ``mlsysim.solvers.ThermalBurstModel``. Implementation reference:
+    ``mlsysim.physics.motors.calc_first_order_temperature``.
 
     Examples
     --------
@@ -303,19 +313,19 @@ class ThermalBurstScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     joint: Any  # ActuatorJoint (loss resistance)
     motor: Any  # FramelessMotor (rated current)
-    thermal_capacitance: Quantity
-    thermal_resistance: Quantity
-    ambient: Quantity
+    thermal_capacitance: Quantity  # J/K
+    thermal_resistance: Quantity  # K/W
+    ambient: Quantity  # °C
     limit: Quantity  # insulation rating
     ceiling: Quantity  # working ceiling below the rating
-    burst_factor: float
-    burst_on: Quantity
+    burst_factor: float  # multiple of rated current
+    burst_on: Quantity  # s
 
     def temperature(self, elapsed: Quantity, start: Quantity) -> Quantity:
-        """Winding temperature after an elapsed constant-current burst from ``start``. Equation:
-        ``mlsysim.physics.motors.calc_first_order_temperature`` using the result's asymptote and
-        time constant. Units: temperature; resistance and lumped thermal parameters remain
-        fixed.
+        """Winding temperature in kelvin.
+
+        Equation: temperature = equilibrium + (start − equilibrium) × exp(−elapsed time / time
+        constant).
         """
         from ....physics.motors import calc_first_order_temperature
 
@@ -324,10 +334,10 @@ class ThermalBurstScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ThermalBurstModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Heating times in seconds and peak winding temperature in kelvin.
+
+        Equation: burst heat input = current squared × resistance, and the thermal time constant
+        equals thermal resistance × heat capacity.
         """
         from ...solvers import ThermalBurstModel
 
@@ -345,24 +355,24 @@ class ThermalBurstScenario(BaseScenario):
 
 
 class StallDeratingScenario(BaseScenario):
-    """``joint`` holding ``hold_torque`` at stall with copper's resistance rising with
-    temperature.
+    """A robot holds a load with its joint at a standstill.
+
+    Current still heats the winding, and hotter copper produces more heat at the same current. The
+    sustainable hold in ``result`` uses the resistance at the temperature limit, so cold resistance
+    can overstate capacity.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.StallDeratingModel``.
+    Equation: ``StallDeratingModel`` computes sustainable holding torque in N m and current in
+    amperes. Allowable current = square root of (allowable heat loss / hot resistance).
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.StallDeratingModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Temperature settles through a constant thermal resistance.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.StallDeratingModel``.
+    Excludes: Short overloads and active cooling changes.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.StallDeratingModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.StallDeratingModel``.
 
     Examples
     --------
@@ -376,18 +386,17 @@ class StallDeratingScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     joint: Any  # ActuatorJoint (gear ratio, loss resistance)
     motor: Any  # FramelessMotor (torque constant)
-    hold_torque: Quantity
-    gear_efficiency: float
-    thermal_resistance: Quantity
-    ambient: Quantity
-    limit: Quantity
+    hold_torque: Quantity  # m N
+    gear_efficiency: float  # fraction of input power transmitted
+    thermal_resistance: Quantity  # K/W
+    ambient: Quantity  # °C
+    limit: Quantity  # °C
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.StallDeratingModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Sustainable holding torque in N m and current in amperes.
+
+        Equation: allowable current = square root of (allowable heat loss / hot resistance).
         """
         from ...solvers import StallDeratingModel
 
@@ -404,24 +413,25 @@ class StallDeratingScenario(BaseScenario):
 
 
 class ContinuousDeratingScenario(BaseScenario):
-    """A catalog continuous rating carried to a hotter ambient and a worse heat path.
+    """A motor moves from a test bench into a hotter enclosure.
+
+    Warmer air leaves less room for temperature rise, and a poorer heat path makes each watt more
+    costly. The combined share in ``result`` falls with the square root of the remaining heat budget
+    because current heats copper quadratically.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ContinuousDeratingModel``.
+    Equation: ``ContinuousDeratingModel`` computes fraction of continuous rating available after
+    installation. Combined share = square root of (installed temperature margin / catalog margin /
+    thermal resistance factor).
 
-    Assumptions: The stated fields are inputs to
-    ``mlsysim.solvers.ContinuousDeratingModel``; its documented validity regime, units, and
-    modeling choices apply unchanged.
+    Assumptions: Torque tracks current and winding resistance stays constant.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.ContinuousDeratingModel``.
+    Excludes: Transient overload and speed-dependent losses.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ContinuousDeratingModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.ContinuousDeratingModel``.
 
     Examples
     --------
@@ -433,17 +443,17 @@ class ContinuousDeratingScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    ceiling: Quantity
-    catalog_ambient: Quantity
-    installed_ambient: Quantity
+    ceiling: Quantity  # °C
+    catalog_ambient: Quantity  # °C
+    installed_ambient: Quantity  # °C
     thermal_resistance_factor: float  # installed theta relative to the catalog's
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ContinuousDeratingModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Fraction of continuous rating available after installation.
+
+        Equation: combined share = square root of (installed temperature margin / catalog margin /
+        thermal resistance factor).
         """
         from ...solvers import ContinuousDeratingModel
 
@@ -453,24 +463,25 @@ class ContinuousDeratingScenario(BaseScenario):
 
 
 class DriveBusScenario(BaseScenario):
-    """``site.machine``'s shared drive bus: a coincident load step, and a stop from the drive
-    limit into it.
+    """A robot’s drives and computer share a battery bus.
+
+    A sudden current demand pulls voltage down, while braking returns energy and pushes voltage up.
+    Check both extremes in ``result`` because a full battery helps with sag but leaves less room for
+    returned energy.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.DriveBusModel``.
+    Equation: ``DriveBusModel`` computes bus voltages in volts and braking energy in joules. Voltage
+    sag = current step × bus resistance, and returned energy = kinetic energy × regenerated
+    fraction.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.DriveBusModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: The capacitor-only case stores all returned energy in the link.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.DriveBusModel``.
+    Excludes: Battery charge acceptance and switching transients.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.DriveBusModel``. The methods below identify any additional
-    arithmetic.
+    Implementation reference: ``mlsysim.solvers.DriveBusModel``.
 
     Examples
     --------
@@ -483,17 +494,17 @@ class DriveBusScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario (load step, deceleration)
-    link_capacitance: Quantity
+    link_capacitance: Quantity  # μF
     regen_fraction: float  # share of kinetic energy returned to the bus
-    candidate_resistor: Quantity
-    candidate_power: Quantity
+    candidate_resistor: Quantity  # Ω, for comparison only
+    candidate_power: Quantity  # kW, for comparison only
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.DriveBusModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Bus voltages in volts and braking energy in joules.
+
+        Equation: voltage sag = current step × bus resistance, and returned energy = kinetic energy
+        × regenerated fraction.
         """
         from ...solvers import DriveBusModel
 
@@ -517,23 +528,25 @@ class DriveBusScenario(BaseScenario):
 
 
 class ZeroFailureScenario(BaseScenario):
-    """``trials`` failure-free trials, bounded at one-sided ``confidence``.
+    """A robot completes a test campaign without a failure.
+
+    A rare failure can easily escape a short test. The exact upper bound in
+    ``result.rate_upper_exact`` remains positive even with a perfect record, and higher confidence
+    raises it. The simpler ``rate_upper`` approximates this bound for long runs.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ZeroFailureModel``.
+    Equation: ``ZeroFailureModel`` computes upper failure probability per trial and a trial count
+    when given ``target_rate``. At the exact upper bound, the probability of success raised to the
+    trial count equals the complement of the confidence level.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.ZeroFailureModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Trials are independent with a common failure probability.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.ZeroFailureModel``.
+    Excludes: Shared faults and changes in operating conditions.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ZeroFailureModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.ZeroFailureModel``.
 
     Examples
     --------
@@ -546,15 +559,15 @@ class ZeroFailureScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     trials: int
-    confidence: float
+    confidence: float  # confidence level as a fraction
     target_rate: Optional[float] = None  # a per-trial rate the campaign is meant to support
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ZeroFailureModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Failure probability bounds per trial and, for a supplied target, trials needed.
+
+        Equation: at the exact upper bound, the probability of success raised to the trial count
+        equals the complement of the confidence level.
         """
         from ...solvers import ZeroFailureModel
 
@@ -562,24 +575,23 @@ class ZeroFailureScenario(BaseScenario):
 
 
 class ThrottledStageScenario(BaseScenario):
-    """``site``'s vision backbone at ``clock_ratio`` of full clock, paid as travel at
-    ``speed``.
+    """A vision processor slows its clock while the robot keeps moving.
+
+    A slower stage delays every observation it handles. The extra travel in ``result`` grows faster
+    than the fractional clock cut because execution time varies inversely with frequency.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ThrottledStageModel``.
+    Equation: ``ThrottledStageModel`` computes added latency in ms and travel in mm. Added travel =
+    speed × (full-speed time / clock fraction − full-speed time).
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.ThrottledStageModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: The entire stage scales with clock frequency.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.ThrottledStageModel``.
+    Excludes: Memory stalls and queued frames.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ThrottledStageModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.ThrottledStageModel``.
 
     Examples
     --------
@@ -592,15 +604,14 @@ class ThrottledStageScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario (backbone time)
-    clock_ratio: float
-    speed: Quantity
+    clock_ratio: float  # throttled frequency divided by full frequency
+    speed: Quantity  # m/s
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ThrottledStageModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Added latency in ms and travel in mm.
+
+        Equation: added travel = speed × (full-speed time / clock fraction − full-speed time).
         """
         from ...solvers import ThrottledStageModel
 

@@ -1,10 +1,23 @@
-"""Training work, state, updates, and parallel execution.
+"""What training costs, from one matrix product to a fleet running an entire job.
+
+Start with ``DenseLayerScenario``. A batch reads the matrix once, yet every example
+brings fresh inputs and outputs. The convolution, recurrent and network cases follow
+the same distinction between arithmetic and bytes moved.
+
+Training also keeps values for the backward pass. ``TrainingStateFitScenario`` separates
+the arrays that persist from those that grow with the batch. The activation, sharding
+and pipeline cases show what a device can rebuild or share and how long it waits.
+``TrainingRunScenario`` connects sustained throughput to elapsed time.
+
+Other cases follow a local update through personalization, upload and private training.
+For preference training, start with ``TargetMaskScenario`` to see which tokens contribute
+to loss. The rollout cases follow generated answers through scoring, sandbox resets
+and verification.
 
 Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 """
 
 from __future__ import annotations
-import math as _math
 from typing import Dict, List, Optional
 from ...core.types import Quantity
 from ...core.units import Q_
@@ -16,26 +29,29 @@ from ...physics.memory import FLASH_ATTENTION_ROW_STATISTICS
 from ...physics.layers import calc_separable_cost_fraction as _separable_fraction
 from .base import BaseScenario
 from .optimization import SelfContainedReplicaScenario
+from mlsysim.core._rounding import at_most, floor_count
 
 
 class TrainingRunScenario(BaseScenario):
-    """Training ``workload`` on ``fleet``: peak time to delivered wall-clock time.
+    """A fleet trains a language model from scratch.
+
+    Each accelerator delivers only part of its peak rate. Coordination costs another share. Follow
+    ``result`` from ideal compute time to elapsed time to see why later delays also extend earlier
+    ones.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.TrainingRunModel``.
+    Equation: ``TrainingRunModel`` estimates 6 FLOPs per active parameter per training token for the
+    forward product and both gradient products. It ignores recorded work, divides estimated work
+    by fleet peak rate and both efficiencies, then compounds the overheads.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.TrainingRunModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Efficiency stays constant throughout the run.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.TrainingRunModel``.
+    Excludes: Changing utilization and overlapping overheads.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.TrainingRunModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.TrainingRunModel``.
 
     Examples
     --------
@@ -50,16 +66,16 @@ class TrainingRunScenario(BaseScenario):
     workload: Workload
     fleet: Fleet
     precision: str = "fp8"
-    local_efficiency: float
-    scaling_efficiency: float
+    local_efficiency: float  # fraction of peak sustained on one device
+    scaling_efficiency: float  # fraction of ideal fleet throughput retained
     overheads: Dict[str, float]  # applied in order, each to the subtotal before it
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TrainingRunModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Elapsed time in hours.
+
+        Equation: Divide peak time by both efficiencies, then apply each overhead to the running
+        total.
         """
         from ..solvers import TrainingRunModel
 
@@ -69,23 +85,24 @@ class TrainingRunScenario(BaseScenario):
 
 
 class TrainingStateScenario(BaseScenario):
-    """Persistent mixed-precision Adam state of ``workload`` and its shards.
+    """A model trained with Adam occupies several arrays on each device.
+
+    Splitting a layer divides its weights among devices. Replicating the layer can duplicate those
+    weights again. Compare the shards in ``result`` before adding the space for saved activations.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.TrainingStateModel``.
+    Equation: ``TrainingStateModel`` divides FP16 weights and gradients, an FP32 master copy and
+    FP32 Adam moments among layer shards. The master copy preserves small updates. Adam tracks the
+    running averages of gradients and squared gradients. Replicas can share the moments.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.TrainingStateModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Shards have equal sizes.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.TrainingStateModel``.
+    Excludes: Temporary buffers and allocator overhead.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.TrainingStateModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.TrainingStateModel``.
 
     Examples
     --------
@@ -98,16 +115,16 @@ class TrainingStateScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    tp_size: int
-    dp_size: int
+    tp_size: int  # devices sharing each layer
+    dp_size: int  # replicas processing different examples
     activations: Quantity  # stated total for the whole model
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TrainingStateModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Training state and shard sizes in bytes.
+
+        Equation: Divide weights, gradients, master weights and both moments by their respective
+        owner counts.
         """
         from ..solvers import TrainingStateModel
 
@@ -115,27 +132,24 @@ class TrainingStateScenario(BaseScenario):
 
 
 class SustainedThroughputScenario(BaseScenario):
-    """A run budgeted from peak throughput, then run at its sustained share of peak.
+    """A training job runs below the rate used to reserve its devices.
 
-    Device-hours scale as ``1 / sustained_fraction``: a plan made from the
-    datasheet rate needs that many times the hours when the workload sustains
-    only part of peak.
+    The example reserves 1,000 GPU-hours at peak. The devices sustain 40% of peak, so
+    ``required_device_hours`` rises to 2,500 GPU-hours. Every operation runs at the lower rate,
+    which is why the reservation grows in inverse proportion to throughput.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Planned device-hours / sustained fraction.
 
-    Assumptions: The work budget is fixed and the positive sustained fraction scales
-    delivered arithmetic capacity uniformly.
+    Assumptions: The work budget is fixed and the positive sustained fraction scales delivered
+    arithmetic capacity uniformly.
 
     Excludes: Changes to algorithmic work and time-varying utilization are absent.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: A slower device completes fewer operations per hour, so the same work takes longer.
 
     Examples
     --------
@@ -152,39 +166,39 @@ class SustainedThroughputScenario(BaseScenario):
 
     @property
     def required_device_hours(self) -> float:
-        """Device-time needed when only a fraction of peak is delivered. Equation:
-        ``planned_device_hours / sustained_fraction``. Units: device-hours; the fraction must be
-        positive.
+        """Reservation in device-hours at the sustained rate.
+
+        Equation: Planned device-hours / sustained fraction.
         """
         return self.planned_device_hours / self.sustained_fraction
 
     @property
     def stretch(self) -> float:
-        """Run-time multiplier relative to the peak-rate plan. Equation: ``1 /
-        sustained_fraction``. Units: dimensionless; total work is fixed.
+        """Time relative to the peak-rate plan.
+
+        Equation: Reciprocal of the sustained fraction.
         """
         return 1 / self.sustained_fraction
 
 
 class ScalingOverheadScenario(BaseScenario):
-    """A planned speedup when communication and coordination take a share of the scaled step.
+    """Workers spend part of each training step coordinating.
+
+    The plan assumes that all the time goes to computation. ``realized_speedup`` discounts the plan
+    by the fraction of the longer step spent waiting.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Planned speedup times the useful fraction of the scaled step.
 
-    Assumptions: The overhead fraction describes the scaled step, so the useful fraction
-    multiplies the ideal speedup.
+    Assumptions: The overhead fraction describes the scaled step, so the useful fraction multiplies
+    the ideal speedup.
 
-    Excludes: An overhead fraction measured against baseline time cannot be substituted
-    unchanged.
+    Excludes: An overhead fraction measured against baseline time cannot be substituted unchanged.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: The useful share of elapsed time scales the ideal processing rate.
 
     Examples
     --------
@@ -201,34 +215,32 @@ class ScalingOverheadScenario(BaseScenario):
 
     @property
     def realized_speedup(self) -> float:
-        """Planned speedup reduced by the scaled step's overhead share. Equation: ``planned_speedup
-        * (1 - overhead_fraction)``. Units: dimensionless; the overhead fraction belongs to the
-        new step, not the baseline.
+        """Speedup relative to the original job.
+
+        Equation: Planned speedup times the share left after overhead.
         """
         return self.planned_speedup * (1 - self.overhead_fraction)
 
 
 class PowerLawScenario(BaseScenario):
-    """A power-law term ``A R^-alpha`` and the resource multiple that halves it.
+    """More compute reduces one part of the training loss.
+
+    A power law makes equal resource multiples remove equal fractions of the remaining term. At a
+    small exponent even halving that term can be expensive. Read ``halving_multiple`` for the
+    resource cost.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.scaling.calc_power_law_factor``,
-    ``mlsysim.physics.scaling.calc_halving_multiple``,
-    ``mlsysim.physics.scaling.calc_loss_reduction_compute_multiple``.
+    Equation: Resource multiple raised to the negative exponent.
 
-    Assumptions: The reducible term obeys a fixed positive power-law exponent; optional
-    resource and reduction inputs must be supplied for their properties.
+    Assumptions: The reducible term obeys a fixed positive power-law exponent. Optional resource and
+    reduction inputs must be supplied for their properties.
 
     Excludes: Irreducible loss floors and extrapolation failure are not modeled.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.scaling.calc_power_law_factor``,
-    ``mlsysim.physics.scaling.calc_halving_multiple``,
-    ``mlsysim.physics.scaling.calc_loss_reduction_compute_multiple``. The methods below
-    identify any additional arithmetic.
+    Derivation: Dividing final loss by initial loss cancels the coefficient of the power law.
 
     Examples
     --------
@@ -241,18 +253,18 @@ class PowerLawScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     exponent: float
-    # Optional (added 2026-10-20): a fractional reduction of the term; the
+    # Optional: a fractional reduction of the term. The
     # resource multiple that buys it is ``reduction_multiple``.
-    loss_reduction: Optional[float] = None
-    # Optional (added 2026-10-20): a resource multiple; the term falls to
+    loss_reduction: Optional[float] = None  # desired fraction removed
+    # Optional: a resource multiple. The term falls to
     # ``multiple_factor`` of its value, a fractional reduction ``multiple_reduction``.
     resource_multiple: Optional[float] = None
 
     @property
     def multiple_factor(self) -> float:
-        """Remaining power-law term after increasing the resource. Equation:
-        ``mlsysim.physics.scaling.calc_power_law_factor(resource_multiple, exponent)``. Units:
-        dimensionless; the exponent and power-law regime are fixed.
+        """Fraction of the reducible loss remaining.
+
+        Equation: Resource multiple raised to the negative exponent.
         """
         from ...physics.scaling import calc_power_law_factor
 
@@ -260,16 +272,17 @@ class PowerLawScenario(BaseScenario):
 
     @property
     def multiple_reduction(self) -> float:
-        """Fraction removed from the original power-law term. Equation: ``1 - multiple_factor``.
-        Units: dimensionless; any irreducible additive floor is excluded.
+        """Fraction of the term removed.
+
+        Equation: One minus the remaining fraction.
         """
         return 1 - self.multiple_factor
 
     @property
     def halving_multiple(self) -> float:
-        """Resource multiplier needed to halve the reducible power-law term. Equation:
-        ``mlsysim.physics.scaling.calc_halving_multiple(exponent)``. Units: dimensionless;
-        requires a positive exponent.
+        """Resource factor needed to halve the term.
+
+        Equation: Raise two to the reciprocal exponent.
         """
         from ...physics.scaling import calc_halving_multiple
 
@@ -277,10 +290,9 @@ class PowerLawScenario(BaseScenario):
 
     @property
     def reduction_multiple(self) -> float:
-        """Resource multiplier for the requested reduction in the power-law term. Equation:
-        ``mlsysim.physics.scaling.calc_loss_reduction_compute_multiple(exponent,
-        loss_reduction)``. Units: dimensionless; the reduction must remain within the helper's
-        valid range.
+        """Resource factor for the requested saving.
+
+        Equation: Raise the desired remaining fraction to the negative reciprocal exponent.
         """
         from ...physics.scaling import calc_loss_reduction_compute_multiple
 
@@ -288,27 +300,23 @@ class PowerLawScenario(BaseScenario):
 
 
 class PublishedRunScenario(BaseScenario):
-    """A published training run: its total compute spread over its accelerators and days.
+    """A published run reports work and time across many accelerators.
 
-    Optional (added 2026-10-20): a run reported as ``accelerator_hours`` (a
-    model card's GPU hours) at ``device_power`` per accelerator. Its compute is
-    the workload's ``training_ops`` or, when unset, 6PD from its active parameters and training tokens.
+    Divide the work among all the accelerator-hours to get ``achieved_rate``. A fast fleet can still
+    have a low ``peak_fraction`` because each device contributes only part of its advertised rate.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.transformer.calc_transformer_training_flops``.
+    Equation: Training FLOPs / total accelerator time.
 
-    Assumptions: Published workload fields and externally supplied accelerator-time describe
-    the same training run; the fallback work estimate uses parameter-token accounting.
+    Assumptions: Published workload fields and externally supplied accelerator-time describe the
+    same training run. The fallback work estimate uses parameter-token accounting.
 
-    Excludes: Reconstructed energy is not meter data, and missing reference run fields are
-    not inferred.
+    Excludes: Facility cooling and changes in device power during the run.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.transformer.calc_transformer_training_flops``. The methods
-    below identify any additional arithmetic.
+    Derivation: Each device contributes its running time to the denominator of the fleet average.
 
     Examples
     --------
@@ -322,15 +330,15 @@ class PublishedRunScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
     accelerator: HardwareNode  # the part the run used, for its peak rate
-    accelerator_hours: Optional[Quantity] = None
-    device_power: Optional[Quantity] = None
+    accelerator_hours: Optional[Quantity] = None  # sum of device running times in hours
+    device_power: Optional[Quantity] = None  # average watts per device
 
     @property
     def training_operations(self) -> Quantity:
-        """Recorded training work, falling back to parameter-token accounting when absent.
-        Equation: stored ``training_ops`` or
-        ``mlsysim.physics.transformer.calc_transformer_training_flops(effective_compute_parameters,
-        training_tokens)``. Units: FLOPs; the fallback is modeled, not measured.
+        """Training work in FLOPs.
+
+        Equation: Use recorded work when available, otherwise estimate work from active parameters
+        and training tokens with calc_transformer_training_flops.
         """
         w = self.workload
         if w.training_ops is not None:
@@ -341,10 +349,10 @@ class PublishedRunScenario(BaseScenario):
 
     @property
     def achieved_rate(self) -> Quantity:
-        """Training work amortized over accelerator-time. Equation: work divided by supplied
-        accelerator-hours, otherwise recorded work divided by reference accelerator count and
-        run duration. Units: TFLOP/s per accelerator; the fallback requires recorded training
-        work.
+        """Mean TFLOP/s per device.
+
+        Equation: Divide work by supplied device-hours, or recorded work by reference device count
+        times duration.
         """
         w = self.workload
         if self.accelerator_hours is not None:
@@ -354,40 +362,43 @@ class PublishedRunScenario(BaseScenario):
 
     @property
     def energy(self) -> Quantity:
-        """Energy implied by supplied accelerator-time and constant device power. Equation:
-        ``accelerator_hours * device_power``. Units: GWh; facility overhead and varying power
-        are excluded.
+        """Device energy in GWh, available only with explicit accelerator-hours and device power.
+
+        Equation: Accelerator-hours times power per accelerator.
         """
         return (self.accelerator_hours * self.device_power).to("GWh")
 
     @property
     def peak_fraction(self) -> float:
-        """Achieved per-accelerator arithmetic rate relative to catalog peak. Equation:
-        ``achieved_rate / accelerator.compute.peak_flops``. Units: dimensionless; the peak
-        precision must match the interpretation of training work.
+        """Fraction of catalog peak delivered.
+
+        Equation: Achieved rate / peak rate on one device.
         """
         return (self.achieved_rate / self.accelerator.compute.peak_flops).to("").magnitude
 
 
 class ParallelLayoutScenario(BaseScenario):
-    """``workload`` trained on a TP x PP x DP layout: step time, efficiency, and state per
-    device.
+    """A training job splits layers, stacks them into stages and replicates the pipeline.
+
+    Splitting a layer reduces the work per device. More stages can leave devices waiting for a
+    batch to arrive. Compare step time and state in ``result`` for layouts with the same
+    ``n_devices``.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ParallelLayoutModel``.
+    Equation: ``ParallelLayoutModel`` divides compute time by the busy fraction of the pipeline and
+    adds exposed gradient exchange time. The time hidden is the smaller of useful compute time and
+    the requested fraction of exchange time. Idle stages cannot hide transfers.
 
-    Assumptions: Tensor, pipeline, and data parallelism form a rectangular product layout,
-    and the solver's precision and overlap inputs apply uniformly.
+    Assumptions: Each replica uses the same layout. ``precision`` sets peak throughput and
+    ``gradient_precision`` sizes transfers. Resident Adam state always uses FP16 weights and
+    gradients with an FP32 master copy and moments.
 
-    Excludes: The scenario does not independently validate physical placement or execution
-    schedules.
+    Excludes: Exchanges within split layers, transfers between stages and placement constraints.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ParallelLayoutModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.ParallelLayoutModel``.
 
     Examples
     --------
@@ -400,10 +411,10 @@ class ParallelLayoutScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    tp_size: int = 1
-    pp_size: int = 1
-    dp_size: int
-    microbatches: int = 1
+    tp_size: int = 1  # devices sharing each layer
+    pp_size: int = 1  # stages per pipeline
+    dp_size: int  # replicas processing different examples
+    microbatches: int = 1  # per replica per update
     batch_tokens: float  # tokens per optimizer update
     flops_per_param_token: float
     accelerator: HardwareNode
@@ -411,23 +422,23 @@ class ParallelLayoutScenario(BaseScenario):
     local_efficiency: float  # share of peak before communication
     link_bandwidth: Quantity  # per-device data-parallel link
     overlap_fraction: float  # share of the AllReduce that may hide under compute
-    gradient_precision: str = "fp16"
+    gradient_precision: str = "fp16"  # gradient values sent between replicas
     window_resolution: Optional[Quantity] = None  # carry the compute window at this precision
     device_memory: Optional[Quantity] = None  # for the fewest devices that hold the state
 
     @property
     def n_devices(self) -> int:
-        """Accelerator count consumed by the parallel layout. Equation: ``tp_size * pp_size *
-        dp_size``. Units: devices; the three parallel dimensions form a rectangular layout.
+        """Accelerators in the fleet layout.
+
+        Equation: Tensor degree times pipeline stages times replicas.
         """
         return self.tp_size * self.pp_size * self.dp_size
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ParallelLayoutModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Step time in seconds and state in bytes per device.
+
+        Equation: Combine local compute time, exposed communication and pipeline idle time.
         """
         from ..solvers import ParallelLayoutModel
 
@@ -450,34 +461,27 @@ class ParallelLayoutScenario(BaseScenario):
 
 
 class ActivationMemoryScenario(BaseScenario):
-    """Activation memory of ``workload`` at a microbatch, under each recomputation strategy.
+    """A transformer saves intermediate values for the backward pass.
+
+    Each new token adds a row and a column to every attention matrix. Selective replay rebuilds
+    the softmax probabilities, dropout mask and probabilities after dropout. Compare
+    ``score_activations`` with ``per_token_activations`` to see how much storage this frees and how
+    much remains.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.memory.KORTHIKANTI_PER_TOKEN_BYTES``,
-    ``mlsysim.physics.memory.KORTHIKANTI_SCORE_BYTES``,
-    ``mlsysim.physics.memory.calc_checkpoint_memory_units``,
-    ``mlsysim.physics.memory.calc_activation_memory``,
-    ``mlsysim.physics.transformer.calc_transformer_training_flops``,
-    ``mlsysim.physics.transformer.calc_transformer_decode_flops``.
+    Equation: Saved segment inputs + activations for the segment being rebuilt.
 
-    Assumptions: Transformer layers share geometry. Aggregate Korthikanti-style coefficients
-    and explicit tensor line items are separate approximations; segment sizes use integer
-    division.
+    Assumptions: Transformer layers share geometry. Aggregate Korthikanti-style coefficients and
+    explicit tensor line items are separate approximations. Segment sizes use integer division.
 
-    Excludes: Allocator reserves, runtime workspaces, unequal layer shapes, and leftover
-    segment layers are absent from the simple segment estimate.
+    Excludes: Allocator reserves, runtime workspaces, unequal layer shapes, and leftover segment
+    layers are absent from the simple segment estimate.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.memory.KORTHIKANTI_PER_TOKEN_BYTES``,
-    ``mlsysim.physics.memory.KORTHIKANTI_SCORE_BYTES``,
-    ``mlsysim.physics.memory.calc_checkpoint_memory_units``,
-    ``mlsysim.physics.memory.calc_activation_memory``,
-    ``mlsysim.physics.transformer.calc_transformer_training_flops``,
-    ``mlsysim.physics.transformer.calc_transformer_decode_flops``. The methods below
-    identify any additional arithmetic.
+    Derivation: Every segment keeps its input until replay. Only the segment being replayed needs
+    its internal values at the same time.
 
     Examples
     --------
@@ -490,31 +494,33 @@ class ActivationMemoryScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    micro_batch: int
+    micro_batch: int  # sequences processed together
     seq_len: Optional[int] = None  # defaults to the model's context length
-    # Optional (added 2026-10-20): bytes per stored activation (2 for 16-bit),
+    # Optional: bytes per stored activation (2 for 16-bit),
     # and a stated normalization buffer per layer for the per-layer line items.
     precision_bytes: float = 2
     normalization_per_layer: Optional[Quantity] = None
-    ffn_multiple: int = 4
-    # Optional (added 2026-10-20): checkpoint the layers in this many equal
+    ffn_multiple: int = 4  # expanded width relative to hidden width
+    # Optional: checkpoint the layers in this many equal
     # segments, keeping each segment's input and rebuilding one segment at a
     # time in the backward pass.
     checkpoint_segments: Optional[int] = None
 
     @property
     def sequence(self) -> int:
-        """Context length used by the activation model. Equation: explicit ``seq_len`` when
-        present, otherwise ``workload.context_length``. Units: tokens per sequence.
+        """Tokens per sequence.
+
+        Equation: Use the requested length or fall back to the model context.
         """
         return self.seq_len if self.seq_len is not None else self.workload.context_length
 
-    # Korthikanti et al. Table 2 per layer, sbh(34 + 5as/h) (added 2026-10-20).
+    # Korthikanti et al. Table 2 per layer, sbh(34 + 5as/h).
     @property
     def per_token_bytes_coefficient(self) -> float:
-        """Linear activation coefficient scaled to the requested element width. Equation:
-        ``KORTHIKANTI_PER_TOKEN_BYTES * precision_bytes / 2``. Units: bytes per hidden element;
-        the reference coefficient is normalized to two-byte storage.
+        """Linear storage in bytes per hidden value.
+
+        Equation: 34 bytes per hidden value times the stored element width divided by the
+        reference width of 2 bytes.
         """
         from ...physics.memory import KORTHIKANTI_PER_TOKEN_BYTES
 
@@ -522,9 +528,11 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def score_bytes_coefficient(self) -> float:
-        """Attention-score coefficient expressed relative to the linear hidden-state term.
-        Equation: ``KORTHIKANTI_SCORE_BYTES * heads * sequence / hidden_dim * precision_bytes /
-        2``. Units: bytes per hidden element under the same activation accounting convention.
+        """Attention probabilities and mask in bytes per hidden value.
+
+        Equation: Each query saves 5 bytes per key per head at the reference width of 2 bytes.
+        Multiply by sequence length, head count and the element width ratio. Divide by hidden
+        width to spread the bytes over the query's hidden values.
         """
         from ...physics.memory import KORTHIKANTI_SCORE_BYTES
 
@@ -533,82 +541,78 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def score_share(self) -> float:
-        """Attention-score fraction of the unrecomputed activation estimate. Equation: score
-        coefficient divided by the sum of linear and score coefficients. Units: dimensionless;
-        all shared shape factors cancel.
+        """Fraction of saved bytes occupied by attention probabilities and the dropout mask.
+
+        Equation: Score coefficient / sum of linear and score coefficients.
         """
         c = self.score_bytes_coefficient
         return c / (self.per_token_bytes_coefficient + c)
 
     @property
     def per_sequence_activations(self) -> Quantity:
-        """Selective-recomputation activation footprint per sequence. Equation:
-        ``per_token_activations / micro_batch``. Units: GB; the property name refers to sequence
-        allocation, not a single token.
+        """Saved GB per sequence when attention matrices and masks are recomputed.
 
-        Per-token activations of one sequence (scores not stored): the slope against batch size.
+        Equation: Linear activation bytes / sequences in the microbatch.
         """
         return (self.per_token_activations / self.micro_batch).to("GB")
 
-    # Segment checkpointing (added 2026-10-20).
+    # Segment checkpointing.
     @property
     def segment_layers(self) -> int:
-        """Integer number of layers within each checkpoint segment. Equation: ``workload.layers //
-        checkpoint_segments``. Units: layers; leftover layers are not represented by this floor-
-        division estimate.
+        """Whole layers per segment.
+
+        Equation: Divide layer count by segment count and round down.
         """
         return self.workload.layers // self.checkpoint_segments
 
     @property
     def segment_input(self) -> Quantity:
-        """One segment boundary's retained hidden-state tensor. Equation: batch times sequence
-        times hidden width times element bytes via ``_elements``. Units: MB; other boundary
-        state is excluded.
+        """Hidden state in MB at one segment boundary.
+
+        Equation: Microbatch sequences times tokens per sequence times hidden width times bytes per
+        value.
         """
         return Q_(self._elements(self.workload.hidden_dim) * self.precision_bytes, "byte").to("MB")
 
     @property
     def segment_inputs(self) -> Quantity:
-        """Retained inputs across all checkpoint segments. Equation: ``checkpoint_segments *
-        segment_input``. Units: GB; the same tensor shape is assumed at each boundary.
+        """Storage in GB for all segment boundaries.
+
+        Equation: Segment count times one boundary size.
         """
         return (self.checkpoint_segments * self.segment_input).to("GB")
 
     @property
     def live_segment(self) -> Quantity:
-        """Linear activation footprint of the currently live segment. Equation: full linear
-        footprint divided by model layers times segment layers. Units: GB; segments are treated
-        as equal-sized.
+        """GB needed to rebuild the active segment.
 
-        One segment's per-token activations, rebuilt in the backward pass (scores not stored).
+        Equation: Linear activation bytes per layer times layers per segment.
         """
         return (self.per_token_activations / self.workload.layers * self.segment_layers).to("GB")
 
     @property
     def checkpointed_activations(self) -> Quantity:
-        """Boundary storage plus live-segment activations. Equation: ``segment_inputs +
-        live_segment``. Units: GB; runtime workspaces and uneven segment effects are excluded.
+        """Peak activation storage in GB during segment replay.
 
-        Segment inputs plus one live rebuilt segment (its input counted twice: conservative).
+        Equation: Boundary storage + live segment storage.
         """
         return (self.segment_inputs + self.live_segment).to("GB")
 
     def checkpoint_memory_units(self, checkpoints: int) -> float:
-        """Normalized checkpoint storage at the requested checkpoint count. Equation:
-        ``mlsysim.physics.memory.calc_checkpoint_memory_units(workload.layers, checkpoints)``.
-        Units: layer-equivalent activation storage.
+        """Storage in layer equivalents for evenly spaced checkpoints.
 
-        Activation memory with ``checkpoints`` evenly spaced checkpoints, in layers: k + L/k.
+        Equation: Checkpoint count + layer count / checkpoint count. This gives a saved input and
+        a rebuilt layer equal weight. ``checkpointed_activations`` sizes them separately.
         """
         from ...physics.memory import calc_checkpoint_memory_units
 
         return calc_checkpoint_memory_units(self.workload.layers, checkpoints)
 
     def activations(self, strategy: str) -> Quantity:
-        """Activation footprint for the named recomputation strategy. Equation:
-        ``mlsysim.physics.memory.calc_activation_memory`` with scenario layers, sequence,
-        microbatch, width, heads, and element bytes. Units: bytes; the helper owns the
-        approximation and valid strategy names.
+        """Saved activation bytes for the chosen replay strategy.
+
+        Equation: Full replay saves layer inputs. Selective replay keeps the linear term. Without
+        replay, add the attention matrices and masks.
         """
         from ...physics.memory import calc_activation_memory
 
@@ -625,55 +629,54 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def per_token_activations(self) -> Quantity:
-        """Linear-in-sequence activation footprint with attention-score recomputation. Equation:
-        ``activations('selective')``. Units: GB; despite the name this is the whole microbatch,
-        not per-token storage.
+        """GB retained across the microbatch after discarding attention matrices and masks.
 
-        Activations that grow in proportion to sequence length (everything but the attention
-        scores).
+        Equation: Retain the linear term across all tokens and layers.
         """
         return self.activations("selective").to("GB")
 
     @property
     def score_activations(self) -> Quantity:
-        """Stored attention-score contribution removed by selective recomputation. Equation:
-        ``activations('none') - activations('selective')``. Units: GB; both branches use
-        identical workload geometry.
+        """GB released by recomputing attention matrices and masks.
+
+        Equation: Storage without replay minus storage with selective replay.
         """
         return (self.activations("none") - self.activations("selective")).to("GB")
 
-    # Per-layer line items (added 2026-10-20): the tensors a reader can name.
+    # Per-layer line items: the tensors a reader can name.
     def _elements(self, width) -> float:
         return self.micro_batch * self.sequence * width
 
     @property
     def projection_activations_per_layer(self) -> Quantity:
-        """Illustrative saved state for four hidden-width projection tensors. Equation: ``4 *
-        _elements(hidden_dim) * precision_bytes``. Units: MB per layer; this line-item view is
-        distinct from the aggregate coefficient model.
+        """Saved projections in MB per layer.
+
+        Equation: Sum the hidden-width query, key, value and output tensors.
         """
         return Q_(4 * self._elements(self.workload.hidden_dim) * self.precision_bytes, "byte").to("MB")
 
     @property
     def ffn_activations_per_layer(self) -> Quantity:
-        """Illustrative expanded feed-forward activation tensor. Equation: ``_elements(ffn_multiple
-        * hidden_dim) * precision_bytes``. Units: MB per layer; the supplied expansion factor
-        sets the intermediate width.
+        """Expanded feed-forward tensor in MB per layer.
+
+        Equation: Hidden tensor size times the feed-forward expansion factor.
         """
         return Q_(self._elements(self.ffn_multiple * self.workload.hidden_dim) * self.precision_bytes, "byte").to("MB")
 
     @property
     def score_activations_per_layer(self) -> Quantity:
-        """Average stored attention-score footprint per layer. Equation: ``score_activations /
-        workload.layers``. Units: MB; layers share the same geometry.
+        """Attention matrices and masks in MB per layer.
+
+        Equation: Total attention matrix and mask bytes / layer count.
         """
         return (self.score_activations / self.workload.layers).to("MB")
 
     @property
     def line_items_per_layer(self) -> Quantity:
-        """Sum of the explicit projection, feed-forward, score, and optional normalization tensors.
-        Equation: add these line items, using zero for unspecified normalization. Units: MB per
-        layer; this is not forced to equal the separate aggregate coefficient estimate.
+        """Named tensors in MB for one layer.
+
+        Equation: Projections + feed-forward tensor + attention matrices and masks + optional
+        normalization buffer.
         """
         norm = self.normalization_per_layer if self.normalization_per_layer is not None else Q_(0, "MB")
         return (
@@ -685,16 +688,17 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def line_items_total(self) -> Quantity:
-        """Explicit line-item footprint across the model. Equation: ``line_items_per_layer *
-        workload.layers``. Units: GB; identical layer shapes are assumed.
+        """Named tensors in GB across the model.
+
+        Equation: Per-layer subtotal times layer count.
         """
         return (self.line_items_per_layer * self.workload.layers).to("GB")
 
     @property
     def forward_equivalents(self) -> float:
-        """Training arithmetic expressed in forward-pass work units. Equation:
-        ``calc_transformer_training_flops(P, 1) / calc_transformer_decode_flops(P, 1)``. Units:
-        dimensionless; parameter-dominated accounting omits context attention.
+        """Training work in forward passes.
+
+        Equation: Training FLOPs per token / forward FLOPs per token.
         """
         from ...physics.transformer import calc_transformer_training_flops, calc_transformer_decode_flops
 
@@ -703,17 +707,17 @@ class ActivationMemoryScenario(BaseScenario):
 
     @property
     def recompute_forward_equivalents(self) -> float:
-        """Full-recomputation training arithmetic in forward-pass work units. Equation:
-        ``forward_equivalents * (1 + recompute_overhead)``. Units: dimensionless; the extra work
-        is a recomputed forward pass.
+        """Work with full replay in forward passes.
+
+        Equation: Ordinary training work times the ratio of replay to ordinary work.
         """
         return self.forward_equivalents * (1 + self.recompute_overhead)
 
     @property
     def recompute_overhead(self) -> float:
-        """Relative arithmetic increase from full activation recomputation. Equation: checkpointed
-        training FLOPs divided by baseline training FLOPs, minus one. Units: dimensionless; this
-        is a work ratio, not measured runtime overhead.
+        """Fractional increase in work from full replay.
+
+        Equation: Extra FLOPs / ordinary training FLOPs.
         """
         from ...physics.transformer import calc_transformer_training_flops
 
@@ -724,23 +728,25 @@ class ActivationMemoryScenario(BaseScenario):
 
 
 class ZeroShardingScenario(BaseScenario):
-    """``workload``'s training state per device at each ZeRO stage over ``n_devices``.
+    """Replicas share the memory cost of training with Adam.
+
+    ZeRO first divides optimizer state among devices. Sharing gradients and then weights saves
+    more space, but a device may have to fetch weights before using them. ``result.stage_state``
+    counts persistent arrays only. ``result.zero3_total_per_device`` adds local activations, which
+    count as zero unless supplied.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ZeroShardingModel``.
+    Equation: ``ZeroShardingModel`` counts each replicated array in full and divides each sharded
+    array by the device count.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.ZeroShardingModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Devices own equal shares and retain local activations.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.ZeroShardingModel``.
+    Excludes: Uneven partitions and allocator overhead.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ZeroShardingModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.ZeroShardingModel``.
 
     Examples
     --------
@@ -756,14 +762,13 @@ class ZeroShardingScenario(BaseScenario):
     n_devices: int
     activations: Optional[ActivationMemoryScenario] = None
     activation_strategy: str = "full"
-    link_bandwidth: Optional[Quantity] = None
+    link_bandwidth: Optional[Quantity] = None  # bytes per second
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ZeroShardingModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """State in bytes per device by ZeRO stage.
+
+        Equation: Add replicated arrays in full and divide shared arrays by device count.
         """
         from ..solvers import ZeroShardingModel
 
@@ -772,24 +777,25 @@ class ZeroShardingScenario(BaseScenario):
 
 
 class DataParallelScaleOutScenario(BaseScenario):
-    """A data-parallel job of ``workload`` on ``nodes`` nodes, from a one-device profile.
+    """A job profiled on one device spreads across several nodes.
+
+    Each replica processes its own examples but must exchange gradients before the update.
+    Accumulating gradients spreads that exchange over more local work. Read ``result`` for the time
+    and cost of the run.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.DataParallelScaleOutModel``.
+    Equation: ``DataParallelScaleOutModel`` divides single-device training time by speedup. Speedup
+    is the device count times the fraction of each update spent computing.
 
-    Assumptions: The stated fields are inputs to
-    ``mlsysim.solvers.DataParallelScaleOutModel``; its documented validity regime, units,
-    and modeling choices apply unchanged.
+    Assumptions: Replicas have equal speed and batch size. After local accumulation they exchange
+    the full gradient within nodes and then across nodes, with no overlap or startup delay.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.DataParallelScaleOutModel``.
+    Excludes: Changes in convergence with batch size and competing network traffic.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.DataParallelScaleOutModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.DataParallelScaleOutModel``.
 
     Examples
     --------
@@ -808,17 +814,17 @@ class DataParallelScaleOutScenario(BaseScenario):
     per_device_batch: int
     devices_per_node: int
     nodes: int = 1
-    intra_bandwidth: Quantity
-    inter_bandwidth: Optional[Quantity] = None
-    accumulation_steps: int = 1
-    node_hour_rate: Optional[Quantity] = None
+    intra_bandwidth: Quantity  # bytes per second within a node
+    inter_bandwidth: Optional[Quantity] = None  # bytes per second between nodes
+    accumulation_steps: int = 1  # local steps per gradient exchange
+    node_hour_rate: Optional[Quantity] = None  # price per node-hour
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.DataParallelScaleOutModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Run time in hours and optional cost in dollars.
+
+        Equation: Divide single-device hours by speedup. Multiply elapsed hours by node count and
+        the hourly node price for cost.
         """
         from ..solvers import DataParallelScaleOutModel
 
@@ -838,11 +844,14 @@ class DataParallelScaleOutScenario(BaseScenario):
 
 
 class PipelineScheduleScenario(BaseScenario):
-    """A synchronous pipeline of ``stages`` stages fed ``microbatches`` microbatches per step.
+    """A batch moves through a line of training stages.
+
+    A stage waits while work reaches it or drains from the pipeline. More microbatches spread those
+    idle slots over more useful work. ``bubble`` gives the fraction of time lost.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.performance.calc_pipeline_bubble``.
+    Equation: Idle slots / total slots.
 
     Assumptions: All pipeline stages take equal time and use the noninterleaved synchronous
     fill/drain abstraction.
@@ -851,9 +860,8 @@ class PipelineScheduleScenario(BaseScenario):
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.performance.calc_pipeline_bubble``. The methods below
-    identify any additional arithmetic.
+    Derivation: The first microbatch crosses every stage before the pipeline fills. Each later
+    microbatch adds one slot per phase.
 
     Examples
     --------
@@ -866,13 +874,13 @@ class PipelineScheduleScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     stages: int
-    microbatches: int
+    microbatches: int  # per replica per update
 
     @property
     def bubble(self) -> float:
-        """Idle fraction of the balanced synchronous pipeline schedule. Equation:
-        ``mlsysim.physics.performance.calc_pipeline_bubble(stages, microbatches)``. Units:
-        dimensionless; imbalance and communication are excluded.
+        """Fraction of stage time spent idle.
+
+        Equation: Idle slots / total slots.
         """
         from ...physics.performance import calc_pipeline_bubble
 
@@ -880,60 +888,63 @@ class PipelineScheduleScenario(BaseScenario):
 
     @property
     def slots(self) -> int:
-        """Total forward-plus-backward scheduling slots. Equation: ``2 * (microbatches + stages -
-        1)``. Units: equal-duration slots; stages are balanced.
+        """Slots per stage across both passes.
+
+        Equation: Twice the slots in one phase.
         """
         return 2 * (self.microbatches + self.stages - 1)
 
     @property
     def idle_slots(self) -> int:
-        """Fill/drain slots without useful work at a pipeline stage. Equation: ``2 * (stages -
-        1)``. Units: slots; this is the noninterleaved schedule.
+        """Idle slots per stage.
+
+        Equation: One fill and one drain of equal duration.
         """
         return 2 * (self.stages - 1)
 
     @property
     def fill_slots(self) -> int:
-        """Initial pipeline fill depth. Equation: ``stages - 1``. Units: slots; each stage consumes
-        one slot.
+        """Slots before the last stage starts.
+
+        Equation: Number of gaps between consecutive stages.
         """
         return self.stages - 1
 
     @property
     def phase_slots(self) -> int:
-        """Slots in one forward or backward phase. Equation: ``microbatches + stages - 1``. Units:
-        slots under the balanced-stage abstraction.
+        """Slots in a forward or backward pass.
+
+        Equation: Microbatches + fill slots.
         """
         return self.microbatches + self.stages - 1
 
     def microbatches_for_bubble(self, target: float) -> float:
-        """Continuous microbatch count meeting the target bubble fraction. Equation: ``(stages - 1)
-        * (1 - target) / target``. Units: microbatches; callers must round up for an integer
-        schedule and use a positive target.
+        """Unrounded microbatch count for a target idle fraction.
+
+        Equation: Fill slots times the target busy fraction divided by the target idle fraction.
         """
         return (self.stages - 1) * (1 - target) / target
 
 
 class TensorParallelLayerScenario(BaseScenario):
-    """One layer of ``workload`` split ``tp_size`` ways: compute against the exchange on each
-    link.
+    """Several devices share the matrix products in one transformer layer.
+
+    Each device does less arithmetic but still has to exchange partial results. Use ``result`` to
+    compare the exchange time on each link with the time available to hide it.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.TensorParallelLayerModel``.
+    Equation: ``TensorParallelLayerModel`` compares local FLOPs divided by sustained rate with
+    exchange bytes divided by link bandwidth.
 
-    Assumptions: The stated fields are inputs to
-    ``mlsysim.solvers.TensorParallelLayerModel``; its documented validity regime, units, and
-    modeling choices apply unchanged.
+    Assumptions: Devices split the layer evenly. ``precision`` sets the compute rate. Devices
+    exchange FP16 values even when they compute at another precision.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.TensorParallelLayerModel``.
+    Excludes: Contention from other jobs and load imbalance.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.TensorParallelLayerModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.TensorParallelLayerModel``.
 
     Examples
     --------
@@ -946,20 +957,19 @@ class TensorParallelLayerScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    tp_size: int
-    tokens: int
+    tp_size: int  # devices sharing each layer
+    tokens: int  # tokens processed by the layer
     accelerator: HardwareNode
     precision: str = "fp16_dense"
-    local_efficiency: float
-    links: Dict[str, Quantity]
+    local_efficiency: float  # fraction of peak sustained on one device
+    links: Dict[str, Quantity]  # bandwidth by link in bytes per second
     collectives_per_layer: int = 2
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TensorParallelLayerModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Compute and exchange times per layer in ms.
+
+        Equation: Divide local work by sustained throughput and exchange bytes by link bandwidth.
         """
         from ..solvers import TensorParallelLayerModel
 
@@ -975,23 +985,24 @@ class TensorParallelLayerScenario(BaseScenario):
 
 
 class AlignmentMemoryScenario(BaseScenario):
-    """PPO and DPO alignment of ``policy`` with ``critic``-sized reward and value models.
+    """A policy learns from preferences with or without a separate critic.
+
+    PPO needs space for models that score responses and estimate their value. DPO learns from pairs
+    of responses and can avoid those copies. Compare ``result.ppo_total`` with ``result.dpo_total``
+    before budgeting for the rollout cache.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.AlignmentMemoryModel``.
+    Equation: ``AlignmentMemoryModel`` adds reward weights and value training state to the policy
+    and reference for PPO. It reports the rollout cache separately.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.AlignmentMemoryModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Reward and value models have the critic's size. Data replicas repeat the layout.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.AlignmentMemoryModel``.
+    Excludes: Sharing state across data replicas and allocator overhead.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.AlignmentMemoryModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.AlignmentMemoryModel``.
 
     Examples
     --------
@@ -1005,19 +1016,19 @@ class AlignmentMemoryScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     policy: Workload
     critic: Workload
-    tp_size: int
-    pp_size: int
-    dp_size: int = 1
+    tp_size: int  # devices sharing each layer
+    pp_size: int  # stages per pipeline
+    dp_size: int = 1  # replica count for context. The solver sizes one replica.
     rollout_sequences: int
-    rollout_tokens: int
+    rollout_tokens: int  # tokens per generated sequence
     device_memory: Optional[Quantity] = None
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.AlignmentMemoryModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Model totals in bytes for PPO and DPO, plus separate cache sizes.
+
+        Equation: DPO holds policy state and reference weights. PPO also holds reward weights and
+        value state.
         """
         from ..solvers import AlignmentMemoryModel
 
@@ -1033,112 +1044,108 @@ class AlignmentMemoryScenario(BaseScenario):
 
 
 class ReferenceTrainingStepScenario(BaseScenario):
-    """One optimizer step of a reference pretraining job, fixed once for every chapter that quotes it.
+    """A fleet processes a global batch before updating its weights.
 
-    The layout is ``replica`` (tensor parallelism across one node, the shallowest
-    pipeline that fits unsharded training state) repeated across ``fleet`` for
-    data parallelism. One step is one optimizer update over the global batch,
-    split into microbatches of ``sequences_per_microbatch`` sequences, so the
-    data-parallel gradient reduction happens once per step. The global batch is
-    the cited token batch divided by the context length, rounded down to a
-    multiple of ``batch_divisor`` so every data-parallel degree used in the
-    book divides it. Step time is modeled by ``DistributedModel``, not measured.
+    Each replica takes whole sequences, so the requested token budget can shrink. Inspect
+    ``global_batch_tokens`` before using ``step_time`` to estimate throughput. A partial replica
+    cannot take another share of the batch.
 
     Notes
     -----
-    Equation: global sequences = rounded token batch / context; data degree = fleet
-    devices / replica devices; step time = DistributedModel.solve(...).
+    Equation: ``DistributedModel`` estimates step time from local work, exposed communication and
+    pipeline stalls for the rounded batch.
 
-    Assumptions: The declared replica layout and global batch admit whole microbatches.
-    The local efficiency and communication-overlap choice are inputs.
+    Assumptions: The declared replica layout and global batch admit whole microbatches. The local
+    efficiency and communication-overlap choice are inputs.
 
-    Excludes: A measured step-time claim, convergence prediction, and incomplete replica
-    or microbatch allocations.
+    Excludes: Convergence changes and work assigned to incomplete replicas or microbatches.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.DistributedModel.solve``. The solver contract records the equations
-    and their provenance.
+    Implementation reference: ``mlsysim.solvers.DistributedModel``.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.DenseLLMPretrainingStep
     >>> round(float(case.tensor_parallel), 3)
-    8.0"""
+    8.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     replica: SelfContainedReplicaScenario
     fleet: Fleet
-    batch_tokens: float
-    batch_divisor: int
+    batch_tokens: float  # global token budget per update
+    batch_divisor: int  # required multiple for the sequence count
     sequences_per_microbatch: int
     precision: str
-    local_efficiency: float
+    local_efficiency: float  # fraction of peak sustained on one device
     overlap_comm: bool
 
     @property
     def tensor_parallel(self) -> int:
-        """Tensor-parallel degree inherited from the self-contained replica layout.
+        """Devices sharing each layer.
 
-        Equation: ``return replica.tensor_parallel``."""
+        Equation: Use the replica's tensor degree.
+        """
         return self.replica.tensor_parallel
 
     @property
     def pipeline_depth(self) -> int:
-        """Pipeline stage count inherited from the self-contained replica layout.
+        """Stages per replica.
 
-        Equation: ``return replica.pipeline_depth``."""
+        Equation: Use the replica's pipeline depth.
+        """
         return self.replica.pipeline_depth
 
     @property
     def data_parallel(self) -> int:
-        """Whole replicas that fit in the fleet; incomplete replicas are discarded.
+        """Complete replicas in the fleet.
 
-        Equation: ``return fleet.total_accelerators // replica.replica_gpus``."""
+        Equation: Divide accelerator count by devices per replica and round down.
+        """
         return self.fleet.total_accelerators // self.replica.replica_gpus
 
     @property
     def context_length(self) -> int:
-        """Tokens per sequence taken from the replica's workload specification.
+        """Tokens in one full sequence.
 
-        Equation: ``return replica.workload.context_length``."""
+        Equation: Use the workload context length.
+        """
         return self.replica.workload.context_length
 
     @property
     def global_batch_sequences(self) -> int:
-        """Global sequence count rounded down to a multiple of ``batch_divisor``.
+        """Sequences in the global batch.
 
-        Equation: ``return int(batch_tokens / context_length) // batch_divisor *
-        batch_divisor``."""
-        return int(self.batch_tokens / self.context_length) // self.batch_divisor * self.batch_divisor
+        Equation: Divide token budget by context length and round down to a multiple of
+        batch_divisor.
+        """
+        return floor_count(self.batch_tokens / self.context_length) // self.batch_divisor * self.batch_divisor
 
     @property
     def global_batch_tokens(self) -> int:
-        """Actual token count per optimizer step after sequence-count rounding.
+        """Tokens used per update.
 
-        Equation: ``return global_batch_sequences * context_length``."""
+        Equation: Rounded sequence count times context length.
+        """
         return self.global_batch_sequences * self.context_length
 
     @property
     def microbatches_per_replica(self) -> int:
-        """Whole microbatches in each replica's sequence allocation.
+        """Whole microbatches per replica.
 
-        Equation: ``return global_batch_sequences // (data_parallel *
-        sequences_per_microbatch)``."""
+        Equation: Divide global sequences by replicas and sequences per microbatch, then round down.
+        """
         return self.global_batch_sequences // (self.data_parallel * self.sequences_per_microbatch)
 
     @property
     def state_per_gpu(self) -> Quantity:
-        """Unsharded training-state memory per accelerator, excluding activations and
-        workspace.
+        """Parameter state in bytes per GPU before data-parallel sharding.
 
-        Equation: ``return replica.workload.parameters.to('param').magnitude * replica.bytes_per_param
-        / replica.replica_gpus``."""
+        Equation: Parameter count times state bytes per parameter / GPUs per replica.
+        """
         return (
             self.replica.workload.parameters.to("param").magnitude
             * self.replica.bytes_per_param
@@ -1147,17 +1154,18 @@ class ReferenceTrainingStepScenario(BaseScenario):
 
     @property
     def result(self):
-        """Modeled result from ``mlsysim.solvers.DistributedModel.solve`` using this
-        scenario's declared inputs; see that method for units, limits, and feasibility.
+        """Time per optimizer update in ms.
 
-        Equation: Delegates the declared fields to
-        ``mlsysim.solvers.DistributedModel.solve``; returned quantities and feasibility
-        follow that contract."""
+        Equation: Combine computation and communication for the rounded batch with the selected
+        overlap. Nodes beyond the complete replicas stay idle.
+        """
         from ..solvers import DistributedModel
 
+        busy_nodes, split = divmod(self.data_parallel * self.replica.replica_gpus, self.fleet.node.accelerators_per_node)
+        fleet = self.fleet if split else self.fleet.model_copy(update={"count": busy_nodes})
         return DistributedModel().solve(
             self.replica.workload,
-            self.fleet,
+            fleet,
             batch_size=self.global_batch_sequences,
             precision=self.precision,
             efficiency=self.local_efficiency,
@@ -1170,39 +1178,34 @@ class ReferenceTrainingStepScenario(BaseScenario):
 
     @property
     def step_time(self) -> Quantity:
-        """Modeled optimizer-step latency from ``DistributedModel.solve``, carrying time
-        units.
+        """Elapsed time per optimizer update in ms.
 
-        Equation: ``return result.step_latency_total``."""
+        Equation: Use the total step latency from DistributedModel.
+        """
         return self.result.step_latency_total
 
 
 class UpdateWorkingSetScenario(BaseScenario):
-    """A full on-device update with Adam: its working set and the DRAM bytes of one step.
+    """A device holds the arrays for an Adam update and moves them through memory.
 
-    Gradients equal the weights; the optimizer keeps ``optimizer_moments``
-    weight-sized arrays; saved activations are ``activation_factor`` times the
-    weight bytes (``activation_factor_high`` bounds the quoted range).
+    ``total`` tells you whether the arrays fit together. ``step_traffic`` can be much larger because
+    the forward pass, backward pass and optimizer all read the weights.
 
     Notes
     -----
-    Equation: Working set=weights+gradients+optimizer_state+saved_activations; traffic delegates to calc_update_step_traffic.
+    Equation: Weights + gradients + optimizer moments + saved activations.
 
-    Assumptions: Gradients use weight width; optimizer moments are weight-sized arrays; activation factors are declared inputs.
+    Assumptions: Gradients use weight width. Optimizer moments are weight-sized arrays. Activation
+    factors are declared inputs.
 
     Excludes: Master-weight precision differences, allocator reserve, and runtime workspace.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.calc_update_step_traffic``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.PhoneFullUpdateWorkingSet
     >>> round(scenario.amplification, 6)
@@ -1213,88 +1216,89 @@ class UpdateWorkingSetScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     parameters: float
     bytes_per_param: Quantity
-    optimizer_moments: int
-    activation_factor: float
-    activation_factor_high: float
+    optimizer_moments: int  # weight-sized arrays
+    activation_factor: float  # saved bytes relative to weight bytes
+    activation_factor_high: float  # upper estimate in weight copies
     bandwidth: Optional[Quantity] = None  # device DRAM bandwidth, for the traffic floor
 
     @property
     def weights(self) -> Quantity:
-        """Parameter storage in decimal MB: parameter count times the declared bytes per parameter.
+        """Weight storage in MB.
 
-        Equation: (self.parameters * self.bytes_per_param).to('MB')
+        Equation: Parameters times bytes per weight.
         """
         return (self.parameters * self.bytes_per_param).to("MB")
 
     @property
     def gradients(self) -> Quantity:
-        """Gradient storage in MB, assumed equal to weight storage in this scenario.
+        """Gradient storage in MB.
 
-        Equation: self.weights
+        Equation: One gradient of the same width per weight.
         """
         return self.weights
 
     @property
     def optimizer_state(self) -> Quantity:
-        """Optimizer-state MB: ``optimizer_moments`` weight-sized arrays; storage widths are not inferred from a runtime optimizer.
+        """Optimizer storage in MB.
 
-        Equation: (self.optimizer_moments * self.weights).to('MB')
+        Equation: Moment count times weight storage.
         """
         return (self.optimizer_moments * self.weights).to("MB")
 
     @property
     def activations(self) -> Quantity:
-        """Saved activation MB under the supplied activation-to-weight multiplier.
+        """Saved activations in MB.
 
-        Equation: (self.activation_factor * self.weights).to('MB')
+        Equation: Activation factor times weight storage.
         """
         return (self.activation_factor * self.weights).to("MB")
 
     @property
     def persistent(self) -> Quantity:
-        """Activation-free MB: weights plus gradients plus optimizer state.
+        """Persistent arrays in MB.
 
-        Equation: (self.weights + self.gradients + self.optimizer_state).to('MB')
+        Equation: Weights + gradients + optimizer moments.
         """
         return (self.weights + self.gradients + self.optimizer_state).to("MB")
 
     @property
     def total(self) -> Quantity:
-        """Working-set MB: persistent state plus the assumed saved activations.
+        """Working set in MB.
 
-        Equation: (self.persistent + self.activations).to('MB')
+        Equation: Persistent arrays + saved activations.
         """
         return (self.persistent + self.activations).to("MB")
 
     @property
     def amplification(self) -> float:
-        """Total working set divided by weight bytes, a dimensionless multiplier.
+        """Working set in weight copies.
 
-        Equation: (self.total / self.weights).to('').magnitude
+        Equation: Total bytes / weight bytes.
         """
         return (self.total / self.weights).to("").magnitude
 
     @property
     def floor(self) -> float:
-        """Persistent-state-to-weight ratio before any saved activations are added.
+        """Weight copies needed before saving activations.
 
-        Equation: (self.persistent / self.weights).to('').magnitude
+        Equation: Persistent bytes / weight bytes.
         """
         return (self.persistent / self.weights).to("").magnitude
 
     @property
     def ceiling(self) -> float:
-        """Upper working-set-to-weight ratio using ``activation_factor_high`` rather than the nominal activation multiplier.
+        """Working set in weight copies at the high activation estimate.
 
-        Equation: self.floor + self.activation_factor_high
+        Equation: Activation-free copies + high activation factor.
         """
         return self.floor + self.activation_factor_high
 
     @property
     def step_traffic(self) -> Quantity:
-        """DRAM bytes per update in MB from ``calc_update_step_traffic``; uses its declared read/write accounting, not a measured trace.
+        """DRAM traffic in MB per step.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: Count a weight read in each pass and the optimizer, a weight write and a read and
+        write of every other array.
         """
         from ...physics import calc_update_step_traffic
 
@@ -1303,9 +1307,9 @@ class UpdateWorkingSetScenario(BaseScenario):
 
     @property
     def weight_reads(self) -> Quantity:
-        """Weight-read portion of the update traffic in MB, returned by ``calc_update_step_traffic``.
+        """Weight reads in MB per step.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: Add the reads for forward, backward and optimization.
         """
         from ...physics import calc_update_step_traffic
 
@@ -1314,51 +1318,51 @@ class UpdateWorkingSetScenario(BaseScenario):
 
     @property
     def traffic_ratio(self) -> float:
-        """Update-step traffic divided by weight storage; dimensionless bytes-moved amplification.
+        """Traffic in multiples of weight storage.
 
-        Equation: (self.step_traffic / self.weights).to('').magnitude
+        Equation: Step traffic / weight bytes.
         """
         return (self.step_traffic / self.weights).to("").magnitude
 
     @property
     def weight_read_share(self) -> float:
-        """Fraction of update traffic attributed to the helper's weight-read component.
+        """Fraction of traffic spent reading weights.
 
-        Equation: (self.weight_reads / self.step_traffic).to('').magnitude
+        Equation: Weight reads / step traffic.
         """
         return (self.weight_reads / self.step_traffic).to("").magnitude
 
     @property
     def step_floor(self) -> Quantity:
-        """Traffic-only latency floor in ms: ``step_traffic / bandwidth``; requires bandwidth and excludes compute/overlap effects.
+        """Minimum transfer time in ms.
 
-        Equation: (self.step_traffic / self.bandwidth).to('millisecond')
+        Equation: Step traffic / DRAM bandwidth.
         """
         return (self.step_traffic / self.bandwidth).to("millisecond")
 
 
 class LowRankUpdateScenario(BaseScenario):
-    """A rank-``rank`` update to one ``out_dim`` by ``in_dim`` weight matrix.
+    """A pair of thin matrices represents a change to a dense layer.
+
+    Raising the rank gives the update more freedom and increases both matrices. Check ``reduction``
+    before assuming a saving. At high rank the factors can outgrow the original matrix.
 
     Notes
     -----
-    Equation: Dense parameters=``in_dim*out_dim``; rank-r factors contain ``rank*(in_dim+out_dim)`` parameters.
+    Equation: Rank times the sum of input and output widths.
 
-    Assumptions: Bias-free matrix and positive rank/dimensions; byte properties require bytes_per_param.
+    Assumptions: Bias-free matrix and positive rank/dimensions. Byte properties require
+    bytes_per_param.
 
-    Excludes: Accuracy effects, optimizer state, and the frozen backbone when interpreting update_bytes.
+    Excludes: Accuracy effects, optimizer state, and the frozen backbone when interpreting
+    update_bytes.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.calc_low_rank_update_params``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.TransformerLayerRank4Update
     >>> scenario.update_params
@@ -1373,17 +1377,17 @@ class LowRankUpdateScenario(BaseScenario):
 
     @property
     def full_params(self) -> int:
-        """Dense matrix parameter count: output width times input width, excluding bias.
+        """Weights in the original matrix.
 
-        Equation: self.in_dim * self.out_dim
+        Equation: Input width times output width.
         """
         return self.in_dim * self.out_dim
 
     @property
     def update_params(self) -> int:
-        """Parameter count in two rank-r factors via ``calc_low_rank_update_params``: ``rank * (in_dim + out_dim)``.
+        """Weights across both factors.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: Rank times the sum of input and output widths.
         """
         from ...physics import calc_low_rank_update_params
 
@@ -1391,48 +1395,51 @@ class LowRankUpdateScenario(BaseScenario):
 
     @property
     def reduction(self) -> float:
-        """Fraction of trainable dense parameters removed by the low-rank update; can be negative for excessive rank.
+        """Fraction of parameters saved, negative if the factors are larger.
 
-        Equation: 1 - self.update_params / self.full_params
+        Equation: Removed parameters / original count.
         """
         return 1 - self.update_params / self.full_params
 
-    # Optional (added 2026-10-20): the stored width of each value, so the same
+    # Optional: the stored width of each value, so the same
     # rank-r product prices a factorized layer (two thin factors replacing the
     # dense matrix, r (d_in + d_out) values) as well as a LoRA update.
     bytes_per_param: Optional[Quantity] = None
 
     @property
     def compression(self) -> float:
-        """Dense-to-factor parameter-count ratio; applies to replacing the matrix, not to storing LoRA alongside its backbone.
+        """Dense-to-factor size ratio.
 
-        Equation: self.full_params / self.update_params
+        Equation: Dense count / factor count.
         """
         return self.full_params / self.update_params
 
     @property
     def full_bytes(self) -> Quantity:
-        """Dense matrix storage in MB at the optional declared bytes-per-parameter width.
+        """Dense matrix size in MB.
 
-        Equation: (self.full_params * self.bytes_per_param).to('MB')
+        Equation: Dense count times bytes per weight.
         """
         return (self.full_params * self.bytes_per_param).to("MB")
 
     @property
     def update_bytes(self) -> Quantity:
-        """Two-factor storage in MB at that same width; excludes the frozen backbone and optimizer state.
+        """Factor storage in MB without the base matrix.
 
-        Equation: (self.update_params * self.bytes_per_param).to('MB')
+        Equation: Factor count times bytes per weight.
         """
         return (self.update_params * self.bytes_per_param).to("MB")
 
 
 class ResidualAdapterScenario(BaseScenario):
-    """Residual bottleneck adapters of ``width`` to ``bottleneck``, one at each of ``sites``.
+    """A small side path narrows a hidden vector and then restores its width.
+
+    Restoring the width lets the model add the restored vector to the input. A narrow bottleneck
+    saves weights, but every insertion still needs output biases. ``params_total`` counts all sites.
 
     Notes
     -----
-    Equation: Adapter parameters follow calc_residual_adapter_params; total scales by insertion-site count.
+    Equation: Multiply the site count by the weights and biases of both projections.
 
     Assumptions: Identical adapter shape at every site and uniform parameter storage width.
 
@@ -1441,14 +1448,9 @@ class ResidualAdapterScenario(BaseScenario):
     References
     ----------
     Implementation references: ``mlsysim.physics.calc_residual_adapter_params``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.CompactEncoderResidualAdapters
     >>> scenario.params_per_adapter
@@ -1459,14 +1461,14 @@ class ResidualAdapterScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     width: int
     bottleneck: int
-    sites: int
+    sites: int  # adapter insertion points
     bytes_per_param: Quantity
 
     @property
     def params_per_adapter(self) -> int:
-        """One bottleneck adapter's parameter count from ``calc_residual_adapter_params``, including its defined bias terms.
+        """Parameters in one adapter including biases.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: Both width-by-bottleneck matrices plus a bias per output of each.
         """
         from ...physics import calc_residual_adapter_params
 
@@ -1474,51 +1476,50 @@ class ResidualAdapterScenario(BaseScenario):
 
     @property
     def params_total(self) -> int:
-        """Adapter parameter count across identical insertion sites.
+        """Parameters across insertion sites.
 
-        Equation: self.params_per_adapter * self.sites
+        Equation: Site count times parameters per adapter.
         """
         return self.params_per_adapter * self.sites
 
     @property
     def adapter_bytes(self) -> Quantity:
-        """Storage of one adapter in decimal KB at the supplied parameter width.
+        """Storage in KB at one site.
 
-        Equation: (self.params_per_adapter * self.bytes_per_param).to('KB')
+        Equation: Parameters per adapter times bytes per parameter.
         """
         return (self.params_per_adapter * self.bytes_per_param).to("KB")
 
     @property
     def total_bytes(self) -> Quantity:
-        """Storage across all adapter sites in decimal MB; excludes the base network and training state.
+        """Storage in MB across sites.
 
-        Equation: (self.params_total * self.bytes_per_param).to('MB')
+        Equation: Total adapter parameters times bytes per parameter.
         """
         return (self.params_total * self.bytes_per_param).to("MB")
 
 
 class PersonalizationStorageScenario(BaseScenario):
-    """``contexts`` personalized models stored as full copies or as one backbone plus adapters.
+    """Personalized models share a common set of weights.
+
+    Each new user adds only an adapter to the shared copy. ``total_savings`` includes the cost of
+    keeping that copy, so it can be much smaller than ``per_context_savings`` for a small group.
 
     Notes
     -----
-    Equation: Independent copies=``contexts*backbone_bytes``; shared storage=``backbone_bytes+contexts*adapter_bytes``.
+    Equation: One backbone + one adapter per context.
 
-    Assumptions: One backbone can be reused across all contexts and parameters share the declared storage width.
+    Assumptions: One backbone can be reused across all contexts and parameters share the declared
+    storage width.
 
     Excludes: Activation caches, optimizer state, and context-switching overhead.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.memory_from_params``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.CameraModelTenContextPersonalization
     >>> round(scenario.total_savings, 6)
@@ -1534,9 +1535,9 @@ class PersonalizationStorageScenario(BaseScenario):
 
     @property
     def model_size(self) -> Quantity:
-        """Backbone weight storage via ``memory_from_params``; bytes follow the supplied parameter-width quantity.
+        """Backbone storage in bytes.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: Model parameters times bytes per parameter.
         """
         from ...physics import memory_from_params
 
@@ -1544,9 +1545,9 @@ class PersonalizationStorageScenario(BaseScenario):
 
     @property
     def adapter_size(self) -> Quantity:
-        """One context's adapter storage via the same parameter-to-memory conversion.
+        """Adapter storage in bytes per context.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: Adapter parameters times bytes per parameter.
         """
         from ...physics import memory_from_params
 
@@ -1554,43 +1555,46 @@ class PersonalizationStorageScenario(BaseScenario):
 
     @property
     def total_copies(self) -> Quantity:
-        """Storage for one complete backbone copy per context.
+        """Bytes for independent models.
 
-        Equation: self.contexts * self.model_size
+        Equation: Context count times backbone size.
         """
         return self.contexts * self.model_size
 
     @property
     def total_shared(self) -> Quantity:
-        """Storage for one shared backbone plus one adapter per context.
+        """Bytes with shared weights.
 
-        Equation: self.model_size + self.contexts * self.adapter_size
+        Equation: Backbone size + context count times adapter size.
         """
         return self.model_size + self.contexts * self.adapter_size
 
     @property
     def total_savings(self) -> float:
-        """Dimensionless ratio of independent copies to shared-backbone storage; a multiplicative saving, not a fractional reduction.
+        """Storage ratio including the shared copy.
 
-        Equation: (self.total_copies / self.total_shared).to_base_units().magnitude
+        Equation: Independent bytes / shared bytes.
         """
         return (self.total_copies / self.total_shared).to_base_units().magnitude
 
     @property
     def per_context_savings(self) -> float:
-        """Backbone-to-adapter size ratio for one context; excludes the amortized shared backbone.
+        """Storage ratio for each additional context.
 
-        Equation: (self.model_size / self.adapter_size).to_base_units().magnitude
+        Equation: Backbone bytes / adapter bytes.
         """
         return (self.model_size / self.adapter_size).to_base_units().magnitude
 
 
 class FederatedUplinkScenario(BaseScenario):
-    """A week of raw captures against compressed model updates sent at named round cadences.
+    """A device can upload raw samples or send updates trained on them.
+
+    Smaller updates allow more rounds within the same weekly budget. ``break_even_rounds`` tells you
+    when repeated uploads consume the entire saving.
 
     Notes
     -----
-    Equation: Update bytes=``update_params*update_bits_per_param/bits_per_byte``; weekly traffic=``rounds*update_bytes``.
+    Equation: Weekly sample bytes / bytes per update.
 
     Assumptions: Each round sends a full quantized update of the same size.
 
@@ -1598,13 +1602,12 @@ class FederatedUplinkScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Raw weekly volume counts items times item bytes. An update counts parameters times bits per parameter, converted to bytes. Multiplying update size by cadence gives weekly traffic; equality of the two volumes gives the break-even round count.
+    Derivation: Raw weekly volume counts items times item bytes. An update counts parameters times
+    bits per parameter, converted to bytes. Multiplying update size by cadence gives weekly traffic.
+    Equality of the two volumes gives the break-even round count.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.PhoneImagesVersusQuantizedUpdates
     >>> round(scenario.break_even_rounds, 6)
@@ -1614,24 +1617,24 @@ class FederatedUplinkScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     items_per_week: int
-    item_size: Quantity
+    item_size: Quantity  # bytes per captured sample
     update_params: float
     update_bits_per_param: int
     rounds_per_week: Dict[str, int]  # cadence name -> rounds a week
 
     @property
     def raw_volume(self) -> Quantity:
-        """Weekly raw capture bytes: item count times bytes per item.
+        """Raw bytes captured per week.
 
-        Equation: self.items_per_week * self.item_size
+        Equation: Weekly items times bytes per item.
         """
         return self.items_per_week * self.item_size
 
     @property
     def update_size(self) -> Quantity:
-        """One quantized model update in decimal MB: parameter count times bits per parameter converted to bytes; excludes protocol overhead.
+        """Payload in MB per update.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: Parameters times bits per parameter divided by bits per byte.
         """
         from ...core.units import BITS_PER_BYTE
 
@@ -1639,52 +1642,56 @@ class FederatedUplinkScenario(BaseScenario):
 
     @property
     def reduction(self) -> float:
-        """Raw weekly bytes divided by bytes in one update; also the unrounded break-even number of updates.
+        """Weekly raw volume in units of one update.
 
-        Equation: (self.raw_volume / self.update_size).to_base_units().magnitude
+        Equation: Raw bytes / update bytes.
         """
         return (self.raw_volume / self.update_size).to_base_units().magnitude
 
     @property
     def break_even_rounds(self) -> float:
-        """Unrounded updates per week at which update traffic equals raw capture traffic; alias of ``reduction``.
+        """Unrounded rounds per week at equal traffic.
 
-        Equation: self.reduction
+        Equation: Weekly raw volume / one update.
         """
         return self.reduction
 
     def weekly_upload(self, cadence: str) -> Quantity:
-        """Weekly MB at the named round cadence: rounds per week times update size.
+        """Uploaded MB per week at the chosen cadence.
 
-        Equation: (self.rounds_per_week[cadence] * self.update_size).to('MB')
+        Equation: Weekly rounds times update size.
         """
         return (self.rounds_per_week[cadence] * self.update_size).to("MB")
 
 
 class DenseLayerScenario(BaseScenario):
-    """One dense layer: ``in_features`` inputs to ``out_features`` outputs, ``bytes_per_weight`` each.
+    """A dense layer uses the same matrix for every example in a batch.
+
+    Batching spreads a weight read over many products. Each example still brings its own input and
+    output, so ``traffic_intensity`` levels off even as ``intensity`` keeps climbing.
 
     Notes
     -----
-    Equation: A matrix with n inputs and m outputs has ``n*m`` weights; a batch costs ``2*B*n*m`` FLOPs.
+    Equation: Batch FLOPs / (input bytes + matrix bytes + output bytes).
 
-    Assumptions: Dense multiplication, one weight read shared by the batch, and one read/write of activations in the traffic variant.
+    Assumptions: Dense multiplication, one weight read shared by the batch, and one read/write of
+    activations in the traffic variant.
 
-    Excludes: Cache hierarchy, bias/activation FLOPs, and kernel scheduling; target-intensity inversions require a positive denominator.
+    Excludes: Cache effects, bias and activation FLOPs, and kernel scheduling.
 
     References
     ----------
-    Derivation: Every output dot product reads n weights, so m outputs require ``n*m``
-    weights and MACs per example. Counting one multiply and one add per MAC gives
-    ``2*B*n*m`` FLOPs. The traffic variant separately counts input reads, shared weight
-    reads, and output writes.
+    Derivation: Every output dot product reads n weights, so m outputs require ``n*m`` weights and
+    MACs per example. Counting one multiply and one add per MAC gives ``2*B*n*m`` FLOPs. The traffic
+    variant separately counts input reads, shared weight reads, and output writes.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.MnistMlpFirstLayer
     >>> s.variant(batch_size=2*s.batch_size).flops == 2*s.flops
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -1695,57 +1702,63 @@ class DenseLayerScenario(BaseScenario):
 
     @property
     def weights(self) -> int:
-        """Matrix weight count: one connection for every input-output feature pair.
+        """Matrix weight count.
 
-        Equation: ``in_features * out_features``."""
+        Equation: Input width times output width.
+        """
         return self.in_features * self.out_features
 
     @property
     def biases(self) -> int:
-        """Bias count: one scalar for each output feature.
+        """Bias count.
 
-        Equation: ``out_features``."""
+        Equation: One bias per output.
+        """
         return self.out_features
 
     @property
     def parameters(self) -> int:
-        """Weights plus biases (what a framework's parameter count reports).
+        """Trainable scalar count.
 
-        Equation: ``weights + biases``."""
+        Equation: Weights + biases.
+        """
         return self.weights + self.biases
 
     @property
     def macs_per_example(self) -> int:
-        """Multiply-accumulate count for one input vector, excluding bias and activation work.
+        """Multiply-accumulates per example.
 
-        Equation: ``weights``."""
+        Equation: One per matrix weight.
+        """
         return self.weights
 
     @property
     def weight_bytes(self) -> Quantity:
-        """Stored weight-matrix footprint in bytes; biases are excluded.
+        """Matrix size in bytes excluding biases.
 
-        Equation: ``(weights * bytes_per_weight).to('byte')``."""
+        Equation: Weight count times bytes per weight.
+        """
         return (self.weights * self.bytes_per_weight).to("byte")
 
     @property
     def intensity(self) -> float:
-        """FLOPs per weight byte at ``batch_size``: each weight read serves the whole batch.
+        """FLOPs per weight byte.
 
-        Equation: ``flops = 2 * batch_size * weights; flops /
-        weight_bytes.to('byte').magnitude``."""
+        Equation: Batch FLOPs / matrix bytes.
+        """
         flops = 2 * self.batch_size * self.weights
         return flops / self.weight_bytes.to("byte").magnitude
 
     def batch_for_intensity(self, target: float) -> float:
-        """Batch size at which the weight-only intensity reaches ``target`` FLOP/byte.
+        """Unrounded examples needed for the target FLOPs per weight byte.
 
-        Equation: ``target / variant(batch_size=1).intensity``."""
+        Equation: Target / intensity for one example.
+        """
         return target / self.variant(batch_size=1).intensity
 
-    # One-pass traffic model (added 2026-10-20): the layer reads its input and
+    # One-pass traffic model: the layer reads its input and
     # weights once and writes its output once. ``activation_bytes_per_value``
-    # sizes inputs and outputs; None uses ``bytes_per_weight``.
+    # sizes inputs and outputs. None uses ``bytes_per_weight``.
     activation_bytes_per_value: Optional[Quantity] = None
 
     @property
@@ -1755,87 +1768,94 @@ class DenseLayerScenario(BaseScenario):
 
     @property
     def flops(self) -> Quantity:
-        """2 x batch x in x out: one multiply and one add per weight per example.
+        """Batch work in FLOPs.
 
-        Equation: ``Q_(2 * batch_size * weights, 'flop')``."""
+        Equation: Count a multiply and an add per weight per example.
+        """
         return Q_(2 * self.batch_size * self.weights, "flop")
 
     @property
     def input_bytes(self) -> Quantity:
-        """Batch input traffic in bytes under one read per activation value.
+        """Input bytes read per batch.
 
-        Equation: ``Q_(batch_size * in_features * _act_bytes, 'byte')``."""
+        Equation: Batch size times input width times bytes per activation.
+        """
         return Q_(self.batch_size * self.in_features * self._act_bytes, "byte")
 
     @property
     def output_bytes(self) -> Quantity:
-        """Batch output traffic in bytes under one write per activation value.
+        """Output bytes written per batch.
 
-        Equation: ``Q_(batch_size * out_features * _act_bytes, 'byte')``."""
+        Equation: Batch size times output width times bytes per activation.
+        """
         return Q_(self.batch_size * self.out_features * self._act_bytes, "byte")
 
     @property
     def traffic_bytes(self) -> Quantity:
-        """Input read, weights read, and output written once each.
+        """Total bytes moved per batch.
 
-        Equation: ``input_bytes + weight_bytes + output_bytes``."""
+        Equation: Input bytes + weight bytes + output bytes.
+        """
         return self.input_bytes + self.weight_bytes + self.output_bytes
 
     @property
     def traffic_intensity(self) -> float:
-        """FLOP per byte of the one-pass traffic.
+        """FLOPs per byte including activations.
 
-        Equation: ``(flops / traffic_bytes).to('flop/byte').magnitude``."""
+        Equation: Batch FLOPs / total bytes moved.
+        """
         return (self.flops / self.traffic_bytes).to("flop/byte").magnitude
 
     def batch_for_traffic_intensity(self, target: float) -> float:
-        """Batch at which ``traffic_intensity`` reaches ``target`` FLOP/byte.
+        """Unrounded examples needed for the target FLOPs per byte.
 
-        Solves 2 B n m = target (B n a + n m w + B m a) for B, with n, m the
-        widths and a, w the activation and weight bytes per value.
-
-        Equation: ``n, m = (in_features, out_features); a, w = (_act_bytes,
-        bytes_per_weight.to('byte').magnitude); target * n * m * w / (2 * n * m - target * a
-        * (n + m))``."""
+        Equation: Target times matrix bytes / (FLOPs per example minus target times activation
+        traffic per example). The target must be positive and below the large-batch limit.
+        """
         n, m = self.in_features, self.out_features
         a, w = self._act_bytes, self.bytes_per_weight.to("byte").magnitude
+        limit = 2 * n * m / (a * (n + m))  # intensity as the batch grows without bound
+        if not 0 < target < limit:
+            raise ValueError(f"target must lie in (0, {limit:g}) FLOP/byte, got {target}")
         return target * n * m * w / (2 * n * m - target * a * (n + m))
 
 
 class ConvLayerScenario(BaseScenario):
-    """One ``kernel``-by-``kernel`` convolution, stride one, over a ``height``-by-``width``-by-``in_channels``
-    input to ``out_channels`` feature maps; values of ``bytes_per_value`` each.
+    """A filter slides across an image and reuses its weights at every position.
 
-    ``same_padding`` keeps the output the size of the input; without it the
-    window stays inside the input ("valid"), as an unpadded unfold does.
+    A larger image can leave the filter size unchanged while increasing both work and output
+    storage. Read ``traffic_intensity`` for the work per byte. ``separable_ratio`` shows what
+    changes if filtering and channel mixing use separate kernels.
 
     Notes
     -----
-    Equation: Each output position reuses ``k*k*Cin*Cout`` weights; batch FLOPs are twice ``positions*weights*batch``.
+    Equation: Output positions times filter weights across all channels.
 
     Assumptions: Stride one, same or valid padding, and one-pass traffic at the declared precisions.
 
-    Excludes: Dilation, groups other than the separate depthwise illustration, workspace, and measured kernel traffic.
+    Excludes: Dilation, groups other than the separate depthwise illustration, workspace, and
+    measured kernel traffic.
 
     References
     ----------
-    Derivation: A convolution filter contains ``k*k*Cin`` weights for each output channel.
-    Applying that filter at each output location repeats its MACs without adding new
-    parameters. The separate depthwise-plus-pointwise construction uses one spatial
-    filter per input channel followed by channel mixing.
+    Derivation: A convolution filter contains ``k*k*Cin`` weights for each output channel. Applying
+    that filter at each output location repeats its MACs without adding new parameters. The separate
+    depthwise-plus-pointwise construction uses one spatial filter per input channel followed by
+    channel mixing.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.MnistFirstConvLayer
     >>> s.variant(batch_size=2*s.batch_size).flops == 2*s.flops
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     height: int
     width: int
-    kernel: int
+    kernel: int  # side length in pixels
     in_channels: int
     out_channels: int
     bytes_per_value: Quantity
@@ -1843,48 +1863,56 @@ class ConvLayerScenario(BaseScenario):
 
     @property
     def weights(self) -> int:
-        """Filter weight count across spatial kernel, input channels, and output channels.
+        """Filter weight count.
 
-        Equation: ``kernel * kernel * in_channels * out_channels``."""
+        Equation: Kernel area times input channels times output channels.
+        """
         return self.kernel * self.kernel * self.in_channels * self.out_channels
 
     @property
     def output_height(self) -> int:
-        """Output rows for stride-one same or valid padding.
+        """Rows per output map.
 
-        Equation: ``height if same_padding else height - kernel + 1``."""
+        Equation: Keep input height with same padding, otherwise subtract the kernel span beyond its
+        first row.
+        """
         return self.height if self.same_padding else self.height - self.kernel + 1
 
     @property
     def output_width(self) -> int:
-        """Output columns for stride-one same or valid padding.
+        """Columns per output map.
 
-        Equation: ``width if same_padding else width - kernel + 1``."""
+        Equation: Keep input width with same padding, otherwise subtract the kernel span beyond its
+        first column.
+        """
         return self.width if self.same_padding else self.width - self.kernel + 1
 
     @property
     def positions(self) -> int:
-        """Output positions per feature map, each a reuse of every filter weight.
+        """Positions per output map.
 
-        Equation: ``output_height * output_width``."""
+        Equation: Output rows times output columns.
+        """
         return self.output_height * self.output_width
 
     @property
     def macs(self) -> int:
-        """Multiply-accumulate count for one example, reusing each filter at every output position.
+        """Multiply-accumulates per image.
 
-        Equation: ``positions * weights``."""
+        Equation: Positions times filter weights.
+        """
         return self.positions * self.weights
 
     @property
     def outputs(self) -> int:
-        """Output activation values for one example.
+        """Output values per image.
 
-        Equation: ``positions * out_channels``."""
+        Equation: Positions times output channels.
+        """
         return self.positions * self.out_channels
 
-    # Batch and one-pass traffic model (added 2026-10-20): ``batch_size``
-    # examples share one read of the weights; inputs are read and outputs
+    # Batch and one-pass traffic model: ``batch_size``
+    # examples share one read of the weights. Inputs are read and outputs
     # written once. ``weight_bytes_per_value`` sizes the weights when they use a
     # different format from the activations (INT8 weights, FP16 activations).
     batch_size: int = 1
@@ -1892,171 +1920,192 @@ class ConvLayerScenario(BaseScenario):
 
     @property
     def weight_bytes(self) -> Quantity:
-        """Filter storage in bytes, using a separate weight width when supplied.
+        """Filter storage in bytes.
 
-        Equation: ``(weights * (weight_bytes_per_value or bytes_per_value)).to('byte')``."""
+        Equation: Weights times bytes per weight, defaulting to activation width.
+        """
         return (self.weights * (self.weight_bytes_per_value or self.bytes_per_value)).to("byte")
 
     @property
     def activation_bytes(self) -> Quantity:
-        """Output activation footprint in bytes for one example.
+        """Output storage in bytes per image.
 
-        Equation: ``(outputs * bytes_per_value).to('byte')``."""
+        Equation: Output values times bytes per activation.
+        """
         return (self.outputs * self.bytes_per_value).to("byte")
 
     @property
     def flops(self) -> Quantity:
-        """2 x batch x MACs: one multiply and one add per weight per position.
+        """Batch work in FLOPs.
 
-        Equation: ``Q_(2 * batch_size * macs, 'flop')``."""
+        Equation: Count a multiply and an add per multiply-accumulate across all images.
+        """
         return Q_(2 * self.batch_size * self.macs, "flop")
 
     @property
     def batch_input_bytes(self) -> Quantity:
-        """Input activation bytes read once for the whole batch.
+        """Input bytes read per batch.
 
-        Equation: ``(batch_size * input_values * bytes_per_value).to('byte')``."""
+        Equation: Images times input values per image times bytes per value.
+        """
         return (self.batch_size * self.input_values * self.bytes_per_value).to("byte")
 
     @property
     def batch_output_bytes(self) -> Quantity:
-        """Output activation bytes written once for the whole batch.
+        """Output bytes written per batch.
 
-        Equation: ``(batch_size * outputs * bytes_per_value).to('byte')``."""
+        Equation: Images times output storage per image.
+        """
         return (self.batch_size * self.outputs * self.bytes_per_value).to("byte")
 
     @property
     def traffic_bytes(self) -> Quantity:
-        """Batch input read, weights read, and batch output written once each.
+        """Bytes moved per batch.
 
-        Equation: ``batch_input_bytes + weight_bytes + batch_output_bytes``."""
+        Equation: Batch input + filters + batch output.
+        """
         return self.batch_input_bytes + self.weight_bytes + self.batch_output_bytes
 
     @property
     def traffic_intensity(self) -> float:
-        """FLOP per byte of the one-pass traffic.
+        """FLOPs per byte moved.
 
-        Equation: ``(flops / traffic_bytes).to('flop/byte').magnitude``."""
+        Equation: Batch work / batch traffic.
+        """
         return (self.flops / self.traffic_bytes).to("flop/byte").magnitude
 
     @property
     def activation_to_weight_ratio(self) -> float:
-        """Dimensionless one-example output footprint divided by filter storage.
+        """Output-to-filter storage ratio.
 
-        Equation: ``(activation_bytes / weight_bytes).to('').magnitude``."""
+        Equation: One image's output bytes / filter bytes.
+        """
         return (self.activation_bytes / self.weight_bytes).to("").magnitude
 
     @property
     def input_values(self) -> int:
-        """Input activation count across spatial positions and channels.
+        """Input values per image.
 
-        Equation: ``height * width * in_channels``."""
+        Equation: Height times width times input channels.
+        """
         return self.height * self.width * self.in_channels
 
     @property
     def dense_weights(self) -> int:
-        """Weights of a dense layer from the whole input to ``out_channels`` outputs.
+        """Dense weights for one output per output channel.
 
-        Equation: ``input_values * out_channels``."""
+        Equation: Input values times output channels.
+        """
         return self.input_values * self.out_channels
 
     @property
     def sharing_ratio(self) -> float:
-        """Dense weights over convolution weights for the same input and feature count.
+        """Dense-to-filter weight ratio.
 
-        Equation: ``dense_weights / weights``."""
+        Equation: Dense weights / filter weights.
+        """
         return self.dense_weights / self.weights
 
     def dense_weight_growth(self, height: int, width: int) -> float:
-        """Factor by which the dense layer's weights grow when the input becomes ``height`` by ``width``.
+        """Dense weight growth factor at the requested image size.
 
-        Equation: ``height * width / (height * width)``."""
+        Equation: New image area / original image area.
+        """
         return (height * width) / (self.height * self.width)
 
     @property
     def unfolded_entries(self) -> int:
-        """Entries of the im2col patch matrix: one row of ``kernel**2 * in_channels`` per position.
+        """Values in the unfolded patch matrix.
 
-        Equation: ``positions * kernel * kernel * in_channels``."""
+        Equation: Positions times kernel area times input channels.
+        """
         return self.positions * self.kernel * self.kernel * self.in_channels
 
     @property
     def max_copies(self) -> int:
-        """Most rows of the patch matrix one input value can appear in.
+        """Upper bound on patch copies of one value.
 
-        Equation: ``kernel * kernel``."""
+        Equation: One copy for each possible offset in the kernel.
+        """
         return self.kernel * self.kernel
 
     @property
     def depthwise_weights(self) -> int:
-        """One ``kernel``-by-``kernel`` filter per input channel (multiply-adds per position).
+        """Weights for independent channel filters.
 
-        Equation: ``kernel * kernel * in_channels``."""
+        Equation: Kernel area times input channels.
+        """
         return self.kernel * self.kernel * self.in_channels
 
     @property
     def pointwise_weights(self) -> int:
-        """A 1x1 convolution mixing ``in_channels`` into ``out_channels`` (multiply-adds per position).
+        """Weights for mixing channels.
 
-        Equation: ``in_channels * out_channels``."""
+        Equation: Input channels times output channels.
+        """
         return self.in_channels * self.out_channels
 
     @property
     def separable_weights(self) -> int:
-        """Combined depthwise and pointwise weight count.
+        """Weights for filtering and mixing separately.
 
-        Equation: ``depthwise_weights + pointwise_weights``."""
+        Equation: Depthwise weights + pointwise weights.
+        """
         return self.depthwise_weights + self.pointwise_weights
 
     @property
     def separable_ratio(self) -> float:
-        """Standard over depthwise separable weights (and multiply-adds per position).
+        """Weight reduction factor for separable filtering.
 
-        Equation: ``weights / separable_weights``."""
+        Equation: Ordinary weights / separable weights.
+        """
         return self.weights / self.separable_weights
 
     @property
     def separable_fraction(self) -> float:
-        """Depthwise-separable parameter fraction relative to a standard convolution.
+        """Fraction of original work retained.
 
-        Equation: ``_separable_fraction(kernel, out_channels)``."""
+        Equation: Reciprocal of output channels plus reciprocal of kernel area.
+        """
         return _separable_fraction(self.kernel, self.out_channels)
 
     @property
     def separable_limit(self) -> int:
-        """The ratio's limit with many output channels: the filter area.
+        """Limiting reduction factor as output channels grow.
 
-        Equation: ``kernel * kernel``."""
+        Equation: Kernel area.
+        """
         return self.kernel * self.kernel
 
 
 class LayerStackScenario(BaseScenario):
-    """Weight-only count of a network built from convolution and dense layers, input first (biases omitted).
+    """A network combines convolution filters with dense layers.
 
-    A multilayer perceptron has no convolution layers; a small CNN ends in a
-    dense classifier head. (The full forward and training costs of a dense
-    network belong to the neural-computation solvers; this counts weights.)
+    A filter can do work at every pixel with the same ``weights``. ``dense_share`` can therefore be
+    large even when convolutions do most of the arithmetic.
 
     Notes
     -----
-    Equation: Total weights are the sum of convolution and dense matrix counts; the dense share divides its subtotal by the total.
+    Equation: Dense weights / (dense weights + convolution weights).
 
-    Assumptions: A nonempty dense-layer sequence with compatible widths and positive total weight count.
+    Assumptions: A nonempty dense-layer sequence with compatible widths and positive total weight
+    count.
 
-    Excludes: Biases, activation state, and training work; use neural solvers for those costs.
+    Excludes: Biases, activation state, and training work. Use neural solvers for those costs.
 
     References
     ----------
-    Derivation: Convolution filters and dense matrices are disjoint parameter sets, so
-    their counts add. Dividing the dense subtotal by the combined count expresses its
-    share. Biases are omitted consistently from both numerator and denominator.
+    Derivation: Convolution filters and dense matrices are disjoint parameter sets, so their counts
+    add. Dividing the dense subtotal by the combined count expresses its share. Biases are omitted
+    consistently from both numerator and denominator.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.MnistMlpLayerStack
     >>> s.weights == s.conv_weights + s.dense_weights
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2065,55 +2114,62 @@ class LayerStackScenario(BaseScenario):
 
     @property
     def widths(self) -> List[int]:
-        """Dense widths, input first.
+        """Dense layer widths in units, input first.
 
-        Equation: ``[dense_layers[0].in_features] + [d.out_features for d in
-        dense_layers]``."""
+        Equation: Prepend the first input width to all output widths.
+        """
         return [self.dense_layers[0].in_features] + [d.out_features for d in self.dense_layers]
 
     @property
     def conv_weights(self) -> int:
-        """Sum of convolution filter counts; dense weights and biases are excluded.
+        """Filter weight count.
 
-        Equation: ``sum((c.weights for c in conv_layers))``."""
+        Equation: Sum the weights of all convolution layers.
+        """
         return sum(c.weights for c in self.conv_layers)
 
     @property
     def dense_weights(self) -> int:
-        """Sum of dense matrix counts; convolution filters and biases are excluded.
+        """Matrix weight count.
 
-        Equation: ``sum((d.weights for d in dense_layers))``."""
+        Equation: Sum the weights of all dense layers.
+        """
         return sum(d.weights for d in self.dense_layers)
 
     @property
     def weights(self) -> int:
-        """Total convolution and dense weight count, with biases omitted.
+        """Network weight count excluding biases.
 
-        Equation: ``conv_weights + dense_weights``."""
+        Equation: Filter weights + matrix weights.
+        """
         return self.conv_weights + self.dense_weights
 
     @property
     def macs_per_example_dense(self) -> int:
-        """Multiply-adds of the dense layers per example (one per weight).
+        """Dense multiply-accumulates per example.
 
-        Equation: ``dense_weights``."""
+        Equation: One per matrix weight.
+        """
         return self.dense_weights
 
     @property
     def dense_share(self) -> float:
-        """Share of the weights in the dense layers (a CNN's classifier head).
+        """Fraction of weights in dense layers.
 
-        Equation: ``dense_weights / weights``."""
+        Equation: Matrix weights / network weights.
+        """
         return self.dense_weights / self.weights
 
 
 class ElementwiseIntensityScenario(BaseScenario):
-    """An unfused elementwise operation: ``flops_per_element`` FLOPs while ``operands_moved`` values
-    of ``bytes_per_value`` each are read or written.
+    """A kernel processes each array element independently.
+
+    Reading another operand costs bytes even if the operation takes little arithmetic. ``intensity``
+    stays the same as the array grows because traffic and work grow together.
 
     Notes
     -----
-    Equation: Traffic per element is ``moved_values*bytes_per_value``; intensity divides per-element FLOPs by that traffic.
+    Equation: Operations per element / bytes moved per element.
 
     Assumptions: Every declared operand is transferred once and transfer width is positive.
 
@@ -2121,136 +2177,153 @@ class ElementwiseIntensityScenario(BaseScenario):
 
     References
     ----------
-    Derivation: One element moves operands_moved values of the declared byte width.
-    Arithmetic intensity is defined as its useful FLOP count divided by those
-    transferred bytes; no hardware efficiency estimate enters this ratio.
+    Derivation: One element moves operands_moved values of the declared byte width. Arithmetic
+    intensity is defined as its useful FLOP count divided by those transferred bytes. No hardware
+    efficiency estimate enters this ratio.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.ResidualAddFp32
     >>> s.bytes_per_element.to("byte").magnitude > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     flops_per_element: int
-    operands_moved: int
+    operands_moved: int  # reads and writes per element
     bytes_per_value: Quantity
 
     @property
     def bytes_per_element(self) -> Quantity:
-        """Traffic in bytes per output element, counting each declared read or write.
+        """Bytes moved per element.
 
-        Equation: ``(operands_moved * bytes_per_value).to('byte')``."""
+        Equation: Values transferred times bytes per value.
+        """
         return (self.operands_moved * self.bytes_per_value).to("byte")
 
     @property
     def intensity(self) -> float:
         """FLOPs per byte moved.
 
-        Equation: ``flops_per_element / bytes_per_element.to('byte').magnitude``."""
+        Equation: FLOPs per element / bytes per element.
+        """
         return self.flops_per_element / self.bytes_per_element.to("byte").magnitude
 
 
 class FrameRateHeadroomScenario(BaseScenario):
-    """``workload`` at ``frame_rate`` on an accelerator of ``peak_rate`` that sustains a
-    ``utilization_low`` to ``utilization_high`` share of peak; ``alternative_flops`` is a heavier model per frame.
+    """An accelerator must finish each video frame before the next arrives.
+
+    A more expensive model leaves less time to spare. ``headroom`` compares demand with the lower
+    sustained rate, so a stream below peak can still miss its deadline.
 
     Notes
     -----
-    Equation: Stream demand is ``frame_rate*work_per_frame``; sustained supply is ``peak_rate*utilization``.
+    Equation: Lower sustained rate / (frames per second times work per frame).
 
     Assumptions: Constant frame complexity and declared utilization, with no frame dropping.
 
-    Excludes: Memory limits, input preprocessing, deadline jitter, and measured sustained efficiency.
+    Excludes: Memory limits, input preprocessing, deadline jitter, and measured sustained
+    efficiency.
 
     References
     ----------
-    Derivation: A stream of equally costly frames requires frames/second times
-    FLOPs/frame. Multiplying peak FLOP/s by a declared utilization gives the assumed
-    sustained supply; dividing supply by demand gives dimensionless headroom.
+    Derivation: A stream of equally costly frames requires frames/second times FLOPs/frame.
+    Multiplying peak FLOP/s by a declared utilization gives the assumed sustained supply. Dividing
+    supply by demand gives dimensionless headroom.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.ResNet50ThirtyFpsStream
     >>> s.required_rate.to("GFLOP/s").magnitude > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    frame_rate: Quantity
+    frame_rate: Quantity  # frames per second
     peak_rate: Quantity
     utilization_low: float
     utilization_high: float
-    alternative_flops: Quantity
+    alternative_flops: Quantity  # work per frame
 
     @property
     def flops_per_frame(self) -> Quantity:
-        """Registered model inference work per frame, expressed in GFLOP.
+        """Work in GFLOPs per frame.
 
-        Equation: ``workload.inference_flops.to('GFLOP')``."""
+        Equation: Use the workload's inference work.
+        """
         return self.workload.inference_flops.to("GFLOP")
 
     @property
     def required_rate(self) -> Quantity:
-        """Compute demand in GFLOP/s at the configured frame frequency.
+        """Demand in GFLOP/s.
 
-        Equation: ``(frame_rate * flops_per_frame).to('GFLOP/s')``."""
+        Equation: Frames per second times work per frame.
+        """
         return (self.frame_rate * self.flops_per_frame).to("GFLOP/s")
 
     @property
     def sustained_low(self) -> Quantity:
-        """Available TFLOP/s at the lower assumed utilization.
+        """Lower sustained rate in TFLOP/s.
 
-        Equation: ``(peak_rate * utilization_low).to('TFLOP/s')``."""
+        Equation: Peak times low utilization.
+        """
         return (self.peak_rate * self.utilization_low).to("TFLOP/s")
 
     @property
     def sustained_high(self) -> Quantity:
-        """Available TFLOP/s at the upper assumed utilization.
+        """Upper sustained rate in TFLOP/s.
 
-        Equation: ``(peak_rate * utilization_high).to('TFLOP/s')``."""
+        Equation: Peak times high utilization.
+        """
         return (self.peak_rate * self.utilization_high).to("TFLOP/s")
 
     @property
     def headroom(self) -> float:
-        """Sustained rate at the low utilization over the rate the stream needs.
+        """Supply as a multiple of demand.
 
-        Equation: ``(sustained_low / required_rate).to('').magnitude``."""
+        Equation: Lower sustained rate / required rate.
+        """
         return (self.sustained_low / self.required_rate).to("").magnitude
 
     @property
     def alternative_required_rate(self) -> Quantity:
-        """Compute demand in TFLOP/s for the alternative model at the same frame rate.
+        """Alternative demand in TFLOP/s.
 
-        Equation: ``(frame_rate * alternative_flops).to('TFLOP/s')``."""
+        Equation: Frame rate times alternative work per frame.
+        """
         return (self.frame_rate * self.alternative_flops).to("TFLOP/s")
 
     @property
     def alternative_headroom(self) -> float:
-        """Dimensionless lower sustained rate divided by alternative-model demand.
+        """Supply relative to alternative demand.
 
-        Equation: ``(sustained_low / alternative_required_rate).to('').magnitude``."""
+        Equation: Lower sustained rate / alternative demand.
+        """
         return (self.sustained_low / self.alternative_required_rate).to("").magnitude
 
     @property
     def peak_frame_rate(self) -> Quantity:
-        """Frames a second if the accelerator ran at peak (the planning mistake).
+        """Peak frames per second.
 
-        Equation: ``(peak_rate / flops_per_frame).to('1/s')``."""
+        Equation: Peak rate / work per frame.
+        """
         return (self.peak_rate / self.flops_per_frame).to("1/s")
 
 
 class RecurrentStepScenario(BaseScenario):
-    """One step of a recurrent layer: ``input_dim`` inputs, a ``hidden_dim`` state, and ``gates`` affine
-    maps per step (one for a plain RNN, four for an LSTM); ``steps`` steps in a sequence.
+    """A recurrent layer combines a new input with its previous state.
+
+    Each gate reads both vectors. Widening the state grows the recurrent part of ``macs_per_step``
+    quadratically, while extending the sequence reuses the same ``weights``.
 
     Notes
     -----
-    Equation: Each gate uses ``H*I`` input MACs and ``H*H`` recurrent MACs; all gates and steps share their matrices.
+    Equation: Gate rows times the sum of input and hidden widths.
 
     Assumptions: Dense gates and a retained hidden vector of H values at the declared width.
 
@@ -2258,99 +2331,110 @@ class RecurrentStepScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Each recurrent gate applies a matrix to the input and another to the
-    preceding hidden state, giving ``H*I`` + ``H*H`` MACs. Gates multiply that work; time steps
-    reuse the same weights but retain separate states when full history is stored.
+    Derivation: Each recurrent gate applies a matrix to the input and another to the preceding
+    hidden state, giving ``H*I`` + ``H*H`` MACs. Gates multiply that work. Time steps reuse the same
+    weights but retain separate states when full history is stored.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.ElmanRnnStep
     >>> s.macs_per_step == s.input_macs + s.recurrent_macs
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     input_dim: int
     hidden_dim: int
     bytes_per_value: Quantity
-    gates: int = 1
-    steps: int = 1
+    gates: int = 1  # affine transforms per step
+    steps: int = 1  # time steps in the sequence
 
     @property
     def gate_rows(self) -> int:
-        """Rows of the fused input and recurrent weight matrices.
+        """Rows across all gate matrices.
 
-        Equation: ``gates * hidden_dim``."""
+        Equation: Gate count times state width.
+        """
         return self.gates * self.hidden_dim
 
     @property
     def recurrent_macs(self) -> int:
-        """Recurrent-state multiply-accumulate count across all gates for one step.
+        """Multiply-accumulates on the old state per step.
 
-        Equation: ``gate_rows * hidden_dim``."""
+        Equation: Gate rows times state width.
+        """
         return self.gate_rows * self.hidden_dim
 
     @property
     def input_macs(self) -> int:
-        """Input-projection multiply-accumulate count across all gates for one step.
+        """Multiply-accumulates on the input per step.
 
-        Equation: ``gate_rows * input_dim``."""
+        Equation: Gate rows times input width.
+        """
         return self.gate_rows * self.input_dim
 
     @property
     def macs_per_step(self) -> int:
-        """Combined input and recurrent multiply-accumulate count for one time step.
+        """Total multiply-accumulates per step.
 
-        Equation: ``recurrent_macs + input_macs``."""
+        Equation: Input work + recurrent work.
+        """
         return self.recurrent_macs + self.input_macs
 
     @property
     def weights(self) -> int:
-        """Input and recurrent weights (biases omitted); one multiply-add each per step.
+        """Shared matrix weight count.
 
-        Equation: ``macs_per_step``."""
+        Equation: One weight per multiply-accumulate in a step.
+        """
         return self.macs_per_step
 
     @property
     def state_bytes(self) -> Quantity:
-        """One state vector: what inference keeps at any sequence length.
+        """Bytes in one hidden vector.
 
-        Equation: ``(hidden_dim * bytes_per_value).to('byte')``."""
+        Equation: State width times bytes per value.
+        """
         return (self.hidden_dim * self.bytes_per_value).to("byte")
 
     @property
     def training_states(self) -> int:
-        """States backpropagation through time keeps: one per step.
+        """State vectors saved for training.
 
-        Equation: ``steps``."""
+        Equation: One per time step.
+        """
         return self.steps
 
 
 class KernelShareScenario(BaseScenario):
-    """One kernel class's multiply-adds against a whole model's, per example.
+    """A profiler groups one kind of matrix operation across a model.
+
+    ``share`` counts how much arithmetic belongs to that group. A kernel that waits for memory can
+    take more than its ``share`` of elapsed time.
 
     Notes
     -----
-    Equation: Kernel share is kernel_macs/total_macs for the same example.
+    Equation: Kernel count / whole-model count for the same example.
 
     Assumptions: Both counts use the same MAC convention and the total is nonzero.
 
-    Excludes: Latency attribution and memory traffic; an operation share is not a runtime share.
+    Excludes: Latency attribution and memory traffic. An operation share is not a runtime share.
 
     References
     ----------
-    Derivation: The kernel MAC count is a subset of total model MACs for the same
-    example. Their ratio is an accounting fraction; converting that fraction into
-    elapsed-time attribution would additionally require execution and memory
-    information.
+    Derivation: The kernel MAC count is a subset of total model MACs for the same example. Their
+    ratio is an accounting fraction. Converting that fraction into elapsed-time attribution would
+    additionally require execution and memory information.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.ResNet50ConvKernelShare
     >>> 0 <= s.share <= 1
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2360,41 +2444,41 @@ class KernelShareScenario(BaseScenario):
 
     @property
     def share(self) -> float:
-        """Dimensionless fraction of model multiply-accumulates attributed to this kernel class.
+        """Fraction of model arithmetic in the kernel group.
 
-        Equation: ``(kernel_macs / total_macs).to('').magnitude``."""
+        Equation: Group multiply-accumulates / total multiply-accumulates.
+        """
         return (self.kernel_macs / self.total_macs).to("").magnitude
 
 
 class DenseNetworkScenario(BaseScenario):
-    """A dense network of ``layer_widths`` at ``batch_size``: parameters, FLOPs, traffic, memory.
+    """A batch passes through a stack of dense layers.
 
-    ``bytes_per_value`` is the storage width of every weight, gradient, and
-    activation; ``optimizer_bytes_per_parameter`` the optimizer's state per
-    parameter (two FP32 values for Adam). With a ``dataset``, the result also
-    gives the steps in one epoch over its training split.
+    Every example uses the same matrices but leaves its own values for the backward pass. Inspect
+    ``result`` to see why increasing the batch changes activation storage without adding parameters.
 
     Notes
     -----
-    Equation: DenseNetworkModel combines adjacent-layer matrix work and training/activation storage.
+    Equation: ``DenseNetworkModel`` sums adjacent width products for the weights and counts the
+    values saved for each example.
 
-    Assumptions: The layer-width sequence, batch, and precision apply to all dense layers; optional epoch size comes from dataset.training_examples.
+    Assumptions: ``flops_per_example`` counts forward matrix products. ``forward_flops_per_example``
+    adds bias and activation work. Training counts matrix products only and skips the gradient of
+    the network input. Only complete batches count toward ``steps_per_epoch``.
 
     Excludes: Attention, convolution, and architecture-specific kernel execution.
 
     References
     ----------
-    Derivation: Delegates to mlsysim.engine.solvers.neural.DenseNetworkModel.solve. That
-    contract composes adjacent-layer matrix counts with shared activation and
-    training-state functions in mlsysim.physics.neural. This wrapper supplies widths,
-    storage choices, batch size, and the optional dataset epoch count.
+    Implementation reference: ``mlsysim.solvers.DenseNetworkModel``.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.MnistDenseNetwork
     >>> s.result.macs_per_example > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2406,10 +2490,11 @@ class DenseNetworkScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate DenseNetworkModel with these widths, storage choices, batch, and optional training-example count.
+        """Parameter counts, work in FLOPs and storage in bytes.
 
-        Equation: Delegates to mlsysim.engine.solvers.neural.DenseNetworkModel.solve, using
-        the dataset training-example count when available."""
+        Equation: Sum adjacent width products for matrix weights and scale per-example work by batch
+        size.
+        """
         from ..solvers import DenseNetworkModel
 
         examples = None
@@ -2421,41 +2506,41 @@ class DenseNetworkScenario(BaseScenario):
 
     @property
     def architecture(self) -> str:
-        """The widths joined by arrows, ``784 → 128 → 64 → 10``.
+        """Network label showing unit counts from input to output.
 
-        Equation: ``' → '.join((str(w) for w in layer_widths))``."""
+        Equation: Join successive widths with arrows.
+        """
         return " → ".join(str(w) for w in self.layer_widths)
 
 
 class DenseScalingSweepScenario(BaseScenario):
-    """Dense networks between a fixed input and output, swept in hidden width and in depth.
+    """A dense network grows wider or deeper while its endpoints stay the same.
 
-    Width sweep: ``hidden_layers`` hidden layers, each of every width in
-    ``widths``. Depth sweep: 1 to ``max_depth`` hidden layers of
-    ``fixed_width``. Each doubling factor compares the last setting with the
-    one half its size.
+    Widening an interior matrix grows both dimensions. Adding another layer adds just one matrix.
+    Compare ``width_double_factor`` and ``depth_double_factor`` with
+    ``saved_activations_double_factor`` to separate work from storage.
 
     Notes
     -----
-    Equation: Width and depth sweeps call calc_dense_macs; saved state calls calc_dense_saved_activations.
+    Equation: Sum the products of adjacent widths for each network.
 
-    Assumptions: The width list contains its final width halved; max_depth is at least two for doubling comparisons.
+    Assumptions: The width list contains its final width halved. Max_depth is at least two for
+    doubling comparisons.
 
     Excludes: Runtime, hardware saturation, and accuracy changes with model size.
 
     References
     ----------
-    Derivation: Calls mlsysim.physics.neural.calc_dense_macs for each constructed width
-    sequence and calc_dense_saved_activations for the corresponding training-state
-    count. Ratios compare already evaluated settings; they do not assume exact quadratic
-    or linear scaling for the fixed input/output layers.
+    Derivation: Every input to a dense layer connects to every output. Saving the input and each
+    successive output instead adds the widths.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.DenseWidthDepthSweep
     >>> len(s.width_sweep_macs) == len(s.widths)
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2467,112 +2552,122 @@ class DenseScalingSweepScenario(BaseScenario):
     max_depth: int
 
     def net(self, hidden_layers: int, width: int) -> List[int]:
-        """Build input-hidden-output layer widths for the requested hidden depth and width.
+        """Unit counts for a network of the requested shape.
 
-        Equation: ``[input_dim] + [width] * hidden_layers + [output_dim]``."""
+        Equation: Place the repeated hidden width between input and output widths.
+        """
         return [self.input_dim] + [width] * hidden_layers + [self.output_dim]
 
     @property
     def depths(self) -> List[int]:
-        """Enumerate hidden-layer counts from one through the configured maximum.
+        """Hidden layer counts in the sweep.
 
-        Equation: ``list(range(1, max_depth + 1))``."""
+        Equation: Include every positive count through max_depth.
+        """
         return list(range(1, self.max_depth + 1))
 
     @property
     def width_sweep_macs(self) -> List[int]:
-        """Per-example multiply-accumulate counts for each hidden width at fixed depth.
+        """Multiply-accumulates per example at each width.
 
-        Equation: ``[calc_dense_macs(net(hidden_layers, w)) for w in widths]``."""
+        Equation: Sum adjacent width products at constant depth.
+        """
         from ...physics.neural import calc_dense_macs
 
         return [calc_dense_macs(self.net(self.hidden_layers, w)) for w in self.widths]
 
     @property
     def depth_sweep_macs(self) -> List[int]:
-        """Per-example multiply-accumulate counts for each hidden depth at fixed width.
+        """Multiply-accumulates per example at each depth.
 
-        Equation: ``[calc_dense_macs(net(d, fixed_width)) for d in depths]``."""
+        Equation: Sum adjacent width products at constant hidden width.
+        """
         from ...physics.neural import calc_dense_macs
 
         return [calc_dense_macs(self.net(d, self.fixed_width)) for d in self.depths]
 
     @property
     def depth_sweep_saved_activations(self) -> List[int]:
-        """Values saved per example: the input and every layer output.
+        """Values saved per example at each depth.
 
-        Equation: ``[calc_dense_saved_activations(net(d, fixed_width)) for d in depths]``."""
+        Equation: Sum input and all layer output widths.
+        """
         from ...physics.neural import calc_dense_saved_activations
 
         return [calc_dense_saved_activations(self.net(d, self.fixed_width)) for d in self.depths]
 
     @property
     def width_doubled_from(self) -> int:
-        """Hidden width used as the denominator of the final width-doubling comparison.
+        """Starting width in units for the doubling comparison.
 
-        Equation: ``widths[-1] // 2``."""
+        Equation: Halve the final width and round down.
+        """
         return self.widths[-1] // 2
 
     @property
     def depth_doubled_from(self) -> int:
-        """Hidden depth used as the denominator of the final depth-doubling comparison.
+        """Starting hidden layer count for the depth comparison.
 
-        Equation: ``max_depth // 2``."""
+        Equation: Halve maximum depth and round down.
+        """
         return self.max_depth // 2
 
     @property
     def width_double_factor(self) -> float:
-        """Dimensionless MAC increase between the final width and its half-width entry.
+        """Work factor for the width change.
 
-        Equation: ``m = width_sweep_macs; m[-1] / m[widths.index(width_doubled_from)]``."""
+        Equation: Final work / work at the starting width.
+        """
         m = self.width_sweep_macs
         return m[-1] / m[self.widths.index(self.width_doubled_from)]
 
     @property
     def depth_double_factor(self) -> float:
-        """Dimensionless MAC increase between the final depth and its half-depth entry.
+        """Work factor for the depth change.
 
-        Equation: ``m = depth_sweep_macs; m[-1] / m[depth_doubled_from - 1]``."""
+        Equation: Deepest network work / work at the starting depth.
+        """
         m = self.depth_sweep_macs
         return m[-1] / m[self.depth_doubled_from - 1]
 
     @property
     def saved_activations_double_factor(self) -> float:
-        """Dimensionless saved-activation increase between final and half-depth entries.
+        """Storage factor for the depth change.
 
-        Equation: ``a = depth_sweep_saved_activations; a[-1] / a[depth_doubled_from - 1]``."""
+        Equation: Final saved values / saved values at the starting depth.
+        """
         a = self.depth_sweep_saved_activations
         return a[-1] / a[self.depth_doubled_from - 1]
 
 
 class EpochOverheadScenario(BaseScenario):
-    """One training epoch of ``network`` on a host CPU and an accelerator: work against fixed overhead.
+    """A host and an accelerator each process one pass over a dataset.
 
-    Every launched operation pays ``dispatch`` (the framework's Python-side
-    cost); on the accelerator it also pays ``launch``. ``flop_energy`` and
-    ``dram_energy_per_byte`` price arithmetic against data movement.
+    Starting a kernel takes time even for a tiny matrix. Batching reduces the number of starts.
+    Compare the epoch times in ``result`` to see when faster arithmetic pays off.
 
     Notes
     -----
-    Equation: EpochOverheadModel combines batched work, batch-one work, steps per epoch, and per-operation dispatch/launch costs.
+    Equation: ``EpochOverheadModel`` adds dispatch time per operation on both machines and launch
+    time on the accelerator alone. Epoch time is the number of complete batches times the sum of
+    work and overhead per batch.
 
-    Assumptions: The dataset supplies an epoch size and per-operation overhead/energy inputs are held fixed.
+    Assumptions: Training runs at the lower of peak throughput and memory bandwidth times forward
+    FLOPs per byte. Backward and optimizer traffic do not enter that rate.
 
     Excludes: Measured overlap, dynamic power, and training quality.
 
     References
     ----------
-    Derivation: Delegates to mlsysim.engine.solvers.neural.EpochOverheadModel.solve,
-    supplying both the configured-batch and batch-one DenseNetworkModel results. The two
-    profiles let the solver distinguish repeated per-step overhead from work amortized
-    by batching.
+    Implementation reference: ``mlsysim.solvers.EpochOverheadModel``.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.MnistEpochCpuVersusH100
     >>> s.network.result.steps_per_epoch > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2580,17 +2675,18 @@ class EpochOverheadScenario(BaseScenario):
     host: HardwareNode
     accelerator: HardwareNode
     precision: str = "fp32"
-    dispatch: Quantity
-    launch: Quantity
+    dispatch: Quantity  # dispatch time on both paths per operation
+    launch: Quantity  # additional accelerator time per operation
     dram_energy_per_byte: Quantity
     flop_energy: Quantity
 
     @property
     def result(self):
-        """Evaluate EpochOverheadModel using batched and single-example network costs and explicit host/launch overheads.
+        """Epoch times in ms and energy ratios.
 
-        Equation: Delegates to mlsysim.engine.solvers.neural.EpochOverheadModel.solve with
-        batch and batch-one network profiles."""
+        Equation: Divide epoch training FLOPs by the attainable rate. Add dispatch time for every
+        operation and launch time for every accelerator operation.
+        """
         from ..solvers import EpochOverheadModel
 
         net = self.network.result
@@ -2609,81 +2705,88 @@ class EpochOverheadScenario(BaseScenario):
 
 
 class ParadigmCostScenario(BaseScenario):
-    """One input classified three ways: hand-written rules, engineered features, and a learned network.
+    """An image classifier uses rules, hand-built features or a neural network.
 
-    Rules: ``rule_comparisons`` comparisons over the raw pixels. Features: a
-    ``feature_grid`` by ``feature_grid`` grid of cells, ``feature_bins``
-    orientation bins each, ``feature_operations`` operations in
-    ``feature_memory`` of working state. Network: ``network``'s MACs.
+    The feature grid trades spatial detail for a shorter description. ``network_to_rule_ratio``
+    compares operation counts, but a matrix multiply and a sequence of comparisons can run at very
+    different rates.
 
     Notes
     -----
-    Equation: Rule image storage is ``pixel_count*pixel_width``; a feature grid has ``grid**2*bins`` entries.
+    Equation: Network multiply-accumulates / rule comparisons.
 
-    Assumptions: The three supplied work budgets refer to the same input but may count different operation kinds.
+    Assumptions: The three supplied work budgets refer to the same input but may count different
+    operation kinds.
 
     Excludes: Accuracy equivalence and conversion of work-count ratios into latency ratios.
 
     References
     ----------
-    Derivation: The rule path stores one value per image pixel. The feature path places
-    a fixed number of orientation bins in every grid cell. The neural path obtains MACs
-    from DenseNetworkModel. Their count ratios compare declared work categories rather
-    than pretending comparisons and MACs have identical costs.
+    Derivation: The rule path stores one value per image pixel. The feature path places a fixed
+    number of orientation bins in every grid cell. The neural path obtains MACs from
+    DenseNetworkModel. A comparison and a multiply-accumulate can take different amounts of time.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.DigitRecognitionParadigms
     >>> s.feature_count == s.feature_grid**2 * s.feature_bins
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     image_pixels: int
     bytes_per_pixel: Quantity
     rule_comparisons: int
-    feature_grid: int
-    feature_bins: int
+    feature_grid: int  # cells along each side
+    feature_bins: int  # bins per cell
     feature_operations: int
     feature_memory: Quantity
     network: DenseNetworkScenario
 
     @property
     def rule_memory(self) -> Quantity:
-        """Raw image storage in bytes assumed accessible to the handwritten-rule classifier.
+        """Image bytes for the rules.
 
-        Equation: ``(image_pixels * bytes_per_pixel).to('byte')``."""
+        Equation: Pixel count times bytes per pixel.
+        """
         return (self.image_pixels * self.bytes_per_pixel).to("byte")
 
     @property
     def feature_count(self) -> int:
-        """Engineered feature count: orientation bins for each cell in the square grid.
+        """Feature vector length in values.
 
-        Equation: ``feature_grid ** 2 * feature_bins``."""
+        Equation: Grid area times bins per cell.
+        """
         return self.feature_grid**2 * self.feature_bins
 
     @property
     def feature_to_rule_ratio(self) -> float:
-        """Dimensionless engineered-feature operations divided by rule comparisons; these are different operation categories.
+        """Feature operations per rule comparison.
 
-        Equation: ``feature_operations / rule_comparisons``."""
+        Equation: Feature operations / comparisons.
+        """
         return self.feature_operations / self.rule_comparisons
 
     @property
     def network_to_rule_ratio(self) -> float:
-        """Dimensionless network MACs divided by rule comparisons; this is a work-count contrast, not a latency ratio.
+        """Network multiply-accumulates per rule comparison.
 
-        Equation: ``network.result.macs_per_example / rule_comparisons``."""
+        Equation: Work per example / comparisons.
+        """
         return self.network.result.macs_per_example / self.rule_comparisons
 
 
 class ActivationLogicCostScenario(BaseScenario):
-    """Logic cost of two activation datapaths, in transistor equivalents (an illustrative budget).
+    """A chip designer compares circuits for different activation functions.
+
+    An expensive circuit leaves less room for parallel copies. ``ratio`` gives the relative
+    transistor budget without predicting how fast either circuit runs.
 
     Notes
     -----
-    Equation: The illustrative implementation ratio divides costly_transistors by cheap_transistors.
+    Equation: Larger transistor budget / smaller budget.
 
     Assumptions: Both budgets count transistor equivalents at a comparable implementation boundary.
 
@@ -2691,16 +2794,17 @@ class ActivationLogicCostScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Dividing two explicitly supplied transistor-equivalent budgets compares
-    the assumed activation implementations. The ratio is defined by those budgets; it is
-    not a universal sigmoid-to-ReLU cost law.
+    Derivation: Dividing two explicitly supplied transistor-equivalent budgets compares the assumed
+    activation implementations. The ratio is defined by those budgets. It is not a universal
+    sigmoid-to-ReLU cost law.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.ReluVersusSigmoidLogic
     >>> s.ratio > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2711,36 +2815,42 @@ class ActivationLogicCostScenario(BaseScenario):
 
     @property
     def ratio(self) -> float:
-        """Dimensionless costly-to-cheap transistor budget ratio under the supplied illustrative implementations.
+        """Relative transistor cost.
 
-        Equation: ``costly_transistors / cheap_transistors``."""
+        Equation: Costly circuit count / cheap circuit count.
+        """
         return self.costly_transistors / self.cheap_transistors
 
 
 class GradientChainScenario(BaseScenario):
-    """The activation-slope factor a gradient keeps after ``depth`` layers, at each slope's peak.
+    """A gradient travels backward through a stack of sigmoid functions.
+
+    Each sigmoid attenuates the signal even at its steepest point. ``surviving_fraction`` shows how
+    those losses compound before the weights affect the gradient.
 
     Notes
     -----
-    Equation: The activation-only gradient factor is ``max_sigmoid_slope**depth``.
+    Equation: Peak sigmoid slope raised to the layer count.
 
-    Assumptions: Every layer is evaluated at the sigmoid derivative maximum; weight Jacobians are treated separately.
+    Assumptions: Every layer is evaluated at the sigmoid derivative maximum. Weight Jacobians are
+    treated separately.
 
-    Excludes: Weight-matrix amplification, residual paths, and actual training-gradient distributions.
+    Excludes: Weight-matrix amplification, residual paths, and actual training-gradient
+    distributions.
 
     References
     ----------
-    Derivation: The chain rule multiplies activation derivatives across layers. The
-    maximum sigmoid derivative is supplied by mlsysim.physics.neural.calc_sigmoid_slope
-    at zero; raising it to depth isolates the activation-only factor without assigning
-    values to the weight Jacobians.
+    Derivation: The chain rule multiplies activation derivatives across layers. The maximum sigmoid
+    derivative is supplied by mlsysim.physics.neural.calc_sigmoid_slope at zero. Raising it to depth
+    isolates the activation-only factor without assigning values to the weight Jacobians.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.TwentySigmoidLayers
     >>> s.variant(depth=s.depth+1).surviving_fraction <= s.surviving_fraction
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2749,9 +2859,10 @@ class GradientChainScenario(BaseScenario):
 
     @property
     def peak_slope(self) -> float:
-        """Maximum sigmoid derivative, evaluated at zero; other activation names are rejected.
+        """Largest sigmoid slope, dimensionless.
 
-        Equation: ``calc_sigmoid_slope(0.0)``."""
+        Equation: Evaluate the sigmoid derivative at zero.
+        """
         from ...physics.neural import calc_sigmoid_slope
 
         if self.activation != "sigmoid":
@@ -2760,22 +2871,22 @@ class GradientChainScenario(BaseScenario):
 
     @property
     def surviving_fraction(self) -> float:
-        """Dimensionless product of the peak sigmoid slopes over the configured depth.
+        """Fraction of gradient magnitude retained by activations.
 
-        Equation: ``peak_slope ** depth``."""
+        Equation: Peak slope raised to the layer count.
+        """
         return self.peak_slope**self.depth
 
 
 class CrossEntropyScenario(BaseScenario):
-    """Cross-entropy losses for named predicted probabilities of the correct class, among ``classes``.
+    """A classifier assigns little probability to the correct answer.
 
-    ``misread`` gives the probabilities of a confident mistake, keyed
-    ``"true"`` (the correct class) and ``"wrong"`` (the class predicted);
-    the gradient on each score is its probability minus its target.
+    ``misread_loss`` grows as the correct probability falls. The gradient on the correct logit stays
+    bounded even when the ``loss`` grows without bound.
 
     Notes
     -----
-    Equation: Correct-class loss is -ln(p); softmax-logit gradients are predicted probability minus one-hot target.
+    Equation: Negative natural logarithm of the correct probability.
 
     Assumptions: Valid nonzero correct-class probabilities and one categorical target per example.
 
@@ -2783,16 +2894,17 @@ class CrossEntropyScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Uses mlsysim.physics.neural.calc_cross_entropy for -ln(p) of the correct
-    class. Differentiating softmax cross-entropy with respect to a logit gives p-y, so
-    the true-class target is one and a wrong-class target is zero.
+    Derivation: Uses mlsysim.physics.neural.calc_cross_entropy for -ln(p) of the correct class.
+    Differentiating softmax cross-entropy with respect to a logit gives p-y, so the true-class
+    target is one and a wrong-class target is zero.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.DigitCrossEntropyExamples
     >>> s.uniform_loss > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2801,75 +2913,84 @@ class CrossEntropyScenario(BaseScenario):
     misread: Dict[str, float]
 
     def loss(self, key: str) -> float:
-        """Natural-log cross-entropy in nats for the named correct-class probability.
+        """Loss in nats for the named prediction.
 
-        Equation: ``calc_cross_entropy(probabilities[key])``."""
+        Equation: Negative natural log of its correct-class probability.
+        """
         from ...physics.neural import calc_cross_entropy
 
         return calc_cross_entropy(self.probabilities[key])
 
     @property
     def uniform_loss(self) -> float:
-        """Natural-log loss in nats when probability is shared equally among classes.
+        """Loss in nats for equal probabilities.
 
-        Equation: ``calc_cross_entropy(1 / classes)``."""
+        Equation: Natural log of the class count.
+        """
         from ...physics.neural import calc_cross_entropy
 
         return calc_cross_entropy(1 / self.classes)
 
     @property
     def misread_loss(self) -> float:
-        """Natural-log loss in nats at the supplied confident-error probability for the true class.
+        """Loss in nats on the misclassified example.
 
-        Equation: ``calc_cross_entropy(misread['true'])``."""
+        Equation: Negative natural log of the true class probability.
+        """
         from ...physics.neural import calc_cross_entropy
 
         return calc_cross_entropy(self.misread["true"])
 
     @property
     def misread_gradient_true(self) -> float:
-        """Dimensionless true-class softmax-logit gradient, probability minus its one-hot target.
+        """Loss derivative per unit of the true logit.
 
-        Equation: ``misread['true'] - 1.0``."""
+        Equation: True class probability minus one.
+        """
         return self.misread["true"] - 1.0
 
     @property
     def misread_gradient_wrong(self) -> float:
-        """Dimensionless wrong-class softmax-logit gradient, probability minus zero target.
+        """Loss derivative per unit of the wrong logit.
 
-        Equation: ``misread['wrong'] - 0.0``."""
+        Equation: Predicted probability of that wrong class.
+        """
         return self.misread["wrong"] - 0.0
 
 
 class TrainingStateFitScenario(BaseScenario):
-    """Weights, gradients, and optimizer state of ``workload`` at one precision, against ``hardware``'s memory.
+    """A device trains every weight or keeps the base model frozen and trains adapters.
 
-    ``bytes_per_value`` stores each weight and gradient; the optimizer keeps
-    ``optimizer_bytes_per_parameter`` (two FP32 values for Adam, one for SGD
-    with momentum). Activations are not included.
+    Frozen weights still occupy memory but need no gradients or optimizer state. ``fits`` checks
+    parameter state alone. Supply ``activations`` before comparing ``training_total`` with device
+    capacity.
 
     Notes
     -----
-    Equation: Parameter state sums weights, gradients, optimizer state, and optional master weights; adapter mode keeps base weights frozen.
+    Equation: Count all arrays for trained parameters and only weights for frozen parameters.
 
-    Assumptions: Bytes per value/state and the activation budget are supplied; activation storage scales linearly with batch.
+    Assumptions: ``training_total`` adds the supplied activation budget unchanged. ``batch_size``
+    identifies the batch that budget describes. Only ``activations_at`` rescales it for a requested
+    batch.
 
-    Excludes: Runtime workspaces, allocator reserve, optimizer-specific extra temporaries, and capacity safety margins.
+    Excludes: Runtime workspaces, allocator reserve, optimizer-specific extra temporaries, and
+    capacity safety margins.
 
     References
     ----------
-    Derivation: Uses the neural training-state accounting for full-model weights,
-    gradients, and optimizer state, then adds an explicitly configured master copy. In
-    adapter mode the base weights remain resident while trained adapter parameters
-    receive their own state. The activation budget is supplied separately, so
-    parameter-state fit and total training fit are different questions.
+    Derivation: Uses the neural training-state accounting for full-model weights, gradients, and
+    optimizer state, then adds an explicitly configured master copy. In adapter mode the base
+    weights remain resident while trained adapter parameters receive their own state. The activation
+    budget is supplied separately, so parameter-state fit and total training fit are different
+    questions.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.Gpt2Fp32AdamOnH100
     >>> s.weights.to("byte").magnitude > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2877,21 +2998,21 @@ class TrainingStateFitScenario(BaseScenario):
     hardware: Optional[HardwareNode] = None
     bytes_per_value: Quantity
     optimizer_bytes_per_parameter: Quantity
-    # Optional (added 2026-10-20): the activations training saves for the
-    # backward pass at ``batch_size``, a stated estimate; saved activations
+    # Optional: the activations training saves for the
+    # backward pass at ``batch_size``, a stated estimate. Saved activations
     # grow in proportion to the batch.
     batch_size: Optional[int] = None
     activations: Optional[Quantity] = None
-    # Optional (added 2026-10-20): mixed precision keeps a higher-precision
+    # Optional: mixed precision keeps a higher-precision
     # master copy of every trained weight (4 B, FP32) beside the 16-bit
-    # weights and gradients; None for a single-precision recipe.
+    # weights and gradients. None for a single-precision recipe.
     master_bytes_per_parameter: Optional[Quantity] = None
-    # Optional (added 2026-10-20): trainable adapter parameters beside a
-    # frozen base (low-rank adapters). The base keeps only its weights; each
-    # adapter parameter carries weights, gradients, master copy, and
+    # Optional: trainable adapter parameters beside a
+    # frozen base (low-rank adapters). The base keeps only its weights. Each
+    # adapter parameter carries weights, gradients, an optional master copy, and
     # optimizer state.
     adapter_parameters: Optional[int] = None
-    # Optional (added 2026-10-20): low-rank adapters stated by shape instead of
+    # Optional: low-rank adapters stated by shape instead of
     # a count: rank r on ``adapted_matrices`` d_out-by-d_in matrices in each of
     # the workload's layers, r (d_in + d_out) parameters per matrix. Used when
     # ``adapter_parameters`` is None.
@@ -2902,11 +3023,11 @@ class TrainingStateFitScenario(BaseScenario):
 
     @property
     def adapter_count(self) -> Optional[int]:
-        """Trainable adapter parameters, stated or from the adapter shape.
+        """Trainable adapter count in parameters, or None without adapters.
 
-        Equation: Use adapter_parameters if supplied; otherwise layers * adapted_matrices *
-        calc_low_rank_update_params(in_dim, out_dim, rank). No adapter specification returns
-        None."""
+        Equation: Use the explicit count first, otherwise multiply layers by adapted matrices per
+        layer, rank and the sum of matrix dimensions.
+        """
         if self.adapter_parameters is not None:
             return self.adapter_parameters
         if self.adapter_rank is None:
@@ -2920,23 +3041,26 @@ class TrainingStateFitScenario(BaseScenario):
         )
 
     def activations_at(self, batch_size: int) -> Quantity:
-        """Saved activations at another batch size, scaled linearly from ``activations``.
+        """Saved activation bytes at the requested batch size.
 
-        Equation: ``(activations * batch_size / batch_size).to('byte')``."""
+        Equation: Reference activation bytes times requested batch / reference batch.
+        """
         return (self.activations * batch_size / self.batch_size).to("byte")
 
     @property
     def training_total(self) -> Quantity:
-        """Weights, gradients, optimizer state, and saved activations.
+        """Training bytes including saved activations.
 
-        Equation: ``(total + activations).to('byte')``."""
+        Equation: Resident parameter state + saved activations.
+        """
         return (self.total + self.activations).to("byte")
 
     @property
     def training_copies(self) -> float:
-        """Training total in units of the weights.
+        """Training storage in base weight copies.
 
-        Equation: ``(training_total / weights).to('').magnitude``."""
+        Equation: Training bytes / base weight bytes.
+        """
         return (self.training_total / self.weights).to("").magnitude
 
     def _state(self):
@@ -2947,243 +3071,267 @@ class TrainingStateFitScenario(BaseScenario):
 
     @property
     def weights(self) -> Quantity:
-        """Base-model weight storage in bytes from the shared neural training-state accounting.
+        """Base weight storage in bytes.
 
-        Equation: ``_state()[0]``."""
+        Equation: Base parameters times bytes per value.
+        """
         return self._state()[0]
 
     @property
     def gradients(self) -> Quantity:
-        """Full-model gradient storage in bytes from the shared neural training-state accounting.
+        """Gradient bytes for full training.
 
-        Equation: ``_state()[1]``."""
+        Equation: One gradient of weight width per base parameter.
+        """
         return self._state()[1]
 
     @property
     def optimizer_state(self) -> Quantity:
-        """Full-model optimizer storage in bytes from the shared neural training-state accounting.
+        """Optimizer bytes for full training.
 
-        Equation: ``_state()[2]``."""
+        Equation: Base parameters times optimizer bytes per parameter.
+        """
         return self._state()[2]
 
     @property
     def optimizer_values_per_parameter(self) -> float:
-        """Optimizer byte budget per parameter divided by the configured weight-value width.
+        """Optimizer storage in weight-width values per parameter.
 
-        Equation: ``(optimizer_bytes_per_parameter / bytes_per_value).to('').magnitude``."""
+        Equation: Optimizer bytes per parameter / bytes per value.
+        """
         return (self.optimizer_bytes_per_parameter / self.bytes_per_value).to("").magnitude
 
     @property
     def master_weights(self) -> Quantity:
-        """Optional full-model master-weight storage in bytes; zero when no master copy is configured.
+        """Full-model master copy in bytes, zero when omitted.
 
-        Equation: ``(workload.parameters.to('count').magnitude *
-        master_bytes_per_parameter).to('byte')``."""
+        Equation: Base parameters times master width.
+        """
         if self.master_bytes_per_parameter is None:
             return Q_(0, "byte")
         return (self.workload.parameters.to("count").magnitude * self.master_bytes_per_parameter).to("byte")
 
     @property
     def bytes_per_trained_parameter(self) -> Quantity:
-        """Weights, gradients, master copy, and optimizer state for one trained parameter.
+        """State bytes per trained parameter.
 
-        Equation: ``master = Q_(0, 'byte') if master_bytes_per_parameter is None else
-        master_bytes_per_parameter; (2 * bytes_per_value + master +
-        optimizer_bytes_per_parameter).to('byte')``."""
+        Equation: Sum weight, gradient, optional master and optimizer widths.
+        """
         master = Q_(0, "byte") if self.master_bytes_per_parameter is None else self.master_bytes_per_parameter
         return (2 * self.bytes_per_value + master + self.optimizer_bytes_per_parameter).to("byte")
 
     @property
     def adapter_state(self) -> Quantity:
-        """Everything the adapters hold: weights, gradients, master copy, optimizer state.
+        """Training bytes for adapters alone.
 
-        Equation: ``(adapter_count * bytes_per_trained_parameter).to('byte')``."""
+        Equation: Adapter count times state bytes per trained parameter.
+        """
         return (self.adapter_count * self.bytes_per_trained_parameter).to("byte")
 
-    # Adapter state by array (added 2026-10-20): one resident copy of each.
+    # Adapter state by array: one resident copy of each.
     @property
     def adapter_weights(self) -> Quantity:
-        """Adapter weight storage in bytes at the configured value width.
+        """Adapter weight bytes.
 
-        Equation: ``(adapter_count * bytes_per_value).to('byte')``."""
+        Equation: Adapter count times weight width.
+        """
         return (self.adapter_count * self.bytes_per_value).to("byte")
 
     @property
     def adapter_gradients(self) -> Quantity:
-        """Adapter gradient storage in bytes at the configured value width.
+        """Adapter gradient bytes.
 
-        Equation: ``(adapter_count * bytes_per_value).to('byte')``."""
+        Equation: One gradient of weight width per adapter parameter.
+        """
         return (self.adapter_count * self.bytes_per_value).to("byte")
 
     @property
     def adapter_master(self) -> Quantity:
-        """Adapter master-copy storage in bytes, or zero without a master format.
+        """Adapter master bytes.
 
-        Equation: ``master = Q_(0, 'byte') if master_bytes_per_parameter is None else
-        master_bytes_per_parameter; (adapter_count * master).to('byte')``."""
+        Equation: Adapter count times optional master width.
+        """
         master = Q_(0, "byte") if self.master_bytes_per_parameter is None else self.master_bytes_per_parameter
         return (self.adapter_count * master).to("byte")
 
     @property
     def adapter_optimizer_state(self) -> Quantity:
-        """Adapter optimizer-state storage in bytes.
+        """Adapter optimizer bytes.
 
-        Equation: ``(adapter_count * optimizer_bytes_per_parameter).to('byte')``."""
+        Equation: Adapter count times optimizer bytes per parameter.
+        """
         return (self.adapter_count * self.optimizer_bytes_per_parameter).to("byte")
 
     @property
     def adapter_fraction(self) -> float:
-        """Dimensionless adapter parameter count relative to all base-model parameters.
+        """Adapter size as a fraction of the base.
 
-        Equation: ``adapter_count / workload.parameters.to('count').magnitude``."""
+        Equation: Adapter parameters / base parameters.
+        """
         return self.adapter_count / self.workload.parameters.to("count").magnitude
 
-    # Adapter run against full fine-tuning (added 2026-10-20), state before activations.
+    # Adapter run against full fine-tuning, state before activations.
     @property
     def full_state(self) -> Quantity:
-        """State if every parameter trained: the same recipe with no adapters.
+        """Full training state in bytes before activations.
 
-        Equation: ``variant(adapter_parameters=None, adapter_rank=None).total``."""
+        Equation: Train all base parameters with adapters disabled.
+        """
         return self.variant(adapter_parameters=None, adapter_rank=None).total
 
     @property
     def adapter_saved(self) -> Quantity:
-        """Parameter-state bytes avoided by the configured adapter setup relative to full tuning.
+        """State bytes saved by freezing the base.
 
-        Equation: ``(full_state - total).to('byte')``."""
+        Equation: Full state minus current state.
+        """
         return (self.full_state - self.total).to("byte")
 
     @property
     def adapter_reduction(self) -> float:
-        """Full-state bytes over adapter-run bytes.
+        """State reduction factor.
 
-        Equation: ``(full_state / total).to('').magnitude``."""
+        Equation: Full state / current state.
+        """
         return (self.full_state / self.total).to("").magnitude
 
     @property
     def adapter_kept_share(self) -> float:
-        """Dimensionless fraction of full-tuning parameter state retained by this setup.
+        """Fraction of full state retained.
 
-        Equation: ``(total / full_state).to('').magnitude``."""
+        Equation: Current state / full state.
+        """
         return (self.total / self.full_state).to("").magnitude
 
     @property
     def frozen_share(self) -> float:
-        """The frozen base's share of the adapter run's state.
+        """Fraction of state in base weights, frozen only during adapter training.
 
-        Equation: ``(weights / total).to('').magnitude``."""
+        Equation: Base weight bytes / current state bytes.
+        """
         return (self.weights / self.total).to("").magnitude
 
     @property
     def adapter_reduction_ceiling(self) -> float:
-        """The reduction as adapters shrink to nothing: bytes per trained over bytes per frozen parameter.
+        """Limiting reduction factor as adapter count approaches zero.
 
-        Equation: ``(bytes_per_trained_parameter / bytes_per_value).to('').magnitude``."""
+        Equation: State bytes per trained parameter / bytes per frozen weight.
+        """
         return (self.bytes_per_trained_parameter / self.bytes_per_value).to("").magnitude
 
     @property
     def total(self) -> Quantity:
-        """Parameter-state bytes: frozen base weights plus adapter state, or full training state and master weights.
+        """Resident bytes before activations.
 
-        Equation: Adapter mode uses base_weight_bytes + adapter_state_bytes; full tuning
-        sums weights, gradients, optimizer state, and master weights."""
+        Equation: Add adapter state to frozen weights or count full training state including any
+        master copy.
+        """
         if self.adapter_count is not None:
             return (self.weights + self.adapter_state).to("byte")
         return sum(self._state()[1:], self._state()[0]) + self.master_weights
 
     @property
     def copies(self) -> float:
-        """Total state in units of the weights.
+        """Resident state in base weight copies.
 
-        Equation: ``(total / weights).to('').magnitude``."""
+        Equation: Resident bytes / base weight bytes.
+        """
         return (self.total / self.weights).to("").magnitude
 
     @property
     def fits(self) -> bool:
-        """Whether parameter state alone fits the selected device; false if no hardware is supplied.
+        """Whether the specified device holds parameter state. Missing hardware gives ``False``.
 
-        Equation: ``hardware is not None and total <= hardware.memory.capacity``."""
-        return self.hardware is not None and self.total <= self.hardware.memory.capacity
+        Equation: Require a device with capacity at least as large as resident state.
+        """
+        return self.hardware is not None and at_most(self.total, self.hardware.memory.capacity)
 
     @property
     def capacity_share(self) -> float:
-        """State before activations as a share of ``hardware``'s memory.
+        """Fraction of device memory used before activations.
 
-        Equation: ``(total / hardware.memory.capacity).to('').magnitude``."""
+        Equation: Resident bytes / capacity.
+        """
         return (self.total / self.hardware.memory.capacity).to("").magnitude
 
     @property
     def training_capacity_multiple(self) -> float:
-        """State and saved activations in units of ``hardware``'s memory.
+        """Training storage in units of device capacity.
 
-        Equation: ``(training_total / hardware.memory.capacity).to('').magnitude``."""
+        Equation: Training bytes / capacity.
+        """
         return (self.training_total / self.hardware.memory.capacity).to("").magnitude
 
     @property
     def resident_batch_limit(self) -> float:
-        """Sequences whose activations fit beside the state in ``hardware``'s memory (added 2026-10-20).
+        """Unrounded sequence count that fits beside resident state.
 
-        Equation: ``per_sequence = activations / batch_size; ((hardware.memory.capacity -
-        total) / per_sequence).to('').magnitude``."""
+        Equation: (capacity minus resident bytes) / activation bytes per sequence.
+        """
         per_sequence = self.activations / self.batch_size
         return ((self.hardware.memory.capacity - self.total) / per_sequence).to("").magnitude
 
     @property
     def max_resident_batch(self) -> int:
-        """Integer floor of the continuous resident-batch limit, without clamping infeasible values.
+        """Whole sequences that fit, negative if state alone exceeds capacity.
 
-        Equation: ``_math.floor(resident_batch_limit)``."""
-        return _math.floor(self.resident_batch_limit)
+        Equation: Round the resident batch limit down.
+        """
+        return floor_count(self.resident_batch_limit)
 
     @property
     def checkpoint(self) -> Quantity:
-        """A resumable checkpoint: weights, master copy, and optimizer state; gradients are recomputed.
+        """Full-model checkpoint bytes even in adapter mode, excluding gradients.
 
-        Equation: ``(weights + master_weights + optimizer_state).to('byte')``."""
+        Equation: Base weights + full master copy + full optimizer state.
+        """
         return (self.weights + self.master_weights + self.optimizer_state).to("byte")
 
     def checkpoint_write_time(self, bandwidth: Quantity) -> Quantity:
-        """Seconds to write ``checkpoint`` at ``bandwidth``.
+        """Seconds to write the full checkpoint.
 
-        Equation: ``(checkpoint / bandwidth).to('second')``."""
+        Equation: Checkpoint bytes / write bandwidth.
+        """
         return (self.checkpoint / bandwidth).to("second")
 
     @property
     def update_bytes_per_parameter(self) -> Quantity:
-        """Bytes one optimizer update moves per parameter: read the gradient, the updated
-        weights, and the optimizer state; write the state and the weights back.
+        """Bytes moved per base parameter in a full optimizer update.
 
-        Equation: ``p = workload.parameters.to('count').magnitude; updated = (master_weights
-        if master_bytes_per_parameter is not None else weights) / p; (gradients / p + 2 *
-        updated + 2 * optimizer_state / p).to('byte')``."""
+        Equation: Read the gradient and read and write both optimizer state and the master or
+        working weight.
+        """
         p = self.workload.parameters.to("count").magnitude
         updated = (self.master_weights if self.master_bytes_per_parameter is not None else self.weights) / p
         return (self.gradients / p + 2 * updated + 2 * self.optimizer_state / p).to("byte")
 
     @property
     def update_traffic(self) -> Quantity:
-        """Full-model optimizer-update traffic in GB under the declared read/write accounting.
+        """Full update traffic in GB.
 
-        Equation: ``(update_bytes_per_parameter *
-        workload.parameters.to('count').magnitude).to('GB')``."""
+        Equation: Base parameter count times update bytes per parameter.
+        """
         return (self.update_bytes_per_parameter * self.workload.parameters.to("count").magnitude).to("GB")
 
     @property
     def update_time(self) -> Quantity:
-        """The optimizer update at ``hardware``'s memory bandwidth (elementwise, bandwidth-bound).
+        """Minimum full update time in ms.
 
-        Equation: ``(update_traffic / hardware.memory.bandwidth).to('ms')``."""
+        Equation: Full update traffic / device memory bandwidth.
+        """
         return (self.update_traffic / self.hardware.memory.bandwidth).to("ms")
 
 
 class DpSgdRunScenario(BaseScenario):
-    """Inputs a DP-SGD privacy accountant needs for one Poisson-sampled run on ``dataset_size``
-    examples; this type does not estimate epsilon.
+    """A private training run samples examples independently at each step.
+
+    A larger expected batch raises ``sampling_rate`` but reduces ``steps`` for the same epoch
+    budget. Both matter to a privacy accountant. The requested privacy budget alone cannot tell you
+    whether the run meets it.
 
     Notes
     -----
-    Equation: Batch-to-dataset ratio specifies sampling; epochs times dataset size divided
-    by batch size specifies steps.
+    Equation: Expected batch size / dataset size.
 
     Assumptions: The caller supplies DP-SGD training choices and an intended privacy target.
 
@@ -3192,54 +3340,53 @@ class DpSgdRunScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Batch-to-dataset ratio specifies sampling; epochs times dataset size divided
-    by batch size specifies steps. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: An epoch samples a dataset worth of examples in expectation. Each step consumes one
+    expected batch.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Cifar10DpSgdRun
     >>> round(float(scenario.sampling_rate), 4)
-    0.08"""
+    0.08
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     dataset_size: int
-    batch_size: int
-    clip_norm: float
-    noise_multiplier: float
+    batch_size: int  # expected examples per step under independent sampling
+    clip_norm: float  # maximum gradient norm per example
+    noise_multiplier: float  # noise standard deviation relative to the clipping bound
     epochs: int
     target_epsilon: float
-    delta: float
+    delta: float  # failure probability parameter for privacy accounting
 
     @property
     def sampling_rate(self) -> float:
-        """Poisson sample probability per step, approximated by batch size divided by dataset size.
+        """Probability of selecting an example in one step.
 
-        Equation: ``batch_size / dataset_size``."""
+        Equation: Expected batch size / dataset size.
+        """
         return self.batch_size / self.dataset_size
 
     @property
     def steps(self) -> int:
-        """Integer training-step count for the declared epochs, truncating a fractional final
-        batch.
+        """Whole steps in the training budget.
 
-        Equation: ``int(epochs * dataset_size / batch_size)``."""
-        return int(self.epochs * self.dataset_size / self.batch_size)
+        Equation: Divide epochs times dataset size by expected batch size and round down.
+        """
+        return floor_count(self.epochs * self.dataset_size / self.batch_size)
 
 
 class AdversarialTrainingPassesScenario(BaseScenario):
-    """Work per batch of adversarial training, in standard forward-backward passes (equal cost,
-    no reuse).
+    """A training step first searches for a perturbation and then learns from it.
+
+    A longer search leaves less time for updates. ``slowdown`` counts the search even when the final
+    update costs the same as ordinary training.
 
     Notes
     -----
-    Equation: Attack and update pass counts add, then divide by standard-pass count for
-    relative work.
+    Equation: Sum of attack and update passes / ordinary passes.
 
     Assumptions: All declared forward-backward passes have equal cost and no reusable work.
 
@@ -3247,19 +3394,15 @@ class AdversarialTrainingPassesScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Attack and update pass counts add, then divide by standard-pass count for
-    relative work. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: Each search pass costs as much as an update pass, so their counts add.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.PgdSevenTraining
     >>> round(float(scenario.passes), 4)
-    8.0"""
+    8.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3269,33 +3412,30 @@ class AdversarialTrainingPassesScenario(BaseScenario):
 
     @property
     def passes(self) -> int:
-        """Total attack plus update passes per batch under equal-cost pass accounting.
+        """Forward-backward passes per batch.
 
-        Equation: ``attack_passes + update_passes``."""
+        Equation: Attack passes + update passes.
+        """
         return self.attack_passes + self.update_passes
 
     @property
     def slowdown(self) -> float:
-        """Dimensionless adversarial pass count divided by standard training pass count.
+        """Work relative to ordinary training.
 
-        Work multiple over standard training.
-
-        Equation: ``passes / standard_passes``."""
+        Equation: Total passes / standard passes.
+        """
         return self.passes / self.standard_passes
 
 
 class DpTrainingPlanScenario(BaseScenario):
-    """An illustrative differential-privacy planning scenario for one training run of
-    ``base_cost``.
+    """A team budgets for stronger privacy during training.
 
-    Each privacy budget is an assumed accountant result; the stronger budget is
-    assumed to need ``cost_multiplier`` times the training, with the stated
-    accuracy drops and overheads (percent) as planning assumptions.
+    ``cost_strong`` applies a planning multiplier to the baseline bill. Changing the privacy target
+    alone leaves that estimate unchanged because the cost premium is a separate input.
 
     Notes
     -----
-    Equation: Apply the declared multiplier to baseline cost; it is not derived from the
-    target privacy budget.
+    Equation: Baseline cost times the assumed multiplier.
 
     Assumptions: The privacy cost multiplier is a supplied illustrative planning input.
 
@@ -3303,26 +3443,23 @@ class DpTrainingPlanScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Apply the declared multiplier to baseline cost; it is not derived from the
-    target privacy budget. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: The premium applies to the entire baseline bill. Privacy targets do not enter the
+    multiplication.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Gpt3PrivacyPlan
     >>> round(float(scenario.cost_strong.magnitude), 4)
-    13800000.0"""
+    13800000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     epsilon_strong: float
     epsilon_moderate: float
     epsilon_weak: float
-    base_cost: Quantity
+    base_cost: Quantity  # baseline training bill in USD
     cost_multiplier: float
     accuracy_drop_strong: float  # percent
     accuracy_drop_moderate: float  # percent
@@ -3331,265 +3468,269 @@ class DpTrainingPlanScenario(BaseScenario):
 
     @property
     def cost_strong(self) -> Quantity:
-        """USD training cost under the supplied privacy cost multiplier; no privacy accountant is
-        evaluated.
+        """Budget in USD for stronger privacy.
 
-        Equation: ``(base_cost * cost_multiplier).to('USD')``."""
+        Equation: Baseline bill times the assumed cost multiplier.
+        """
         return (self.base_cost * self.cost_multiplier).to("USD")
 
 
 class AttentionTilingScenario(BaseScenario):
-    """One head's attention at ``seq_len`` tokens, whole or in square tiles, and what each kernel stores.
+    """An attention kernel works on a square of scores or on small tiles.
 
-    Standard attention stores the scores and the probabilities (``seq_len``
-    squared each) beside Q, K, V, and the output; FlashAttention stores a
-    running maximum and sum per row instead.
+    Each query compares with every key. Tiling lets the kernel retain row summaries instead of
+    entire score matrices. ``stored_ratio`` compares retained bytes even though both kernels
+    consider the same pairs.
 
     Notes
     -----
-    Equation: ``score_matrix`` is the worked quantity; each property below states its equation and units.
+    Equation: Storage ratio = (input and output bytes + square matrix bytes) / (input and output
+    bytes + row summary bytes).
 
-    Assumptions: Dense square scores use fixed precision and tiles divide the sequence length exactly.
+    Assumptions: Dense square scores use fixed precision and tiles divide the sequence length
+    exactly.
 
-    Excludes: Kernel workspace, inter-head buffer reuse, and measured FlashAttention memory or speed.
+    Excludes: Kernel workspace, inter-head buffer reuse, and measured FlashAttention memory or
+    speed.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Dense scores need a value per query and key pair. A row summary needs space only per
+    query.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.AttentionScores4096TokensFp32
     >>> value = case.score_matrix
     >>> print(f"{value:.3f~P}")
-    67.109 MB"""
+    67.109 MB
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    seq_len: int
+    seq_len: int  # tokens per sequence
     head_dim: int
-    tile: int
+    tile: int  # tokens along each side
     heads: int
     bytes_per_value: Quantity
     io_tensors: int = 4  # Q, K, V, and the output
     stored_square_matrices: int = 2  # scores and probabilities
-    row_statistics: int = FLASH_ATTENTION_ROW_STATISTICS
+    row_statistics: int = FLASH_ATTENTION_ROW_STATISTICS  # summary values kept per query
 
     @property
     def score_matrix(self) -> Quantity:
-        """Storage in MB for one head's square attention-score matrix.
+        """Score storage in MB for one head.
 
-        Equation:
-            return (self.seq_len ** 2 * self.bytes_per_value).to('MB')"""
+        Equation: Sequence length squared times bytes per value.
+        """
         return (self.seq_len**2 * self.bytes_per_value).to("MB")
 
     @property
     def all_heads_scores(self) -> Quantity:
-        """Storage in GB for the score matrices of all heads.
+        """Score storage in GB across heads.
 
-        Equation:
-            return (self.heads * self.score_matrix).to('GB')"""
+        Equation: Head count times bytes per score matrix.
+        """
         return (self.heads * self.score_matrix).to("GB")
 
     @property
     def tile_bytes(self) -> Quantity:
-        """Storage in KB for one square score tile.
+        """One square tile in KB.
 
-        Equation:
-            return (self.tile ** 2 * self.bytes_per_value).to('KB')"""
+        Equation: Tile side squared times bytes per value.
+        """
         return (self.tile**2 * self.bytes_per_value).to("KB")
 
     @property
     def tiles_per_side(self) -> int:
-        """Whole tiles along one sequence axis; integer division drops any partial tile.
+        """Whole tiles along one axis.
 
-        Equation:
-            return self.seq_len // self.tile"""
+        Equation: Sequence length / tile side rounded down.
+        """
         return self.seq_len // self.tile
 
     @property
     def tile_count(self) -> int:
-        """Whole square-tile count, tiles per side squared.
+        """Tiles in one score matrix.
 
-        Equation:
-            return self.tiles_per_side ** 2"""
+        Equation: Square the count along one axis.
+        """
         return self.tiles_per_side**2
 
     @property
     def qkv_bytes(self) -> Quantity:
-        """Q, K, and V storage in MB for one head.
+        """Query, key and value storage in MB per head.
 
-        Q, K, and V: three tensors of seq_len x head_dim.
-
-        Equation:
-            return (3 * self.seq_len * self.head_dim * self.bytes_per_value).to('MB')"""
+        Equation: Sum the token-by-head-width arrays at the chosen precision.
+        """
         return (3 * self.seq_len * self.head_dim * self.bytes_per_value).to("MB")
 
     @property
     def io_bytes(self) -> Quantity:
-        """Configured input/output tensor storage in MB for one head.
+        """Input and output storage in MB per head.
 
-        Equation:
-            return (self.io_tensors * self.seq_len * self.head_dim * self.bytes_per_value).to('MB')"""
+        Equation: Tensor count times sequence length times head width times bytes per value.
+        """
         return (self.io_tensors * self.seq_len * self.head_dim * self.bytes_per_value).to("MB")
 
     @property
     def stored_standard(self) -> Quantity:
-        """Standard-attention storage in MB including materialized square matrices.
+        """Standard storage in MB per head.
 
-        Equation:
-            return (self.io_bytes + self.stored_square_matrices * self.score_matrix).to('MB')"""
+        Equation: Input and output bytes + stored square matrices.
+        """
         return (self.io_bytes + self.stored_square_matrices * self.score_matrix).to("MB")
 
     @property
     def stored_flash(self) -> Quantity:
-        """Tiled-attention storage in MB including per-row statistics instead of square matrices.
+        """Tiled storage in MB per head.
 
-        Equation:
-            return (self.io_bytes + self.row_statistics * self.seq_len * self.bytes_per_value).to('MB')"""
+        Equation: Input and output bytes + statistics per row times rows times bytes per value.
+        """
         return (self.io_bytes + self.row_statistics * self.seq_len * self.bytes_per_value).to("MB")
 
     @property
     def stored_ratio(self) -> float:
-        """Dimensionless standard-to-tiled storage ratio.
+        """Storage reduction factor.
 
-        Equation:
-            return (self.stored_standard / self.stored_flash).to('').magnitude"""
+        Equation: Standard bytes / tiled bytes.
+        """
         return (self.stored_standard / self.stored_flash).to("").magnitude
 
 
 class TokenizedBatchFeedScenario(BaseScenario):
-    """A host that tokenizes each batch and copies it to the accelerator, against the device's step.
+    """A host converts text to token IDs and sends each batch to an accelerator.
 
-    Without prefetching the host and the device run back to back, so the
-    device is busy ``compute_time`` out of every ``prep_time + compute_time``.
+    The device waits for both operations before computing. ``busy_fraction`` uses a single host
+    core. Adding workers changes ``parallel_tokenization_time`` alone, so that estimate still leaves
+    the copy to pay for.
 
     Notes
     -----
-    Equation: ``tokenization_time`` is the worked quantity; each property below states its equation and units.
+    Equation: Compute time / (tokenization time + copy time + compute time).
 
-    Assumptions: Preparation and compute are serial; multiple workers scale tokenization ideally in the separate parallel estimate.
+    Assumptions: Preparation and compute are serial. Multiple workers scale tokenization ideally in
+    the separate parallel estimate.
 
-    Excludes: Overlap, tokenizer imbalance, and parallel workers in busy_fraction, which uses single-core prep_time.
+    Excludes: Overlap, tokenizer imbalance, and parallel workers in busy_fraction, which uses
+    single-core prep_time.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: The host finishes tokenization before transfer, and the device starts after
+    transfer, so the durations add.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Gpt2XlSingleCoreTokenizerFeed
     >>> value = case.tokenization_time
     >>> print(f"{value:.3f~P}")
-    0.655 s"""
+    0.655 s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    compute_time: Quantity
+    compute_time: Quantity  # accelerator time per batch
     tokens_per_batch: int
     token_rate: Quantity  # tokens per second on one host core
     bytes_per_token: Quantity  # token ids as stored for the copy
-    link_bandwidth: Quantity
-    workers: int = 1
+    link_bandwidth: Quantity  # bytes per second
+    workers: int = 1  # parallel host tokenizers
 
     @property
     def tokenization_time(self) -> Quantity:
-        """Single-core tokenization duration in seconds for one batch.
+        """Seconds to tokenize a batch on one core.
 
-        Equation:
-            return (self.tokens_per_batch / self.token_rate).to('s')"""
+        Equation: Batch tokens / single-core rate.
+        """
         return (self.tokens_per_batch / self.token_rate).to("s")
 
     @property
     def parallel_tokenization_time(self) -> Quantity:
-        """Ideal parallel tokenization duration in seconds, dividing by worker count.
+        """Ideal seconds to tokenize across workers.
 
-        Equation:
-            return (self.tokenization_time / self.workers).to('s')"""
+        Equation: Single-core time / worker count.
+        """
         return (self.tokenization_time / self.workers).to("s")
 
     @property
     def batch_bytes(self) -> Quantity:
-        """Token-ID storage in bytes for one batch transfer.
+        """Token ID bytes per batch.
 
-        Equation:
-            return (self.tokens_per_batch * self.bytes_per_token).to('byte')"""
+        Equation: Batch tokens times bytes per token.
+        """
         return (self.tokens_per_batch * self.bytes_per_token).to("byte")
 
     @property
     def transfer_time(self) -> Quantity:
-        """Host-device transfer duration in seconds at the supplied bandwidth.
+        """Seconds to copy the batch.
 
-        Equation:
-            return (self.batch_bytes / self.link_bandwidth).to('s')"""
+        Equation: Batch bytes / link bandwidth.
+        """
         return (self.batch_bytes / self.link_bandwidth).to("s")
 
     @property
     def prep_time(self) -> Quantity:
-        """Sequential single-core preparation duration in seconds, tokenization plus transfer.
+        """Seconds to prepare a batch on one core and copy it.
 
-        Single-core preparation: tokenization plus the copy.
-
-        Equation:
-            return (self.tokenization_time + self.transfer_time).to('s')"""
+        Equation: Single-core tokenization time + transfer time.
+        """
         return (self.tokenization_time + self.transfer_time).to("s")
 
     @property
     def busy_fraction(self) -> float:
-        """Dimensionless accelerator busy share with serial single-core preparation and compute.
+        """Fraction of time the accelerator computes.
 
-        Share of time the device computes when preparation and compute run in sequence.
-
-        Equation:
-            return (self.compute_time / (self.prep_time + self.compute_time)).to('').magnitude"""
+        Equation: Compute time / (single-core preparation time + compute time).
+        """
         return (self.compute_time / (self.prep_time + self.compute_time)).to("").magnitude
 
 
 class TargetMaskScenario(BaseScenario):
-    """One serialized training example by segment, and the responses kept as context only.
+    """Only selected tokens in a conversation count toward the training loss.
+
+    A response can stay visible as context without contributing to the loss. Compare the target
+    counts in ``result`` to see what including the reviewed rationale adds.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.TargetMaskModel.solve``.
+    Equation: ``TargetMaskModel`` counts selected response tokens with and without rationale tokens.
 
-    Assumptions: Inputs are routed to ``TargetMaskModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The prompt includes the initial boundary position.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Padding and any weighting among selected tokens.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to TargetMaskModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.TargetMaskModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RecoveryRecordTargetMask
     >>> value = case.result.targets_without_rationale
     >>> print(value)
-    800"""
+    800
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     prompt: int  # includes the initial boundary position
-    task: int
+    task: int  # task tokens
     rationale: int  # optional reviewed rationale
     response: int  # policy responses with their stop tokens
-    observation: int
+    observation: int  # observation tokens
     unselected_response: int  # responses retained as context, not targets
 
     @property
     def result(self):
-        """Evaluate the stated target mask case through ``TargetMaskModel.solve``; returns its typed result and quantity units.
+        """Supervised token counts.
 
-        Calculation: ``mlsysim.solvers.TargetMaskModel.solve``."""
+        Equation: Subtract context-only responses from response tokens and optionally add rationale
+        tokens.
+        """
         from ..solvers import TargetMaskModel
 
         return TargetMaskModel().solve(
@@ -3598,29 +3739,32 @@ class TargetMaskScenario(BaseScenario):
 
 
 class PerInvocationSerializationScenario(BaseScenario):
-    """A ``turns``-turn trajectory stored as one example per model call, each turn adding ``tokens_per_turn``.
+    """A conversation becomes a separate training record for each model call.
+
+    Later calls need the earlier turns as context. ``result.expansion`` shows why saving each prefix
+    makes storage grow faster than conversation length.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.PerInvocationSerializationModel.solve``.
+    Equation: ``PerInvocationSerializationModel`` divides the sum of prefix lengths by the length of
+    the final record.
 
-    Assumptions: Inputs are routed to ``PerInvocationSerializationModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Every turn adds the same number of tokens.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Prefix sharing across records.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to PerInvocationSerializationModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.PerInvocationSerializationModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RepairTrajectoryPerCallExamples
     >>> value = case.result.expansion
     >>> print(f"{value:.3g}")
-    15.5"""
+    15.5
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3629,51 +3773,56 @@ class PerInvocationSerializationScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated per invocation serialization case through ``PerInvocationSerializationModel.solve``; returns its typed result and quantity units.
+        """Storage expansion factor.
 
-        Calculation: ``mlsysim.solvers.PerInvocationSerializationModel.solve``."""
+        Equation: Sum all prefix lengths and divide by final conversation length.
+        """
         from ..solvers import PerInvocationSerializationModel
 
         return PerInvocationSerializationModel().solve(self.turns, self.tokens_per_turn)
 
 
 class LossNormalizationScenario(BaseScenario):
-    """A long trajectory split into ``focus_pieces`` records, batched with ``other_examples`` short ones.
+    """A long conversation shares a batch with shorter examples.
+
+    Splitting it into records gives it more votes when each record counts equally.
+    ``result.focus_token_share`` stays unchanged if the same tokens still supply the targets.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.LossNormalizationModel.solve``.
+    Equation: ``LossNormalizationModel`` compares the focus trajectory's share of all targets with
+    its share of all records.
 
-    Assumptions: Inputs are routed to ``LossNormalizationModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Splitting preserves the selected targets.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Changes to context or target selection at split boundaries.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to LossNormalizationModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.LossNormalizationModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RepairTraceWithLookupWeighting
     >>> value = case.result.focus_token_share
     >>> print(f"{value:.3g}")
-    0.97"""
+    0.97
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    focus_targets: int
+    focus_targets: int  # selected tokens across all focus records
     other_examples: int
-    other_targets: int
-    focus_pieces: int = 1
+    other_targets: int  # selected tokens per other example
+    focus_pieces: int = 1  # records made from the long trajectory
 
     @property
     def result(self):
-        """Evaluate the stated loss normalization case through ``LossNormalizationModel.solve``; returns its typed result and quantity units.
+        """Loss shares as fractions.
 
-        Calculation: ``mlsysim.solvers.LossNormalizationModel.solve``."""
+        Equation: Divide focus targets by all targets or focus records by all records.
+        """
         from ..solvers import LossNormalizationModel
 
         return LossNormalizationModel().solve(
@@ -3682,83 +3831,92 @@ class LossNormalizationScenario(BaseScenario):
 
 
 class SequencePackingScenario(BaseScenario):
-    """Stored example lengths against ``capacity``-token buffers.
+    """Examples of different lengths must fit into equal token buffers.
+
+    Padding every example to the longest wastes room. Packing several into a buffer can help, but a
+    poor fit leaves gaps. Read ``result.packed_occupancy`` for the fraction filled.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.SequencePackingModel.solve``.
+    Equation: ``SequencePackingModel`` places the longest examples first and divides used tokens by
+    allocated capacity.
 
-    Assumptions: Inputs are routed to ``SequencePackingModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Each example fits intact in a buffer and takes the first available space that fits.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Splitting examples and finding an optimal packing.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to SequencePackingModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.SequencePackingModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.EightExamplePackingBatch
     >>> value = case.result.packed_occupancy
     >>> print(f"{value:.3g}")
-    0.766"""
+    0.766
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    lengths: List[int]
-    capacity: int
+    lengths: List[int]  # tokens per record
+    capacity: int  # tokens per buffer
 
     @property
     def result(self):
-        """Evaluate the stated sequence packing case through ``SequencePackingModel.solve``; returns its typed result and quantity units.
+        """Fraction of packed capacity used.
 
-        Calculation: ``mlsysim.solvers.SequencePackingModel.solve``."""
+        Equation: Divide stored tokens by capacity across buffers filled longest first.
+        """
         from ..solvers import SequencePackingModel
 
         return SequencePackingModel().solve(self.lengths, self.capacity)
 
 
 class PreferencePairScenario(BaseScenario):
-    """Log-probability sums over a preferred and a dispreferred record's selected tokens.
+    """A policy and a reference model score a preferred answer and a rejected answer.
+
+    The policy can favor the preferred answer yet favor it less strongly than the reference does.
+    ``result.loss`` depends on that change in preference.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.PreferencePairModel.solve``.
+    Equation: ``PreferencePairModel`` takes the negative log sigmoid of the scaled policy margin
+    relative to the reference margin.
 
-    Assumptions: Inputs are routed to ``PreferencePairModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Scores sum log probabilities over selected tokens.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Sequence length correction and extra supervised losses.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to PreferencePairModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.PreferencePairModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RepairPreferencePair
     >>> value = case.result.loss
     >>> print(f"{value:.3g}")
-    0.437"""
+    0.437
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    policy_preferred: float
-    reference_preferred: float
-    policy_dispreferred: float
-    reference_dispreferred: float
-    beta: float
+    policy_preferred: float  # sum of selected token log probabilities
+    reference_preferred: float  # sum of selected token log probabilities
+    policy_dispreferred: float  # sum of selected token log probabilities
+    reference_dispreferred: float  # sum of selected token log probabilities
+    beta: float  # scale on the preference margin
 
     @property
     def result(self):
-        """Evaluate the stated preference pair case through ``PreferencePairModel.solve``; returns its typed result and quantity units.
+        """Pair loss in nats.
 
-        Calculation: ``mlsysim.solvers.PreferencePairModel.solve``."""
+        Equation: Apply negative log sigmoid to the scaled difference between policy and reference
+        log probability margins.
+        """
         from ..solvers import PreferencePairModel
 
         return PreferencePairModel().solve(
@@ -3771,29 +3929,31 @@ class PreferencePairScenario(BaseScenario):
 
 
 class RewardCompositionScenario(BaseScenario):
-    """One update's rollouts scored by a verifier that accepts some failures.
+    """A verifier accepts some incorrect answers along with correct ones.
+
+    When the policy rarely succeeds, failures have many more chances to slip through.
+    ``result.false_share`` measures contamination among accepted answers.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.RewardCompositionModel.solve``.
+    Equation: ``RewardCompositionModel`` divides expected false accepts by all expected accepts.
 
-    Assumptions: Inputs are routed to ``RewardCompositionModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Conditional acceptance rates apply across tasks.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Differences in difficulty and sampling fluctuations.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to RewardCompositionModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.RewardCompositionModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.VerifierFalseAcceptsAtTenPercentPass
     >>> value = case.result.false_share
     >>> print(f"{value:.3g}")
-    0.184"""
+    0.184
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3805,9 +3965,10 @@ class RewardCompositionScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated reward composition case through ``RewardCompositionModel.solve``; returns its typed result and quantity units.
+        """Fraction of accepts that are wrong.
 
-        Calculation: ``mlsysim.solvers.RewardCompositionModel.solve``."""
+        Equation: Expected false accepts / expected total accepts.
+        """
         from ..solvers import RewardCompositionModel
 
         return RewardCompositionModel().solve(
@@ -3816,29 +3977,31 @@ class RewardCompositionScenario(BaseScenario):
 
 
 class CenteredRewardScenario(BaseScenario):
-    """Binary terminal rewards centered on a fixed baseline.
+    """A passing answer and a failing answer receive scores relative to a baseline.
+
+    Moving the baseline changes the sign a score can take. The gap between the scores in ``result``
+    stays the same.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.CenteredRewardModel.solve``.
+    Equation: ``CenteredRewardModel`` subtracts the same baseline from each reward.
 
-    Assumptions: Inputs are routed to ``CenteredRewardModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Both outcomes use the same baseline.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Group scaling and intermediate rewards.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to CenteredRewardModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.CenteredRewardModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.BinaryRewardFixedBaseline
     >>> value = case.result.passing_score
     >>> print(f"{value:.3g}")
-    0.75"""
+    0.75
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3848,38 +4011,43 @@ class CenteredRewardScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated centered reward case through ``CenteredRewardModel.solve``; returns its typed result and quantity units.
+        """Centered scores in reward units.
 
-        Calculation: ``mlsysim.solvers.CenteredRewardModel.solve``."""
+        Equation: Subtract the common baseline from each terminal reward.
+        """
         from ..solvers import CenteredRewardModel
 
         return CenteredRewardModel().solve(self.baseline, self.passing_reward, self.failing_reward)
 
 
 class ForkValueScenario(BaseScenario):
-    """Binary continuations forked before and after one turn, with their pass counts.
+    """A model samples endings before and after a turn to estimate whether it helped.
+
+    More endings cost more generation but reduce sampling uncertainty. Compare ``result.difference``
+    with the resolution threshold before attributing a small gain to the turn.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.ForkValueModel.solve``.
+    Equation: ``ForkValueModel`` divides the change in passes by endings per side. A change counts
+    as resolved when its magnitude reaches twice the worst-case standard error of the difference.
+    This is a rule of thumb for sampling noise.
 
-    Assumptions: Inputs are routed to ``ForkValueModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Both sets contain equally many independent binary trials.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Correlation between paired endings and systematic verifier errors.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to ForkValueModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.ForkValueModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.DebuggerTurnForkValue
     >>> value = case.result.difference
     >>> print(f"{value:.3g}")
-    0.55"""
+    0.55
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3889,80 +4057,90 @@ class ForkValueScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated fork value case through ``ForkValueModel.solve``; returns its typed result and quantity units.
+        """Change in pass probability.
 
-        Calculation: ``mlsysim.solvers.ForkValueModel.solve``."""
+        Equation: Divide the change in passes by continuations per fork.
+        """
         from ..solvers import ForkValueModel
 
         return ForkValueModel().solve(self.continuations, self.passes_before, self.passes_after)
 
 
 class ContinuationForkCostScenario(BaseScenario):
-    """A trajectory whose value is sampled by forking continuations at chosen turns.
+    """A model tries several endings from selected points in a conversation.
+
+    An early branch has more turns left to generate. ``result.multiple`` shows why moving a fork
+    earlier can cost more even with the same branch count.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.ContinuationForkCostModel.solve``.
+    Equation: ``ContinuationForkCostModel`` adds the tokens remaining at each fork for every branch
+    and compares the total including the original path with the original length.
 
-    Assumptions: Inputs are routed to ``ContinuationForkCostModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Each branch completes the remaining turns at the same length per turn.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Time to process prefixes and verify answers.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to ContinuationForkCostModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.ContinuationForkCostModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ThirtyTurnForksAtEveryBoundary
     >>> value = case.result.multiple
     >>> print(f"{value:.3g}")
-    117"""
+    117
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     turns: int
     tokens_per_turn: int
     branches: int  # continuations per fork
-    boundaries: Optional[List[int]] = None  # completed turns before each fork; None forks at every one
+    boundaries: Optional[List[int]] = None  # completed turns at forks. None selects all turns
 
     @property
     def result(self):
-        """Evaluate the stated continuation fork cost case through ``ContinuationForkCostModel.solve``; returns its typed result and quantity units.
+        """Generation cost relative to the original path.
 
-        Calculation: ``mlsysim.solvers.ContinuationForkCostModel.solve``."""
+        Equation: Divide original plus branch tokens by original tokens.
+        """
         from ..solvers import ContinuationForkCostModel
 
         return ContinuationForkCostModel().solve(self.turns, self.tokens_per_turn, self.branches, self.boundaries)
 
 
 class GroupCoefficientsScenario(BaseScenario):
-    """The rewards of one group of rollouts and the coefficient convention applied to them.
+    """Answers to the same task receive scores relative to their group.
+
+    Subtracting the mean rewards an unusually good answer. Dividing by the spread changes the size
+    of that reward. Read ``result.coefficients`` to see why a unanimous group gives no direction
+    with a positive stabilizer.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.GroupCoefficientsModel.solve``.
+    Equation: ``GroupCoefficientsModel`` divides centered rewards by the group standard deviation
+    plus the stabilizer.
 
-    Assumptions: Inputs are routed to ``GroupCoefficientsModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The variance divides the sum of squared deviations by group size by default. With
+    ``bessel=True`` the divisor is group size minus one.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Comparisons across groups and clipping.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to GroupCoefficientsModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.GroupCoefficientsModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RepairGroupOnePassOfThree
     >>> value = case.result.std
     >>> print(f"{value:.3g}")
-    0.471"""
+    0.471
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3972,38 +4150,42 @@ class GroupCoefficientsScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated group coefficients case through ``GroupCoefficientsModel.solve``; returns its typed result and quantity units.
+        """Dimensionless coefficients.
 
-        Calculation: ``mlsysim.solvers.GroupCoefficientsModel.solve``."""
+        Equation: Divide each centered reward by the standard deviation plus the stabilizer.
+        """
         from ..solvers import GroupCoefficientsModel
 
         return GroupCoefficientsModel().solve(self.rewards, self.stabilizer, self.bessel)
 
 
 class LengthNormalizationScenario(BaseScenario):
-    """Two rollouts with one group coefficient and different lengths, averaged per rollout.
+    """A short answer and a long answer carry equal total weight.
+
+    Averaging within each answer spreads that weight over its tokens. ``result.per_token_ratio``
+    shows how much more influence each short-answer token gets.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.LengthNormalizationModel.solve``.
+    Equation: ``LengthNormalizationModel`` divides the longer length by the shorter to compare token
+    weights.
 
-    Assumptions: Inputs are routed to ``LengthNormalizationModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The answers share a coefficient and have positive lengths.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Differences in token gradients.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to LengthNormalizationModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.LengthNormalizationModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ShortAndLongFailureLengths
     >>> value = case.result.per_token_ratio
     >>> print(f"{value:.3g}")
-    32"""
+    32
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -4012,81 +4194,93 @@ class LengthNormalizationScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated length normalization case through ``LengthNormalizationModel.solve``; returns its typed result and quantity units.
+        """Short-to-long token weight ratio.
 
-        Calculation: ``mlsysim.solvers.LengthNormalizationModel.solve``."""
+        Equation: Long answer length / short answer length.
+        """
         from ..solvers import LengthNormalizationModel
 
         return LengthNormalizationModel().solve(self.short_tokens, self.long_tokens)
 
 
 class RolloutStepBudgetScenario(BaseScenario):
-    """One update's tasks, group size, rollout length, and the policy's pass rate on the mix.
+    """A policy generates a group of answers for every training task.
+
+    Larger groups consume more tokens but make a mix of successes and failures more likely. Read
+    ``result.step_tokens`` alongside ``result.contrast`` because unanimous groups offer no
+    within-task comparison.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.RolloutStepBudgetModel.solve``.
+    Equation: ``RolloutStepBudgetModel`` multiplies group size by task count and tokens per answer.
+    For pass probability p and group size g, contrast is ``1 - p**g - (1 - p)**g``. This removes
+    groups where everyone passes or everyone fails.
 
-    Assumptions: Inputs are routed to ``RolloutStepBudgetModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Independent answers share a pass probability and length.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Variable stopping times and correlated attempts.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to RolloutStepBudgetModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.RolloutStepBudgetModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.HardTaskRolloutStep
     >>> value = case.result.step_tokens
     >>> print(value)
-    62914560"""
+    62914560
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     tasks: int
-    group: int
+    group: int  # answers sampled per task
     turns: int
     tokens_per_turn: int
-    pass_rate: float
+    pass_rate: float  # success probability per answer
 
     @property
     def result(self):
-        """Evaluate the stated rollout step budget case through ``RolloutStepBudgetModel.solve``; returns its typed result and quantity units.
+        """Generated tokens per update.
 
-        Calculation: ``mlsysim.solvers.RolloutStepBudgetModel.solve``."""
+        Equation: Tasks times answers per task times turns times tokens per turn.
+        """
         from ..solvers import RolloutStepBudgetModel
 
         return RolloutStepBudgetModel().solve(self.tasks, self.group, self.turns, self.tokens_per_turn, self.pass_rate)
 
 
 class RepeatedVerificationScenario(BaseScenario):
-    """A timing-sensitive check repeated on one candidate, with an all-pass rule.
+    """A candidate must pass every repeat of a noisy check.
+
+    Repeating the check filters out lucky mistakes but also rejects more correct answers. Compare
+    ``result.incorrect_accepted`` with ``result.correct_rejected``. Separately,
+    ``result.group_false_pass`` gives the chance that at least one incorrect candidate passes when
+    all candidates are wrong and each gets a single trial.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.RepeatedVerificationModel.solve``.
+    Equation: ``RepeatedVerificationModel`` raises the probability of passing a trial to the number
+    of independent trials required.
 
-    Assumptions: Inputs are routed to ``RepeatedVerificationModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Trials are independent with constant odds for each candidate type.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Shared timing disturbances across trials.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to RepeatedVerificationModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.RepeatedVerificationModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.FlakyRaceTestAllPassRule
     >>> value = case.result.group_false_pass
     >>> print(f"{value:.3g}")
-    0.972"""
+    0.972
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -4097,94 +4291,104 @@ class RepeatedVerificationScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated repeated verification case through ``RepeatedVerificationModel.solve``; returns its typed result and quantity units.
+        """Acceptance and rejection probabilities.
 
-        Calculation: ``mlsysim.solvers.RepeatedVerificationModel.solve``."""
+        Equation: Raise the single-trial pass probability to the trial count for acceptance.
+        """
         from ..solvers import RepeatedVerificationModel
 
         return RepeatedVerificationModel().solve(self.incorrect_pass, self.correct_pass, self.trials, self.group)
 
 
 class RatioClipScenario(BaseScenario):
-    """One token's old probability under a symmetric ratio clip.
+    """A training objective clips the ratio of new to old token probability.
+
+    The same relative allowance gives a rare token a smaller absolute increase. ``result.ceiling``
+    marks where the objective clips the ratio. A threshold above certainty lies beyond any
+    possible probability, so the upper clip cannot bind. The optimizer can still move past a
+    reachable threshold.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.RatioClipModel.solve``.
+    Equation: ``RatioClipModel`` adds the old probability times the clip allowance to the old
+    probability.
 
-    Assumptions: Inputs are routed to ``RatioClipModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The clip is symmetric around an unchanged probability ratio.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Redistribution among other tokens and the actual optimizer step.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to RatioClipModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.RatioClipModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.DominantTokenRatioClip
     >>> value = case.result.ceiling
     >>> print(f"{value:.3g}")
-    1.08"""
+    1.08
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    epsilon: float
-    probability: float
+    epsilon: float  # relative clip allowance
+    probability: float  # token probability before the update
 
     @property
     def result(self):
-        """Evaluate the stated ratio clip case through ``RatioClipModel.solve``; returns its typed result and quantity units.
+        """Upper clip threshold in probability units.
 
-        Calculation: ``mlsysim.solvers.RatioClipModel.solve``."""
+        Equation: Old probability + old probability times the relative clip allowance.
+        """
         from ..solvers import RatioClipModel
 
         return RatioClipModel().solve(self.epsilon, self.probability)
 
 
 class RolloutSlotCycleScenario(BaseScenario):
-    """Sandbox slots running one episode at a time, with a cold and a snapshot reset.
+    """A sandbox runs an episode and then resets for the next one.
+
+    Restoring a snapshot frees a slot sooner. ``result.capacity_ratio`` shows why a large reset
+    saving can make little difference when model calls dominate.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.RolloutSlotCycleModel.solve``.
+    Equation: ``RolloutSlotCycleModel`` divides slot count by episode duration including reset time.
 
-    Assumptions: Inputs are routed to ``RolloutSlotCycleModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Each slot runs one episode at a time with serial calls.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Queueing for shared tools and model servers.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to RolloutSlotCycleModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.RolloutSlotCycleModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RepairRolloutSlotResets
     >>> value = case.result.capacity_ratio
     >>> print(f"{value:.3g}")
-    1.77"""
+    1.77
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    slots: int
+    slots: int  # concurrent sandbox instances
     decisions: int  # model calls per episode
     model_time: Quantity  # per decision
     tool_time: Quantity  # per decision
     assessment_time: Quantity  # per episode
-    cold_reset: Quantity
-    snapshot_reset: Quantity
+    cold_reset: Quantity  # time to start a fresh sandbox
+    snapshot_reset: Quantity  # time to restore saved state
 
     @property
     def result(self):
-        """Evaluate the stated rollout slot cycle case through ``RolloutSlotCycleModel.solve``; returns its typed result and quantity units.
+        """Episode rates per hour and their ratio.
 
-        Calculation: ``mlsysim.solvers.RolloutSlotCycleModel.solve``."""
+        Equation: Divide available slots by decision, assessment and reset time combined.
+        """
         from ..solvers import RolloutSlotCycleModel
 
         return RolloutSlotCycleModel().solve(
@@ -4199,82 +4403,91 @@ class RolloutSlotCycleScenario(BaseScenario):
 
 
 class GroupBarrierScenario(BaseScenario):
-    """The rollout latencies of one synchronous group.
+    """A group of workers waits for its slowest answer.
+
+    Fast workers finish early but cannot start the next group. ``result.idle_share`` measures the
+    fraction of available worker time lost to that wait.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.GroupBarrierModel.solve``.
+    Equation: ``GroupBarrierModel`` divides the difference between maximum and mean latency by
+    maximum latency.
 
-    Assumptions: Inputs are routed to ``GroupBarrierModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Workers start together and each runs one answer.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Reassigning workers as they finish.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to GroupBarrierModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.GroupBarrierModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RolloutGroupOfFourBarrier
     >>> value = case.result.idle_share
     >>> print(f"{value:.3g}")
-    0.653"""
+    0.653
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    latencies: List[Quantity]
+    latencies: List[Quantity]  # elapsed time per answer
 
     @property
     def result(self):
-        """Evaluate the stated group barrier case through ``GroupBarrierModel.solve``; returns its typed result and quantity units.
+        """Idle fraction of worker time.
 
-        Calculation: ``mlsysim.solvers.GroupBarrierModel.solve``."""
+        Equation: Divide the gap between maximum and mean latency by maximum latency.
+        """
         from ..solvers import GroupBarrierModel
 
         return GroupBarrierModel().solve(self.latencies)
 
 
 class VerifierPoolScenario(BaseScenario):
-    """Completed trajectories arriving in batches, each verified by repeated trials.
+    """A pool checks incoming trajectories several times each.
+
+    Extra trials occupy more slots. A lower utilization target reserves spare capacity for bursts.
+    ``result.slots`` rounds the required pool up to whole workers.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.VerifierPoolModel.solve``.
+    Equation: ``VerifierPoolModel`` rounds up arrival rate times worker time per trajectory divided
+    by target utilization.
 
-    Assumptions: Inputs are routed to ``VerifierPoolModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Every trial runs and workers serve one trial at a time.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Early exits and a bound on queueing delay.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to VerifierPoolModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Implementation reference: ``mlsysim.solvers.VerifierPoolModel``.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RepairVerifierPool
     >>> value = case.result.slots
     >>> print(value)
-    960"""
+    960
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     trajectories: int  # per interval
-    interval: Quantity
-    trials: int  # per trajectory; all execute in this sizing case
-    trial_time: Quantity
-    target_utilization: float
+    interval: Quantity  # time between arrivals of batches
+    trials: int  # per trajectory. All execute in this sizing case
+    trial_time: Quantity  # worker time per trial
+    target_utilization: float  # desired busy fraction per worker
 
     @property
     def result(self):
-        """Evaluate the stated verifier pool case through ``VerifierPoolModel.solve``; returns its typed result and quantity units.
+        """Required worker count.
 
-        Calculation: ``mlsysim.solvers.VerifierPoolModel.solve``."""
+        Equation: Divide arrival rate times trials times trial duration by target utilization and
+        round up.
+        """
         from ..solvers import VerifierPoolModel
 
         return VerifierPoolModel().solve(
@@ -4283,25 +4496,26 @@ class VerifierPoolScenario(BaseScenario):
 
 
 class PerExampleGradientScenario(BaseScenario):
-    """Naive DP-SGD keeps one gradient per example: ``bytes_per_param`` per parameter of each
-    named model, ``batch_size`` copies per step.
+    """A private training step keeps a separate gradient for each example.
+
+    Separate gradients let the trainer limit each example's influence before averaging.
+    ``per_batch`` shows why a model that fits easily can still exhaust memory when all those
+    gradients coexist.
 
     Notes
     -----
-    Equation: Naive gradient storage is ``parameters*bytes_per_param`` per example and
-    batch_size times that for a full batch.
+    Equation: Batch size times the bytes of one full gradient.
 
-    Assumptions: Each example retains a separate dense full-parameter gradient at the
-    selected precision.
+    Assumptions: Each example retains a separate dense full-parameter gradient at the selected
+    precision.
 
     Excludes: Ghost clipping, microbatching, optimizer state, activations, and a
     differential-privacy guarantee.
 
     References
     ----------
-    Derivation: Naive gradient storage is ``parameters*bytes_per_param`` per example and
-    batch_size times that for a full batch. This is declared scenario accounting rather than
-    a fitted empirical law.
+    Derivation: Each example contributes a gradient value for every parameter before the batch is
+    reduced.
 
     Examples
     --------
@@ -4319,16 +4533,15 @@ class PerExampleGradientScenario(BaseScenario):
     bytes_per_param: Quantity
 
     def per_example(self, name: str) -> Quantity:
-        """Gradient bytes for named model parameters at the selected gradient precision.
+        """Gradient bytes for one example of the named model.
 
-        Equation: ``models[name].size_in_bytes(bytes_per_param).to('byte')``.
+        Equation: Model parameters times bytes per gradient value.
         """
-        return self.models[name].size_in_bytes(self.bytes_per_param).to("byte")
+        return self.models[name]._training_bytes(self.bytes_per_param).to("byte")
 
     def per_batch(self, name: str) -> Quantity:
-        """Naive per-example gradient bytes across the full batch; no streaming or clipping
-        optimization.
+        """Gradient bytes retained across the batch.
 
-        Equation: ``(per_example(name) * batch_size).to('byte')``.
+        Equation: Batch size times gradient bytes per example.
         """
         return (self.per_example(name) * self.batch_size).to("byte")

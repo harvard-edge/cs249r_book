@@ -1,21 +1,25 @@
-"""Fairness arithmetic: error-rate identities, the bias feedback model, and gap sample sizes.
+"""How a gap between groups grows and how precisely we can estimate it.
 
-Added 2026-10-20. The closed forms a fairness release gate rests on:
-
-- Chouldechova's identity, which fixes a group's false positive rate from its
-  base rate, positive predictive value, and false negative rate;
-- the bias feedback model, a disparity multiplied by a feedback factor at each
-  retraining cycle, and the cycle at which it crosses a release gate;
-- the per-group sample size that pins a gap between two groups' rates.
+Equal precision can hide different false positive rates. Read ``calc_fpr_from_ppv`` first. Then
+``calc_feedback_disparity`` projects a gap through retraining and ``calc_cycles_to_gate``
+locates a threshold crossing. Use ``calc_gap_samples_per_group`` to plan a confidence interval
+for the difference between rates.
 """
 
 from __future__ import annotations
 
 import math
 
+from ..core._rounding import ceil_count
+
 
 def calc_fpr_from_ppv(base_rate, ppv, fnr):
     """Infer a false-positive rate from prevalence, precision, and false negatives.
+
+    Prevalence and the missed fraction tell us how many true positives remain. Precision tells
+    us how many false positives accompany them. Divide those false positives by the number of
+    actual negatives to get the rate. If every positive is missed, the formula gives zero false
+    positives. No positive predictions remain, so precision is undefined.
 
     Parameters
     ----------
@@ -63,6 +67,9 @@ def calc_fpr_from_ppv(base_rate, ppv, fnr):
 def calc_feedback_disparity(launch_gap, factor, cycles):
     """Propagate a disparity through repeated multiplicative feedback.
 
+    Each round acts on the gap left by the last round. A constant percentage increase therefore
+    compounds.
+
     Parameters
     ----------
     launch_gap : float
@@ -101,6 +108,9 @@ def calc_feedback_disparity(launch_gap, factor, cycles):
 
 def calc_cycles_to_gate(launch_gap, factor, gate):
     """Find the fractional cycle at which a growing disparity reaches a gate.
+
+    Logarithms turn repeated multiplication into a count of cycles. If you check only after
+    retraining, round up to find the first check at or above the gate.
 
     Parameters
     ----------
@@ -142,6 +152,10 @@ def calc_cycles_to_gate(launch_gap, factor, gate):
 def calc_gap_samples_per_group(rate, half_width, z_critical):
     """Plan equal group sizes for a normal-approximation rate-gap interval.
 
+    Both estimated rates fluctuate. For independent groups their variances add, even though the
+    gap subtracts the rates. At either endpoint the assumed variance vanishes and the formula
+    returns zero. A pilot with no events does not establish a zero event rate.
+
     Parameters
     ----------
     rate : float
@@ -154,7 +168,7 @@ def calc_gap_samples_per_group(rate, half_width, z_critical):
     Returns
     -------
     int
-        Rounded-up number of independent observations required in each group.
+        Rounded-up estimate per group for rates away from the endpoints.
 
     Notes
     -----
@@ -175,4 +189,5 @@ def calc_gap_samples_per_group(rate, half_width, z_critical):
     >>> calc_gap_samples_per_group(0.5, 0.1, 2)
     200
     """
-    return math.ceil(2 * z_critical**2 * rate * (1 - rate) / half_width**2)
+    at_rate_one = 2 * z_critical**2 * rate / half_width**2
+    return ceil_count(at_rate_one * (1 - rate), scale=at_rate_one)

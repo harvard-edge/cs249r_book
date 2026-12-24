@@ -10,7 +10,7 @@ from ....systems.registry import Fabrics as _Fabrics, NetworkEnergy as _NetworkE
 from ... import scenario_types as _st
 
 
-# --- Data-parallel training at fleet scale (added 2026-10-20) -----------
+# --- Data-parallel training at fleet scale ---
 Gpt3GradientSync = _st.GradientSyncScenario(
     name="175B data-parallel gradient sync over InfiniBand HDR and 100G Ethernet",
     description="One worker computes for a stated 1.2 s, then ring-AllReduces 16-bit "

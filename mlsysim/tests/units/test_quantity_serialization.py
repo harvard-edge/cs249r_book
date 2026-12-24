@@ -62,3 +62,8 @@ def test_lab_quantity_record_roundtrip_preserves_unit_exponents(quantity, module
     payload = module.serialize_quantity(quantity)
     assert payload["unit"].isascii()
     assert_physical_roundtrip(quantity, module.deserialize_quantity(payload))
+
+
+def test_a_saved_temperature_loads_with_every_supported_pint():
+    # Pint before 0.26 reads "53.0 degree_Celsius" as a product and refuses it.
+    assert validate_quantity("53.0 degree_Celsius") == Q_(53.0, "degC")

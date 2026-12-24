@@ -3,7 +3,7 @@ title: "MLSys·im Data Model"
 subtitle: "Registry taxonomy, physical unit invariants, and ownership rules across the 12 Zoos."
 ---
 
-Twelve **zoos** (typed registries) plus support layers. Book LEGO cells and
+Twelve **zoos** (typed registries) plus support layers. Book calculations and
 tutorials should prefer zoos + `mlsysim.physics.*` + explicit operands.
 Measurement units live in `core/units.py`, physical constants in
 `physics/constants.py`, and domain values in registries; the former
@@ -129,8 +129,8 @@ When adding a number, classify the semantic object before choosing a namespace:
 | Is this a cited scalar from a paper/table used as a literature anchor? | `Literature.*` |
 | Is this a runnable workload + system + constraint bundle? | `Scenarios.*` |
 | Is this a non-executable sourced world statistic or case-study anchor? | `ReferenceStats.*` |
-| Is this a reusable teaching/problem setting that is not a physical system or runnable scenario? | `ReferenceStats.*` or local LEGO, depending on reuse and provenance |
-| Is this a one-off knob that defines a local exercise? | Keep it local in the LEGO cell and label it as a scenario assumption. |
+| Is this a reusable teaching/problem setting that is not a physical system or runnable scenario? | `ReferenceStats.*` or a local value, depending on reuse and provenance |
+| Is this a one-off knob that defines a local exercise? | Keep it beside the calculation and label it as a scenario assumption. |
 
 `Provenance` is metadata attached to entries in any of these homes. It does not
 decide the namespace; the type of thing being modeled does.

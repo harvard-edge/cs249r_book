@@ -1,10 +1,8 @@
-"""Agent-security solvers: injection exposure and defense evaluation (added 2026-10-20).
+"""How often an agent reads injected instructions and how to compare defenses.
 
-Domain implementations behind ``mlsysim.solvers``. Each model is arithmetic on
-stated rates and episode counts: how often a task meets attacker text given
-how much untrusted content it reads, and attack success against benign
-acceptance for two policies run on equal cohorts. None models an adaptive
-attacker or correlated payloads.
+Start with InjectionExposureModel to estimate how often a task encounters a payload.
+Reading it need not cause harm. PolicyComparisonModel uses separate observations of
+attacked and benign tasks to compare harm, rejected work, and cost.
 """
 
 from __future__ import annotations
@@ -20,13 +18,20 @@ from ...physics.agents import calc_cost_per_accepted, calc_injection_exposure
 
 
 class InjectionExposureModel(ForwardModel):
-    """
-    Per-task exposure to injected payloads across workloads that read different volumes.
+    """The chance that a task encounters an injected instruction before and after screening.
 
-        Pr(exp) = 1 - (1 - q)^n,   linear estimate q n,
-        behind a screen that misses a fraction m:  1 - (1 - q m)^n
+    **The question.** How much does reading more untrusted material increase exposure?
 
-    Reads are independent; a payload is counted once it is read, whatever it asks.
+    **The method.** A task escapes exposure only if every read avoids a payload. Multiply
+    the chances of avoiding one across independent reads, then take the complement. With
+    screening, a payload must also slip past the screen.
+
+    **A worked case.** At 1% prevalence over 100 reads, the expected number of payloads is
+    1. Some tasks encounter several, so only 63.4% encounter any. A screen that misses half
+    the payloads brings exposure down to 39.4%.
+
+    Repeated reads of the same document break the independence assumption. Counting each as
+    a fresh draw can overstate exposure.
     """
 
     requires = ()
@@ -91,16 +96,27 @@ class InjectionExposureModel(ForwardModel):
 
 
 class PolicyComparisonModel(ForwardModel):
-    """
-    Two policies on equal, separate attacked and benign cohorts.
+    """How much a policy reduces harm and what it costs to accept a benign task.
 
-        lower = confirmed / attacked,  upper = (confirmed + unresolved) / attacked
-        reduction = 1 - candidate / baseline   (observed, both upper, least favorable)
-        p_acc = accepted benign / benign,  C_eff = C_attempt / p_acc
+    **The question.** Does a defense still reduce harm if the unresolved cases turn out
+    against it?
 
-    Unresolved episodes count as harm in the upper rate; the least favorable
-    reduction sets the candidate's upper rate against the baseline's lower.
-    At equal attempt cost, C_eff rises by p_acc(baseline) / p_acc(candidate) - 1.
+    **The tradeoff.** A stricter policy can block attacks and turn away legitimate work.
+    Divide spending on all benign attempts by the number accepted to see what each
+    acceptance costs.
+
+    **The method.** Count confirmed harm for the lower rate. Include every unresolved attack
+    for the upper rate. Compare the policies first on confirmed harm, then with both at
+    their upper rates. The least favorable comparison puts the candidate at its upper rate
+    and the baseline at its lower rate.
+
+    **A worked case.** In 10 attacks per policy, confirmed harms fall from 4 to 2, a 50%
+    reduction. With 1 unresolved attack per policy the least favorable reduction is 25%. If
+    benign acceptance falls from 90% to 80% at equal cost per attempt, each accepted task
+    costs 12.5% more.
+
+    These bounds cover unresolved outcomes in the supplied counts. They say nothing about
+    how often a new set of attacks would succeed.
     """
 
     requires = ()
@@ -123,11 +139,12 @@ class PolicyComparisonModel(ForwardModel):
         benign : int
             Positive benign-cohort size, identical for the two policies.
         baseline : Dict[str, int]
-            Nonnegative counts keyed confirmed, unresolved, accepted_benign, and false_block; counts must respect their cohort sizes.
+            Supply nonnegative counts for confirmed, unresolved, accepted_benign, and
+            false_block. Keep each total within its cohort.
         candidate : Dict[str, int]
             Same count schema and cohort denominators as baseline.
         attempt_cost : float, optional
-            Nonnegative common cost per attempt in a consistent currency unit; None omits priced outputs.
+            Common nonnegative cost per attempt. None omits costs per accepted task.
 
         Returns
         -------
@@ -141,8 +158,10 @@ class PolicyComparisonModel(ForwardModel):
         (confirmed+unresolved)/attacked. Least-favorable reduction compares candidate
         upper to baseline lower. Effective cost is attempt_cost/benign_acceptance.
 
-        Assumptions: Cohorts have the stated common sizes. Baseline harm
-        denominators and candidate benign acceptance are positive for ratios.
+        Assumptions: Cohorts have the stated common sizes. With zero baseline harm, a tie gives zero
+        reduction and any candidate harm gives negative infinity. With zero candidate
+        acceptance, cost rise is infinite unless both reject all benign tasks, in which
+        case it is zero. Priced cost per acceptance is infinite at zero acceptance.
         Unresolved outcomes count as harm only in the upper bound.
 
         Excludes: Sampling uncertainty, causal attribution, differing cohort
@@ -151,8 +170,9 @@ class PolicyComparisonModel(ForwardModel):
         References
         ----------
         Derivation: Divide observed outcome counts by their cohort denominators;
-        setting unresolved outcomes to none or all harmful gives bounds. Equal
-        attempt costs leave the inverse acceptance ratio as the cost multiplier.
+        setting unresolved outcomes to none or all harmful gives bounds. With equal positive
+        attempt costs, the inverse acceptance ratio gives the cost multiplier. For free attempts,
+        ``cost_rise`` describes extra attempts per accepted task as a fraction of the baseline.
 
         Examples
         --------
@@ -179,6 +199,7 @@ class PolicyComparisonModel(ForwardModel):
         b_lo, b_hi, b_acc = rates(baseline)
         c_lo, c_hi, c_acc = rates(candidate)
         priced = attempt_cost is not None
+        # With no baseline harm, a tie gives zero reduction and any harm gives -inf.
         red_obs = (0.0 if c_lo == 0 else -math.inf) if b_lo == 0 else 1 - c_lo / b_lo
         red_up = (0.0 if c_hi == 0 else -math.inf) if b_hi == 0 else 1 - c_hi / b_hi
         red_lf = (0.0 if c_hi == 0 else -math.inf) if b_lo == 0 else 1 - c_hi / b_lo

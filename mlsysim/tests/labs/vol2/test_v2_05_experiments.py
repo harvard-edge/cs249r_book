@@ -312,3 +312,41 @@ def test_capacity_and_pipeline_dimensions_match_fleet():
         assert cap_plan.feasible
         pipe_dims = get_pipeline_dimensions(scenario.fleet)
         assert pipe_dims["tp_size"] * pipe_dims["pp_size"] * pipe_dims["dp_size"] == scenario.fleet.total_accelerators
+
+
+def test_full_checkpointing_trades_a_forward_pass_for_memory():
+    fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 1})
+    plain, full = (
+        parallel_layout(
+            Models.Language.GPT2, fleet, global_batch=32, seq_len=1024, dp_size=1, tp_size=1, pp_size=8,
+            microbatch_count=8, activation_checkpointing=strategy,
+        )
+        for strategy in ("none", "full")
+    )
+    assert full.memory.total < plain.memory.total
+    assert (full.step_time / plain.step_time).m_as("") == pytest.approx(4 / 3, rel=1e-3)
+
+
+def test_uneven_microbatches_retain_only_real_samples():
+    fleet = Systems.Clusters.Lab_64_H100.model_copy(update={"count": 1})
+    plan = training_memory_plan(
+        Models.Language.GPT2, fleet, global_batch=5, seq_len=2048, pp_size=4, microbatch_count=4,
+        activation_checkpointing="full",
+    )
+    # Five sequences, 12 layers a stage, 2048 tokens of 1600 two-byte values.
+    assert plan.activations.m_as("byte") == pytest.approx(5 * 12 * 2048 * 1600 * 2)
+    assert (plan.retained_microbatches, plan.microbatch_size) == (4, 2)
+
+
+def test_layout_helpers_on_three_nodes():
+    fleet = Systems.Clusters.Research_256.model_copy(update={"count": 3})
+    layout = parallel_layout(
+        Models.Language.BERT_Base, fleet, global_batch=16, seq_len=128, dp_size=4, tp_size=6, pp_size=1,
+        microbatch_count=1,
+    )
+    # Three nodes of eight hold three whole groups of six. The fourth group spans them.
+    assert layout.tensor_parallel_tier == "inter-node"
+    with pytest.raises(ValueError, match="multiple of 16"):
+        get_parallel_layout_specs(fleet)
+    with pytest.raises(ValueError, match="need 64 accelerators"):
+        get_pipeline_dimensions(fleet)

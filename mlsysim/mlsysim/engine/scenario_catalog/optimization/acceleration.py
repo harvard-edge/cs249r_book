@@ -11,7 +11,7 @@ from ....core.units import BYTES_INT8 as _BYTES_INT8
 from ... import scenario_types as _st
 
 
-# --- Hardware acceleration: reuse, rooflines, and limits on one accelerator (added 2026-10-20) ---
+# --- Hardware acceleration: reuse, rooflines, and limits on one accelerator ---
 H100OverReferenceCpu = _st.PeakRatioRangeScenario(
     name="H100 dense FP16 peak against a 1 to 2 TFLOP/s reference CPU",
     description="The reference CPU's registry peak is the low end of the range.",
@@ -243,7 +243,7 @@ DenseParametersVsBandwidthSince2014 = _st.ParameterBandwidthGrowthScenario(
         _Hardware.Cloud.TPUv6,
         _Hardware.Cloud.MI325X,
         _Hardware.Cloud.B200,
-        _Hardware.Cloud.TPUv7,  # added 2026-11-20: 2025 points (Ironwood, Blackwell Ultra)
+        _Hardware.Cloud.TPUv7,  # 2025 points (Ironwood, Blackwell Ultra)
         _Hardware.Cloud.B300,
     ],
     dense_models=[

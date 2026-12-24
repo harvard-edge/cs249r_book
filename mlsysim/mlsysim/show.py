@@ -17,6 +17,8 @@ Usage in tutorials:
            ["H100",  6.1, 0.42]])
 """
 
+import math
+
 from .core.units import ureg
 
 
@@ -25,6 +27,8 @@ def _format_value(v):
     if isinstance(v, ureg.Quantity):
         mag = v.magnitude
         unit_str = f"{v.units:~P}"
+        if not isinstance(mag, (int, float)) or not math.isfinite(mag):
+            return f"{mag} {unit_str}"
         # Choose precision based on magnitude
         if mag == int(mag) and abs(mag) >= 1:
             num = f"{int(mag):,}"
@@ -38,6 +42,8 @@ def _format_value(v):
             num = f"{mag:.2e}"
         return f"{num} {unit_str}"
     if isinstance(v, float):
+        if 0 < abs(v) < 0.001:
+            return f"{v:.2e}"
         if abs(v) >= 1e6:
             return f"{v:,.0f}"
         if abs(v) >= 100:

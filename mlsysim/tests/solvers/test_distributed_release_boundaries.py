@@ -209,7 +209,10 @@ def test_shared_moe_attention_adapters_keep_their_bytes_on_expert_ranks(ep, tp, 
     gradient = Q_(local_adapters * 2, "byte")
     adam = Q_(local_adapters * 12, "byte")
     bw = fleet.fabric.bandwidth / fleet.fabric.oversubscription_ratio
-    assert full.dp_communication_latency.m_as("s") == pytest.approx((gradient / bw + 2 * fleet.fabric.latency).m_as("s"))
+    # Two replicas of ep ranks each hold a copy of the adapters, one rank per node.
+    copies = 2 * ep
+    ring = gradient * 2 * (copies - 1) / copies / bw + 2 * (copies - 1) * fleet.fabric.latency
+    assert full.dp_communication_latency.m_as("s") == pytest.approx(ring.m_as("s"))
     # Two DP ranks. ZeRO-1 halves Adam state; ZeRO-2 also halves gradients
     # and their staging buffer with every other memory component fixed.
     assert (full.node_profile.memory_footprint - zero1.node_profile.memory_footprint).m_as("byte") == pytest.approx(adam.m_as("byte") / 2)
@@ -312,3 +315,13 @@ def test_diffusion_training_evaluates_one_noise_level_and_inference_runs_the_sch
             for profile, ranks in ((single, 1), (replica, 2)):
                 work = (profile.latency_compute * profile.peak_flops_actual * ranks).m_as("flop")
                 assert work == pytest.approx(batch * passes * per_step)
+
+
+def test_hierarchical_allreduce_needs_two_gpus():
+    from mlsysim import Q_
+    from mlsysim.solvers import HierarchicalAllReduceModel
+
+    with pytest.raises(ValueError, match="at least two GPUs"):
+        HierarchicalAllReduceModel().solve(
+            Q_("1 MB"), 1, 1, Q_("10 GB/s"), Q_("1 GB/s"), Q_("1 us")
+        )

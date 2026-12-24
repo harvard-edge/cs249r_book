@@ -1,3 +1,11 @@
+"""How long a batch takes on one accelerator and what limits its speed.
+
+Start with Engine.solve. It counts the arithmetic and the bytes that must move,
+then times each at the rate the device can sustain under the chosen assumptions.
+Read PerformanceProfile.feasible first. A time can appear even when the weights
+do not fit. Use Engine.sweep to compare inference batches, devices, and formats.
+"""
+
 import math
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, field_validator
@@ -16,8 +24,53 @@ __all__ = ["PerformanceProfile", "Engine"]
 
 
 def _training_pass_policy(activation_recomputation: bool) -> tuple[int, str]:
-    """Executed forward-equivalent passes and the corresponding saved activations."""
+    """Executed forward-equivalent passes and the activation recomputation policy."""
     return (4, "full") if activation_recomputation else (3, "none")
+
+
+# Adapter rank for Transformers, matching TransformerWorkload.training_memory's default.
+_LORA_RANK = 16
+
+
+def _lora_adapter_fraction(model, tp_size=1, pp_size=1, ep_size=1):
+    """Adapter parameters on each device as a fraction of its base weights."""
+    if isinstance(model, TransformerWorkload):
+        return model._lora_trainable_fraction(_LORA_RANK, tp_size, pp_size, ep_size)
+    return 0.01  # assumed: other models have no adapter geometry to count
+
+
+_NO_ACTIVATION_ESTIMATE = (
+    "Memory counts training state only: this kind of model has no estimate for saved activations."
+)
+
+
+def _weight_count(model, weight_bytes, bytes_per_param):
+    """Trainable values in a model. A recommender declares its table entries, not parameters."""
+    for declared in (model.parameters, model.embedding_entries):
+        if declared is not None:
+            return declared.m_as(ureg.count)
+    return (weight_bytes / bytes_per_param).m_as("dimensionless")
+
+
+def _fallback_training_state(weight_bytes, weight_count, *, is_lora, zero_stage, dp_size):
+    """Frozen and trained bytes on one rank, for models with no memory model of their own.
+
+    ZeRO splits the optimizer state across data-parallel ranks at stage 1, the gradients
+    as well at stage 2, and the weights as well at stage 3. Saved activations are not counted.
+    """
+    if is_lora:
+        frozen = weight_bytes
+        weights = gradients = weight_bytes * _lora_adapter_fraction(None)
+        optimizer = weight_bytes * 0.1 - weights - gradients  # 10% allowed for all adapter state
+    else:
+        frozen = weight_bytes * 0
+        weights = gradients = weight_bytes
+        # Adam keeps full-precision master weights and two moments.
+        optimizer = weight_count * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
+    optimizer = optimizer / (dp_size if zero_stage >= 1 else 1)
+    gradients = gradients / (dp_size if zero_stage >= 2 else 1)
+    kept = dp_size if zero_stage >= 3 else 1
+    return frozen / kept, weights / kept + gradients + optimizer
 
 
 def _training_work_per_sample(model, reference_ops, seq_len, include_attention_flops):
@@ -44,7 +97,8 @@ class PerformanceProfile(BaseModel):
     """
     model_config = ConfigDict(arbitrary_types_allowed=True)
     latency: Quantity
-    """Milliseconds for the batch, including the larger of compute and memory time plus dispatch and layer overhead."""
+    """Milliseconds for the batch, including the larger of compute and memory time plus dispatch
+    and layer overhead."""
     latency_compute: Quantity
     """Milliseconds of batch arithmetic at the efficiency-adjusted compute ceiling."""
     latency_memory: Quantity
@@ -52,38 +106,45 @@ class PerformanceProfile(BaseModel):
     latency_overhead: Quantity
     """Milliseconds of device dispatch and framework layer overhead for the batch."""
     throughput: Quantity
-    """Samples per second, computed as batch size divided by batch latency. A training sample is one sequence for sequence models."""
+    """Samples per second, computed as batch size divided by batch latency. A training sample is
+    one sequence for sequence models."""
     bottleneck: str
-    """Larger of the compute and memory bounds. See overhead_dominated for the separate dispatch and layer costs."""
+    """Larger of the compute and memory bounds. See overhead_dominated for the separate dispatch
+    and layer costs."""
     arithmetic_intensity: Quantity
     """Batch FLOPs divided by modeled memory traffic in bytes, in FLOP/byte."""
     energy: Quantity = Field(description="Modeled batch joules, or a NaN joule quantity when unestimated.")
-    """Joules over the full batch latency, summed across accelerators in a model-parallel replica. The magnitude is NaN when device power is unavailable."""
+    """Joules over the full batch latency, summed across accelerators in a model-parallel replica.
+    The magnitude is NaN when device power is unavailable."""
     memory_footprint: Quantity
-    """Resident storage in bytes on one accelerator. Inference counts weights. Training adds the state modeled for the workload."""
+    """Resident bytes on one accelerator. Inference counts weights. Training uses the workload’s
+    training_memory method when available. The fallback omits saved activations, so a larger
+    batch can appear to fit even when those activations would fill the device."""
     peak_flops_actual: Quantity
     """Compute ceiling in FLOP/s after applying the selected precision and assumed efficiency."""
     peak_bw_actual: Quantity
-    """Bandwidth in bytes/s used for this batch, including the effective rate across memory tiers when offloading."""
+    """Bandwidth in bytes/s used for this batch, including the effective rate across memory tiers
+    when offloading."""
     mfu: float # Model FLOPs Utilization
-    """Fraction of peak FLOP/s used by the model’s required work over batch latency. Excludes recomputation."""
+    """Fraction of peak FLOP/s used by the model’s required work over batch latency. Excludes
+    recomputation."""
     hfu: float # Hardware FLOPs Utilization
     """Fraction of peak FLOP/s used by all modeled batch work, including recomputation."""
     feasible: bool
-    """True when the modeled footprint fits device memory. When false, returned timings assume host offload, except on an execute-in-place MCU, which has no host tier and keeps its on-chip timing. Inference omits KV and runtime workspaces."""
+    """True when the modeled footprint fits device memory. When false, returned timings assume
+    host offload, except on an execute-in-place MCU, which has no host tier and keeps its on-chip
+    timing. Inference omits KV and runtime workspaces."""
     constraint_trace: Optional[List[str]] = Field(
         default=None,
         description="A trace of physical constraints evaluated during the solve. If feasible=False, this explains why."
     )
     """Descriptions of the constraints and assumptions evaluated for this batch."""
-    # Offload fields — populated when model spills beyond HBM to host memory
     offload_spill_bytes: Optional[Quantity] = None
-    """Bytes of modeled footprint above device capacity, or None when the footprint fits or the device (an execute-in-place MCU) has no host tier to spill into."""
+    """Bytes of modeled footprint above device capacity, or None when the footprint fits or the
+    device (an execute-in-place MCU) has no host tier to spill into."""
     offload_effective_bw: Optional[Quantity] = None
-    """Effective bytes/s for batch traffic split across resident and spilled storage, or None when the footprint fits."""
-    # True when dispatch + framework layer tax exceeds both the compute and
-    # memory roofline terms; the bottleneck label reports the larger roofline
-    # ceiling, so small models at low batch can be overhead-bound in practice.
+    """Effective bytes/s across device and host memory. None means the footprint fits or the
+    device has no modeled host offload path."""
     overhead_dominated: bool = False
     """True when dispatch and framework overhead together exceed both roofline timing terms."""
 
@@ -180,26 +241,36 @@ class PerformanceProfile(BaseModel):
 
 
 class Engine:
-    """
-    The core analytical engine for single-node Roofline performance modeling.
+    """Batch latency, throughput, energy, and memory requirements on one accelerator.
 
-    Maps a (Workload, HardwareNode) pair to a PerformanceProfile by applying
-    the Roofline model: the workload is "lowered" into a hardware-agnostic
-    ComputationGraph, then bounded by the hardware's compute ceiling and
-    memory bandwidth ceiling.
+    **The question.** How much faster can the device process images if it takes
+    several at a time?
 
-    The Iron Law of ML Training
-    ---------------------------
-    Compute-dominated training time can be organized as:
+    **The tension.** Images in a batch share a read of the weights. Each image
+    still needs its own arithmetic and its own intermediate results, called
+    activations. Once arithmetic takes longer than memory transfers, sharing
+    the weight read saves little time.
 
-        Time = FLOPs / (N × Peak_FLOPS × MFU × η_scaling × Goodput)
+    **The method.** Divide operations by the assumed compute rate and bytes by
+    bandwidth. The roofline estimate lets the two run together, so the longer
+    time sets the limit. Dispatch and per-layer overhead come on top.
 
-    where N is device count, MFU is Model FLOPs Utilization, η_scaling is
-    scaling efficiency, and Goodput accounts for failures and checkpointing.
-    This accounting view requires mutually consistent definitions of the
-    efficiency factors. Engine.solve evaluates compute and memory bounds
-    on one device; DistributedModel adds fleet coordination terms. Neither
-    this expression nor a single efficiency factor replaces those bounds.
+    **A worked case.** ResNet50 inference on an H100 with the defaults.
+    All times are in milliseconds for the whole batch.
+
+    | Images | Arithmetic | Memory | Overhead | Batch time | Images per s |
+    |-------:|-----------:|-------:|---------:|-----------:|-------------:|
+    |      1 |      0.017 |  0.029 |    0.010 |      0.039 |       25,673 |
+    |     16 |      0.265 |  0.234 |    0.010 |      0.275 |       58,115 |
+    |     64 |      1.061 |  0.892 |    0.010 |      1.071 |       59,742 |
+
+    At batch 16 the arithmetic already takes longer. Moving to 64 buys little
+    extra throughput and makes each image wait for a much longer batch.
+
+    **What it leaves out.** Each layer may wait on a different resource.
+    Combining all the work before taking the longer time can hide those stalls.
+    Inference checks space for weights alone. Use ServingModel when the cache
+    of earlier tokens takes up a substantial share of memory.
 
     Source: Williams et al. (2009), "Roofline: An Insightful Visual
     Performance Model for Floating-Point Programs and Multicore Architectures."
@@ -213,7 +284,8 @@ class Engine:
               is_lora: bool = False, activation_recomputation: bool = False,
               activation_bytes_per_sample: Optional[Quantity] = None,
               layer_overhead_ms: float = cal.FRAMEWORK_LAYER_TAX_MS,
-              include_attention_flops: bool = False, use_flash_attention: bool = False) -> PerformanceProfile:
+              include_attention_flops: bool = False, use_flash_attention: bool = False,
+              microbatch_count: int = 1) -> PerformanceProfile:
         """Estimate one device's compute, memory, and capacity limits.
 
         Parameters
@@ -250,19 +322,23 @@ class Engine:
             state-space work and activation traffic, and Transformer activation
             storage. State-space capacity accounts only for model state.
         zero_stage : int, default: 0
-            ZeRO stage 0, 1, 2, or 3, passed to Transformer training memory.
+            ZeRO stage 0, 1, 2, or 3. Splits training state across data-parallel ranks.
         dp_size : int, default: 1
             Positive data-parallel count used for ZeRO state sharding. Does
             not add distributed execution or communication to this solver.
         is_lora : bool, default: False
             Use the training-memory adapter approximation. The generic
-            non-Transformer fallback uses a separate 1.1-times-weights heuristic.
+            non-Transformer fallback takes adapters as 1% of the weights, and allows 10% of
+            the weight bytes for adapters, their gradients, and optimizer state.
             On an execute-in-place MCU the frozen base weights (this rank's
             shard under ZeRO-3) are checked against flash and the mutable
             state the step writes against SRAM, each reported separately.
         activation_recomputation : bool, default: False
-            Recompute a forward pass during training: four rather than three
-            forward-equivalent work units, paired with full activation recompute.
+            Count one forward pass and approximate backpropagation as two more,
+            one for input gradients and one for weight gradients. Enable recomputation
+            to rebuild discarded activations with another forward pass.
+            Models other than Transformers have no estimate for saved activations, so
+            their footprint is training state alone and the trace says so.
         activation_bytes_per_sample : Quantity, optional
             Explicit per-sample forward activation read+write bytes, overriding
             ``model.activation_traffic_bytes``. Scaled by pass count in training.
@@ -281,6 +357,10 @@ class Engine:
             Use tiled attention's saved activation footprint during Transformer training.
             Both kernels use the same residual-stream traffic floor and pass count.
             Timing excludes dense attention spills and kernel-internal softmax replay.
+        microbatch_count : int, default: 1
+            Training only. Pieces the batch is split into and run one after another. Each
+            piece that holds a sample reads the weights again. The memory footprint and
+            layer overhead still describe the whole batch run at once.
 
         Returns
         -------
@@ -298,24 +378,32 @@ class Engine:
 
         Notes
         -----
-        Equation: ``T = max(F_batch / (eta * F_peak), T_mem) + T_dispatch + L * T_layer * ops_multiplier``.
-        Total traffic is ``M_traffic = W + B * A_sample``, where ``A_sample`` comes
+        Equation: ``T = max(T_compute, T_mem) + T_dispatch + L * T_layer * ops_multiplier``.
+        Here ``T_compute = F_batch / (eta * F_peak)``.
+        Total traffic is ``M_traffic = W * weight_passes + B * A_sample``, where ``A_sample`` comes
         from ``model.activation_traffic_bytes`` (or ``activation_bytes_per_sample``).
-        When ``M_footprint <= M_cap``, ``T_mem = M_traffic / BW``. When ``M_footprint > M_cap``,
+        Inference reads weights once per graph weight pass. Training reads the weights, and any
+        LoRA adapters, once per nonempty microbatch.
+        Without host offload, ``T_mem = M_traffic / BW``. With host offload, the
         resident fraction ``f_res = M_cap / M_footprint`` uses HBM bandwidth and
         spilled fraction ``1 - f_res`` uses ``min(BW_HBM, BW_PCIe)``, giving
-        ``T_mem = M_traffic * (f_res / BW_HBM + (1 - f_res) / BW_offload)``.
+        ``T_mem = M_traffic * (f_res / BW_HBM + (1 - f_res) / BW_offload)``. This splits traffic
+        in proportion to storage and adds transfer times. It can overstate the delay if
+        frequently read weights stay local or the transfers overlap.
 
         Assumptions: architecture-derived activation traffic follows
         ``Workload.activation_traffic_bytes`` (feature-map read+write for CNNs,
         residual-stream sublayer traffic for Transformers/SSMs). For mixture-of-experts
         workloads, W includes all resident experts. A routed step that fetches
         only its selected experts can transfer fewer bytes. Compute and memory
-        bounds overlap ideally. Power is TDP times an idle-plus-HFU model with
-        fractions in ``engine.calibration``. Missing TDP yields a NaN joule
-        quantity in Python and null in the serialized energy field.
+        bounds overlap ideally. Average power is TDP times ``idle_fraction + dynamic_fraction *
+        HFU``, with fractions from ``engine.calibration``. The device draws idle power even
+        while arithmetic units wait for data. Multiply watts by batch time in seconds to get
+        joules. Missing TDP yields a NaN joule quantity in Python and null in serialized output.
 
-        Excludes: KV-cache capacity, attention-context work in generic inference,
+        Excludes: gradient and optimizer-state memory traffic in training (see
+        ``physics.calc_update_step_traffic``), which can make a small-batch step
+        memory-bound; KV-cache capacity, attention-context work in generic inference,
         allocator reserve, kernel workspaces, queueing, serving concurrency,
         and communication between devices. Feasibility is a footprint check,
         not a deployment guarantee. The bottleneck label compares compute and
@@ -336,11 +424,14 @@ class Engine:
         >>> result.latency >= max(result.latency_compute, result.latency_memory)
         True
         """
-        # 0. Input validation
+        for name, value, example in (("model", model, "Models.Vision.ResNet50"), ("hardware", hardware, "Hardware.Cloud.H100")):
+            if isinstance(value, str):
+                raise TypeError(f"{name} must be a registry entry such as {example}, not the string {value!r}")
         validate_range(efficiency, 1e-9, 1.0, "efficiency")  # >0 to prevent division by zero
         validate_count(batch_size, "batch_size")
         validate_count(seq_len, "seq_len")
         validate_count(dp_size, "dp_size")
+        validate_count(microbatch_count, "microbatch_count")
         validate_zero_stage(zero_stage)
         validate_nonnegative(layer_overhead_ms, "layer_overhead_ms")
         validate_nonnegative(hardware.memory.capacity, "memory capacity")
@@ -351,17 +442,16 @@ class Engine:
             )
             validate_nonnegative(activation_bytes_per_sample.to("byte").magnitude, "activation_bytes_per_sample")
 
-        # 1. Canonicalize precision and map it to bytes per parameter. Unknown
+        # Canonicalize precision and map it to bytes per parameter. Unknown
         # precision names fail here instead of falling back to FP16 storage.
         precision, bpp = resolve_precision(precision)
 
-        # 2. Resolve peak FLOPS for the requested precision
         peak_flops = hardware.peak_for_precision(
             precision, warn_on_fallback=precision not in ("fp16", "bf16") and bool(hardware.compute.precision_flops)
         )
 
-        # 3. Lower the workload to a ComputationGraph
         graph = model.lower(bpp)
+        weight_bytes = model._training_bytes(bpp) if is_training else graph.weight_bytes
         # Sequence training batches contain complete sequences. Other graphs
         # (for example, a CNN image) already represent one complete sample.
         if is_training:
@@ -371,14 +461,12 @@ class Engine:
         else:
             sample_ops = graph.total_ops
 
-        # 4. Resolve memory footprint and FLOPs based on training vs inference
         if is_training:
-            # Training is roughly 3x FLOPs of inference (1 forward, 2 backward passes)
-            # With activation recomputation, it adds another forward pass (+33% total training ops) -> 4x base ops
+            # Backpropagation computes gradients for both inputs and weights.
+            # Rebuilding discarded activations costs another forward pass.
             ops_multiplier, strategy = _training_pass_policy(activation_recomputation)
             base_ops = sample_ops * ops_multiplier
             
-            # Calculate training memory footprint
             if hasattr(model, 'training_memory'):
                 memory_kwargs = dict(
                     batch_size=batch_size, seq_len=seq_len, precision=precision,
@@ -390,32 +478,20 @@ class Engine:
                     # Local to this rank: ZeRO-3 shards the frozen base too.
                     frozen_bytes, mutable_bytes = model.training_memory_pools(**memory_kwargs)
             else:
-                # Fallback for non-Transformer workloads (no training_memory
-                # method): weights + gradients (same width) + Adam
-                # mixed-precision optimizer state (FP32 master + moments =
-                # 12 B/param, cal.TRAINING_OPTIMIZER_BYTES_ADAM). The old 3x
-                # weight-bytes heuristic understated Adam accounting ~2.7x
-                # at fp16. (Activations still excluded, as documented.)
-                if is_lora:
-                    memory_footprint = graph.weight_bytes * 1.1
-                    # The heuristic keeps the base weights frozen and charges
-                    # the extra 10% to adapter state the step writes.
-                    frozen_bytes = graph.weight_bytes
-                    mutable_bytes = memory_footprint - frozen_bytes
-                else:
-                    n_params = (graph.weight_bytes / bpp).to_base_units()
-                    opt_state = n_params * Q_(cal.TRAINING_OPTIMIZER_BYTES_ADAM, "byte")
-                    memory_footprint = graph.weight_bytes * 2 + opt_state
+                frozen_bytes, mutable_bytes = _fallback_training_state(
+                    weight_bytes, _weight_count(model, weight_bytes, bpp),
+                    is_lora=is_lora, zero_stage=zero_stage, dp_size=dp_size,
+                )
+                memory_footprint = frozen_bytes + mutable_bytes
         else:
             ops_multiplier = 1
             base_ops = graph.total_ops
-            memory_footprint = graph.weight_bytes
+            memory_footprint = weight_bytes
 
-        # 5. Feasibility check — does the model fit in memory?
         footprint_bytes = _storage_bytes(memory_footprint)
         # On an execute-in-place MCU, capacity is the flash that holds the
         # weights; gradients and optimizer state are written every step and
-        # must fit the working SRAM instead (2026-12-17, WP1 audit finding 3).
+        # must fit the working SRAM instead.
         mem = hardware.memory
         holds_model_in_flash = (
             mem.flash_capacity is not None and mem.sram_capacity is not None
@@ -426,14 +502,11 @@ class Engine:
         offload_spill = None
         offload_bw = None
         constraint_trace = []
+        if is_training and not hasattr(model, "training_memory"):
+            constraint_trace.append(_NO_ACTIVATION_ESTIMATE)
         if is_training and holds_model_in_flash and is_lora:
-            # LoRA freezes the base weights, so they stay in flash; only the
-            # mutable state (adapter weights, gradients, optimizer state and
-            # activations) is written each step and needs SRAM. Each pool is
-            # local to this rank and is compared with its own capacity
-            # (2026-12-18, Codex final audit finding 7). Full training
-            # rewrites every weight, so it keeps the whole footprint in SRAM
-            # (2026-12-17, Codex WP3 audit B03).
+            # Frozen weights can stay in flash. Spare flash cannot hold the
+            # changing adapter state when working SRAM runs out.
             pools = (
                 ("frozen base weights", frozen_bytes, "flash", mem.flash_capacity),
                 ("mutable LoRA state", mutable_bytes, "SRAM", mem.sram_capacity),
@@ -478,18 +551,16 @@ class Engine:
                     available_bytes=available_capacity,
                 )
 
-        # 6. Roofline bottleneck analysis
         effective_flops = peak_flops * efficiency
         batch_ops = base_ops * batch_size
 
-        # Guard against zero ops
         if batch_ops.magnitude == 0:
             compute_time = Q_("0 ms")
         else:
             compute_time = (batch_ops / effective_flops).to("ms")
 
-        # Memory traffic for batched workloads: weights are loaded once from HBM,
-        # while architecture-derived activation read/write traffic scales with batch_size.
+        # Weight traffic grows with the number of passes through the model, and activation
+        # traffic grows with the number of samples.
         if activation_bytes_per_sample is not None:
             per_sample_activation_bytes = activation_bytes_per_sample.to(ureg.byte) * ops_multiplier
         elif is_training:
@@ -504,7 +575,13 @@ class Engine:
                     "Supply activation_bytes_per_sample to include this traffic."
                 )
         activation_bytes = per_sample_activation_bytes * batch_size
-        actual_memory_traffic = graph.weight_bytes + activation_bytes
+        # One training step runs the network at one noise level, so only inference repeats the read.
+        # Training repeats it for each microbatch that holds a sample.
+        weight_passes = min(batch_size, microbatch_count) if is_training else graph.weight_passes
+        weights_read = weight_bytes
+        if is_training and is_lora:
+            weights_read = weights_read * (1 + _lora_adapter_fraction(model))
+        actual_memory_traffic = weights_read * weight_passes + activation_bytes
 
         # An execute-in-place MCU has no host tier behind its flash and SRAM,
         # so an infeasible step there gets no PCIe spill estimate; its timing
@@ -542,7 +619,7 @@ class Engine:
         else:
             if (hardware.memory.sram_capacity is not None
                     and hardware.memory.sram_bandwidth is not None
-                    and _storage_bytes(graph.weight_bytes) <= _storage_bytes(hardware.memory.sram_capacity)):
+                    and _storage_bytes(weight_bytes) <= _storage_bytes(hardware.memory.sram_capacity)):
                 effective_bw = hardware.memory.sram_bandwidth
             elif hardware.memory.flash_bandwidth is not None:
                 effective_bw = hardware.memory.flash_bandwidth
@@ -558,45 +635,39 @@ class Engine:
         )
         bottleneck = roofline["bottleneck"]
 
-        # 6. Latency = max(compute, memory) + dispatch overhead + layer tax
+        # Latency = max(compute, memory) + dispatch overhead + layer tax
         dispatch_tax = hardware.dispatch_tax
         num_layers = getattr(model, 'layers', 1) or 1
         layer_tax = Q_(num_layers * layer_overhead_ms * ops_multiplier, "ms")
         
         latency = max(compute_time.to("ms").magnitude, memory_time.to("ms").magnitude) * ureg.ms + dispatch_tax + layer_tax
 
-        # 7. Throughput
         if latency.magnitude > 0:
             throughput = Q_(batch_size / latency.to("s").magnitude, "1/s")
         else:
             throughput = Q_(0, "1/s")
 
-        # 8-9. MFU, HFU, and Energy (energy depends on utilization, so compute MFU/HFU first)
-        # MFU = model FLOPs / (step_time × peak): only the FLOPs the model
-        # requires (1 fwd + 2 bwd for training), EXCLUDING recomputation.
-        # HFU = hardware FLOPs / (step_time × peak): what the silicon actually
-        # executed, INCLUDING the recompute forward pass. Without activation
-        # recomputation the two are identical by definition.
+        # MFU counts work the model requires. HFU also counts work repeated
+        # to rebuild activations. Both divide by peak FLOP/s times batch time.
         # Source: Chowdhery et al. (2022), "PaLM", Appendix B;
         #         Korthikanti et al. (2022), "Reducing Activation Recomputation".
-        # IMPORTANT: Use Pint unit-aware division to handle TFLOPS/s vs flop correctly.
         latency_s = latency.to("s")
         model_ops = sample_ops * (3 if is_training else 1) * batch_size
         if latency_s.magnitude > 0 and peak_flops.magnitude > 0:
             mfu = ((model_ops / latency_s).to(peak_flops.units) / peak_flops).to_base_units().magnitude
-            mfu = max(0.0, min(mfu, 1.0))  # Clamp to [0, 1]
+            mfu = max(0.0, min(mfu, 1.0))
             # batch_ops carries the 4x multiplier when recomputation is on,
             # so hfu/mfu = 4/3 under recompute and hfu == mfu otherwise.
             hfu = ((batch_ops / latency_s).to(peak_flops.units) / peak_flops).to_base_units().magnitude
-            hfu = max(0.0, min(hfu, 1.0))  # Clamp to [0, 1]
+            hfu = max(0.0, min(hfu, 1.0))
         else:
             mfu = 0.0
             hfu = 0.0
 
         # Energy estimate (energy-proportional model)
         # Consistent with SustainabilityModel: 30% idle + 70% * utilization.
-        # Utilization is HFU (the silicon's actual busy fraction, including
-        # recompute work); identical to MFU when recomputation is off.
+        # HFU measures the share of peak arithmetic throughput, including
+        # recomputation. HFU equals MFU when recomputation is off.
         # Source: Barroso & Hölzle (2007), "The Case for Energy-Proportional Computing"
         if hardware.tdp is not None:
             validate_nonnegative(hardware.tdp, "tdp")
@@ -651,7 +722,7 @@ class Engine:
         Returns
         -------
         list of dict
-            One entry per capacity-feasible combination, containing hardware
+            One entry per supported, capacity-feasible combination, containing hardware
             name, batch_size, precision, and a PerformanceProfile with units.
             Capacity failures are omitted rather than returned as failed rows.
 
@@ -662,12 +733,14 @@ class Engine:
         Notes
         -----
         Equation: results = [solve(model, h, b, p) for h, b, p in
-        hardware_list x batch_sizes x precisions if the footprint fits]. The
+        hardware_list x batch_sizes x precisions if the format passes the device filter
+        and the footprint fits]. The
         latency and energy equations are those of Engine.solve.
 
         Assumptions: every point uses generic inference and the same efficiency;
-        input order determines result order. OOMError alone is caught; invalid
-        parameters and other errors still propagate.
+        input order determines result order. A device with a precision list skips
+        formats absent from that list before validation. For calls that reach solve, the sweep
+        catches only OOMError. Other exceptions propagate.
 
         Excludes: training configuration sweeps, optimization, queueing, measured
         hardware execution, and a record of omitted infeasible configurations.
@@ -710,6 +783,5 @@ class Engine:
                             "profile": profile,
                         })
                     except OOMError:
-                        # Skip infeasible configurations (model doesn't fit in memory)
                         pass
         return results

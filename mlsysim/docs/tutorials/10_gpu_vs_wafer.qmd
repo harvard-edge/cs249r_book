@@ -1,6 +1,6 @@
 ---
 title: "GPU vs. Wafer-Scale"
-subtitle: "Cerebras eliminates the memory wall, then hits a completely different one."
+subtitle: "Keeping activations on the wafer moves the bottleneck to the link that feeds it weights."
 description: "Compare conventional GPU inference to Cerebras weight-streaming silicon. The binding constraint shifts from HBM bandwidth to injection bandwidth: a qualitative regime change, not only a quantitative improvement."
 categories: ["analysis", "advanced"]
 ---
@@ -33,16 +33,16 @@ _ws_sram_gib = _ws_hw.memory.capacity.to("GiB").magnitude
 _ws_sram_gb = _ws_hw.memory.capacity.to("GB").magnitude
 _ws_sram_bw_pbs = _ws_hw.memory.bandwidth.to("PB/s").magnitude
 _ws_flops_pflops = _ws_hw.compute.peak_flops.to("PFLOPs/s").magnitude
-_ws_inject_bw_tbs = _ws_hw.interconnect.bandwidth.to("TB/s").magnitude
+_ws_inject_bw_gbs = _ws_hw.interconnect.bandwidth.to("GB/s").magnitude
 
 _gpu_solver = SingleNodeModel()
 _ws_solver = WeightStreamingModel()
 _sens_solver = SensitivitySolver()
 
 _gpu_result = _gpu_solver.solve(model=_model, hardware=_gpu_hw, batch_size=1, precision="fp16")
-_ws_result = _ws_solver.solve(model=_model, hardware=_ws_hw, seq_len=2048, batch_size=1, precision="fp16")
-_ws_b4 = _ws_solver.solve(model=_model, hardware=_ws_hw, seq_len=2048, batch_size=4, precision="fp16")
-_ws_b8 = _ws_solver.solve(model=_model, hardware=_ws_hw, seq_len=2048, batch_size=8, precision="fp16")
+_ws_result = _ws_solver.solve(model=_model, hardware=_ws_hw, seq_len=2048, batch_size=1, precision="fp16", compute_precision="fp16_sparse")
+_ws_b4 = _ws_solver.solve(model=_model, hardware=_ws_hw, seq_len=2048, batch_size=4, precision="fp16", compute_precision="fp16_sparse")
+_ws_b8 = _ws_solver.solve(model=_model, hardware=_ws_hw, seq_len=2048, batch_size=8, precision="fp16", compute_precision="fp16_sparse")
 
 _gpu_lat_ms = _gpu_result.latency.to("ms").magnitude
 _gpu_ai = _gpu_result.arithmetic_intensity.to("flop/byte").magnitude
@@ -61,7 +61,7 @@ A fundamentally different architecture can change *which* wall binds. GPUs are
 **weight-stationary**: weights live in HBM (`{python} f"{_gpu_cap_gib:.0f} GiB"` at `{python} f"{_gpu_bw_tbs:.2f} TB/s"` on `{python} _gpu_hw.name`), and the bottleneck is HBM capacity and bandwidth.
 The `{python} _ws_hw.name` takes the opposite approach: it is **activation-stationary**,
 holding activations on `{python} f"{_ws_sram_gib:.0f} GiB"` of on-wafer SRAM (`{python} f"{_ws_sram_bw_pbs:.0f} PB/s"`) and streaming weights from external
-MemoryX nodes (`{python} f"{_ws_inject_bw_tbs:.1f} TB/s"`). Does this eliminate the memory wall, or does it move the wall somewhere else?
+MemoryX nodes (`{python} f"{_ws_inject_bw_gbs:.0f} GB/s"`). Does this eliminate the memory wall, or does it move the wall somewhere else?
 
 ::: {.callout-note}
 ## Prerequisites
@@ -97,7 +97,7 @@ Bottleneck: HBM capacity and bandwidth.
 **Cerebras WSE-3 (activation-stationary):** Activations and KV-cache live on the `{python} f"{_ws_sram_gib:.0f} GiB"`
 of on-wafer SRAM. However, `{python} f"{_ws_sram_gib:.0f} GiB"` cannot hold a `{python} f"{_weights_gb:.0f} GB"` model (`{python} _model.name` at FP16), so weights must stream in
 layer-by-layer from external **MemoryX nodes**, dedicated memory boxes connected to the
-wafer via the `{python} _ws_hw.interconnect.name` interconnect (`{python} f"{_ws_inject_bw_tbs:.1f} TB/s"`). Bottleneck: injection bandwidth from MemoryX.
+wafer via the `{python} _ws_hw.interconnect.name` interconnect (`{python} f"{_ws_inject_bw_gbs:.0f} GB/s"`). Bottleneck: injection bandwidth from MemoryX.
 
 Same model, same math, completely different performance physics.
 :::
@@ -144,14 +144,14 @@ info("GPU Baseline",
 ```
 
 At batch size 1, `{python} _model.name` performs 2 FLOPs per parameter per token and must stream `{python} f"{_params_b:.0f}B"`
-parameters (`{python} f"{_weights_gb:.0f} GB"` at FP16). Its arithmetic intensity is `{python} f"{_gpu_ai:.2f} FLOP/byte"`, far below the `{python} _gpu_hw.name` ridge point of `{python} f"{_gpu_ridge:.1f} FLOP/byte"`. Because `{python} f"{_weights_gb:.0f} GB"` exceeds a single `{python} _gpu_hw.name`'s `{python} f"{_gpu_cap_gib:.0f} GiB"` HBM capacity, single-device execution spills over PCIe (`{python} f"{_gpu_result.offload_effective_bw.to('GB/s').magnitude:.0f} GB/s"`) for a latency of `{python} f"{_gpu_lat_ms:,.1f} ms"`, and even across a multi-GPU node where weights fit in `{python} f"{_gpu_bw_tbs:.2f} TB/s"` HBM, pure weight transfer requires `{python} f"{_gpu_hbm_only_ms:.1f} ms"` while the `{python} f"{_gpu_flops_tflops:.0f} TFLOP/s"` compute units take `{python} f"{_gpu_result.latency_compute.to('ms').magnitude:.2f} ms"`.
+parameters (`{python} f"{_weights_gb:.0f} GB"` at FP16). Its arithmetic intensity is `{python} f"{_gpu_ai:.2f} FLOP/byte"`, far below the `{python} _gpu_hw.name` ridge point of `{python} f"{_gpu_ridge:.1f} FLOP/byte"`. Because `{python} f"{_weights_gb:.0f} GB"` exceeds a single `{python} _gpu_hw.name`'s `{python} f"{_gpu_cap_gib:.0f} GiB"` HBM capacity, single-device execution spills over PCIe (`{python} f"{_gpu_result.offload_effective_bw.to('GB/s').magnitude:.0f} GB/s"`) for a latency of `{python} f"{_gpu_lat_ms:,.1f} ms"`, and even if one GPU could hold them all, reading the weights once at `{python} f"{_gpu_bw_tbs:.2f} TB/s"` would take `{python} f"{_gpu_hbm_only_ms:.1f} ms"` while the `{python} f"{_gpu_flops_tflops:.0f} TFLOP/s"` compute units take `{python} f"{_gpu_result.latency_compute.to('ms').magnitude:.2f} ms"`. Splitting the weights over eight such GPUs divides both times by eight, before any communication, and leaves the ratio between them unchanged.
 
 ---
 
 ## 3. Cerebras Path: Weight Streaming on WSE-3
 
 The next cell analyzes the same model on the `{python} _ws_hw.name`. Instead of loading weights from HBM,
-the WSE-3 streams them from MemoryX nodes over the `{python} f"{_ws_inject_bw_tbs:.1f} TB/s"` `{python} _ws_hw.interconnect.name` interconnect.
+the WSE-3 streams them from MemoryX nodes over the `{python} f"{_ws_inject_bw_gbs:.0f} GB/s"` `{python} _ws_hw.interconnect.name` interconnect.
 
 ```{python}
 ws_hw = mlsysim.Hardware.Cloud.Cerebras_CS3
@@ -159,7 +159,8 @@ ws_solver = WeightStreamingModel()
 
 ws_result = ws_solver.solve(
     model=model, hardware=ws_hw,
-    seq_len=2048, batch_size=1, precision="fp16"
+    seq_len=2048, batch_size=1, precision="fp16",
+        compute_precision="fp16_sparse",  # the only rate Cerebras publishes
 )
 
 info("Cerebras WSE-3",
@@ -174,7 +175,7 @@ info("Cerebras WSE-3",
 ```
 
 The WSE-3 reports two times per layer: how long the wafer takes to **compute** one layer
-(`{python} f"{_ws_layer_cmp_us:.2f} µs"` at `{python} f"{_ws_flops_pflops:.0f} PFLOP/s"`), and how long it takes to **inject** that layer's weights from MemoryX (`{python} f"{_ws_layer_inj_ms:.2f} ms"` at `{python} f"{_ws_inject_bw_tbs:.1f} TB/s"`). The bottleneck
+(`{python} f"{_ws_layer_cmp_us:.2f} µs"` at `{python} f"{_ws_flops_pflops:.0f} PFLOP/s"`), and how long it takes to **inject** that layer's weights from MemoryX (`{python} f"{_ws_layer_inj_ms:.2f} ms"` at `{python} f"{_ws_inject_bw_gbs:.0f} GB/s"`). The bottleneck
 is whichever is slower: at batch size 1, injection takes `{python} f"{(_ws_result.layer_injection_time / _ws_result.layer_compute_time).to('dimensionless').magnitude:,.0f}×"` longer than compute.
 
 ---
@@ -205,7 +206,7 @@ table(
 The GPU and WSE-3 hit **fundamentally different walls**:
 
 - **GPU (`{python} _gpu_hw.name`)**: Limited by HBM capacity (`{python} f"{_gpu_cap_gib:.0f} GiB"`) and HBM bandwidth (`{python} f"{_gpu_bw_tbs:.2f} TB/s"`)
-- **WSE-3 (`{python} _ws_hw.name`)**: Limited by MemoryX injection bandwidth (`{python} f"{_ws_inject_bw_tbs:.1f} TB/s"`, requiring `{python} f"{_ws_total_ms:.2f} ms"` across `{python} _layers` layers)
+- **WSE-3 (`{python} _ws_hw.name`)**: Limited by MemoryX injection bandwidth (`{python} f"{_ws_inject_bw_gbs:.0f} GB/s"`, requiring `{python} f"{_ws_total_ms:.2f} ms"` across `{python} _layers` layers)
 
 The optimization strategies therefore differ completely. On the GPU, optimization reduces
 the bytes loaded (quantization, smaller models, tensor parallelism). On the WSE-3, it overlaps injection with
@@ -217,7 +218,7 @@ compute by increasing batch size toward $B^* = `{python} f"{_ws_result.optimal_b
 **The binding constraint is not a property of the model but a property of the
 model-architecture pair.** GPUs are bound by HBM capacity and bandwidth (`{python} f"{_gpu_bw_tbs:.2f} TB/s"` on `{python} _gpu_hw.name`). `{python} _ws_hw.name` eliminates
 the HBM wall entirely (activations stay in `{python} f"{_ws_sram_gib:.0f} GiB"` of `{python} f"{_ws_sram_bw_pbs:.0f} PB/s"` on-wafer SRAM) and replaces it with an injection bandwidth
-wall (`{python} f"{_ws_inject_bw_tbs:.1f} TB/s"` from MemoryX). This is a **qualitative regime change**: the wall *shifted*, it did
+wall (`{python} f"{_ws_inject_bw_gbs:.0f} GB/s"` from MemoryX). This is a **qualitative regime change**: the wall *shifted*, it did
 not disappear. When evaluating any novel architecture, the question is not "is it faster?"
 but "which wall does it move, and what new wall does it create?"
 :::
@@ -235,7 +236,8 @@ rows = []
 for batch in [1, 2, 4, 8, 16, 32, 64, 128]:
     r = ws_solver.solve(
         model=model, hardware=ws_hw,
-        seq_len=2048, batch_size=batch, precision="fp16"
+        seq_len=2048, batch_size=batch, precision="fp16",
+        compute_precision="fp16_sparse",  # the only rate Cerebras publishes
     )
     rows.append([
         batch, r.bottleneck,

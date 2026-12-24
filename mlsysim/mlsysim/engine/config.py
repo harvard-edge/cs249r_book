@@ -1,5 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Dict, Any
+from ..core.units import resolve_precision
 from ..models.registry import Models
 from ..hardware.registry import Hardware
 
@@ -8,24 +9,24 @@ class SimulationConfig(BaseModel):
     Standard schema for an ML systems analytical modeling run.
     Can be loaded from YAML, JSON, or Python Dicts.
     """
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
 
     # Identifiers (can be names from registry or full objects)
     model: str = Field(description="Name of the model (e.g., 'GPT3', 'ResNet50')")
     hardware: str = Field(description="Name of the accelerator (e.g., 'A100', 'H100')")
     
     # Execution Parameters
-    batch_size: int = 1
+    batch_size: int = Field(default=1, ge=1)
     precision: str = "fp16"
-    efficiency: float = 0.5
+    efficiency: float = Field(default=0.5, gt=0, le=1)
     
     # Scale Parameters
-    fleet_size: int = 1
+    fleet_size: int = Field(default=1, ge=1)
     fabric: str = "100GbE"
     
     # Environment
     region: str = "US_Avg"
-    duration_days: float = 30.0
+    duration_days: float = Field(default=30.0, gt=0)
 
     @model_validator(mode='after')
     def validate_physical_feasibility(self) -> 'SimulationConfig':
@@ -65,6 +66,7 @@ class SimulationConfig(BaseModel):
         >>> config.validate_physical_feasibility() is config
         True
         """
+        resolve_precision(self.precision)  # raises on an unknown format
         if self.fleet_size > 1:
             return self
 

@@ -29,8 +29,8 @@ protects, not for the audit, review, or lab revision that prompted it.
 
 `solvers/test_golden_regressions.py` holds snapshots of current output. They
 detect change, not correctness; a known answer belongs in `test_known_answers.py`.
-`physics/test_audit_first_principles_and_units.py` still mixes several domains
-and should be split into the directories above.
+`physics/test_known_answers_<module>.py` and `solvers/test_known_answers_<module>.py`
+hold one hand-derived case per function; look there first for the tests of a module.
 
 `make test-smoke` and `make test-empirical` select the `smoke` and `empirical`
 markers. The default run, and every CI job, runs the whole tree. The MLSysIM

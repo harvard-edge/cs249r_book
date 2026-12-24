@@ -39,7 +39,15 @@ def test_version_comes_from_the_newest_tag(monkeypatch):
 
 def test_unreleased_volume_is_a_draft(monkeypatch):
     monkeypatch.setattr(we, "git", fake_git())
-    assert we.label(4, "") == "Draft"
+    assert we.draft_label('    doi: "v0.1.0-draft"\n') == "Draft 0.1.0, not yet released"
+    assert we.draft_label("") == "Draft, not yet released"
+    assert we.label(4, "") == we.draft_label((BOOKS / "vol4/index.qmd").read_text(encoding="utf-8"))
+
+
+def test_only_drafts_carry_the_notice():
+    day = date(2026, 12, 24)
+    assert we.DRAFT_NOTICE in we.render(4, "Draft 0.1.0, not yet released", day, "abc", press=False)
+    assert we.DRAFT_NOTICE not in we.render(1, "Version 0.8.4", day, "abc", press=False)
 
 
 def test_mit_press_file_loads_only_for_the_press_edition():

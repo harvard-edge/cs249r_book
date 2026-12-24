@@ -15,7 +15,7 @@ from ....core.units import BYTES_INT4 as _BYTES_INT4
 from ... import scenario_types as _st
 
 
-# --- KV cache management on one DGX H100 node (added 2026-10-20) ----------
+# --- KV cache management on one DGX H100 node ---
 RepairRequestZones = _st.RequestZonesScenario(
     name="Repair-agent request at revision r18, laid out in zones",
     description="A 32,768-token request: system prompt, tool schemas, and workspace form the "

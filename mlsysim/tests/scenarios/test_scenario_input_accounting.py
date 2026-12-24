@@ -87,7 +87,7 @@ def test_decode_batch_fits_its_own_step_time_but_not_a_smaller_budget(batch_size
     case = Scenarios.Gpt2XlChatDecodeBatchesH100
     t = case.step_time(batch_size).to(units)
     assert case.max_batch_within(t) == batch_size
-    assert case.max_batch_within(Q_(math.nextafter(t.magnitude, -math.inf), units)) == batch_size - 1
+    assert case.max_batch_within(Q_(math.nextafter(t.magnitude, -math.inf), units)) == max(0, batch_size - 1)
 
 
 @pytest.mark.parametrize("batch_size", [3, 6, 12])

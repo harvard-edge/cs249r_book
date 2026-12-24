@@ -7,7 +7,7 @@ from ....core.units import Q_
 from ... import scenario_types as _st
 
 
-# --- Agent evaluation (added 2026-10-20) ----------------------------------
+# --- Agent evaluation ---
 # What graded trials support about the repair agent's candidate_v2 against
 # baseline_v1, and the leaderboards and judges such claims rest on. Counts,
 # rates, and prices are teaching assumptions unless a Literature series

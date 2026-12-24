@@ -1,22 +1,17 @@
-"""YAML data-layer loader.
+"""How a YAML record becomes an attribute such as ``Hardware.Cloud.H100``.
 
-Leaf reference data (hardware chips, models, datasets, …) lives as YAML and is
-loaded + validated against a pydantic schema at import, then assembled into a
-``Registry`` subclass whose consumer API is identical to the former
-hand-written Python registry (``Hardware.Cloud.H100.memory.bandwidth`` etc.).
+Start with ``load_yaml_entry``. Supply ``model_cls`` for an untagged record or
+``type_map`` for a record with a ``__type__`` tag. Quote references such as
+``"@tech:x"`` and ``"@prov:KEY"`` so YAML accepts them. The loader rejects duplicate
+keys and resolves references before the model parses quantity fields.
 
-Two encodings are handled before pydantic validation:
+For a group of entries, choose the loader by how the data is organized.
 
-* **Unit-bearing strings** (``"3.35 TB/s"``, ``"80 GiB"``) are parsed by pint —
-  this is already handled by the ``Quantity`` validator in ``core/types.py``,
-  so the loader passes strings straight through.
-* **``@tech:`` references** (``"@tech:Interconnect.NVLink.latency"``) preserve
-  the instance→tech-class single source of truth: the value lives once in
-  ``Hardware.Tech`` and instances point at it rather than copying it. The loader
-  resolves these against ``tech_root`` into the live Quantity object.
-
-See the project MLSysIM rules → *Storage format*.
+* ``load_registry`` reads a directory with a file per entry.
+* ``load_collection`` reads named entries from a single mapping.
+* ``load_sourced_registry`` pairs scalar values with catalog records directly.
 """
+
 from __future__ import annotations
 
 import inspect
@@ -52,6 +47,19 @@ def _construct_unique_mapping(loader: _UniqueKeyLoader, node, deep: bool = False
     return mapping
 
 
+def _construct_decimal_int(loader: _UniqueKeyLoader, node):
+    """Reject leading zeros and colon notation in YAML integer nodes.
+
+    PyYAML normally reads ``01024`` as octal (532) and ``1:30`` as base sixty (90).
+    Hexadecimal integers still pass through. This check skips values parsed as text.
+    """
+    digits = node.value.lstrip("+-").replace("_", "")
+    if ":" in digits or (len(digits) > 1 and digits.isdigit() and digits.startswith("0")):
+        raise ValueError(f"YAML does not read {node.value!r} as a decimal number; write it without a leading zero or colon")
+    return loader.construct_yaml_int(node)
+
+
+_UniqueKeyLoader.add_constructor("tag:yaml.org,2002:int", _construct_decimal_int)
 _UniqueKeyLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
     _construct_unique_mapping,
@@ -87,10 +95,9 @@ def _load_mapping(yaml_file) -> dict[str, Any]:
 def _resolve(node: Any, tech_root: Any) -> Any:
     """Recursively resolve reference markers.
 
-    * ``@tech:PATH`` → dotted-attribute lookup against ``tech_root`` (preserves the
-      instance→tech-class single source of truth).
-    * ``@prov:KEY`` → the named ``Provenance`` in ``core/provenance_catalog`` (so
-      a provenance record shared by many entries lives once in the catalog).
+    * ``@tech:PATH`` follows dotted attributes from ``tech_root`` so devices
+      can share a link specification.
+    * ``@prov:KEY`` retrieves a named record from ``provenance_catalog``.
     """
     if isinstance(node, dict):
         return {k: _resolve(v, tech_root) for k, v in node.items()}
@@ -144,9 +151,7 @@ def load_registry(data_dir, model_cls=None, *, name: str, doc: str = "",
 
     Each ``*.yaml`` becomes one validated instance, exposed as a class attribute
     named by the file's ``__key__`` field (falling back to the file stem). Files
-    are read sorted; ``Registry.list()`` and attribute access are
-    order-independent, so this matches the former definition order. Used for
-    per-chip hardware data.
+    load in filename order. Duplicate entry names fail before model validation.
     """
     data_dir = Path(data_dir)
     if not data_dir.is_dir():
@@ -203,7 +208,7 @@ def load_yaml_entry(
     tech_root: Any = None,
     type_map: dict | None = None,
 ):
-    """Load and validate a single standalone YAML entry with ``@tech:`` and ``@prov:`` resolution."""
+    """Validate a YAML entry after ``@tech:`` and ``@prov:`` resolution."""
     raw = _load_mapping(yaml_file)
     raw.pop("__key__", None)
     return _instantiate(raw, model_cls=model_cls, type_map=type_map, tech_root=tech_root)

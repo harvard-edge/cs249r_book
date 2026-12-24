@@ -1,4 +1,18 @@
-"""Quantity-first formula helpers for LEGO cells — return Pint quantities, never strings."""
+"""How much time, energy, and memory does a workload need?
+
+Start with ``transfer_time`` for bytes in motion or ``compute_time`` for arithmetic.
+Add transfer and compute times if the device finishes one before starting the other.
+With full overlap, the longer time sets the duration. For partial overlap, subtract
+the time spent doing both from the sum.
+
+If the device draws a known average power over the elapsed time, pass that time
+to ``energy_from_power`` and the resulting energy to ``carbon_from_energy``.
+
+Each function takes and returns Pint quantities. Keep the units attached as you
+combine steps. A weight size from ``memory_from_params``, for instance, can serve
+directly as the payload of a transfer. Use ``token_throughput`` to report the work
+completed over the interval.
+"""
 
 from __future__ import annotations
 
@@ -38,6 +52,9 @@ def _require_quantity(value, *, name: str, unit=None) -> pint.UnitRegistry.Quant
 
 def transfer_time(payload, bandwidth):
     """Calculate streaming duration from payload and bandwidth.
+
+    A larger payload keeps the link busy longer. Use the bandwidth this transfer can sustain
+    when other traffic shares the link.
 
     Parameters
     ----------
@@ -80,6 +97,9 @@ def transfer_time(payload, bandwidth):
 def compute_time(work, throughput):
     """Calculate duration from operation count and sustained rate.
 
+    Use the rate the device sustains for this kind of operation. A peak rate assumes the
+    arithmetic units stay busy throughout the interval.
+
     Parameters
     ----------
     work : Quantity
@@ -96,7 +116,8 @@ def compute_time(work, throughput):
     -----
     Equation: t = work / throughput.
 
-    Assumptions: The supplied rate applies throughout the workload.
+    Assumptions: The rate stays constant. The caller must check signs and match the
+    work to the rate. Any pair of units whose ratio is a time passes the unit check.
 
     Excludes: Memory limits, launch overhead, and changes in utilization.
 
@@ -135,7 +156,8 @@ def energy_from_power(power, duration):
     -----
     Equation: E = P t.
 
-    Assumptions: Power is constant, or represents the correct time-average for the interval.
+    Assumptions: Supply constant or time-averaged power. The caller must check that
+    power and duration are nonnegative.
 
     Excludes: Time-varying power integration and facility overhead not already in power.
 
@@ -157,6 +179,10 @@ def energy_from_power(power, duration):
 def carbon_from_energy(energy, carbon_intensity):
     """Convert energy consumption to emissions mass.
 
+    When the grid mix varies, weight each interval's intensity by the energy consumed in that
+    interval. A time average can understate emissions if the device draws more power during
+    dirtier hours.
+
     Parameters
     ----------
     energy : Quantity
@@ -174,7 +200,8 @@ def carbon_from_energy(energy, carbon_intensity):
     -----
     Equation: m = E CI.
 
-    Assumptions: One intensity represents the entire energy-consumption interval.
+    Assumptions: One intensity applies throughout. The caller must check that energy
+    and intensity are nonnegative.
 
     Excludes: Embodied emissions, temporal grid variation, and overhead outside the supplied
     energy.
@@ -199,6 +226,9 @@ def carbon_from_energy(energy, carbon_intensity):
 
 def memory_from_params(parameters, bytes_per_param):
     """Convert parameter count and storage width to weight bytes.
+
+    The result covers one copy of the weights. A batch can share that copy even when each
+    request needs separate working memory.
 
     Parameters
     ----------
@@ -239,6 +269,9 @@ def memory_from_params(parameters, bytes_per_param):
 
 def token_throughput(tokens, duration):
     """Calculate average token rate over an interval.
+
+    Counting tokens across a batch gives the device's aggregate rate. A user sees only the
+    tokens generated for their own request.
 
     Parameters
     ----------

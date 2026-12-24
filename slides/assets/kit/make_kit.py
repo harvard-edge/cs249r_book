@@ -92,7 +92,7 @@ VOLUMES = {
             ("Start", [(1, "Introduction", "all")]),
             ("Part I  The Fleet", [(2, "Compute Infrastructure", "Facility & Accelerators"),
                                     (3, "Network Fabrics", "Fabric & Storage"),
-                                    (4, "Data Storage", "Fabric & Storage")]),
+                                    (4, "Storage Systems", "Fabric & Storage")]),
             ("Part II  Distributed ML", [(5, "Collective Communication", "Distributed Execution"),
                                           (6, "Distributed Training", "Distributed Execution"),
                                           (7, "Fault Tolerance", "Reliability & Control"),

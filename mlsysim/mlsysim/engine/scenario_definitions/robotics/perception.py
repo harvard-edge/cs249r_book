@@ -1,4 +1,8 @@
-"""Physical-machine scenarios for perception."""
+"""Start with ``ObservationAgeScenario`` and follow a frame from exposure to dispatch. Camera rows,
+lidar sweeps and clock drift turn time into position error. Other cases connect stereo depth,
+fog and thermal expansion to sensing range and show how delay and calibration data limit control
+margins.
+"""
 
 from __future__ import annotations
 from typing import Any, Optional
@@ -7,64 +11,55 @@ from ..base import BaseScenario
 
 
 class ObservationAgeScenario(BaseScenario):
-    """``site.machine``'s navigation-camera observation age at ``speed``, with a
-    ``batch_frames`` comparison.
+    """A robot moves while its camera frame travels to the controller.
 
-    ``exposure`` replaces the camera's own exposure time (for example, a dim
-    aisle that lengthens it); the other stages are unchanged (added 2026-10-20).
+    A longer exposure collects more light but ages the image. ``result.age`` runs from the
+    exposure midpoint to dispatch. The oldest frame also waits for the rest of its batch. Use
+    ``result.batched_age`` to include that wait.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.ObservationAgeModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: add half the exposure to readout, transfer, processing and dispatch times. Each
+    additional frame adds a frame period to the oldest frame’s age. Travel equals speed times
+    age.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.ObservationAgeModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The camera delivers frames at a steady rate.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Dropped frames and variable queue delays.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.ObservationAgeModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``ObservationAgeModel`` computes frame age in ms and travel since capture.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseNavCameraAge
     >>> round(float(scenario.exposure_time.magnitude), 4)
-    16.0"""
+    16.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    speed: Quantity
-    batch_frames: int = 1
+    speed: Quantity  # approach speed in m/s
+    batch_frames: int = 1  # frames collected before processing
     exposure: Optional[Quantity] = None  # default: the navigation camera's exposure time
 
     @property
     def exposure_time(self) -> Quantity:
-        """Camera exposure duration retaining its quantity units; use the explicit override or the
-        camera registry value when no override is supplied.
+        """Camera exposure duration, normally in ms.
 
-        Equation: ``site.machine.nav_camera.exposure_time if exposure is None else exposure``."""
+        Equation: use the override when present, otherwise the navigation camera setting.
+        """
         return self.site.machine.nav_camera.exposure_time if self.exposure is None else self.exposure
 
     @property
     def result(self):
-        """Return the modeled ObservationAge result from
-        ``mlsysim.solvers.ObservationAgeModel.solve``.
+        """Frame age in ms and travel since mid-exposure in mm.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: distance traveled equals speed times frame age.
+        """
         from ...solvers import ObservationAgeModel
 
         s, cam = self.site, self.site.machine.nav_camera
@@ -83,52 +78,44 @@ class ObservationAgeScenario(BaseScenario):
 
 
 class RollingShutterScenario(BaseScenario):
-    """``site.machine``'s rolling-shutter navigation camera at ``speed``, turning at the site's
-    yaw rate toward the rack end.
+    """A turning robot reads a camera image row by row.
+
+    Shorter exposure reduces blur within a row. The first and last rows still see different
+    poses because the sensor reads them at different times. ``result`` separates motion across
+    rows from motion during exposure.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.RollingShutterSkewModel.solve`` with the stored fields and any derived
-    properties described below.
+    Equation: translation during readout equals speed times readout duration.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.RollingShutterSkewModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Speed and turn rate hold throughout the frame.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Scene motion and image correction.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.RollingShutterSkewModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``RollingShutterSkewModel`` computes the row interval in microseconds and motion
+    in mm.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseNavCameraRollingShutter
     >>> round(float(scenario.result.row_interval.magnitude), 4)
-    5.4605"""
+    5.4605
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    speed: Quantity
+    speed: Quantity  # approach speed in m/s
 
     @property
     def result(self):
-        """Return the modeled RollingShutter result from
-        ``mlsysim.solvers.RollingShutterSkewModel.solve``.
+        """The row interval in microseconds and motion in mm.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: translation during readout equals speed times readout duration.
+        """
         from ...solvers import RollingShutterSkewModel
 
         s, cam = self.site, self.site.machine.nav_camera
@@ -145,56 +132,49 @@ class RollingShutterScenario(BaseScenario):
 
 
 class TimingAttitudeErrorScenario(BaseScenario):
-    """A ``timing_error`` and an ``angle_error`` on a target at ``distance``, priced against
-    ``reference``.
+    """A moving sensor points slightly off target and reports the wrong time.
+
+    A timestamp error shifts the sensor along its path. During a turn it also changes the
+    viewing direction, so distant objects can appear farther out of place. Compare
+    ``result.timing_travel`` with the sideways shift due to rotation.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.TimingAttitudeErrorModel.solve`` with the stored fields and any
-    derived properties described below.
+    Equation: translation equals speed times timing error and heading change equals yaw rate
+    times timing error.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.TimingAttitudeErrorModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Motion rates hold over the timing error.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Estimating calibration errors from observations.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.TimingAttitudeErrorModel.solve`` with the stored fields and any
-    derived properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``TimingAttitudeErrorModel`` computes position errors in mm.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseLidarExtrinsicShift
     >>> round(float(scenario.result.timing_travel.magnitude), 4)
-    1.5"""
+    1.5
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    speed: Quantity
-    yaw_rate: Quantity
-    distance: Quantity
-    timing_error: Quantity
-    angle_error: Quantity
-    reference: Optional[Quantity] = None
+    speed: Quantity  # approach speed in m/s
+    yaw_rate: Quantity  # heading change in rad/s
+    distance: Quantity  # target range (m)
+    timing_error: Quantity  # timestamp offset (ms)
+    angle_error: Quantity  # pointing offset (rad)
+    reference: Optional[Quantity] = None  # comparison distance (mm)
 
     @property
     def result(self):
-        """Return the modeled TimingAttitudeError result from
-        ``mlsysim.solvers.TimingAttitudeErrorModel.solve``.
+        """Position errors in mm.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: translation equals speed times timing error and heading change equals yaw rate
+        times timing error.
+        """
         from ...solvers import TimingAttitudeErrorModel
 
         return TimingAttitudeErrorModel().solve(
@@ -203,51 +183,44 @@ class TimingAttitudeErrorScenario(BaseScenario):
 
 
 class LidarSweepAgeScenario(BaseScenario):
-    """``site.machine``'s spinning lidar at ``speed``: sweep motion and the age of the aisle
-    sector at the rack end.
+    """A spinning lidar looks down an aisle while the robot turns.
+
+    Waiting for a full revolution makes the earliest returns stale. The controller can see the
+    aisle sooner if it only waits for the sector ahead. ``result`` compares the age of streamed
+    returns with the age after a full sweep.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.LidarSweepAgeModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: a sector takes its fraction of a revolution times the reciprocal scan rate.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.LidarSweepAgeModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The scanner rotates uniformly.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Occlusion and missed returns.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.LidarSweepAgeModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``LidarSweepAgeModel`` computes sweep and sector times in ms and associated
+    travel.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseRackEndLidarAge
     >>> round(float(scenario.result.sweep_period.magnitude), 4)
-    50.0"""
+    50.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    speed: Quantity
+    speed: Quantity  # approach speed in m/s
 
     @property
     def result(self):
-        """Return the modeled LidarSweepAge result from
-        ``mlsysim.solvers.LidarSweepAgeModel.solve``.
+        """Sweep and sector times in ms and associated travel.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: a sector takes its fraction of a revolution times the reciprocal scan rate.
+        """
         from ...solvers import LidarSweepAgeModel
 
         s, lidar = self.site, self.site.machine.lidar
@@ -264,59 +237,53 @@ class LidarSweepAgeScenario(BaseScenario):
 
 
 class StereoDepthErrorScenario(BaseScenario):
-    """A stereo rig's depth error at two ranges and at ``site``'s rack end, against the site's
-    clearances.
+    """A stereo camera estimates depth from the shift between images.
+
+    Far objects shift less between the views. The same pixel error then costs more depth
+    accuracy, even if the cameras stay perfectly aligned. Compare ``result.sigma_near`` with the
+    uncertainty at the far target.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.StereoDepthErrorModel.solve`` with the stored fields and any derived
-    properties described below.
+    Equation: depth error scales as range squared times disparity error divided by focal length
+    and camera spacing.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.StereoDepthErrorModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Disparity errors are small and focal length is in pixels.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Gross errors matching objects across views.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.StereoDepthErrorModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``StereoDepthErrorModel`` computes depth uncertainty in mm and limiting ranges
+    in meters.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseStereoRigDepthError
     >>> round(float(scenario.result.sigma_near.magnitude), 4)
-    12.5"""
+    12.5
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    baseline: Quantity
+    baseline: Quantity  # camera spacing (m)
     focal_length_px: float
-    disparity_sigma_px: float
-    near_range: Quantity
-    far_range: Quantity
-    ray_clearance: Quantity
-    baseline_change: Quantity
-    bias_range: Quantity
+    disparity_sigma_px: float  # standard deviation of image shift in pixels
+    near_range: Quantity  # nearer target distance (m)
+    far_range: Quantity  # farther target distance (m)
+    ray_clearance: Quantity  # geometric clearance before depth uncertainty (mm)
+    baseline_change: Quantity  # change in camera spacing (mm)
+    bias_range: Quantity  # distance for the systematic error estimate (m)
 
     @property
     def result(self):
-        """Return the modeled StereoDepthError result from
-        ``mlsysim.solvers.StereoDepthErrorModel.solve``.
+        """Depth uncertainty in mm and limiting ranges in meters.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: depth error scales as range squared times disparity error divided by focal
+        length and camera spacing.
+        """
         from ...solvers import StereoDepthErrorModel
 
         s = self.site
@@ -336,156 +303,138 @@ class StereoDepthErrorScenario(BaseScenario):
 
 
 class DelayPhaseMarginScenario(BaseScenario):
-    """A loop with ``phase_margin`` at ``crossover``, closed through a pure ``delay``.
+    """A feedback signal reaches the controller late.
+
+    A delay shifts the timing of the correction. Faster loops lose more phase margin to the same
+    delay and can exhaust it sooner. ``result.delay_ceiling`` gives the delay that uses the
+    entire margin.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.DelayPhaseMarginModel.solve`` with the stored fields and any derived
-    properties described below.
+    Equation: angular crossover frequency in rad/s times delay in seconds gives phase loss in
+    radians. Divide the available margin in radians by that frequency for the delay ceiling.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.DelayPhaseMarginModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The crossover frequency stays constant.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Changes to loop gain and variable delay.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.DelayPhaseMarginModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``DelayPhaseMarginModel`` computes the delay ceiling in ms and the fraction
+    used.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.VisualServoDelayPhaseMargin
     >>> round(float(scenario.result.phase_margin.magnitude), 4)
-    0.7854"""
+    0.7854
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    phase_margin: Quantity
-    crossover: Quantity
-    delay: Quantity
+    phase_margin: Quantity  # available phase lag (rad)
+    crossover: Quantity  # angular crossover frequency (rad/s)
+    delay: Quantity  # feedback delay (ms)
 
     @property
     def result(self):
-        """Return the modeled DelayPhaseMargin result from
-        ``mlsysim.solvers.DelayPhaseMarginModel.solve``.
+        """The delay ceiling in ms and the fraction used.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: delay ceiling in seconds = phase margin in radians / crossover in rad/s.
+        """
         from ...solvers import DelayPhaseMarginModel
 
         return DelayPhaseMarginModel().solve(self.phase_margin, self.crossover, self.delay)
 
 
 class ConformalInsetScenario(BaseScenario):
-    """A split-conformal bound at miss rate ``alpha`` from ``calibration_count`` residuals.
+    """A robot uses past errors to choose a clearance allowance.
+
+    Higher coverage moves the cutoff toward larger errors. Sort the errors from smallest to
+    largest and count from one to ``result.rank``. If the rank exceeds the sample size, the
+    sample gives no finite cutoff.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.ConformalInsetModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: with n calibration errors, the next error has n + 1 possible ranks.
+    Round up (n + 1)(1 − α), where α is the allowed miss probability.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.ConformalInsetModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Calibration and future errors are exchangeable.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Computing the clearance itself without the residuals.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.ConformalInsetModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``ConformalInsetModel`` computes rank in the sorted errors and whether the
+    sample reaches it.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ClearanceInsetConformalRank
     >>> round(float(scenario.result.alpha), 4)
-    0.01"""
+    0.01
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    alpha: float
-    calibration_count: int
+    alpha: float  # allowed miss probability
+    calibration_count: int  # observations used to set the cutoff
 
     @property
     def result(self):
-        """Return the modeled ConformalInset result from
-        ``mlsysim.solvers.ConformalInsetModel.solve``.
+        """Rank in the sorted errors and whether the sample reaches it.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: round up (sample size + 1) × desired coverage. Subtract one for a Python
+        index.
+        """
         from ...solvers import ConformalInsetModel
 
         return ConformalInsetModel().solve(self.alpha, self.calibration_count)
 
 
 class ClockConversionScenario(BaseScenario):
-    """A sensor clock drifting at ``drift_rate`` between syncs every ``sync_interval``,
-    converted under ``site``'s bound.
+    """A sensor clock drifts between updates from the robot clock.
+
+    Longer gaps make timestamps less certain. The dispatch limit adds the site clock allowance
+    to the observation age even when calculated drift is smaller. Compare
+    ``result.drift_per_interval`` with the site's clock allowance.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.ClockConversionModel.solve`` with the stored fields and any derived
-    properties described below.
+    Equation: accumulated drift equals fractional clock error times time between updates.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.ClockConversionModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The rate error persists between synchronizations.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Clock jumps and lost synchronization messages.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.ClockConversionModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``ClockConversionModel`` computes clock drift in microseconds and the dispatch
+    age limit in ms.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseLidarClockConversion
     >>> round(float(scenario.result.drift_per_interval.magnitude), 4)
-    10.0"""
+    10.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    drift_rate: Quantity
-    sync_interval: Quantity
-    speed: Quantity
+    drift_rate: Quantity  # clock error per second
+    sync_interval: Quantity  # time between clock updates (s)
+    speed: Quantity  # approach speed in m/s
 
     @property
     def result(self):
-        """Return the modeled ClockConversion result from
-        ``mlsysim.solvers.ClockConversionModel.solve``.
+        """Clock drift in microseconds and the dispatch age limit in ms.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: accumulated drift equals fractional clock error times time between updates.
+        """
         from ...solvers import ClockConversionModel
 
         s = self.site
@@ -495,103 +444,90 @@ class ClockConversionScenario(BaseScenario):
 
 
 class VisibilityRangeScenario(BaseScenario):
-    """Fog of extinction coefficient ``extinction`` against a contrast threshold.
+    """Fog hides a dark obstacle as the robot looks farther ahead.
+
+    Contrast falls exponentially with distance. Lowering the detector threshold buys range only
+    logarithmically. ``result.visibility_range`` marks the last distance at which contrast meets
+    the threshold.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.VisibilityRangeModel.solve`` with the stored fields and any derived
-    properties described below.
+    Equation: range equals the negative natural log of the contrast threshold divided by
+    extinction.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.VisibilityRangeModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Fog is uniform and the target starts at full contrast.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Glare and object recognition errors.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.VisibilityRangeModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``VisibilityRangeModel`` computes visibility range in meters.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.DenseFogVisibility
     >>> round(float(scenario.result.visibility_range.magnitude), 4)
-    59.9146"""
+    59.9146
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    extinction: Quantity
-    contrast_threshold: float
+    extinction: Quantity  # attenuation per meter
+    contrast_threshold: float  # minimum detectable contrast fraction
 
     @property
     def result(self):
-        """Return the modeled VisibilityRange result from
-        ``mlsysim.solvers.VisibilityRangeModel.solve``.
+        """Visibility range in meters.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: range equals the negative natural log of the contrast threshold divided by
+        extinction.
+        """
         from ...solvers import VisibilityRangeModel
 
         return VisibilityRangeModel().solve(self.extinction, self.contrast_threshold)
 
 
 class ThermalExpansionScenario(BaseScenario):
-    """A member of ``length`` and expansion ``coefficient`` warmed by ``temperature_rise``.
+    """A warm support changes the spacing between sensors.
+
+    A longer support expands farther for the same temperature change. The mounts can shift even
+    when neither sensor slips. ``result.expansion`` gives the change in spacing.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.ThermalExpansionModel.solve`` with the stored fields and any derived
-    properties described below.
+    Equation: expansion equals original length times expansion coefficient times temperature
+    rise.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.ThermalExpansionModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The support heats uniformly and expands freely.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Bending and constraints at the mounts.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.ThermalExpansionModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: ``ThermalExpansionModel`` computes thermal expansion in mm.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.AluminumLinkWarming
     >>> round(float(scenario.result.expansion.magnitude), 4)
-    0.231"""
+    0.231
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    coefficient: Quantity
-    length: Quantity
-    temperature_rise: Quantity
+    coefficient: Quantity  # fractional expansion per kelvin
+    length: Quantity  # initial support length (m)
+    temperature_rise: Quantity  # warming in kelvin
 
     @property
     def result(self):
-        """Return the modeled ThermalExpansion result from
-        ``mlsysim.solvers.ThermalExpansionModel.solve``.
+        """Thermal expansion in mm.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: expansion equals original length times expansion coefficient times temperature
+        rise.
+        """
         from ...solvers import ThermalExpansionModel
 
         return ThermalExpansionModel().solve(self.coefficient, self.length, self.temperature_rise)

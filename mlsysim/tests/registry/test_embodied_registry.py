@@ -26,7 +26,7 @@ def test_embodied_registry_platforms_exist():
 
 def test_embodied_registry_units():
     spot = Embodied.Quadruped.Spot
-    assert spot.mass.to("kg").magnitude == pytest.approx(32.7)
+    assert spot.mass.to("kg").magnitude == pytest.approx(32.5)
     assert spot.payload_capacity.to("kg").magnitude == pytest.approx(14.0)
     assert spot.max_velocity.to("m/s").magnitude == pytest.approx(1.6)
     assert spot.control_frequency.to("Hz").magnitude == pytest.approx(1000.0)
@@ -115,8 +115,14 @@ def test_actuators_registry():
     assert isinstance(csg17, ActuatorJoint)
     assert csg17.gear_ratio == 50.0
     assert csg17.rated_torque.to("N*m").magnitude == pytest.approx(21.0)
-    # Reflected inertia computed or verified: 50^2 * 0.19e-4 = 0.0475 kg*m^2
-    assert csg17.reflected_inertia.to("kg*m^2").magnitude == pytest.approx(0.0475, rel=0.01)
+    assert csg17.peak_torque.to("N*m").magnitude == pytest.approx(44.0)
+    csg20 = Actuators.HarmonicDrive.CSG_20_100
+    assert csg20.rated_torque.to("N*m").magnitude == pytest.approx(52.0)
+    ak80 = Actuators.QuasiDirectDrive.TMotor_AK80_9
+    # Input-side inertia, Harmonic Drive CSG-2UH tables 10.1 and 10.2; CubeMars AK80-9 page.
+    for joint, inertia in ((csg17, 0.079e-4), (csg20, 0.193e-4), (Actuators.HarmonicDrive.CSG_25_50, 0.413e-4), (ak80, 0.607e-4)):
+        assert joint.rotor_inertia.to("kg*m^2").magnitude == pytest.approx(inertia)
+        assert joint.reflected_inertia.to("kg*m^2").magnitude == pytest.approx(joint.gear_ratio**2 * inertia, rel=1e-4)
 
     csg25 = Actuators.HarmonicDrive.CSG_25_50
     assert csg25.rated_torque.to("N*m").magnitude == pytest.approx(51.0)

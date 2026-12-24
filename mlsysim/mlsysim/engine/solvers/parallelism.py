@@ -1,8 +1,15 @@
-"""Distributed-training solvers: parallel layouts, ZeRO sharding, data-parallel
-scale-out, tensor-parallel layer exchanges, and alignment-training state.
+"""How a training job divides work, memory, and communication among devices.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). Added 2026-10-20.
+Start with ParallelLayoutModel. Tensor parallelism (TP) splits each layer. Pipeline
+parallelism (PP) assigns successive layers to different stages. Data parallelism (DP) gives
+copies of the model different examples and combines their gradients before an update.
+
+Use the other models to examine a particular constraint.
+
+    - ``ZeroShardingModel`` covers which training arrays each device keeps.
+    - ``DataParallelScaleOutModel`` covers time and cost as copies span nodes.
+    - ``TensorParallelLayerModel`` covers link traffic inside a split layer.
+    - ``AlignmentMemoryModel`` covers state for training and scoring a policy.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from ...physics.communication import calc_ring_allreduce_data_factor, calc_ring_
 from ...physics.performance import calc_pipeline_bubble
 from ...physics.quantities import memory_from_params, transfer_time
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 
 def _adam_bytes():
@@ -30,7 +38,7 @@ def _adam_bytes():
 
 
 def _round_to(t: Quantity, resolution: Optional[Quantity]) -> Quantity:
-    """``t`` carried at ``resolution`` (a power of ten), the napkin-math convention."""
+    """``t`` carried at ``resolution`` (a time interval)."""
     if resolution is None:
         return t
     res = resolution.to(t.units).magnitude
@@ -41,21 +49,28 @@ def _round_to(t: Quantity, resolution: Optional[Quantity]) -> Quantity:
 
 
 class ParallelLayoutModel(ForwardModel):
-    """
-    One training step of a TP x PP x DP layout, read through the Fleet Law.
+    """Step time and memory per device for a parallel training layout.
 
-    Compute: the step's ``6 P D`` FLOPs (``flops_per_param_token`` per
-    parameter per token, ``D`` tokens per update) spread over every device at
-    a local share of peak. Communication: each data-parallel rank reduces its
-    gradient shard (the full gradient over TP x PP) with a ring AllReduce of
-    ``2 * (DP - 1) / DP`` times the shard; up to ``overlap_fraction`` of that transfer hides
-    under the compute window, never more than the window itself. Pipeline
-    stages idle ``(p-1)/(m+p-1)`` of the step, which stretches the compute
-    window by ``1/(1 - bubble)``. State: 16 B per parameter of mixed-precision
-    Adam split over TP x PP; ZeRO-1 also shards the 12 B of optimizer state
-    across the data-parallel group.
+    **The question.** How much of the time saved by splitting the work survives communication and
+    pipeline stalls?
+
+    **The method.** Multiply active parameters by tokens and the supplied work per parameter per
+    token. Divide by the combined sustained arithmetic rate. Each pipeline stage waits while the
+    pipeline fills or drains. More microbatches spread that idle time over more useful work.
+
+    Devices holding corresponding pieces of the model sum their gradients around a ring. Only the
+    part that runs alongside useful computation disappears from the step time. Pipeline idle time
+    earns no extra overlap here.
+
+    **A worked case.** In the example below, 2 devices compute for 61.67 ms and exchange gradients
+    for 160.60 ms. Even though half the transfer can overlap, computation ends first. The
+    remaining 98.93 ms brings the step to 160.60 ms.
+
+    **What it leaves out.** This exchange covers data parallelism. Transfers within layers and
+    between stages can slow a heavily partitioned model. The memory figures omit activations.
 
     Literature Source:
+
     1. Narayanan et al. (2021), Megatron-LM 3D parallelism.
     2. Rajbhandari et al. (2020), ZeRO (16 B/param, optimizer sharding).
     3. Huang et al. (2019), GPipe (bubble fraction).
@@ -91,11 +106,12 @@ class ParallelLayoutModel(ForwardModel):
         local_efficiency : float
             Fraction of peak compute achieved, greater than zero and at most one.
         link_bandwidth : Quantity
-            Positive link rate in bytes per second; None skips optional transfer timing.
+            Required link bandwidth in bytes per second. Supply a positive rate.
         overlap_fraction : float
             Fraction of communication eligible for hiding, between zero and one.
         gradient_precision : str or Quantity
-            Gradient precision name or bytes-per-element quantity; defaults to fp16.
+            Precision name or bytes per element for gradient traffic, defaulting to fp16. Memory
+            estimates always store gradients in FP16.
         window_resolution : Optional[Quantity]
             Optional positive time resolution for decimal rounding of compute duration.
         device_memory : Optional[Quantity]
@@ -104,28 +120,33 @@ class ParallelLayoutModel(ForwardModel):
         Returns
         -------
         ParallelLayoutResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Compute, idle time fraction, and gradient transfer costs for one update. State sizes
+            exclude activations. Fleet utilization includes local efficiency once.
 
         Notes
         -----
-        Equation: T = compute/(1-bubble) + communication - min(overlap_fraction communication, compute); bubble=(PP-1)/(microbatches+PP-1).
+        Equation: T = compute/(1-bubble) + communication - min(overlap_fraction communication,
+            compute); bubble=(PP-1)/(microbatches+PP-1).
 
         Assumptions: a bandwidth-only ring with equal partitions and mixed-precision Adam.
-        Sparse training counts active parameters for compute and all parameters for state and gradient synchronization.
+        Sparse models use active parameters for arithmetic. All parameters contribute to
+        state and gradient traffic.
 
         Excludes: Activation memory, runtime workspaces, and detailed pipeline schedules.
 
         References
         ----------
-        Derivation: T = compute/(1-bubble) + communication - min(overlap_fraction communication, compute); bubble=(PP-1)/(microbatches+PP-1). The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Useful work occupies the nonidle fraction of pipeline time. Divide its
+        duration by that fraction to recover elapsed time. Only useful work can hide a transfer
+        here, so a longer stall never hides more bytes.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim import Models
-        >>> r = ParallelLayoutModel().solve(Models.Language.Llama3_8B, 1, 1, 2, 2, 128, 6, Q_('100 TFLOP/s'), 0.5, Q_('100 GB/s'), 0.5)
+        >>> r = ParallelLayoutModel().solve(
+        ...     Models.Language.Llama3_8B, 1, 1, 2, 2, 128, 6, Q_('100 TFLOP/s'), 0.5,
+        ...     Q_('100 GB/s'), 0.5)
         >>> r.step_time >= r.compute_time
         True
         """
@@ -152,10 +173,12 @@ class ParallelLayoutModel(ForwardModel):
                             window_resolution)
         if compute.magnitude == 0:
             raise ValueError("window_resolution rounds the positive compute time to zero")
-        grad = model.size_in_bytes(gradient_precision).to("GB")
+        grad = model._training_bytes(gradient_precision).to("GB")
         shard = grad / (tp_size * pp_size)
+        # Reduce-scatter and all-gather each send (DP - 1) / DP of the local shard.
         ring = (calc_ring_allreduce_data_factor(dp_size) * shard).to("GB")
         comm = (ring / link_bandwidth).to("second")
+        # A transfer can overlap useful work only until the last computation ends.
         hidden = min(comm * overlap_fraction, compute)
         exposed = comm - hidden
         stretched = compute / (1 - bubble)
@@ -169,7 +192,7 @@ class ParallelLayoutModel(ForwardModel):
         zero1 = (wg / (tp_size * pp_size) + opt / (tp_size * pp_size * dp_size)).to("GB")
         min_dev = None
         if device_memory is not None:
-            min_dev = math.ceil((state / device_memory).to("").magnitude)
+            min_dev = ceil_count((state / device_memory).to("").magnitude)
         return ParallelLayoutResult(
             n_devices=n, step_flops=step_flops, compute_time=compute, gradient_bytes=grad,
             dp_shard=shard, ring_bytes=ring, allreduce_time=comm, hidden_time=hidden,
@@ -183,16 +206,23 @@ class ParallelLayoutModel(ForwardModel):
 
 
 class ZeroShardingModel(ForwardModel):
-    """
-    Per-device training state at each ZeRO stage, and what full sharding sends.
+    """Training memory per device and network traffic at each stage of ZeRO.
 
-    DDP replicates weights (W), gradients (G), and optimizer state (O) on every
-    device. ZeRO-1 shards O over N devices, ZeRO-2 also G, and ZeRO-3 (FSDP)
-    also W. Stages 1 and 2 move DDP's bytes (a ring AllReduce, about 2W per
-    device); ZeRO-3 gathers every layer's weights in forward and again in
-    backward and reduce-scatters the gradients, about 3W, 1.5x as much.
+    **The question.** Which copies can a device give up to make the model fit?
+
+    Distributed data parallelism (DDP) keeps all weights, gradients, and optimizer state locally.
+    ZeRO first divides the optimizer state among devices, then gradients, then weights. Once
+    weights are split, each device must fetch the missing pieces before it can use a layer.
+
+    **A worked case.** In the example below, DDP needs 128.48 GB per device. Sharing optimizer
+    state brings that down to 80.30 GB. Full sharding needs 64.24 GB but moves 24.09 GB per device
+    for the forward and backward weight gathers and the gradient reduction.
+
+    **When to doubt the fit.** Add the supplied activations separately to the stage figures. Even
+    the full-sharding total with activations leaves out space to assemble a layer.
 
     Literature Source:
+
     1. Rajbhandari et al. (2020), "ZeRO" (stages and communication volume).
     """
     requires = ("workload", "n_devices")
@@ -216,14 +246,15 @@ class ZeroShardingModel(ForwardModel):
         Returns
         -------
         ZeroShardingResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Persistent state per device by stage, traffic relative to DDP, and full-sharding
+            transfer bytes and optional time. Only the full-sharding total adds activations.
 
         Notes
         -----
         Equation: State is W+G+O, W+G+O/N, W+(G+O)/N, or (W+G+O)/N for DDP through ZeRO-3.
 
-        Assumptions: FP16 weights/gradients and registry mixed-precision Adam state; supplied activations remain unsharded.
+        Assumptions: FP16 weights/gradients and registry mixed-precision Adam state; supplied
+            activations remain unsharded.
         Each ZeRO-3 AllGather or ReduceScatter moves (N-1)/N of the full tensor per rank.
         At N=1 all peer traffic and its reported multiples are zero.
 
@@ -231,8 +262,11 @@ class ZeroShardingModel(ForwardModel):
 
         References
         ----------
-        Derivation: State is W+G+O, W+G+O/N, W+(G+O)/N, or (W+G+O)/N for DDP through ZeRO-3. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Each device keeps its full copy of replicated arrays and an equal slice of
+        shared ones. ZeRO shards optimizer state first, then gradients, then weights. DDP
+        scatters reduced gradients and gathers the result. ZeRO-3 scatters gradients but gathers
+        weights for both forward and backward passes. Each phase moves the same number of bytes
+        because weights and gradients have equal size.
 
         Examples
         --------
@@ -250,7 +284,7 @@ class ZeroShardingModel(ForwardModel):
         if link_bandwidth is not None:
             validate_positive(link_bandwidth, "link_bandwidth")
         _, opt_bpp = _adam_bytes()
-        w = model.size_in_bytes(BYTES_FP16).to("GB")
+        w = model._training_bytes(BYTES_FP16).to("GB")
         g = w
         o = memory_from_params(model.parameters, opt_bpp).to("GB")
         n = n_devices
@@ -260,6 +294,7 @@ class ZeroShardingModel(ForwardModel):
             "ZeRO-2": w + (g + o) / n,
             "ZeRO-3": (w + g + o) / n,
         }
+        # Each rank already holds its own fraction of the weights.
         phase_bytes = w * ((n - 1) / n)
         gather = 3 * phase_bytes  # two weight AllGathers and one gradient ReduceScatter
         ddp_multiple = 1.0 if n > 1 else 0.0
@@ -274,19 +309,21 @@ class ZeroShardingModel(ForwardModel):
 
 
 class DataParallelScaleOutModel(ForwardModel):
-    """
-    A data-parallel job inside one node and across nodes, from its one-device profile.
+    """Training time, speedup, and optional cost from a single-device run.
 
-    Every update reduces the full gradient with a hierarchical ring AllReduce:
-    an intra-node ReduceScatter and AllGather on the fast intra-node link
-    (combined byte factor ``2(G-1)/G`` for ``G = devices_per_node``), and,
-    with more than one node, an inter-node ring AllReduce across the ``nodes``
-    nodes over one shared inter-node link per node (byte factor
-    ``2(M-1)/M`` for ``M = nodes``). Gradient accumulation runs
-    ``accumulation_steps`` local steps per update, so the same exchange serves
-    more compute and the global batch grows. Speedup is the device count times
-    the compute share of each update; training time and cost follow from the
-    one-device run.
+    **The question.** Will more nodes save enough time to offset the cost of exchanging gradients?
+
+    Each device can accumulate gradients over several local steps before sending them. That
+    spreads a single exchange over more work but increases the batch contributing to an update.
+
+    **The exchange.** Devices first sum and partition gradients inside a node. Nodes combine
+    corresponding pieces over a shared link. Devices then collect the finished pieces locally.
+    Each ring moves a fraction of the gradient during reduction and again during distribution. Add
+    local and remote transfer times to compute time. The fraction spent computing sets the
+    fraction of ideal speedup achieved.
+
+    The estimate assumes the same total training work. If a larger batch changes how many examples
+    the model needs, the cost estimate changes too.
     """
     requires = ("workload", "devices_per_node", "nodes")
     produces = DataParallelScaleOutResult
@@ -325,12 +362,13 @@ class DataParallelScaleOutModel(ForwardModel):
         Returns
         -------
         DataParallelScaleOutResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Local and remote transfer times per update, global batch, speedup, training hours, and
+            optional cost in dollars.
 
         Notes
         -----
-        Equation: speedup = N compute/(compute + intra_ring + inter_ring); compute = accumulation_steps step_time.
+        Equation: speedup = N compute/(compute + intra_ring + inter_ring); compute =
+            accumulation_steps step_time.
 
         Assumptions: Serial intra/inter exchanges and unchanged one-device work per sample.
 
@@ -338,20 +376,24 @@ class DataParallelScaleOutModel(ForwardModel):
 
         References
         ----------
-        Derivation: speedup = N compute/(compute + intra_ring + inter_ring); compute = accumulation_steps step_time. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: N is the total device count. Each device processes a different batch, so a
+        single device would need N times the local compute time to do the same work. Divide that
+        time by the elapsed update time including both rings.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim import Models
-        >>> r = DataParallelScaleOutModel().solve(Models.Language.Llama3_8B, 'fp16', Q_('1 s'), Q_('1 hour'), 1, 2, 1, Q_('100 GB/s'))
+        >>> r = DataParallelScaleOutModel().solve(
+        ...     Models.Language.Llama3_8B, 'fp16', Q_('1 s'), Q_('1 hour'), 1, 2, 1, Q_('100 GB/s'))
         >>> 0 < r.efficiency <= 1
         True
         """
         n = devices_per_node * nodes
-        grad = model.size_in_bytes(precision)
+        grad = model._training_bytes(precision)
         zero = Q_(0, "ms")
+        # Each ring of g participants sends 2(g - 1)/g gradient bytes per input byte.
+        # The inter-node link carries the combined traffic of all local devices.
         intra_bytes = grad * calc_ring_allreduce_data_factor(devices_per_node)
         intra = calc_ring_allreduce_time(grad, devices_per_node, intra_bandwidth, zero).to("ms")
         if nodes > 1:
@@ -379,17 +421,21 @@ class DataParallelScaleOutModel(ForwardModel):
 
 
 class TensorParallelLayerModel(ForwardModel):
-    """
-    One Transformer layer's forward compute against its tensor-parallel exchange.
+    """Forward time for a split layer and the time its activation exchanges take on each link.
 
-    The layer's forward pass is ``2 (P/L)`` FLOPs per token, split over the TP
-    group and run at a sustained share of peak. Megatron-style tensor
-    parallelism sums an activation of ``tokens x d_model`` once after attention
-    and once after the MLP, each a ring AllReduce of ``2(t-1)/t`` times the
-    payload per device. The exchange must fit inside the compute on the link
-    that carries it.
+    **The question.** Can the link move the partial results in less time than the layer spends
+    computing?
+
+    Dividing the layer gives each device fewer weights to multiply. The output still has the full
+    hidden width. After attention and again after the feed-forward network in the default layout,
+    devices sum their partial outputs and distribute the result around a ring.
+
+    The solver divides active parameters evenly among layers and compares transfer times with
+    arithmetic time. A short transfer can still delay the next operation if it needs the sum
+    immediately. Long sequences also add attention work beyond the linear estimate.
 
     Literature Source:
+
     1. Shoeybi et al. (2019), "Megatron-LM" (two AllReduces per layer per pass).
     """
     requires = ("workload", "tp_size")
@@ -420,12 +466,13 @@ class TensorParallelLayerModel(ForwardModel):
         Returns
         -------
         TensorParallelLayerResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Work for the whole layer, arithmetic time per device, bytes sent per device, and
+            transfer time in milliseconds for each link.
 
         Notes
         -----
-        Equation: Compute = 2(P/L) tokens/(TP peak efficiency); bytes = collectives tokens hidden_dim FP16_bytes 2(TP-1)/TP.
+        Equation: Compute = 2(P/L) tokens/(TP peak efficiency); bytes = collectives tokens
+            hidden_dim FP16_bytes 2(TP-1)/TP.
 
         Assumptions: Equal active parameter share per layer and FP16 activation collectives.
 
@@ -433,14 +480,16 @@ class TensorParallelLayerModel(ForwardModel):
 
         References
         ----------
-        Derivation: Compute = 2(P/L) tokens/(TP peak efficiency); bytes = collectives tokens hidden_dim FP16_bytes 2(TP-1)/TP. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Each active weight contributes a multiply and an add per token. The ring has
+        a separate pair of costs. It scatters partial sums and gathers the reduced slices. In
+        each phase a device sends all but its own share of the activation array.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim import Models
-        >>> r = TensorParallelLayerModel().solve(Models.Language.Llama3_8B, 2, 128, Q_('100 TFLOP/s'), 0.5, {'link': Q_('100 GB/s')})
+        >>> r = TensorParallelLayerModel().solve(
+        ...     Models.Language.Llama3_8B, 2, 128, Q_('100 TFLOP/s'), 0.5, {'link': Q_('100 GB/s')})
         >>> r.transfer_times['link'].m_as('ms') > 0
         True
         """
@@ -456,13 +505,18 @@ class TensorParallelLayerModel(ForwardModel):
 
 
 class AlignmentMemoryModel(ForwardModel):
-    """
-    Model state of PPO-style RLHF against DPO, and its split over a model-parallel group.
+    """Memory for policy training with PPO or DPO and the cache for generated sequences.
 
-    PPO trains a policy and a value model (16 B per parameter of mixed-precision
-    Adam each) and runs a frozen reference copy of the policy and a reward model
-    forward only (16-bit weights). DPO keeps only the policy and the reference.
-    During rollout the policy also holds a KV cache for every generated sequence.
+    **The question.** Which models need optimizer state, and which need only weights?
+
+    Proximal policy optimization (PPO) updates both a policy and a value model. It also runs a
+    frozen reference policy and a reward model. The solver sizes the reward and value models from
+    the same critic. Direct preference optimization (DPO) keeps the policy and reference alone.
+
+    **What fits.** Divide policy state, reference weights, and the rollout cache across the
+    model-parallel devices. The cache holds keys and values for each live sequence. The minimum
+    device count uses PPO model state alone, so longer rollouts can exceed that budget even before
+    training activations enter memory.
     """
     requires = ("policy", "critic")
     produces = AlignmentMemoryResult
@@ -492,27 +546,32 @@ class AlignmentMemoryModel(ForwardModel):
         Returns
         -------
         AlignmentMemoryResult
-            Modeled accounting components with unit-bearing sizes and times; ratios
-            are dimensionless. These components do not certify deployment feasibility.
+            Total state for each method, policy and reference shares per device, and separate
+            rollout cache sizes. The optional device bound covers PPO state alone.
 
         Notes
         -----
-        Equation: PPO = policy_train + reference + reward + value_train; DPO = policy_train + reference; KV is divided by TP PP.
+        Equation: PPO = policy_train + reference + reward + value_train; DPO = policy_train +
+            reference; KV is divided by TP PP.
 
-        Assumptions: Mixed-precision Adam trainable state and FP16 frozen state; equal model partitions.
+        Assumptions: Mixed-precision Adam trainable state and FP16 frozen state; equal model
+            partitions.
 
         Excludes: Training activations, rollout compute, workspace, and deployment feasibility.
 
         References
         ----------
-        Derivation: PPO = policy_train + reference + reward + value_train; DPO = policy_train + reference; KV is divided by TP PP. The class documentation describes
-        the accounting sequence and its modeling context.
+        Derivation: Trainable models carry gradients and optimizer state. Frozen models need
+        only weights. For each live sequence, the policy stores a key and a value for each
+        cached token in each attention layer. The policy sets their widths. Count the FP16 bytes
+        across sequences and divide evenly across tensor and pipeline partitions.
 
         Examples
         --------
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim import Models
-        >>> r = AlignmentMemoryModel().solve(Models.Language.Llama3_8B, Models.Language.Llama3_8B, 1, 1, 1, 128)
+        >>> r = AlignmentMemoryModel().solve(
+        ...     Models.Language.Llama3_8B, Models.Language.Llama3_8B, 1, 1, 1, 128)
         >>> r.ppo_total > r.dpo_total
         True
         """
@@ -538,7 +597,7 @@ class AlignmentMemoryModel(ForwardModel):
               if rollout_sequences else 0 * ureg.byte)
         min_dev = None
         if device_memory is not None:
-            min_dev = math.ceil((ppo / device_memory).to("").magnitude)
+            min_dev = ceil_count((ppo / device_memory).to("").magnitude)
         return AlignmentMemoryResult(
             policy_state=pol, reference_weights=ref, reward_weights=rew, value_state=val,
             ppo_total=ppo, dpo_total=dpo, dpo_reduction=((ppo - dpo) / ppo).to("").magnitude,

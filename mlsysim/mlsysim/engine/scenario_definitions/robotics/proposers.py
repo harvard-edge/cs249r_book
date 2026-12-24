@@ -1,42 +1,45 @@
-"""Physical-machine scenarios for proposers."""
+"""Start with ``VlaEvaluationScenario`` to time a vision-language-action model that turns images
+and a prompt into movement. Then count tokens and cached history, compare decoders and weight
+formats, and check whether the models share enough bandwidth to keep up with a moving part.
+"""
 
 from __future__ import annotations
 from typing import Any, Dict, Optional
 from ....core.types import Quantity
 from ..base import BaseScenario
+from mlsysim.core._rounding import at_most
 
 
 class VlaEvaluationScenario(BaseScenario):
-    """One fresh evaluation of ``machine``'s intent model on its application processor.
+    """A robot reads images and instructions to propose an action.
 
-    Each input left as None takes the machine's deployed value: the weight
-    precision, the input and action token counts, and the decoding mode. The
-    sustained-bandwidth fraction and compute utilization are the machine's.
+    In serial decoding, the input pass (prefill) produces the first action token. Each remaining
+    token needs another pass through the weights. Parallel decoding puts all action positions
+    into prefill. The larger pass can save enough weight reads to reduce ``result.t_total``.
 
     Notes
     -----
-    Equation: evaluation = VlaEvaluationModel.solve(model, processor, selected precision
-    and token counts, supplied efficiencies).
+    Equation: add prefill time and the time for any separate decode passes. Each pass takes the
+    longer of the arithmetic time and the time to read the weights.
 
-    Assumptions: An omitted override takes its value from the machine configuration;
-    compute and bandwidth efficiencies remain declared inputs.
+    Assumptions: The machine supplies defaults for omitted settings. Compute utilization
+    and memory efficiency stay constant.
 
-    Excludes: Scheduling and control guarantees beyond the underlying VLA model contract.
+    Excludes: Vision encoding, attention and cache reads during serial decode, queueing and
+    actuator motion.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.VlaEvaluationModel.solve``. The solver contract records the
-    equations and their provenance.
+    Derivation: ``VlaEvaluationModel`` computes time in ms for input processing and action
+    generation.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.IntentModelEvaluationFp16
     >>> round(float(case.bytes_per_param.to('B/param').magnitude), 3)
-    2.0"""
+    2.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -51,8 +54,8 @@ class VlaEvaluationScenario(BaseScenario):
         """Stored weight bytes per parameter, taking the machine's deployed format unless
         overridden.
 
-        Equation: ``return machine.intent_weight_bytes_per_param if weight_bytes_per_param
-        is None else weight_bytes_per_param``."""
+        Equation: use the override if present, otherwise the machine's weight format.
+        """
         return (
             self.machine.intent_weight_bytes_per_param
             if self.weight_bytes_per_param is None
@@ -61,30 +64,26 @@ class VlaEvaluationScenario(BaseScenario):
 
     @property
     def tokens_in(self) -> int:
-        """Input-token count, taking the deployed machine setting unless explicitly
-        overridden.
+        """Input-token count, taking the deployed machine setting unless explicitly overridden.
 
-        Equation: ``return machine.intent_input_tokens if input_tokens is None else
-        input_tokens``."""
+        Equation: use the override or the machine's input count.
+        """
         return self.machine.intent_input_tokens if self.input_tokens is None else self.input_tokens
 
     @property
     def tokens_out(self) -> int:
-        """Output-token count, taking the model's action dimension unless explicitly
-        overridden.
+        """Output-token count, taking the model's action dimension unless explicitly overridden.
 
-        Equation: ``return machine.intent_model.action_dim if action_tokens is None else
-        action_tokens``."""
+        Equation: use the override or the number of action components.
+        """
         return self.machine.intent_model.action_dim if self.action_tokens is None else self.action_tokens
 
     @property
     def result(self):
-        """Modeled result from ``mlsysim.solvers.VlaEvaluationModel.solve`` using this
-        scenario's declared inputs; see that method for units, limits, and feasibility.
+        """Time in ms for input processing and action generation.
 
-        Equation: Delegates the declared fields to
-        ``mlsysim.solvers.VlaEvaluationModel.solve``; returned quantities and feasibility
-        follow that contract."""
+        Equation: evaluation time equals prefill time plus decode time.
+        """
         from ...solvers import VlaEvaluationModel
 
         rm = self.machine
@@ -102,339 +101,349 @@ class VlaEvaluationScenario(BaseScenario):
 
 
 class RateTargetScenario(BaseScenario):
-    """``evaluation`` held against a ``target_rate``: one fresh evaluation per period, not pipelined.
+    """A robot needs a fresh proposal at every update.
+
+    Decoding claims part of each period before any time can be allocated to reading images. If
+    decoding alone overruns, even removing every input token cannot meet the target. The sign of
+    ``slack`` tells you about the time left in each period.
 
     Notes
     -----
-    Equation: period = 1 / target rate; slack = period - evaluation time; token budget
-    scales the prefill remainder.
+    Equation: subtract total evaluation time from the reciprocal of the update rate.
 
-    Assumptions: One fresh evaluation must complete per period without pipelining; prefill
-    time scales linearly for the token-budget approximation.
+    Assumptions: One fresh evaluation must complete per period without pipelining. Prefill time
+    scales linearly for the token-budget approximation.
 
-    Excludes: Overlap across evaluations, nonlinear prefill scaling, and clamping a
-    negative token budget to zero.
+    Excludes: Overlap across evaluations, nonlinear prefill scaling, and clamping a negative
+    token budget to zero.
 
     References
     ----------
-    Derivation: period = 1 / target rate; slack = period -
-    evaluation time; token budget scales the prefill remainder. The individual properties
-    state units and intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: ``slack`` follows from a serial schedule for prefill and decoding.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.IntentModelFiveHertz
     >>> round(float(case.period.to('ms').magnitude), 3)
-    200.0"""
+    200.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    evaluation: VlaEvaluationScenario
-    target_rate: Quantity
+    evaluation: VlaEvaluationScenario  # model pass to time
+    target_rate: Quantity  # required evaluations per second
 
     @property
     def period(self) -> Quantity:
-        """Required interval between fresh evaluations in milliseconds, inverse of target
-        rate.
+        """Required interval between fresh evaluations in milliseconds, inverse of target rate.
 
-        Equation: ``return (1 / target_rate).to('ms')``."""
+        Equation: reciprocal of target frequency.
+        """
         return (1 / self.target_rate).to("ms")
 
     @property
     def fits(self) -> bool:
-        """Whether modeled total evaluation time fits one non-pipelined period; a Boolean
-        feasibility check.
+        """True if a fresh evaluation finishes within the period.
 
-        Equation: ``return evaluation.result.t_total <= period``."""
-        return self.evaluation.result.t_total <= self.period
+        Equation: evaluation time ≤ period.
+        """
+        return at_most(self.evaluation.result.t_total, self.period)
 
     @property
     def slack(self) -> Quantity:
-        """Period minus modeled evaluation time in milliseconds; negative values indicate
-        overrun.
+        """Spare time in ms, negative when the evaluation runs late.
 
-        Equation: ``return (period - evaluation.result.t_total).to('ms')``."""
+        Equation: period minus evaluation time.
+        """
         return (self.period - self.evaluation.result.t_total).to("ms")
 
     @property
     def slack_fraction(self) -> float:
         """Remaining period as a dimensionless share, which may be negative.
 
-        Equation: ``return (slack / period).to('').magnitude``."""
+        Equation: slack / period.
+        """
         return (self.slack / self.period).to("").magnitude
 
     @property
     def prefill_budget(self) -> Quantity:
         """Milliseconds available to prefill after reserving the modeled decode duration.
 
-        Equation: ``return (period - evaluation.result.t_decode).to('ms')``."""
+        Equation: period minus decode time.
+        """
         return (self.period - self.evaluation.result.t_decode).to("ms")
 
     @property
     def token_fraction(self) -> float:
-        """Admissible input fraction under a linear-prefill approximation; it is not clamped
-        to zero or one.
+        """Affordable share of the current prefill work, dimensionless and unclipped.
 
-        Equation: ``return (prefill_budget /
-        evaluation.result.t_prefill).to('').magnitude``."""
+        Equation: prefill budget / current prefill time.
+        """
         return (self.prefill_budget / self.evaluation.result.t_prefill).to("").magnitude
 
     @property
     def tokens_within(self) -> float:
-        """Input-token budget under the linear-prefill approximation; returned as a
-        fractional count.
+        """Estimated prefill positions that fit, possibly fractional or negative.
 
-        Equation: ``return token_fraction * evaluation.result.prefill_tokens``."""
+        Equation: current prefill positions × allowed prefill fraction. For parallel decoding,
+        subtract the action positions from this total to find room for input tokens.
+        """
         return self.token_fraction * self.evaluation.result.prefill_tokens
 
 
 class VlaTokenBudgetScenario(BaseScenario):
-    """Tokens a VLA backbone reads from ``views`` square camera frames, and their memory per token.
+    """A robot divides each camera view into square patches.
+
+    Smaller patches show finer detail but increase the token count along both image axes. The
+    memory calculation uses the configured context length, which can differ from the count of
+    incoming tokens. ``total_tokens`` gives the count before rounding.
 
     Notes
     -----
-    Equation: visual tokens = views * floor(frame pixels / patch pixels)^2; KV bytes per
-    token = 2 * layers * hidden width * element bytes.
+    Equation: add prompt and state tokens to the number of complete patches across all views.
 
-    Assumptions: Views are square, one token represents each complete patch, and keys and
-    values use full hidden width.
+    Assumptions: Views are square, one token represents each complete patch, and keys and values
+    use full hidden width.
 
-    Excludes: Image encoder intermediates, grouped-query or compressed caches, padding
-    patches, and runtime workspace.
+    Excludes: Image encoder intermediates, grouped-query or compressed caches, padding patches,
+    and runtime workspace.
 
     References
     ----------
-    Derivation: visual tokens = views * floor(frame pixels /
-    patch pixels)^2; KV bytes per token = 2 * layers * hidden width * element bytes. The
-    individual properties state units and intermediate accounting; this class introduces
-    no fitted coefficient.
+    Derivation: ``total_tokens`` follows from counting complete patches and adding nonvisual
+    inputs.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ThreeViewVlaTokens
     >>> round(float(case.patches_per_view), 3)
-    256.0"""
+    256.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     model: Any  # EmbodiedWorkload (layers, hidden width)
-    views: int
-    frame_px: int
-    patch_px: int
+    views: int  # simultaneous camera images
+    frame_px: int  # pixels along an image side
+    patch_px: int  # pixels along a patch side
     prompt_tokens: int
     state_tokens: int
-    context_tokens: int  # the rounded context length S the prose uses
+    context_tokens: int  # context length for memory accounting
     element_bytes: Quantity  # bytes per stored activation, key, or value
 
     @property
     def patches_per_view(self) -> int:
         """Patch-token count per square view, discarding pixels outside complete patches.
 
-        Equation: ``return (frame_px // patch_px) ** 2``."""
+        Equation: complete patches per side squared.
+        """
         return (self.frame_px // self.patch_px) ** 2
 
     @property
     def patches_per_side(self) -> int:
         """Complete patches along one image side, using integer division.
 
-        Equation: ``return frame_px // patch_px``."""
+        Equation: round down image side / patch side.
+        """
         return self.frame_px // self.patch_px
 
     @property
     def visual_tokens(self) -> int:
         """Visual-token count across all views, one token per complete square patch.
 
-        Equation: ``return views * patches_per_view``."""
+        Equation: views × patches per view.
+        """
         return self.views * self.patches_per_view
 
     @property
     def total_tokens(self) -> int:
         """Combined visual, prompt, and state token count before context rounding.
 
-        Equation: ``return visual_tokens + prompt_tokens + state_tokens``."""
+        Equation: visual tokens plus prompt and state tokens.
+        """
         return self.visual_tokens + self.prompt_tokens + self.state_tokens
 
     @property
     def single_view_tokens(self) -> int:
-        """One view's patch tokens plus prompt tokens; state tokens are not included in this
-        subtotal.
+        """Patch and prompt tokens for a single view, excluding state.
 
-        Equation: ``return patches_per_view + prompt_tokens``."""
+        Equation: patches per view plus prompt tokens.
+        """
         return self.patches_per_view + self.prompt_tokens
 
     @property
     def embedding_memory(self) -> Quantity:
         """Embedding-state memory in MB for the stated context and model hidden width.
 
-        Equation: ``return (context_tokens * model.hidden_dim * element_bytes).to('MB')``."""
+        Equation: context length × hidden width × bytes per element.
+        """
         return (self.context_tokens * self.model.hidden_dim * self.element_bytes).to("MB")
 
     @property
     def kv_per_token(self) -> Quantity:
         """Full-width key and value storage per token in bytes across every layer.
 
-        Equation: ``return (2 * model.layers * model.hidden_dim *
-        element_bytes).to('byte')``."""
+        Equation: layers × hidden width × bytes per element for both keys and values.
+        """
         return (2 * self.model.layers * self.model.hidden_dim * self.element_bytes).to("byte")
 
 
 class KvHistoryScenario(BaseScenario):
-    """Key-value cache for ``history_window`` of retained context at ``history_rate`` beside ``machine``'s weights.
+    """A robot keeps past observations in its attention cache.
+
+    Each step stores keys and values for every layer alongside a shared copy of the weights.
+    Sampling more often grows the cache even when the history covers the same span of time.
+    ``combined_share`` gives the fraction of processor memory occupied.
 
     Notes
     -----
-    Equation: retained KV bytes = rounded(history rate * window) * per-step KV bytes;
-    combined = weights + retained KV.
+    Equation: divide weights plus full history bytes by processor memory capacity.
 
-    Assumptions: Frames retain the full declared context independently; history rate and
-    window use compatible units.
+    Assumptions: Frames retain the full declared context independently. History rate and window
+    use compatible units.
 
-    Excludes: Cache sharing between frames, eviction policy, activations, allocator
-    reserve, and memory-access latency.
+    Excludes: Cache sharing between frames, eviction policy, activations, allocator reserve, and
+    memory-access latency.
 
     References
     ----------
-    Derivation: retained KV bytes = rounded(history rate *
-    window) * per-step KV bytes; combined = weights + retained KV. The individual
-    properties state units and intermediate accounting; this class introduces no fitted
-    coefficient.
+    Derivation: ``combined_share`` follows from counting independent copies of each cached
+    context.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ThreeViewKvHistory
     >>> round(float(case.frames), 3)
-    50.0"""
+    50.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    tokens: VlaTokenBudgetScenario
+    tokens: VlaTokenBudgetScenario  # per-step token and storage counts
     machine: Any  # EmbodiedMobileManipulator (module memory, intent model)
-    history_window: Quantity
-    history_rate: Quantity
+    history_window: Quantity  # time retained (s)
+    history_rate: Quantity  # samples per second
     weight_bytes_per_param: Quantity  # the stored weights the history sits beside
 
     @property
     def frames(self) -> int:
         """Retained frame count, rounding history duration times sampling rate.
 
-        Equation: ``return round((history_window * history_rate).to('').magnitude)``."""
+        Equation: round the product of history duration and sampling rate.
+        """
         return round((self.history_window * self.history_rate).to("").magnitude)
 
     @property
     def kv_per_frame(self) -> Quantity:
         """Visual key-value memory per multi-view frame in MB.
 
-        Equation: ``return (tokens.kv_per_token * tokens.visual_tokens).to('MB')``."""
+        Equation: visual tokens × cache bytes per token.
+        """
         return (self.tokens.kv_per_token * self.tokens.visual_tokens).to("MB")
 
     @property
     def kv_per_step(self) -> Quantity:
         """Key-value memory for the full declared context of one step in MB.
 
-        Equation: ``return (tokens.kv_per_token * tokens.context_tokens).to('MB')``."""
+        Equation: context length × cache bytes per token.
+        """
         return (self.tokens.kv_per_token * self.tokens.context_tokens).to("MB")
 
     @property
     def visual_history(self) -> Quantity:
         """Retained visual-only key-value history in GB.
 
-        Equation: ``return (kv_per_frame * frames).to('GB')``."""
+        Equation: frames × visual cache per frame.
+        """
         return (self.kv_per_frame * self.frames).to("GB")
 
     @property
     def history(self) -> Quantity:
         """Retained full-context key-value history in GB.
 
-        Equation: ``return (kv_per_step * frames).to('GB')``."""
+        Equation: frames × full cache per step.
+        """
         return (self.kv_per_step * self.frames).to("GB")
 
     @property
     def weights(self) -> Quantity:
         """Intent-model weight memory in GB at the stipulated storage precision.
 
-        Equation: ``return (machine.intent_model.parameters *
-        weight_bytes_per_param).to('GB')``."""
+        Equation: parameters × stored bytes per parameter.
+        """
         return (self.machine.intent_model.parameters * self.weight_bytes_per_param).to("GB")
 
     @property
     def combined(self) -> Quantity:
-        """Weight plus retained full-context key-value memory in GB; runtime workspace is
-        excluded.
+        """Weights and full history in GB, excluding workspace.
 
-        Equation: ``return (weights + history).to('GB')``."""
+        Equation: weight storage plus full history.
+        """
         return (self.weights + self.history).to("GB")
 
     @property
     def module_memory(self) -> Quantity:
         """Application-processor memory capacity in GB from the hardware specification.
 
-        Equation: ``return machine.brain_soc.memory.capacity.to('GB')``."""
+        Equation: use the application processor's installed capacity.
+        """
         return self.machine.brain_soc.memory.capacity.to("GB")
 
     @property
     def combined_share(self) -> float:
         """Fraction of application-processor memory occupied by weights and retained history.
 
-        Equation: ``return (combined / module_memory).to('').magnitude``."""
+        Equation: combined storage / installed capacity.
+        """
         return (self.combined / self.module_memory).to("").magnitude
 
 
 class DecoderFamiliesScenario(BaseScenario):
-    """One fresh ``machine.chunk_horizon``-step chunk from ``backbone``, per decoder family.
+    """Different decoders turn the same observation into a sequence of actions.
+
+    A shorter token sequence can save repeated passes through the model. A separate action
+    network can also make several passes, but each pass reads its own weights. Compare the times
+    in ``result`` for the same sequence of movements.
 
     Notes
     -----
-    Equation: result = DecoderFamiliesModel.solve(...) with the declared backbone,
-    fast_tokens, expert_params inputs.
+    Equation: each sequence costs the shared input pass plus the decoder's work.
 
-    Assumptions: The inputs instantiate the assumptions documented by
-    ``mlsysim.solvers.DecoderFamiliesModel.solve``; accessing result evaluates that solver
-    again.
+    Assumptions: The decoders use the same input and action horizon.
 
-    Excludes: Any extra mechanism beyond DecoderFamiliesModel; this record supplies
-    configuration and does not collect performance measurements.
+    Excludes: Differences in action quality.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.DecoderFamiliesModel.solve``. The solver contract records the
-    equations and their provenance.
+    Derivation: ``DecoderFamiliesModel`` computes time in ms per action sequence for each
+    decoder.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.IntentBackboneDecoderFamilies
     >>> round(float(case.result.binned_tokens), 3)
-    112.0"""
+    112.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    backbone: VlaEvaluationScenario
-    fast_tokens: int
-    expert_params: Quantity
-    expert_steps: int
+    backbone: VlaEvaluationScenario  # shared input model and processor
+    fast_tokens: int  # compressed action tokens per sequence
+    expert_params: Quantity  # parameters in the action network
+    expert_steps: int  # action network passes per sequence
     expert_bytes_per_param: Quantity
     kv_bytes_per_value: Quantity
 
     @property
     def result(self):
-        """Modeled result from ``mlsysim.solvers.DecoderFamiliesModel.solve`` using this
-        scenario's declared inputs; see that method for units, limits, and feasibility.
+        """Time in ms per action sequence for each decoder.
 
-        Equation: Delegates the declared fields to
-        ``mlsysim.solvers.DecoderFamiliesModel.solve``; returned quantities and
-        feasibility follow that contract."""
+        Equation: each sequence costs the shared input pass plus the decoder's work.
+        """
         from ...solvers import DecoderFamiliesModel
 
         b = self.backbone
@@ -458,81 +467,77 @@ class DecoderFamiliesScenario(BaseScenario):
 
 
 class ProposerTrafficScenario(BaseScenario):
-    """``machine``'s intent model and chunk policy sharing its memory bus (weight traffic only).
+    """Two models read their weights over the same memory bus.
+
+    One proposes an intent and the other a sequence of movements. Each can fit alone while their
+    combined reads exceed the available bandwidth. ``result`` compares their combined demand
+    with sustained bandwidth.
 
     Notes
     -----
-    Equation: result = ProposerTrafficModel.solve(...) with the declared machine,
-    fp16_bytes_per_param inputs.
+    Equation: sum each model's bytes per read times its reads per second.
 
-    Assumptions: The inputs instantiate the assumptions documented by
-    ``mlsysim.solvers.ProposerTrafficModel.solve``; accessing result evaluates that solver
-    again.
+    Assumptions: The models share the machine's memory bandwidth.
 
-    Excludes: Any extra mechanism beyond ProposerTrafficModel; this record supplies
-    configuration and does not collect performance measurements.
+    Excludes: Activations and competing camera traffic.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.ProposerTrafficModel.solve``. The solver contract records the
-    equations and their provenance.
+    Derivation: ``ProposerTrafficModel`` computes weight traffic in bytes per second and its
+    share of bandwidth.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseProposerTraffic
     >>> round(float(case.result.sustained_bandwidth.to('GB/s').magnitude), 3)
-    142.8"""
+    142.8
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     machine: Any  # EmbodiedMobileManipulator
-    fp16_bytes_per_param: Quantity  # the 16-bit format the sweep and supply comparisons price
+    fp16_bytes_per_param: Quantity  # reference weight storage for bus traffic
 
     @property
     def result(self):
-        """Modeled result from ``mlsysim.solvers.ProposerTrafficModel.solve`` using this
-        scenario's declared inputs; see that method for units, limits, and feasibility.
+        """Weight traffic in bytes per second and its share of bandwidth.
 
-        Equation: Delegates the declared fields to
-        ``mlsysim.solvers.ProposerTrafficModel.solve``; returned quantities and
-        feasibility follow that contract."""
+        Equation: sum each model's bytes per read times its reads per second.
+        """
         from ...solvers import ProposerTrafficModel
 
         return ProposerTrafficModel().solve(self.machine, self.fp16_bytes_per_param)
 
 
 class EvidenceHorizonScenario(BaseScenario):
-    """``site``'s conveyor target tracked by ``machine``'s chunk policy: evidence horizon against renewal.
+    """A conveyor carries a part away from its last observed position.
+
+    Tracking compensates for belt motion but leaves slip. A long action sequence can outlast the
+    observation that justified it, especially if inference consumes much of the available time.
+    Compare the age at replacement with ``result.horizon``.
 
     Notes
     -----
-    Equation: horizon comparison = EvidenceHorizonModel.solve(site error budget, target
-    motion, slip, and chunk schedule).
+    Equation: untracked travel grows with belt speed times elapsed time while slip grows with
+    time squared.
 
     Assumptions: Slip acceleration and renewal rate use site and machine defaults unless
     overridden.
 
-    Excludes: A measured grasp-success probability or a certified stopping/control
-    guarantee.
+    Excludes: A measured grasp-success probability or a certified stopping/control guarantee.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.EvidenceHorizonModel.solve``. The solver contract records the
-    equations and their provenance.
+    Derivation: ``EvidenceHorizonModel`` computes the validity window and renewal period in ms.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ConveyorMugEvidenceHorizon
     >>> round(float(case.a_slip.to('m/s²').magnitude), 3)
-    0.5"""
+    0.5
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -543,27 +548,27 @@ class EvidenceHorizonScenario(BaseScenario):
 
     @property
     def a_slip(self) -> Quantity:
-        """Residual target-slip acceleration from the site, unless explicitly overridden.
+        """Residual acceleration of the part relative to the belt in m/s².
 
-        Equation: ``return site.a_conveyor_slip if slip_acceleration is None else
-        slip_acceleration``."""
+        Equation: use the override or the site's slip acceleration.
+        """
         return self.site.a_conveyor_slip if self.slip_acceleration is None else self.slip_acceleration
 
     @property
     def renewal_rate(self) -> Quantity:
-        """Chunk renewal frequency from the machine, unless explicitly overridden.
+        """Fresh action sequences requested per second.
 
-        Equation: ``return machine.chunk_rate if chunk_rate is None else chunk_rate``."""
+        Equation: use the override or the machine's chunk frequency.
+        """
         return self.machine.chunk_rate if self.chunk_rate is None else self.chunk_rate
 
     @property
     def result(self):
-        """Modeled result from ``mlsysim.solvers.EvidenceHorizonModel.solve`` using this
-        scenario's declared inputs; see that method for units, limits, and feasibility.
+        """The validity window and renewal period in ms.
 
-        Equation: Delegates the declared fields to
-        ``mlsysim.solvers.EvidenceHorizonModel.solve``; returned quantities and
-        feasibility follow that contract."""
+        Equation: untracked travel grows with belt speed times elapsed time while slip grows
+        with time squared.
+        """
         from ...solvers import EvidenceHorizonModel
 
         rm = self.machine
@@ -580,84 +585,80 @@ class EvidenceHorizonScenario(BaseScenario):
 
 
 class WeightOnlyQuantizationScenario(BaseScenario):
-    """One backbone priced at several weight formats against measurements of the same formats.
+    """A robot runs the same model with different weight formats.
 
-    ``formats`` maps a label to its evaluation scenario; ``measured`` and
-    ``scores`` map the same labels to a measured latency and a task score.
-    ``group_size``, ``scale_bits``, and ``weight_bits`` price the per-group
-    scale overhead of the deployed format.
+    Smaller weights save traffic but each group may need a scale. Compare the timing gain with
+    ``score_drop`` because faster inference can change the quality of the action.
+    ``measured_speedup`` gives the ratio of measured times.
 
     Notes
     -----
-    Equation: relative gap = (modeled - measured latency) / measured latency; scale
-    overhead = scale bits / (group size * weight bits).
+    Equation: divide the reference measurement by the deployed measurement.
 
-    Assumptions: Every label names the same workload and hardware configuration across
-    modeled and measured mappings; group size and bit widths are positive.
+    Assumptions: Every label names the same workload and hardware configuration across modeled
+    and measured mappings. Group size and bit widths are positive.
 
-    Excludes: A universal quantization speedup, statistical uncertainty in measurements,
-    and automatic quality validation.
+    Excludes: A universal quantization speedup, statistical uncertainty in measurements, and
+    automatic quality validation.
 
     References
     ----------
-    Derivation: relative gap = (modeled - measured latency)
-    / measured latency; scale overhead = scale bits / (group size * weight bits). The
-    individual properties state units and intermediate accounting; this class introduces
-    no fitted coefficient.
+    Derivation: ``measured_speedup`` follows from the supplied timing pair for the same
+    workload.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.OpenVlaOrinQuantization
     >>> round(float(case.measured_speedup), 3)
-    2.5"""
+    2.5
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    formats: Dict[str, VlaEvaluationScenario]
-    measured: Dict[str, Quantity]
-    scores: Dict[str, float]
+    formats: Dict[str, VlaEvaluationScenario]  # label to model configuration
+    measured: Dict[str, Quantity]  # label to observed latency (ms)
+    scores: Dict[str, float]  # format label to task score
     deployed: str  # label of the deployed format
     reference: str  # label of the 16-bit reference format
-    group_size: int
-    scale_bits: int
-    weight_bits: int
+    group_size: int  # weights sharing a scale
+    scale_bits: int  # bits per shared scale
+    weight_bits: int  # payload bits per weight
 
     def computed(self, label: str) -> Quantity:
-        """Modeled total evaluation latency for the named format, with time units.
+        """Predicted evaluation time in ms for the selected format.
 
-        Equation: ``return formats[label].result.t_total``."""
+        Equation: prefill plus decode time for this format.
+        """
         return self.formats[label].result.t_total
 
     def gap(self, label: str) -> float:
-        """Signed fractional latency error relative to the supplied measurement for the same
-        label.
+        """Signed fractional latency error relative to the supplied measurement for the same label.
 
-        Equation: ``return ((computed(label) - measured[label]) /
-        measured[label]).to('').magnitude``."""
+        Equation: (modeled time minus measured time) / measured time.
+        """
         return ((self.computed(label) - self.measured[label]) / self.measured[label]).to("").magnitude
 
     @property
     def measured_speedup(self) -> float:
-        """Reference measured latency divided by deployed measured latency; inputs are
-        source-reported data.
+        """Measured speedup of the deployed format as a ratio.
 
-        Equation: ``return (measured[reference] / measured[deployed]).to('').magnitude``."""
+        Equation: reference time / deployed time using the supplied measurements.
+        """
         return (self.measured[self.reference] / self.measured[self.deployed]).to("").magnitude
 
     @property
     def score_drop(self) -> float:
         """Reference task score minus deployed task score, in the supplied score's units.
 
-        Equation: ``return scores[reference] - scores[deployed]``."""
+        Equation: reference score minus deployed score.
+        """
         return self.scores[self.reference] - self.scores[self.deployed]
 
     @property
     def scale_overhead(self) -> float:
-        """Scale-storage bits per weight divided by payload bits per weight, a fractional
-        overhead.
+        """Scale-storage bits per weight divided by payload bits per weight, a fractional overhead.
 
-        Equation: ``return scale_bits / group_size / weight_bits``."""
+        Equation: scale bits / (weights per group × bits per weight).
+        """
         return self.scale_bits / self.group_size / self.weight_bits

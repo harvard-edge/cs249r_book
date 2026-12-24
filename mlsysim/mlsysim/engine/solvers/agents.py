@@ -1,10 +1,9 @@
-"""Agent solvers: reliability, cost, and context over a whole trajectory.
+"""How much work it takes to finish an agent task.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import
-path, derived from ``engine.solvers.__init__``); kept per-domain so the logic stays reviewable.
-The unit of account is the delegated task, not the model call: a task
-succeeds only if every unchecked turn does, costs every attempt it takes
-until one is accepted, and re-reads its own history on every turn.
+Start with HorizonCompoundingModel for a run that cannot recover from a mistake.
+AcceptedTaskCostModel prices retries given the chance of acceptance. AppendOnlyContextModel
+counts the input sent within a run. A reviewer can reject a correct run, so supply acceptance
+separately.
 """
 
 from __future__ import annotations
@@ -35,14 +34,20 @@ from ...physics.agents import (
 
 class HorizonCompoundingModel(ForwardModel):
     """
-    Unchecked task success over a horizon of independent steps.
+    How likely an unchecked task is to succeed as it grows longer.
 
-    Every step is right with probability ``p``, nothing checks a step before
-    the next builds on it, and nothing recovers, so a task of ``H`` turns
-    succeeds with probability ``p^H``. Holding ``target`` at ``H`` turns needs
-    a per-step error of ``1 - target^(1/H)``; for small error the product
-    ``eps H`` approaches ``-ln(target)`` at any horizon. The first horizon whose
-    success falls below ``target`` is ``floor(ln target / ln p) + 1``.
+    **The question.** How reliable must each step be for the whole task to succeed?
+
+    Each step must succeed before the next can help. Multiply the chances of success along the
+    path. To work backward from a task target, take the corresponding root of that target. The
+    difference between certainty and that root is the largest tolerable step error.
+
+    **A worked case.** With independent steps that each succeed with probability 0.9, a pair
+    succeeds with probability 0.81. The run first falls short of the target in the solve
+    example at turn 3.
+
+    A mistake that the next step can repair need not end the task. Shared causes of failure
+    also break the independence assumption.
     """
 
     requires = ()
@@ -73,7 +78,7 @@ class HorizonCompoundingModel(ForwardModel):
         Notes
         -----
         Equation: For per-step success p and horizon H, success is ``p**H``. The
-        required per-step error is 1 - ``target_success**(1`` / target_horizon).
+        required per-step error is ``1 - target_success**(1 / target_horizon)``.
 
         Assumptions: Every step has the same independent success probability; failure
         of any unchecked step makes the whole task fail.
@@ -82,9 +87,11 @@ class HorizonCompoundingModel(ForwardModel):
 
         References
         ----------
-        Derivation: Multiplication of independent event probabilities gives ``p**H``;
-        solving that expression for p gives the required error. The implementation
-        uses calc_unchecked_success and calc_step_error_for_target in physics.agents.
+        Derivation: Independent steps succeed together with probability ``p**H``.
+        Take the horizon root of the target and subtract it from one for the step
+        error ceiling. Divide actual error by that ceiling for ``error_ratio``.
+        For small errors, log step success is close to minus the error, so horizon
+        times allowable error approaches minus the log of the target.
 
         Examples
         --------
@@ -112,16 +119,19 @@ def _usd(q) -> float:
 
 class AcceptedTaskCostModel(ForwardModel):
     """
-    Cost per accepted task, ``C_eff = E[C_attempt] / p_acc``, and two levers on it.
+    Expected cost per accepted task, including rejected attempts.
 
-    An attempt costs model tokens plus everything else (sandbox, tests,
-    review); attempts repeat until one is accepted. A price cut removes a
-    fraction of one component; an acceptance gain divides the whole attempt.
-    The break-even acceptance is the acceptance the price cut is worth.
-    Charging only the accepted attempt understates cost by ``1 / p_acc``.
-    Growing the model cost by a fraction ``g`` raises the attempt to
-    ``C' = (1 + g) C_model + C_other``; cost per accepted task holds only if
-    acceptance rises to ``p_acc C' / C``.
+    **The question.** Would a lower token price save more than a higher acceptance rate?
+
+    A token discount saves only the token part of each bill. Avoiding a retry also saves the
+    sandbox and review costs. Divide the whole attempt cost by the acceptance probability. The
+    break-even probability gives the same cost as the discount.
+
+    **A worked case.** When token and other costs split a $2 bill evenly, both recur on each
+    retry. Acceptance takes 2 attempts on average, so the expected bill is $4.
+
+    Repeated failures on the same hard task can make later attempts less likely to succeed.
+    The estimate assumes the same odds on each try.
     """
 
     requires = ()
@@ -150,7 +160,8 @@ class AcceptedTaskCostModel(ForwardModel):
         acceptance : float
             Acceptance probability per attempt in (0, 1].
         token_price_cut : float, optional
-            Fraction of model cost removed, in [0, 1]; None omits this comparison.
+            Fraction of model cost removed, in [0, 1]. The discounted attempt must
+            still cost something. None skips the comparison.
         improved_acceptance : float, optional
             Alternative acceptance probability in (0, 1]; None omits it.
         other_cost_cut : float, optional
@@ -225,8 +236,7 @@ class AcceptedTaskCostModel(ForwardModel):
         if independent_attempts is not None:
             out.update(independent_success=calc_independent_success(acceptance, independent_attempts))
         if model_cost_growth is not None:
-            # Added 2026-10-20: the same cost per accepted task at a costlier
-            # attempt needs acceptance raised in proportion to the attempt cost.
+            # To hold cost per acceptance steady, acceptance must rise with attempt cost.
             grown = tokens * (1 + model_cost_growth) + other
             out.update(
                 grown_attempt_cost=grown,
@@ -238,12 +248,21 @@ class AcceptedTaskCostModel(ForwardModel):
 
 class AppendOnlyContextModel(ForwardModel):
     """
-    Context read by the last call, and input resent in total, by an append-only trajectory.
+    How much history the last call sees and how many tokens the run sends.
 
-    Each turn appends its output and observation to the prompt and resends the
-    whole history, so the last of ``H`` calls reads ``s0 + delta (H - 1)``
-    tokens while the run sends ``H s0 + delta H (H - 1) / 2``: the window can
-    hold the history while the resend grows quadratically with the horizon.
+    **The question.** Can a run fit in the context window and still send far more input than
+    the window holds?
+
+    Every call resends the full prompt. With a constant positive addition per call,
+    the final prompt grows linearly and total input grows quadratically. With no
+    additions, total input grows linearly. The window fraction counts only the final
+    prompt. Reserve space for generated tokens if they share the window.
+
+    **A worked case.** In the example below, the last prompt uses 14 tokens, or 0.14 of the
+    window. Resending the earlier tokens brings total input to 36 tokens.
+
+    A prefix cache can lower the bill for repeated input. The model counts tokens sent and
+    never truncates a prompt.
     """
 
     requires = ()
@@ -291,12 +310,13 @@ class AppendOnlyContextModel(ForwardModel):
         --------
         >>> from mlsysim import Q_
         >>> from mlsysim.solvers import AppendOnlyContextModel
-        >>> result = AppendOnlyContextModel().solve(Q_(10, "token"), Q_(2, "token"), 3, Q_(100, "token"))
+        >>> result = AppendOnlyContextModel().solve(
+        ...     Q_(10, "token"), Q_(2, "token"), 3, Q_(100, "token"))
         >>> result.cumulative_input_tokens > result.last_call_tokens
         True
         """
-        s0 = int(initial_tokens.to("token").magnitude)
-        delta = int(tokens_per_turn.to("token").magnitude)
+        s0 = round(initial_tokens.to("token").magnitude)
+        delta = round(tokens_per_turn.to("token").magnitude)
         last, total = calc_append_only_context(s0, delta, turns)
         return AppendOnlyContextResult(
             last_call_tokens=Q_(last, "token"),

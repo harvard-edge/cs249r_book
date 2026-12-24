@@ -8,7 +8,7 @@ from ....agents.registry import Agents as _Agents
 from ... import scenario_types as _st
 
 
-# --- Agent trajectories (added 2026-10-20) ------------------------------
+# --- Agent trajectories ---
 UncheckedRepairHorizon = _st.HorizonCompoundingScenario(
     name="Unchecked repair trajectory at 99 percent per step",
     description="Independent steps, no checks, no recovery: success at 10, 100, and 200 turns, "

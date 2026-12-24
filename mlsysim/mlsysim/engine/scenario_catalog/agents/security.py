@@ -9,7 +9,7 @@ from ..agents.agents import RepairAttemptCostLevers
 from ..serving.kv_cache import InvariantPrefixRebuildDgxH100
 
 
-# --- Agent security: injection exposure and defense evaluation (added 2026-10-20) ---
+# --- Agent security: injection exposure and defense evaluation ---
 InjectionExposureByReadVolume = _st.InjectionExposureScenario(
     name="Injection exposure of four agent workloads at a 1 percent payload rate",
     description="Per-task chance of reading at least one injected payload for repair (20 items), "

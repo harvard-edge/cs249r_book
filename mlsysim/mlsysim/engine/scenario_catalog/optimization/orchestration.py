@@ -19,7 +19,7 @@ from ....physics.memory import calc_checkpoint_size as _calc_checkpoint_size
 from ..base.applications import DenseLLMPretrainingReference
 
 
-# --- Fleet orchestration: queueing, packing, interruption, and sharing (added 2026-10-20) ---
+# --- Fleet orchestration: queueing, packing, interruption, and sharing ---
 Mg1MixedJobQueueAt80 = _st.QueueWaitScenario(
     name="A fleet at 80 percent load with widely mixed job durations (M/G/1)",
     description="One-server queue model; job durations spread three standard deviations per mean, "
@@ -234,8 +234,7 @@ Gpt3SelfContainedReplicaDgxH100 = _st.SelfContainedReplicaScenario(
 )
 
 
-# Added 2026-11-03 (add-only). One definition of the 175B reference job's
-# training step for every chapter: TP8 x PP8 x DP16 on the 1,024-GPU
+# The 175B reference job uses TP8 x PP8 x DP16 on the 1,024-GPU
 # reference cluster, 16-bit mixed precision with unsharded mixed-precision
 # Adam state, and one step = one optimizer update over the global batch.
 DenseLLMPretrainingStep = _st.ReferenceTrainingStepScenario(
@@ -243,9 +242,9 @@ DenseLLMPretrainingStep = _st.ReferenceTrainingStepScenario(
     description="TP across one node, PP8, DP16; 16-bit mixed precision; one optimizer update "
     "over the global batch, one sequence per microbatch. Step time is modeled.",
     replica=Gpt3SelfContainedReplicaDgxH100,
-    fleet=_Clusters.Training_1K_NDR,  # the reference cluster as Volume II describes it (NDR)
+    fleet=_Clusters.Training_1K_NDR,  # NDR reference cluster
     batch_tokens=float(_Literature.TrainingRuns.Gpt3BatchTokens),  # Brown et al. (2020), Table 2.1
-    batch_divisor=64,  # scenario assumption: divisible by every DP degree from 1 to 64 (ch08 sweep)
+    batch_divisor=64,  # scenario assumption: divisible by every DP degree from 1 to 64
     sequences_per_microbatch=1,  # scenario assumption
     precision="fp16",  # 16-bit mixed precision (BF16 or FP16 have the same width)
     local_efficiency=float(_ReferenceStats.TrainingScaleProfiles.LocalComputeEfficiency),
@@ -253,7 +252,7 @@ DenseLLMPretrainingStep = _st.ReferenceTrainingStepScenario(
 )
 
 
-# Added 2026-11-03 (add-only). The same step on the 8,192-GPU frontier tier
+# The same step on the 8,192-GPU frontier tier
 # (128 replicas, same global batch), to show the coordination cost growing with scale.
 DenseLLMPretrainingStep8K = _st.ReferenceTrainingStepScenario(
     name="One optimizer step of the 175B reference job on 8,192 H100 GPUs",
@@ -269,8 +268,8 @@ DenseLLMPretrainingStep8K = _st.ReferenceTrainingStepScenario(
 )
 
 
-# Added 2026-11-03 (add-only). The same step on a cluster twice the reference
-# size (32 replicas), for the storage chapter's running cluster.
+# The same step on a cluster twice the reference
+# size (32 replicas).
 DenseLLMPretrainingStep2K = _st.ReferenceTrainingStepScenario(
     name="One optimizer step of the 175B reference job on 2,048 H100 GPUs",
     description="The reference step's layout, batch, and precision on 32 replicas instead of 16.",

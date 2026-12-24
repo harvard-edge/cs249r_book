@@ -3404,7 +3404,7 @@ The first epochs provide a particularly demanding test of the assumption that gr
 
 :::
 
-The square root scaling rule\index{Square root scaling rule!batch size} is an alternative learning-rate heuristic to test when increasing batch size:
+The square root scaling rule\index{Square root scaling rule!batch size} is an alternative learning-rate heuristic to test when increasing batch size. Krizhevsky motivated it as keeping the variance of the gradient expectation constant, but found linear scaling more effective at the batch sizes tested [@krizhevsky2014weird]. The rule sets
 
 $$
 \ScaledLearningRate = \sqrt{\BatchScalingFactor} \cdot \BaseLearningRate$$
@@ -4928,7 +4928,7 @@ For balanced, noninterleaved synchronous stages with ideal transfers, the bubble
 
 :::
 
-GPipe[^fn-gpipe-pipeline-schedule] [@huang2019gpipe] introduced synchronous pipeline parallelism with microbatch accumulation, while PipeDream\index{PipeDream!asynchronous pipelining}\index{Weight stashing!PipeDream} [@narayanan2019] developed asynchronous approaches with weight stashing, which keeps one parameter version per in-flight minibatch so that its forward and backward passes use the same weights. Modern systems use 1F1B (one-forward-one-backward)\index{1F1B scheduling!memory efficiency}[^fn-one-forward-backward] scheduling to reclaim activation memory earlier. That lower memory pressure makes larger microbatch counts practical, and the larger $\MicrobatchCount$ is what shrinks the bubble term.
+GPipe[^fn-gpipe-pipeline-schedule] [@huang2019gpipe] introduced synchronous pipeline parallelism with microbatch accumulation, while PipeDream\index{PipeDream!asynchronous pipelining}\index{Weight stashing!PipeDream} [@narayanan2019] developed asynchronous approaches with weight stashing, which keeps one parameter version per in-flight minibatch so that its forward and backward passes use the same weights. Modern systems use 1F1B (one-forward-one-backward)\index{1F1B scheduling!memory efficiency}[^fn-one-forward-backward] scheduling to reclaim activation memory earlier. The PipeDream-Flush variant pairs this schedule with periodic pipeline flushes, which keeps updates synchronous with a single weight version [@narayanan2021memory]. That lower memory pressure makes larger microbatch counts practical, and the larger $\MicrobatchCount$ is what shrinks the bubble term.
 
 [^fn-one-forward-backward]: **1F1B (one-forward-one-backward) scheduling**\index{1F1B scheduling!peak activation bound}: Unlike GPipe (which processes all forward passes before any backward passes), 1F1B interleaves them. For equal-sized microbatch activations and a non-interleaved schedule, peak retained activations per stage fall from $\mathcal{O}(\MicrobatchCount)$ under GPipe to at most $\mathcal{O}(\PipelineParallelDegree)$ under 1F1B, where $\MicrobatchCount$ is the microbatch count and $\PipelineParallelDegree$ the pipeline-stage count. Summed across stages, the corresponding bounds are $\mathcal{O}(\MicrobatchCount\PipelineParallelDegree)$ and $\mathcal{O}(\PipelineParallelDegree^2)$. This memory reclamation is what enables the large microbatch counts $(\MicrobatchCount\gg \PipelineParallelDegree)$ required to keep the pipeline bubble small.
 
@@ -5976,12 +5976,12 @@ from mlsysim.core.units import TFLOP, second
 from mlsysim.fmt import check, fmt, fmt_flop_rate, fmt_math, fmt_memory, fmt_memory_capacity, fmt_percent, fmt_time
 from mlsysim.solvers import DistributedModel
 
-def _solve_layout(step, tp, pp, zero_stage=0):
+def _solve_layout(step, tp, pp, zero_stage=0, fleet=None):
     """Solve one layout with every input of the shared reference step except TP and PP."""
     dp = step.fleet.total_accelerators // (tp * pp)
     return DistributedModel().solve(
         step.replica.workload,
-        step.fleet,
+        fleet or step.fleet,
         batch_size=step.global_batch_sequences,
         precision=step.precision,
         efficiency=step.local_efficiency,
@@ -6014,15 +6014,20 @@ class HybridConfigFeasibility:
     dp_c = n_gpus // (tp_c * pp_c)
     m_c = global_batch // dp_c
     seq_per_replica_a = global_batch / n_gpus  # A: sequences per DP-1024 replica
+    _params = _model.parameters.magnitude
+    _opt_total = _params * optimizer_bytes.to(byte / param).magnitude * byte
+    state = _params * state_bytes
     _ra = _solve_layout(_step, 1, 1)
-    _rb = _solve_layout(_step, tp, 1)
+    # B exceeds HBM. Price its step as if the state fit, or paging weights over PCIe would
+    # add to a comparison of communication and bubble costs.
+    _roomy_memory = _step.fleet.node.accelerator.memory.model_copy(update={"capacity": 2 * state / tp})
+    _roomy_gpu = _step.fleet.node.accelerator.model_copy(update={"memory": _roomy_memory})
+    _roomy_node = _step.fleet.node.model_copy(update={"accelerator": _roomy_gpu})
+    _rb = _solve_layout(_step, tp, 1, fleet=_step.fleet.model_copy(update={"node": _roomy_node}))
     _rc = _solve_layout(_step, tp_c, pp_c)
     _rc_zero1 = _solve_layout(_step, tp_c, pp_c, zero_stage=1)
     _rd = _step.result
     _rd_resolved = _solve_layout(_step, tp, pp_d)  # must reproduce the shared result exactly
-    _params = _model.parameters.magnitude
-    _opt_total = _params * optimizer_bytes.to(byte / param).magnitude * byte
-    state = _params * state_bytes
     gradient_bytes = _model.size_in_bytes(BYTES_FP16)
     config_b_per_gpu = state / tp
     config_c_per_gpu = state / (tp_c * pp_c)

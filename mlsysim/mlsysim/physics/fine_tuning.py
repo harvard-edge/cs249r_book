@@ -1,10 +1,9 @@
-"""Fine-tuning on serialized trajectories: weighting, packing, and preference pairs.
+"""How much each training record contributes to the loss and how much buffer space it takes.
 
-Closed forms behind supervised and preference fine-tuning of a policy on
-recorded trajectories (added 2026-10-20). Each takes stated counts: selected
-target tokens per example, stored example lengths against a fixed buffer, or
-log-probability sums of two scored records. None models a trained network.
-The solvers in engine/solvers/fine_tuning.py compose them.
+Compare the token and example averages first. A prompt can fill most of a buffer even when only
+the reply contributes to the loss. Give ``calc_first_fit_decreasing`` the full lengths. For
+training on pairs, ``calc_preference_pair`` compares how the policy and a reference model score
+the same replies.
 """
 
 from __future__ import annotations
@@ -16,6 +15,9 @@ from mlsysim.core._validation import validate_at_least
 
 def calc_token_average_shares(target_counts) -> list[float]:
     """Calculate each example's share of a token-averaged loss.
+
+    A long reply gets more weight because each selected token contributes a loss. Masked prompt
+    tokens take up space but contribute nothing to this average.
 
     Parameters
     ----------
@@ -54,6 +56,8 @@ def calc_token_average_shares(target_counts) -> list[float]:
 
 def calc_example_average_share(group_examples: int, total_examples: int) -> float:
     """Calculate a group's share of an example-averaged loss.
+
+    Averaging inside each record first gives a short reply the same weight as a long one.
 
     Parameters
     ----------
@@ -95,6 +99,9 @@ def calc_example_average_share(group_examples: int, total_examples: int) -> floa
 
 def calc_first_fit_decreasing(lengths, capacity: int) -> list[int]:
     """Pack example lengths using the first-fit-decreasing heuristic.
+
+    Long examples have fewer places to fit. Placing them first leaves gaps that short examples
+    can fill later.
 
     Parameters
     ----------
@@ -149,6 +156,10 @@ def calc_preference_pair(
 ):
     """Evaluate the DPO loss and coefficients for one preference pair.
 
+    Direct preference optimization compares the policy's preference for the winning reply with
+    the reference model's preference. The gradient fades when the advantage
+    in log odds multiplied by ``beta`` becomes large and positive.
+
     Parameters
     ----------
     policy_preferred : float
@@ -198,6 +209,7 @@ def calc_preference_pair(
     score_w = policy_preferred - reference_preferred
     score_l = policy_dispreferred - reference_dispreferred
     margin = beta * (score_w - score_l)
+    # Exponentiate only the nonpositive sign of the margin to avoid overflow.
     if margin >= 0.0:
         exp_neg = math.exp(-margin)
         preference_score = 1.0 / (1.0 + exp_neg)

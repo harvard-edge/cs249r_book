@@ -8,7 +8,7 @@ from ... import scenario_types as _st
 from ..agents.model_calls import Llama3_70B_Int8DecodeH100
 
 
-# --- Test-time deliberation (added 2026-10-20) ---------------------------
+# --- Test-time deliberation ---
 # One repair decision spent several ways with the weights fixed. Token
 # counts, pass rates, check error rates, and prices are teaching
 # assumptions; times use the Llama-3 70B 8-bit decode floor on one H100.

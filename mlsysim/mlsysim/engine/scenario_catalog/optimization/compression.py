@@ -13,7 +13,7 @@ from ....core.units import BYTES_INT16 as _BYTES_INT16
 from ... import scenario_types as _st
 
 
-# --- Model compression (added 2026-10-20) ---------------------------------
+# --- Model compression ---
 Llama2_7BTokenOnFlagshipPhone = _st.WeightReadScenario(
     name="Llama 2 7B, FP16 weights read once per token on a flagship phone",
     description="Batch-one decoding reads every weight over the phone's LPDDR bus; DRAM energy per "

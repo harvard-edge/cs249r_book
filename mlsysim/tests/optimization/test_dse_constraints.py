@@ -3,6 +3,7 @@
 import pytest
 
 from mlsysim.engine.dse import DSE
+from mlsysim.core.units import Q_
 
 
 @pytest.mark.parametrize(
@@ -122,3 +123,9 @@ def test_feasibility_survives_scorecard_serialization_and_ties(representation, d
     metric = "p_score" if representation == "flat" else "performance.metrics.score"
     result = DSE({"candidate": list(range(10))}, f"{direction}: {metric}").search(evaluate)
     assert [row["params"]["candidate"] for row in result["top_candidates"]] == [2, 3, 4, 5, 6]
+
+
+def test_an_objective_needs_a_unit_for_every_candidate_or_none():
+    """3 is not comparable with 2 ms."""
+    with pytest.raises(ValueError, match="has a unit for some candidates"):
+        DSE({"x": [Q_("2 ms"), 3]}, "minimize: x").search(dict)

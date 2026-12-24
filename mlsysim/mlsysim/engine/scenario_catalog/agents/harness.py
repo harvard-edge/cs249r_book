@@ -12,7 +12,7 @@ from ..agents.deliberation import OutputCeilingThreeAllocations, ProbeVsGenerate
 from ..agents.model_calls import CodingAgentResend30Turns
 
 
-# --- The agent harness (added 2026-10-20) ---
+# --- The agent harness ---
 # The runtime around one coding trajectory: a rule kept per turn, a pause
 # behind one call's output allowance (CanceledStreamDecodeSavings
 # .allowance_decode_time), approval escrow, fair scheduling of model calls,

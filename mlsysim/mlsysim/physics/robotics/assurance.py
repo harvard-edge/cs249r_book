@@ -1,4 +1,13 @@
-"""Statistical release gates, Clopper-Pearson bounds, and fleet hazard rates."""
+"""What operating hours and trial outcomes tell us about a robot's reliability.
+
+Start with the unit of observation. If a robot runs continuously, calc_empirical_testing_exposure
+gives the hours needed to bound events per hour. If each attempt either succeeds or fails,
+calc_clopper_pearson_lower_bound gives a lower bound on the chance of success. The rule of
+three gives a quick estimate for rare failures when every attempt succeeds.
+
+An event model connects a mission's duration to its chance of failure. The shield model
+adds the rate of hazards that escape interception to the rate introduced by the hardware.
+"""
 
 from __future__ import annotations
 
@@ -6,11 +15,14 @@ import math
 from decimal import Decimal, localcontext
 
 from mlsysim.core.units import ureg
-from mlsysim.core._validation import validate_at_least, validate_positive
+from mlsysim.core._validation import validate_at_least, validate_nonnegative, validate_positive
 
 
 def calc_empirical_testing_exposure(target_hazard_rate, confidence: float = 0.95):
     """Compute zero-event exposure for a one-sided Poisson rate bound.
+
+    Even at the target rate, a short test can easily finish without an event. Run long enough
+    that this outcome would be rare if the rate were at the target.
 
     Parameters
     ----------
@@ -80,6 +92,9 @@ def calc_empirical_testing_exposure(target_hazard_rate, confidence: float = 0.95
 def calc_clopper_pearson_zero_failure_bound(n_trials: int, confidence: float = 0.95) -> float:
     """Compute a one-sided success-probability bound after no failures.
 
+    At the lower bound, a robot would pass the whole run as often as the allowed tail
+    probability. A longer streak rules out more low success probabilities.
+
     Parameters
     ----------
     n_trials : int
@@ -95,7 +110,7 @@ def calc_clopper_pearson_zero_failure_bound(n_trials: int, confidence: float = 0
 
     Notes
     -----
-    Equation: success_lower = (1 - ``confidence)**(1`` / n_trials).
+    Equation: success_lower = ``(1 - confidence)**(1 / n_trials)``.
 
     Assumptions: Independent trials with a common success probability and no observed
     failures.
@@ -146,6 +161,9 @@ def _zero_failure_trials_for_rate(failure_rate: float, confidence: float) -> int
 
 def calc_zero_failure_sample_size(target_lower_bound: float, confidence: float = 0.95) -> int:
     """Size an all-success sample for a binomial lower confidence limit.
+
+    A higher success target makes a perfect run more likely at the target. It takes a longer run
+    to make that result rare enough to support the claim.
 
     Parameters
     ----------
@@ -206,6 +224,9 @@ def calc_zero_failure_sample_size(target_lower_bound: float, confidence: float =
 def calc_shielded_system_hazard_rate(brain_hazard_rate, shield_coverage: float, shield_hw_failure_rate=None):
     """Combine residual brain hazards with a shield failure rate.
 
+    Coverage removes a fraction of the controller's hazardous actions. Even perfect interception
+    leaves the hazards due to hardware failures.
+
     Parameters
     ----------
     brain_hazard_rate : Quantity
@@ -252,12 +273,16 @@ def calc_shielded_system_hazard_rate(brain_hazard_rate, shield_coverage: float, 
     p_brain = brain_hazard_rate.to(1.0 / ureg.hour)
     p_hw = (0.0 / ureg.hour) if shield_hw_failure_rate is None else shield_hw_failure_rate.to(1.0 / ureg.hour)
 
+    validate_nonnegative(p_hw, "shield_hw_failure_rate")
     p_sys = p_brain * (1.0 - shield_coverage) + p_hw
     return p_sys.to(1.0 / ureg.hour)
 
 
 def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) -> float:
     """Compute a Poisson upper event-rate estimate per failure-free trial.
+
+    Each trial contributes equal exposure. The result bounds the mean event count per trial,
+    which can exceed one because a trial can contain several events.
 
     Parameters
     ----------
@@ -285,7 +310,7 @@ def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) 
     confidence -ln(0.05) = 2.996, the "rule of three": p_upper ~ 3 / n.
 
     Source: Hanley and Lippman-Hand, "If Nothing Goes Wrong, Is Everything All
-    Right?", JAMA 249(13), 1983 (the rule of three); added 2026-10-20.
+    Right?", JAMA 249(13), 1983 (the rule of three).
 
     References
     ----------
@@ -306,7 +331,7 @@ def calc_zero_failure_rate_upper_bound(n_trials: int, confidence: float = 0.95) 
     return -math.log1p(-confidence) / n_trials
 
 
-# --- Closed-loop evaluation: exact bounds with failures, mission counts (added 2026-10-20) ---
+# --- Closed-loop evaluation: exact bounds with failures, mission counts ---
 RULE_OF_THREE_NUMERATOR = 3.0  # -ln(0.05) = 2.996, rounded (Hanley and Lippman-Hand 1983)
 
 
@@ -331,6 +356,10 @@ def _binomial_upper_tail(successes: int, trials: int, p: float) -> float:
 def calc_clopper_pearson_lower_bound(successes: int, trials: int, confidence: float = 0.95) -> float:
     """Invert a binomial tail for a one-sided success lower limit.
 
+    Try a candidate success probability and ask how often the robot would do at least as well as
+    it did. The lower bound is where that chance reaches the allowed tail probability, unless no
+    trial succeeded.
+
     Parameters
     ----------
     successes : int
@@ -348,7 +377,7 @@ def calc_clopper_pearson_lower_bound(successes: int, trials: int, confidence: fl
 
     Notes
     -----
-    Equation: Find p with sum(comb(n,``j)*p**j*(1-p)**(n-j)``, j=k..n) = 1-confidence.
+    Equation: Find p with ``sum(comb(n,j)*p**j*(1-p)**(n-j), j=k..n)`` = 1-confidence.
 
     Assumptions: Independent trials with one common probability; the numerical solve uses
     fixed bisection iterations.
@@ -385,6 +414,7 @@ def calc_clopper_pearson_lower_bound(successes: int, trials: int, confidence: fl
         return float((1.0 - confidence) ** (1.0 / trials))
     alpha = 1.0 - confidence
     lo, hi = 0.0, 1.0
+    # The chance of reaching the observed count rises with the success probability.
     for _ in range(200):
         mid = 0.5 * (lo + hi)
         if _binomial_upper_tail(successes, trials, mid) > alpha:
@@ -396,6 +426,9 @@ def calc_clopper_pearson_lower_bound(successes: int, trials: int, confidence: fl
 
 def calc_rule_of_three_bound(n_trials: int) -> float:
     """Approximate a failure upper limit after failure-free trials.
+
+    The numerator approximates the event count that would make a failure-free run unlikely.
+    Spreading that count over more trials lowers the bound.
 
     Parameters
     ----------
@@ -418,8 +451,11 @@ def calc_rule_of_three_bound(n_trials: int) -> float:
     Excludes: Exact binomial inference, small-sample probability clipping, and changing
     hazards.
 
-    The rounded form of ``calc_zero_failure_rate_upper_bound``; it overstates
-    the exact limit slightly. Source: Hanley and Lippman-Hand, JAMA 249(13), 1983.
+    The rule rounds the numerator of ``calc_zero_failure_rate_upper_bound`` upward,
+    so it slightly overstates the Poisson bound. For binary outcomes, use
+    ``calc_clopper_pearson_zero_failure_bound`` to bound success probability.
+
+    Source: Hanley and Lippman-Hand, JAMA 249(13), 1983.
 
     References
     ----------
@@ -438,6 +474,9 @@ def calc_rule_of_three_bound(n_trials: int) -> float:
 
 def calc_rule_of_three_trials(target_lower_bound: float) -> float:
     """Invert the rounded rule of three for a success target.
+
+    The gap between the target and certainty is the allowed failure probability. Halving that
+    gap doubles the estimated test effort.
 
     Parameters
     ----------
@@ -479,13 +518,15 @@ def calc_rule_of_three_trials(target_lower_bound: float) -> float:
 def calc_zero_failure_mission_count(target_hazard_rate, mission_time, confidence: float = 0.95) -> float:
     """Estimate failure-free missions needed for a hazard-rate target.
 
+    A longer mission gives a hazard more time to occur. Only the total exposure counts, so the
+    answer is the hours from ``calc_empirical_testing_exposure`` divided by the mission length.
+
     Parameters
     ----------
     target_hazard_rate : Quantity
         Positive assumed constant hazard rate in inverse time.
     mission_time : Quantity
-        Positive duration per mission; rate times duration must lie in (0, 1) and should
-        be small.
+        Positive duration per mission.
     confidence : float, optional
         One-sided confidence in (0, 1), default 0.95.
 
@@ -496,36 +537,32 @@ def calc_zero_failure_mission_count(target_hazard_rate, mission_time, confidence
 
     Notes
     -----
-    Equation: missions = log(1-confidence) / ``log(1-target_hazard_rate*mission_time)``.
+    Equation: missions = ``-log(1-confidence) / (target_hazard_rate * mission_time)``.
 
-    Assumptions: Independent identical missions with Bernoulli failure probability
-    approximated by rate times duration.
+    Assumptions: Independent identical missions and a hazard rate that stays constant in
+    each, so a mission passes with probability ``exp(-rate*time)``.
 
-    Excludes: The exact Poisson mission probability ``1-exp(-rate*time)``, dependence,
-    changing mission exposure, and safety certification.
+    Excludes: Dependence between missions, changing exposure, and safety certification.
 
-    Each mission of length t fails with probability lambda t (small); n clean
-    missions bound it when (1 - lambda t)^n = 1 - C:
-
-        n = ln(1 - C) / ln(1 - lambda t)
-
-    Unrounded; at small lambda t it approaches the exposure wall divided by t.
+    At 0.01 events per hour and the default confidence, 300 one-hour missions are enough.
 
     References
     ----------
-    Derivation: Invert ``(1-p_mission)**missions`` = 1-confidence after approximating
-    p_mission by ``rate*duration``.
+    Derivation: Set the chance that every mission passes, ``exp(-rate*time)**missions``,
+    equal to 1-confidence and solve for missions.
 
     Examples
     --------
     >>> from mlsysim.physics.robotics.assurance import calc_zero_failure_mission_count
+    >>> import math
     >>> from mlsysim.core.units import ureg
     >>> n = calc_zero_failure_mission_count(0.01 / ureg.hour, 1 * ureg.hour)
-    >>> assert n > 0
+    >>> math.ceil(n)
+    300
     """
     if not (0.0 < confidence < 1.0):
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
-    p_mission = (target_hazard_rate * mission_time).to("").magnitude
-    if not (0.0 < p_mission < 1.0):
-        raise ValueError("target_hazard_rate * mission_time must lie in (0, 1).")
-    return math.log1p(-confidence) / math.log1p(-p_mission)
+    exposure = (target_hazard_rate * mission_time).to("").magnitude
+    if not exposure > 0:
+        raise ValueError("target_hazard_rate * mission_time must be positive")
+    return -math.log1p(-confidence) / exposure

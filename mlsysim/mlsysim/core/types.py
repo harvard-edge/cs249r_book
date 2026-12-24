@@ -1,14 +1,31 @@
+"""How a registry field becomes a quantity a solver can use.
+
+Start with ``Quantity``. Pydantic calls ``validate_quantity`` on input and
+``serialize_quantity`` on output. Parsing a rate tells us its units, but the
+field determines which rate belongs there. ``require_dimensionality`` checks
+the physical dimension. ``require_unit_families`` distinguishes data from counts even though
+Pint treats both as dimensionless. Tokens and parameters belong to the same count family, so the
+caller must distinguish them.
+``Metadata`` records where the entry came from.
+"""
+
 from typing import Any, Annotated, Optional
+import pint
 from pydantic import AfterValidator, PlainSerializer, BaseModel, ConfigDict
 from .units import Q_
 from .provenance import Provenance
 
 def validate_quantity(v: Any) -> Q_:
+    """Parse a quantity, treating a bare number as dimensionless."""
     if isinstance(v, Q_):
         return v
     if isinstance(v, (int, float, str)):
         try:
             return Q_(v)
+        except pint.OffsetUnitCalculusError:
+            # Pint before 0.26 reads "53 degree_Celsius" as a product and rejects it.
+            number, _, unit = v.strip().partition(" ")
+            return Q_(float(number), unit)
         except Exception as e:
             raise ValueError(f"Could not parse Quantity from {v}: {e}")
     raise ValueError(f"Expected Quantity, got {type(v)}")
@@ -104,12 +121,10 @@ def require_unit_families(v: Any, expected_unit, field_name: str, families: tupl
     q = require_dimensionality(v, expected_unit, field_name, match_root_units=True)
     if q is None:
         return None
-    # Step 1: reject bare numbers for fields that should carry units.
     if not _unit_names(q):
         required = ", ".join(families)
         raise ValueError(f"{field_name} must include explicit {required} units; got a bare number")
-    # Step 2: reject dimensionally-compatible but semantically-wrong aliases,
-    # e.g. "GB/s" as compute throughput or "TFLOP/s" as memory bandwidth.
+    # A compound unit must name every required family, as in dollars per byte.
     missing = [family for family in families if not _has_unit_family(q, family)]
     if missing:
         required = ", ".join(families)
@@ -138,7 +153,7 @@ class Metadata(BaseModel):
 
     @property
     def source_label(self) -> Optional[str]:
-        """Human-readable source label from provenance."""
+        """Return ``provenance.ref``, or ``None`` when provenance is absent."""
         if self.provenance is not None:
             return self.provenance.ref
         return None

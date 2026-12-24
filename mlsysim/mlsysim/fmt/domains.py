@@ -842,7 +842,7 @@ def fmt_heat_flux(quantity, *, unit=None, precision=None, commas=False):
 
 
 def fmt_specific_heat(quantity, *, unit=None, precision=None, commas=False):
-    """Format specific heat capacity quantities with the textbook J/kg/K label."""
+    """Format specific heat capacity quantities with the standard J/kg/K label."""
     if not isinstance(quantity, ureg.Quantity):
         raise TypeError("fmt_specific_heat() requires a Pint Quantity.")
     from ..core.units import J, K, kg
@@ -1139,8 +1139,7 @@ def fmt_acceleration(quantity, *, unit=None, precision=None, commas=False):
     q = quantity.to(display_unit)
     auto_precision = precision is None
     p = _resolve_display_precision(q.magnitude, precision)
-    # 2026-10-13: multiples of standard gravity print as "g", not pint's "g_0"
-    # (replaces hand-typed suffix=" g" after dividing by ureg.standard_gravity).
+    # Multiples of standard gravity print as "g", not pint's "g_0"
     unit_label = "g" if display_unit == ureg.standard_gravity else None
     return fmt_qty(q, display_unit, precision=p, commas=commas, unit_label=unit_label,
                    trim_trailing_zeros=auto_precision)
@@ -1399,8 +1398,7 @@ def fmt_angular_velocity(
 def fmt_angular_acceleration(quantity, *, unit=None, precision=None, commas=False):
     """Format angular acceleration quantities for prose (rad/s², deg/s²).
 
-    Added 2026-10-13: joint-acceleration limits were rendered with a
-    hand-typed ``suffix=" rad/s²"``; this keeps the unit on the Quantity.
+    Joint acceleration limits carry the unit ``rad/s²`` on the Quantity.
     """
     if not isinstance(quantity, ureg.Quantity):
         raise TypeError("fmt_angular_acceleration() requires a Pint Quantity.")
@@ -2005,8 +2003,7 @@ def fmt_stiffness(
     q = quantity.to(display_unit)
     auto_precision = precision is None
     p = _resolve_display_precision(q.magnitude, precision)
-    # 2026-09-29: the label was chosen by substring, so kN/m values printed
-    # as "N/m". Build the label from exact numerator and denominator unit names,
+    # Exact unit names distinguish kN/m from N/m. Build the label from these names,
     # falling back to Pint's compact label for non-SI force/length overrides.
     force_labels = {"meganewton": "MN", "kilonewton": "kN", "millinewton": "mN", "newton": "N"}
     length_labels = {"kilometer": "km", "millimeter": "mm", "micrometer": "µm", "centimeter": "cm", "meter": "m"}

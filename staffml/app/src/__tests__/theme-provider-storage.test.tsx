@@ -51,4 +51,17 @@ describe('ThemeProvider storage guard', () => {
 
     expect(screen.getByTestId('theme')).toHaveTextContent('dark');
   });
+
+  it("follows the choice made with the book's own toggle", () => {
+    window.localStorage.removeItem('staffml_theme');
+    window.localStorage.setItem('quarto-color-scheme', 'alternate');
+
+    render(
+      <ThemeProvider>
+        <ThemeReadout />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId('theme')).toHaveTextContent('dark');
+  });
 });

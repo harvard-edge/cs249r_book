@@ -81,7 +81,7 @@ The assumed foundation is local model execution, memory hierarchy, training and 
     </tr>
     <tr>
       <td>4</td>
-      <td><b>Data Storage</b></td>
+      <td><b>Storage Systems</b></td>
       <td><code>04_data_storage/</code></td>
       <td>How do you feed training pipelines and persist checkpoints without starving accelerators?</td>
     </tr>

@@ -335,7 +335,11 @@ def parallel_layout(
     efficiency: float = 0.5,
     activation_checkpointing: str = "selective",
 ) -> ParallelLayout:
-    """Evaluate one equal-budget DP × TP × PP layout on explicit link tiers."""
+    """Evaluate one equal-budget DP × TP × PP layout on explicit link tiers.
+
+    Full activation checkpointing adds a forward pass to the step time. Selective
+    checkpointing recomputes little, so its time is that of a step without checkpointing.
+    """
 
     devices = dp_size * tp_size * pp_size
     if devices != fleet.total_accelerators:
@@ -353,6 +357,7 @@ def parallel_layout(
         pp_size=pp_size,
         microbatch_count=microbatch_count,
         zero_stage=zero_stage,
+        activation_recomputation=activation_checkpointing == "full",
     )
     memory = training_memory_plan(
         model,
@@ -369,7 +374,7 @@ def parallel_layout(
     )
     tier = (
         "intra-node"
-        if tp_size <= fleet.node.accelerators_per_node
+        if fleet.node.accelerators_per_node % tp_size == 0  # nodes hold whole groups
         else "inter-node"
     )
     return ParallelLayout(
@@ -391,9 +396,10 @@ def get_parallel_layout_specs(fleet: Fleet) -> dict[str, dict[str, int]]:
 
     devices = fleet.total_accelerators
     per_node = fleet.node.accelerators_per_node
-    if devices < per_node * 2:
+    if devices % (per_node * 2):
         raise ValueError(
-            f"fleet must have at least {per_node * 2} accelerators for multi-node layout"
+            f"the layouts span pairs of nodes, so the fleet must be a multiple of {per_node * 2} "
+            f"accelerators (got {devices})"
         )
     return {
         "within": {"dp_size": devices // per_node, "tp_size": per_node, "pp_size": 1},
@@ -417,10 +423,17 @@ def get_capacity_dimensions(fleet: Fleet) -> dict[str, int]:
 
 
 def get_pipeline_dimensions(fleet: Fleet) -> dict[str, int]:
-    """Return default parallelism dimensions for the 8-stage pipeline schedule."""
+    """Return default parallelism dimensions for the 8-stage pipeline schedule.
+
+    Accelerators beyond the last whole 8-node replica stay idle.
+    """
 
     per_node = fleet.node.accelerators_per_node
-    dp_size = max(1, fleet.total_accelerators // (8 * per_node))
+    dp_size = fleet.total_accelerators // (8 * per_node)
+    if dp_size < 1:
+        raise ValueError(
+            f"eight stages of one node each need {8 * per_node} accelerators (got {fleet.total_accelerators})"
+        )
     return {
         "dp_size": dp_size,
         "tp_size": per_node,
@@ -459,10 +472,6 @@ def training_memory_plan(
     if tp_size * pp_size * dp_size > fleet.total_accelerators:
         raise ValueError("parallelism plan exceeds the selected fleet")
 
-    # The existing solver gets one pipeline microbatch in residence.  Passing
-    # the full subdivision as accumulation makes its activation size exactly
-    # the microbatch used below while preserving its state-sharding equations.
-    subdivision = gradient_accumulation_steps * microbatch_count
     state = TrainingMemoryModel().solve(
         model,
         fleet.node.accelerator,
@@ -474,29 +483,21 @@ def training_memory_plan(
         pp_size=pp_size,
         dp_size=dp_size,
         zero_stage=zero_stage,
-        gradient_accumulation_steps=subdivision,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+        pipeline_microbatches=microbatch_count,
     )
-    microbatch_size = max(1, math.ceil(global_batch / (dp_size * subdivision)))
-    retained = min(microbatch_count, pp_size) if pp_size > 1 else 1
-    retained_activations = state.activations * retained
-    total = (
-        state.weights
-        + state.gradients
-        + state.optimizer_state
-        + retained_activations
-        + state.communication_buffers
-    ).to("GB")
+    samples = math.ceil(global_batch / (dp_size * gradient_accumulation_steps))
     return MemoryPlan(
-        feasible=bool(total <= state.available_memory),
+        feasible=state.feasible,
         weights=state.weights,
         gradients=state.gradients,
         optimizer_state=state.optimizer_state,
-        activations=retained_activations.to("GB"),
+        activations=state.activations,
         communication_buffers=state.communication_buffers,
-        total=total,
+        total=state.total_memory,
         available=state.available_memory,
-        retained_microbatches=retained,
-        microbatch_size=microbatch_size,
+        retained_microbatches=min(microbatch_count, pp_size, samples),
+        microbatch_size=math.ceil(samples / microbatch_count),
         parallelism={"dp": dp_size, "tp": tp_size, "pp": pp_size},
     )
 

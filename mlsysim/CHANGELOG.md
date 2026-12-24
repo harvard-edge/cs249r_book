@@ -33,7 +33,23 @@ Release body. Omit any section that has no entries for a given release.
     - @profvjreddi
 -->
 
-## Unreleased
+## v0.4.0 (2026-12-24)
+
+This release corrects calculations across serving, training, networking, and
+robotics, so some answers move. Recompute stored results when upgrading a
+course exercise, experiment, or capacity plan from 0.3.3. **Bug Fixes** lists
+each change that can alter a number.
+
+### Highlights
+
+- Every calculation, solver, and scenario documents its equation, its assumptions,
+  and what it leaves out, with an example that runs in the tests.
+- New guides start from a question: size a serving deployment, estimate cost per
+  token, choose a training layout, or model your own machine.
+- *How accurate is it?* compares the package with published measurements, and
+  *Assumptions* lists the defaults that move an answer most.
+- Results no longer depend on the unit an input is written in when a budget is
+  met exactly.
 
 ### Hardware Registry
 
@@ -51,8 +67,20 @@ Release body. Omit any section that has no entries for a given release.
   TensorCores per TPU v4 chip, compute dies per B200, and the DGX H100 height
   in rack units.
 
+- Corrected from vendor documents: DRIVE Thor memory bandwidth 273 GB/s
+  (was 546) and 256 GB storage; HGX H100 EPYC host memory bandwidth 921.6 GB/s for
+  two sockets (was one); Harmonic Drive CSG-17-50 peak torque 44 N·m,
+  CSG-20-100 rated torque 52 N·m, and the CSG input inertias; AK80-9 inertia,
+  resistance, and peak current; Spot mass; Ouster OS1-64 range on a 10% target.
+- Added FP8, INT8, and FP32 rates for MI325X, INT8 for B300 and A100 PCIe, and
+  TF32 for A100 PCIe. These requests used to return the FP16 rate.
+- `Meta_Llama3_16K_H100` uses RoCE, the network Llama 3 405B trained on.
+
 ### Workload & Model Registry
 
+- Stable Diffusion v1.5 costs 677.4 GFLOP per denoising step (was 20), from
+  the 338.7 GMAC U-Net count in arXiv:2305.15798.
+- Diffusion Policy (Push-T) has 278M parameters (was 16M).
 - Added ResNet-50 ImageNet top-1 accuracy (torchvision V1 weights).
 
 ### Python API
@@ -64,17 +92,255 @@ Release body. Omit any section that has no entries for a given release.
   ceiling separately from the storage format.
 - `Engine.solve` checks an execute-in-place MCU's training state against SRAM;
   LoRA keeps the frozen base weights in flash.
+- `record_solve` runs a solver and saves the result with its inputs, their
+  sources, and any warnings; `replay_record` runs the saved inputs again.
+- `ParallelismOptimizer.solve(accept=...)` searches only layouts that meet a limit.
+- `DSE` constraints accept a unit, as in `latency <= 50 ms`. A bare threshold
+  raises when candidates report the metric in different units.
+- `Pipeline.run` warns about an input no stage accepts.
+- `NetworkRooflineModel.solve` takes `batch_size` and `seq_len`.
+- `Sourced` values, and the fleets and fabrics that hold them, can be copied
+  and pickled.
+- Functions that need SciPy name the `mlsysim[opt]` extra when it is missing.
+- `PlacementOptimizer.solve(regions=None)` tries every registered grid.
+- `ServingModel` rejects cached or chunked prefill with bidirectional attention;
+  `TargetMaskModel` rejects a response with no token before it; `ModelCallModel`
+  rejects negative token counts; `Engine.solve` explains a string argument.
+- `HierarchicalAllReduceModel` rejects a single GPU; `calc_sprt_boundaries`
+  rejects error rates that make its boundaries cross;
+  `calc_break_even_acceptance` rejects a policy that never succeeds.
+- Every solver result survives a JSON round trip. Infinite values are written as
+  the string `"Infinity"`; they used to become null. Saved Celsius
+  temperatures load with the Pint releases that Python 3.10 and 3.11 install.
+- The source archive includes every file that its own tests read.
+- `import mlsysim` parses its notation files with libyaml when available.
+
+### CLI
+
+- `mlsysim --version` prints the version, and `optimize` names its objective and unit.
+- `optimize placement` tries every registered grid (it tried three), accepts
+  `--region`, and bills energy at the utilization the job reaches, as `eval` does.
+- `optimize parallelism` prices communication the way `eval` does, without
+  overlap, so both commands report the same step time for one layout.
+- The text scorecard prints latency, throughput, and utilization.
+- `eval` rejects flags that a plan file would override, validation errors name
+  the field, and bracketed names print as written.
+- `zoo` fits an 80-column terminal.
+- `optimize parallelism` honors the plan's limits on step latency, throughput,
+  and MFU, and exits with code 3 when no layout meets them.
+- JSON output lists the warnings a command raised, such as a precision that ran
+  at another format's rate.
+- An unknown model or hardware name suggests near matches and a YAML file.
+- Plan files reject a repeated key and a true or false where a number belongs.
+  Both used to change or drop a limit without a message.
+- `eval` on one device warns when generating text at the plan's context length
+  would need more KV cache than fits; its scorecard covers one forward pass.
+- `serve -o json` no longer rounds `tokens_per_sec` and `memory_utilization`.
 
 ### Bug Fixes
 
+These corrections change results.
+
+**Serving**
+
+- `ServingCapacityModel` reports a deployment infeasible when one request at
+  `max_seq_len` does not fit on a replica, and rejects an `output_tokens`
+  longer than the request.
+- `BatchingOptimizer` uses the queue convention of `ServingCapacityModel`, so
+  both report one P99. An infeasible search returns an infinite P99, not 0 ms.
+- `ServingCapacityModel` charges prefill for the prompt only. It used to include
+  the reply, which does not exist yet, and could ask for one replica too many.
+- `BatchingOptimizer` prices decode and memory with the KV cache of the finished
+  request, prompt and reply. It used to stop at the prompt and overstate the batch.
+- `ServingModel` reads the KV cache of earlier tokens during prefill, which slows
+  short follow-ups to a long cached prefix and chunked prefill of long prompts. It
+  warns when a request is longer than the model's context.
+- `ChunkedPrefillModel` charges no decode step when nothing is decoding.
+- `ServingCapacityModel` sets the P99 by a request at the 99th percentile of length
+  when `mean_request_tokens` says that lengths vary. It used the mean length, which
+  understated the P99. `tail_request_latency` reports that request's run time.
+- `ServingCapacityModel` counts the memory pages of a fixed-length reply in full when
+  prompts vary. It could admit slightly more requests than memory holds.
+- `calc_expected_paged_kv_tokens` rejects a mean longer than the context,
+  `calc_passive_compliance_stiffness_bound` rejects a negative delay, and
+  `calc_octree_depth` no longer returns a negative depth.
+- `ServingCapacityModel` checks that the longest request fits in whole memory pages, and
+  the batching trace describes a fixed-length reply.
+- `NoisyNeighborScenario` no longer loses a sequence when the memory divides exactly.
+- Scenarios find a device's rate under any name the registry uses for the format, so
+  `KvDecodeBatchScenario` works on H200, L4 and V100.
+
+**Training and memory**
+
+- `CompressionModel` reports quantization speedup as the ratio of the two
+  Roofline times. It ignored the baseline format's compute rate.
+- Diffusion inference reads the weights once per denoising step in `Engine`,
+  `EfficiencyModel`, and `CompressionModel`.
+- `TrainingMemoryModel` divides the pipeline buffer over the tensor-parallel
+  ranks under sequence parallelism (0.2 to 0.6% of memory in typical layouts).
+- `ReliabilityModel` uses a fleet's declared `mtbf_hours`.
+- `TrainingRunModel` defaults to FP16, like the other solvers (was FP8).
+- `CheckpointModel` caps the stall at the whole interval.
+- `SeriesFailureModel` warns when a job leaves much of a node unused, because it then
+  understates the risk from parts that a node shares.
+- `CompressionModel` notes in `constraint_trace` when the device registers no rate
+  for the target format.
+- `CompressionModel` rejects pruning every weight. It reported 100x at sparsity 1 and
+  1000x at 0.999.
+- `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
+  sweep labels name the quantization group size.
+- L4 has TF32, FP8, and INT8 rates; those requests used to return the FP16 rate.
+- H100 PCIe has FP8 and INT8 rates; both used to return the FP16 rate.
+
+**Networks and distributed training**
+
+- `MoERoutingModel` sends one rank's share of the payload, matching
+  `DistributedModel`, which now caps routing imbalance at the expert count.
+- `TensorParallelCommModel` counts four AllReduces per layer in a training
+  step (two forward, two backward) by default; it counted two.
+- `NetworkRooflineModel` compares a whole batch with its gradient exchange.
+  It compared one token, so every fleet came out network-bound.
+- `TopologyModel` raises on an unknown topology instead of using fat-tree values.
+- `DistributedModel` with expert parallelism synchronizes the weights that every
+  expert rank copies (attention, embeddings, LoRA adapters). It used to skip them,
+  which made a single-replica run look free of gradient traffic.
+- `DistributedModel` and `MoERoutingModel` send expert traffic over the node's own
+  links when the group fits in one node. They always used the fabric.
+- `NetworkRooflineModel` reports throughput in sequences per second; it reported
+  steps per second.
+- `DistributedModel` charges the per-layer launch cost of an uneven pipeline once per
+  layer. Twelve layers on eight stages used to be billed as sixteen.
+- `TopologyModel` counts the links that an even split of a ring or 3D torus cuts. Both
+  bisection figures double: beta is `4/N` for a ring and `4*N**(-1/3)` for a torus. The
+  bandwidth between two nodes never exceeds the link rate.
+
+**Robotics and real time**
+
+- `calc_zero_failure_mission_count` counts missions from their total exposure
+  under a constant hazard rate. Its rare-event approximation asked for one
+  mission too few in some plans: 299 instead of 300 at 0.01 failures per hour.
+- Scenarios report no capacity instead of a negative count: the largest batch under a
+  deadline or in memory, and the GPUs lent to training. `ClusterExpansionScenario` bases
+  its speedup target on whole devices. An inference longer than its period, and a ring
+  whose vectors do not match its workers, raise an error.
+- `calc_scurve_rest_to_rest_time` says that a move which just reaches its
+  acceleration limit reaches it.
+- `calc_accumulator_headroom` stops at the largest signed sum. It counted one
+  product too many when the products filled the register exactly.
+- `ThermalBurstModel` reports a zero horizon when the soaked start is already
+  over the limit, and lidar timing rejects rates in rpm or rad/s.
+- `calc_periodic_burst_peak_rise` stays correct when switching is much faster
+  than the thermal time constant.
+- `ReplayBufferModel` rejects rates in rpm or rad/s, and
+  `calc_belief_error_bound` rejects negative allowances.
 - `calc_canfd_frame_bits` charges the CRC delimiter, and a stuff bit that
   follows BRS, at the data rate, where ISO 11898-1:2015 sends them. An 8-byte
   frame is 32 nominal plus 115 data bits (was 34 plus 113), 55.0 us at 1/5 Mbps.
+- A task that uses its whole deadline, distance, or memory now fits in every unit.
+  0.1 ms + 0.2 ms against 0.3 ms used to miss the deadline, and the same case in
+  microseconds met it.
+- `StoppingBudgetModel` reports the right ramp delay when the robot stops before it
+  reaches full deceleration.
+- Robot stopping, lease, spill and jerk checks, McNemar limits, and other yes/no results
+  give the same answer at an exact tie in any unit.
+- `StoppingBudgetModel.ceiling_lead_time` uses the braking curve at the speed ceiling.
 
-### Breaking Changes
+**Statistics and evaluation**
 
-- `Systems.Fabrics.InfiniBand_GXDR` is now `Systems.Fabrics.InfiniBand_GDR`,
-  the IBTA name for the 1.6 Tb/s generation.
+- Counts that divide exactly no longer round one short or one over. This
+  affects thermal off-times, replay-buffer slots, conformal ranks and minimum
+  counts, top-p nucleus sizes, break-even counts, and requests in flight.
+- `calc_wilson_clean_runs` returns the smallest count that meets its bound.
+- `calc_clopper_pearson_interval` rejects fractional counts, and
+  `calc_injection_exposure` rejects shares outside 0 to 1.
+- `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
+  probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
+  `calc_pass_pow_k_unbiased` reject impossible counts.
+- `DistributedModel` reads the weights once per pipeline microbatch and accumulation
+  step, for every kind of model. One read per optimizer step made short-sequence
+  pipelines look too fast. `Engine.solve` takes `microbatch_count` for the same purpose.
+- LoRA training counts the adapters among the weights it reads. Splitting an image
+  model across devices no longer charges it the memory of full training.
+- ZeRO stages now shrink the training state of image and other non-Transformer models.
+  They were ignored. A recommender's optimizer state follows its declared table
+  entries, and the trace says when saved activations are not counted.
+- `ParallelismOptimizer` sizes a recommender the same way, so it no longer skips layouts
+  that fit.
+- `DistributedModel` charges tensor- and expert-parallel groups the slower fabric when
+  nodes cannot hold whole groups. Groups of 6 on 8-accelerator nodes used to pay only the
+  in-node link, though one group in four spans nodes.
+- `ParallelismOptimizer` breaks ties by step time.
+- Compression sweeps label 62.5% pruning as 62.5%, not 62%.
+- `mlsysim serve` reports no token rate for a batch that does not fit in memory. A plan with
+  one accelerator warns that it covers a forward pass, and a plan with a missing block names it.
+- Training estimates count one weight and one gradient value per parameter, even when a
+  model also declares a stored size. Solvers used to disagree for such models.
+- A recommender's weights take its table entries times the bytes of the precision you ask
+  for. `DLRM` used to be 100 GB, its FP32 size, at every precision. Evaluated at the
+  default FP16 it is now 50 GB. Its `model_size` field is unchanged.
+- The dense LLM pretraining scenario leaves spare nodes idle. It used to fail when the
+  fleet held more than a whole number of replicas.
+- `CheckpointModel` sizes a recommender from its table entries. It used to fail.
+- A plan file that gives `accelerators_per_node` without a node or accelerator count is
+  rejected. It used to run as a single device. So is a zero bandwidth, which used to be
+  replaced by a default, and one accelerator on 8-accelerator nodes.
+- `ComparisonRow` shows a 1.49 times gain as `1.49x`, not `1x`, and calls a multiple of
+  zero undefined.
+- In the distributed-training lab, full activation checkpointing now costs a forward
+  pass, and uneven microbatches no longer retain more samples than the replica holds.
+  Its helpers name the right link when groups span nodes, and reject fleets too small
+  for one pipeline or with an unpaired node.
+- `ServingModel` reports no decode stall when decode runs on its own device.
+- `TailLatencyModel` returns an infinite wait for a queue exactly at capacity and
+  reports how far demand exceeds it; utilization used to stop at one.
+- `KingmanQueueModel` reports no wait ratio when nobody waits.
+- `FailureTriageModel` breaks equal remainders in the order given.
+- A missing value (NaN) no longer counts as over a limit in drift and clearance checks.
+- `calc_first_horizon_below` no longer returns the step that only equals the threshold.
+- `KingmanQueueModel` accepts a queue without variability, `PrunedSearchTreeModel`
+  rejects a depth of zero with a clear message, `calc_membership_tpr_ceiling` accepts
+  any privacy budget, and a design-space search raises when a metric has a unit for
+  only some candidates.
+- `calc_earliest_schedule` handles long dependency chains given in any order.
+- `SequentialCanaryModel` no longer asks for one failure too many when the evidence
+  reaches the boundary exactly.
+
+**Inputs, units, and errors**
+
+- Zero speed, no retries, a perfect check, and stages that never run return results
+  instead of a division error.
+- `StorageAmplificationModel` counts a partly edited passage as edited,
+  `AnnFootprintModel` rejects more centroids than a code can name, and `ConservedBudgetModel` rejects a child that overspends.
+- Grid search never selects a point whose cost is NaN.
+- `DSE` converts each metric to one unit before ranking.
+- YAML files reject integers such as `01024`, which YAML reads as octal.
+- `EconomicsModel` and `CheckpointModel` warn when a price or a storage rate
+  is missing from the registry. Unknown regions, compression methods, and
+  sparsity types raise.
+- Zero tokens, a zero token price, and voxel sizes that share a result key now raise a
+  clear error in the solvers that divide by them or index by them.
+- `EfficiencyModel` rejects an unknown `workload_type`, `SimulationConfig` rejects
+  unknown fields and impossible values, and undefined statistics say why.
+
+### Documentation
+
+- The input-pipeline tutorial uses ImageNet's average image size (115 KB, was
+  500 KB) and times a training step instead of a forward pass.
+- The site opens with a *Find your task* page. New guides cover serving
+  deployments, cost per token, training layouts, and your own hardware or model,
+  each with controls that rerun the numbers.
+- New pages list the assumptions behind each estimate and what changed between
+  releases. The accuracy page compares estimates with published measurements.
+- `ServingCapacityModel` says that its plan assumes continuous batching.
+- The site build fails when a page publishes a warning, a crash, or a raw object, and
+  the tests run the Python blocks and `mlsysim` commands that the documentation prints.
+- `examples/03_heterogeneous_cluster` is now `03_multi_node_cluster`, which is what it models.
+- The CLI reference and engineer guide examples run as written.
+
+### Deprecations
+
+- `Systems.Fabrics.InfiniBand_GXDR` is now `InfiniBand_GDR`, the IBTA name for
+  the 1.6 Tb/s generation. The old name stays as an alias through 0.4.x.
 
 ## v0.3.3 (2026-12-18)
 

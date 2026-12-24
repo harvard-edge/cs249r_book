@@ -50,13 +50,16 @@ def main():
             continue
 
         service_latency = srv.ttft + srv.itl * (seq_len - 1)
+        # The replica finishes a request every T/b, but each request takes T.
+        request_ms = service_latency.m_as("ms")
         tl = tail.solve(
-            arrival_rate_qps=arrival_rate_qps / b,
-            service_latency_ms=service_latency.m_as("ms"),
+            arrival_rate_qps=arrival_rate_qps,
+            service_latency_ms=request_ms / b,
             num_replicas=1,
         )
         if not tl.is_stable:
             continue
+        p99_ms = request_ms + tl.p99_latency.m_as("ms") - request_ms / b
 
         # Saturation throughput at this batch size: how many sequences/sec
         # one replica could serve back-to-back (batch size / batch service time).
@@ -64,9 +67,9 @@ def main():
 
         points.append({
             "batch_size": b,
-            "p99_latency_ms": tl.p99_latency.m_as("ms"),
+            "p99_latency_ms": p99_ms,
             "throughput_seq_per_s": sat_throughput,
-            "feasible_under_sla": tl.p99_latency.m_as("ms") <= sla_latency_ms,
+            "feasible_under_sla": p99_ms <= sla_latency_ms,
         })
 
     if not result.is_feasible:

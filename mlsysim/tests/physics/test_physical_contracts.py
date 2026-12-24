@@ -220,7 +220,7 @@ def test_roofline_crossover_respects_independent_resource_budgets(scale):
 
 def test_queue_uses_spare_service_rate_near_saturation():
     service = 10.0
-    arrival = math.nextafter(service, 0.0)
+    arrival = service * (1 - 1e-12)
     # In M/M/1 the unconditional wait tail is rho * exp(-(mu-lambda)*t).
     _, _, tail = calc_queue_latency_mmc(arrival, service, 1)
     expected = math.log((arrival / service) / 0.01) / (service - arrival)

@@ -1,10 +1,12 @@
-"""Serving-at-scale solvers: KV-cache admission and quantization capacity dividends.
+"""How many active requests fit alongside a model's weights in accelerator memory.
 
-Domain implementations behind ``mlsysim.solvers`` (the public import path,
-derived from ``engine.solvers.__init__``). The KV-cache byte accounting lives
-in ``physics.memory`` (``calc_kv_cache_size``); these models size admitted
-request concurrency and precision dividends on one stated replica (added
-2026-10-20).
+Start with ``KvAdmissionModel``. Each request keeps keys and values from earlier tokens so the
+accelerator can attend to them again. This is the KV cache. The weights are shared, but every
+additional request needs room for its own cache.
+
+Read ``PrecisionDividendModel`` next to see how storing smaller numbers changes that limit. It
+splits memory evenly across devices and uses no runtime reserve. Both models count resident
+requests. Neither predicts how quickly they finish.
 """
 
 from __future__ import annotations
@@ -21,11 +23,20 @@ from .base import ForwardModel
 
 class KvAdmissionModel(ForwardModel):
     """
-    How many requests of one context length a replica's KV budget admits.
+    How many requests of one context length fit after reserving runtime memory.
 
-    The budget is the replica's HBM minus its weights and a runtime reserve;
-    each request holds the registered model's per-token cache for its whole
-    context. Paging changes none of these bytes, only the waste around them.
+    **The question.** Once the weights are loaded, how many complete caches can the replica hold?
+
+    **The method.** Pool the devices' high-bandwidth memory, subtract the weights and reserve
+    once, and divide by the cache size for a full request. Round down because a partial cache
+    cannot hold the promised context.
+
+    **A worked case.** In the example below the weights occupy 16.06 GB. After the reserve, 59.94
+    GB remains for caches. Each takes about 0.134 GB. Using the full byte counts gives 446
+    requests.
+
+    Uneven placement can fill a device while others have space. Partly filled cache pages also
+    consume memory. Both effects can lower the count.
     """
     requires = ("workload",)
     produces = KvAdmissionResult
@@ -55,9 +66,9 @@ class KvAdmissionModel(ForwardModel):
         Returns
         -------
         KvAdmissionResult
-            Weights and KV budget in GB, per-token/per-request cache storage, and
-            integer request capacity. Negative budgets are not clamped; they indicate
-            an infeasible allocation rather than a valid admission count.
+            Weights and KV budget in GB, cache per token and per request, and whole requests that
+            fit. A negative budget shows how much memory is missing before admitting any requests.
+            Capacity is zero whenever the budget falls short of a single request.
 
         See Also
         --------
@@ -107,12 +118,20 @@ class KvAdmissionModel(ForwardModel):
 
 class PrecisionDividendModel(ForwardModel):
     """
-    The maximum batch before and after lower-precision weights and KV cache.
+    The batch sizes that fit before and after reducing weight and cache precision.
 
-    Weights and each request's KV cache split evenly across ``tp_size``
-    devices. Lower-precision weights raise each device's KV budget once;
-    lower-precision KV shrinks every request's share. The dividend is the
-    ratio of the two maximum batches.
+    **The question.** How much more room does a smaller representation buy?
+
+    **The method.** Smaller weights free space once per replica. Smaller keys and values save
+    space for every token of every request. Compute the number of whole requests that fit at each
+    precision, then divide the new count by the original.
+
+    **A worked case.** In the example below the cache budget grows from 63.94 GB to 71.97 GB per
+    device. Each cache also shrinks by half. Together these changes raise the batch from 476 to
+    1072 requests, a factor of 2.25.
+
+    The calculation assumes evenly split attention heads and no workspace. It cannot tell whether
+    converting the smaller values slows decoding or changes answer quality.
     """
     requires = ("workload",)
     produces = PrecisionDividendResult
@@ -125,8 +144,9 @@ class PrecisionDividendModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Transformer dimensions and weight count. The expanded KV layout uses
-            the model's head width and the supplied key/value head count.
+            Transformer dimensions and weight count. Each KV head stores a key and a value per
+            token per layer. The key uses ``qk_head_dim`` when supplied and otherwise shares the
+            value width ``head_width``.
         tp_size : int
             Positive tensor-parallel degree for even weight and KV sharding.
         hbm_per_accelerator : Quantity
@@ -149,9 +169,9 @@ class PrecisionDividendModel(ForwardModel):
         Returns
         -------
         PrecisionDividendResult
-            Weight and KV byte budgets per device, whole-request capacities, and
-            the ratio of the alternative batch capacity to the baseline. Both
-            integer capacities remain available when the baseline fits zero requests.
+            Per-device weight and cache budgets and whole-request capacities. Divide alternative
+            by baseline for each comparison. ``budget_gain`` compares cache space and ``dividend``
+            compares request counts after rounding down.
 
         See Also
         --------
@@ -164,6 +184,8 @@ class PrecisionDividendModel(ForwardModel):
         sharding this gives the same count as dividing per-device quantities.
         The dividend is batch_low / batch. If the baseline fits zero requests,
         the dividend is infinite when the alternative fits and zero otherwise.
+        For a zero or negative baseline budget, ``budget_gain`` is infinite if the
+        alternative budget is positive and zero otherwise.
 
         Assumptions: even sharding and identical devices; usable HBM is devoted only
         to weights and KV. Integer truncation is a floor only for nonnegative budgets.

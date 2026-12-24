@@ -1,9 +1,21 @@
-"""Neural computation: what a dense network costs, and what its activations and loss compute.
+"""How much arithmetic and memory a dense network needs for inference and training.
 
-A dense (fully connected) network is a list of layer widths ``[n_0, n_1, ...,
-n_L]``: layer ``l`` maps ``n_{l-1}`` inputs to ``n_l`` outputs with an
-``n_{l-1}`` by ``n_l`` weight matrix and one bias per output. Every count here
-follows from the widths and the batch size alone (added 2026-10-20).
+Start with ``calc_dense_weights``. Each adjacent pair of widths describes a layer.
+Every output takes a weighted sum of all the inputs. The same weights serve every
+example in a batch, but each example needs its own sums and its own output values.
+
+Follow those values through a network with widths ``[8, 16, 4]`` for one example.
+
+- ``calc_dense_traffic_values`` counts 44 transfers. The hidden values travel twice,
+  once when the first layer writes them and again when the next layer reads them.
+- ``calc_dense_saved_activations`` counts 28 values kept for training.
+- ``calc_dense_inference_activations`` needs room for at most 24 values at once.
+  The first layer can release its input once it has written the hidden values.
+
+The FLOP counts describe arithmetic. The launch count depends on which operations
+share a kernel. For training storage, supply the precision and the space the optimizer
+uses per parameter. The scalar functions at the end show what an activation or loss
+computes on a single input.
 """
 
 from __future__ import annotations
@@ -22,6 +34,9 @@ def _pairs(widths):
 def calc_dense_weights(widths) -> list[int]:
     """Count the dense weight matrix entries in each layer.
 
+    Each output needs a separate weight for every input. Widening a hidden layer adds weights on
+    both sides because its outputs feed the next layer.
+
     Parameters
     ----------
     widths : sequence of int
@@ -31,7 +46,7 @@ def calc_dense_weights(widths) -> list[int]:
     Returns
     -------
     list of int
-        Parameter counts, one per layer.
+        Weight counts, one per layer.
 
     Notes
     -----
@@ -93,6 +108,9 @@ def calc_dense_biases(widths) -> list[int]:
 def calc_dense_params(widths) -> int:
     """Count weights and biases in a dense network.
 
+    Each output learns an offset as well as a weight for every input. The offset shifts the sum
+    even when all inputs vanish.
+
     Parameters
     ----------
     widths : sequence of int
@@ -114,7 +132,7 @@ def calc_dense_params(widths) -> int:
 
     References
     ----------
-    Derivation: P = sum_l (n_(l-1) + 1) n_l.
+    Derivation: Each output unit stores a weight for each input and a bias.
 
     Examples
     --------
@@ -126,6 +144,9 @@ def calc_dense_params(widths) -> int:
 
 def calc_dense_macs(widths) -> int:
     """Count dense multiply-accumulates for one example.
+
+    Each weight multiplies one input and contributes the product to one running sum. Reusing the
+    matrix across examples saves storage but repeats that arithmetic.
 
     Parameters
     ----------
@@ -162,6 +183,9 @@ def calc_dense_macs(widths) -> int:
 def calc_dense_forward_flops(widths, batch: int = 1):
     """Count forward matrix and elementwise work by layer.
 
+    A multiply and an addition contribute to each term of a dot product. The bias and activation
+    run once per output per example, so their cost grows with both batch size and output width.
+
     Parameters
     ----------
     widths : sequence of int
@@ -187,7 +211,8 @@ def calc_dense_forward_flops(widths, batch: int = 1):
 
     References
     ----------
-    Derivation: F_matrix,l = 2 B n_(l-1) n_l; F_element,l = 2 B n_l.
+    Derivation: Each weight contributes a multiply and an add per example. Each output
+    also needs a bias addition and an activation.
 
     Examples
     --------
@@ -202,6 +227,10 @@ def calc_dense_forward_flops(widths, batch: int = 1):
 
 def calc_dense_backward_flops(widths, batch: int = 1):
     """Count dense weight-gradient and input-gradient matrix work.
+
+    Training uses the incoming gradient twice. Combining it with the saved inputs gives the
+    weight gradient. Multiplying it by the transposed weights sends a gradient to the preceding
+    layer, a step the first layer can skip.
 
     Parameters
     ----------
@@ -228,7 +257,9 @@ def calc_dense_backward_flops(widths, batch: int = 1):
 
     References
     ----------
-    Derivation: F_weight = sum_l 2 B n_(l-1) n_l; F_input sums the same work except the first layer.
+    Derivation: Each input-output pair contributes a multiply and an add per example
+    to the weight gradient. The input gradient uses the same pairs but accumulates
+    over outputs instead of examples. The first layer skips that product.
 
     Examples
     --------
@@ -241,6 +272,9 @@ def calc_dense_backward_flops(widths, batch: int = 1):
 
 def calc_dense_traffic_values(widths, batch: int = 1) -> int:
     """Count activation values transferred by unfused dense layers.
+
+    A hidden value crosses the memory interface on both a write and a read. The network input
+    enters only on a read and the final output leaves only on a write.
 
     Parameters
     ----------
@@ -265,7 +299,7 @@ def calc_dense_traffic_values(widths, batch: int = 1) -> int:
 
     References
     ----------
-    Derivation: V = B [n_0 + 2 sum(hidden widths) + n_L].
+    Derivation: Each hidden value crosses the layer boundary twice, on write and on read.
 
     Examples
     --------
@@ -278,6 +312,9 @@ def calc_dense_traffic_values(widths, batch: int = 1) -> int:
 
 def calc_dense_saved_activations(widths, batch: int = 1) -> int:
     """Count input and layer-output values retained for backward work.
+
+    To find how much a weight affected the loss, the backward pass needs the input that weight
+    multiplied. Keeping each layer output supplies the next layer with that input.
 
     Parameters
     ----------
@@ -302,7 +339,8 @@ def calc_dense_saved_activations(widths, batch: int = 1) -> int:
 
     References
     ----------
-    Derivation: V = B sum_l n_l, including input width.
+    Derivation: Each layer needs its input for the weight gradient. A hidden output
+    is already the next input, so only the final output adds another buffer.
 
     Examples
     --------
@@ -314,6 +352,9 @@ def calc_dense_saved_activations(widths, batch: int = 1) -> int:
 
 def calc_dense_inference_activations(widths, batch: int = 1) -> int:
     """Count peak activation values using adjacent rolling buffers.
+
+    A layer reads its input while it builds its output. Once it finishes, the next layer can
+    reuse the old input space. The widest adjacent pair therefore sets the peak.
 
     Parameters
     ----------
@@ -338,7 +379,8 @@ def calc_dense_inference_activations(widths, batch: int = 1) -> int:
 
     References
     ----------
-    Derivation: V_peak = B max_l(n_(l-1) + n_l).
+    Derivation: The output must fit before the layer can release its input. Once it
+    does, that space can be reused, so the largest adjacent pair sets the peak.
 
     Examples
     --------
@@ -350,6 +392,9 @@ def calc_dense_inference_activations(widths, batch: int = 1) -> int:
 
 def calc_training_step_ops(layers: int) -> int:
     """Count launches in the assumed dense ReLU training schedule.
+
+    A launch starts a kernel on the device. The count groups launches by task,
+    including the matrix products and ReLU derivatives that alternate during backpropagation.
 
     Parameters
     ----------
@@ -365,16 +410,18 @@ def calc_training_step_ops(layers: int) -> int:
     -----
     Equation: N = L + 1 + (2L - 1) + (L - 1) + 1 = 4L.
 
-    Assumptions: Each forward matrix operation fuses bias and ReLU; loss and optimizer each
-    use one launch. Backward computes all weight gradients and all but the first input
-    gradient.
+    Assumptions: Forward kernels include bias and apply ReLU in hidden layers.
+    The output is linear. Loss and optimizer each use one launch. Backward computes
+    all weight gradients and all but the first input gradient.
 
     Excludes: Compiler fusion across layers, communication, and optimizer implementations
     with multiple launches.
 
     References
     ----------
-    Derivation: N = L + 1 + (2L - 1) + (L - 1) + 1 = 4L.
+    Derivation: Each layer launches a forward product and a weight gradient.
+    Each hidden layer also needs a gradient from the next layer and a ReLU derivative.
+    The loss and update supply the remaining launches.
 
     Examples
     --------
@@ -387,6 +434,9 @@ def calc_training_step_ops(layers: int) -> int:
 
 def calc_training_state(parameters: int, bytes_per_value, optimizer_bytes_per_parameter):
     """Separate weight, gradient, and optimizer storage.
+
+    Each parameter has a gradient of the same size here. The optimizer may also keep a running
+    history of updates, so its storage depends on the chosen update rule.
 
     Parameters
     ----------
@@ -415,7 +465,8 @@ def calc_training_state(parameters: int, bytes_per_value, optimizer_bytes_per_pa
 
     References
     ----------
-    Derivation: M_weights = M_gradients = P b; M_optimizer = P o.
+    Derivation: Each parameter has a weight and gradient at the same precision.
+    The optimizer keeps its own state across steps.
 
     Examples
     --------
@@ -429,16 +480,18 @@ def calc_training_state(parameters: int, bytes_per_value, optimizer_bytes_per_pa
 def calc_sigmoid(x: float) -> float:
     """Evaluate the logistic sigmoid.
 
+    For a negative input, multiplying the numerator and denominator by the exponential of the
+    input keeps the exponent nonpositive. Neither branch needs to form a huge exponential.
+
     Parameters
     ----------
     x : float
-        Dimensionless finite activation; extreme negative inputs may overflow the
-        exponential.
+        Dimensionless finite activation.
 
     Returns
     -------
     float
-        Dimensionless sigmoid activation between zero and one.
+        Dimensionless activation between zero and one, including rounded endpoints.
 
     Notes
     -----
@@ -446,11 +499,11 @@ def calc_sigmoid(x: float) -> float:
 
     Assumptions: Scalar arithmetic using the standard exponential implementation.
 
-    Excludes: Vectorization and overflow-stabilized evaluation.
+    Excludes: Vectorized evaluation and protection against underflow.
 
     References
     ----------
-    Derivation: s(x) = 1 / (1 + exp(-x)).
+    Derivation: Set the odds s/(1-s) equal to exp(x) and solve for s.
 
     Examples
     --------
@@ -465,6 +518,9 @@ def calc_sigmoid(x: float) -> float:
 
 def calc_sigmoid_slope(x: float) -> float:
     """Evaluate the derivative of the logistic sigmoid.
+
+    Near either end of the sigmoid, one factor in the slope approaches zero. A gradient passing
+    through several such units can shrink at every layer.
 
     Parameters
     ----------
@@ -482,7 +538,7 @@ def calc_sigmoid_slope(x: float) -> float:
 
     Assumptions: The derivative is evaluated at a single scalar activation.
 
-    Excludes: Products across layers and numerical overflow stabilization.
+    Excludes: Products across layers and compensation for rounding near saturation.
 
     References
     ----------
@@ -499,6 +555,10 @@ def calc_sigmoid_slope(x: float) -> float:
 
 def calc_cross_entropy(p_correct: float) -> float:
     """Evaluate scalar one-hot cross-entropy in natural-log units.
+
+    Only the correct class has a nonzero target weight. The negative logarithm makes a confident
+    mistake expensive because the loss grows without bound as the assigned probability
+    approaches zero.
 
     Parameters
     ----------

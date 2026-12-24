@@ -2,8 +2,8 @@
 
 Each anchor is a provenance-carrying scalar; the values live as YAML under
 ``literature/data/<category>.yaml`` and are loaded via ``load_sourced_registry``
-(provenance referenced by catalog key). See the project MLSysIM rules →
-*Storage format*. Literature holds ONLY primary-cited field figures.
+(provenance referenced by catalog key). Literature holds only figures cited to a
+primary source.
 """
 from pathlib import Path
 
@@ -63,7 +63,7 @@ class KaplanScalingLaws:
     )
     list = entries  # parity with the Registry `.list` convention
 
-    # -- Added 2026-10-15: the joint fits and the compute-efficient frontier, so
+    # -- the joint fits and the compute-efficient frontier, so
     # learning-curve and allocation figures regenerate from the published laws.
     # Values verified against arXiv:2001.08361v1. ``entries`` above keep the
     # constants printed on Figure 1 (C_min scale 2.3e8 PF-days); Table 5 states

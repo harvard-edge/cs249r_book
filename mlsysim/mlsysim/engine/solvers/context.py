@@ -1,12 +1,17 @@
-"""Context-engineering solvers: what one agent request carries, and what it costs.
+"""What an agent can carry from turn to turn and what it pays to keep it.
 
-Domain implementations behind ``mlsysim.solvers`` (added 2026-10-20). Each
-model is arithmetic on serialized token counts: a budget by role against the
-window, one attention head's softmax over fixed logits, the input bill of a
-zoned layout under prefix reuse, compaction between two watermarks, the edits
-that retire a stale observation, and the cost per accepted task of a
-protected-field check. None models tokenization across joins, cache eviction,
-or a trained model's attention.
+A tool result arrives once. If the agent keeps it in the prompt, the server sees it
+again on every later turn. Start with the token budget, then follow the cost that
+matters for the application.
+
+- ``ContextBudgetModel`` counts what fits and what gets sent again.
+- ``AttentionDilutionModel`` shows how extra text competes with a useful clue.
+- ``PrefixLayoutBillModel`` prices reuse of an unchanged opening.
+- ``ContextInvalidationModel`` counts how much work an edit invalidates.
+- ``CompactionCadenceModel`` finds how often the agent must shorten its history.
+- ``ProtectedFieldCheckModel`` prices checks for instructions lost along the way.
+
+Count tokens after formatting the messages. These models take those counts as inputs.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from ..results import (
     ProtectedFieldCheckResult,
 )
 from .base import ForwardModel
+from ...core._validation import validate_positive
 from ...core.types import Quantity
 from ...core.units import USD as _USD, ureg as _ureg
 from ...physics.agents import (
@@ -55,13 +61,21 @@ def _running(values):
 
 class ContextBudgetModel(ForwardModel):
     """
-    A request budgeted by role: ``S_sys + S_tools + S_state + S_obs <= S_max - K_max``.
+    How many tool results fit and how many input tokens the agent sends.
 
-    Appending every tool result grows ``S_obs`` by ``delta`` per turn until the
-    observation budget overflows, and resends the history, so the input bill
-    grows quadratically. Selecting a fixed observation share keeps every
-    request the same size and the bill linear. Bills assume no prefix reuse
-    and, for the appending policy, a window large enough to admit every request.
+    **The question.** Can the agent keep every result and still leave room for its answer?
+
+    **The method.** Reserve the answer first. Subtract the instructions, tool definitions
+    and current state. Each new result uses some of the space left over. The first result
+    also travels with every later request, so the total grows quadratically with turns.
+
+    **A worked case.** Start with 20 tokens of instructions, tools and state. Append
+    10 tokens per turn. The requests carry 30, 40 and 50 tokens, or 120 in all.
+    Keeping only 10 observation tokens each time brings the total down to 90.
+
+    **What to check.** The bill includes requests that overflow. ``turns_fit`` applies only when
+    appending. For selection, compare ``selected_request`` with ``input_limit``. Neither bill
+    credits cached input or tells you whether the agent kept the clue it needed.
     """
 
     requires = ()
@@ -106,13 +120,16 @@ class ContextBudgetModel(ForwardModel):
         -------
         ContextBudgetResult
             Token budgets and per-turn request traces, integer overflow turns,
-            cumulative token bills, and dimensionless ratios.
+            cumulative token bills, and dimensionless ratios. ``evidence_tokens`` includes
+            retained state. Subtract that state to get ``observation_budget``. The denominator
+            of ``evidence_share`` is the whole window.
 
         Notes
         -----
-        Equation: Observation budget is window - output_reserve - system_tokens
-        - tool_tokens - state_tokens. Appending sums fixed + ``t*observation_per_turn``
-        for t=1..turns; selection sends ``turns*(fixed`` + selected_observation).
+        Equation: The observation budget is ``window - output_reserve - fixed``.
+        Here ``fixed`` counts system, tool and state tokens.
+        Appending sums ``fixed + t * observation_per_turn`` for t=1..turns.
+        Selection sends ``turns * (fixed + selected_observation)``.
 
         Assumptions: Counts are already serialized tokens. Fixed roles fit inside
         the input budget; selected requests are nonempty. The append bill counts
@@ -170,13 +187,20 @@ class ContextBudgetModel(ForwardModel):
 
 class AttentionDilutionModel(ForwardModel):
     """
-    One head's weight on a target key among keys whose logits stay fixed.
+    The share of one attention head's weight that goes to a particular token.
 
-    ``short_keys`` and ``long_keys`` count every key, the target included, at
-    ``background_logit``. The look-alike case counts competitors only:
-    ``unrelated_keys`` at the background logit plus ``lookalike_keys`` at the
-    higher ``lookalike_logit`` of text that shares the evidence's identifiers.
-    A sufficient condition for dilution, not a forecast of a trained model.
+    **The question.** Can a clue lose weight even if its score stays the same?
+
+    **The method.** A head scores each key against the current query. Softmax divides
+    the exponential of each score (logit) by the sum over all keys. Adding keys raises
+    the denominator. A close match can contribute as much as many weak matches.
+
+    **A worked case.** Give the target a score of 1 and every other key a score of 0.
+    Going from 2 keys to 8 drops the target's share from 0.731 to 0.280. Both totals
+    include the target. The optional look-alike and unrelated counts exclude it.
+
+    A trained model can change its scores as the prompt grows. This calculation isolates
+    competition for weight. It cannot tell whether the answer will change.
     """
 
     requires = ()
@@ -219,8 +243,8 @@ class AttentionDilutionModel(ForwardModel):
 
         Notes
         -----
-        Equation: Target mass is exp(z_target) / (exp(z_target) + sum_j
-        ``n_j*exp(z_j))``. Equivalent background keys equal ``n_look*exp(z_look-z_background)``.
+        Equation: Target mass is ``exp(z_target) / (exp(z_target) + sum_j n_j*exp(z_j))``.
+        Equivalent background keys equal ``n_look*exp(z_look-z_background)``.
 
         Assumptions: The logits stay fixed when competitors are added. Each member
         of a population has the same logit; counts are not learned.
@@ -269,13 +293,20 @@ class AttentionDilutionModel(ForwardModel):
 
 class PrefixLayoutBillModel(ForwardModel):
     """
-    Input bill of ``turns`` calls whose requests are ordered root, trunk, leaf.
+    The input bill when the server can reuse the beginning of a prompt.
 
-    With a volatile field first, no prefix is reused and every input token is
-    billed at full price. Ordered by change rate, the first call is cold, each
-    trunk rewrite prefills trunk and leaf, and every other call prefills only
-    the leaf; reused tokens are billed at ``cached_fraction`` of the price.
-    Assumes compatible cached state is retained; prices only input tokens.
+    **The question.** How much can the agent save by moving changing text to the end?
+
+    **The method.** The server computes the whole first prompt. On later calls it can
+    reuse work up to the first change. Put permanent instructions first (root), occasional
+    updates next (trunk) and the current question last (leaf). A trunk edit forces the
+    server to process the leaf again too. A change at the start forces a full read.
+
+    **A worked case.** Send 3 prompts with a 20-token root, an unchanged 10-token trunk
+    and a new 5-token leaf. Of 105 input tokens, 45 need fresh work. At half price for
+    the 60 reused tokens, the bill equals 75 full-price tokens.
+
+    Eviction between calls cuts the savings. Output charges are separate.
     """
 
     requires = ()
@@ -306,7 +337,8 @@ class PrefixLayoutBillModel(ForwardModel):
         trunk_rewrites : int
             Number of trunk changes after the cold call, from zero through turns - 1.
         input_price : Quantity
-            Nonnegative uncached price, convertible to USD/token; positive for cost ratios.
+            Positive uncached price in units convertible to USD/token. The model always
+            divides the two bills to report their ratio.
         cached_fraction : float
             Cached-input price as a fraction of uncached price, in [0, 1].
 
@@ -318,9 +350,9 @@ class PrefixLayoutBillModel(ForwardModel):
 
         Notes
         -----
-        Equation: Total input is ``turns*(root`` + trunk + leaf). Fresh prefill is
-        root + trunk + leaf + ``trunk_rewrites*(trunk`` + leaf)
-        + (turns - 1 - ``trunk_rewrites)*leaf``; cached input is the remainder.
+        Equation: Total input is ``turns * (root + trunk + leaf)``. Fresh prefill is
+        ``root + (1 + trunk_rewrites) * trunk + turns * leaf``.
+        The server reuses the remaining tokens.
 
         Assumptions: The first call is cold. Compatible cached state remains
         available, and each trunk rewrite invalidates all following tokens.
@@ -342,12 +374,14 @@ class PrefixLayoutBillModel(ForwardModel):
         >>> result.stable_cost < result.unstable_cost
         True
         """
+        validate_positive(input_price, "input_price")
         request = root_tokens + trunk_tokens + leaf_tokens
         total = turns * request
         uncached = calc_zoned_prefill_tokens(turns, root_tokens, trunk_tokens, leaf_tokens, trunk_rewrites)
         cached = total - uncached
         unstable = (total * _TOKEN * input_price).to(_USD)
         stable = ((uncached + cached_fraction * cached) * _TOKEN * input_price).to(_USD)
+        # A changed trunk invalidates the leaf even if its text repeats.
         rewrite = trunk_tokens + leaf_tokens
         return PrefixLayoutBillResult(
             request_tokens=request,
@@ -372,6 +406,7 @@ def _trace(target: int, trigger: int, per_turn: int, turns: int):
     length, out = target, []
     for _ in range(turns):
         length += per_turn
+        # The full result must fit before the agent can shorten it.
         out.append(length)
         if length >= trigger:
             length = target
@@ -380,13 +415,19 @@ def _trace(target: int, trigger: int, per_turn: int, turns: int):
 
 class CompactionCadenceModel(ForwardModel):
     """
-    Compaction between a trigger and a target watermark (hysteresis).
+    How often the agent shortens its history and how much space it needs before each pass.
 
-    Each turn appends ``delta`` tokens; a pass fires on the first turn that
-    reaches the trigger and resets the request to the target, so passes come
-    every ``ceil((trigger - target) / delta)`` turns. The trigger is soft: the
-    request can overshoot it by less than one append, and the output reserve
-    must still fit. An optional alternate target prices a narrower gap.
+    **The question.** How early must the agent start shortening the prompt?
+
+    **The tension.** The trigger is the length that starts a pass. The target is the
+    length after it. Keeping more history leaves less room before the next
+    one. Each turn adds a whole result before the agent checks the trigger. Divide the
+    gap from target to trigger by tokens per turn and round up to count turns per pass.
+
+    **Where to check space.** The last result can push the prompt past the trigger.
+    The fit test adds the answer reserve to that peak, even for a run shorter than a
+    cycle. The trace records lengths before each reset. Passes take no time here and
+    always reach the target, so a longer summary can bring the next pass forward.
     """
 
     requires = ()
@@ -476,12 +517,17 @@ class CompactionCadenceModel(ForwardModel):
 
 class ContextInvalidationModel(ForwardModel):
     """
-    Three edits that retire a superseded excerpt at the start of the trunk.
+    The prompt length and the work to redo after correcting stale evidence.
 
-    Removing it or replacing it in place with a short marker changes the
-    request right after the reused root, so every later token is prefilled
-    again; appending a notice keeps the prefix and prefills only the notice,
-    but leaves the stale tokens resident on every later call.
+    **The question.** Should the agent edit an old result or append a correction?
+
+    **The trade-off.** Deleting the result saves space. Leaving a marker costs a few
+    tokens. Either edit changes the context for everything that follows, so the server
+    must process the entire suffix after the unchanged prefix again. Appending a notice
+    lets the server process just the notice but keeps both versions in the prompt.
+
+    This assumes the old prompt is still cached. The counts cannot tell which version
+    the model will follow when it sees both.
     """
 
     requires = ()
@@ -550,13 +596,19 @@ class ContextInvalidationModel(ForwardModel):
 
 class ProtectedFieldCheckModel(ForwardModel):
     """
-    Cost per accepted task with and without a protected-field check at each compaction.
+    The cost per accepted task when the agent checks for lost instructions.
 
-    Each of ``constraints`` is lost independently with ``loss_per_round`` in
-    each of ``rounds``; a lost constraint makes the task unacceptable, so
-    acceptance is ``p_intact (1 - eps)^(n R)``. A check that detects
-    ``detection`` of losses and repairs them leaves ``eps (1 - detection)`` per
-    round and adds ``check_cost`` per round to the attempt.
+    **The question.** Do checks save enough repeated attempts to cover their cost?
+
+    **The method.** A protected field holds an instruction the agent must preserve.
+    Each shortening pass gives each instruction another chance to
+    disappear. Multiply the chances of surviving all those independent risks, then
+    multiply by the chance of acceptance with everything intact. A check repairs the
+    losses it detects but adds a charge on every pass. Divide each policy's cost per
+    attempt by its acceptance probability to include retries.
+
+    A missing instruction always spoils the attempt here. If a single bad summary
+    often drops several instructions together, the independence assumption breaks down.
     """
 
     requires = ()
@@ -589,7 +641,8 @@ class ProtectedFieldCheckModel(ForwardModel):
         attempt_cost : Quantity
             Positive unchecked attempt cost, convertible to USD.
         detection : float
-            Fraction of losses detected and repaired, in [0, 1); exact one is outside the horizon-ratio calculation.
+            Fraction of losses detected and repaired, in [0, 1). Perfect detection
+            would leave no loss to drive survival below the floor.
         check_cost_per_round : Quantity
             Nonnegative cost of each check in USD.
         survival_floor : float
@@ -601,16 +654,19 @@ class ProtectedFieldCheckModel(ForwardModel):
         -------
         ProtectedFieldCheckResult
             Dimensionless survival and acceptance probabilities, USD-valued
-            scalar costs, exposure counts, and optional maximum loss probability.
+            scalar costs, exposure counts, and optional maximum loss per exposure. With checks,
+            compare this limit to the probability of an undetected loss. The limit itself
+            depends only on exposure count and target survival.
 
         Notes
         -----
-        Equation: With N=``constraints*rounds`` and loss e, survival is ``(1-e)**N``.
+        Equation: With ``N = constraints * rounds`` and loss e, survival is ``(1-e)**N``.
         Checking changes e to ``e*(1-detection)`` and adds ``rounds*check_cost_per_round``
         to attempt cost. Effective cost divides attempt cost by acceptance.
 
         Assumptions: Losses are independent; all detected losses are repaired.
-        Every constraint must remain intact, and checking has no other side effects.
+        Every constraint must remain intact. Cost per accepted task assumes each retry has the
+        same cost and chance of acceptance, even after a failure.
 
         Excludes: Correlated loss, imperfect repairs, false alarms, and measured
         quality improvements; detection and conditional acceptance are inputs.
@@ -625,7 +681,8 @@ class ProtectedFieldCheckModel(ForwardModel):
         --------
         >>> from mlsysim import Q_
         >>> from mlsysim.solvers import ProtectedFieldCheckModel
-        >>> result = ProtectedFieldCheckModel().solve(2, 0.1, 3, 0.9, Q_(1, "USD"), 0.5, Q_(0.1, "USD"), 0.8)
+        >>> result = ProtectedFieldCheckModel().solve(
+        ...     2, 0.1, 3, 0.9, Q_(1, "USD"), 0.5, Q_(0.1, "USD"), 0.8)
         >>> result.survival_checked > result.survival_unchecked
         True
         """

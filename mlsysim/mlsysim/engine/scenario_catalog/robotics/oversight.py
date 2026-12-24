@@ -9,7 +9,7 @@ from ... import scenario_types as _st
 from ..robotics.supervision import WarehouseOutOfLoopTakeoverAtAisleSpeed
 
 
-# --- Responsible physical AI: decisions, oversight, stages, groups, records (added 2026-10-20) ---
+# --- Responsible physical AI: decisions, oversight, stages, groups, records ---
 AdmittedCommandDecisionChain = _st.DecisionChainScenario(
     name="Six separately kept decisions behind one admitted aisle command",
     description="Chain completeness p^6 at three per-link retrieval probabilities.",

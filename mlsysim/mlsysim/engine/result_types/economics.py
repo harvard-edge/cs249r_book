@@ -575,9 +575,9 @@ class KingmanQueueResult(SolverResult):
     wait_high: Quantity
     holding_low: float  # dollars per call
     holding_high: float
-    wait_ratio: float
+    wait_ratio: Optional[float]  # wait_high / wait_low; None when nobody waits
     throughput_gain: float  # rho_high / rho_low - 1
-    unit_wait_utilization: float  # utilization at which the wait equals one service time
+    unit_wait_utilization: Optional[float]  # utilization at which the wait equals one service time, None if it never does
 
 
 class DedicatedBreakEvenResult(SolverResult):

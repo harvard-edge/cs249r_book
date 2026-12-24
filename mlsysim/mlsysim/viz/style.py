@@ -57,7 +57,7 @@ COLORS = {
 WEB_FIG_DPI = 120
 
 # Figure sizing (see the module docstring). Text width is measured from the
-# printed book's text block.
+# printed text block.
 PRINT_TEXT_WIDTH_IN = 5.38
 PRINT_SCALE_RANGE = (0.80, 1.05)
 BODY_FIGSIZE = (6.2, 3.8)
@@ -98,7 +98,7 @@ def _register_bundled_fonts() -> None:
 def set_book_style() -> None:
     """Apply the publication matplotlib style."""
     if not _MATPLOTLIB_AVAILABLE:
-        raise ImportError("matplotlib is required for plot generation.")
+        raise ImportError("Plotting needs matplotlib. Install it with: pip install 'mlsysim[viz]'")
     _register_bundled_fonts()
     plt.rcParams.update(
         {

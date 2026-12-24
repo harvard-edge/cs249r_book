@@ -6,7 +6,7 @@ Inputs are composed here; arithmetic belongs to scenario definitions and solvers
 from ..training.layers import ImageNet64ChannelConv
 
 
-# --- Volume I synthesis: recalled calculations (added 2026-10-20) -------
+# --- Scenario variants ---
 # The conclusion of a course recalls earlier calculations; each entry
 # below varies an existing scenario or reuses an existing type.
 Conv3x3At256Channels = ImageNet64ChannelConv.variant(
