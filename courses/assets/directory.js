@@ -39,7 +39,7 @@
     const nc = new Set(schools.map(x => x.country)).size;
     intro.hidden = false;
     // Counts follow the complete refreshed list, independent of search filters.
-    intro.innerHTML = `${schools.length} institutions across ${nc} countries, represented through instructor-submitted courses, public syllabi, GitHub affiliations, and referrals from university websites. ` +
+    intro.innerHTML = `${schools.length} institutions across ${nc} countries, represented through instructor-submitted courses, public syllabi, readers’ GitHub profiles, and links from university websites. ` +
       `Don't see yours? <a href="${ADD}" target="_blank" rel="noopener">Add a course</a> or visit the <a href="https://mlsysbook.ai/instructors/">Instructor Hub</a>.`;
     list.innerHTML = [...groups.entries()]
       .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
