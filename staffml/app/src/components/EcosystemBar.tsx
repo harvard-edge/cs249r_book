@@ -64,11 +64,11 @@ const LEFT_MENUS: MenuGroup[] = [
       { icon: "bi-journal", label: "Volume II: Scaling Machine Learning Systems", href: `${BASE}/vol2/` },
       { icon: "bi-journal", label: "Volume III: Agentic Machine Learning Systems (in preparation)", href: `${BASE}/vol3/`, unreleased: true },
       { icon: "bi-journal", label: "Volume IV: Physical AI (in preparation)", href: `${BASE}/vol4/`, unreleased: true },
+      { icon: "bi-file-earmark-text", label: "Study Sheets", href: `${BASE}/studysheets/` },
     ]
   },
   {
     id: "build", label: "Build", items: [
-      { icon: "bi-sliders", label: "Labs", href: `${BASE}/labs/` },
       { icon: "bi-fire", label: "TinyTorch", href: `${BASE}/tinytorch/` },
       { icon: "bi-cpu", label: "Hardware Kits", href: `${BASE}/kits/` },
       { icon: "bi-calculator", label: "MLSys·im", href: `${BASE}/mlsysim/` },
