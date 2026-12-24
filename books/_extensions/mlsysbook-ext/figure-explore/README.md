@@ -366,9 +366,7 @@ Keep one short explanation beside the action. Make numerical derivations an
 optional inspection layer attached to the current operation. A separate arithmetic
 worksheet is useful supplementary material, but it does not substitute for an
 animated version of the source diagram. The Diagram view remains complete and
-unchanged for print. The older diagram-life review describes a historical
-16-lesson snapshot and its proposed revisions. It is planning history, not the
-current implementation roster or current production acceptance evidence.
+unchanged for print.
 
 Keep a figure static unless interaction makes its mechanism easier to understand.
 A Step through view earns its place when a reader can follow an actual change in
