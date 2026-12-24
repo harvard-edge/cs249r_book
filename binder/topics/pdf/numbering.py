@@ -31,9 +31,11 @@ _BY_SECTION = re.compile(
     r"\b(?:Table|Figure|Listing|Algorithm|Lighthouse|Example|Case Study|"
     r"Systems Perspective)(?:[ \t]|\n(?!\s*\n))+(\d+\.\d+\.\d+(?:\.\d+)*)\b"
 )
+# No book has 100 chapters. A longer number is a value, such as "176.5 V" in a margin caption
+# printed beside a line that ends in "checkpoint".
 _BOX = re.compile(
     r"\b(?:Definition|Example|Lighthouse|Systems Perspective|napkin math|"
-    r"Theorem|Checkpoint|Case Study|War Story)\s+(\d+)\.\d+\b",
+    r"Theorem|Checkpoint|Case Study|War Story)\s+(\d{1,2})\.\d+\b",
     re.I,
 )
 _TABLE_CAPTION = re.compile(r"\bTable\s+(\d+\.\d+):\s+([^\n]+)")

@@ -81,6 +81,11 @@ def test_a_box_in_an_appendix_has_a_letter(volume):
     assert f"Examples: Systems Perspective {last + 1}.1" in found.message
 
 
+def test_a_value_in_a_margin_caption_is_not_a_box_number():
+    text = "all five budgets now have a form (checkpoint\n176.5 V unclamped stop\n2.2)."
+    assert not list(numbering.faults(text, "vol4"))
+
+
 def test_two_tables_with_one_number():
     continued = "Table 3.1: Costs\nTable 3.1:  Costs\n"
     assert not list(numbering.faults(continued, None))
