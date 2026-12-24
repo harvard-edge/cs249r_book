@@ -58,6 +58,7 @@ WORLD = SITE_DIR / "scripts" / "data" / "countries-110m.json"
 LOGO_DIR = SITE_DIR / "community" / "assets" / "images" / "adopters"
 ICON_CACHE = SITE_DIR / "config/adopters-icons.json"
 BUILD = SITE_DIR / "_build"
+PUBLISHED = "https://mlsysbook.ai/adopters.json"
 
 MIN_LOGO_PX = 40   # smaller site icons read as blur at 44px; use a monogram
 MIN_READERS = 3    # public threshold for an inferred school
@@ -232,6 +233,22 @@ def geocode(query: str, cache: dict) -> list[float] | None:
     return cache[query]
 
 
+def previous_readers() -> tuple[list[dict], str]:
+    """The reader list to keep, and when it was made: the live site's, else the cache's.
+
+    A scheduled run starts from the cache committed in the repository, which can
+    be months older than what the site shows.
+    """
+    try:
+        with urllib.request.urlopen(PUBLISHED, timeout=30) as resp:
+            data = json.loads(resp.read())
+        readers = [{k: v for k, v in r.items() if k != "logo"} for r in data["readers"]]
+    except (OSError, ValueError, KeyError):
+        data = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}
+        readers = data.get("readers", [])
+    return readers, data.get("readers_updated") or data.get("generated", "")
+
+
 def gather() -> int:
     sys.path.insert(0, str(Path(__file__).parent))
     import affiliations
@@ -241,6 +258,7 @@ def gather() -> int:
     hipo_by_domain = bi.load_hipo()
     matcher = affiliations.Matcher(list({id(u): u for u in hipo_by_domain.values()}.values()))
     signal: dict[str, int] = {}
+    kept = None  # the previous reader list, when this run cannot make a new one
 
     try:
         companies = affiliations.fetch_companies()
@@ -248,8 +266,8 @@ def gather() -> int:
             signal[dom] = signal.get(dom, 0) + n
         log(f"stargazers: {len(companies):,} affiliations, {len(signal)} schools")
     except Exception as exc:  # noqa: BLE001
-        log(f"! stargazer affiliations unavailable ({exc}); keeping cached readers")
-        return 0
+        kept = previous_readers()
+        log(f"::warning::School reader list not refreshed, keeping the one from {kept[1]}: {exc}")
 
     try:
         rows = bi.fetch_ga4_rows()
@@ -300,6 +318,8 @@ def gather() -> int:
     taught_names = {affiliations.norm(s[k]) for s in teaching() for k in ("name", "short") if s.get(k)}
     geo = geo_all
     readers, used = [], {}
+    if kept:
+        signal = {}
     for dom, n in sorted(signal.items(), key=lambda kv: -kv[1]):
         if n < MIN_READERS or dom in taught:
             continue
@@ -317,8 +337,11 @@ def gather() -> int:
         used.setdefault(key, val)
     GEO_CACHE.write_text(json.dumps(used, indent=1, ensure_ascii=False, sort_keys=True) + "\n",
                          encoding="utf-8")
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    readers, readers_updated = kept or (readers, now)
     CACHE.write_text(json.dumps({
-        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated": now,
+        "readers_updated": readers_updated,
         "extra": extra,
         "readers": readers,
     }, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -342,6 +365,7 @@ def payload() -> dict:
     readers = [{**r, "logo": icons.get(r["domain"])} for r in readers]
     return {
         "generated": cache.get("generated", ""),
+        "readers_updated": cache.get("readers_updated") or cache.get("generated", ""),
         "counts": {
             "teaching": len(t),
             "countries": len({s["country"] for s in t}),
