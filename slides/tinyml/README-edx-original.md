@@ -48,360 +48,360 @@ TinyML on edX is designed in four chapters across 3 courses as described below. 
 The goal of this chapter is to introduce the students to the core concepts, challenges, and opportunities of TinyML. It will also give an overview of the entire specialization; how the courses are structured and what to expect as a student steping through the curriculum.
 
 ### Chapter 1.1: Course Overview
-1. What is this specialization all about? [[Slides]](slides/1-1-1.pdf)
-2. Who is this course aimed at (everyone)? [[Slides]](slides/1-1-2.pdf)
+1. What is this specialization all about?
+2. Who is this course aimed at (everyone)?
 3. Forum: Introduce yourself to the class
-4. What will you learn? [[Slides]](slides/1-1-4.pdf)
-5. How is the course structured? [[Slides]](slides/1-1-5.pdf)
+4. What will you learn?
+5. How is the course structured?
 6. Student background quiz
 
 ### Chapter 1.2: The Future of ML is Tiny and Bright
-1. What is (tiny) Machine Learning? [[Slides]](slides/1-2-1.pdf)
-2. TinyML application case studies. [[Doc]](readings/1-2-2.pdf)
+1. What is (tiny) Machine Learning?
+2. TinyML application case studies.
 3. Forum: What TinyML applications are you excited about?
-4. How do we enable TinyML? [[Slides]](slides/1-2-4.pdf)
+4. How do we enable TinyML?
 5. Formative quiz.
 
 ### Chapter 1.3: TinyML Challenges
-1. What are the Challenges for TinyML (Part A)? [[Slides]](slides/1-3-1.pdf)
-2. What are the Challenges for TinyML (Part B)? [[Slides]](slides/1-3-2.pdf)
+1. What are the Challenges for TinyML (Part A)?
+2. What are the Challenges for TinyML (Part B)?
 3. Formative quiz.
-4. What are the Challenges for TinyML (Part C)? [[Slides]](slides/1-3-4.pdf)
-5. What are the challenges for TinyML (Part D)? [[Slides]](slides/1-3-5.pdf)
-6. Why the Future of ML is Tiny. [[Doc]](readings/1-3-6.pdf)
-7. Introduction to Responsible AI/ML. [[Slides]](slides/1-3-7.pdf)
-8. Forum: Case Studies of Responsible AI/ML Failures. [[Doc]](other/1-3-8.pdf)
+4. What are the Challenges for TinyML (Part C)?
+5. What are the challenges for TinyML (Part D)?
+6. Why the Future of ML is Tiny.
+7. Introduction to Responsible AI/ML.
+8. Forum: Case Studies of Responsible AI/ML Failures.
 9. Formative Quiz
 10. Summative Test
 
 ### Chapter 1.4: Getting Started
-1. What resources are needed for this courese? [[Slides]](slides/1-4-1.pdf)
+1. What resources are needed for this courese?
 2. Introduction to Google Colab [[Video Link](https://www.youtube.com/watch?v=inN8seMm7UI)
-3. Colab in this Course [[Slides]](slides/1-4-3.pdf)
+3. Colab in this Course
 4. Learning Colab [[Colab link]](https://colab.research.google.com/notebooks/intro.ipynb)
-5. Tips for using Colab [[Doc]](readings/1-4-5.pdf)
+5. Tips for using Colab
 6. Introduction to TensorFlow [[Video Link]](https://www.youtube.com/watch?v=yjprpOoH5c8)
 7. TensorFlow in this course
-8. Sample TensorFlow code. [[Doc]](readings/1-4-8.pdf)
+8. Sample TensorFlow code.
 9. Summative Test
 
 ## Chapter 2: Introduction to (Tiny) ML
 The goal of this section of the course is to introduce students to “ML language” that we will be using throughout the TinyML course. More specifically, this course focuses on the basics of machine learning and embedded systems. Some of you might have a deep machine learning background. In this case, parts of this section will be more of a review for you. We encourage you to still go through things, take the tests, and get excited for the next course which will dive deeper into TinyML, covering frameworks and applications that you may be less familiar with.
 
 ### Chapter 2.1: The Machine Learning Paradigm
-1. The machine learning paradigm [[Slides]](slides/2-1-1.pdf)
+1. The machine learning paradigm
 2. Finding Patterns
-3. Thinking about Loss [[Slides]](slides/2-1-3.pdf)
+3. Thinking about Loss
 4. Exploring Loss [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-1-4-ExploringLoss.ipynb)
-5. Minimizing Loss [[Slides]](slides/2-1-5.pdf)
+5. Minimizing Loss
 6. Exploring Gradient Descent [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-1-6-MimimizingLoss.ipynb)
 7. Formative Quiz
-8. First Neural Network [[Slides]](slides/2-1-8.pdf)
+8. First Neural Network
 9. First Neural Network in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-1-9-FirstNeuralNetwork.ipynb)
-10. More on Neural Networks [[Doc]](readings/2-1-10.pdf)
-11. Machine Learning Case Studies [[Doc]](readings/2-1-11.pdf)
+10. More on Neural Networks
+11. Machine Learning Case Studies
 12. Formative Quiz
 13. Neural Network Coding Assignment [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-1-13-AssignmentQuestion.ipynb)
-14. Assignment Solution [[Doc]](other/2-1-14.pdf)
+14. Assignment Solution
 15. Summative Test
 
 ### Chapter 2.2: The Building Blocks of Deep Learning
-1. Initialization in Machine Learning [[Doc]](readings/2-2-1.pdf)
-2. Understanding Neurons [[Slides]](slides/2-2-2.pdf)
+1. Initialization in Machine Learning
+2. Understanding Neurons
 3. Coding ExerciseL Neurons in Action [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-2-3-MimimizingLoss.ipynb)
-4. Coding Stepback [[Doc]](readings/2-2-4.pdf)
+4. Coding Stepback
 5. Coding Exercise: Multi-Layer Neural Network [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-2-5-FirstNeuralNetworkRevisited.ipynb)
-6. Introduction to Classification [[Slides]](slides/2-2-6.pdf)
+6. Introduction to Classification
 7. Coding Exercise: DNN [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-2-7-ExploringCategorical.ipynb)
 8. Formative Quiz
-9. Training, Validation, and Test Data [[Slides]](slides/2-2-9.pdf)
+9. Training, Validation, and Test Data
 10. Formative Quiz
-11. Realities of Coding Neural Networks [[Doc]](readings/2-2-11.pdf)
+11. Realities of Coding Neural Networks
 12. Coding Assignment: DNNs [Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-2-12-AssignmentQuestion.ipynb)
-13. Assignment Solution [[Doc]](other/2-2-13.pdf)
+13. Assignment Solution
 14. Summative Test
 
 ### Chapter 2.3: Exploring Machine Learning Scenarios
-1. Quick Recap [[Doc]](readings/2-3-1.pdf)
-2. Introducing Convolutions [[Slides]](slides/2-3-2.pdf)
+1. Quick Recap
+2. Introducing Convolutions
 3. Coding Exercise: Filters [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-3-3-ExploringConvolutions.ipynb)
-4. From DNN to CNN [[Slides]](slides/2-3-4.pdf)
+4. From DNN to CNN
 5. Coding exercise: CNN [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-3-5-FashionMNISTConvolutions.ipynb)
-6. Mapping Features to Labels [[Doc]](readings/2-3-6.pdf)
+6. Mapping Features to Labels
 7. Coding Exercise: Computer Vision [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-3-7-FashionMNISTConvolutionsVisualizations.ipynb)
 8. Formative Quiz
 9. Coding Assignment: CNNs [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-3-9-AssignmentQuestion.ipynb)
-10. Assignment Solution [[Doc]](other/2-3-10.pdf)
+10. Assignment Solution
 11. Summative Test
 
 ### Chapter 2.4: Building a Computer Vision Model
-1. Quick Recap [[Doc]](readings/2-4-1.pdf)
-2. Preparing Image Data [[Slides]](slides/2-4-2.pdf)
+1. Quick Recap
+2. Preparing Image Data
 3. Coding Exercise: Complex Images [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-4-3-HorsesOrHumans.ipynb)
-4. TFDS for Image Data [[Doc]](readings/2-4-4.pdf)
-5. Overfitting [[Slides]](slides/2-4-5.pdf)
+4. TFDS for Image Data
+5. Overfitting
 6. Coding exercise: Image Augmentation [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-4-6-HorseOrHumanWithAugmentation.ipynb)
 7. Formative Quiz
-8. Dropout Regularization [[Doc]](readings/2-4-8.pdf)
-9. Exploring Loss Functions and Optimizers [[Doc]](readings/2-4-9.pdf)
+8. Dropout Regularization
+9. Exploring Loss Functions and Optimizers
 10. Formative Quiz
 11. Coding Assignment: Enhancing a CNN [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/2-4-11-AssignmentQuestion.ipynb)
-12. Assignment Solution [[Doc]](other/2-4-12.pdf)
+12. Assignment Solution
 13. Summative Test
 
 ### Chapter 2.5: Responsible AI Design
-1. What Am I Building? What’s the Goal? [[Slides]](slides/2-5-1.pdf)
-2. Forum: Development and TinyML [[Doc]](other/2-5-2.pdf)
-3. Who Am I Building This For? [[Slides]](slides/2-5-3.pdf)
-4. What Are the Consequences for the User When It Fails? [[Slides]](slides/2-5-4.pdf)
+1. What Am I Building? What’s the Goal?
+2. Forum: Development and TinyML
+3. Who Am I Building This For?
+4. What Are the Consequences for the User When It Fails?
 5. Formative Quiz
-6. Forum: Error Types and Ethics [[Doc]](other/2-5-6.pdf)
+6. Forum: Error Types and Ethics
 7. Summative Test
 
 ### Chapter 2.6: Course 1 Summary
-1. Recapping (Tiny) ML and its Data-Centric Role [[Doc]](readings/2-6-1.pdf)
-2. Why We Are Excited About TinyML [[Slides]](slides/2-6-2.pdf)
-3. What We Have Learned Thus Far [[Slides]](slides/2-6-3.pdf)
+1. Recapping (Tiny) ML and its Data-Centric Role
+2. Why We Are Excited About TinyML
+3. What We Have Learned Thus Far
 4. Formative Summary Quiz
-5. What's Coming Next [[Slides]](slides/2-6-5.pdf)
+5. What's Coming Next
 6. Give us Feedback!
 
 ## Chapter 3: Applications of TinyML
 The goal of this chapter is to focus on applications, data and neural networks on tiny or deeply embedded devices. We will expose the students to embedded devices and different real-world application scenarios of TinyML. We do this by covering the most widely used applications for TinyML, coupled with some hands-on Colab development.
 
 ### Chapter 3.1: Welcome to Applications of TinyML
-1. Who's Who in TinyML2?! [[Doc]](readings/3-1-1.pdf)
+1. Who's Who in TinyML2?!
 2. Forum: Welcome New Students
-3. Welcome to TinyML Applications [[Slides]](slides/3-1-3.pdf)
-4. Building Blocks (from Course 1) [[Slides]](slides/3-1-4.pdf)
+3. Welcome to TinyML Applications
+4. Building Blocks (from Course 1)
 5. Formative Quiz
-6. What You’ll Learn in This Course [[Slides]](slides/3-1-6.pdf)
-7. What Resources are Needed for this Course [[Doc]](readings/3-1-7.pdf)
-8. Preview of TinyML Applications [[Slides]](slides/3-1-8.pdf)
-9. The Role of Sensors in TinyML Applications [[Doc]](readings/3-1-9.pdf)
+6. What You’ll Learn in This Course
+7. What Resources are Needed for this Course
+8. Preview of TinyML Applications
+9. The Role of Sensors in TinyML Applications
 10. Student Background Quiz
 11. Forum: What Applications Excite You?
-12. The Kit for Course 3 [[Doc]](readings/3-1-12.pdf)
+12. The Kit for Course 3
 
 ### Chapter 3.2: AI Lifecycle and ML Workflow
-1. ML Lifecycle Part 1 [[Slides]](slides/3-2-1.pdf)
+1. ML Lifecycle Part 1
 2. Forum: The Future of TinyML
-3. ML Lifecycle Part 2 [[Doc]](readings/3-2-3.pdf)
-4. ML Workflow Part 1 [[Slides]](slides/3-2-4.pdf)
-5. ML Workflow Part 2 [[Doc]](readings/3-2-5.pdf)
+3. ML Lifecycle Part 2
+4. ML Workflow Part 1
+5. ML Workflow Part 2
 6. Formative Quiz
 7. Summative Test
 
 ### Chapter 3.3: Machine Learning on Mobile and Edge IoT Devices (Part 1)
-1. TensorFlow: Where We Left Off [[Doc]](readings/3-3-1.pdf)
-2. Introduction to TensorFlow Lite [[Slides]](slides/3-3-2.pdf)
+1. TensorFlow: Where We Left Off
+2. Introduction to TensorFlow Lite
 3. Using the TFLite Converter Screencast
 4. Using the TFLite Converter in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-3-4-TFLiteConverter.ipynb)
-5. How to use TFLite Models [[Doc]](readings/3-3-5.pdf)
+5. How to use TFLite Models
 6. How to use TFLite Models Screencast
 7. Running Models with TFLite in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-3-7-RunningTFLiteModels.ipynb)
 8. Formative Quiz
-9. TFLite Optimizations and Quantization [[Slides]](slides/3-3-9.pdf)
+9. TFLite Optimizations and Quantization
 10. TFLite Optimizations and Quantization in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-3-10-TFLiteOptimizations.ipynb)
-11. Quantization Aware Training [[Slides]](slides/3-3-11.pdf)
+11. Quantization Aware Training
 12. Quantization Aware Training Colab [[Colab Link]](https://colab.research.google.com/github/tensorflow/model-optimization/blob/master/tensorflow_model_optimization/g3doc/guide/quantization/training_example.ipynb)
 13. Formative Quiz
 14. Assignment: Quantization in TFLite [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-3-14-Assignment.ipynb)
-15. Assignment Solution [[Doc]](other/3-3-15.pdf)
+15. Assignment Solution
 16. Summative Test
 
 ### Chapter 3.4: Machine Learning on Mobile and Edge IoT Devices (Part 2)
-1. Why are 8-Bits Enough for ML? [[Doc]](readings/3-4-1.pdf)
-2. Post Training Quantization (PTQ) [[Slides]](slides/3-4-2.pdf)
+1. Why are 8-Bits Enough for ML?
+2. Post Training Quantization (PTQ)
 3. PTQ Weight Distribution Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-4-3-PTQ.ipynb)
-4. Quantization Aware Training (QAT) [[Slides]](slides/3-4-4.pdf)
+4. Quantization Aware Training (QAT)
 5. Formative Quiz
-6. Inference Engine: TF vs. TFLite [[Slides]](slides/3-4-6.pdf)
-7. Conversion and Deployment [[Doc]](readings/3-4-7.pdf)
+6. Inference Engine: TF vs. TFLite
+7. Conversion and Deployment
 8. Formative Quiz
 9. Summative Test
 
 ### Chapter 3.5: Keyword Spotting
-1. Introduction to Keyword Spotting (KWS) [[Slides]](slides/3-5-1.pdf)
+1. Introduction to Keyword Spotting (KWS)
 2. Forum: How (else) would you use KWS?
-3. Keyword Spotting Challenges/Constraints [[Slides]](slides/3-5-3.pdf)
+3. Keyword Spotting Challenges/Constraints
 4. Formative Quiz
-5. Keyword Spotting Application Architecture Overview [[Doc]](readings/3-5-5.pdf)
-6. Keyword Spotting Datasets [[Slides]](slides/3-5-6.pdf)
-7. Keyword Spotting Dataset Creation [[Doc]](readings/3-5-7.pdf)
-8. Keyword Spotting Data Collection / Pre-Processing [[Slides]](slides/3-5-8.pdf)
-9. Spectrograms and MFCCs [[Doc]](readings/3-5-9.pdf)
+5. Keyword Spotting Application Architecture Overview
+6. Keyword Spotting Datasets
+7. Keyword Spotting Dataset Creation
+8. Keyword Spotting Data Collection / Pre-Processing
+9. Spectrograms and MFCCs
 10. Spectrograms and MFCCs in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-5-10-SpectrogramsMFCCs.ipynb)
-11. A Keyword Spotting Model [[Slides]](slides/3-5-11.pdf)
+11. A Keyword Spotting Model
 12. Formative Quiz
 13. Keyword Spotting in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-5-13-PretrainedModel.ipynb)
 14. Forum: Pretrained Model Experience
-15. Intro to Training in Colab [[Slides]](slides/3-5-15.pdf)
-16. Training in Colab [[Doc]](readings/3-5-16.pdf)
-17. Monitoring Training in Colab [[Doc]](readings/3-5-17.pdf)
+15. Intro to Training in Colab
+16. Training in Colab
+17. Monitoring Training in Colab
 18. Assignment: Training your own Keyword Spotting Model [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-5-18-TrainingKeywordSpotting.ipynb)
-19. Assignment Solution [[Doc]](other/3-5-19.pdf)
-20. KWS Metrics [[Slides]](slides/3-5-20.pdf)
+19. Assignment Solution
+20. KWS Metrics
 21. Formative Quiz
-22. Streaming Audio [[Slides]](slides/3-5-22.pdf)
-23. Cascade Architectures [[Slides]](slides/3-5-23.pdf)
-24. Keyword Spotting in the Big Picture [[Doc]](readings/3-5-24.pdf)
+22. Streaming Audio
+23. Cascade Architectures
+24. Keyword Spotting in the Big Picture
 25. Formative Quiz
 26. Summative Test
 
 ### Chapter 3.6: Data Engineering for TinyML Applications
-1. Introduction to Data Engineering [[Doc]](readings/3-6-1.pdf)
-2. What’s Data Engineering and Why It’s Important [[Slides]](slides/3-6-2.pdf)
+1. Introduction to Data Engineering
+2. What’s Data Engineering and Why It’s Important
 3. Forum: What Dataset might you want to collect?
-4. Dataset Standards: Speech Commands [[Slides]](slides/3-6-4.pdf)
-5. Speech Commands Paper [[Doc]](readings/3-6-5.pdf)
+4. Dataset Standards: Speech Commands
+5. Speech Commands Paper
 6. Formative Quiz
-7. Crowdsourcing Data for the Long Tail [[Slides]](slides/3-6-7.pdf)
-8. Giving back to the Open Source Community [[Doc]](other/3-6-8.pdf)
-9. Reusing and Adapting Existing Datasets [[Slides]](slides/3-6-9.pdf)
+7. Crowdsourcing Data for the Long Tail
+8. Giving back to the Open Source Community
+9. Reusing and Adapting Existing Datasets
 10. Formative Quiz
-11. Responsible Data Collection [[Slides]](slides/3-6-11.pdf)
+11. Responsible Data Collection
 12. Forum: What do you think about open source data collection?
-13. Section Summary [[Doc]](readings/3-6-13.pdf)
+13. Section Summary
 14. Summative Test
 
 ### Chapter 3.7: Visual Wake Words
-1. Introduction to Visual Wake Words (VWW) Application [[Doc]](readings/3-7-1.pdf)
-2. What are Visual Wake Words (VWW)? [[Slides]](slides/3-7-2.pdf)
+1. Introduction to Visual Wake Words (VWW) Application
+2. What are Visual Wake Words (VWW)?
 3. Forum: What do you think might be the challenges for Visual Wake Words?
-4. Visual Wake Words Challenges [[Slides]](slides/3-7-4.pdf)
-5. Visual Wake Words Dataset [[Slides]](slides/3-7-5.pdf)
-6. Data Privacy with Images [[Doc]](readings/3-7-6.pdf)
+4. Visual Wake Words Challenges
+5. Visual Wake Words Dataset
+6. Data Privacy with Images
 7. Formative Quiz
-8. Neural Network Architectures for VWW [[Slides]](slides/3-7-8.pdf)
-9. The Math Behind MobileNets Efficient Computation [[Doc]](readings/3-7-9.pdf)
-10. Transfer Learning for VWW [[Slides]](slides/3-7-10.pdf)
+8. Neural Network Architectures for VWW
+9. The Math Behind MobileNets Efficient Computation
+10. Transfer Learning for VWW
 11. Assignment: Transfer Learning in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-7-11-Assignment.ipynb)
-12. Assignment Solution [[Doc]](other/3-7-12.pdf)
-13. Common Myths and Pitfalls about Transfer Learning [[Doc]](readings/3-7-13.pdf)
+12. Assignment Solution
+13. Common Myths and Pitfalls about Transfer Learning
 14. Formative Quiz
-15. Metrics for VWW [[Slides]](slides/3-7-15.pdf)
-16. Section Summary [[Doc]](readings/3-7-16.pdf)
+15. Metrics for VWW
+16. Section Summary
 17. Summative Test
 
 ### Chapter 3.8: Anomaly Detection
-1. Introduction to Anomaly Detection [[Doc]](readings/3-8-1.pdf)
-2. What Is Anomaly Detection [[Slides]](slides/3-8-2.pdf)
+1. Introduction to Anomaly Detection
+2. What Is Anomaly Detection
 3. Forum: Interesting applications of anomaly detection
-4. Anomaly Detection in Industry [[Slides]](slides/3-8-4.pdf)
-5. Industry 4.0 and TinyML [[Doc]](readings/3-8-5.pdf)
-6. Anomaly Detection Datasets [[Slides]](slides/3-8-6.pdf)
-7. MIMII Dataset [[Doc]](readings/3-8-7.pdf)
-8. Real vs. Synthetic Data [[Doc]](readings/3-8-8.pdf)
+4. Anomaly Detection in Industry
+5. Industry 4.0 and TinyML
+6. Anomaly Detection Datasets
+7. MIMII Dataset
+8. Real vs. Synthetic Data
 9. Unsupervised Learning for Anomaly Detection (with K-Means in Colab) [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-8-9-K-means.ipynb)
 10. Formative Quiz
-11. Unsupervised Learning for Anomaly Detection with Autoencoders [[Slides]](slides/3-8-11.pdf)
-12. Autoencoder Model Architecture [[Doc]](readings/3-8-12.pdf)
+11. Unsupervised Learning for Anomaly Detection with Autoencoders
+12. Autoencoder Model Architecture
 13. Training and Metrics for Autoencoders in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-8-13-Autoencoders.ipynb)
 14. Forum: Picking a Threshold
 15. Formative Quiz
 16. Assignment: Training an Anomaly Detection Model [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-8-16-Assignment.ipynb)
-17. Assignment Solution [[Doc]](other/3-8-16.pdf)
-18. Section Summary [[Doc]](readings/3-8-18.pdf)
+17. Assignment Solution
+18. Section Summary
 19. Summative Test
 
 ### Chapter 3.9: Responsible AI Development
-1. Data Collection [[Slides]](slides/3-9-1.pdf)
-2. The Many Faces of Bias in ML [[Doc]](readings/3-9-2.pdf)
-3. Biased Datasets [[Slides]](slides/3-9-3.pdf)
+1. Data Collection
+2. The Many Faces of Bias in ML
+3. Biased Datasets
 4. Formative Quiz
-5. Forum: Bias [[Doc]](other/3-9-5.pdf)
-6. Fairness [[Slides]](slides/3-9-6.pdf)
+5. Forum: Bias
+6. Fairness
 7. Google's What-If Tool in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/3-10-7-WIT.ipynb)
-8. Forum: Fairness [[Doc]](other/3-9-8.pdf)
+8. Forum: Fairness
 9. Summative Test
 
 ### Chapter 3.10: Chapter Summary
-1. Chapter Summary [[Slides]](slides/3-10-1.pdf)
+1. Chapter Summary
 2. Formative Quiz
-3. Kit for Course 3 [[Doc]](readings/3-10-3.pdf)
+3. Kit for Course 3
 4. Give us feedback!
 
 ## Chapter 4: Deploying TinyML
 The goal of this chapter is to teach learners how to engineer end-to-end tinyML applications using TensorFlow Micro. We teach learners how to program in TF Micro, and use it to deploy real-world applications.
 
 ### Chapter 4.1: Welcome to Deploying TinyML
-1. Welcome to TinyML3 [[Doc]](readings/4-1-1.pdf)
-2. Welcome Message from VJ [[Slides]](slides/4-1-2.pdf)
-3. Course 1 and 2 Recap [[Doc]](readings/4-1-3.pdf)
+1. Welcome to TinyML3
+2. Welcome Message from VJ
+3. Course 1 and 2 Recap
 4. Quiz: Embedded Systems & ML Background
 5. Quiz Feedback
-6. TinyML Application Deployment Preview [[Slides]](slides/4-1-6.pdf)
-7. The TinyML Kit [[Doc]](readings/4-1-7.pdf)
-8. TinyML Course Kit Overview [[Slides]](slides/4-1-8.pdf)
+6. TinyML Application Deployment Preview
+7. The TinyML Kit
+8. TinyML Course Kit Overview
 9. Forum: Welcome (Back) Students
 10. Student Background Quiz
-11. How the Course is Structured [[Slides]](slides/4-1-11.pdf)
+11. How the Course is Structured
 
 ### Chapter 4.2: Getting Started
 1. Intro to the Lab Sections Screencast
-2. C++ for Python Users [[Doc]](readings/4-2-2.pdf)
-3. Setting up your Hardware [[Doc]](readings/4-2-3.pdf)
+2. C++ for Python Users
+3. Setting up your Hardware
 4. Forum: Hardware Setup Questions
-5. Setting up your Software [[Doc]](readings/4-2-5.pdf)
+5. Setting up your Software
 6. Forum: Software Setup Questions
 7. Formative Quiz
-8. The Arduino Blink Example [[Doc]](readings/4-2-8.pdf)
+8. The Arduino Blink Example
 9. Forum: Arduino Blink Questions
-10. Testing the TensorFlow Install [[Doc]](readings/4-2-10.pdf)
+10. Testing the TensorFlow Install
 11. Forum: TensorFlow Install Questions
 12. Formative Quiz
-13. Testing the Sensors [[Doc]](readings/4-2-13.pdf)
+13. Testing the Sensors
 14. Forum: Sensor Tests Questions
 15. Formative Quiz
 16. Summative Test
 
 ### Chapter 4.3: Embedded Hardware and Software
-1. Embedded System [[Slides]](slides/4-3-1.pdf)
-2. Diversity of Embedded Systems [[Doc]](readings/4-3-2.pdf)
-3. Embedded Computing Hardware [[Slides]](slides/4-3-3.pdf)
-4. Diversity of Embedded Microcontrollers [[Doc]](readings/4-3-4.pdf)
-5. Embedded I/O [[Slides]](slides/4-3-5.pdf)
-6. Transducer Modules and Wireless Communication [[Doc]](readings/4-3-6.pdf)
+1. Embedded System
+2. Diversity of Embedded Systems
+3. Embedded Computing Hardware
+4. Diversity of Embedded Microcontrollers
+5. Embedded I/O
+6. Transducer Modules and Wireless Communication
 7. Formative Quiz
-8. Embedded System Software [[Slides]](slides/4-3-8.pdf)
-9. Arduino cores, frameworks, mbedOS, and ‘bare metal’ [[Doc]](readings/4-3-9.pdf)
-10. Embedded ML Software [[Slides]](slides/4-3-10.pdf)
+8. Embedded System Software
+9. Arduino cores, frameworks, mbedOS, and ‘bare metal’
+10. Embedded ML Software
 11. Formative Quiz
 12. Summative Test
 
 ### Chapter 4.4: TensorFlow Lite Micro
-1. What is TensorFlow Lite for Microcontrollers? [[Doc]](readings/4-4-1.pdf)
-2. TFMicro: The Big Picture [[Slides]](slides/4-4-2.pdf)
+1. What is TensorFlow Lite for Microcontrollers?
+2. TFMicro: The Big Picture
 3. Formative Quiz
 4. How to Use TFMicro: HelloWorld Screencast
-5. TFLite Micro: Interpreter [[Slides]](slides/4-4-5.pdf)
-6. MCU Memory Hierarchy [[Doc]](readings/4-4-6.pdf)
-7. TFLite Micro: Model Format / FlatBuffer [[Slides]](slides/4-4-7.pdf)
+5. TFLite Micro: Interpreter
+6. MCU Memory Hierarchy
+7. TFLite Micro: Model Format / FlatBuffer
 8. TensorFlow Lite Flatbuffer Manipulation Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/4-4-8-Flatbuffers.ipynb)
 9. Formative Quiz
-10. TFLite Micro: Memory Allocation (a.k.a Tensor Arena) [[Slides]](slides/4-4-10.pdf)
-11. TFLite Micro: NN Operator Support (OpsResolver) [[Slides]](slides/4-4-11.pdf)
-12. TFLite Micro Developer Design Principles [[Doc]](readings/4-4-12.pdf)
+10. TFLite Micro: Memory Allocation (a.k.a Tensor Arena)
+11. TFLite Micro: NN Operator Support (OpsResolver)
+12. TFLite Micro Developer Design Principles
 13. Formative Quiz
 14. Summative Test
 
 ### Chapter 4.5: Keyword Spotting
 #### Part I: Introducing KWS
-1. TinyML “Keyword Spotting” Workflow [[Doc]](readings/4-5-1.pdf)
-2. KWS Application Architecture [[Slides]](slides/4-5-2.pdf)
-3. KWS Initialization [[Slides]](slides/4-5-3.pdf)
+1. TinyML “Keyword Spotting” Workflow
+2. KWS Application Architecture
+3. KWS Initialization
 4. KWS Initialization Screencast
 5. Formative Quiz
-6. KWS Pre-processing [[Slides]](slides/4-5-6.pdf)
+6. KWS Pre-processing
 7. KWS Pre-processing Screencast
 8. Formative Quiz
-9. KWS Inference [[Slides]](slides/4-5-9.pdf)
+9. KWS Inference
 10. KWS Inference Screencast
 11. Formative Quiz
-12. KWS Post-processing [[Slides]](slides/4-5-12.pdf)
+12. KWS Post-processing
 13. KWS Post-processing Screencast
-14. KWS Summary [[Slides]](slides/4-5-14.pdf)
+14. KWS Summary
 15. Formative Quiz
 
 #### Part II: KWS Lab
@@ -414,77 +414,77 @@ The goal of this chapter is to teach learners how to engineer end-to-end tinyML 
 
 ### Chapter 4.6: Custom Dataset Engineering for Keyword Spotting
 #### Part I: Custom Datasets Principles
-1. Recap Dataset Engineering [[Doc]](readings/4-6-1.pdf)
-2. Introducing Custom Dataset for KWS [[Slides]](slides/4-6-2.pdf)
-3. Things to Consider for Your Data Collection Plan [[Doc]](readings/4-6-3.pdf)
+1. Recap Dataset Engineering
+2. Introducing Custom Dataset for KWS
+3. Things to Consider for Your Data Collection Plan
 4. Formative Quiz
 5. Forum Your Data Collection Plan
 
 #### Part II: Custom Dataset Lab
-6. Building a Custom Dataset [[Doc]](readings/4-6-6.pdf)
+6. Building a Custom Dataset
 7. Forum: Building a Custom Dataset Questions
-8. Train and Deploy Your Custom Dataset KWS Model [[Doc]](readings/4-6-8.pdf)
+8. Train and Deploy Your Custom Dataset KWS Model
 9. Forum: Train and Deploy Your Custom Dataset KWS Model Questions
 10. Forum: How Well Does Your Custom Dataset Model Work?
 11. Summative Test
 
 ### Chapter 4.7: Visual Wake Words
 #### Part I: Person Detection and MultiTenancy Background
-1. Recap: What are Visual Wake Words? [[Doc]](readings/4-7-1.pdf)
-2. Person Detection Application Architecture [[Slides]](slides/4-7-2.pdf)
+1. Recap: What are Visual Wake Words?
+2. Person Detection Application Architecture
 3. Person Detection Screencast
 4. Formative Quiz
-5. Person Detection with Keyword Spotting: MultiModal [[Slides]](slides/4-7-5.pdf)
-6. Person Detection with Keyword Spotting: MultiTenancy [[Slides]](slides/4-7-6.pdf)
+5. Person Detection with Keyword Spotting: MultiModal
+6. Person Detection with Keyword Spotting: MultiTenancy
 7. Formative Quiz
-8. MultiTenancy in TensorFlow Lite Micro [[Slides]](slides/4-7-8.pdf)
+8. MultiTenancy in TensorFlow Lite Micro
 
 #### Part II: Person Detection and MultiTenancy Lab
-9. Deploying the Pretrained Person Detection Model [[Doc]](readings/4-7-9.pdf)
+9. Deploying the Pretrained Person Detection Model
 10. Forum: Deploying the Pretrained Person Detection Model Questions
-11. Deploying a Multi-Tenant Application [[Doc]](readings/4-7-11.pdf)
+11. Deploying a Multi-Tenant Application
 12. Forum: Deploying a Multi-Tenant Application
 13. Formative Quiz
 14. Summative Test
 
 ### Chapter 4.8: Gesturing Magic Wand
 #### Part I: Gesture Recognition
-1. Recap: Time Series for Anomaly Detection [[Doc]](readings/4-8-1.pdf)
-2. TinyML Sensor Ecosystem [[Slides]](slides/4-8-2.pdf)
-3. Anatomy of an IMU [[Doc]](readings/4-8-3.pdf)
-4. Magic Wand Application [[Slides]](slides/4-8-4.pdf)
-5. Magic Wand Application Architecture [[Slides]](slides/4-8-5.pdf)
-6. Understanding the Magic Wand Application [[Doc]](readings/4-8-6.pdf)
+1. Recap: Time Series for Anomaly Detection
+2. TinyML Sensor Ecosystem
+3. Anatomy of an IMU
+4. Magic Wand Application
+5. Magic Wand Application Architecture
+6. Understanding the Magic Wand Application
 7. Formative Quiz
 
 #### Part II: Magic Wand Lab
-8. Deploying the Magic Wand [[Doc]](readings/4-8-8.pdf)
+8. Deploying the Magic Wand
 9. Forum: Deploying the Magic Wand Questions
-10. Collecting Data for Your Custom Magic Wand Project [[Doc]](readings/4-8-10.pdf)
+10. Collecting Data for Your Custom Magic Wand Project
 11. Forum: Collecting Data for Your Custom Magic Wand Project Questions
-12. Training and Deploying Your Custom Magic Wand Project [[Doc]](readings/4-8-12.pdf)
+12. Training and Deploying Your Custom Magic Wand Project
 13. Forum: Training and Deploying Your Custom Magic Wand Project Questions
 14. Forum: How well does your Custom Magic Wand Model Work?
 15. Summative Quiz
 16. Formative Test
 
 ### Chapter 4.9: Responsible AI Deployment
-1. Privacy [[Slides]](slides/4-9-1.pdf)
+1. Privacy
 2. Formative Quiz
-3. Forum: Privacy [[Doc]](other/4-9-3.pdf)
-4. Security [[Slides]](slides/4-9-4.pdf)
+3. Forum: Privacy
+4. Security
 5. Formative Quiz
 6. Attacking a KWS Model in Colab [[Colab Link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/master/4-9-6-Attacking-KWSModel.ipynb)
 7. Forum: Attacking a KWS Model in Colab Questions
-8. Why do ML Models Fail after Deployment? [[Doc]](readings/4-9-8.pdf)
-9. Monitoring after Deployment [[Slides]](slides/4-9-9.pdf)
+8. Why do ML Models Fail after Deployment?
+9. Monitoring after Deployment
 10. Summative Test
 
 ### Chapter 4.10: Summary
-1. Congratulations! You Made it to the Finish Line! [[Slides]](slides/4-10-1.pdf)
-2. What Comes Next: Advanced Topics in TinyML [[Doc]](readings/4-10-2.pdf)
-3. What Do I Do Now? [[Slides]](slides/4-10-3.pdf)
-4. TinyMLx Project Extension (Optional) [[Doc]](readings/4-10-4.pdf)
+1. Congratulations! You Made it to the Finish Line!
+2. What Comes Next: Advanced Topics in TinyML
+3. What Do I Do Now?
+4. TinyMLx Project Extension (Optional)
 5. Outgoing Survey of the Course and Topics
 
 ### Chapter 4.11: Appendix
@@ -494,201 +494,201 @@ The goal of this chapter is to teach learners how to engineer end-to-end tinyML 
 This course introduces learners to Machine Learning Operations (MLOps) through the lens of TinyML (Tiny Machine Learning). Learners explore best practices to deploy, monitor, and maintain (tiny) Machine Learning models in production at scale.
 
 ### Chapter 5.1: Welcome to MLOps for Scaling TinyML
-1. What to Expect in This Course [[Doc]](readings/5-1-1.pdf)
-2. Welcome Message [[Slides]](slides/5-1-2.pdf)
-3. Who Should Take This Course? [[Doc]](readings/5-1-3.pdf)
-4. The Past, Present and Future of ML [[Slides]](slides/5-1-4.pdf)
-5. Why the Future of ML is Tiny and Bright [[Doc]](readings/5-1-5.pdf)
-6. Machine Learning Lifecycle [[Slides]](slides/5-1-6.pdf)
-7. Review of Course 1, 2 & 3 [[Doc]](readings/5-1-7.pdf)
+1. What to Expect in This Course
+2. Welcome Message
+3. Who Should Take This Course?
+4. The Past, Present and Future of ML
+5. Why the Future of ML is Tiny and Bright
+6. Machine Learning Lifecycle
+7. Review of Course 1, 2 & 3
 8. Formative Quiz
-9. Scaling TinyML [[Slides]](slides/5-1-9.pdf)
-10. Introduction to MLOps [[Slides]](slides/5-1-10.pdf)
-11. Overview of MLOps [[Doc]](readings/5-1-11.pdf)
-12. Course Structure [[Slides]](slides/5-1-12.pdf)
-13. Course Activities [[Doc]](readings/5-1-13.pdf)
-14. Your Mindset: T-Shaped Skills Needed for ML Engineers [[Slides]](slides/5-1-14.pdf)
-15. Summary of What You’ll Learn [[Doc]](5-1-15/TODO.pdf)
+9. Scaling TinyML
+10. Introduction to MLOps
+11. Overview of MLOps
+12. Course Structure
+13. Course Activities
+14. Your Mindset: T-Shaped Skills Needed for ML Engineers
+15. Summary of What You’ll Learn
 16. Formative Quiz
 17. Forum: Introduce Yourself
 18. Student background quiz
-19. Who’s Who in MLOps for TinyML? [[Doc]](readings/5-1-19.pdf)
+19. Who’s Who in MLOps for TinyML?
 
 ### Chapter 5.2: MLOps: The Big Picture
-1. Overview of MLOps Objectives [[Doc]](readings/5-2-1.pdf)
-2. What is MLOps, DevOps, and AI Ops [[Slides]](slides/5-2-2.pdf)
+1. Overview of MLOps Objectives
+2. What is MLOps, DevOps, and AI Ops
 3. Formative Quiz
-4. MLOps: A Use Case Overview [[Slides]](slides/5-2-4.pdf)
-5. MLOps Persona [[Doc]](readings/5-2-5.pdf)
-6. MLOps: Key activities and Lifecycle [[Slides]](slides/5-2-6.pdf)
+4. MLOps: A Use Case Overview
+5. MLOps Persona
+6. MLOps: Key activities and Lifecycle
 7. Forum: How can you apply MLOps thinking to your future projects?
 8. Formative Quiz
 9. Summative Test
 
 ### Chapter 5.3: ML Development
-1. Overview of ML Development [[Doc]](readings/5-3-1.pdf)
-2. ML Development [[Slides]](slides/5-3-2.pdf)
-3. Problem Definition [[Slides]](slides/5-3-3.pdf)
-4. Forum: How Might You Define KWS [[Doc]](other/5-3-4.pdf)
-5. Data Selection for KWS [[Slides]](slides/5-3-5.pdf)
-6. Why Real Data Matters [[Doc]](readings/5-3-6.pdf)
-7. Data Exploration [[Slides]](slides/5-3-7.pdf)
-8. Data Visualization Tools [[Doc]](readings/5-3-8.pdf)
+1. Overview of ML Development
+2. ML Development
+3. Problem Definition
+4. Forum: How Might You Define KWS
+5. Data Selection for KWS
+6. Why Real Data Matters
+7. Data Exploration
+8. Data Visualization Tools
 9. Formative Quiz
-10. Feature Engineering [[Slides]](slides/5-3-10.pdf)
-11. Feature Engineering for KWS: A Case Study [[Doc]](readings/5-3-11.pdf)
-12. Model Prototyping [[Slides]](slides/5-3-12.pdf)
-13. Model Prototyping: Research vs. Production [[Doc]](readings/5-3-13.pdf)
+10. Feature Engineering
+11. Feature Engineering for KWS: A Case Study
+12. Model Prototyping
+13. Model Prototyping: Research vs. Production
 14. Formative Quiz
-15. Model Validation [[Slides]](slides/5-3-15.pdf)
-16. Model Evaluation [[Slides]](slides/5-3-16.pdf)
+15. Model Validation
+16. Model Evaluation
 17. Formative Quiz
-18. Data Engineering [[Slides]](slides/5-3-18.pdf)
-19. ML Development Impact on MLOps [[Slides]](slides/5-3-19.pdf)
+18. Data Engineering
+19. ML Development Impact on MLOps
 20. Summative Test
 
 ### Chapter 5.4: Training Operationalization
-1. Overview of Training Operationalization [[Doc]](readings/5-4-1.pdf)
-2. Training Operationalization [[Slides]](slides/5-4-2.pdf)
-3. CI/CD Triggers [[Slides]](slides/5-4-3.pdf)
+1. Overview of Training Operationalization
+2. Training Operationalization
+3. CI/CD Triggers
 4. Formative Quiz
-5. Forum: Software Artifacts [[Doc]](other/5-4-5.pdf)
-6. Continuous Integration [[Slides]](slides/5-4-6.pdf)
-7. CI Tools [[Doc]](readings/5-4-7.pdf)
-8. Continuous Delivery [[Slides]](slides/5-4-6.pdf)
+5. Forum: Software Artifacts
+6. Continuous Integration
+7. CI Tools
+8. Continuous Delivery
 9. Formative Quiz
-10. Production Deployment [[Slides]](slides/5-4-10.pdf)
-11. Online Experimentation [[Slides]](slides/5-4-11.pdf)
-12. Production Deployment in ML Deployment [[Doc]](readings/5-4-12.pdf)
-13. Forum: Case Study Discussion [[Doc]](other/5-4-13.pdf)
-14. Training Operationalization Impact on MLOps [[Slides]](slides/5-4-14.pdf)
+10. Production Deployment
+11. Online Experimentation
+12. Production Deployment in ML Deployment
+13. Forum: Case Study Discussion
+14. Training Operationalization Impact on MLOps
 15. Formative Quiz
 16. Summative Test
 
 ### Chapter 5.5: Continuous Training
-1. Overview of Continuous Training [[Doc]](readings/5-5-1.pdf)
-2. Continuous Training [[Slides]](slides/5-5-2.pdf)
-3. Retraining Triggers [[Slides]](slides/5-5-3.pdf)
+1. Overview of Continuous Training
+2. Continuous Training
+3. Retraining Triggers
 4. Formative Quiz
-5. Data Processing Overview [[Slides]](slides/5-5-5.pdf)
-6. Data Engineering for Everyone [[Doc]](readings/5-5-6.pdf)
+5. Data Processing Overview
+6. Data Engineering for Everyone
 7. Formative Quiz
-8. Data Ingestion [[Slides]](slides/5-5-8.pdf)
-9. Data Validation [[Slides]](slides/5-5-9.pdf)
-10. Data Transformation [[Slides]](slides/5-5-10.pdf)
+8. Data Ingestion
+9. Data Validation
+10. Data Transformation
 11. Formative Quiz
-12. Training vs. Tuning  [[Doc]](readings/5-5-12.pdf)
-13. Training with AutoML [[Slides]](slides/5-5-13.pdf)
-14. Neural Architecture Search (NAS) - Part 1 [[Slides]](slides/5-5-14.pdf)
+12. Training vs. Tuning
+13. Training with AutoML
+14. Neural Architecture Search (NAS) - Part 1
 15. Formative Quiz
-16. Neural Architecture Search (NAS) - Part 2 [[Slides]](slides/5-5-16.pdf)
-17. The Carbon Price of AutoML: CO2 [[Doc]](readings/5-5-17.pdf)
-18. Continuous Training with Transfer Learning [[Slides]](slides/5-5-18.pdf)
-19. Pros and Cons of Transfer Learning [[Doc]](readings/5-5-19.pdf)
+16. Neural Architecture Search (NAS) - Part 2
+17. The Carbon Price of AutoML: CO2
+18. Continuous Training with Transfer Learning
+19. Pros and Cons of Transfer Learning
 20. Formative Quiz
-21. Continuous Training Metrics [[Slides]](slides/5-5-21.pdf)
-22. Forum: Metrics for Continuous Training [[Doc]](other/5-5-22.pdf)
-23. Continuous Training Impact on MLOps [[Slides]](slides/5-5-23.pdf)
+21. Continuous Training Metrics
+22. Forum: Metrics for Continuous Training
+23. Continuous Training Impact on MLOps
 24. Optional: Multilingual Spoken Words Colab [[Colab link]](https://colab.research.google.com/github/harvard-edge/multilingual_kws/blob/main/multilingual_kws_intro_tutorial.ipynb)
 25. Summative Test
 
 ### Chapter 5.6: Model Conversion
-1. Overview of Model Conversion [[Doc]](readings/5-6-1.pdf)
-2. Model Conversion [[Slides]](slides/5-6-X.pdf)
-3. ML Frameworks & The Lay of the Land [[Slides]](slides/5-6-3.pdf)
-4. TF vs. TFLite vs. TFLite Micro [[Slides]](slides/5-6-4.pdf)
-5. TFLite Micro for TinyML [[Doc]](readings/5-6-5.pdf)
+1. Overview of Model Conversion
+2. Model Conversion
+3. ML Frameworks & The Lay of the Land
+4. TF vs. TFLite vs. TFLite Micro
+5. TFLite Micro for TinyML
 6. Formative Quiz
-7. Model Pruning [[Slides]](slides/5-6-7.pdf)
-8. Model Clustering [[Slides]](slides/5-6-8.pdf)
+7. Model Pruning
+8. Model Clustering
 9. Formative Quiz
-10. Model Quantization [[Slides]](slides/5-6-10.pdf)
-11. Collaborative Optimizations [[Doc]](readings/5-6-11.pdf)
-12. Student Teacher Networks / Knowledge Distillation [[Slides]](slides/5-6-12.pdf)
-13. Model Conversion Impact on MLOps [[Slides]](slides/5-6-13.pdf)
-14. Forum: Model Conversion Case Study - Smart DoorBell [[Doc]](other/5-6-14.pdf)
+10. Model Quantization
+11. Collaborative Optimizations
+12. Student Teacher Networks / Knowledge Distillation
+13. Model Conversion Impact on MLOps
+14. Forum: Model Conversion Case Study - Smart DoorBell
 15. Formative Quiz
 16. Summative Test
 
 ### Chapter 5.7: Model Deployment
-1. Overview of Model Deployment [[Doc]](readings/5-7-1.pdf)
-2. Model Deployment [[Slides]](slides/5-7-2.pdf)
-3. Scaling ML into Production Deployment [[Slides]](slides/5-7-3.pdf)
+1. Overview of Model Deployment
+2. Model Deployment
+3. Scaling ML into Production Deployment
 4. Formative Quiz
-5. Containers for Scaling ML Deployment [[Slides]](slides/5-7-5.pdf)
-6. Dockers vs. VMs [[Doc]](readings/5-7-6.pdf)
+5. Containers for Scaling ML Deployment
+6. Dockers vs. VMs
 7. Formative Quiz
-8. Challenges for Scaling TinyML Deployment (Part 1) [[Slides]](slides/5-7-8.pdf)
-9. Challenges for Scaling TinyML Deployment (Part 2) [[Slides]](slides/5-7-9.pdf)
-10. Forum:  Challenges of Scaling TinyML Deployment [[Doc]](other/5-7-10.pdf)
-11. Anything As A Service [[Doc]](readings/5-7-11.pdf)
-12. TinyMLaaS (Part 1): An Introduction [[Slides]](slides/5-7-12.pdf)
-13. TinyMLaaS (Part 2): Design Overview [[Slides]](slides/5-7-13.pdf)
-14. Summary of TinyMLaaS [[Doc]](readings/5-7-14.pdf)
+8. Challenges for Scaling TinyML Deployment (Part 1)
+9. Challenges for Scaling TinyML Deployment (Part 2)
+10. Forum:  Challenges of Scaling TinyML Deployment
+11. Anything As A Service
+12. TinyMLaaS (Part 1): An Introduction
+13. TinyMLaaS (Part 2): Design Overview
+14. Summary of TinyMLaaS
 15. Formative Quiz
-16. Model Deployment Impact on MLOps [[Slides]](slides/5-7-16.pdf)
-17. Forum: Driving Mode Detection Case Study [[Doc]](other/5-7-17.pdf)
+16. Model Deployment Impact on MLOps
+17. Forum: Driving Mode Detection Case Study
 18. Summative Test
 
 ### Chapter 5.8: Prediction Serving
-1. Overview of Prediction Serving [[Doc]](readings/5-8-1.pdf)
-2. Prediction Serving [[Slides]](slides/5-8-2.pdf)
-3. Prediction Serving Scenarios [[Doc]](readings/5-8-3.pdf)
-4. Prediction Serving Scenarios: Batch [[Slides]](slides/5-8-4.pdf)
-5. Prediction Serving Scenarios: Online [[Slides]](slides/5-8-5.pdf)
+1. Overview of Prediction Serving
+2. Prediction Serving
+3. Prediction Serving Scenarios
+4. Prediction Serving Scenarios: Batch
+5. Prediction Serving Scenarios: Online
 6. Formative Quiz
-7. Prediction Serving Scenarios: Streaming [[Slides]](slides/5-8-7.pdf)
-8. Prediction Serving Scenarios: Embedded [[Slides]](slides/5-8-8.pdf)
+7. Prediction Serving Scenarios: Streaming
+8. Prediction Serving Scenarios: Embedded
 9. Formative Quiz
-10. Prediction Serving Architectures [[Slides]](slides/5-8-10.pdf)
+10. Prediction Serving Architectures
 11. Formative Quiz
-12. Embedded Inference Serving Benchmarks [[Slides]](slides/5-8-12.pdf)
-13. Embedded Benchmarks: An Overview [[Doc]](readings/5-8-13.pdf)
-14. MLPerf Tiny [[Doc]](readings/5-8-14.pdf)
+12. Embedded Inference Serving Benchmarks
+13. Embedded Benchmarks: An Overview
+14. MLPerf Tiny
 15. Formative Quiz
-16. Prediction Serving Impact on MLOps [[Slides]](slides/5-8-16.pdf)
+16. Prediction Serving Impact on MLOps
 17. Summative Test
 
 ### Chapter 5.9: Continuous Monitoring
-1. Overview of Continuous Monitoring [[Doc]](readings/5-9-1.pdf)
-2. Continuous Monitoring [[Slides]](slides/5-9-2.pdf)
-3. Model Drift: The Big Picture [[Slides]](slides/5-9-3.pdf)
-4. Concept Drift [[Slides]](slides/5-9-4.pdf)
-5. Data Drift [[Slides]](slides/5-9-5.pdf)
+1. Overview of Continuous Monitoring
+2. Continuous Monitoring
+3. Model Drift: The Big Picture
+4. Concept Drift
+5. Data Drift
 6. Formative Quiz
 7. Forum: Have you seen data or concept drift in the real world?
-8. Dealing With Drift [[Slides]](slides/5-9-8.pdf)
-9. Continuous Evaluation Challenges for TinyML [[Slides]](slides/5-9-9.pdf)
-10. TinyML Communication Challenges & Technologies for Continuous Monitoring [[Doc]](readings/5-9-10.pdf)
+8. Dealing With Drift
+9. Continuous Evaluation Challenges for TinyML
+10. TinyML Communication Challenges & Technologies for Continuous Monitoring
 11. Formative Quiz
-12. On-device Training: Limitations and Opportunities [[Doc]](readings/5-9-12.pdf)
-13. Continuous Monitoring with Federated ML [[Slides]](slides/5-9-13.pdf)
-14. Federated Learning Gboard [[Doc]](readings/5-9-14.pdf)
+12. On-device Training: Limitations and Opportunities
+13. Continuous Monitoring with Federated ML
+14. Federated Learning Gboard
 15. Formative Quiz
-16. Continuous Monitoring Impact on MLOps [[Slides]](slides/5-9-16.pdf)
-17. Forum: The Privacy vs Performance Trade Off [[Doc]](other/5-9-17.pdf)
+16. Continuous Monitoring Impact on MLOps
+17. Forum: The Privacy vs Performance Trade Off
 18. Optional: Federated Learning Colab [[Colab link]](https://colab.research.google.com/github/tinyMLx/colabs/blob/course4/5_9_9_FederatedLearning.ipynb)
 19. Summative Test
 
 ### Chapter 5.10: Data & Model Management
-1. Model vs. Data Management [[Doc]](readings/5-10-1.pdf)
-2. Data and Model Management [[Slides]](slides/5-10-2.pdf)
+1. Model vs. Data Management
+2. Data and Model Management
 3. Formative Quiz
 
 ### Chapter 5.11: Responsible AI: Transparency & Sustainability
-1. Responsible AI Overview [[Doc]](readings/5-11-1.pdf)
-2. Sustainability of TinyML [[Slides]](slides/5-11-2.pdf)
-3. Sustainable AI [[Doc]](readings/5-11-3.pdf)
+1. Responsible AI Overview
+2. Sustainability of TinyML
+3. Sustainable AI
 4. Formative Quiz
-5. Model Cards for Transparency [[Slides]](slides/5-11-5.pdf)
+5. Model Cards for Transparency
 6. Formative Quiz
-7. TinyML for Social Impact [[Slides]](slides/5-11-7.pdf)
+7. TinyML for Social Impact
 8. Summative Test
 
 ### Chapter 5.12: Summary
-1. Course Summary [[Doc]](readings/5-12-1.pdf)
-2. Key Concepts of MLOps [[Slides]](slides/5-12-2.pdf)
-3. What’s Next? [[Slides]](slides/5-12-3.pdf)
+1. Course Summary
+2. Key Concepts of MLOps
+3. What’s Next?
 4. Forum: what are you excited about doing and learning next?
 5. Closing Remarks
 6. Formative Quiz

@@ -5,8 +5,6 @@ whose Jaro-Winkler similarity exceeds 0.95. Some of those are legitimate
 templates (e.g., "How do you diagnose KV-cache saturation on A100/H100/H200?")
 that share a common prefix. This command acknowledges such pairs so they
 don't permanently red the nightly CI pipeline.
-
-Closes Gemini R5-H-4.
 """
 
 from __future__ import annotations
@@ -25,7 +23,7 @@ DEFAULT_VAULT_DIR = Path("staffml/vault")
 
 
 def _acks_path(vault_dir: Path) -> Path:
-    # Chip R7-M-4: resolve relative to vault_dir, not CWD. Previously the
+    # Resolve relative to vault_dir, not CWD. Previously the
     # CWD-relative path silently missed the ack file when the CLI ran from
     # a non-default cwd — legitimate templates would red nightly CI forever.
     return vault_dir / "dedup-acks.yaml"

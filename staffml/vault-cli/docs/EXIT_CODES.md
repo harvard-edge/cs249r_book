@@ -1,7 +1,6 @@
 # `vault` Exit-Code Taxonomy
 
 > **Source of truth**: [`src/vault_cli/exit_codes.py`](../src/vault_cli/exit_codes.py).
-> **Referenced from**: ARCHITECTURE.md §4.6.
 > **Contract**: Codes are STABLE across releases. Never renumber. Scripts pin to these.
 
 ---

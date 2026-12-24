@@ -2,7 +2,7 @@
  * vault-fetch — the ONE resilient transport to the vault worker.
  *
  * History: a 224-line `VaultApiClient` (vault-api.ts) carried retry +
- * circuit-breaker semantics "to close Soumith R3-F-2," but it was imported
+ * circuit-breaker semantics, but it was imported
  * by nothing — every real fetch went through a bare `fetch()` in corpus.ts
  * and corpus-provider.tsx with no retry, no breaker, and no release header.
  * Worse, its typed `getQuestion()` assumed a nested-`details` response shape

@@ -28,7 +28,8 @@ window.MLSysFigureLessons["original-v4-12-capture-to-onset"]=async(root,context)
 
  const X=t=>968+(3665-968)*t/250;
  const cursor=add('line',{x1:X(0),x2:X(0),y1:500,y2:2000,stroke:'#007A87','stroke-width':9,'stroke-dasharray':'20 14','data-motion-object':'true'});
- const travel=add('line',{x1:X(0),x2:X(0),y1:2112,y2:2112,stroke:'#007A87','stroke-width':16,'data-motion-object':'true'});
+ // Keep the base and trail between the onset label and the travel tick separator.
+ const travel=add('line',{x1:X(0),x2:X(0),y1:2068,y2:2068,stroke:'#007A87','stroke-width':8,'data-motion-object':'true'});
  const base=add('g',{'data-motion-object':'true'});const chassis=add('rect',{x:-55,y:-45,width:110,height:55,fill:'#fff',stroke:'#007A87','stroke-width':8});base.append(chassis);for(const x of [-33,33]){const wheel=add('circle',{cx:x,cy:15,r:15,fill:'#007A87'});base.append(wheel);}
  const spans=[[0,D.dispatch,1035,'#007A87'],[D.dispatch,D.admission,1330,'#B87333'],[D.admission,D.expiry,1630,'#1A4D3E'],[D.expiry,D.tick_end,1630,'#1A4D3E'],[D.tick_end,D.onset,1920,'#A51C30']].map(([a,b,y,c])=>({a,b,line:add('line',{x1:X(a),x2:X(a),y1:y,y2:y,stroke:c,'stroke-width':14,'data-motion-object':'true'})}));
 
@@ -40,7 +41,7 @@ window.MLSysFigureLessons["original-v4-12-capture-to-onset"]=async(root,context)
  miniAdd('text',{x:250,y:98,'text-anchor':'middle','font-size':13,fill:'currentColor'},'Pre-onset travel (mm) · base size schematic');
  const times=[0,D.dispatch,D.admission,D.expiry,D.tick_end,D.onset];
  const steps=[
- ['Date the last clear frame at capture','At capture origin t = 0.00 ms (0.00 mm pre-onset travel at v = 1.3 m/s), the sensor row marks the exposure midpoint of the last clear-aisle frame. The worker steps out just afterward. This frame supports one more admitted chunk; the following renewal stalls.'],
+ ['Date the last clear frame at capture','At capture origin t = 0.00 ms (0.00 mm pre-onset travel at v = 1.3 m/s), the camera lane marks the exposure midpoint of the last clear-aisle frame. The worker steps out just afterward. This frame supports one more admitted chunk; the following renewal stalls.'],
  ['Age the observation until dispatch','Across the teal perception row from 0.00 to 51.6 ms, exposure, readout, and inference age the observation by 51.6 ms while the base advances d = 1.3 × 51.6 = 67.08 mm before any candidate proposal is dispatched.'],
  ['Charge dispatch-to-admission separately','The hatched 63.3 ms is a placement allocation. If it holds under load, admission occurs at 114.91 ms, leaving 37.46 ms before the latest admission.'],
  ['Run the lease from admission','With admission at the allocated time of 114.91 ms, the permission core admits the command and starts the 60 ms green lease window; when that 60 ms lease expires at 174.91 ms (227.38 mm cumulative travel), the underlying sensor evidence is already 174.91 ms old.'],
@@ -49,7 +50,7 @@ window.MLSysFigureLessons["original-v4-12-capture-to-onset"]=async(root,context)
  ].map(([label,description])=>({label,description}));
  function frame(t){const x=X(t),distance=D.v*t,leaseAge=Math.max(0,t-D.admission);
   cursor.setAttribute('x1',x);cursor.setAttribute('x2',x);travel.setAttribute('x2',x);spans.forEach(s=>s.line.setAttribute('x2',X(Math.min(s.b,Math.max(s.a,t)))));
-  base.setAttribute('transform',`translate(${x} 2102)`);miniBase.setAttribute('transform',`translate(${35+distance*400/300} 0)`);physicalScene.setAttribute('aria-label',`Same pre-onset travel ${distance.toFixed(2)} mm; base size schematic`);root.dataset.baseTravelMm=String(distance);root.dataset.time=String(t);root.dataset.travel=String(distance);root.dataset.leaseStarted=String(t>=D.admission);root.dataset.leaseExpired=String(t>=D.expiry);
+  base.setAttribute('transform',`translate(${x} 2053) scale(.5)`);miniBase.setAttribute('transform',`translate(${35+distance*400/300} 0)`);physicalScene.setAttribute('aria-label',`Same pre-onset travel ${distance.toFixed(2)} mm; base size schematic`);root.dataset.baseTravelMm=String(distance);root.dataset.time=String(t);root.dataset.travel=String(distance);root.dataset.leaseStarted=String(t>=D.admission);root.dataset.leaseExpired=String(t>=D.expiry);
   readout.textContent=`${t<D.dispatch?'Capture clock':'Modeled clock at allocated timing'} ${t.toFixed(2)} ms · pre-onset travel reservation ${distance.toFixed(2)} mm · ${t<D.admission?'lease not started':t<D.expiry?`lease age ${leaseAge.toFixed(2)} ms of ${D.lease.toFixed(0)} ms`:'lease expired; fallback response'}`;
   equation.textContent=`d = v t = ${D.v.toFixed(1)} m/s × ${t.toFixed(2)} ms = ${distance.toFixed(2)} mm. Latest admission ${D.latest_admission.toFixed(2)} ms; latest onset ${D.latest_onset.toFixed(2)} ms. If the allocation holds, the reserve is ${D.reserve_ms.toFixed(2)} ms = ${D.reserve_mm.toFixed(2)} mm.`;
  }

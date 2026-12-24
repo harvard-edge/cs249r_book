@@ -1,4 +1,4 @@
-"""Authoring primitives: new, edit, rm, restore, move.
+"""Authoring primitives: new, edit, rm, restore, renumber.
 
 Phase-1 minimal implementations. Each command performs the core operation with
 validation and typed-confirmation safety; advanced flags (batch mode, editor
@@ -7,8 +7,8 @@ multi-file) are Phase-1.x follow-ups.
 
 from __future__ import annotations
 
-import hashlib
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime
@@ -21,13 +21,12 @@ from rich.console import Console
 from vault_cli.exit_codes import ExitCode
 from vault_cli.loader import load_all
 from vault_cli.models import Level, Question, Track, Zone
-from vault_cli.paths import Classification, path_for_question
+from vault_cli.paths import path_for_question
 from vault_cli.yaml_io import dump_str, load_file
 
 console = Console()
 
 REGISTRY_PATH = Path("staffml/vault/id-registry.yaml")
-APPLICABILITY_PATH = Path("staffml/vault/data/applicable_cells.json")
 
 # Markup-convention templates for `vault new`. The bold markers are
 # enforced on published questions by `vault check --strict`. See
@@ -50,72 +49,27 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _short_hash(title: str) -> str:
-    return hashlib.sha256(title.encode("utf-8")).hexdigest()[:6]
+def _topic_areas(vault_dir: Path) -> dict[str, str]:
+    """Map each topic in schema/taxonomy_data.yaml to its competency area."""
+    taxonomy = load_file(vault_dir / "schema" / "taxonomy_data.yaml")
+    return {topic["id"]: topic["area"] for topic in taxonomy["topics"]}
 
 
-def _id_hash(title: str, topic: str) -> str:
-    """ID scheme v2 hash: first 4 hex chars of sha256(title + "\\n" + topic).
+def _new_question_id(track: str, vault_dir: Path) -> str:
+    """Return the next free ``<track>-<NNNN>`` ID (see docs/ID_SCHEMES.md).
 
-    Matches the recipe documented in staffml/vault/docs/ID_SCHEMES.md.
-    Including the topic defends against two unrelated questions with
-    identical titles hashing identically.
+    Counts IDs in both the registry and the question files, so the ID of a
+    deleted question is never used again.
     """
-    payload = f"{title}\n{topic}".encode()
-    return hashlib.sha256(payload).hexdigest()[:4]
-
-
-def _yyyymm() -> str:
-    """Current year-month as 6 digits, for the v2 ID scheme."""
-    return datetime.now(UTC).strftime("%Y%m")
-
-
-def _slug(s: str) -> str:
-    keep = "".join(c if c.isalnum() or c == "-" else "-" for c in s.lower())
-    while "--" in keep:
-        keep = keep.replace("--", "-")
-    return keep.strip("-") or "untitled"
-
-
-def _new_question_id(track: str, title: str, topic: str, existing_ids: set[str]) -> tuple[str, str]:
-    """Mint a v2 question ID: <track>-<yyyymm>-<4hex>.
-
-    On collision within the same (track, yyyymm) bucket, increment the
-    4-hex suffix to the next free hex until a free slot is found.
-    Returns (id, hex_used).
-    """
-    yyyymm = _yyyymm()
-    base_hex = _id_hash(title, topic)
-    # Increment hex on collision (65,536 slots per bucket; collisions rare).
-    n = int(base_hex, 16)
-    for _ in range(0x10000):
-        candidate_hex = f"{n:04x}"
-        qid = f"{track}-{yyyymm}-{candidate_hex}"
-        if qid not in existing_ids:
-            return qid, candidate_hex
-        n = (n + 1) & 0xFFFF
-    raise RuntimeError(f"ID-space exhausted for bucket {track}-{yyyymm}")
-
-
-def _new_chain_id(track: str, topic: str, existing_ids: set[str]) -> str:
-    """Mint a v2 chain ID: chain-<track>-<topic-slug>-<yyyymm>[-<suffix>].
-
-    On collision add a single-letter suffix (a, b, c, …) to disambiguate.
-    """
-    yyyymm = _yyyymm()
-    slug = _slug(topic)
-    base = f"chain-{track}-{slug}-{yyyymm}"
-    if base not in existing_ids:
-        return base
-    for letter in "abcdefghijklmnopqrstuvwxyz":
-        candidate = f"{base}-{letter}"
-        if candidate not in existing_ids:
-            return candidate
-    raise RuntimeError(f"Chain-ID space exhausted for bucket {base}")
+    used = [p.stem for p in (vault_dir / "questions").rglob("*.yaml")]
+    if REGISTRY_PATH.exists():
+        used += re.findall(r"\bid: ([\w.-]+)", REGISTRY_PATH.read_text(encoding="utf-8"))
+    numbers = [int(m[1]) for m in (re.fullmatch(rf"{track}-(\d+)", i) for i in used) if m]
+    return f"{track}-{max(numbers, default=0) + 1:04d}"
 
 
 def _git_user_email() -> str | None:
-    """Resolve the committer identity for auto-populating ``authors:`` (David H4)."""
+    """Resolve the committer identity for auto-populating ``authors:``."""
     try:
         res = subprocess.run(
             ["git", "config", "user.email"], capture_output=True, text=True, check=True
@@ -126,19 +80,9 @@ def _git_user_email() -> str | None:
         return None
 
 
-def _working_tree_dirty() -> bool:
-    try:
-        res = subprocess.run(
-            ["git", "status", "--porcelain"], capture_output=True, text=True, check=True
-        )
-        return bool(res.stdout.strip())
-    except subprocess.CalledProcessError:
-        return False
-
-
 def _append_registry(entry: dict) -> None:
     """Append a single ``{id, created_at, created_by}`` line to id-registry.yaml
-    (append-only; fixes David H3 + C-5 enforcement)."""
+    (append-only)."""
     line = (
         f"  - {{id: {entry['id']}, created_at: {entry['created_at']}, "
         f"created_by: {entry['created_by']}}}\n"
@@ -156,7 +100,7 @@ def _append_registry(entry: dict) -> None:
 
 def _inject_validation_error_comment(path: Path, error: str) -> None:
     """Prepend a YAML comment block describing the validation error so the next
-    ``vault edit`` opens the file with the error visible inline (David H1)."""
+    ``vault edit`` opens the file with the error visible inline."""
     existing = path.read_text(encoding="utf-8")
     header = "# ─── VALIDATION FAILURE ──────────────────────────────────────\n"
     body_lines = [f"# {line}" for line in error.splitlines()]
@@ -190,6 +134,9 @@ def register(app: typer.Typer) -> None:
         track: Track = typer.Option(..., "--track"),
         level: Level = typer.Option(..., "--level"),
         zone: Zone = typer.Option(..., "--zone"),
+        area: str | None = typer.Option(
+            None, "--area", help="Competency area. Defaults to the topic's area.",
+        ),
         vault_dir: Path = typer.Option(Path("staffml/vault"), "--vault-dir"),
         no_edit: bool = typer.Option(False, "--no-edit", help="Skip $EDITOR."),
         skip_rebase: bool = typer.Option(
@@ -197,17 +144,24 @@ def register(app: typer.Typer) -> None:
             help="Skip the `git pull --rebase` pre-check. Use only for offline dev.",
         ),
     ) -> None:
-        """Create a new draft question with a content-addressed ID.
+        """Create a new draft question with the next free ID.
 
         Appends to ``id-registry.yaml`` (append-only) and auto-populates
-        ``authors`` from ``git config user.email`` (David R3-H3, R3-H4).
+        ``authors`` from ``git config user.email``.
         Runs ``git pull --rebase`` on the registry first to reduce collision
-        rate, per §3.3 concurrency contract.
+        rate.
         """
-        # v1.0: classification lives in YAML, filesystem uses track only.
-        # v2 ID scheme: <track>-<yyyymm>-<4hex> (see docs/ID_SCHEMES.md).
+        # Classification lives in the YAML; the path is <track>/<area>/<id>.yaml.
+        areas = _topic_areas(vault_dir)
+        if topic not in areas:
+            console.print(f"[red]error[/red]: unknown topic: {topic}")
+            raise typer.Exit(code=ExitCode.USAGE_ERROR)
+        area = area or areas[topic]
+        if area not in areas.values():
+            console.print(f"[red]error[/red]: unknown area: {area}")
+            raise typer.Exit(code=ExitCode.USAGE_ERROR)
 
-        # §3.3: git pull --rebase on the registry before allocation.
+        # git pull --rebase on the registry before allocation.
         if not skip_rebase:
             import contextlib
             with contextlib.suppress(FileNotFoundError):
@@ -217,14 +171,7 @@ def register(app: typer.Typer) -> None:
                     check=False, capture_output=True,
                 )
 
-        # Build the set of existing IDs so _new_question_id can avoid collisions.
-        cell_dir = path_for_question(vault_dir, track.value, "").parent
-        cell_dir.mkdir(parents=True, exist_ok=True)
-        existing_ids: set[str] = set()
-        for p in cell_dir.glob("*.yaml"):
-            existing_ids.add(p.stem)
-
-        qid, _ = _new_question_id(track.value, title, topic, existing_ids)
+        qid = _new_question_id(track.value, vault_dir)
         now = _now()
 
         author = _git_user_email()
@@ -236,6 +183,7 @@ def register(app: typer.Typer) -> None:
             "level": level.value,
             "zone": zone.value,
             "topic": topic,
+            "competency_area": area,
             "title": title,
             "status": "draft",
             "created_at": now,
@@ -260,7 +208,10 @@ def register(app: typer.Typer) -> None:
             },
         })
 
-        candidate = cell_dir / f"{qid}.yaml"
+        candidate = path_for_question(
+            vault_dir, track.value, f"{qid}.yaml", competency_area=area
+        )
+        candidate.parent.mkdir(parents=True, exist_ok=True)
         candidate.write_text(dump_str(payload), encoding="utf-8")
         _append_registry({"id": qid, "created_at": now, "created_by": author or "unknown"})
         console.print(f"created [cyan]{candidate}[/cyan] (id={qid})")
@@ -276,13 +227,12 @@ def register(app: typer.Typer) -> None:
         vault_dir: Path = typer.Option(Path("staffml/vault"), "--vault-dir"),
         retries: int = typer.Option(
             3, "--retries",
-            help="Max re-open attempts on validation failure (David R3-H1).",
+            help="Max re-open attempts on validation failure.",
         ),
     ) -> None:
         """Open an existing question in $EDITOR. On validation failure, inject
         an error-comment block at the top of the file and re-open for iteration
-        — preserving the authoring flow instead of raising a terminal error
-        (David R3-H1 authoring-UX fix).
+        — preserving the authoring flow instead of raising a terminal error.
         """
         # Path may not exist if we're editing a file that failed to load (e.g.,
         # because it has an injected error block). Look by both loaded-match and
@@ -292,7 +242,7 @@ def register(app: typer.Typer) -> None:
         if match:
             target_path = match.path
         else:
-            # Chip R4-M-1 fix: parse each YAML's `id:` field for an EXACT match
+            # Parse each YAML's `id:` field for an EXACT match
             # rather than substring-matching the file body (which could open the
             # wrong file if the id appears in a chain reference elsewhere).
             # Strip any prior validation-error header comments so bypassed
@@ -386,139 +336,32 @@ def register(app: typer.Typer) -> None:
         match.path.write_text(dump_str(data), encoding="utf-8")
         console.print(f"[green]restored[/green] {match.path}")
 
-    @app.command("move")
-    def move_cmd(
-        question_id: str = typer.Argument(..., metavar="ID"),
-        to: str = typer.Option(..., "--to", help="<track>/<level>/<zone>"),
-        vault_dir: Path = typer.Option(Path("staffml/vault"), "--vault-dir"),
-        dry_run: bool = typer.Option(False, "--dry-run"),
-        allow_dirty: bool = typer.Option(False, "--allow-dirty", help="Skip dirty-tree refusal."),
-        force_chain: bool = typer.Option(
-            False, "--i-understand-chain-breakage",
-            help="Permit moving a chained question out of its chain.",
-        ),
-    ) -> None:
-        """Reclassify a question by moving its file. Uses git mv for history.
-
-        Refuses on dirty tree (David R3-H2), on chain-breakage, and on target
-        cells excluded by the applicability matrix — matching the §4.1 contract.
-        """
-        parts = to.split("/")
-        if len(parts) != 3:
-            console.print("[red]error[/red]: --to must be '<track>/<level>/<zone>'")
-            raise typer.Exit(code=ExitCode.USAGE_ERROR)
-        track, level, zone = parts
-        classification = Classification(Track(track), Level(level), Zone(zone))
-
-        if not allow_dirty and _working_tree_dirty():
-            console.print(
-                "[red]refusing[/red]: working tree is dirty. "
-                "Commit or stash first, or pass --allow-dirty."
-            )
-            raise typer.Exit(code=ExitCode.USER_ABORTED)
-
-        loaded, _ = load_all(vault_dir)
-        match = next((lq for lq in loaded if lq.id == question_id), None)
-        if not match:
-            console.print(f"[red]error[/red]: id not found: {question_id}")
-            raise typer.Exit(code=ExitCode.VALIDATION_FAILURE)
-
-        # Chain-breakage check: refuse if question is in a chain unless user opts in.
-        if bool(match.question.chains) and not force_chain:
-            console.print(
-                f"[red]refusing[/red]: {question_id} is in chain {', '.join(chain.id for chain in match.question.chains or [])!r}. "
-                "Pass --i-understand-chain-breakage to proceed (breaks chain integrity)."
-            )
-            raise typer.Exit(code=ExitCode.USER_ABORTED)
-
-        # Applicability-matrix check: refuse if (track, topic) is excluded.
-        if APPLICABILITY_PATH.exists():
-            import json
-            matrix = json.loads(APPLICABILITY_PATH.read_text())
-            excluded = {
-                (cell["track"], cell["topic"])
-                for cell in matrix.get("excluded_cells", []) or []
-            }
-            if (track, match.question.topic) in excluded:
-                console.print(
-                    f"[red]refusing[/red]: ({track!r}, {match.question.topic!r}) "
-                    "is in the excluded-cells set per applicable_cells.json."
-                )
-                raise typer.Exit(code=ExitCode.VALIDATION_FAILURE)
-
-        target = path_for_question(vault_dir, classification.track.value, match.path.name)
-        target.parent.mkdir(parents=True, exist_ok=True)
-
-        if dry_run:
-            console.print(f"would git mv {match.path} {target}")
-            return
-
-        result = subprocess.run(["git", "mv", str(match.path), str(target)], check=False)
-        if result.returncode != 0:
-            # Fall back to plain move if not in a git repo.
-            shutil.move(str(match.path), str(target))
-        console.print(f"moved [cyan]{match.path}[/cyan] → [green]{target}[/green]")
-
     @app.command("renumber")
     def renumber_cmd(
-        question_id: str = typer.Argument(..., metavar="ID"),
+        path: Path = typer.Argument(..., help="Question file whose ID is already taken."),
         vault_dir: Path = typer.Option(Path("staffml/vault"), "--vault-dir"),
     ) -> None:
-        """Recover from a dedup-seq collision by bumping the seq suffix and
-        renaming + updating the id field (David R3-N-2 resolution in code).
+        """Give a new question the next free ID after a clash with another branch.
 
-        Post-rebase workflow: if a rebase/merge lands another PR's file at
-        your seq slot, run ``vault renumber <old-id>`` to allocate the next
-        free seq. Appends a new registry entry; the old ID is still reserved
-        (never reused).
+        Takes a file path because both questions have the same ID. Only drafts
+        can be renumbered; published IDs are permanent.
         """
-        if _working_tree_dirty():
-            console.print("[red]refusing[/red]: dirty working tree. Commit or stash first.")
+        data = load_file(path)
+        if data.get("status") != "draft":
+            console.print("[red]refusing[/red]: only drafts can be renumbered.")
             raise typer.Exit(code=ExitCode.USER_ABORTED)
-
-        loaded, _ = load_all(vault_dir)
-        match = next((lq for lq in loaded if lq.id == question_id), None)
-        if not match:
-            console.print(f"[red]error[/red]: id not found: {question_id}")
-            raise typer.Exit(code=ExitCode.VALIDATION_FAILURE)
-
-        # Parse old filename: <topic>-<hash>-<seq>.yaml
-        import re
-        m = re.match(r"(?P<tk>[a-z0-9-]+?)-(?P<h>[a-f0-9]{6})-(?P<seq>\d{4})\.yaml$", match.path.name)
-        if not m:
-            console.print(f"[red]error[/red]: filename doesn't match expected content-addressed pattern: {match.path.name}")
-            raise typer.Exit(code=ExitCode.VALIDATION_FAILURE)
-        topic_kebab = m.group("tk")
-        h = m.group("h")
-        cell_dir = match.path.parent
-
-        # Allocate next free seq.
-        seq = int(m.group("seq")) + 1
-        while True:
-            new_name = f"{topic_kebab}-{h}-{seq:04d}.yaml"
-            if not (cell_dir / new_name).exists():
-                break
-            seq += 1
-
-        # Build new id — same prefix, new seq.
-        parts = question_id.rsplit("-", 1)
-        new_id = f"{parts[0]}-{seq:04d}"
-        new_path = cell_dir / new_name
-
-        data = load_file(match.path)
+        old_id, new_id = data["id"], _new_question_id(data["track"], vault_dir)
+        now = _now()
         data["id"] = new_id
-        data["last_modified"] = _now()
+        data["last_modified"] = now
+        new_path = path.with_name(f"{new_id}.yaml")
         new_path.write_text(dump_str(data), encoding="utf-8")
-        subprocess.run(["git", "rm", "-f", str(match.path)], check=False, capture_output=True)
-        subprocess.run(["git", "add", str(new_path)], check=False, capture_output=True)
-
+        path.unlink()
         _append_registry({
-            "id": new_id, "created_at": _now(),
-            "created_by": _git_user_email() or "unknown",
+            "id": new_id, "created_at": now, "created_by": _git_user_email() or "unknown",
         })
-        console.print(f"[green]renumbered[/green] {question_id} → {new_id}")
-        console.print(f"  old: [dim]{match.path}[/dim]")
-        console.print(f"  new: [cyan]{new_path}[/cyan]")
+        console.print(f"[green]renumbered[/green] {old_id} → {new_id}")
+        console.print(f"  [cyan]{new_path}[/cyan]")
 
     @app.command("mark-exemplar")
     def mark_exemplar_cmd(
@@ -528,8 +371,7 @@ def register(app: typer.Typer) -> None:
         """Promote a question to the curated exemplar pool.
 
         Refuses unless provenance is ``human`` or
-        ``llm-then-human-edited`` with a verified ``human_reviewed`` record — per §12.2
-        (David R3-N-9 resolution in code). For external PRs, CI gates on a
+        ``llm-then-human-edited`` with a verified ``human_reviewed`` record. For external PRs, CI gates on a
         maintainer-approval label ``exemplar-approved``.
         """
         loaded, _ = load_all(vault_dir)

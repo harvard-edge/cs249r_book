@@ -1,7 +1,6 @@
 """Stable exit-code taxonomy for the ``vault`` CLI.
 
-Documented in ``vault-cli/docs/EXIT_CODES.md`` and referenced from
-ARCHITECTURE.md §4.6. Never renumber an existing code — scripts pin to these.
+Documented in ``vault-cli/docs/EXIT_CODES.md``. Never renumber an existing code — scripts pin to these.
 """
 
 from enum import IntEnum
