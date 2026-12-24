@@ -1115,7 +1115,7 @@ class ReferenceTrainingStepScenario(BaseScenario):
 
         Equation: ``return int(batch_tokens / context_length) // batch_divisor *
         batch_divisor``."""
-        return int(self.batch_tokens / self.context_length) // self.batch_divisor * self.batch_divisor
+        return floor_count(self.batch_tokens / self.context_length) // self.batch_divisor * self.batch_divisor
 
     @property
     def global_batch_tokens(self) -> int:
@@ -3232,7 +3232,7 @@ class DpSgdRunScenario(BaseScenario):
         batch.
 
         Equation: ``int(epochs * dataset_size / batch_size)``."""
-        return int(self.epochs * self.dataset_size / self.batch_size)
+        return floor_count(self.epochs * self.dataset_size / self.batch_size)
 
 
 class AdversarialTrainingPassesScenario(BaseScenario):

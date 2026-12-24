@@ -711,6 +711,54 @@ class HardwareNode(BaseModel):
         peak = self.peak_for_precision(precision, warn_on_fallback=True)
         return (peak / self.memory.bandwidth).to('flop/byte')
 
+    def registered_rate(self, precision: str) -> Quantity:
+        """The rate this device's entry records for a format, with no substitute.
+
+        Accepts a key of ``compute.precision_flops``, such as ``fp16_dense``, or the
+        plain name of the format. The dense rate and the headline rate count when the
+        entry quotes them in that format.
+
+        Parameters
+        ----------
+        precision : str
+            Number format, such as ``"fp16"`` or ``"fp16_dense"``.
+
+        Returns
+        -------
+        Quantity
+            Peak operations per second in that format.
+
+        Raises
+        ------
+        ValueError
+            If the entry records no rate for the format.
+
+        Notes
+        -----
+        Equation: the entry's own key, else its dense or headline rate in that format.
+
+        Assumptions: The recorded rate is a peak.
+
+        Excludes: Rates of other formats, and the share of peak that software reaches.
+
+        References
+        ----------
+        Derivation: A lookup in the registry entry, whose ``metadata.provenance`` gives
+        the source of each rate.
+
+        Examples
+        --------
+        >>> from mlsysim import Hardware
+        >>> Hardware.Cloud.H200.registered_rate("fp16_dense").m_as("TFLOPs/s")
+        989.0
+        """
+        rate = self.compute.precision_flops.get(precision)
+        if rate is None:
+            rate = self.peak_for_precision(precision.removesuffix("_dense"), strict=True)
+        if rate is None:
+            raise ValueError(f"{self.name} has no registered rate for {precision!r}")
+        return rate
+
     def peak_for_precision(self, precision: Optional[str], *, warn_on_fallback: bool = False, strict: bool = False) -> Optional[Quantity]:
         """Return the registry compute ceiling used by Roofline solvers.
 

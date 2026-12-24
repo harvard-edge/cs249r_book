@@ -15,6 +15,7 @@ from ..results import (
 from ...core.units import ureg, Q_
 from ...systems.types import Fleet
 from .base import ForwardModel
+from mlsysim.core._rounding import at_most
 
 class OrchestrationModel(ForwardModel):
     """
@@ -101,7 +102,7 @@ class OrchestrationModel(ForwardModel):
             cluster_utilization=utilization,
             avg_wait_time_days=Q_(wait_time_days, ureg.day),
             avg_queue_length=utilization**2 / (2 * (1 - utilization)) if utilization < 1.0 else float('inf'),
-            is_stable=utilization < 1.0,
+            is_stable=not at_most(1.0, utilization),
         )
 
 

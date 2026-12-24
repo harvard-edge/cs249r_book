@@ -200,6 +200,13 @@ These corrections change results:
 - `calc_expected_paged_kv_tokens` rejects a mean longer than the context,
   `calc_passive_compliance_stiffness_bound` rejects a negative delay, and
   `calc_octree_depth` no longer returns a negative depth.
+- `ServingCapacityModel` checks that the longest request fits in whole memory pages, and
+  the batching trace describes a fixed-length reply.
+- `NoisyNeighborScenario` no longer loses a sequence when the memory divides exactly.
+- Robot stopping, lease, spill and jerk checks, McNemar limits, and other yes/no results
+  give the same answer at an exact tie in any unit.
+- Scenarios find a device's rate under any name the registry uses for the format, so
+  `KvDecodeBatchScenario` works on H200, L4 and V100.
 - `KingmanQueueModel` accepts a queue without variability, `PrunedSearchTreeModel`
   rejects a depth of zero with a clear message, `calc_membership_tpr_ceiling` accepts
   any privacy budget, and a design-space search raises when a metric has a unit for

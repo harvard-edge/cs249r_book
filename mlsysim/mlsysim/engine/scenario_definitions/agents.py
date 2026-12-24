@@ -12,7 +12,7 @@ from ...core.units import Q_
 from ...hardware.types import HardwareNode
 from .base import BaseScenario
 from .serving import DecodeScenario
-from mlsysim.core._rounding import floor_count
+from mlsysim.core._rounding import at_most, floor_count
 
 
 class HorizonCompoundingScenario(BaseScenario):
@@ -4041,7 +4041,7 @@ class DelegationCohortScenario(BaseScenario):
         (spend(arm) <= budget)``.
         """
         return (
-            arm.accepted >= self.accepted_floor and arm.on_time >= self.on_time_floor and self.spend(arm) <= self.budget
+            arm.accepted >= self.accepted_floor and arm.on_time >= self.on_time_floor and at_most(self.spend(arm), self.budget)
         )
 
     @property

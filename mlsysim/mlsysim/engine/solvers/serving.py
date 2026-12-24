@@ -76,7 +76,7 @@ from ...core._validation import (
     validate_positive,
     validate_range,
 )
-from mlsysim.core._rounding import floor_count
+from mlsysim.core._rounding import at_most, floor_count
 
 
 def _request_latency(ttft: Quantity, itl: Quantity, output_tokens: int) -> Quantity:
@@ -736,12 +736,20 @@ class ServingCapacityModel(ForwardModel):
             precision=precision,
             efficiency=efficiency,
         )
-        if not (serving.feasible and batching.feasible and longest.feasible):
+        # Memory is handed out in whole pages, so the request must fit after rounding up.
+        longest_paged = ContinuousBatchingModel().solve(
+            model=model,
+            hardware=hardware,
+            max_seq_len=max_seq_len,
+            precision=precision,
+            efficiency=efficiency,
+        )
+        if not (serving.feasible and batching.feasible and longest.feasible and longest_paged.feasible):
             return ServingCapacityResult(
                 feasible=False,
                 constraint_trace=[
                     f"Serving Capacity: infeasible before queueing. One {max_seq_len}-token request needs "
-                    f"{longest.total_memory_required:~.1f} with the weights; {hardware.name} holds "
+                    f"{longest.total_memory_required:~.1f} with the weights, in whole pages; {hardware.name} holds "
                     f"{hardware.memory.capacity.to('GB'):~.1f}."
                 ],
                 required_replicas=max_replicas,
@@ -1062,7 +1070,7 @@ class ContinuousBatchingModel(ForwardModel):
 
         # Static: every request takes a full-length slot, used or not. Round down,
         # because part of a slot admits nobody.
-        static_capacity = int(budget_tokens // max_seq_len)
+        static_capacity = floor_count(budget_tokens / max_seq_len)
         static_requests = min(static_capacity, max_batch_size)
         static_frag = 1.0 - mean_request_tokens / max_seq_len
 
@@ -1071,7 +1079,7 @@ class ContinuousBatchingModel(ForwardModel):
         paged_tokens_per_request, paged_frag = calc_expected_paged_kv_tokens(
             mean_request_tokens, max_seq_len, page_size_tokens=page_size, fixed_tokens=fixed_request_tokens
         )
-        pool_blocks = int(budget_tokens // page_size)
+        pool_blocks = floor_count(budget_tokens / page_size)
         paged_capacity = floor_count(pool_blocks * page_size / paged_tokens_per_request)
         active_requests = min(paged_capacity, max_batch_size)
 
@@ -1117,13 +1125,20 @@ class ContinuousBatchingModel(ForwardModel):
 
         if mean_request_tokens >= max_seq_len:
             lengths = f"every request fills max_seq_len={max_seq_len}"
+        elif mean_request_tokens == fixed_request_tokens:
+            lengths = f"every request holds {mean_request_tokens:,.0f} tokens"
+        elif fixed_request_tokens:
+            lengths = (
+                f"mean {mean_request_tokens:,.0f} tokens, of which {fixed_request_tokens:,} in every request "
+                f"and the rest exponential up to max_seq_len={max_seq_len}"
+            )
         else:
             lengths = f"mean {mean_request_tokens:,.0f} tokens, exponential up to max_seq_len={max_seq_len}"
         speedup_str = "unbounded (static fits no request)" if math.isinf(speedup) else f"{speedup:.2f}x"
         constraint_trace.append(
             f"Batching Wall: request lengths {lengths}. Static max-length reservation fits "
             f"{static_requests} requests ({static_frag:.1%} of each reservation unused); "
-            f"{page_size}-token pages fit {active_requests} ({paged_frag:.1%} unused in last blocks); "
+            f"{page_size}-token pages fit {active_requests} ({paged_frag:.1%} of the space in them unused); "
             f"decode throughput vs static {speedup_str} (Kwon et al., 2023)."
         )
         if 0 < active_requests == static_requests == max_batch_size:
@@ -1359,7 +1374,7 @@ class WeightStreamingModel(ForwardModel):
                 f"{hardware.name}'s compute rate {peak_flops:~P} overflows the weight-streaming model; "
                 "use a physically plausible rate"
             )
-        optimal_batch_int = max(1, int(optimal_batch.to_base_units().magnitude))
+        optimal_batch_int = max(1, floor_count(optimal_batch.to_base_units().magnitude))
 
         # A batch that does not fit produces nothing.
         if not feasible:
@@ -1487,7 +1502,7 @@ class TailLatencyModel(ForwardModel):
             p50_w = p50_w * kingman_factor
             p99_w = p99_w * kingman_factor
 
-        is_stable = rho < 1.0
+        is_stable = not at_most(1.0, rho)
 
         # Rule of thumb: a P99 wait beyond five service times is a service in trouble.
         slo_threshold = service_latency_ms * 5

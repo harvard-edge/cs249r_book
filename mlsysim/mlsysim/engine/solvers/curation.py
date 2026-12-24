@@ -26,6 +26,7 @@ from ...core.units import GB, MB, USD, hour, second, token
 from ...physics.agents import calc_cost_per_rejection, calc_short_circuit_cost, calc_split_straddle
 from ...physics.transformer import calc_transformer_training_flops
 from .base import ForwardModel
+from mlsysim.core._rounding import floor_count
 
 
 class FailureTriageModel(ForwardModel):
@@ -118,7 +119,7 @@ class FailureTriageModel(ForwardModel):
             raise ValueError("disjoint probe shares must be nonnegative and sum to at most one")
         quotas = {name: failures * share for name, share in probe_shares.items()}
         system = round(math.fsum(quotas.values()))
-        removed = {name: math.floor(quota) for name, quota in quotas.items()}
+        removed = {name: floor_count(quota) for name, quota in quotas.items()}
         remainder_order = sorted(quotas, key=lambda name: quotas[name] - removed[name], reverse=True)
         for name in remainder_order[:system - sum(removed.values())]:
             removed[name] += 1

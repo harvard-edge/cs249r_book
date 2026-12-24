@@ -485,3 +485,69 @@ def test_edges_that_used_to_crash():
     assert queue.wait_ratio == pytest.approx(3.0)
     with pytest.raises(ValueError, match="depth"):
         PrunedSearchTreeModel().solve(2, 0.5, 0)
+
+
+def test_boundary_cases_from_robotics_and_statistics():
+    """Each case sits exactly on its limit in decimal arithmetic."""
+    from mlsysim import Scenarios
+    from mlsysim.core.units import Q_
+    from mlsysim.physics.statistics import calc_mcnemar_max_discordant
+    from mlsysim.solvers import (
+        FrozenTransformModel,
+        JerkLimitedStopModel,
+        LeaseBudgetModel,
+        SpillLimitedStopModel,
+        StoppingBudgetModel,
+    )
+
+    def solve(cls, values):
+        return cls().solve(*map(Q_, values.split()))
+
+    # A lease of 1.8 ms that is renewed after 1.2 + 0.6 ms has already expired.
+    assert not solve(
+        LeaseBudgetModel, "1m/s 2m/s² 2m 0m 0m 10ms 1.8ms 1ms 1ms 0ms 0ms 1.2ms 0.6ms 10ms"
+    ).fits
+    # 250 mm of braking and 32 ms at 1 m/s use exactly 282 mm.
+    assert solve(
+        LeaseBudgetModel, "1m/s 2m/s² 0.282m 0m 0m 30ms 1ms 1ms 0ms 0ms 0ms 0.5ms 0.1ms 10ms"
+    ).fits
+    # At a = sqrt(v j) the stop is v**1.5 / j**0.5 = 62.5 mm, all the room left after the delay.
+    stop = StoppingBudgetModel().solve(
+        Q_("0.25 m/s"), Q_("100 ms"), Q_("2 m/s**2"), Q_("0.0875 m"), jerk=Q_("4 m/s**3")
+    )
+    assert stop.min_deceleration.m_as("m/s**2") == pytest.approx(1.0)
+    assert solve(JerkLimitedStopModel, "1.21m/s 1.1m/s² 1m/s³").reaches_deceleration_bound
+    assert not solve(
+        SpillLimitedStopModel, "1m/s 0.980665m/s² 4m/s³ 10ms 2m 50mm 5mm"
+    ).spills_at_free_deceleration
+    assert not solve(FrozenTransformModel, "0.1mm/s 3s 0.3mm 1ms 2ms").exceeds_tolerance
+    assert calc_mcnemar_max_discordant(27, 3.24) == 225  # 27**2 / 3.24
+    latch = Scenarios.LatchScenarioTable.model_copy(update={"demonstrated_speed": Q_("0.35 m/s")})
+    assert latch.supported_cell(Q_("0 mm"), Q_("35 cm/s"))
+
+
+def test_whole_counts_and_rates_in_serving_scenarios():
+    from mlsysim import Hardware, Models, Scenarios
+    from mlsysim.solvers import ContinuousBatchingModel, ServingCapacityModel
+
+    # The three tenants share 20 units. Two of them split the 12 left over, 0.9 of their share.
+    pool = Scenarios.SharedPoolNoisyNeighbor
+    unit = pool.kv_pool.units
+    tight = pool.variant(kv_pool=20 * unit, swollen_share=8 * unit, base_sequences=10)
+    assert tight.other_sequences == 9
+
+    # 1.536e12 operations at 40% of 989 TFLOP/s.
+    decode = Scenarios.Gpt2XlChatDecodeBatchesH100
+    on_h200 = decode.variant(hardware=Hardware.Cloud.H200)
+    assert on_h200.prefill_time.m_as("ms") == pytest.approx(1536e9 / (989e12 * 0.4) * 1e3)
+    with pytest.raises(ValueError, match="no registered rate"):
+        decode.hardware.registered_rate("int3")
+
+    # 74,065 tokens fill 4,629 pages of 16 and one token of the next, and only 4,629 are free.
+    model, gpu = Models.Language.Llama3_8B, Hardware.Cloud.L4
+    plan = dict(qps=1, target_p99_latency_ms=1e9, mean_request_tokens=4096, output_tokens=130, max_batch_size=1)
+    assert ServingCapacityModel().solve(model, gpu, max_seq_len=74_064, **plan).feasible
+    assert not ServingCapacityModel().solve(model, gpu, max_seq_len=74_065, **plan).feasible
+
+    trace = ContinuousBatchingModel().solve(model, gpu, 1024, 130, 1024, fixed_request_tokens=130).constraint_trace[1]
+    assert "every request holds 130 tokens" in trace

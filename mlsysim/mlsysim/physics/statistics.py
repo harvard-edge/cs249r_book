@@ -3260,7 +3260,7 @@ def calc_mcnemar_max_discordant(net_gap, critical):
     """
     if critical <= 0:
         raise ValueError("critical must be positive")
-    return math.floor(net_gap**2 / critical)
+    return floor_count(net_gap**2 / critical)
 
 
 def calc_expected_calibration_error(bins):

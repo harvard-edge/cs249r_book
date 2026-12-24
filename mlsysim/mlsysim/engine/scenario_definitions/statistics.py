@@ -12,7 +12,7 @@ from ...hardware.types import HardwareNode
 from ...models.types import Workload
 from .base import BaseScenario
 from .reliability import AccuracyDecayScenario
-from mlsysim.core._rounding import ceil_count
+from mlsysim.core._rounding import at_most, ceil_count
 
 
 class ConfidenceRegimesScenario(BaseScenario):
@@ -423,14 +423,14 @@ class KsDriftScenario(BaseScenario):
         does not flag.
 
         Equation: ``return observed_statistic > critical_value``."""
-        return self.observed_statistic > self.critical_value
+        return not at_most(self.observed_statistic, self.critical_value)
 
     def flags_statistic(self, statistic: float) -> bool:
         """Whether a candidate dimensionless K-S statistic exceeds this scenario's critical
         value.
 
         Equation: ``return statistic > critical_value``."""
-        return statistic > self.critical_value
+        return not at_most(statistic, self.critical_value)
 
 
 class BinShareShiftScenario(BaseScenario):
@@ -949,7 +949,7 @@ class GaussianDriftScenario(BaseScenario):
         """Whether the reference-to-current Gaussian KL divergence reaches the supplied trigger.
 
         Equation: ``kl >= kl_trigger``."""
-        return self.kl >= self.kl_trigger
+        return at_most(self.kl_trigger, self.kl)
 
     @property
     def kl_terms(self):
@@ -1076,7 +1076,7 @@ class CertifiedRadiusScenario(BaseScenario):
         """Whether the smoothing radius contains the entire L-infinity perturbation box.
 
         Equation: ``radius >= box_corner_l2``."""
-        return self.radius >= self.box_corner_l2
+        return at_most(self.box_corner_l2, self.radius)
 
 
 class FloatBitFlipScenario(BaseScenario):

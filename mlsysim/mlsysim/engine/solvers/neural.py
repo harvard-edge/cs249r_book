@@ -248,7 +248,7 @@ class EpochOverheadModel(ForwardModel):
         ops = calc_training_step_ops(network.layers)
         peak, bw, ridge, r1, r, gain, work, ovh, tot = ({} for _ in range(9))
         for k, hw in machines.items():
-            peak[k] = hw.compute.precision_flops[precision].to("flop/second")
+            peak[k] = hw.registered_rate(precision).to("flop/second")
             bw[k] = hw.memory.bandwidth.to("byte/second")
             ridge[k] = (peak[k] / bw[k]).to("flop/byte")
             r1[k] = min(peak[k], (bw[k] * network_batch1.intensity).to("flop/second"))

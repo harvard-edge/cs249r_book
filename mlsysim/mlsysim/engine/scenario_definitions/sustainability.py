@@ -1375,8 +1375,8 @@ class PeriodicInferencePowerScenario(BaseScenario):
     def inference_time(self) -> Quantity:
         """Peak-compute execution bound in ms, workload FLOPs divided by precision-specific peak rate.
 
-        Equation: ``(workload.inference_flops / hardware.compute.precision_flops[precision]).to('ms')``."""
-        return (self.workload.inference_flops / self.hardware.compute.precision_flops[self.precision]).to("ms")
+        Equation: ``(workload.inference_flops / hardware.registered_rate(precision)).to('ms')``."""
+        return (self.workload.inference_flops / self.hardware.registered_rate(self.precision)).to("ms")
 
     @property
     def duty(self) -> float:

@@ -66,7 +66,7 @@ class DecodeScenario(BaseScenario):
         """
         from ..solvers import DecodeBoundModel
 
-        peak = self.hardware.compute.precision_flops[self.peak_precision] if self.peak_precision else None
+        peak = self.hardware.registered_rate(self.peak_precision) if self.peak_precision else None
         return DecodeBoundModel().solve(
             self.workload, self.hardware, self.precision, self.batch_size, peak_flops=peak, tp_size=self.tp_size
         )
@@ -2029,7 +2029,7 @@ class NoisyNeighborScenario(BaseScenario):
         Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
         """
         per_seq = self.base_share / self.base_sequences
-        return int((self.other_share / per_seq).to("").magnitude)
+        return floor_count((self.other_share / per_seq).to("").magnitude)
 
     @property
     def batch_reduction(self) -> float:
@@ -4117,9 +4117,9 @@ class KvDecodeBatchScenario(BaseScenario):
     def peak_rate(self) -> Quantity:
         """Registered FLOP/s at the requested precision key, with no efficiency adjustment.
 
-        Equation: ``hardware.compute.precision_flops[peak_precision]``.
+        Equation: ``hardware.registered_rate(peak_precision)``.
         """
-        return self.hardware.compute.precision_flops[self.peak_precision]
+        return self.hardware.registered_rate(self.peak_precision)
 
     @property
     def ridge(self) -> Quantity:

@@ -676,6 +676,7 @@ def calc_expected_paged_kv_tokens(mean_request_tokens, max_seq_len, page_size_to
     True
     """
     validate_at_least(page_size_tokens, 1, "page_size_tokens")
+    validate_positive(mean_request_tokens, "mean_request_tokens")
     validate_range(mean_request_tokens, 0, max_seq_len, "mean_request_tokens")
     validate_range(fixed_tokens, 0, mean_request_tokens, "fixed_tokens")
     max_blocks = math.ceil(max_seq_len / page_size_tokens)

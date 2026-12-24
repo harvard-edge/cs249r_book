@@ -1887,7 +1887,7 @@ class ScreeningRequirementsScenario(BaseScenario):
         Boolean.
 
         Equation: ``return slice_sensitivity[slice_name] >= sensitivity_floor``."""
-        return self.slice_sensitivity[slice_name] >= self.sensitivity_floor
+        return at_most(self.sensitivity_floor, self.slice_sensitivity[slice_name])
 
     @property
     def failing_slices(self) -> List[str]:

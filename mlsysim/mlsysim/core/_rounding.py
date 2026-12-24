@@ -53,3 +53,8 @@ def at_most(value, limit) -> bool:
     size = max(abs(value), abs(limit))
     slack = _ULPS * sys.float_info.epsilon * size if math.isfinite(size) else 0.0
     return bool(value <= limit + slack)
+
+
+def same(a, b) -> bool:
+    """Whether two numbers or quantities are equal up to rounding error."""
+    return at_most(a, b) and at_most(b, a)

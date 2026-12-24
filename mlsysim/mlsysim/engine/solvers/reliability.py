@@ -14,7 +14,6 @@ Follow the calculation in smaller pieces with these solvers.
 
 from __future__ import annotations
 
-import math
 import warnings
 
 from ..results import (
@@ -36,6 +35,7 @@ from ...core.types import Quantity
 from ...systems.reliability import Reliability
 from ...systems.types import Fleet
 from .base import ForwardModel
+from mlsysim.core._rounding import ceil_count
 
 class ReliabilityModel(ForwardModel):
     """How often a fleet should save its work, and how much training time it keeps.
@@ -297,7 +297,7 @@ class SeriesFailureModel(ForwardModel):
         validate_positive(n_devices, "n_devices")
         validate_positive(devices_per_node, "devices_per_node")
         nodes = n_devices / devices_per_node
-        if math.ceil(nodes) > 1.1 * nodes:
+        if ceil_count(nodes) > 1.1 * nodes:
             warnings.warn(
                 f"n_devices ({n_devices}) does not fill whole nodes of {devices_per_node}. Components shared by a "
                 "node are charged by the fraction of the node in use, so the MTBF is an upper estimate.",

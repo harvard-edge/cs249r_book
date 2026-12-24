@@ -471,6 +471,9 @@ class LeaseBudgetModel(ForwardModel):
                           loc_margin=loc_margin, physical_margin=physical_margin)
         stall = stop.solve(speed, to_onset, deceleration, clear_distance,
                            loc_margin=loc_margin, physical_margin=physical_margin)
+        # Test the whole distance. A short remainder of long terms would lose an exact tie.
+        in_time = stop.solve(speed, to_onset + admission_age, deceleration, clear_distance,
+                             loc_margin=loc_margin, physical_margin=physical_margin).fits
         ceiling = stall.delay_ceiling.to(_MS)
         lease_ceiling = (ceiling - tick - bus - brake_onset).to(_MS)
         at_admission = (lease_ceiling - admission_age).to(_MS)
@@ -486,7 +489,7 @@ class LeaseBudgetModel(ForwardModel):
             lease_floor=floor, lease_ceiling=lease_ceiling,
             lease_ceiling_after_age=(lease_ceiling - observation_age).to(_MS),
             lease_ceiling_at_admission=at_admission,
-            fits=bool(floor < lease) and at_most(lease, at_admission),
+            fits=not at_most(lease, floor) and in_time,
             stall_last_admission=last, stall_lease_expiry=(last + lease).to(_MS),
             stall_brake_onset=(last + to_onset).to(_MS),
             renewal_lateness_limit=(lease - renewal_period).to(_MS),

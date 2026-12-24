@@ -1036,7 +1036,7 @@ class RingAttentionScenario(BaseScenario):
         """
         from ...physics.communication import calc_ring_attention_min_chunk
 
-        rate = self.accelerator.compute.precision_flops[self.precision] * self.local_efficiency
+        rate = self.accelerator.registered_rate(self.precision) * self.local_efficiency
         elem = self.element_bytes.to("byte").magnitude
         return {k: calc_ring_attention_min_chunk(elem, rate, bw) for k, bw in self.links.items()}
 

@@ -37,6 +37,7 @@ from ...physics.statistics import (
     calc_wilson_interval,
 )
 from .base import ForwardModel
+from mlsysim.core._rounding import at_most, ceil_count
 
 
 def z_for_confidence(confidence: float) -> float:
@@ -321,13 +322,13 @@ class PairedComparisonModel(ForwardModel):
             difference=delta,
             lower=lower,
             upper=upper,
-            noninferior=lower > -tolerance,
+            noninferior=not at_most(lower, -tolerance),
             superior=lower > 0,
             exact_p=calc_mcnemar_exact_two_sided(baseline_only, candidate_only),
             lower_width=lower_width,
             clear_width=clear_width,
-            pairs_if_gain_holds=math.ceil(n * (lower_width / clear_width) ** 2) if clear_width > 0 else None,
-            pairs_if_no_gain=math.ceil(n * (lower_width / tolerance) ** 2),
+            pairs_if_gain_holds=ceil_count(n * (lower_width / clear_width) ** 2) if clear_width > 0 else None,
+            pairs_if_no_gain=ceil_count(n * (lower_width / tolerance) ** 2),
             discordant_fraction=discordant,
             paired_variance=var_paired,
             independent_variance=var_independent,

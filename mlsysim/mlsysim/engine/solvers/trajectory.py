@@ -169,9 +169,9 @@ class TwoLinkJointRateModel(ForwardModel):
         ceiling = (tool_speed / (2 * damping)).to(1 / ureg.second).magnitude * _RAD_S
         return TwoLinkJointRateResult(
             reach=(upper_arm + forearm).to(ureg.meter), sigma_max=s_max, sigma_min=s_min,
-            joint_rate_norm=norm, joint_rate_one_joint=one, exceeds_joint_limit=bool(component * norm > joint_speed_limit),
+            joint_rate_norm=norm, joint_rate_one_joint=one, exceeds_joint_limit=not at_most(component * norm, joint_speed_limit),
             damped_joint_rate=damped.to(_RAD_S), realized_fraction=realized, damped_ceiling=ceiling,
-            damped_exceeds_joint_limit=bool(component * damped > joint_speed_limit),
+            damped_exceeds_joint_limit=not at_most(component * damped, joint_speed_limit),
         )
 
 
@@ -467,7 +467,7 @@ class JerkLimitedStopModel(ForwardModel):
         increment = (stop - braking).to(_MM)
         out = dict(
             speed=speed, deceleration=a, jerk=j, jerk_plateau_speed=plateau,
-            reaches_deceleration_bound=bool(speed >= plateau),
+            reaches_deceleration_bound=at_most(plateau, speed),
             braking_travel=braking, braking_time=(speed / a).to(_MS),
             jerk_ramp_travel=increment, ramp_time=min((a / j).to(_MS), t_stop / 2),
             ramp_delay=(increment / speed).to(_MS),
@@ -582,7 +582,7 @@ class SpillLimitedStopModel(ForwardModel):
         reused = calc_scurve_stop_distance(speed, a_spill, free_jerk).to(_MM)
         return SpillLimitedStopResult(
             spill_deceleration=a_spill, rise_at_free_deceleration=rise,
-            spills_at_free_deceleration=bool(rise > freeboard), stop=stop,
+            spills_at_free_deceleration=not at_most(rise, freeboard), stop=stop,
             reused_jerk_stop_distance=reused, overrun=(-stop.spare).to(_MM),
             carry_speed=stop.speed_ceiling,
         )
@@ -835,10 +835,10 @@ class SeamBridgeModel(ForwardModel):
             loaded = (loaded_inertia.to(_KGM2).magnitude * dw / tick.to(ureg.second).magnitude) * _NM
         return SeamBridgeResult(
             reflected_inertia=j_refl, step_torque=step, step_torque_rate=step_rate,
-            step_over_rate_limit=_ratio(step_rate, torque_rate_limit), step_within_rating=bool(step < rated_torque),
+            step_over_rate_limit=_ratio(step_rate, torque_rate_limit), step_within_rating=not at_most(rated_torque, step),
             loaded_step_torque=loaded, mean_torque=mean, peak_acceleration=(1.5 * dw / t) * _RAD_S2,
             peak_torque=peak, peak_reduction=_ratio(step, peak), peak_jerk=peak_jerk, torque_rate=rate,
-            torque_rate_share=_ratio(rate, torque_rate_limit), within_rate_limit=bool(rate < torque_rate_limit),
+            torque_rate_share=_ratio(rate, torque_rate_limit), within_rate_limit=not at_most(torque_rate_limit, rate),
             coefficients=(a3, a4, a5), position_residual=(dw * t / 2) * ureg.radian,
             shortest_bridge=(math.sqrt(6 * dw * jm2 / torque_rate_limit.to(_NM / ureg.second).magnitude)
                              * ureg.second).to(_MS),
@@ -976,7 +976,7 @@ class ShoulderSwingModel(ForwardModel):
             reaches_plateau=reaches_plateau, penalty=(t_jerk - t_opt).to(_MS),
             penalty_share=_ratio(t_jerk - t_opt, t_opt), ramp_time=ramp.to(_MS),
             hold_time=hold.to(_MS),
-            within_velocity_limit=bool(v_peak < velocity_limit and v_jerk < velocity_limit),
+            within_velocity_limit=not at_most(velocity_limit, max(v_peak, v_jerk)),
         )
 
 

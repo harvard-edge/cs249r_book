@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from ....core.types import Quantity
 from ....core.units import Q_
 from ..base import BaseScenario
-from mlsysim.core._rounding import at_most, ceil_count
+from mlsysim.core._rounding import at_most, ceil_count, floor_count, same
 
 
 class CorrelatedLogScenario(BaseScenario):
@@ -688,9 +688,9 @@ class DemonstrationCampaignScenario(BaseScenario):
     def attempts_per_session(self) -> int:
         """Whole attempt/reset cycles fitting the active session, rounded down.
 
-        Equation: int(self.active.to('second').magnitude // self.cycle.to('second').magnitude)
+        Equation: floor(self.active / self.cycle)
         """
-        return int(self.active.to("second").magnitude // self.cycle.to("second").magnitude)
+        return floor_count((self.active / self.cycle).to("").magnitude)
 
     @property
     def idle(self) -> Quantity:
@@ -1100,9 +1100,9 @@ class ScenarioTableCoverageScenario(BaseScenario):
 
         Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
         """
-        if speed != self.demonstrated_speed:
+        if not same(speed, self.demonstrated_speed):
             return False
-        return at_most(abs(offset), self.logged_offset) or any(offset == a for a in self.added_offsets)
+        return at_most(abs(offset), self.logged_offset) or any(same(offset, a) for a in self.added_offsets)
 
     @property
     def supported(self) -> int:
@@ -1195,7 +1195,7 @@ class GripperTransferScenario(BaseScenario):
 
         Equation: self.donor_opening > self.part_width
         """
-        return self.donor_opening > self.part_width
+        return not at_most(self.donor_opening, self.part_width)
 
     @property
     def target_clears(self) -> bool:
@@ -1203,7 +1203,7 @@ class GripperTransferScenario(BaseScenario):
 
         Equation: self.target_opening > self.part_width
         """
-        return self.target_opening > self.part_width
+        return not at_most(self.target_opening, self.part_width)
 
     @property
     def result(self):
