@@ -2,7 +2,7 @@
 """CI check: ``id-registry.yaml`` is append-only.
 
 Rejects PRs that remove or reorder lines from ``staffml/vault/id-registry.yaml``
-— the registry is the C-5 load-bearing structure. Compares the file's lines
+— the registry is the load-bearing structure. Compares the file's lines
 between the PR base and HEAD; ensures every base-line is still present and
 in the same relative order.
 

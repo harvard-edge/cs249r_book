@@ -1,6 +1,6 @@
 """Invariant checker.
 
-Implements the tiered checks in ARCHITECTURE.md §5. Fast-tier checks run in
+Implements the tiered vault checks. Fast-tier checks run in
 the pre-commit hook; structural-tier checks run in CI; slow-tier checks run
 nightly.
 
@@ -393,7 +393,7 @@ def _check_format_markers(loaded: list[LoadedQuestion]) -> list[InvariantFailure
 
 
 def _check_taxonomy_dag(vault_dir: Path) -> list[InvariantFailure]:
-    """Invariant #14: topic prerequisite edges form a DAG (B.8 / §5).
+    """Invariant #14: topic prerequisite edges form a DAG.
 
     Edges are declared per topic in schema/taxonomy_data.yaml as
     ``edges: [{target, edge_type: prerequisite}]``; other edge types
@@ -415,7 +415,7 @@ def _check_taxonomy_dag(vault_dir: Path) -> list[InvariantFailure]:
 
     # Detect cycle via DFS with 3-color marking.
     WHITE, GRAY, BLACK = 0, 1, 2
-    # Chip R4-H-4: include pure-target nodes (never appear as edge.source)
+    # Include pure-target nodes (never appear as edge.source)
     # so DFS traversal through them doesn't implicitly create WHITE
     # entries with wrong semantics mid-walk.
     all_nodes = set(graph)
@@ -456,13 +456,13 @@ def _check_taxonomy_dag(vault_dir: Path) -> list[InvariantFailure]:
 def _check_applicability(
     loaded: list[LoadedQuestion], vault_dir: Path
 ) -> list[InvariantFailure]:
-    """Invariant #15: no questions in (track, topic) cells marked excluded (B.8 / §5)."""
+    """Invariant #15: no questions in (track, topic) cells marked excluded."""
     matrix_path = vault_dir / "data" / "applicable_cells.json"
     if not matrix_path.exists():
         return []
     import json
     matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    # Gemini R5-L-1: normalize both sides to lowercase so a hand-maintained
+    # Normalize both sides to lowercase so a hand-maintained
     # applicable_cells.json that uses "Cloud" / "Edge" still matches the
     # lowercase-normalized path components in the loaded questions.
     excluded = {
@@ -494,7 +494,7 @@ def _check_applicability(
 
 def slow_tier(loaded: list[LoadedQuestion], vault_dir: Path) -> list[InvariantFailure]:
     """Nightly tier — #21 scenario near-duplicate detection via MinHash/LSH blocking,
-    then Jaro-Winkler within candidate pairs (B.9 / §5 invariant 21-22).
+    then Jaro-Winkler within candidate pairs (invariants 21-22).
     """
     return _scenario_dedup_lsh(loaded, vault_dir)
 
@@ -512,7 +512,7 @@ def _scenario_dedup_lsh(loaded: list[LoadedQuestion], vault_dir: Path) -> list[I
     K = 5
     NUM_HASHES = 64
     JW_THRESHOLD = 0.95
-    # Chip R4-H-4: cap scenario length before shingling to prevent a malicious
+    # Cap scenario length before shingling to prevent a malicious
     # 256KB-scenario YAML from blowing the nightly-CI budget. 8000 chars is
     # well past the signal floor for near-duplicate detection.
     MAX_SHINGLE_LEN = 8000
@@ -593,7 +593,7 @@ def _scenario_dedup_lsh(loaded: list[LoadedQuestion], vault_dir: Path) -> list[I
             band_key = (b,) + tuple(sig[b * rows : (b + 1) * rows])
             buckets[band_key].append(idx)
 
-    # Gemini R5-H-4 + Chip R7-M-4: pass vault_dir so we find the right
+    # Pass vault_dir so we find the right
     # dedup-acks.yaml rather than a CWD-relative guess.
     try:
         from vault_cli.commands.dup import ack_pairs

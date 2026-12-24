@@ -72,13 +72,13 @@ const spec = {
     },
     "previous": {
       "x": 560,
-      "y": 350,
+      "y": 374,
       "width": 185,
       "font": 12
     },
     "fallback": {
       "x": 560,
-      "y": 370,
+      "y": 394,
       "width": 185,
       "font": 11
     }
@@ -112,7 +112,7 @@ const spec = {
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -134,7 +134,7 @@ const spec = {
           },
           "camera": [
             560,
-            350
+            374
           ]
         },
         {
@@ -152,7 +152,7 @@ const spec = {
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -215,7 +215,7 @@ const spec = {
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -278,7 +278,7 @@ const spec = {
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -333,7 +333,7 @@ const spec = {
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained",
@@ -387,8 +387,8 @@ const spec = {
             "tornwork": "old workspace reference",
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
-            "previous": "c1 supersedes c0",
-            "fallback": "recover c1 + suffix"
+            "previous": "c0 remains published",
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained",
@@ -442,8 +442,8 @@ const spec = {
             "tornwork": "old workspace reference",
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
-            "previous": "c1 supersedes c0",
-            "fallback": "recover c1 + suffix"
+            "previous": "c0 remains published",
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained",
@@ -501,8 +501,8 @@ const spec = {
             "tornwork": "old workspace reference",
             "tornstatus": "not the active case",
             "reject": "Torn pairs are ineligible",
-            "previous": "c1 supersedes c0",
-            "fallback": "recover c1 + suffix"
+            "previous": "c0 remains published",
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained",
@@ -548,7 +548,7 @@ const spec = {
             "tornstatus": "boundary unchecked",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -570,7 +570,7 @@ const spec = {
           },
           "camera": [
             560,
-            350
+            374
           ]
         },
         {
@@ -588,7 +588,7 @@ const spec = {
             "tornstatus": "boundary unchecked",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -643,7 +643,7 @@ const spec = {
             "tornstatus": "r18 bytes absent",
             "reject": "Torn pairs are ineligible",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -702,7 +702,7 @@ const spec = {
             "tornstatus": "r18 bytes absent",
             "reject": "Rejected: no c1 publication",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 retained (active fallback)",
@@ -757,7 +757,7 @@ const spec = {
             "tornstatus": "r18 bytes absent",
             "reject": "Rejected: no c1 publication",
             "previous": "c0 remains published",
-            "fallback": "earlier compatible cut retained"
+            "fallback": "recorded suffix available"
           },
           "values": [
             "c0 authoritative in log",
@@ -796,8 +796,8 @@ const spec = {
             "tornwork": "workspace r17",
             "tornstatus": "r18 bytes absent",
             "reject": "Rejected: no c1 publication",
-            "previous": "c0 selected for recovery",
-            "fallback": "recover c0 + suffix"
+            "previous": "Use earlier published cut c0",
+            "fallback": "+ recorded suffix"
           },
           "values": [
             "c0 selected for recovery",
@@ -819,25 +819,17 @@ const spec = {
           },
           "camera": [
             560,
-            310
+            374
           ],
           "motion": {
             "label": "c0",
             "route": [
               [
                 560,
-                350
+                315
               ],
               [
-                440,
-                350
-              ],
-              [
-                440,
-                330
-              ],
-              [
-                225,
+                560,
                 350
               ]
             ],
@@ -859,8 +851,8 @@ const spec = {
             "tornwork": "workspace r17",
             "tornstatus": "r18 bytes absent",
             "reject": "Rejected: no c1 publication",
-            "previous": "c0 selected for recovery",
-            "fallback": "recover c0 + suffix"
+            "previous": "Use earlier published cut c0",
+            "fallback": "+ recorded suffix"
           },
           "values": [
             "c0 unpacked + suffix folded",
@@ -918,8 +910,8 @@ const spec = {
             "tornwork": "workspace r17",
             "tornstatus": "r18 bytes absent",
             "reject": "Rejected: no c1 publication",
-            "previous": "c0 selected for recovery",
-            "fallback": "recover c0 + suffix"
+            "previous": "Use earlier published cut c0",
+            "fallback": "+ recorded suffix"
           },
           "values": [
             "c0 recovery complete",

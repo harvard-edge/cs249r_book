@@ -49,9 +49,9 @@ do *not* try to encode content in the ID itself, because content
 **Properties:**
 
 - **Stable**: never changes after assignment.
-- **Collision-free**: a `vault new` command locks `id-registry.yaml`
-  to allocate the next free `<track>-NNNN`, so two contributors can't
-  step on each other.
+- **Checked for clashes**: `vault new` takes the next number not used in
+  `id-registry.yaml` or by any question file. If two branches pick the same
+  number, run `vault renumber <path>` on the newer draft.
 - **Sortable**: `ls cloud/` lists questions in creation order.
 - **Carries the immutable axis (track)**, nothing else. Track is the
   only attribute that genuinely doesn't change.
@@ -117,16 +117,7 @@ IDs, which avoid encoding mutable content.
 
 ## Folder layout
 
-Questions live under `staffml/vault/questions/<track>/<id>.yaml`.
-
-There is a separate, deferred plan to add a second-level
-`<track>/<topic>/<id>.yaml` folder structure for filesystem-level
-discoverability (`ls cloud/kv-cache-management/` lists all KV-cache
-questions at once). That migration is purely additive — it changes
-folder paths but not IDs — so chain references and URLs survive.
-
-When that lands, this section will be updated. As of this revision,
-all questions live in the flat `<track>/` layout.
+Questions live under `staffml/vault/questions/<track>/<area>/<id>.yaml`.
 
 Question visuals are SVG assets named after the question ID:
 

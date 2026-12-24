@@ -6,7 +6,6 @@ import json
 import re
 import sqlite3
 import subprocess
-from datetime import UTC, datetime
 from pathlib import Path
 
 import typer
@@ -24,91 +23,12 @@ from vault_cli.release import (
 from vault_cli.release import (
     snapshot as snapshot_release,
 )
-from vault_cli.ship import LegPlan, ShipError, run_ship
-
-# Soumith R10-F-1: extracted helpers shared between `deploy_cmd` and
-# `ship_cmd`'s d1 leg. Previously ship bypassed deploy's R2-snapshot step
-# entirely; composition now goes through these helpers so snapshots are
-# taken whether the operator runs `vault deploy` directly or `vault ship`.
-
-def _d1_db_name(env: str) -> str:
-    return "staffml-vault" if env == "production" else "staffml-vault-staging"
-
-
-def _run_wrangler(
-    cmd: list[str],
-    cwd: Path,
-    *,
-    ok_on_stderr_contains: str | None = None,
-) -> str:
-    """Run a wrangler invocation; raise on non-zero unless the specific
-    benign stderr substring is present."""
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-    if r.returncode != 0:
-        if ok_on_stderr_contains and ok_on_stderr_contains in (r.stderr or ""):
-            return r.stdout
-        raise RuntimeError(f"{' '.join(cmd)} failed:\n{r.stderr or r.stdout}")
-    return r.stdout
-
-
-def _take_r2_snapshot(env: str, worker_dir: Path) -> str:
-    """Export D1 to a SQL dump and push to R2. Returns the snapshot timestamp."""
-    db_name = _d1_db_name(env)
-    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    export_target = Path(f"/tmp/vault-backup-{env}-{ts}.sql")
-    _run_wrangler(
-        ["pnpm", "exec", "wrangler", "d1", "export", db_name,
-         "--output", str(export_target)],
-        cwd=worker_dir,
-    )
-    _run_wrangler(
-        ["pnpm", "exec", "wrangler", "r2", "object", "put",
-         f"vault-backups/{env}/{ts}/vault.sql",
-         "--file", str(export_target)],
-        cwd=worker_dir,
-        ok_on_stderr_contains="bucket",
-    )
-    return ts
-
-
-def _apply_d1_migration(env: str, worker_dir: Path, migration_sql: Path) -> None:
-    _run_wrangler(
-        ["pnpm", "exec", "wrangler", "d1", "execute", _d1_db_name(env),
-         "--file", str(migration_sql)],
-        cwd=worker_dir,
-    )
-
-
-def _do_deploy(
-    version: str,
-    env: str,
-    release_dir: Path,
-    worker_dir: Path,
-    *,
-    skip_snapshot: bool = False,
-) -> dict:
-    """Take the R2 snapshot (unless skipped) then apply the migration.
-
-    Shared by `deploy_cmd` and `ship_cmd`. Returns metadata for journaling.
-    """
-    migration_sql = release_dir / "d1-migration.sql"
-    if not migration_sql.exists():
-        raise FileNotFoundError(
-            f"{migration_sql} missing; run `vault publish {version}` first"
-        )
-    result: dict = {"env": env, "d1_database": _d1_db_name(env)}
-    if not skip_snapshot:
-        ts = _take_r2_snapshot(env, worker_dir)
-        result["snapshot_ts"] = ts
-    _apply_d1_migration(env, worker_dir, migration_sql)
-    return result
 
 
 def _ensure_tag(version: str) -> str:
     """Create v<version> tag if missing; return status.
 
-    Soumith R10-F-3: shared between `tag_cmd` and `ship_cmd.paper_forward`
-    so the skip-if-exists logic doesn't drift between two implementations.
+    Skips a tag that already exists.
     """
     existing = subprocess.run(
         ["git", "rev-parse", "--verify", f"refs/tags/v{version}"],
@@ -124,7 +44,7 @@ def _ensure_tag(version: str) -> str:
         raise RuntimeError(f"git tag failed: {r.stderr}")
     return "created"
 
-# Chip R4-L-1: version-string validator. Enforced at entry of every command
+# Version-string validator. Enforced at entry of every command
 # that accepts a ``version`` argument so maintainer typos (e.g., ``1..0``,
 # ``HEAD``) don't cascade into weird on-disk layouts or git-tag names.
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?$")
@@ -170,7 +90,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Emit forward + inverse SQL migrations between two releases."""
         prev = releases_dir / from_version / "vault.db"
-        # Chip R4-M-2: cleaned up dead-code pending-path band-aid.
+        # Cleaned up dead-code pending-path band-aid.
         new = releases_dir / f".pending-{to_version}" / "vault.db"
         # Fall back: new release might already be at final path (re-emitting).
         if not new.exists():
@@ -201,7 +121,7 @@ def register(app: typer.Typer) -> None:
         """Emit LaTeX macros + corpus_stats.json from the release vault.db.
 
         Replaces paper/scripts/generate_macros.py — reads vault.db via SQL so
-        paper and site agree by construction (fixes H-21). Emits BOTH the new
+        paper and site agree by construction. Emits BOTH the new
         \\staffml* namespace and the legacy \\num* namespace the existing
         paper.tex uses so the paper keeps compiling without edits.
         """
@@ -480,7 +400,7 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """git-commit release artifacts and create a v<version> tag.
 
-        Gemini R5-M-1: raises on git failures instead of swallowing. Previously
+        Raises on git failures instead of swallowing. Previously
         check=False masked "tag already exists", "nothing to commit", merge
         conflicts — operator saw green output while the release was broken.
         """
@@ -580,253 +500,6 @@ def register(app: typer.Typer) -> None:
         if sign:
             console.print("[dim]--sign: minisign integration is Phase 7 polish; skipped.[/dim]")
 
-    @app.command("deploy")
-    def deploy_cmd(
-        version: str = typer.Argument(..., callback=lambda v: (_validate_version(v) or v)),
-        env: str = typer.Option(..., "--env", help="staging | production"),
-        releases_dir: Path = typer.Option(Path("staffml/vault/releases"), "--releases-dir"),
-        worker_dir: Path = typer.Option(Path("staffml/vault-worker"), "--worker-dir"),
-        skip_snapshot: bool = typer.Option(
-            False, "--skip-snapshot",
-            help="Skip pre-deploy R2 snapshot. Only for dev/test — production "
-                 "requires the snapshot per §6.3.",
-        ),
-    ) -> None:
-        """Deploy a release to D1 with synchronous pre-deploy R2 snapshot.
-
-        Dean R8-M-3 + Soumith R10-F-1: this primitive + `_do_deploy()`
-        helper is now shared with `vault ship`'s d1 leg. §6.2's "default
-        rollback = snapshot restore — always works" depends on this
-        having taken a real R2 backup; ship now uses the same code path
-        so the snapshot is guaranteed.
-
-        Requires: authenticated `wrangler` with r2:write on the backup bucket
-        and d1:execute on the target database.
-        """
-        release_dir = releases_dir / version
-        try:
-            if not skip_snapshot:
-                console.print(f"[cyan]1/2[/cyan] pre-deploy R2 snapshot → vault-backups/{env}/")
-            else:
-                console.print("[yellow]--skip-snapshot[/yellow]: no R2 backup will be taken")
-            console.print(f"[cyan]2/2[/cyan] apply migration to D1 {_d1_db_name(env)}")
-            result = _do_deploy(version, env, release_dir, worker_dir, skip_snapshot=skip_snapshot)
-        except FileNotFoundError as exc:
-            console.print(f"[red]error[/red]: {exc}")
-            raise typer.Exit(code=ExitCode.IO_ERROR) from exc
-        except RuntimeError as exc:
-            console.print(f"[red]deploy failed[/red]: {exc}")
-            raise typer.Exit(code=ExitCode.NETWORK_ERROR) from exc
-        if "snapshot_ts" in result:
-            console.print(f"[dim]  snapshot: r2://vault-backups/{env}/{result['snapshot_ts']}/vault.sql[/dim]")
-        console.print(f"[green]deployed[/green] {version} → {env}")
-
-    @app.command("rollback")
-    def rollback_cmd(
-        version: str = typer.Argument(..., callback=lambda v: (_validate_version(v) or v),
-                                       help="Release version to roll BACK TO."),
-        env: str = typer.Option(..., "--env", help="staging | production"),
-        method: str = typer.Option(
-            "snapshot", "--method",
-            help="snapshot (restore R2 backup — primary path §6.2) | sql (apply d1-rollback.sql — debug)",
-        ),
-        releases_dir: Path = typer.Option(Path("staffml/vault/releases"), "--releases-dir"),
-        worker_dir: Path = typer.Option(Path("staffml/vault-worker"), "--worker-dir"),
-        snapshot_ts: str | None = typer.Option(
-            None, "--snapshot-ts",
-            help="R2 snapshot timestamp to restore (format: YYYYMMDDTHHMMSSZ). "
-                 "If omitted, lists available snapshots and exits.",
-        ),
-    ) -> None:
-        """Roll back a release. Default method: R2 snapshot restore.
-
-        Dean R8-M-3 closure: this is the §6.2 primary-rollback path. `--method sql`
-        falls back to the inverse migration for targeted repairs.
-        """
-        import subprocess
-        db_name = "staffml-vault" if env == "production" else "staffml-vault-staging"
-
-        def _run(cmd: list[str], cwd: Path | None = None) -> str:
-            r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-            if r.returncode != 0:
-                console.print(f"[red]{' '.join(cmd)}[/red]\n{r.stderr}")
-                raise typer.Exit(code=ExitCode.NETWORK_ERROR)
-            return r.stdout
-
-        if method == "snapshot":
-            if not snapshot_ts:
-                console.print(
-                    f"[yellow]--snapshot-ts required[/yellow]. Available snapshots under "
-                    f"r2://vault-backups/{env}/ :"
-                )
-                out = _run(
-                    ["pnpm", "exec", "wrangler", "r2", "object", "list",
-                     f"vault-backups/{env}/"],
-                    cwd=worker_dir,
-                )
-                console.print(out)
-                raise typer.Exit(code=ExitCode.USAGE_ERROR)
-            # Fetch snapshot from R2 and replay into D1.
-            local = Path(f"/tmp/vault-rollback-{env}-{snapshot_ts}.sql")
-            console.print(f"[cyan]1/2[/cyan] fetch r2://vault-backups/{env}/{snapshot_ts}/vault.sql")
-            _run(
-                ["pnpm", "exec", "wrangler", "r2", "object", "get",
-                 f"vault-backups/{env}/{snapshot_ts}/vault.sql",
-                 "--file", str(local)],
-                cwd=worker_dir,
-            )
-            console.print(f"[cyan]2/2[/cyan] replay snapshot → {db_name}")
-            _run(
-                ["pnpm", "exec", "wrangler", "d1", "execute", db_name,
-                 "--file", str(local)],
-                cwd=worker_dir,
-            )
-            console.print(f"[green]rolled back[/green] {env} to snapshot {snapshot_ts}")
-            return
-
-        if method == "sql":
-            rollback_sql = releases_dir / version / "d1-rollback.sql"
-            if not rollback_sql.exists():
-                console.print(f"[red]error[/red]: {rollback_sql} missing")
-                raise typer.Exit(code=ExitCode.IO_ERROR)
-            _run(
-                ["pnpm", "exec", "wrangler", "d1", "execute", db_name,
-                 "--file", str(rollback_sql)],
-                cwd=worker_dir,
-            )
-            console.print(f"[green]rolled back[/green] via inverse SQL for {version} on {env}")
-            return
-
-        console.print(f"[red]unknown --method[/red]: {method!r} (must be 'snapshot' or 'sql')")
-        raise typer.Exit(code=ExitCode.USAGE_ERROR)
-
-    @app.command("ship")
-    def ship_cmd(
-        version: str = typer.Argument(...),
-        env: str = typer.Option(..., "--env", help="staging | production"),
-        releases_dir: Path = typer.Option(Path("staffml/vault/releases"), "--releases-dir"),
-        worker_dir: Path = typer.Option(
-            Path("staffml/vault-worker"), "--worker-dir",
-            help="Path to the vault-worker directory for wrangler invocations.",
-        ),
-        site_dir: Path = typer.Option(
-            Path("staffml/app"), "--site-dir",
-            help="Path to the Next.js site for deploy invocations.",
-        ),
-        resume: bool = typer.Option(False, "--resume"),
-        dry_run: bool = typer.Option(False, "--dry-run"),
-        skip_legs: str = typer.Option(
-            "", "--skip-legs",
-            help="Comma-separated leg names to skip (e.g., 'paper' to ship without git tag).",
-        ),
-    ) -> None:
-        """Atomic three-surface release: D1 → Next.js → paper-tag.
-
-        Ordering is load-bearing per §6.1.1: D1 first (rollback-cheap via R2
-        snapshot), Next.js second (rollback-cheap via `wrangler pages rollback`),
-        paper-tag LAST (remote-durable; never force-pushed; rollback = manual
-        forward-fix release).
-        """
-        import subprocess
-
-        release_dir = releases_dir / version
-        if not release_dir.exists():
-            console.print(f"[red]error[/red]: release {version} not found — run `vault publish {version}` first")
-            raise typer.Exit(code=ExitCode.IO_ERROR)
-        journal = release_dir / ".ship-journal.json"
-        skip = {s.strip() for s in skip_legs.split(",") if s.strip()}
-        d1_env_name = _d1_db_name(env)
-
-        def _run(cmd: list[str], cwd: Path | None = None) -> str:
-            result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-            if result.returncode != 0:
-                raise RuntimeError(f"command failed ({result.returncode}): {' '.join(cmd)}\n{result.stderr}")
-            return result.stdout
-
-        def d1_forward() -> dict:
-            # Soumith R10-F-1: ship's d1 leg now goes through _do_deploy so
-            # the R2 snapshot is taken as part of shipping. Previously ship
-            # bypassed the snapshot, which nulled §6.2's "default rollback
-            # = snapshot restore" contract.
-            console.print(f"[cyan]leg 1/3[/cyan] D1 deploy (with R2 snapshot) → {d1_env_name}")
-            return _do_deploy(version, env, release_dir, worker_dir, skip_snapshot=False)
-
-        def d1_rollback() -> dict:
-            console.print("[yellow]rollback[/yellow] D1 via rollback SQL")
-            rollback_sql = release_dir / "d1-rollback.sql"
-            if rollback_sql.exists():
-                _run(
-                    ["pnpm", "exec", "wrangler", "d1", "execute", d1_env_name,
-                     "--file", str(rollback_sql)],
-                    cwd=worker_dir,
-                )
-            else:
-                console.print(
-                    "[yellow]no d1-rollback.sql — use `vault rollback <prev> --method snapshot` "
-                    "for primary path[/yellow]"
-                )
-            return {"method": "sql-rollback"}
-
-        def nextjs_forward() -> dict:
-            console.print(f"[cyan]leg 2/3[/cyan] Next.js deploy (env={env})")
-            # Cloudflare Pages deploy via pnpm script (assumes package.json has
-            # 'deploy:staging' / 'deploy:production' wrangler-pages targets).
-            _run(
-                ["pnpm", "run", f"deploy:{env}"],
-                cwd=site_dir,
-            )
-            return {"env": env, "deployer": "cf-pages"}
-
-        def nextjs_rollback() -> dict:
-            console.print("[yellow]rollback[/yellow] Next.js via `wrangler pages rollback`")
-            # Fire-and-report; operator may need to pick a specific deploy id.
-            try:
-                _run(
-                    ["pnpm", "exec", "wrangler", "pages", "deployment", "list",
-                     "--project-name", "staffml"],
-                    cwd=site_dir,
-                )
-            except Exception as exc:  # noqa: BLE001
-                console.print(f"[yellow]pages list failed: {exc}[/yellow]")
-            return {"method": "pages-rollback"}
-
-        def paper_forward() -> dict:
-            # Soumith R10-F-3: use the shared _ensure_tag helper so this
-            # doesn't drift vs tag_cmd's implementation.
-            console.print(f"[cyan]leg 3/3[/cyan] paper-tag push (v{version})")
-            status = _ensure_tag(version)
-            # Push whatever tag now exists (newly created or pre-existing).
-            remote = subprocess.run(
-                ["git", "ls-remote", "--tags", "origin", f"v{version}"],
-                capture_output=True, text=True, check=False,
-            )
-            if remote.stdout.strip():
-                return {"tag": f"v{version}", "status": f"{status}-already-pushed"}
-            _run(["git", "push", "origin", f"v{version}"])
-            return {"tag": f"v{version}", "status": f"{status}-and-pushed"}
-
-        all_legs = [
-            LegPlan(name="d1",     forward=d1_forward,     rollback=d1_rollback),
-            LegPlan(name="nextjs", forward=nextjs_forward, rollback=nextjs_rollback),
-            LegPlan(name="paper",  forward=paper_forward,  rollback=None),
-        ]
-        legs = [leg for leg in all_legs if leg.name not in skip]
-
-        if dry_run:
-            console.print("[dim]dry-run — would run[/dim]:")
-            for leg in legs:
-                console.print(f"  - {leg.name} (rollback: {'auto' if leg.rollback else 'manual-only'})")
-            return
-
-        try:
-            j = run_ship(
-                version=version, env=env, journal_path=journal, legs=legs, resume=resume,
-            )
-            console.print(f"[green]shipped[/green] {version} to {env} (outcome={j.outcome.value if j.outcome else 'unknown'})")
-        except ShipError as exc:
-            console.print(f"[red]ship failed[/red]: {exc}")
-            raise typer.Exit(code=ExitCode.NETWORK_ERROR) from exc
-
     @app.command("verify")
     def verify_cmd(
         version: str = typer.Argument(..., callback=lambda v: (_validate_version(v) or v)),
@@ -842,7 +515,7 @@ def register(app: typer.Typer) -> None:
             "--git-ref",
             help="Reconstruct YAML source from this git ref (e.g., 'v1.0.0') for "
                  "historical releases. Default: auto-pick 'v<version>' if it exists, "
-                 "else HEAD. (Dean R3-NC-2: C-3 academic-citability requires that "
+                 "else HEAD. (Academic citability requires that "
                  "verifying a released version reconstructs from THAT version's source, "
                  "not HEAD.)",
         ),

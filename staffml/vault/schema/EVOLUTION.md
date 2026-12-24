@@ -2,8 +2,6 @@
 
 > **Purpose**: Rules for evolving the per-question schema (`schema_version`) and the
 > canonicalization function used to compute `content_hash` / `release_hash`.
-> **Referenced from**: ARCHITECTURE.md §3.3 (schema_version), §3.5 (content-hash
-> canonicalization), §13 ("Version skew"), §14 (Phase 0 deliverables), H-1 in REVIEWS.md.
 > **Status**: v1 — Phase 0 deliverable.
 
 ---
@@ -124,12 +122,12 @@ This rule prevents the "nobody knows which version to write" failure mode.
 
 Separate from `schema_version`: the **canonicalization** version
 (`CANON_VERSION` in `vault_cli/hashing.py`) versions the algorithm used to
-compute `content_hash` / `release_hash` per ARCHITECTURE.md §3.5.
+compute `content_hash` / `release_hash`.
 
 Bumps happen when the hashing rules themselves change — Unicode normalization
 form, whitelist, sort-key recursion depth, encoding. These are extremely rare.
 
-- `__canon_version__` is a Merkle leaf in `release_hash` (§3.5), so two releases
+- `__canon_version__` is a Merkle leaf in `release_hash`, so two releases
   hashed under different canon versions produce different `release_hash` by
   construction.
 - Verifying an old release requires running the canon version that released it.
@@ -166,7 +164,7 @@ Future bumps will append a subsection here:
 - **D1 schema migrations**: separate from per-question schema; those are in
   `vault-worker/migrations/` and follow Wrangler's own conventions.
 
-Each of the above has its own rules, covered in ARCHITECTURE.md §3 and §10.
+Each of the above has its own rules.
 
 ## 9. Owners & review
 

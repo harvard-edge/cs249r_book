@@ -125,5 +125,5 @@ see above.
 - **Worker source of truth:** `staffml/app/worker/`. Deploy
   notes in [`WORKER_DEPLOY.md`](WORKER_DEPLOY.md).
 - **Vault CLI documentation:** [`../vault-cli/README.md`](../vault-cli/README.md).
-- **Architecture:** [`../vault/ARCHITECTURE.md`](../vault/ARCHITECTURE.md).
+- **Architecture:** [`../ARCHITECTURE.md`](../ARCHITECTURE.md).
 - **Contribution policy + CLA:** [`CONTRIBUTING.md`](CONTRIBUTING.md).

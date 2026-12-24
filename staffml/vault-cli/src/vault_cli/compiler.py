@@ -5,7 +5,7 @@ Produces ``vault.db`` as a build artifact. Consumed by:
 - D1 migration emitter (SQL → UPSERT deltas),
 - ``vault serve`` via Datasette for ad-hoc exploration.
 
-The SQLite file is never hashed directly (ARCHITECTURE.md §3.5 — not
+The SQLite file is never hashed directly (it is not
 byte-reproducible). ``release_hash`` is computed over YAML inputs.
 """
 
@@ -349,7 +349,7 @@ def build(
             policy_hash=policy_hash,
         )
 
-        # Gemini R5-C-3 + Chip R7-H-2: schema_fingerprint is computed over
+        # schema_fingerprint is computed over
         # USER-AUTHORED DDL only. Previously hashed all of sqlite_master
         # including FTS5 auto-generated shadow tables (questions_fts_data,
         # _idx, _docsize, _content, _config) whose DDL text varies across

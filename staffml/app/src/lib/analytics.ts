@@ -42,7 +42,7 @@ export type AnalyticsEvent =
   | { type: 'page_view'; page: string }
   | { type: 'search_query'; query: string; topicResults: number; questionResults: number }
   // Chain discoverability — Phase-5 single-intervention CTR gate
-  // (ARCHITECTURE.md §8: promote multi-intervention only if shown→clicked > 15%).
+  // (promote multi-intervention only if shown→clicked > 15%).
   | { type: 'chain_badge_shown'; chainId: string; position: number; total: number }
   | { type: 'chain_badge_clicked'; chainId: string; position: number; total: number }
   // Star gate

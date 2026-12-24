@@ -82,7 +82,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   tag.setAttribute('fill',cols[idx]);
   tag.textContent=['Proposal ≠ execution','Authorized → Phase 4 → Phase 5','Rejected: Phase 4 untouched','Next turn · Rejection in context','Paused in Wait (resumable)','Case A · Repair accepted','Case B · Repair unresolved'][idx];
   readout.textContent=readouts[idx];
-  invariant.textContent='Responsibility boundary: only Phase 3 authorizes Phase 4 side effects, and only Phase 5 external evidence can justify Phase 6 acceptance.';
+  invariant.textContent='Tool execution in phase 4 requires runtime authorization in phase 3. The runtime records evidence in phase 5. In phase 6, it can accept the repair only if evidence independent of the model’s report meets the contract.';
   root.dataset.values=JSON.stringify({step:idx,phase_count:6,tool_touched:idx===1});
  }
 
@@ -90,7 +90,7 @@ window.MLSysFigureLessons["original-v3-ch01-execution-lifecycle"]=async(root,con
   root,outer:context.outer,layout:'compact',
   title:"Why can a model proposal never execute or self-certify without runtime gates?",
   intro:"Follow the runtime from proposal to authorization, then compare how the same repair can end with a passing test or an unresolved timeout.",
-  scope:"Six-phase agent turn responsibility model: Runtime (phases 1, 3, 5, 6), Model (phase 2 proposal only), and Tool (phase 4 authorized execution), plus exception arcs for rejected calls, approval/background waits, next-turn loops, and unresolved stops.",
+  scope:"Each numbered box names a phase and the component responsible for it. The order shows dependencies between decisions without prescribing a schedule. The runtime handles phases 1, 3, 5, and 6. The model proposes a call in phase 2, and the tool executes it in phase 4 only with authorization.",
   steps,
   render(i,{stage,details}){if(!canvas.isConnected)stage.append(canvas);if(details&&!readout.isConnected)details.append(readout,invariant);root.dataset.sceneStep=String(i);paint(i,i,1);},
   transition({from,to,onFrame}){if(to!==from+1)return;onFrame(p=>{root.dataset.animationProgress=String(p);paint(from,to,p);});}
