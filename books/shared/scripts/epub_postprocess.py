@@ -5,11 +5,13 @@ Extracts EPUB, fixes cross-references, and re-packages it.
 Works on Windows, macOS, and Linux.
 """
 
+import html
 import re
 import sys
 import shutil
 import tempfile
 import zipfile
+from datetime import date
 from pathlib import Path
 
 
@@ -22,6 +24,7 @@ from resolve_cross_references import (
 )
 from verify_rendered_xrefs import scan_build_dir, _format_report
 from fix_figure_alts import repair_figure_alts
+import write_edition
 
 
 # Matches C0 control chars that are illegal in XML 1.0 attribute values.
@@ -396,6 +399,46 @@ def declare_nav_mathml_property(temp_dir):
     return 0
 
 
+def add_version(temp_dir, epub_name):
+    """Put the version under the title, in the same words the PDF uses.
+
+    Also records it in the book's details (schema:version in content.opf).
+    Raises if the title page has changed shape, so that a release cannot go
+    out without its version.
+    """
+    volume = re.search(r"Vol([1-4])", epub_name)
+    if not volume:
+        print(f"      ⚠️ No version added: {epub_name} does not name a volume")
+        return None
+    vol = int(volume.group(1))
+    version = write_edition.requested(vol)
+    built = write_edition.built_on(date.today(), write_edition.commit())
+    notice = write_edition.draft_notice(version)
+
+    lines = [
+        f'<p class="edition"><strong>{html.escape(version)}</strong><br />Built {html.escape(built)}<br />'
+        f'<a href="https://mlsysbook.ai/vol{vol}/">mlsysbook.ai/vol{vol}</a></p>'
+    ]
+    if notice:
+        lines.append(f'<p class="edition"><strong>{html.escape(notice)}</strong></p>')
+    lines.append('<p class="edition">Shared under the Creative Commons CC BY-NC-ND 4.0 license.</p>')
+
+    # The build date replaces Quarto's own date line, which would repeat it.
+    title_page = temp_dir / "EPUB" / "text" / "title_page.xhtml"
+    page, found = re.subn(r'<p class="date">[^<]*</p>', lambda _: "\n  ".join(lines),
+                          title_page.read_text(encoding="utf-8"), count=1)
+    if not found:
+        raise ValueError("title_page.xhtml has no date line to put the version in")
+    title_page.write_text(page, encoding="utf-8")
+
+    opf_path = temp_dir / "EPUB" / "content.opf"
+    opf = opf_path.read_text(encoding="utf-8")
+    meta = f'<meta property="schema:version">{html.escape(version)}</meta>'
+    opf_path.write_text(opf.replace("</metadata>", f"  {meta}\n  </metadata>", 1), encoding="utf-8")
+    print(f"      ✅ EPUB edition: Volume {vol}, {version}")
+    return version
+
+
 def repackage_epub(temp_dir, output_path):
     """Re-package EPUB from temporary directory."""
     print("   Re-packaging EPUB...")
@@ -486,6 +529,8 @@ def main():
         # Keep the OPF nav item's mathml property aligned with nav.xhtml
         # content (EPUBCheck OPF-014 when missing, OPF-015 when stale).
         declare_nav_mathml_property(temp_dir)
+
+        add_version(temp_dir, epub_abs.name)
 
         # Create a temporary output file
         fixed_epub = temp_dir / "fixed.epub"
