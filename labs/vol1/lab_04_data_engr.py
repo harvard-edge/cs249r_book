@@ -842,7 +842,7 @@ def _(
                     mo.md(
                         f"**Your prediction:** {b_prediction.value}. The selected run has **{result['overlapping_entity_count']} overlapping keys** and sees **{result['preprocessing_test_records_seen']} test records** during preprocessing."
                     ),
-                    kind="danger" if result["key_leakage_fraction"] else "success",
+                    kind="danger" if result["key_leakage_fraction"] or result["preprocessing_test_records_seen"] else "success",
                 ),
                 b_capture,
                 saved("B"),

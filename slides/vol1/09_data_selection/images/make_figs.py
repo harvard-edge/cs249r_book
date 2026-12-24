@@ -198,7 +198,7 @@ def dedup_hours():
 
 def coverage():
     fl = 150.0
-    rows = [('Rare examples in the 1M pool', 1000.0, 'neutral', '1,000'), ('Kept when the coreset ignores class', 100.0, 'danger', 'about 100'), ('Kept with the floor reserved first', fl, 'data', '150')]
+    rows = [('Rare examples in the 1M pool', 1000.0, 'neutral', '1,000'), ('Expected in a random tenth', 100.0, 'danger', 'about 100'), ('Kept with the floor reserved first', fl, 'data', '150')]
     for k in (1, 2, 3):
         fig, ax = plt.subplots(figsize=(5.8, 2.1))
         for i, (lab, amount, ck, txt) in enumerate(rows):

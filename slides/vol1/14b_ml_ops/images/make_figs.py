@@ -527,7 +527,7 @@ for k in (1, 2, 3):
         p.append(text(740, 199 + j * 36, s_, 28, C['text']))
     p.append(text(450, 34, 'A drift alert adds evidence to the left pan.', 27, C['neutral']))
     if k >= 2:
-        p.append(text(450, 362, 'Run only if value > cost, and fresh validation data exist', 29, C['text'], 'bold'))
+        p.append(text(450, 362, 'Run only if value > cost, diagnosis says retrain, and data are fresh', 26, C['text'], 'bold'))
     if k >= 3:
         p.append(text(450, 412, 'Policies: scheduled, triggered, or continuous', 27, C['neutral']))
     save_svg(p, f'gate_step{k}.svg')
@@ -673,7 +673,7 @@ for k in (1, 2, 3):
     p = svg_open(900, 470)
     W, H = (270, 92)
     xs = [10, 315, 620]
-    row1 = [('Alert', 'click-through −12%', 'danger', 'danger_l'), ('Replay exact inputs', '45 min against 12', 'memory', 'memory_l'), ('Restore transform', 'and cache namespace', 'data', 'data_l')]
+    row1 = [('Alert', 'click-through −12%', 'danger', 'danger_l'), ('Replay exact inputs', 'elapsed or active time', 'memory', 'memory_l'), ('Restore transform', 'and cache namespace', 'data', 'data_l')]
     row2 = [('Verify on replay', 'values agree again', 'data', 'data_l'), ('Bounded canary', 'then full traffic', 'data', 'data_l'), ('Mature outcomes', 'confirm, days later', 'neutral', 'neutral_l')]
     shown1 = 2 if k == 1 else 3
     for i in range(shown1):
