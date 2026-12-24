@@ -1859,7 +1859,7 @@ export const CHAPTER_TAXONOMY_INDEX = attachLookupHelpers({
   "vol2/04_data_storage": {
     "slug": "vol2/04_data_storage",
     "volume": "vol2",
-    "title": "Data Storage",
+    "title": "Storage Systems",
     "primaryGroup": "S",
     "groups": [
       "F",

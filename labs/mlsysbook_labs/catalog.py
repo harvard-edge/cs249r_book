@@ -177,7 +177,7 @@ LAB_CATALOG: dict[str, LabMetadata] = {
         title="The Data Pipeline Wall",
         volume="Volume II",
         chapter="Chapter 4",
-        book_anchor="Volume II, Chapter 4: Data Storage",
+        book_anchor="Volume II, Chapter 4: Storage Systems",
         updated_at="2026-09-15",
     ),
     "vol2/lab_05_collective_communication.py": LabMetadata(

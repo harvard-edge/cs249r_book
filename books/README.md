@@ -185,7 +185,7 @@ The four volumes study progressively larger units of analysis, from one model to
     <tr>
       <td><b>Fleet Foundations</b></td>
       <td>Cluster infrastructure</td>
-      <td>Introduction (01), Compute Infrastructure (02), Network Fabrics (03), Data Storage (04)</td>
+      <td>Introduction (01), Compute Infrastructure (02), Network Fabrics (03), Storage Systems (04)</td>
     </tr>
     <tr>
       <td><b>Distributed ML</b></td>
