@@ -64,10 +64,16 @@ def test_physics_memory_bandwidth(node):
     bw_gbs = node.memory.bandwidth.m_as("GB/s")
     assert bw_gbs > 0, f"{node.name} has zero memory bandwidth."
     
-    # Check for accidental TB/s vs GB/s typos
-    if "Cloud" in node.__class__.__module__ or "Cloud" in str(node):
-        # A cloud GPU should generally have > 100 GB/s bandwidth
-        assert bw_gbs > 100 or node.name == "Google TPU v1", f"{node.name} has suspiciously low bandwidth for cloud: {bw_gbs} GB/s"
+
+# Cloud entries that really are this slow: the first TPU used DDR3, and two are CPU hosts.
+SLOW_CLOUD_MEMORY = {"Google TPU v1", *(n.name for n in (Hardware.Cloud.IntelSGX, Hardware.Cloud.ReferenceCPU))}
+
+
+@pytest.mark.parametrize("node", list(Hardware.Cloud.list()), ids=lambda n: n.name)
+def test_cloud_memory_is_faster_than_100_gb_per_s(node):
+    """Catch a bandwidth typed in GB/s where TB/s was meant."""
+    if node.name not in SLOW_CLOUD_MEMORY:
+        assert node.memory.bandwidth.m_as("GB/s") > 100
 
 @pytest.mark.parametrize("node", get_all_hardware(), ids=lambda n: n.name)
 def test_physics_peak_flops(node):
