@@ -489,7 +489,9 @@ class ScalingModel(ForwardModel):
 
         Notes
         -----
-        Equation: C = k P D, where k is the registered compute coefficient.
+        Equation: C = k P D. The coefficient k counts FLOPs per parameter per token.
+        A dense layer multiplies and accumulates in the forward pass. Backpropagation
+        does comparable work for each of the weight and input gradients.
         With D = r P, P = sqrt(C / (k r)); when P is fixed, D = C / (k P).
         A time input becomes C = duration * reference_peak * reference_MFU.
 
@@ -580,11 +582,10 @@ class TrainingRunModel(ForwardModel):
         fleet : Fleet
             Accelerator count and per-device peak compute at the chosen precision.
         local_efficiency : float
-            Positive dimensionless fraction of local peak throughput, usually
-            at most one. It acts before cluster scaling losses.
+            Positive fraction of local peak before cluster losses, at most one.
         scaling_efficiency : float
             Positive fraction of compute throughput retained after communication
-            and pipeline effects, usually at most one.
+            and pipeline effects, at most one.
         overheads : dict
             Ordered mapping from stage name to nonnegative fractional time
             overhead. Each fraction applies to the preceding subtotal.
@@ -712,7 +713,9 @@ class TrainingStateModel(ForwardModel):
         -------
         TrainingStateResult
             Full and per-device state components in GB, including TP-only,
-            offloaded, and moments-sharded comparisons. These totals do not imply
+            offloaded, and moments-sharded comparisons. Offloading moves master weights
+            and Adam moments off device but retains gradients and activations.
+            These totals do not imply
             device feasibility because no capacity is supplied.
 
         See Also

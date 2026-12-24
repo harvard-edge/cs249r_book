@@ -61,7 +61,8 @@ def decode_step(
 
     Notes
     -----
-    Equation: T = max(F / (eta * peak), (W + KV) / BW) + T_layer.
+    Equation: T = max(F / (eta * peak), (W + KV) / BW) + layers * layer_overhead_ms.
+    Express both roofline terms in milliseconds before adding the overhead.
     F adds linear work and both attention products over the supplied context.
     The layer tax defaults to zero, a lower bound even for graph-captured execution.
 

@@ -502,8 +502,7 @@ WAREHOUSE_AMR = _est(
         "stopping budget adopts; it is not measured. It is checked against the traction, "
         "drive-torque, and tip-over ceilings by calc_braking_limits with the machine's "
         "sourced hub-motor drive (ZLTECH_ZLLG10ASM800); the tip-over ceiling needs a "
-        "measured center of gravity. (2026-09-28, M6: previously attributed to a "
-        "'Chapter 4 watchdog model', which is not its origin.)"
+        "measured center of gravity."
     ),
     verified="2026-09-28",
 )
@@ -511,7 +510,7 @@ WAREHOUSE_AMR = _est(
 HEAVY_AMR = _est(
     "prov:heavy-amr-250kg",
     "Representative heavy industrial logistics AMR class profile (250 kg mass)",
-    notes="250 kg mass, 1.8 m/s cruise velocity, 2.0 m/s^2 braking deceleration (Chapter 1 model).",
+    notes="250 kg mass, 1.8 m/s cruise velocity, 2.0 m/s^2 braking deceleration.",
     verified="2026-09-18",
 )
 
@@ -556,7 +555,7 @@ WAREHOUSE_MOBILE_MANIPULATOR = _est(
         "a design choice; the 70 W permission-path load and the 30-80 ms spring-brake "
         "engage window are illustrative. The permission loads are assumed to share the "
         "18.0 V regulator dropout."
-        " Drive bus and drivetrain (2026-09-28, M6): the wheel drives, arm drives, and a "
+        " Drive bus and drivetrain: the wheel drives, arm drives, and a "
         "48-to-24 V converter share a 48 V-class drive bus whose pack envelope "
         "(54 / 47.7 / 42 V) comes from MIR250_BATTERY; the converter's 33 V lockout, "
         "67.2 V input maximum, and 91 percent efficiency come from MEANWELL_DDR240; the "
@@ -565,7 +564,7 @@ WAREHOUSE_MOBILE_MANIPULATOR = _est(
         "ZLTECH_ZLLG10ASM800 hub motors with the current limit chosen at the motor's "
         "25 A peak. Loaded center-of-gravity height, its distance to the leading support, "
         "and the driven wheels' load share need source (corner-scale or tilt measurement)."
-        " The 24 V control-rail fields remain for chapters that still model a 24 V "
+        " The 24 V control-rail fields describe a 24 V "
         "shared rail; in the 48 V architecture they describe the permission-rail store "
         "(charged to 21.5 V, discharging to the 18 V regulator dropout)."
     ),
@@ -728,7 +727,7 @@ UNITREE_H1_HUMANOID = _est(
     notes=(
         "Verified: about 47 kg, 3.3 m/s moving speed, 360 N*m maximum joint "
         "torque (knee), M107 joint motors. The page lists 5 degrees of freedom "
-        "per leg and 4 per arm, 18 in total (stored value corrected from 19 on 2026-09-29). Standard compute "
+        "per leg and 4 per arm, 18 in total. Standard compute "
         "is an Intel Core i5 plus Core i7 with Orin NX optional, not the stored "
         "Jetson AGX Orin. Unsourced MLSysIM estimates: 30 kg payload_capacity "
         "(no H1 payload is listed), 1000 Hz control_frequency, 800 W "
@@ -781,7 +780,7 @@ SONY_IMX477 = _ds(
     "Sony IMX477 Diagonal 7.857 mm (Type 1/2.3) 12.3MP CMOS Image Sensor Datasheet",
     "https://www.sony-semicon.com/files/62/pdf/p-13_IMX477-AACK_Flyer.pdf",
     verified="2026-09-18",
-    notes="Full-resolution 4056x3040 at 60 fps uses the flyer-supported four-lane, 10-bit CSI-2 mode (up to 2.1 Gbps/lane); chapter pipeline stage delays beyond exposure/readout are illustrative assumptions.",
+    notes="Full-resolution 4056x3040 at 60 fps uses the flyer-supported four-lane, 10-bit CSI-2 mode (up to 2.1 Gbps/lane). Pipeline stage delays beyond exposure/readout are illustrative assumptions.",
 )
 
 SONY_IMX296 = _ds(
@@ -1005,7 +1004,7 @@ OPEN_X_EMBODIMENT_DATASET = _lit(
     "Open X-Embodiment Collaboration et al. (2023), Open X-Embodiment: Robotic Learning Datasets and RT-X Models",
     url="https://arxiv.org/abs/2310.08864",
     verified="2026-09-18",
-    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes; a chapter that needs the exact composition reads its Tier 2 CSV.",
+    notes="The paper reports 1M+ real robot trajectories across 22 embodiments and 527 skills; episodes stores that rounded lower bound. The release overview sheet (v1.0) lists 1,372,481 physical episodes. For the exact composition, see the Tier 2 CSV.",
 )
 
 DROID_DATASET = _lit(
@@ -1021,7 +1020,7 @@ BRIDGE_DATA_V2_DATASET = _lit(
     "Walke et al. (2023), BridgeData V2: A Dataset for Robot Learning at Scale, CoRL 2023",
     url="https://arxiv.org/abs/2308.12952",
     verified="2026-12-17",
-    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3). Title and arXiv id corrected 2026-12-17.",
+    notes="60,096 trajectories across 24 environments with a WidowX 250 (Abstract and Sec. 3).",
 )
 
 ALOHA_BIMANUAL_DATASET = _lit(
@@ -1269,14 +1268,14 @@ POPE_INFERENCE = _lit(
 GPT2_TRAINING_COST_EST = _est(
     "prov:gpt2-training-cost-estimate",
     "Community estimate of GPT-2 (1.5B) cloud training cost in 2019 (~$50K)",
-    notes="Order-of-magnitude anchor for the training-vs-inference cost asymmetry; OpenAI did not disclose a figure. (Added 2026-06-07 when the cost moved out of a chapter-local literal.)",
+    notes="Order-of-magnitude anchor for the training-vs-inference cost asymmetry; OpenAI did not disclose a figure.",
 )
 
 GPT4_TRAINING_COST_EST = _est(
     "prov:gpt4-training-cost-estimate",
     "Industry-reported nine-figure estimate for GPT-4-class training (Altman: 'more than $100 million', Wired, 2023)",
     url="https://www.wired.com/story/openai-ceo-sam-altman-the-age-of-giant-ai-models-is-already-over/",
-    notes="Pedagogical anchor; OpenAI has not disclosed the exact training cost. (Added 2026-06-07 when the cost moved out of a chapter-local literal.)",
+    notes="Pedagogical anchor; OpenAI has not disclosed the exact training cost.",
 )
 
 MEGATRON_OVERLAP = _lit(
@@ -1368,7 +1367,7 @@ INFINIBAND_GDR_GBS = Provenance(
     kind=ProvenanceKind.DERIVED,
     ref="InfiniBand GDR 1.6 Tb/s per port (IBTA roadmap, after XDR 800 Gb/s) → 200 GB/s",
     url="https://www.infinibandta.org/infiniband-roadmap/",
-    notes="Byte rate = line rate ÷ 8. Roadmap generation, not shipping. Added 2026-12-17; the entry was named GXDR and cited the XDR record.",
+    notes="Byte rate = line rate ÷ 8. Roadmap generation, not shipping.",
     verified="2026-12-17",
 )
 
@@ -1385,7 +1384,7 @@ ETHERNET_1P6T_GBS = Provenance(
     kind=ProvenanceKind.DERIVED,
     ref="IEEE Std 802.3dj-2026, 1.6 Tb/s Ethernet (8 x 200 Gb/s lanes) → 200 GB/s",
     url="https://standards.ieee.org/ieee/802.3dj/11067/",
-    notes="Byte rate = 1600 Gb/s ÷ 8. Added 2026-12-17; the entry had cited the 800 GbE record.",
+    notes="Byte rate = 1600 Gb/s ÷ 8.",
     verified="2026-12-17",
 )
 
@@ -1423,8 +1422,7 @@ EFFECTIVE_COLLECTIVE_ALPHA_RANGES = _est(
         "5 us, IB HDR 7 us, RoCE 10 us) models multi-hop end-to-end cluster fabric transit across "
         "leaf-spine-leaf switches, optics, and FEC. Ranges: NVLink 1-2 us, PCIe Gen5 2-5 us, IB NDR "
         "1-3 us, IB HDR 2-5 us, RoCE 100G 5-10 us. They bracket the single-value anchors AlphaNdr "
-        "(1.5 us) and AlphaRoce (5 us) from prov:fabric-latency-assumptions. Consolidated 2026-10-15 "
-        "from three identical hand-typed copies in book cells into this one source."
+        "(1.5 us) and AlphaRoce (5 us) from prov:fabric-latency-assumptions."
     ),
     verified="2026-10-15",
 )
@@ -1469,7 +1467,7 @@ OVERHEAD_BUDGETS = _conv(
 
 SCALING_EFFICIENCY_TIERS = _conv(
     "prov:scaling-efficiency-tiers",
-    "Book convention: small-job scaling efficiency (32 GPUs)",
+    "MLSysIM assumption: small-job scaling efficiency (32 GPUs)",
     notes="Only the 32-GPU tier; larger tiers are modeled (prov:scaling-efficiency-reference-job-modeled).",
 )
 
@@ -1499,7 +1497,7 @@ LPDDR5_6400_TIMINGS = _ds(
     "https://github.com/CMU-SAFARI/ramulator2/blob/main/python/ramulator/dram/lpddr5.py",
     verified="2026-09-29",
     notes=(
-        "Bank organization (added 2026-12-20): bank-group mode has 4 bank groups of 4 "
+        "Bank organization: bank-group mode has 4 bank groups of 4 "
         "banks, the 8-bank mode 8 banks (Synopsys, Key Features Designers Should Know "
         "About LPDDR5; Steiner et al. 2022, MEMSYS, doi 10.1145/3565053.3565062). "
         "Checked at ramulator2 main 72427a1bba (2026-09-02). BG mode, CKR 4:1: "
@@ -1518,9 +1516,9 @@ JEDEC_MEMORY_INTERFACE_WIDTHS = _conv(
     "prov:jedec-memory-interface-widths",
     "JEDEC JESD238 (HBM3) and JESD79-5 (DDR5) interface widths",
     notes=(
-        "Added 2026-10-20. HBM3: 1,024 data bits per stack in 16 channels of 64 bits. "
+        "HBM3: 1,024 data bits per stack in 16 channels of 64 bits. "
         "DDR5: 64 data bits per DIMM channel as two independent 32-bit subchannels. "
-        "Added 2026-10-20: the DDR5-4800 speed grade transfers 4,800 MT/s per pin."
+        "The DDR5-4800 speed grade transfers 4,800 MT/s per pin."
     ),
 )
 
@@ -1528,7 +1526,7 @@ HBM_GENERATION_INTERFACES = _conv(
     "prov:hbm-generation-interfaces",
     "HBM interface widths (JEDEC JESD235, JESD238, JESD270-4) and representative per-pin data rates",
     notes=(
-        "Added 2026-12-22. HBM1: 1,024 bits at 1 Gb/s, 128 GB/s per stack. HBM3E: 1,024 bits; "
+        "HBM1: 1,024 bits at 1 Gb/s, 128 GB/s per stack. HBM3E: 1,024 bits; "
         "the 9.2 Gb/s rate is the entry speed of shipping parts, not a JEDEC limit (Siemens "
         "HBM3E/HBM4 design guide, 2026: 9.2 to 9.8 Gb/s typical), about 1.2 TB/s per stack. "
         "HBM4 (JESD270-4, April 2025): 2,048 bits at up to 8 Gb/s, 2 TB/s per stack."
@@ -1577,7 +1575,7 @@ STORAGE_TRAINING_CORPUS_REFERENCE = _conv(
     "prov:storage-training-corpus-reference",
     "Reference 175B-model storage running example",
     notes=(
-        "Chapter-level storage scenario anchor: 1.5T training tokens, 3 TB compressed "
+        "Storage scenario: 1.5T training tokens, 3 TB compressed "
         "source corpus, 4-byte token IDs, and 14 bytes/parameter resumable mixed-precision "
         "Adam checkpoint storage (FP16 weights, FP32 master weights, and two FP32 moments)."
     ),
@@ -1683,7 +1681,7 @@ BARROSO_DATACENTER_ECONOMICS = _lit(
 H100_PURCHASE_PRICE_ANCHORS = _est(
     "prov:h100-purchase-price-anchors",
     "MLSysIM H100 purchase-price anchors (one GPU about $30,000; one eight-GPU DGX H100 node about $350,000)",
-    notes="Representative 2023-2024 street prices reported in industry press; NVIDIA publishes no list price. Split from the Barroso et al. (2018) record 2026-12-17 (SSOT audit L1-54/55): that book predates the H100 and supports the costing method, not these prices.",
+    notes="Representative 2023-2024 street prices reported in industry press; NVIDIA publishes no list price. Barroso et al. (2018) predates the H100 and supports the costing method, not these prices.",
     verified="2026-12-17",
 )
 
@@ -1718,7 +1716,7 @@ MFU_INFERENCE_BATCHED_LIT = _lit(
 
 PHYSICAL_AI_NUMBERS = _est(
     "prov:physical-ai-numbers",
-    "Physical AI systems rate hierarchy and engineering orders of magnitude (Volume IV)",
+    "Physical AI systems rate hierarchy and engineering orders of magnitude",
     notes=(
         "Standard multi-rate execution bands across deliberative intent (1-5 Hz), "
         "reactive chunk policy (10-50 Hz), safety permission path (1 kHz), and "
@@ -1794,8 +1792,8 @@ PILZ_PNOZ_S4 = _ds(
     verified="2026-10-20",
     notes=(
         "Delay-on de-energisation with E-STOP: typ. 10 ms, max. 20 ms. Transcribed from the "
-        "Times table; the PDF fetch on entry (2026-10-20) timed out, so re-check against the "
-        "manual before citing elsewhere."
+        "Times table; the values require confirmation in the "
+        "manual."
     ),
 )
 
@@ -2289,12 +2287,12 @@ SCALING_EFFICIENCY_REFERENCE_JOB_MODELED = Provenance(
     kind=ProvenanceKind.DERIVED,
     ref="MLSysIM DistributedModel sweep of Scenarios.DenseLLMPretrainingReference on Systems.Clusters.Training_1K_NDR",
     notes=(
-        "GPT-3 175B on DGX H100 + NDR InfiniBand (moved from HDR 2026-11-20 so the tiers match the 8,192-GPU "
-        "Frontier_8K step the chapters model); TP8 x PP8 (64-GPU replica); fixed global batch "
+        "GPT-3 175B on DGX H100 + NDR InfiniBand (matching the 8,192-GPU "
+        "Frontier_8K step); TP8 x PP8 (64-GPU replica); fixed global batch "
         "1,536 sequences (Brown et al. 2020 Table 2.1), one sequence per micro-batch, overlap_comm=True, "
         "efficiency=LocalComputeEfficiency 0.45, fp16. Including per-microbatch TP startup and TP fill/drain, "
         "the raw tiers are 0.8670 (256), 0.8113 (1,024), 0.5069 (8,192), "
-        "rounded to 2 dp. Same sweep as vol2 fig-fleet-orchestration-scaling-efficiency-curve. Published "
+        "rounded to 2 dp. Published "
         "strong-scaling retention is higher with larger batch and interleaved pipelines: MegaScale Table 2 "
         "is 0.90 from 256 to 1,024 and 0.93 from 3,072 to 12,288 GPUs."
     ),
@@ -2403,7 +2401,7 @@ TORCHVISION_0_28_PARAMETER_COUNTS = Provenance(
     url="https://github.com/pytorch/vision",
     verified="2026-10-20",
     notes=("Counted by building each architecture without weights and summing p.numel() over its "
-           "parameters (slides/vol1/03_ml_lifecycle/images/data/count_params.py); default "
+           "parameters (count_params.py); default "
            "1000-class ImageNet heads."),
 )
 

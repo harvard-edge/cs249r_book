@@ -152,8 +152,9 @@ class SamplingModel(ForwardModel):
         Returns
         -------
         SamplingResult
-            Dimensionless probability vectors, partition sum, tail ratio,
-            nucleus size and its retained probability mass.
+            The partition sum adds the base-temperature exponential weights. Each tail
+            excludes the first highest-logit token. The ratio divides base tail mass by
+            sharp tail mass. Nucleus size and retained mass use the base distribution.
 
         Notes
         -----
@@ -330,6 +331,7 @@ class ModelCallModel(ForwardModel):
         ----------
         prefill_per_token : Quantity
             Nonnegative time per counted prompt token, convertible to seconds.
+            With no output, use positive prefill time so the time share is defined.
         decode_per_token : Quantity
             Positive time per counted output token, convertible to seconds.
         prompt_tokens : int
@@ -410,7 +412,8 @@ class TrajectoryResendModel(ForwardModel):
 
     Why can a sequence of short replies take so long? Each turn sends the opening prompt again,
     followed by every earlier reply and tool result. The earliest additions travel the most times.
-    Summing the growing prompt lengths gives a quadratic cost in turns.
+    A constant positive addition makes total input grow quadratically with turns.
+    With no additions, each turn costs the same.
 
     If the server retains each prompt, it processes only the opening prompt and each new block
     once. Decode work stays the same. Eviction can force it to read an old block again.
@@ -449,11 +452,13 @@ class TrajectoryResendModel(ForwardModel):
         -------
         TrajectoryResendResult
             Token counts, dimensionless reuse reduction and input share,
-            and prefill/decode durations in seconds.
+            and prefill/decode durations in seconds. ``reuse_reduction`` divides all
+            resent input tokens by the fresh input tokens needed with reuse.
 
         Notes
         -----
-        Equation: Without prefix reuse, input is ``H*S`` + ``D*H*(H-1)/2``. Perfect
+        Equation: H counts turns, S counts initial prompt tokens, and D counts tokens
+        added between turns. Without reuse, input is ``H*S`` + ``D*H*(H-1)/2``. Perfect
         reuse computes ``S+(H-1)*D`` fresh tokens; output is ``H*output_per_turn``.
 
         Assumptions: Each turn appends the same token count. Reuse retains every

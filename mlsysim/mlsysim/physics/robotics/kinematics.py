@@ -53,7 +53,8 @@ def calc_two_link_singular_values(upper_arm, forearm, elbow_angle):
     References
     ----------
     Derivation: The trace of J.T J gives the sum of squared singular values.
-    Their product is the absolute determinant of J. Divide that product by the larger
+    The singular values themselves multiply to the absolute determinant of J.
+    Divide that determinant by the larger
     singular value to avoid subtracting nearly equal numbers near full extension.
 
     Lynch, K. M. and Park, F. C., Modern Robotics (2017), ch. 5.
@@ -124,7 +125,7 @@ def calc_dls_joint_rate(tool_speed, singular_value, damping):
     is ``sigma**2/(sigma**2 + damping**2)``.
 
     Damped least squares minimizes ||J qdot - v||^2 + lambda^2 ||qdot||^2;
-    along a singular direction with value sigma its gain is
+    for positive damping, the gain along a singular direction with value sigma is
 
         qdot / v = sigma / (sigma^2 + lambda^2)  <=  1 / (2 lambda),
 

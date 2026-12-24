@@ -91,7 +91,8 @@ class RetrievalPayloadModel(ForwardModel):
         Returns
         -------
         RetrievalPayloadResult
-            Integer token counts, whole-record capacity, and overshoot of body-only accounting.
+            Token counts and whole-record capacity. ``overshoot`` subtracts the budget from the
+            formatted size of the body-only selection. A negative value means space remains.
 
         See Also
         --------
@@ -154,8 +155,8 @@ class Bm25PairModel(ForwardModel):
 
     Both scores use the same weight for rarity in the collection (inverse document frequency).
     Repetition helps less with each new match because frequency grows in both the numerator and
-    denominator. The parameter ``k1`` controls this saturation. Increasing ``b`` discounts matches
-    in long documents, where the term had more chances to occur.
+    denominator. The parameter ``k1`` controls saturation. Increasing ``b`` discounts matches in
+    documents longer than average and boosts them in shorter ones.
 
     Use terms from the search analyzer. Other query terms can reverse the order.
     """
@@ -251,7 +252,7 @@ class ExactScanFloorModel(ForwardModel):
     bound. A larger collection scales both costs together.
 
     **A worked case.** On an H100, 1,000,000 vectors with 768 coordinates of 2 bytes each require
-    a 1.536 GB read. Streaming takes at least 0.459 ms at the modeled bandwidth. The arithmetic
+    a 1.536 GB read. Streaming takes about 0.459 ms at the modeled bandwidth. The arithmetic
     takes about 0.0016 ms at peak.
 
     The optional search totals and budget use bandwidth alone. They omit query encoding and
@@ -390,7 +391,8 @@ class AnnFootprintModel(ForwardModel):
         centroids : int
             Positive centroid count per subspace.
         code_bytes : Quantity
-            Positive bytes per stored subspace code.
+            Positive bytes per subspace code, including padding. Choose enough bits to identify
+            every centroid. The solver does not check that they fit.
         table_entry_bytes : Quantity
             Positive bytes per query-distance lookup entry.
 
@@ -488,7 +490,8 @@ class GraphNeighborhoodModel(ForwardModel):
         Returns
         -------
         GraphNeighborhoodResult
-            Integer node counts, token demands by depth, and token-budget packing capacity.
+            Node counts and token demand by depth. ``fit`` counts available slots and ``packed``
+            counts tokens if all slots are full, even when the graph has fewer nodes.
 
         See Also
         --------
@@ -509,8 +512,8 @@ class GraphNeighborhoodModel(ForwardModel):
 
         References
         ----------
-        Derivation: sum each tree level as a geometric series, then apply fixed
-        serialization bytes in token units to each reached node.
+        Derivation: Sum the geometric series of level sizes. Multiply by tokens per node and add
+        the shared envelope once.
 
         Examples
         --------
@@ -651,7 +654,9 @@ class StorageAmplificationModel(ForwardModel):
 
     Parsing runs at a rate per file and embedding at a rate per passage. The model pools tokens
     before counting passages. If each short file gets its own partial passage, the vector store
-    can be larger than this estimate.
+    can be larger than this estimate. The solver counts complete passages separately for edited
+    tokens. An edit shorter than a passage incurs no embedding time even if a stored vector
+    changes.
     """
 
     requires = ()

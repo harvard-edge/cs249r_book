@@ -594,9 +594,9 @@ class SharedDramReadModel(ForwardModel):
         Returns
         -------
         SharedDramReadResult
-            Read and completion times in microseconds, transaction counts, and
-            whole-backlog counts. A negative count indicates that even the own-read
-            allowance does not fit.
+            Read and completion times in microseconds, transaction counts and whole backlog
+            counts. A negative count means even an empty queue leaves too little time for the
+            read. Ignore the corresponding completion time because it subtracts queueing time.
 
         See Also
         --------
@@ -685,7 +685,8 @@ class ThermalThrottleModel(ForwardModel):
     resistance. As it approaches that limit, heat escapes almost as fast as the chip produces
     it. The remaining temperature gap decays exponentially. After the load stops, the clock
     stays low until the chip cools below the trip point to a separate reset temperature.
-    Recovery depends on how hot the chip got before the load stopped.
+    For ``recovery`` the load stops at the trip temperature. For ``recovery_from_loaded`` it
+    continues until the chip reaches thermal equilibrium under load.
     """
 
     requires = ("wcet", "nominal_clock", "throttled_clock", "time_constant")

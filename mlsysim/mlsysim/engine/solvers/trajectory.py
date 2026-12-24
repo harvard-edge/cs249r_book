@@ -306,9 +306,10 @@ class ChunkReplacementModel(ForwardModel):
         Returns
         -------
         ChunkReplacementResult
-            Latency, unassigned-stage time and lease overrun in milliseconds; latency ratios and
-            the ceiling of concurrent requests. Negative residual time exposes an inconsistent
-            allocation.
+            Times in milliseconds, latency ratios and concurrent requests rounded up. Negative
+            ``other_stages`` means inference and validation exceed the dispatch allocation.
+            Negative ``latency_beyond_lease`` means time remains on the lease if both clocks start
+            together.
 
         Notes
         -----
@@ -420,7 +421,7 @@ class JerkLimitedStopModel(ForwardModel):
         Notes
         -----
         Equation: Required distance is ``speed*delay`` + S_curve_distance(speed, deceleration, jerk)
-        + margins. The plateau regime begins at speed = ``deceleration**2/jerk``.
+        + margins. A constant braking interval appears only above ``deceleration**2/jerk``.
 
         Assumptions: One-dimensional braking with a constant positive deceleration and jerk limit,
         zero initial acceleration, and constant speed during delay.
@@ -430,9 +431,10 @@ class JerkLimitedStopModel(ForwardModel):
 
         References
         ----------
-        Derivation: Integrating the piecewise linear acceleration of the S-curve gives its
-        travel and duration. Adding delay travel and explicit distance allowances forms the
-        stopping budget.
+        Derivation: At jerk j each ramp takes a/j to reach or leave the deceleration limit a. The
+        combined area of the triangular ramps removes speed ``a**2/j``. Below that speed the ramps
+        shorten. Above it the brakes hold the limit between ramps. Symmetry makes the mean braking
+        speed half the entry speed. Multiply by braking time and add delay travel and margins.
 
         Examples
         --------
@@ -544,8 +546,9 @@ class SpillLimitedStopModel(ForwardModel):
         Notes
         -----
         Equation: Allowed deceleration is ``g*freeboard/inner_radius``; rise under unconstrained
-        braking is ``inner_radius*free_deceleration/g``. The constrained stop recomputes the
-        polynomial-derived jerk at that deceleration.
+        braking is ``inner_radius*free_deceleration/g``. The constrained stop derives jerk from
+        the spill limit and the supplied speed. It holds that jerk constant while searching for
+        the speed ceiling, so changing the entry speed can change the ceiling.
 
         Assumptions: A level open container, quasistatic free surface, constant geometry and
         one-dimensional stopping.
@@ -728,9 +731,10 @@ class SeamBridgeModel(ForwardModel):
     reduces peak torque in inverse proportion to duration and peak torque rate in inverse
     proportion to duration squared.
 
-    The endpoint displacement assumes the average correction speed is half the gap. An arbitrary
-    position mismatch needs different boundary conditions. Optional loaded inertia affects only
-    the separate single-tick comparison.
+    The endpoint displacement assumes the average correction speed is half the gap. With zero
+    acceleration at both ends, this cancels the fifth-degree term. Position is quartic and
+    acceleration follows a parabola. A different position mismatch changes the boundary
+    conditions. Optional loaded inertia affects only the separate single-tick comparison.
     """
 
     requires = (
@@ -742,12 +746,12 @@ class SeamBridgeModel(ForwardModel):
     def solve(self, gear_ratio: float, rotor_inertia: Quantity, rated_torque: Quantity, peak_torque: Quantity,
               torque_rate_limit: Quantity, velocity_gap: Quantity, tick: Quantity, bridge_duration: Quantity,
               loaded_inertia: Optional[Quantity] = None) -> SeamBridgeResult:
-        """Compare a one-tick velocity correction with a quintic seam bridge.
+        """Compare a one-tick velocity correction with a smooth polynomial bridge.
 
         Parameters
         ----------
         gear_ratio : float
-            Positive output-to-rotor speed ratio used to reflect rotor inertia.
+            Rotor speed divided by joint speed. The ratio must be at least one.
         rotor_inertia : Quantity
             Positive rotor inertia in kilogram meters squared.
         rated_torque : Quantity
@@ -761,7 +765,7 @@ class SeamBridgeModel(ForwardModel):
         tick : Quantity
             Positive servo period.
         bridge_duration : Quantity
-            Positive duration of the quintic correction.
+            Positive duration of the correction.
         loaded_inertia : Quantity, optional
             Optional positive total load-side inertia for an additional one-tick comparison;
             None omits it.
@@ -769,9 +773,9 @@ class SeamBridgeModel(ForwardModel):
         Returns
         -------
         SeamBridgeResult
-            Reflected inertia, torques, torque rates, polynomial coefficients and
-            bridge-duration bound; rate/rating comparison flags refer only to the modeled inertial
-            correction.
+            Reflected inertia, torques, torque rates and polynomial coefficients. Both flags
+            require values strictly below their limits. ``shortest_bridge`` meets the torque rate
+            bound at equality. Check peak torque separately.
 
         See Also
         --------
@@ -784,7 +788,7 @@ class SeamBridgeModel(ForwardModel):
         bridge has ``1.5*J*velocity_gap/T`` in torque and ``6*J*velocity_gap/T**2`` in torque rate.
 
         Assumptions: Zero correction acceleration at both endpoints, constant reflected inertia and
-        a quintic endpoint matching velocity gap and half-gap displacement.
+        a mean correction speed equal to half the velocity gap.
 
         Excludes: Gravity, friction, elasticity, actuator bandwidth, saturation response, and
         loaded bridge dynamics. Only the step comparison uses loaded_inertia.
@@ -988,7 +992,8 @@ class DynamicWindowModel(ForwardModel):
     Acceleration times the window gives the change in speed available in either direction.
     Separately, solve the constant-deceleration stopping distance for speed (Fox, Burgard, and
     Thrun 1997, eq. 14). The drive-limit check uses only this braking ceiling. The current speed
-    determines whether the drive can reach that limit during the window.
+    does not enter the model. Add the returned half-width to your current speed to see whether
+    you can reach the drive limit in time.
 
     The test assumes braking starts at once. Use JerkLimitedStopModel when delay or the buildup of
     brake force takes appreciable space.
@@ -1131,10 +1136,10 @@ class BrakingBlendModel(ForwardModel):
     slope sets the shortest window that respects the jerk limit. The scheduler reserves whole
     ticks, but the travel calculation uses the unrounded window.
 
-    **The reserve.** At each tick, count the distance already traveled and the distance the
-    fallback stop would need from the remaining speed. The largest increase over the original
-    fallback distance is the extra room to reserve. The calculation assumes full braking after the
-    blend. It omits any further actuator lag.
+    **The reserve.** The planned stop holds full deceleration after the blend. At each tick the
+    fallback instead starts a fresh jerk-limited stop at the remaining speed with zero initial
+    acceleration. Add its distance to the travel so far. Reserve the largest excess over the
+    original jerk-limited stop. Neither path includes further actuator lag.
     """
 
     requires = ("speed", "deceleration", "jerk", "tick")

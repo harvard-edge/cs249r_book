@@ -189,7 +189,7 @@ class EstimatorConsistencyModel(ForwardModel):
 
     def solve(self, runs: int, dimension: int, confidence: float, gate_confidences: Sequence[float],
               nis_expected: float) -> EstimatorConsistencyResult:
-        """Compute a confidence interval for the mean and detection probabilities for each gate.
+        """Estimate the mean error range for a consistent filter and each gate's detection rate.
 
         Parameters
         ----------
@@ -265,8 +265,8 @@ class ReplayBufferModel(ForwardModel):
     **The question.** How far back must the filter rewind to apply a reading at capture time?
 
     Divide the delay horizon by the sample period and round up. Even a fraction of a period
-    reaches into the preceding interval. If the implementation stores states at both ends, allow
-    space for the starting state too. Irregular sampling can change the count.
+    reaches into the preceding interval. Count past samples here. Add a slot if the buffer also
+    holds the current state. Irregular sampling can change the count.
     """
     requires = ("horizon", "sample_rate")
     produces = ReplayBufferResult
@@ -324,9 +324,9 @@ class InertialCoastModel(ForwardModel):
     distant target appears to move farther sideways than a near one. An accelerometer bias first
     changes velocity. That velocity error keeps growing as the robot integrates it into position.
 
-    The solver compares position bias with both random position error and the supplied
-    localization bound. It treats heading and position separately. A tilt error that makes gravity
-    look like horizontal acceleration needs a coupled model.
+    The ratios keep the sign of the position bias. Use the magnitude to check a limit that applies
+    in either direction. The solver treats heading and position separately. A tilt error that
+    makes gravity look like horizontal acceleration needs a coupled model.
     """
     requires = ("duration", "target_range", "reference")
     produces = InertialCoastResult
@@ -343,7 +343,8 @@ class InertialCoastModel(ForwardModel):
         gyro_bias : Quantity
             Constant angular-rate bias, radians/second.
         accel_noise_density : Quantity
-            Acceleration noise density, meters/second**1.5.
+            Positive acceleration noise density in meters/second**1.5. The solver divides by the
+            resulting position noise.
         accel_bias : Quantity
             Constant acceleration bias, length/time**2.
         duration : Quantity
@@ -380,9 +381,10 @@ class InertialCoastModel(ForwardModel):
         References
         ----------
         Derivation: Integrate constant angular-rate bias once and acceleration bias
-        twice. White-noise integrals produce the time powers in
-        calc_inertial_coast_errors; a small angular error sweeps range
-        times angle laterally.
+        twice. Independent gyro errors add in variance, so heading noise grows with the square
+        root of time. Each acceleration error changes velocity for the remaining time. Integrating
+        the square of that time gives a variance proportional to the cube of duration. A small
+        heading error sweeps range times angle laterally.
 
         Examples
         --------
@@ -469,7 +471,8 @@ class OdometryDriftModel(ForwardModel):
         References
         ----------
         Derivation: Divide return error by benchmark path length to estimate error
-        per unit distance; solve bound=``rate*distance`` and distance=``speed*time``.
+        per unit distance. Divide the bound by this rate to get distance, then divide by speed to
+        get time.
 
         Examples
         --------
@@ -564,8 +567,9 @@ class BeliefExpiryModel(ForwardModel):
         acceleration term gives the constant-velocity horizon, which matches the full
         horizon when acceleration is zero. With ``use_age``, the consumer's
         age bound is ``use_age + age_bound`` (the clock-conversion bound), and the
-        margin is tolerance minus error at that age. The latest
-        admissible use age is the horizon less ``age_bound``.
+        margin is tolerance minus error at that age. Subtract ``age_bound`` from the horizon to
+        get the latest use age. If the initial error already exceeds tolerance, the horizon is
+        zero and even a fresh reading fails. Check ``margin_at_use`` before accepting it.
 
         Assumptions: Nonnegative error-growth terms bound the full interval; optional
         clock uncertainty is an additive upper bound on observation age.
@@ -748,8 +752,10 @@ class FreeSpaceExpiryModel(ForwardModel):
         -------
         FreeSpaceExpiryResult
             Remaining depths and erosion in millimeters, horizons in milliseconds,
-            walker intrusion in meters, and dimensionless bridged-frame count.
-            The optional timeout comparison is a signed time margin.
+            and walker intrusion in meters. ``frames_bridged`` gives remaining forward time in
+            frame periods. It can be fractional or negative after expiry. ``timeout_refused``
+            subtracts the proposed timeout from the forward horizon only. Check the abreast
+            horizon separately.
 
         See Also
         --------
@@ -931,8 +937,7 @@ class SensorBiasDriftModel(ForwardModel):
 
         References
         ----------
-        Derivation: Integrate constant drift to get shift=``rate*span``; infer the
-        underlying value by subtracting that shift from the reading.
+        Derivation: Multiply drift rate by elapsed time and subtract that shift from the reading.
 
         Examples
         --------

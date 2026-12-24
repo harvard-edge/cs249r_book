@@ -2,7 +2,7 @@
 
 Seven slots at 200 Hz cover 0.035 s exactly, but ``0.035 * 200`` evaluates to
 7.000000000000001 and ``math.ceil`` returns 8. Start with ``ceil_count``, which returns 7.
-It moves a count to the nearest integer only within a narrow tolerance.
+It rounds to the nearest integer only when the count is already close to it.
 A wider tolerance could make a job that overruns its slot appear to fit.
 
 Use ``floor_count`` for the number of complete slots available. Use

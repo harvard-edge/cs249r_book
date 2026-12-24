@@ -35,8 +35,8 @@ class SyscallTaxModel(ForwardModel):
 
     **The question.** Where does a call go after the application hands control to the kernel?
 
-    The handoff is a trap. A guest kernel can handle an ordinary call locally. A container
-    also runs a filter in the host kernel. A user-space kernel pays to switch to an emulator
+    The handoff is a trap. A guest kernel can handle an ordinary call locally. A container pays
+    extra when the host kernel filters the call. A user-space kernel pays to switch to an emulator
     and carry out the call there. Multiply each path cost by the number of serial calls.
 
     **A worked case.** The example below charges 1 microsecond per guest call, 2 in the
@@ -251,8 +251,8 @@ class WorkspaceProvisioningModel(ForwardModel):
         References
         ----------
         Derivation: each workspace contributes either the whole image or its
-        written payload. Dividing aggregate bytes by sequential bytes per second
-        gives a transfer-time lower bound. First-write amplification divides
+        written payload. Divide total bytes by sequential bandwidth for transfer time. This gives
+        a lower bound only if the rate is a ceiling. First-write amplification divides
         file-size payload by block-size payload for the same logical change.
 
         Examples
@@ -356,8 +356,9 @@ class SandboxPoolReserveModel(ForwardModel):
         Derivation: Little's occupancy identity multiplies arrivals per second
         by lease duration. During a fixed restore interval, Poisson arrivals have
         mean arrival_rate * restore; calc_poisson_reserve chooses the smallest
-        standby count meeting its upper-tail target. Pool memory adds one shared
-        image, dirty pages for active leases, and private standby state.
+        standby count meeting its upper-tail target. The private baseline charges a full image per
+        active lease and no standby memory. The pool holds one shared image, dirty pages per
+        active lease and private state per standby.
 
         Examples
         --------

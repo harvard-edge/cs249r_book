@@ -72,6 +72,9 @@ class KvAttentionDesignModel(ForwardModel):
     Read each model's cache size for a single token at the chosen precision. Multiply by session
     length for GQA and MLA. The ratios compare the supplied models, so differences in layer count
     also matter. They say nothing about the time to use the saved state.
+
+    **A worked case.** At half precision, GPT-2 stores 4.37 times as many bytes per token
+    as DeepSeek-V3. The example below checks which design each model uses.
     """
     requires = ()
     produces = KvAttentionDesignResult
@@ -120,6 +123,14 @@ class KvAttentionDesignModel(ForwardModel):
         >>> from mlsysim import Models
         >>> from mlsysim.core.units import Q_
         >>> from mlsysim.solvers import KvAttentionDesignModel
+        >>> models = [Models.Language.GPT2, Models.Language.Llama3_8B,
+        ...           Models.Language.DeepSeek_V3]
+        >>> comparison = KvAttentionDesignModel().solve(models, *models, 'fp16', 8)
+        >>> [comparison.design[m.name] for m in models]
+        ['MHA', 'GQA', 'MLA']
+
+        Passing the same model in every role checks only that its ratio to itself is unity.
+
         >>> m = Models.Language.Llama3_8B
         >>> KvAttentionDesignModel().solve([m], m, m, m, 'fp16', 8).mha_over_mla == 1
         True
@@ -166,7 +177,7 @@ class PagedAllocationModel(ForwardModel):
         cap : int
             Positive maximum request length in tokens.
         mean_final : int
-            Positive mean final token count below the cap.
+            Positive mean final token count up to and including the cap.
         small_block : int
             Positive smaller allocation block size in tokens.
         large_block : int
@@ -175,8 +186,9 @@ class PagedAllocationModel(ForwardModel):
         Returns
         -------
         PagedAllocationResult
-            Reserved bytes and request counts, expected allocated token counts,
-            wasted fractions, block-tail bytes, and dimensionless residency gain.
+            Reserved bytes and request counts, mean allocated tokens, wasted fractions and
+            residency gain. Tail bytes measure the most space a final block can waste, when only
+            its first slot is occupied.
 
         Notes
         -----
@@ -190,8 +202,10 @@ class PagedAllocationModel(ForwardModel):
 
         References
         ----------
-        Derivation: A request pays for its final block even when it uses only the first slot.
-        Average the rounded allocation before dividing the pool by that average.
+        Derivation: A request pays for a whole block as soon as it uses the first slot. Sum the
+        probabilities of reaching each block to get the mean block count. For exponential lengths
+        each successive probability falls by the same factor until the cap. Multiply by block size
+        before dividing the pool by the mean allocation.
 
         Examples
         --------
@@ -467,7 +481,9 @@ class PausedKvStateModel(ForwardModel):
         wait : Quantity
             Nonnegative paused residence time.
         link_fraction : float
-            Positive fraction of peak link rate, at most one.
+            Fraction of peak bandwidth available, positive and at most one. Only
+            ``recompute_over_reload_derated`` uses it. Copy and burst times use the full link
+            rate.
         returns : int
             Positive number of simultaneous returning requests.
 
@@ -535,9 +551,9 @@ class KvBlockSharingModel(ForwardModel):
 
     **The question.** Does sharing the opening free enough blocks for another request?
 
-    Set aside headroom and round each request's input and output allowance up to whole blocks.
-    Count only complete blocks of identical opening text as shared. Store those once and divide
-    the remaining pool by the private blocks each request needs.
+    Set aside headroom. Round the sum of input and reserved output tokens up to whole blocks so
+    output can fill the last input block. Store complete blocks of common prefix once. Divide the
+    remaining pool by the private blocks per request.
 
     **A worked case.** A pool of 30 blocks holds 5 requests of 6 blocks each. If 2 blocks are
     common, each request needs 4 private blocks and 7 requests fit. At 2 s in memory per turn,
@@ -697,8 +713,10 @@ class KvResidencyArchetypeModel(ForwardModel):
         Returns
         -------
         KvResidencyArchetypeResult
-            Resident counts, sharing and residency factors, cycle/recompute
-            seconds, reload milliseconds, and retained/released turn rates.
+            Resident counts, sharing and residency factors, and turn rates. The cycle uses the
+            units of generation time. Recompute time is in seconds and reload time in
+            milliseconds. Convert rates to inverse seconds before reading them as turns per
+            second.
 
         Notes
         -----

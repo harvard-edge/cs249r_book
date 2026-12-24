@@ -1,4 +1,4 @@
-"""What does an agent spend for each task it gets right?
+"""What does an agent spend per task that passes its check?
 
 Start with ``CohortAttemptCostModel``. A cohort is a group of tasks run under the same rules. A
 check at the end of each attempt decides whether to accept the result. Even a rejected attempt used
@@ -12,7 +12,8 @@ costs.
 - A conversation. ``PrefixCacheBillModel`` prices repeated text. ``CompactionPaybackModel`` compares
   that bill with the cost of writing a summary.
 - Elapsed time. ``SerialEpisodeModel`` separates model calls from other work.
-  ``SpeculativeEpisodeModel`` speeds up just the part that generates tokens.
+  ``SpeculativeEpisodeModel`` changes only decode time. Drafting can slow the episode when
+  too few guesses pass verification.
 - Rejection. ``RetryPolicyModel``, ``ModelCascadeModel``, and ``ArchitectureChoiceModel`` follow
   another attempt, a different model, or a handoff to a person.
 - Spending limits. ``ConservedBudgetModel`` tracks what a parent can still promise while its
@@ -534,8 +535,9 @@ class RetryPolicyModel(ForwardModel):
         Returns
         -------
         RetryPolicyResult
-            Coverage probability, expected attempt count, USD quantity spends
-            and costs per accepted task, and dimensionless batch premium.
+            Coverage, expected attempts, spending and cost per acceptance in USD. Here
+            ``batch_premium`` is batch cost divided by sequential cost. Subtract one to get the
+            fractional increase reported by ``CappedSelectionCostModel``.
 
         Notes
         -----
@@ -826,8 +828,10 @@ class ModelCascadeModel(ForwardModel):
         ModelCascadeResult
             Reached/accepted counts, conditional acceptance fractions, USD
             cost floats, mean and worst-path seconds, and optional USD harm costs.
-            The false-accept break-even rate is undefined (None) when the
-            first tier has no exits or each false accept costs zero.
+            Divide savings per acceptance times total acceptances by the harm if every first-tier
+            acceptance were wrong. With no harm price or zero exposure the threshold is None. A
+            negative threshold means the cascade already costs more. Above one, even the largest
+            modeled loss leaves a saving.
 
         Notes
         -----
@@ -1053,7 +1057,8 @@ class KingmanQueueModel(ForwardModel):
         -------
         KingmanQueueResult
             Mean wait quantities in service-time units, holding costs as USD
-            floats, and dimensionless variability, utilization, and wait ratios.
+            floats, and dimensionless variability and utilization. ``wait_ratio`` compares
+            busy-to-idle ratios even when both waits are zero.
 
         Notes
         -----
@@ -1082,7 +1087,7 @@ class KingmanQueueModel(ForwardModel):
         v = (arrival_scv + service_scv) / 2
         wait_low = calc_kingman_wait_ratio(low, arrival_scv, service_scv) * service
         wait_high = calc_kingman_wait_ratio(high, arrival_scv, service_scv) * service
-        # Variability scales both waits alike, so their ratio depends on load alone.
+        # Compare load factors even when zero variability makes both waits zero.
         return KingmanQueueResult(
             variability=v,
             wait_low=wait_low,
@@ -1305,8 +1310,9 @@ class ConservedBudgetModel(ForwardModel):
         Equation: budget = settled + reserved + free at every transition. Duplicate delivery of the
         same settlement identity is applied once.
 
-        Assumptions: Two child allocations in common integer budget units. Charges fit reservations.
-        Nonnegative conserved state.
+        Assumptions: Both children use the same integer budget units. The solver checks only the
+        parent ledger. Check that each child's charges and commitments fit its allocation and that
+        the late charge fits the pending reservation.
 
         Excludes: Distributed durability, concurrent ledger races, and remote billing enforcement.
 
@@ -1389,9 +1395,10 @@ class ArchitectureChoiceModel(ForwardModel):
     **The question.** Is another automated turn worth its cost if a person handles the remaining
     tickets?
 
-    **Who pays for another turn.** Each rejection leaves a smaller group for the next turn. Sum the
-    fractions reaching each turn to get the mean number of calls and checks. For each design, charge
-    for every handoff but count only the fraction a person resolves as additional successes.
+    **Who pays for another turn.** Only rejected tickets continue. Multiply the rejection rates on
+    earlier turns to find the fraction reaching each turn. Sum those fractions to get the mean
+    number of calls and checks. Charge for every handoff and count only tickets a person resolves
+    as additional successes.
 
     The same human resolution rate applies to every design. A loop that leaves only unusually
     difficult cases may make that estimate optimistic.
@@ -1534,11 +1541,11 @@ class AdaptationPaybackModel(ForwardModel):
 
         Parameters
         ----------
-        base : Mapping[str, float]
-            Baseline mapping: steps, input_tokens, output_tokens, and USD/Mtoken
-            input_price/output_price quantities.
-        adapted : Mapping[str, float]
-            Adapted mapping with the same keys and units as base.
+        base : Mapping
+            Numeric steps, input_tokens and output_tokens. Supply input_price and output_price as
+            quantities convertible to USD per million tokens.
+        adapted : Mapping
+            Adapted workload with the same keys and units.
         data_cost : Quantity
             One-time data investment, convertible to USD.
         training_cost : Quantity

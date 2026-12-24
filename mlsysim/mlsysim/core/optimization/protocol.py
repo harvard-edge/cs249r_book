@@ -42,5 +42,8 @@ class OptimizerProtocol(Protocol):
         ...
         
     def solve(self, **kwargs) -> OptimizationResult:
-        """Run the prepared search and report the result."""
+        """Run the compiled search and check ``feasible`` before using the settings.
+
+        A backend can return a configuration even when it rejects the score.
+        """
         ...

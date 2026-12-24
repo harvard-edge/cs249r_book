@@ -1,6 +1,6 @@
 """When a calculation needs SciPy.
 
-Call ``import_scipy`` where the calculation first needs a submodule. Deferring
+Call ``import_scipy`` when a calculation first needs a SciPy submodule. Deferring
 the import lets other calculations run without SciPy. The installation hint
 covers any missing module during that import. Check the original exception
 for the name of the module Python could not find.

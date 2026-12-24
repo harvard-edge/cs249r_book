@@ -16,7 +16,8 @@ import math
 def calc_laplace_scale(sensitivity, epsilon):
     """Calculate the noise scale for a scalar Laplace mechanism.
 
-    A larger change from a single record makes neighboring datasets easier to distinguish.
+    Neighboring datasets differ by one protected change, such as adding a person's record.
+    The more that change shifts the answer, the easier the datasets are to distinguish.
     Spreading the noise over a wider range makes their output distributions overlap more.
 
     Parameters
@@ -43,8 +44,9 @@ def calc_laplace_scale(sensitivity, epsilon):
 
     References
     ----------
-    Derivation: the Laplace density ratio is bounded by exp(sensitivity/b);
-        choosing b=sensitivity/epsilon bounds that ratio by exp(epsilon).
+    Derivation: With zero sensitivity, changing a protected record cannot change the answer, so no
+    noise is needed. For positive sensitivity the Laplace density ratio is bounded by
+    ``exp(sensitivity/b)``. Setting ``b = sensitivity/epsilon`` bounds it by ``exp(epsilon)``.
 
     Examples
     --------
@@ -78,7 +80,8 @@ def calc_basic_composition(epsilons):
     Equation: epsilon_total = sum(epsilons).
 
     Assumptions: Each release satisfies its stated pure-DP guarantee under the same
-        neighboring-dataset definition; releases may be adaptive.
+        neighboring-dataset definition. For adaptive releases, the guarantee must hold for every
+        possible history of earlier outputs.
 
     Excludes: Advanced composition, disjoint-data parallel composition, and delta terms.
 

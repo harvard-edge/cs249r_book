@@ -73,9 +73,9 @@ class ContextBudgetModel(ForwardModel):
     10 tokens per turn. The requests carry 30, 40 and 50 tokens, or 120 in all.
     Keeping only 10 observation tokens each time brings the total down to 90.
 
-    **What to check.** The bill includes even requests that overflow. Check
-    ``turns_fit`` before using it. The count gives no credit for cached input and says
-    nothing about whether the selected text kept the clue the agent needed.
+    **What to check.** The bill includes requests that overflow. ``turns_fit`` applies only when
+    appending. For selection, compare ``selected_request`` with ``input_limit``. Neither bill
+    credits cached input or tells you whether the agent kept the clue it needed.
     """
 
     requires = ()
@@ -120,7 +120,9 @@ class ContextBudgetModel(ForwardModel):
         -------
         ContextBudgetResult
             Token budgets and per-turn request traces, integer overflow turns,
-            cumulative token bills, and dimensionless ratios.
+            cumulative token bills, and dimensionless ratios. ``evidence_tokens`` includes
+            retained state. Subtract that state to get ``observation_budget``. The denominator
+            of ``evidence_share`` is the whole window.
 
         Notes
         -----
@@ -652,7 +654,9 @@ class ProtectedFieldCheckModel(ForwardModel):
         -------
         ProtectedFieldCheckResult
             Dimensionless survival and acceptance probabilities, USD-valued
-            scalar costs, exposure counts, and optional maximum loss probability.
+            scalar costs, exposure counts, and optional maximum loss per exposure. With checks,
+            compare this limit to the probability of an undetected loss. The limit itself
+            depends only on exposure count and target survival.
 
         Notes
         -----
@@ -661,7 +665,8 @@ class ProtectedFieldCheckModel(ForwardModel):
         to attempt cost. Effective cost divides attempt cost by acceptance.
 
         Assumptions: Losses are independent; all detected losses are repaired.
-        Every constraint must remain intact, and checking has no other side effects.
+        Every constraint must remain intact. Cost per accepted task assumes each retry has the
+        same cost and chance of acceptance, even after a failure.
 
         Excludes: Correlated loss, imperfect repairs, false alarms, and measured
         quality improvements; detection and conditional acceptance are inputs.

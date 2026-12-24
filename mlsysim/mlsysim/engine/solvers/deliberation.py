@@ -203,8 +203,10 @@ class AllocationAxesModel(ForwardModel):
 
         Notes
         -----
-        Equation: Depth output = ceiling; breadth output = N K; feedback input = H S + (K + R) H
-        (H - 1) / 2.
+        Equation: Depth generates the token ceiling. Breadth generates N candidates of K tokens
+        each. In H feedback rounds each prompt starts with S tokens and includes every earlier
+        answer of K tokens and report of R tokens. The last report has no later reader.
+        Total input is ``H S + (K + R) H (H - 1) / 2``.
 
         Assumptions: Breadth executes concurrently; feedback executes serially; each request pays
         its full prompt.
@@ -512,10 +514,11 @@ class ArgmaxNoiseModel(ForwardModel):
 
         References
         ----------
-        Derivation: The maximum of n independent normal scores has cumulative
-        probability Phi(x)^n, which the expected-maximum helper integrates. The
-        loophole calculation instead complements the event that no candidate
-        contains a loophole; it does not assume normal loophole probabilities.
+        Derivation: All n scores must fall below x for their maximum to do so. Independence
+        gives the cumulative probability Phi(x)^n. Integrating x times its derivative gives the
+        expected maximum. The asymptote estimates its growth for large pools. The chance of any
+        loophole is one minus the chance that every candidate avoids it, regardless of the score
+        distribution.
 
         Examples
         --------
@@ -638,7 +641,10 @@ class PrunedSearchTreeModel(ForwardModel):
 
         Notes
         -----
-        Equation: Effective branching = b (1 - r); frontier at depth d = [b (1 - r)]^d.
+        Equation: Effective branching = b (1 - r); frontier at depth d = [b (1 - r)]^d. At
+        ``critical_rejection`` each parent leaves one surviving child on average. The shortcut
+        ``flat_cut_nodes`` discounts the entire unpruned tree, even children that must be
+        generated before rejection.
 
         Assumptions: Independent child rejection and uniform branching; expected counts may be
         fractional.
@@ -767,11 +773,11 @@ class SearchAccountsModel(ForwardModel):
 
         References
         ----------
-        Derivation: Count complete outputs for flat sampling and retained-prefix
-        extensions at each beam stage. Each extension resends its prompt and prefix,
-        and the scorer reads that prefix again. Convert concurrent generation to
-        waves before adding scorer and final-test durations. The input-price
-        break-even equates extra prompt charges to net output savings.
+        Derivation: Flat sampling generates complete answers. Each beam extension resends the
+        task prompt and old prefix. The scorer reads the prefix and new segment without the
+        prompt. Count parallel generation in waves, then add scoring and final tests. The break-
+        even multiplier scales the input price until extra prompt charges consume the output
+        savings left after scoring.
 
         Examples
         --------
@@ -835,7 +841,7 @@ class SearchAccountsModel(ForwardModel):
 
 
 class DeadlinePolicyModel(ForwardModel):
-    """Pass rates and expected bills for a single try, parallel tries, and a revision by a deadline.
+    """Pass rates and bills for single, parallel and revised attempts by a deadline.
 
     **The question.** Can a failed attempt leave enough time to use its report?
 

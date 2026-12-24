@@ -78,9 +78,14 @@ class BinomialIntervalsModel(ForwardModel):
     Wald and Wilson confidence intervals for a pass rate.
 
     How much can we infer when no trial succeeds? Wald estimates the noise from the observed rate,
-    so an unbroken string of failures gives zero width. Wilson asks which underlying rates could
-    plausibly produce the count. Its upper limit still allows some successes. Both methods assume
-    independent trials with a common rate.
+    so an unbroken string of failures gives zero width. Wilson tries each possible underlying
+    rate and uses that rate to estimate the noise. It keeps the rates for which the observed
+    count falls within the expected range.
+
+    **A worked case.** With no successes in 100 trials, both Wald limits are zero. At the
+    default confidence level, Wilson still allows a pass rate as high as 3.70%. Both methods
+    assume independent trials with a common rate. Repeated attempts on the same difficult
+    task may tell you much less about performance on fresh tasks.
     """
 
     requires = ()
@@ -286,12 +291,11 @@ class PairedComparisonModel(ForwardModel):
         Returns
         -------
         PairedComparisonResult
-            Rates, interval endpoints, p-value, variance ratios, Boolean gates, and
-            approximate pair counts. If the observed difference is at or below the
-            noninferiority margin, no finite count can clear the gate at that same
-            difference, so pairs_if_gain_holds is None. When the arms agree on every
-            task the paired variance is zero and independent_multiple is None;
-            paired_share is also None when neither arm's rate varies.
+            Pass rates, interval limits, p-value, variance ratios, decisions and estimated total
+            pairs. If the difference stays at or below ``-tolerance``, no sample size can clear
+            that boundary, so ``pairs_if_gain_holds`` is None. Zero paired variance makes
+            ``independent_multiple`` undefined (None). Zero independent variance does the same for
+            ``paired_share``.
 
         See Also
         --------
@@ -302,9 +306,12 @@ class PairedComparisonModel(ForwardModel):
 
         Notes
         -----
-        Equation: delta = (candidate_only - baseline_only)/n; paired variance = discordant_fraction
-        - delta^2. Newcombe method 10 supplies the interval. Planning scales n by squared
-        current-width/target-width ratios.
+        Equation: Score a candidate-only win as one, a baseline-only win as negative one and a tie
+        as zero. The mean score is the rate difference. Squaring the scores counts disagreements,
+        so the variance per pair is the disagreement fraction minus the squared mean. Newcombe
+        method 10 combines Wilson limits for both rates using their correlation. Multiply the pair
+        count by the squared ratio of current to desired distance from the estimate to the lower
+        limit.
 
         Assumptions: Independent task pairs and stable population rates. Both methods observe the
         same tasks. The projected sample counts use inverse-square-root interval-width scaling.
@@ -317,7 +324,9 @@ class PairedComparisonModel(ForwardModel):
         Newcombe (1998), Improved confidence intervals for the difference between
         binomial proportions based on paired data.
         https://doi.org/10.1002/(SICI)1097-0258(19981130)17:22%3C2635::AID-SIM954%3E3.0.CO;2-C
-        The additional sample projection is a solver approximation, not the interval method.
+        The projections estimate total pairs at which the lower limit reaches the boundary. A tie
+        still fails. In the example, the projected 52 pairs at the observed gain are already
+        covered by the sample.
 
         Examples
         --------
@@ -452,7 +461,8 @@ class CappedSelectionCostModel(ForwardModel):
         Returns
         -------
         CappedSelectionCostResult
-            Dimensionless availability and counts; trial and accepted-task costs in USD.
+            Availability, counts and costs in USD per trial and per acceptance.
+            ``batch_premium`` is the fractional increase over sequential cost.
 
         See Also
         --------

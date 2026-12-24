@@ -1,8 +1,9 @@
 """How a YAML record becomes an attribute such as ``Hardware.Cloud.H100``.
 
-Start with ``load_yaml_entry``. The loader rejects duplicate fields, chooses a
-model class, and follows ``@tech:`` and ``@prov:`` references to shared values.
-Unit strings pass through to the model, where ``Quantity`` parses them.
+Start with ``load_yaml_entry``. Supply ``model_cls`` for an untagged record or
+``type_map`` for a record with a ``__type__`` tag. Quote references such as
+``"@tech:x"`` and ``"@prov:KEY"`` so YAML accepts them. The loader rejects duplicate
+keys and resolves references before the model parses quantity fields.
 
 For a group of entries, choose the loader by how the data is organized.
 
@@ -49,7 +50,8 @@ def _construct_unique_mapping(loader: _UniqueKeyLoader, node, deep: bool = False
 def _construct_decimal_int(loader: _UniqueKeyLoader, node):
     """Reject leading zeros and colon notation in YAML integer nodes.
 
-    It takes ``01024`` as octal (532) and ``1:30`` as base sixty (90).
+    PyYAML normally reads ``01024`` as octal (532) and ``1:30`` as base sixty (90).
+    Hexadecimal integers still pass through. This check skips values parsed as text.
     """
     digits = node.value.lstrip("+-").replace("_", "")
     if ":" in digits or (len(digits) > 1 and digits.isdigit() and digits.startswith("0")):

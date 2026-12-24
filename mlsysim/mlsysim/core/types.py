@@ -3,8 +3,9 @@
 Start with ``Quantity``. Pydantic calls ``validate_quantity`` on input and
 ``serialize_quantity`` on output. Parsing a rate tells us its units, but the
 field determines which rate belongs there. ``require_dimensionality`` checks
-the physical dimension. ``require_unit_families`` also checks what the rate
-counts, since Pint treats both bytes and tokens as dimensionless.
+the physical dimension. ``require_unit_families`` distinguishes data from counts even though
+Pint treats both as dimensionless. Tokens and parameters belong to the same count family, so the
+caller must distinguish them.
 ``Metadata`` records where the entry came from.
 """
 
@@ -147,7 +148,7 @@ class Metadata(BaseModel):
 
     @property
     def source_label(self) -> Optional[str]:
-        """Human-readable source label from provenance."""
+        """Return ``provenance.ref``, or ``None`` when provenance is absent."""
         if self.provenance is not None:
             return self.provenance.ref
         return None

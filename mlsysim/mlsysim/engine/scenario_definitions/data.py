@@ -1,6 +1,12 @@
-"""Data preparation, selection, storage, and delivery.
+"""How training data moves, what it costs, and which examples earn their place.
 
-Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
+Start with DataStallScenario. A batch must arrive before the accelerator can use it.
+The storage, cache, decoding and prefetch cases trace that wait back to its source.
+Checkpoint and billing cases follow the bytes that leave the training job.
+
+The labeling and selection cases compare what a smaller dataset saves with the work of
+choosing it. Corpus cases distinguish new tokens from repeated work. The final cases
+follow generated attempts through verification, admission and selection for training.
 """
 
 from __future__ import annotations
@@ -15,23 +21,23 @@ from mlsysim.core._rounding import ceil_count
 
 
 class StorageFootprintScenario(BaseScenario):
-    """What a training run of ``workload`` reads once, saves every interval, and archives.
+    """A training job saves enough state to restart after a failure.
+
+    Frequent saves reduce lost work after a crash. Compare bytes written and bytes kept in
+    ``result``. Discarded saves still cross the storage link.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.StorageFootprintModel``.
+    Equation: checkpoint bytes = parameters × bytes of restart state per parameter.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.StorageFootprintModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Every save covers the same state.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.StorageFootprintModel``.
+    Excludes: Incremental saves and compression.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.StorageFootprintModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``StorageFootprintModel`` computes checkpoint traffic and retained storage in bytes.
+    Count every write but only archived copies toward retention.
 
     Examples
     --------
@@ -44,20 +50,19 @@ class StorageFootprintScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    bytes_per_param: Quantity  # resumable checkpoint contract
+    bytes_per_param: Quantity  # bytes of restart state per parameter
     corpus_bytes: Quantity  # bytes read per epoch
     source_bytes: Quantity  # the compressed source kept for lineage
     run_duration: Quantity
-    save_interval: Quantity
-    shard_bytes: Quantity
+    save_interval: Quantity  # time between checkpoint writes
+    shard_bytes: Quantity  # target bytes per file
     archive_every: int = 100  # keep every Nth checkpoint (and the final one)
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.StorageFootprintModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Checkpoint traffic and retained storage in bytes.
+
+        Equation: checkpoint bytes = parameters × bytes of restart state per parameter.
         """
         from ..solvers import StorageFootprintModel
 
@@ -74,26 +79,23 @@ class StorageFootprintScenario(BaseScenario):
 
 
 class TieredCheckpointScenario(BaseScenario):
-    """One save of ``workload``'s state on ``fleet``: local write per node, then a durable
-    drain.
+    """Training nodes save locally while a shared store copies their checkpoints.
+
+    The local write sets the pause in ``result``. Adding nodes shrinks each local write but leaves
+    the shared store just as many bytes to copy.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.quantities.memory_from_params``,
-    ``mlsysim.solvers.TieredCheckpointModel``.
+    Equation: local pause = checkpoint bytes / (nodes × local write rate).
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.TieredCheckpointModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Nodes write equal shares in parallel.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.TieredCheckpointModel``.
+    Excludes: Uneven shards and competing writers.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.quantities.memory_from_params``,
-    ``mlsysim.solvers.TieredCheckpointModel``. The methods below identify any additional
-    arithmetic.
+    Derivation: ``TieredCheckpointModel`` computes foreground pause and background copy time in
+    seconds. Divide the whole checkpoint by durable bandwidth for the background copy.
 
     Examples
     --------
@@ -106,18 +108,17 @@ class TieredCheckpointScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    bytes_per_param: Quantity
+    bytes_per_param: Quantity  # restart state bytes per model parameter
     fleet: Fleet
     local_bandwidth: Quantity  # per node
     durable_bandwidth: Quantity  # aggregate, shared by every node
-    save_interval: Quantity
+    save_interval: Quantity  # time between checkpoint writes
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TieredCheckpointModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Foreground pause and background copy time in seconds.
+
+        Equation: local pause = checkpoint bytes / (nodes × local write rate).
         """
         from ...physics.quantities import memory_from_params
         from ..solvers import TieredCheckpointModel
@@ -132,26 +133,23 @@ class TieredCheckpointScenario(BaseScenario):
 
 
 class CheckpointStormScenario(BaseScenario):
-    """Every one of ``replicas`` writes ``workload``'s full resumable state through one ingest
-    path.
+    """Replicas save identical training state at the same time.
+
+    Keeping separate copies consumes shared bandwidth. Use ``result`` to compare completion times
+    with a single writer. Parallel writers cannot shorten a transfer through a saturated link.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.quantities.memory_from_params``,
-    ``mlsysim.solvers.CheckpointStormModel``.
+    Equation: write time = replicas × checkpoint bytes / ingest rate.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.CheckpointStormModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Every replica writes a complete copy.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.CheckpointStormModel``.
+    Excludes: Deduplication and independent links.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.quantities.memory_from_params``,
-    ``mlsysim.solvers.CheckpointStormModel``. The methods below identify any additional
-    arithmetic.
+    Derivation: ``CheckpointStormModel`` computes shared write time in seconds and slowdown factor.
+    Each replica adds another full checkpoint to the same queue.
 
     Examples
     --------
@@ -164,16 +162,15 @@ class CheckpointStormScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    bytes_per_param: Quantity
+    bytes_per_param: Quantity  # restart state bytes per model parameter
     replicas: int
-    ingest_bandwidth: Quantity
+    ingest_bandwidth: Quantity  # shared write rate in bytes/s
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.CheckpointStormModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Shared write time in seconds and slowdown factor.
+
+        Equation: write time = replicas × checkpoint bytes / ingest rate.
         """
         from ...physics.quantities import memory_from_params
         from ..solvers import CheckpointStormModel
@@ -184,23 +181,23 @@ class CheckpointStormScenario(BaseScenario):
 
 
 class InputDemandScenario(BaseScenario):
-    """``consumers`` each read ``samples_per_step`` samples per ``step_time`` of compute.
+    """Training workers need a fresh batch at each step.
+
+    Shorter steps give storage less time to deliver the same bytes. Read ``result`` for average
+    demand. Idle periods lower that average even if a busy step needs the same burst.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.InputDemandModel``.
+    Equation: average rate = workers × batch bytes × busy fraction / step time.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.InputDemandModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Workers consume distinct samples at equal rates.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.InputDemandModel``.
+    Excludes: Caching and synchronized bursts.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.InputDemandModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``InputDemandModel`` computes average input bandwidth in bytes per unit of step
+    time. Each busy worker reads its batch once per step.
 
     Examples
     --------
@@ -213,17 +210,16 @@ class InputDemandScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     consumers: int
-    samples_per_step: int
+    samples_per_step: int  # batch size per consumer
     bytes_per_sample: Quantity
-    step_time: Quantity
-    busy_fraction: float = 1.0
+    step_time: Quantity  # compute time per busy step
+    busy_fraction: float = 1.0  # share of wall time spent computing
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.InputDemandModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Average input bandwidth in bytes per unit of step time.
+
+        Equation: average rate = workers × batch bytes × busy fraction / step time.
         """
         from ..solvers import InputDemandModel
 
@@ -233,23 +229,24 @@ class InputDemandScenario(BaseScenario):
 
 
 class DataStallScenario(BaseScenario):
-    """A batch delivered in ``io_time`` against ``compute_time`` of compute, in sequence or
-    overlapped.
+    """An accelerator computes on one batch while the host reads the next.
+
+    Overlap hides only the shorter operation. Compare step times in ``result``, then read
+    ``plateau`` for the most that faster arithmetic could buy.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.DataStallModel``.
+    Equation: serial time = compute + read, overlapped time = max(compute, read).
 
-    Assumptions: Compute and I/O durations describe one batch; throughput comparisons use
-    ideal overlap and fixed I/O time.
+    Assumptions: Compute and I/O durations describe one batch. Throughput comparisons use ideal
+    overlap and constant I/O time.
 
-    Excludes: Queue transients, buffering limits, and partial overlap are absent.
+    Excludes: Startup delays, finite buffers and partial overlap.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.DataStallModel``. The methods below identify any additional
-    arithmetic.
+    Derivation: ``DataStallModel`` computes batch times in milliseconds and fractions spent waiting
+    for input. The next step needs both the current computation and the next batch to finish.
 
     Examples
     --------
@@ -261,27 +258,23 @@ class DataStallScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    compute_time: Quantity
-    io_time: Quantity
+    compute_time: Quantity  # time to process a batch
+    io_time: Quantity  # time to deliver a batch
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.DataStallModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Step durations in the input time units and fractions spent waiting for data.
+
+        Equation: serial time = compute + read, overlapped time = max(compute, read).
         """
         from ..solvers import DataStallModel
 
         return DataStallModel().solve(self.compute_time, self.io_time)
 
     def relative_throughput(self, compute_speedup: float) -> float:
-        """Throughput change after speeding only compute in a perfectly overlapped pipeline.
-        Equation: old ``max(compute_time, io_time)`` divided by the new maximum. Units:
-        dimensionless; batch work and I/O time are fixed.
+        """Throughput multiple when only computation gets faster under full overlap.
 
-        Overlapped batches per second when compute runs ``compute_speedup`` times faster,
-        delivery fixed.
+        Equation: original overlapped step time / max(original compute time / speedup, read time).
         """
         return (
             (max(self.compute_time, self.io_time) / max(self.compute_time / compute_speedup, self.io_time))
@@ -291,31 +284,31 @@ class DataStallScenario(BaseScenario):
 
     @property
     def plateau(self) -> float:
-        """Maximum compute-only speedup once I/O becomes the bottleneck. Equation:
-        ``max(compute_time, io_time) / io_time``. Units: dimensionless; requires positive I/O
-        time and ideal overlap.
+        """Maximum throughput multiple from faster computation alone.
+
+        Equation: original overlapped step time / read time.
         """
         return (max(self.compute_time, self.io_time) / self.io_time).to("").magnitude
 
 
 class PrefetchDepthScenario(BaseScenario):
-    """Ready batches that cover each tier's tail read, and host memory at a safety depth.
+    """A loader queues batches to cover an unusually slow read.
+
+    Each ready batch buys another step of compute time. Compare queue depths in ``result`` with the
+    memory bill, which uses the chosen safety depth even on faster tiers.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.PrefetchDepthModel``.
+    Equation: ready batches = ceiling(tail read time / compute time).
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.PrefetchDepthModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Each consumer drains its own queue at a steady rate.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.PrefetchDepthModel``.
+    Excludes: Consecutive slow reads and allocator overhead.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.PrefetchDepthModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``PrefetchDepthModel`` computes queue depths in batches and host memory in the batch
+    size unit (MB in the example). Multiply the chosen depth by batch size and consumers per node.
 
     Examples
     --------
@@ -327,18 +320,17 @@ class PrefetchDepthScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    compute_time: Quantity
-    tail_latencies: Dict[str, Quantity]
+    compute_time: Quantity  # time to process a batch
+    tail_latencies: Dict[str, Quantity]  # slow read duration by storage tier
     batch_bytes: Quantity
-    safety_depth: int
+    safety_depth: int  # batches reserved per consumer
     consumers_per_node: int
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.PrefetchDepthModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Queue depths in batches and host memory in the batch size unit (MB in the example).
+
+        Equation: ready batches = ceiling(tail read time / compute time).
         """
         from ..solvers import PrefetchDepthModel
 
@@ -348,24 +340,27 @@ class PrefetchDepthScenario(BaseScenario):
 
 
 class TieredCacheScenario(BaseScenario):
-    """A fast tier in front of a slow one: a stated hit rate, or capacity over a uniformly
-    sampled corpus.
+    """A fast cache serves some reads and a slower store serves the rest.
+
+    A few misses can occupy most of the read time. Check ``hit`` for the assumed fraction and
+    ``result`` for the effect on throughput. In HotTierCacheExample, 95% of reads hit, but a miss
+    takes 100 times as long as a hit. The cache delivers only 16.8% of all-hit throughput.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.TieredCacheModel``.
+    Equation: mean time per byte = hit fraction × hit time per byte + miss fraction × miss time per
+    byte.
 
-    Assumptions: A stated hit fraction overrides capacity inference; otherwise accesses are
-    uniform over nonoverlapping corpus parts.
+    Assumptions: A stated hit fraction overrides capacity inference. Otherwise accesses are uniform
+    over nonoverlapping corpus parts.
 
-    Excludes: Capacity-derived hit fractions are not clipped here, and eviction policy or
-    locality is not simulated.
+    Excludes: Capacity-derived hit fractions are not clipped here, and eviction policy or locality
+    is not simulated.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.TieredCacheModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``TieredCacheModel`` computes relative read time and optional effective bandwidth in
+    bytes per second. Average the time spent serving bytes before taking the reciprocal.
 
     Examples
     --------
@@ -377,18 +372,19 @@ class TieredCacheScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    hit_rate: Optional[float] = None
-    hot_capacity: Optional[Quantity] = None
-    corpus_parts: Optional[Dict[str, Quantity]] = None  # a corpus sampled uniformly across its parts
+    hit_rate: Optional[float] = None  # explicit fraction of reads served locally
+    hot_capacity: Optional[Quantity] = None  # bytes available for cached data
+    corpus_parts: Optional[Dict[str, Quantity]] = None  # bytes per part for uniform sampling
     miss_penalty: Optional[float] = None  # miss / hit service time, when no bandwidths are given
     hot_bandwidth: Optional[Quantity] = None
     miss_bandwidth: Optional[Quantity] = None
 
     @property
     def hit(self) -> float:
-        """Supplied hit fraction, or uniform-corpus capacity fraction when absent. Equation:
-        ``hit_rate`` else ``hot_capacity / corpus_bytes``. Units: dimensionless; the capacity
-        estimate assumes uniform access and is not clipped here.
+        """Supplied hit fraction, or uniform-corpus capacity fraction when absent.
+
+        Equation: use the supplied fraction if present, otherwise divide cache capacity by corpus
+        size.
         """
         if self.hit_rate is not None:
             return self.hit_rate
@@ -396,17 +392,18 @@ class TieredCacheScenario(BaseScenario):
 
     @property
     def corpus_bytes(self) -> Quantity:
-        """Total stored size of the named corpus parts. Equation: sum of ``corpus_parts.values()``.
-        Units: bytes; the parts must be nonoverlapping.
+        """Total size of all corpus parts in bytes.
+
+        Equation: sum of the sizes of all corpus parts.
         """
         return sum(self.corpus_parts.values())
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TieredCacheModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Relative read time and optional effective bandwidth in bytes per second.
+
+        Equation: mean time per byte = hit fraction × hit time per byte + miss fraction × miss time
+        per byte.
         """
         from ..solvers import TieredCacheModel
 
@@ -414,24 +411,23 @@ class TieredCacheScenario(BaseScenario):
 
 
 class HostIoCpuScenario(BaseScenario):
-    """``devices`` each consuming ``requests_per_device`` reads per second, at each path's CPU
-    service time.
+    """Storage devices compete for host CPU time.
+
+    Even when the disks keep up, each request takes a little processor time. Compare paths in
+    ``result`` to see how small differences accumulate across devices.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.HostIoCpuModel``.
+    Equation: cores occupied = devices × requests per second per device × CPU seconds per request.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.HostIoCpuModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Each request pays the same CPU cost on a given path.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.HostIoCpuModel``.
+    Excludes: Queueing and contention among cores.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.HostIoCpuModel``. The methods below identify any additional
-    arithmetic.
+    Derivation: ``HostIoCpuModel`` computes cPU demand in equivalent full-time cores by path. A core
+    supplies a CPU second per second of wall time.
 
     Examples
     --------
@@ -445,14 +441,14 @@ class HostIoCpuScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     requests_per_device: float  # per second
     devices: int
-    service_times: Dict[str, Quantity]
+    service_times: Dict[str, Quantity]  # CPU time per request by path
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.HostIoCpuModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """CPU demand in equivalent full-time cores by path.
+
+        Equation: cores occupied = devices × requests per second per device × CPU seconds per
+        request.
         """
         from ..solvers import HostIoCpuModel
 
@@ -460,24 +456,23 @@ class HostIoCpuScenario(BaseScenario):
 
 
 class ObjectStorageBillScenario(BaseScenario):
-    """A dataset kept in object storage for a billing period and read ``reads`` times across a
-    boundary.
+    """A training job keeps a dataset in object storage and reads it across a billing boundary.
+
+    Rereading the same bytes adds transfer charges without increasing stored size. Compare the
+    charges in ``result`` to see why the file count also matters.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ObjectStorageBillModel``.
+    Equation: egress cost = dataset bytes × complete reads × price per transferred byte.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.ObjectStorageBillModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Each pass reads every file.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.ObjectStorageBillModel``.
+    Excludes: Partial reads and negotiated discounts.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ObjectStorageBillModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``ObjectStorageBillModel`` computes storage, transfer, request and retrieval charges
+    in USD. Charge capacity over time and transfers by the bytes that cross the boundary.
 
     Examples
     --------
@@ -490,21 +485,20 @@ class ObjectStorageBillScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     dataset_bytes: Quantity
-    storage_rate: Quantity
+    storage_rate: Quantity  # rent per byte per unit time
     billing_period: Quantity
-    egress_rate: Quantity
-    reads: int
+    egress_rate: Quantity  # price per byte transferred out
+    reads: int  # complete dataset passes
     files: int
-    request_fee: Quantity
+    request_fee: Quantity  # charge per group of requests
     requests_per_fee: int
-    retrieval_rate: Quantity
+    retrieval_rate: Quantity  # price per byte recovered
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ObjectStorageBillModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Storage, transfer, request and retrieval charges in USD.
+
+        Equation: egress cost = dataset bytes × complete reads × price per transferred byte.
         """
         from ..solvers import ObjectStorageBillModel
 
@@ -522,24 +516,23 @@ class ObjectStorageBillScenario(BaseScenario):
 
 
 class StreamVsStageScenario(BaseScenario):
-    """Stream every epoch from remote object storage, or stage the dataset locally once per
-    run.
+    """Training can stream every pass or copy the dataset locally before each run.
+
+    A local copy adds storage rent but avoids repeated transfers. The crossover in ``result``
+    depends on how many passes reuse the copy.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.StreamVsStageModel``.
+    Equation: streamed bytes per run = epochs × dataset bytes, staged transfer = dataset bytes.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.StreamVsStageModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Each run starts with an empty local copy.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.StreamVsStageModel``.
+    Excludes: Partial caching and staging delays.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.StreamVsStageModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``StreamVsStageModel`` computes annual costs in USD and break-even epoch count.
+    Compare local rent with the transfer fees avoided after the first pass.
 
     Examples
     --------
@@ -554,17 +547,16 @@ class StreamVsStageScenario(BaseScenario):
     dataset_bytes: Quantity
     epochs: int
     runs_per_year: int
-    object_rate: Quantity
-    local_rate: Quantity
-    egress_rate: Quantity
-    year: Quantity
+    object_rate: Quantity  # remote storage rent per byte per unit time
+    local_rate: Quantity  # local storage rent per byte per unit time
+    egress_rate: Quantity  # price per byte transferred out
+    year: Quantity  # billing duration for annual costs
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.StreamVsStageModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Annual costs in USD and break-even epoch count.
+
+        Equation: streamed bytes per run = epochs × dataset bytes, staged transfer = dataset bytes.
         """
         from ..solvers import StreamVsStageModel
 
@@ -580,23 +572,23 @@ class StreamVsStageScenario(BaseScenario):
 
 
 class UtilizationLossScenario(BaseScenario):
-    """``fleet``'s accelerators billed at ``device_hour_rate`` while utilization falls.
+    """A rented fleet spends more of its time waiting.
+
+    The hourly bill stays the same as useful work falls. Read ``result`` as the value of lost busy
+    time, not an extra invoice.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.UtilizationLossModel``.
+    Equation: lost value = fleet rental cost × drop in busy fraction.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.UtilizationLossModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: All devices rent at the same rate.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.UtilizationLossModel``.
+    Excludes: Catch-up runs and changes in power draw.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.UtilizationLossModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``UtilizationLossModel`` computes rental value of idle time added over the interval
+    in USD. Price the difference in busy device-hours at the rental rate.
 
     Examples
     --------
@@ -609,17 +601,16 @@ class UtilizationLossScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     fleet: Fleet
-    device_hour_rate: Quantity
+    device_hour_rate: Quantity  # USD per device-hour
     healthy_utilization: float
     degraded_utilization: float
     duration: Quantity
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.UtilizationLossModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Rental value of idle time added over the interval in USD.
+
+        Equation: lost value = fleet rental cost × drop in busy fraction.
         """
         from ..solvers import UtilizationLossModel
 
@@ -633,24 +624,23 @@ class UtilizationLossScenario(BaseScenario):
 
 
 class SyntheticFootprintScenario(BaseScenario):
-    """Generated samples with provenance metadata, read once per verification pass.
+    """Generated samples carry a record of how they were made.
+
+    Each verification pass reads that record along with the sample. In ``result`` the read traffic
+    grows with every check even though the stored copy stays the same size.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.SyntheticFootprintModel``.
+    Equation: stored bytes = payload × (one + provenance fraction).
 
-    Assumptions: The stated fields are inputs to
-    ``mlsysim.solvers.SyntheticFootprintModel``; its documented validity regime, units, and
-    modeling choices apply unchanged.
+    Assumptions: Every check reads the complete stored data.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.SyntheticFootprintModel``.
+    Excludes: Retries and extra copies of verified output.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.SyntheticFootprintModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: ``SyntheticFootprintModel`` computes stored size and verification traffic in bytes.
+    Each verification pass adds a full read to the initial write.
 
     Examples
     --------
@@ -663,15 +653,14 @@ class SyntheticFootprintScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     payload_bytes: Quantity
-    provenance_overhead: float
+    provenance_overhead: float  # metadata bytes as a fraction of payload
     verification_passes: int
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.SyntheticFootprintModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Stored size and verification traffic in bytes.
+
+        Equation: stored bytes = payload × (one + provenance fraction).
         """
         from ..solvers import SyntheticFootprintModel
 
@@ -679,25 +668,24 @@ class SyntheticFootprintScenario(BaseScenario):
 
 
 class ShardPackagingScenario(BaseScenario):
-    """``files`` samples packaged into ``shards`` large files on a file system rated at
-    ``rated_bandwidth``.
+    """Small files are packed together for training.
+
+    Larger shards mean fewer files to open but less freedom to fetch individual samples. Read
+    ``files_per_shard`` as an average. The file system rating alone says nothing about the time
+    spent opening files.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: mean files per shard = input files / output shards.
 
-    Assumptions: Every sample belongs to one shard; files-per-shard is an average, not an
-    integer packing guarantee.
+    Assumptions: Every sample belongs to one shard. Files-per-shard is an average, not an integer
+    packing guarantee.
 
-    Excludes: Metadata overhead and file-system throughput scaling are not calculated by
-    this ratio.
+    Excludes: Metadata overhead and the effect of shard size on throughput.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Divide the number of original files by the number of containers that now hold them.
 
     Examples
     --------
@@ -715,32 +703,31 @@ class ShardPackagingScenario(BaseScenario):
 
     @property
     def files_per_shard(self) -> float:
-        """Average small-file count represented by one shard. Equation: ``files / shards``. Units:
-        files per shard; uneven shard sizes are summarized by an average.
+        """Average small-file count represented by one shard.
+
+        Equation: files / shards.
         """
         return self.files / self.shards
 
 
 class CompressedReadScenario(BaseScenario):
-    """Compressed shards read at ``read_bandwidth``, decoded on CPU cores at each codec's
-    output rate.
+    """CPU workers unpack compressed training data.
+
+    A stronger codec lets the disk deliver more decoded bytes per second. Check ``decode_cores``
+    before counting that gain. The host may need more cores just to keep up.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: cores = compressed read rate × expansion factor / decoded rate per core.
 
-    Assumptions: Compression ratios are uncompressed/compressed sizes; decoder rates are
-    per-core uncompressed output rates and scale linearly across cores.
+    Assumptions: Compression ratios are uncompressed/compressed sizes. Decoder rates are per-core
+    uncompressed output rates and scale linearly across cores.
 
-    Excludes: Codec startup, load imbalance, memory contention, and quality changes are
-    absent.
+    Excludes: Codec startup, load imbalance, memory contention, and quality changes are absent.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Compare supply and demand in decoded bytes per second.
 
     Examples
     --------
@@ -757,154 +744,145 @@ class CompressedReadScenario(BaseScenario):
     decode_rates: Dict[str, Quantity]  # decoded output per core
 
     def output_bandwidth(self, codec: str) -> Quantity:
-        """Uncompressed byte rate generated by reading a named codec's compressed data. Equation:
-        ``read_bandwidth * compression_ratios[codec]``. Units: bandwidth; the ratio is
-        uncompressed/compressed size.
+        """Decoded output in bytes per second at the compressed read rate.
+
+        Equation: compressed read rate × expansion factor.
         """
         return self.read_bandwidth * self.compression_ratios[codec]
 
     def decode_cores(self, codec: str) -> float:
-        """Ideal CPU-equivalent core demand to keep up with the decompressed stream. Equation:
-        ``output_bandwidth(codec) / decode_rates[codec]``. Units: dimensionless core count;
-        linear core scaling and identical cores are assumed.
+        """Ideal CPU-equivalent core demand to keep up with the decompressed stream.
+
+        Equation: output byte rate / decoded byte rate per core.
         """
         return (self.output_bandwidth(codec) / self.decode_rates[codec]).to("").magnitude
 
 
 class AlwaysOnDetectorTargetsScenario(BaseScenario):
-    """An always-on detector's product contract: what it must catch, how rarely it may wake falsely,
-    what it may occupy on the device, and the data budget and schedule that must deliver it.
+    """A detector listens continuously on a small device.
+
+    It needs to catch events without waking the device too often. Read the false wake limit together
+    with its time horizon. These targets alone cannot establish whether a design meets them.
 
     Notes
     -----
-    Equation: this record declares detection, false-alarm, memory, time, and cost
-    constraints without computing achieved performance.
+    Equation: allowed false wake rate = allowed wakes / observation horizon.
 
-    Assumptions: Targets are supplied product requirements; memory and time budgets carry
-    units.
+    Assumptions: Targets are supplied product requirements. Memory and time budgets carry units.
 
-    Excludes: A solver proving these targets are jointly achievable or an empirical
-    validation of detection quality.
+    Excludes: A solver proving these targets are jointly achievable or an empirical validation of
+    detection quality.
 
     References
     ----------
-    Derivation: this record declares detection, false-alarm,
-    memory, time, and cost constraints without computing achieved performance. The
-    individual properties state units and intermediate accounting; this class introduces
-    no fitted coefficient.
+    Derivation: A wake count has meaning only over its specified interval.
 
     Examples
     --------
-    The named scenario supplies illustrative requirements; this reads its declared target.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.KeywordSpotterTargets
     >>> round(float(case.detection_target), 3)
-    0.98"""
+    0.98
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     detection_target: float  # fraction of spoken wake words caught
     false_wake_budget: float  # expected false wakes per false_wake_horizon
-    false_wake_horizon: Quantity
+    false_wake_horizon: Quantity  # period over which false wakes count
     response_limit: Quantity
     model_memory: Quantity  # always-on model-size budget
     preprocessing_memory: Quantity  # separate preprocessing-state budget
     data_budget: Quantity  # USD
-    timeline: Quantity
+    timeline: Quantity  # time available for development
     base_detection_rate: float  # an illustrative starting detection rate
 
 
 class DataBudgetScenario(BaseScenario):
-    """A data budget split into ``shares`` by category; the labeling share buys labels at
-    ``label_price`` plus ``review_overhead`` for quality review.
+    """A team divides a data budget among competing expenses.
+
+    Review draws from the same allocation as annotation. The ``labels`` count falls as review gets
+    more expensive even when the quoted label price stays flat.
 
     Notes
     -----
-    Equation: category allocation = total * share; labels = labeling allocation / (label
-    price * (1 + review overhead)).
+    Equation: labels = labeling allocation / price including review.
 
-    Assumptions: Shares and review overhead are supplied budget assumptions and the
-    effective label price is positive.
+    Assumptions: Shares and review overhead are supplied budget assumptions and the effective label
+    price is positive.
 
-    Excludes: Measured label quality, economies of scale, and integer rounding of
-    purchased labels.
+    Excludes: Measured label quality, economies of scale, and integer rounding of purchased labels.
 
     References
     ----------
-    Derivation: category allocation = total * share; labels
-    = labeling allocation / (label price * (1 + review overhead)). The individual
-    properties state units and intermediate accounting; this class introduces no fitted
-    coefficient.
+    Derivation: Apply the review surcharge to each label before dividing the allocation.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.KeywordSpotterDataBudget
     >>> round(float(case.effective_label_cost.to('USD').magnitude), 3)
-    0.12"""
+    0.12
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     total: Quantity  # USD
-    shares: Dict[str, float]
+    shares: Dict[str, float]  # fraction of the budget per category
     label_price: Quantity  # USD per label
-    review_overhead: float
+    review_overhead: float  # review cost as a fraction of label price
     labeling_category: str = "labeling"
 
     def allocation(self, category: str) -> Quantity:
-        """Currency allocated to a named category, total budget times its fractional share.
+        """USD allocated to a named category, total budget times its fractional share.
 
-        Equation: ``return total * shares[category]``."""
+        Equation: total budget × category share.
+        """
         return self.total * self.shares[category]
 
     @property
     def effective_label_cost(self) -> Quantity:
-        """Currency per label including proportional review overhead.
+        """USD per label including proportional review overhead.
 
-        Equation: ``return label_price * (1 + review_overhead)``."""
+        Equation: label price + label price × review fraction.
+        """
         return self.label_price * (1 + self.review_overhead)
 
     @property
     def labels(self) -> float:
-        """Affordable label count, labeling allocation divided by effective label cost;
-        fractional labels are retained.
+        """Affordable label count, labeling allocation divided by effective label cost.
 
-        Equation: ``return (allocation(labeling_category) /
-        effective_label_cost).to('').magnitude``."""
+        Equation: labeling allocation / reviewed label price.
+        """
         return (self.allocation(self.labeling_category) / self.effective_label_cost).to("").magnitude
 
 
 class LabelingVersusTrainingScenario(BaseScenario):
-    """A labeling budget against one training run: ``epochs`` over ``dataset_examples`` at
-    ``throughput_per_accelerator`` on ``accelerators``, priced at a low and a high hourly rate.
+    """A vision project pays for both image labels and accelerator time.
+
+    More accelerators shorten the run but leave total device-hours unchanged at constant throughput
+    per device. The lower bound, ``ratio_low``, uses the higher rental price.
 
     Notes
     -----
-    Equation: training hours = epochs * examples / aggregate throughput; bill = occupied
-    device-hours * price.
+    Equation: labeling multiple = labeling budget / (devices × training hours × hourly price).
 
-    Assumptions: Accelerators sustain the same fixed per-device sample rate and training
-    volume is constant.
+    Assumptions: Accelerators sustain the same constant per-device sample rate and training volume
+    is constant.
 
     Excludes: Scaling loss, retries, evaluation overhead, and changes in labeling quality.
 
     References
     ----------
-    Derivation: training hours = epochs * examples /
-    aggregate throughput; bill = occupied device-hours * price. The individual properties
-    state units and intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: Divide all example visits by the fleet rate to find elapsed hours.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ImageNetLabelingVersusResNetRun
     >>> round(float(case.train_time.to('h').magnitude), 3)
-    1.251"""
+    1.251
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -914,77 +892,77 @@ class LabelingVersusTrainingScenario(BaseScenario):
     throughput_per_accelerator: Quantity  # count/second
     accelerators: int
     price_low: Quantity  # USD per accelerator-hour
-    price_high: Quantity
+    price_high: Quantity  # USD per accelerator-hour
     labeling_time_low: Optional[Quantity] = None  # calendar time the labeling takes, low
     labeling_time_high: Optional[Quantity] = None  # and high
 
     @property
     def train_time(self) -> Quantity:
-        """Ideal training hours from epochs times examples divided by aggregate constant
-        throughput.
+        """Ideal training hours from epochs times examples divided by aggregate constant throughput.
 
-        Equation: ``return (dataset_examples * epochs / (accelerators *
-        throughput_per_accelerator)).to('hour')``."""
+        Equation: examples × epochs / (devices × examples per second per device).
+        """
         return (self.dataset_examples * self.epochs / (self.accelerators * self.throughput_per_accelerator)).to("hour")
 
     @property
     def train_cost_low(self) -> Quantity:
         """Low-price training bill in USD for all occupied device-hours.
 
-        Equation: ``return (accelerators * train_time * price_low).to('USD')``."""
+        Equation: device-hours × lower hourly price.
+        """
         return (self.accelerators * self.train_time * self.price_low).to("USD")
 
     @property
     def train_cost_high(self) -> Quantity:
         """High-price training bill in USD for all occupied device-hours.
 
-        Equation: ``return (accelerators * train_time * price_high).to('USD')``."""
+        Equation: device-hours × higher hourly price.
+        """
         return (self.accelerators * self.train_time * self.price_high).to("USD")
 
     @property
     def ratio_low(self) -> float:
-        """Labeling budget divided by the high-price training bill, a dimensionless lower
-        cost ratio.
+        """Lower bound on the labeling-to-training cost ratio.
 
-        Equation: ``return (labeling_budget / train_cost_high).to('').magnitude``."""
+        Equation: labeling budget / higher training bill.
+        """
         return (self.labeling_budget / self.train_cost_high).to("").magnitude
 
     @property
     def ratio_high(self) -> float:
-        """Labeling budget divided by the low-price training bill, a dimensionless upper cost
-        ratio.
+        """Upper bound on the labeling-to-training cost ratio.
 
-        Equation: ``return (labeling_budget / train_cost_low).to('').magnitude``."""
+        Equation: labeling budget / lower training bill.
+        """
         return (self.labeling_budget / self.train_cost_low).to("").magnitude
 
 
 class LabelGranularityScenario(BaseScenario):
-    """Label entries for one image: a per-pixel mask against ``boxes`` boxes of ``coords_per_box``.
+    """An annotator outlines objects with boxes or marks every pixel.
+
+    The mask grows with image area while boxes grow with object count. The ``mask_to_box_ratio``
+    compares entries. It cannot tell how long an annotator needs.
 
     Notes
     -----
-    Equation: mask entries = width * height; box entries = boxes * coordinates per box.
+    Equation: entry ratio = image area in pixels / (boxes × coordinates per box).
 
-    Assumptions: Images are rectangular and each pixel or coordinate contributes one label
-    entry.
+    Assumptions: Images are rectangular and each pixel or coordinate contributes one label entry.
 
-    Excludes: Different bit widths, compressed encodings, object-class metadata, and
-    annotation time.
+    Excludes: Different bit widths, compressed encodings, object-class metadata, and annotation
+    time.
 
     References
     ----------
-    Derivation: mask entries = width * height; box entries =
-    boxes * coordinates per box. The individual properties state units and intermediate
-    accounting; this class introduces no fitted coefficient.
+    Derivation: Count each pixel once and each box coordinate once.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.FullHdMaskVersusBoxes
     >>> round(float(case.mask_entries), 3)
-    2073600.0"""
+    2073600.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -995,222 +973,220 @@ class LabelGranularityScenario(BaseScenario):
 
     @property
     def mask_entries(self) -> int:
-        """Per-pixel label-entry count, image width times height; no encoding compression is
-        assumed.
+        """Per-pixel label-entry count, image width times height.
 
-        Equation: ``return image_width * image_height``."""
+        Equation: width × height.
+        """
         return self.image_width * self.image_height
 
     @property
     def box_entries(self) -> int:
         """Coordinate-entry count for all boxes, boxes times coordinates per box.
 
-        Equation: ``return boxes * coords_per_box``."""
+        Equation: boxes × coordinates per box.
+        """
         return self.boxes * self.coords_per_box
 
     @property
     def mask_to_box_ratio(self) -> float:
-        """Per-pixel entry count divided by box-coordinate entry count, not a measured labor
-        ratio.
+        """Mask entries per box coordinate, independent of labeling speed.
 
-        Equation: ``return mask_entries / box_entries``."""
+        Equation: pixels / box coordinates.
+        """
         return self.mask_entries / self.box_entries
 
 
 class LaborEffortScenario(BaseScenario):
-    """``items`` labeled by hand at ``time_per_item`` each: total hours and full-time person-years.
+    """Annotators label a collection by hand.
+
+    Short tasks add up across the collection. The ``person_years`` estimate measures effort, so
+    hiring more people can shorten the calendar schedule without reducing that number.
 
     Notes
     -----
-    Equation: labor hours = item count * time per item; worker-years = hours / work-year
-    hours.
+    Equation: person-years = items × hours per item / productive hours per year.
 
     Assumptions: Per-item labeling time and productive hours per person-year are constant.
 
-    Excludes: Learning curves, disagreement review, staffing queues, and calendar
-    scheduling.
+    Excludes: Learning curves, disagreement review, staffing queues, and calendar scheduling.
 
     References
     ----------
-    Derivation: labor hours = item count * time per item;
-    worker-years = hours / work-year hours. The individual properties state units and
-    intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: Sum labor before dividing it among workers.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.CityscapesMasksForMillionFrames
     >>> round(float(case.total_time.to('h').magnitude), 3)
-    1500000.0"""
+    1500000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     items: float
-    time_per_item: Quantity
+    time_per_item: Quantity  # labor per annotation
     work_year: Quantity  # working hours in one full-time person-year
 
     @property
     def total_time(self) -> Quantity:
         """Total labeling labor in hours, item count times constant time per item.
 
-        Equation: ``return (items * time_per_item).to('hour')``."""
+        Equation: items × time per item.
+        """
         return (self.items * self.time_per_item).to("hour")
 
     @property
     def person_years(self) -> float:
-        """Full-time worker-years of labeling effort, total hours divided by the declared
-        work-year hours.
+        """Labeling effort in full-time person-years.
 
-        Equation: ``return (total_time / work_year).to('').magnitude``."""
+        Equation: total hours / working hours per year.
+        """
         return (self.total_time / self.work_year).to("").magnitude
 
 
 class ActiveLearningBudgetScenario(BaseScenario):
-    """Active learning against a fixed label budget when scoring the pool is charged to the same budget.
+    """An annotation project can pay for labels or score candidates to decide which ones to label.
 
-    Counts are examples; prices are USD. ``compute_share`` of the budget pays for
-    scoring a narrowed candidate pool, and the rest buys labels.
+    Reserving more money for scoring grows ``candidate_pool`` but shrinks ``affordable_labels``.
+    Compare ``active_total_low`` and ``active_total_high`` separately. Both charge for scoring the
+    entire pool.
 
     Notes
     -----
-    Equation: budget = scoring spend + label spend; affordable counts divide each
-    allocation by its unit price.
+    Equation: affordable labels = (budget − scoring reserve) / label price.
 
-    Assumptions: Required label counts are stipulated for the target quality and unit
-    prices remain constant.
+    Assumptions: Required label counts are stipulated for the target quality and unit prices remain
+    constant.
 
-    Excludes: Predicting an acquisition strategy's accuracy or discovering the required
-    label count empirically.
+    Excludes: Predicting an acquisition strategy's accuracy or discovering the required label count
+    empirically.
 
     References
     ----------
-    Derivation: budget = scoring spend + label spend;
-    affordable counts divide each allocation by its unit price. The individual properties
-    state units and intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: Full-pool comparisons charge every candidate even if few receive labels.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ActiveLearningTenMillionPool
     >>> round(float(case.random_label_cost.to('USD').magnitude), 3)
-    500000.0"""
+    500000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     pool: float
-    label_budget: Quantity
-    label_price: Quantity
-    scoring_price: Quantity
+    label_budget: Quantity  # USD for scoring and labels
+    label_price: Quantity  # USD per label
+    scoring_price: Quantity  # USD per candidate
     random_labels_needed: float
-    active_labels_low: float
-    active_labels_high: float
-    compute_share: float
+    active_labels_low: float  # lower estimate of labels needed at target quality
+    active_labels_high: float  # upper estimate at the same quality
+    compute_share: float  # fraction reserved for scoring
     baseline_accuracy: float
     target_accuracy: float
 
     @property
     def random_label_cost(self) -> Quantity:
-        """Currency needed for the stipulated random-sampling label count.
+        """USD needed for the assumed random-sampling label count.
 
-        Equation: ``return random_labels_needed * label_price``."""
+        Equation: random labels × unit price.
+        """
         return self.random_labels_needed * self.label_price
 
     @property
     def active_label_cost_low(self) -> Quantity:
-        """Currency needed for the lower stipulated active-learning label count.
+        """USD needed for the lower stipulated active-learning label count.
 
-        Equation: ``return active_labels_low * label_price``."""
+        Equation: lower label count × unit price.
+        """
         return self.active_labels_low * self.label_price
 
     @property
     def active_label_cost_high(self) -> Quantity:
-        """Currency needed for the upper stipulated active-learning label count.
+        """USD needed for the upper stipulated active-learning label count.
 
-        Equation: ``return active_labels_high * label_price``."""
+        Equation: higher label count × unit price.
+        """
         return self.active_labels_high * self.label_price
 
     @property
     def full_pool_scoring_cost(self) -> Quantity:
-        """Currency charged to score every candidate in the full pool once.
+        """USD charged to score every candidate in the full pool once.
 
-        Equation: ``return pool * scoring_price``."""
+        Equation: candidates × scoring price per candidate.
+        """
         return self.pool * self.scoring_price
 
     @property
     def active_total_low(self) -> Quantity:
-        """Currency for full-pool scoring plus the lower active-label requirement.
+        """USD for full-pool scoring plus the lower active-label requirement.
 
-        Equation: ``return full_pool_scoring_cost + active_label_cost_low``."""
+        Equation: full scoring bill + lower labeling bill.
+        """
         return self.full_pool_scoring_cost + self.active_label_cost_low
 
     @property
     def active_total_high(self) -> Quantity:
-        """Currency for full-pool scoring plus the upper active-label requirement.
+        """USD for full-pool scoring plus the upper active-label requirement.
 
-        Equation: ``return full_pool_scoring_cost + active_label_cost_high``."""
+        Equation: full scoring bill + higher labeling bill.
+        """
         return self.full_pool_scoring_cost + self.active_label_cost_high
 
     @property
     def compute_budget(self) -> Quantity:
-        """Currency allocated to candidate scoring by the declared compute share.
+        """USD allocated to candidate scoring by the compute share.
 
-        Equation: ``return label_budget * compute_share``."""
+        Equation: budget × scoring share.
+        """
         return self.label_budget * self.compute_share
 
     @property
     def candidate_pool(self) -> float:
-        """Candidates that the scoring budget can process at the fixed per-candidate price.
+        """Candidates that the scoring budget can process at the constant per-candidate price.
 
-        Equation: ``return (compute_budget / scoring_price).to('').magnitude``."""
+        Equation: scoring budget / cost per candidate.
+        """
         return (self.compute_budget / self.scoring_price).to("").magnitude
 
     @property
     def affordable_labels(self) -> float:
-        """Labels purchasable after reserving the scoring budget; fractional counts are
-        retained.
+        """Label count the remaining budget buys, including fractional labels.
 
-        Equation: ``return ((label_budget - compute_budget) /
-        label_price).to('').magnitude``."""
+        Equation: (budget − scoring reserve) / label price.
+        """
         return ((self.label_budget - self.compute_budget) / self.label_price).to("").magnitude
 
 
 class BatchVersusStreamingIngestScenario(BaseScenario):
-    """One event stream ingested by always-on streaming cores or by a batch job each hour.
+    """Events can be processed as they arrive or in an hourly batch.
 
-    Streaming runs ``stream_cores`` (``redundancy_factor`` cores per primary) for
-    ``stream_hours_per_day``; batch runs ``batch_cores`` for ``batch_window`` of each
-    clock hour. Both pay ``core_hour_price``.
+    A shorter batch window saves core-hours but raises the rate each core must sustain. Compare
+    ``cost_ratio`` with ``batch_per_core``. Redundant streaming cores cost money even when only
+    primaries carry the traffic.
 
     Notes
     -----
-    Equation: daily bill = occupied core-hours * price; per-core throughput = required
-    aggregate bandwidth / productive cores.
+    Equation: cost ratio = daily streaming core-hours / daily batch core-hours.
 
-    Assumptions: A batch drains one hour of arrivals inside each batch window; streaming
-    redundancy is already included in reserved core count.
+    Assumptions: A batch drains one hour of arrivals inside each batch window. Streaming redundancy
+    is already included in reserved core count.
 
-    Excludes: Traffic bursts, queue latency, storage I/O bottlenecks, and scheduling
-    overhead.
+    Excludes: Traffic bursts, queue latency, storage I/O bottlenecks, and scheduling overhead.
 
     References
     ----------
-    Derivation: daily bill = occupied core-hours * price;
-    per-core throughput = required aggregate bandwidth / productive cores. The individual
-    properties state units and intermediate accounting; this class introduces no fitted
-    coefficient.
+    Derivation: At a common hourly price only occupied core-hours matter.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.MillionEventBatchVersusStreaming
     >>> round(float(case.throughput.to('GB/s').magnitude), 3)
-    1.0"""
+    1.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -1219,46 +1195,48 @@ class BatchVersusStreamingIngestScenario(BaseScenario):
     stream_cores: int
     stream_hours_per_day: Quantity
     batch_cores: int
-    batch_window: Quantity
+    batch_window: Quantity  # time to process an hour of arrivals
     core_hour_price: Quantity  # USD per core-hour
-    redundancy_factor: int = 1
+    redundancy_factor: int = 1  # total cores per primary
 
     @property
     def throughput(self) -> Quantity:
         """Incoming data rate in GB/s, event rate times bytes per event.
 
-        Equation: ``return (event_rate * event_size).to('GB/s')``."""
+        Equation: events per second × bytes per event.
+        """
         return (self.event_rate * self.event_size).to("GB/s")
 
     @property
     def hourly_data(self) -> Quantity:
         """Data arriving in one clock hour, expressed in TB.
 
-        Equation: ``return (throughput * Q_(1, 'hour')).to('TB')``."""
+        Equation: incoming rate × one hour.
+        """
         return (self.throughput * Q_(1, "hour")).to("TB")
 
     @property
     def stream_core_hours_per_day(self) -> float:
-        """Reserved streaming core-hours per day, including redundant cores already in the
-        count.
+        """Reserved streaming core-hours per day, including redundant cores already in the count.
 
-        Equation: ``return stream_cores * stream_hours_per_day.to('hour').magnitude``."""
+        Equation: all reserved cores × daily operating hours.
+        """
         return self.stream_cores * self.stream_hours_per_day.to("hour").magnitude
 
     @property
     def stream_cost_per_day(self) -> Quantity:
         """Daily streaming bill in USD from reserved core-hours and price.
 
-        Equation: ``return (stream_core_hours_per_day * Q_(1, 'hour') *
-        core_hour_price).to('USD')``."""
+        Equation: streaming core-hours × hourly price.
+        """
         return (self.stream_core_hours_per_day * Q_(1, "hour") * self.core_hour_price).to("USD")
 
     @property
     def batch_core_hours_per_day(self) -> float:
         """Daily batch core-hours when one batch runs in every clock hour.
 
-        Equation: ``hours_per_day = Q_(1, 'day').to('hour').magnitude; return batch_cores
-        * batch_window.to('hour').magnitude * hours_per_day``."""
+        Equation: batch cores × hours per batch × hourly batches per day.
+        """
         hours_per_day = Q_(1, "day").to("hour").magnitude
         return self.batch_cores * self.batch_window.to("hour").magnitude * hours_per_day
 
@@ -1266,234 +1244,232 @@ class BatchVersusStreamingIngestScenario(BaseScenario):
     def batch_cost_per_day(self) -> Quantity:
         """Daily batch bill in USD from its occupied core-hours.
 
-        Equation: ``return (batch_core_hours_per_day * Q_(1, 'hour') *
-        core_hour_price).to('USD')``."""
+        Equation: batch core-hours × hourly price.
+        """
         return (self.batch_core_hours_per_day * Q_(1, "hour") * self.core_hour_price).to("USD")
 
     @property
     def cost_ratio(self) -> float:
         """Streaming bill divided by batch bill, a dimensionless cost ratio.
 
-        Equation: ``return (stream_cost_per_day / batch_cost_per_day).to('').magnitude``."""
+        Equation: daily streaming bill / daily batch bill.
+        """
         return (self.stream_cost_per_day / self.batch_cost_per_day).to("").magnitude
 
     @property
     def stream_primary_cores(self) -> int:
         """Primary streaming cores after integer division by the redundancy factor.
 
-        Equation: ``return stream_cores // redundancy_factor``."""
+        Equation: round down total cores / cores per primary.
+        """
         return self.stream_cores // self.redundancy_factor
 
     @property
     def stream_per_core(self) -> Quantity:
         """Incoming MB/s per primary streaming core, assuming equal traffic partitioning.
 
-        Equation: ``return (throughput / stream_primary_cores).to('MB/s')``."""
+        Equation: incoming rate / primary cores.
+        """
         return (self.throughput / self.stream_primary_cores).to("MB/s")
 
     @property
     def batch_aggregate(self) -> Quantity:
         """GB/s needed to drain one hour's arrivals inside the batch window.
 
-        Equation: ``return (hourly_data / batch_window).to('GB/s')``."""
+        Equation: hourly arrivals in bytes / batch window.
+        """
         return (self.hourly_data / self.batch_window).to("GB/s")
 
     @property
     def batch_per_core(self) -> Quantity:
         """Batch decode rate in MB/s per core under equal work partitioning.
 
-        Equation: ``return (batch_aggregate / batch_cores).to('MB/s')``."""
+        Equation: aggregate batch rate / batch cores.
+        """
         return (self.batch_aggregate / self.batch_cores).to("MB/s")
 
 
 class DesignTradeoffScenario(BaseScenario):
-    """One design-space move of a knob from ``baseline`` to ``alternative``, with an illustrative
-    quality gain from ``gain_low`` to ``gain_high`` (fractions); costs scale by ``ratio``.
+    """A designer changes a single setting to improve quality.
+
+    Read ``ratio`` for the cost multiple under proportional pricing. The range of quality gains is
+    an input, so doubling spending need not double quality.
 
     Notes
     -----
-    Equation: cost multiplier = alternative knob value / baseline knob value.
+    Equation: cost multiple = alternative setting / baseline setting.
 
-    Assumptions: The scenario stipulates proportional cost scaling and a nonzero baseline;
-    quality-gain ranges are supplied.
+    Assumptions: The scenario stipulates proportional cost scaling and a nonzero baseline.
+    Quality-gain ranges are supplied.
 
     Excludes: A fitted cost curve or a calculation establishing the quality gains.
 
     References
     ----------
-    Derivation: cost multiplier = alternative knob value /
-    baseline knob value. The individual properties state units and intermediate
-    accounting; this class introduces no fitted coefficient.
+    Derivation: A common cost per unit cancels in the ratio.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.KeywordSpotterSampleRateChoice
     >>> round(float(case.ratio), 3)
-    2.0"""
+    2.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     baseline: float
     alternative: float
-    gain_low: float
-    gain_high: float
+    gain_low: float  # lower fractional quality gain
+    gain_high: float  # upper fractional quality gain
 
     @property
     def ratio(self) -> float:
-        """Alternative knob value divided by baseline, the stipulated cost-scaling factor.
+        """Alternative knob value divided by baseline, the assumed cost-scaling factor.
 
-        Equation: ``return alternative / baseline``."""
+        Equation: alternative setting / baseline setting.
+        """
         return self.alternative / self.baseline
 
 
 class AcceleratorInputFeedScenario(BaseScenario):
-    """``accelerators`` copies of ``hardware`` training ``workload`` at ``sustained_rate`` samples a second each,
-    fed from ``supply`` with ``encoded_sample`` bytes stored per sample and ``decoded_sample`` bytes after decode.
+    """A host must keep a group of accelerators supplied with samples.
 
-    The arithmetic ceiling is peak FLOP/s over the training FLOPs of one sample
-    (``training_flops_factor`` times the forward pass). Demand is rate times bytes
-    per sample; the feeding loss is the share of the training rate a slower
-    supply removes (``DataModel``). ``worker_rate`` is what one host loader
-    worker decodes and augments a second; ``host_decode_cap`` is where adding
-    workers stops helping because the host's cores run out.
+    Storage carries compressed bytes while decoding expands each sample. Compare ``demand`` on
+    either side of the decoder with ``feeding_loss``. A faster disk cannot overcome a slower
+    interconnect.
 
     Notes
     -----
-    Equation: sample ceiling = peak arithmetic / training FLOPs per sample; bandwidth
-    demand = samples per second * bytes per sample.
+    Equation: required bandwidth = devices × samples per second per device × bytes per sample.
 
-    Assumptions: Forward work and training multiplier define the arithmetic estimate;
-    rates and encoded/decoded sample sizes refer to the same workload.
+    Assumptions: Forward work and training multiplier define the arithmetic estimate. Rates and
+    encoded/decoded sample sizes refer to the same workload.
 
-    Excludes: Host-contention scaling, asynchronous pipeline transients, and automatic
-    enforcement of the optional host decode cap.
+    Excludes: Host-contention scaling, asynchronous pipeline transients, and automatic enforcement
+    of the optional host decode cap.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.DataModel.solve``. The solver contract records the equations and
-    their provenance.
+    Derivation: Count the bytes that actually travel on each link.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50A100InputFeed
     >>> round(float(case.training_flops_per_sample.to('flop').magnitude), 3)
-    24600000000.0"""
+    24600000000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
     hardware: HardwareNode
     sustained_rate: Quantity  # samples per second per accelerator
-    # Optional (added 2026-10-20): None for a compute-ceiling comparison with no input path.
+    # The arithmetic ceiling can be evaluated without a storage path.
     encoded_sample: Optional[Quantity] = None  # bytes per sample as stored
     decoded_sample: Optional[Quantity] = None  # bytes per sample after decode
     supply: Any = None  # StorageSubsystem that feeds the accelerators
-    training_flops_factor: float = 3.0
+    training_flops_factor: float = 3.0  # training work relative to a forward pass
     accelerators: int = 1
     worker_rate: Optional[Quantity] = None  # samples per second per loader worker
     host_decode_cap: Optional[Quantity] = None  # samples per second the whole host can decode
-    # Optional (added 2026-10-20): loader workers the host gives each accelerator.
-    host_workers: Optional[int] = None
+    host_workers: Optional[int] = None  # loader workers per accelerator
 
     @property
     def host_supply(self) -> Quantity:
         """Host-decoded samples per second from worker count times per-worker throughput.
 
-        Equation: ``return (host_workers * worker_rate).to('count/second')``."""
+        Equation: workers per device × samples per second per worker.
+        """
         return (self.host_workers * self.worker_rate).to("count/second")
 
     @property
     def busy_fraction(self) -> float:
         """Accelerator busy fraction limited by host supply, capped at one.
 
-        Equation: ``return min(1.0, (host_supply / sustained_rate).to('').magnitude)``."""
+        Equation: host supply / device demand, capped at one.
+        """
         return min(1.0, (self.host_supply / self.sustained_rate).to("").magnitude)
 
     @property
     def training_flops_per_sample(self) -> Quantity:
-        """Training work in FLOPs per sample, forward work times the declared training
-        multiplier.
+        """Training work in FLOPs per sample, forward work times the training multiplier.
 
-        Equation: ``return (workload.inference_flops *
-        training_flops_factor).to('flop')``."""
+        Equation: forward FLOPs × training multiplier.
+        """
         return (self.workload.inference_flops * self.training_flops_factor).to("flop")
 
     @property
     def ceiling_rate(self) -> Quantity:
         """Samples per second at peak arithmetic throughput for one accelerator.
 
-        Equation: ``return (hardware.compute.peak_flops /
-        training_flops_per_sample).to('count/second')``."""
+        Equation: peak FLOPs per second / training FLOPs per sample.
+        """
         return (self.hardware.compute.peak_flops / self.training_flops_per_sample).to("count/second")
 
     @property
     def sustained_fraction(self) -> float:
-        """Measured or assumed sample throughput divided by the modeled arithmetic ceiling.
+        """Fraction of peak sample throughput sustained by a device.
 
-        Equation: ``return (sustained_rate / ceiling_rate).to('').magnitude``."""
+        Equation: sustained sample rate / peak sample rate.
+        """
         return (self.sustained_rate / self.ceiling_rate).to("").magnitude
 
     @property
     def achieved_flops(self) -> Quantity:
         """Useful training arithmetic rate in TFLOP/s at the supplied sample throughput.
 
-        Equation: ``return (sustained_rate * training_flops_per_sample / Q_(1,
-        'count')).to('TFLOP/s')``."""
+        Equation: samples per second × training FLOPs per sample.
+        """
         return (self.sustained_rate * self.training_flops_per_sample / Q_(1, "count")).to("TFLOP/s")
 
     @property
     def ceiling_gap(self) -> float:
         """Arithmetic ceiling divided by sustained throughput, a dimensionless gap factor.
 
-        Equation: ``return 1 / sustained_fraction``."""
+        Equation: peak sample rate / sustained sample rate.
+        """
         return 1 / self.sustained_fraction
 
     @property
     def total_rate(self) -> Quantity:
-        """Aggregate sustained samples per second for the declared accelerator count.
+        """Aggregate sustained samples per second for the accelerator count.
 
-        Equation: ``return (accelerators * sustained_rate).to('count/second')``."""
+        Equation: devices × sustained rate per device.
+        """
         return (self.accelerators * self.sustained_rate).to("count/second")
 
     def demand(self, decoded: bool = False, rate: Optional[Quantity] = None) -> Quantity:
-        """Required MB/s for all accelerators, using encoded or decoded bytes and the
-        selected per-device rate.
+        """Fleet demand in MB/s at the sustained per-device rate unless a rate is supplied.
 
-        Equation: ``per = sustained_rate if rate is None else rate; size = decoded_sample
-        if decoded else encoded_sample; return (accelerators * per * size / Q_(1,
-        'count')).to('MB/s')``."""
+        Equation: devices × chosen per-device rate × bytes per sample before or after decoding.
+        """
         per = self.sustained_rate if rate is None else rate
         size = self.decoded_sample if decoded else self.encoded_sample
         return (self.accelerators * per * size / Q_(1, "count")).to("MB/s")
 
     @property
     def ceiling_demand(self) -> Quantity:
-        """Required encoded bandwidth in MB/s if every accelerator reached the arithmetic
-        ceiling.
+        """Required encoded bandwidth in MB/s if every accelerator reached the arithmetic ceiling.
 
-        Equation: ``return demand(rate=ceiling_rate)``."""
+        Equation: devices × peak sample rate × encoded bytes per sample.
+        """
         return self.demand(rate=self.ceiling_rate)
 
     @property
     def decode_expansion(self) -> float:
-        """Decoded sample bytes divided by encoded sample bytes, a dimensionless expansion
-        factor.
+        """Decoded sample bytes divided by encoded sample bytes, a dimensionless expansion factor.
 
-        Equation: ``return (decoded_sample / encoded_sample).to('').magnitude``."""
+        Equation: decoded bytes / encoded bytes.
+        """
         return (self.decoded_sample / self.encoded_sample).to("").magnitude
 
     def feeding_loss(self, decoded: bool = False) -> float:
-        """Lost throughput fraction from ``DataModel.solve`` for the selected storage demand.
+        """Fraction of throughput lost to storage or the interconnect in ``DataModel``.
 
-        Equation: Delegates the declared fields to ``mlsysim.solvers.DataModel.solve``;
-        returned quantities and feasibility follow that contract."""
+        Equation: unmet demand / demand, with the slower of storage and interconnect setting supply.
+        """
         from ..solvers import DataModel
 
         node = self.hardware.model_copy(update={"storage": self.supply})
@@ -1504,38 +1480,39 @@ class AcceleratorInputFeedScenario(BaseScenario):
     def supplied_fraction(self) -> float:
         """Fraction of encoded sustained demand delivered by storage, capped at one.
 
-        Equation: ``return min((supply.bandwidth / demand()).to('').magnitude, 1.0)``."""
+        Equation: storage bandwidth / sustained encoded demand, capped at one.
+        """
         return min((self.supply.bandwidth / self.demand()).to("").magnitude, 1.0)
 
     def samples_supplied(self, bandwidth: Quantity) -> Quantity:
         """Encoded samples per second supported by the supplied storage bandwidth.
 
-        Equation: ``return (bandwidth / encoded_sample * Q_(1,
-        'count')).to('count/second')``."""
+        Equation: bandwidth / encoded bytes per sample.
+        """
         return (bandwidth / self.encoded_sample * Q_(1, "count")).to("count/second")
 
     def streams_needed(self, bandwidth: Quantity, rate: Optional[Quantity] = None) -> float:
         """Fractional count of equal-bandwidth streams needed to meet the selected demand.
 
-        Equation: ``target = ceiling_demand if rate is None else demand(rate=rate); return
-        (target / bandwidth).to('').magnitude``."""
+        Equation: encoded demand at the chosen rate (peak by default) / bandwidth per stream.
+        """
         target = self.ceiling_demand if rate is None else self.demand(rate=rate)
         return (target / bandwidth).to("").magnitude
 
     @property
     def worker_crossing(self) -> float:
-        """Fractional worker count whose aggregate decode rate matches one accelerator's
-        sustained demand.
+        """Fractional worker count needed to feed one accelerator.
 
-        Equation: ``return (sustained_rate / worker_rate).to('').magnitude``."""
+        Equation: sustained sample rate per device / worker rate.
+        """
         return (self.sustained_rate / self.worker_rate).to("").magnitude
 
     @property
     def workers_per_accelerator(self) -> int:
-        """Whole loader-worker count per accelerator, rounding the crossing upward with
-        floating-point tolerance.
+        """Whole workers needed to feed one accelerator.
 
-        Equation: ``return math.ceil(worker_crossing - 1e-09)``."""
+        Equation: round up the fractional worker count for a single device.
+        """
 
         return ceil_count(self.worker_crossing)
 
@@ -1543,44 +1520,38 @@ class AcceleratorInputFeedScenario(BaseScenario):
     def workers_pooled(self) -> int:
         """Whole loader-worker count for aggregate demand in one shared pool, rounded upward.
 
-        Equation: ``return math.ceil((total_rate / worker_rate).to('').magnitude -
-        1e-09)``."""
+        Equation: round up aggregate sample demand / rate per worker.
+        """
 
         return ceil_count((self.total_rate / self.worker_rate).to("").magnitude)
 
 
 class FeatureLookupScenario(BaseScenario):
-    """An online service at ``request_rate`` that reads ``reads_per_request`` stored features per request.
+    """A service looks up stored features for each incoming request.
 
-    Optional (added 2026-10-20): ``request_budget`` is the end-to-end latency
-    budget of one request and ``lookup_budget_low``/``lookup_budget_high`` the
-    share of it the feature store may take.
+    Precomputing features can shrink the bytes stored per item. Check ``reads_per_second``
+    separately. Smaller features do nothing to reduce the number of lookups.
 
     Notes
     -----
-    Equation: read rate = request rate * reads per request; size reduction = raw bytes /
-    feature bytes.
+    Equation: read rate = requests per second × reads per request.
 
-    Assumptions: Every request reads the same number of features and optional byte sizes
-    are supplied when comparing representation sizes.
+    Assumptions: Every request reads the same number of features and optional byte sizes are
+    supplied when comparing representation sizes.
 
-    Excludes: Cache hit rates, batching, lookup latency distributions, and storage
-    amplification.
+    Excludes: Cache hit rates, batching, lookup latency distributions, and storage amplification.
 
     References
     ----------
-    Derivation: read rate = request rate * reads per
-    request; size reduction = raw bytes / feature bytes. The individual properties state
-    units and intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: Each request contributes the same number of feature reads.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RecommendationFeatureLookups
     >>> round(float(case.reads_per_day), 3)
-    8640000000.0"""
+    8640000000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -1588,60 +1559,61 @@ class FeatureLookupScenario(BaseScenario):
     reads_per_request: int
     feature_bytes: Optional[Quantity] = None
     raw_sample_bytes: Optional[Quantity] = None  # the raw record a feature vector summarizes
-    request_budget: Optional[Quantity] = None
-    lookup_budget_low: Optional[Quantity] = None
-    lookup_budget_high: Optional[Quantity] = None
+    request_budget: Optional[Quantity] = None  # end-to-end latency allowance
+    lookup_budget_low: Optional[Quantity] = None  # lower lookup latency allowance
+    lookup_budget_high: Optional[Quantity] = None  # upper lookup latency allowance
 
     @property
     def reads_per_day(self) -> float:
         """Expected feature reads per day, request rate times reads per request.
 
-        Equation: ``return (request_rate * reads_per_request).to('1/day').magnitude``."""
+        Equation: requests per day × reads per request.
+        """
         return (self.request_rate * self.reads_per_request).to("1/day").magnitude
 
     @property
     def reads_per_second(self) -> float:
         """Expected feature reads per second at the stated request rate.
 
-        Equation: ``return (request_rate * reads_per_request).to('1/second').magnitude``."""
+        Equation: requests per second × reads per request.
+        """
         return (self.request_rate * self.reads_per_request).to("1/second").magnitude
 
     @property
     def storage_reduction(self) -> float:
-        """Raw-record bytes divided by feature-vector bytes, a dimensionless representation-
-        size ratio.
+        """Size of a raw record as a multiple of its feature vector size.
 
-        Equation: ``return (raw_sample_bytes / feature_bytes).to('').magnitude``."""
+        Equation: raw sample bytes / feature bytes.
+        """
         return (self.raw_sample_bytes / self.feature_bytes).to("").magnitude
 
 
 class CorpusTierScenario(BaseScenario):
-    """An audio corpus (``dataset``) kept on storage tiers at ``storage_rates`` and read at ``read_bandwidths``.
+    """An audio archive can live on several storage tiers.
+
+    Cheap capacity can mean a longer wait for the first full read. Compare ``monthly_cost`` with
+    ``load_time`` for each tier. Both grow with recording duration even at the same example count.
 
     Notes
     -----
-    Equation: audio bytes = examples * duration * sample rate * sample width; monthly bill
-    = bytes * storage price.
+    Equation: corpus bytes = clips × seconds per clip × samples per second × bytes per sample.
 
-    Assumptions: Audio is stored at the declared raw sample width and each tier sustains
-    its stated sequential bandwidth.
+    Assumptions: Audio is stored at the raw sample width and each tier sustains its stated
+    sequential bandwidth.
 
     Excludes: Compression, metadata, access-operation charges, replication, and egress.
 
     References
     ----------
-    Derivation: audio bytes = examples * duration * sample
-    rate * sample width; monthly bill = bytes * storage price. The individual properties
-    state units and intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: Apply each tier's price and transfer rate to the same raw recordings.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.MswcCorpusStorageTiers
     >>> round(float(case.corpus_bytes.to('GB').magnitude), 3)
-    748.8"""
+    748.8
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -1651,56 +1623,54 @@ class CorpusTierScenario(BaseScenario):
 
     @property
     def corpus_bytes(self) -> Quantity:
-        """Raw audio corpus size in GB: examples times duration, sample rate, and bytes per
-        sample.
+        """Raw audio corpus size in GB: examples times duration, sample rate, and bytes per sample.
 
-        Equation: ``d = dataset; return (d.training_examples.to('count').magnitude *
-        d.sample_duration * d.sample_rate * d.sample_width).to('GB')``."""
+        Equation: clips × clip duration × samples per second × bytes per sample.
+        """
         d = self.dataset
         return (d.training_examples.to("count").magnitude * d.sample_duration * d.sample_rate * d.sample_width).to("GB")
 
     def monthly_cost(self, tier: str) -> Quantity:
         """Storage bill in dollars per month for the named tier at the full raw corpus size.
 
-        Equation: ``return (corpus_bytes * storage_rates[tier]).to('dollar/month')``."""
+        Equation: raw corpus size × monthly price per unit of storage.
+        """
         return (self.corpus_bytes * self.storage_rates[tier]).to("dollar/month")
 
     def load_time(self, tier: str) -> Quantity:
-        """Ideal sequential load duration in seconds from corpus size divided by tier read
-        bandwidth.
+        """Seconds to read the full corpus sequentially from this tier.
 
-        Equation: ``return (corpus_bytes / read_bandwidths[tier]).to('second')``."""
+        Equation: raw corpus bytes / tier bandwidth.
+        """
         return (self.corpus_bytes / self.read_bandwidths[tier]).to("second")
 
 
 class ColumnProjectionScenario(BaseScenario):
-    """A model that uses ``columns_used`` of ``columns_total`` equal-size columns, read from a row or a columnar file.
+    """A model uses only some fields of every record.
+
+    Row storage reads unused fields along with useful ones. The ``speedup`` estimates what skipping
+    those bytes buys when columns have equal sizes. A wide unused field would change the answer.
 
     Notes
     -----
-    Equation: selected fraction = used columns / total columns; ideal speedup = 1 /
-    selected fraction.
+    Equation: ideal speedup = total columns / selected columns.
 
-    Assumptions: Columns have equal byte sizes and unused columns can be skipped
-    completely.
+    Assumptions: Columns have equal byte sizes and unused columns can be skipped completely.
 
-    Excludes: Predicate selectivity, decompression overhead, row-group metadata, and
-    measured end-to-end speedup.
+    Excludes: Predicate selectivity, decompression overhead, row-group metadata, and measured
+    end-to-end speedup.
 
     References
     ----------
-    Derivation: selected fraction = used columns / total
-    columns; ideal speedup = 1 / selected fraction. The individual properties state units
-    and intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: At constant bandwidth elapsed read time scales with bytes fetched.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.FraudModelColumnProjection
     >>> round(float(case.read_fraction), 3)
-    0.2"""
+    0.2
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -1711,114 +1681,118 @@ class ColumnProjectionScenario(BaseScenario):
     def read_fraction(self) -> float:
         """Fraction of equal-size columns that a projection needs to fetch.
 
-        Equation: ``return columns_used / columns_total``."""
+        Equation: used columns / all columns.
+        """
         return self.columns_used / self.columns_total
 
     @property
     def wasted_fraction(self) -> float:
         """Fraction of row-scan bytes discarded because their columns are unused.
 
-        Equation: ``return 1 - read_fraction``."""
+        Equation: unused columns / all columns.
+        """
         return 1 - self.read_fraction
 
     @property
     def speedup(self) -> float:
         """Ideal I/O speedup from projection, reciprocal of the selected-column fraction.
 
-        Equation: ``return 1 / read_fraction``."""
+        Equation: all columns / used columns.
+        """
         return 1 / self.read_fraction
 
 
 class CodecEpochScenario(BaseScenario):
-    """``epoch_bytes`` decompressed on the host each epoch for ``epochs`` epochs, at each codec's ``decode_rates``.
+    """The host decompresses a training archive on every pass.
+
+    Faster decoding saves time each epoch. Use ``run_time_saved`` for the accumulated difference. A
+    large ``rate_ratio`` can still save little time on a small archive.
 
     Notes
     -----
-    Equation: decode duration = epoch bytes / codec rate; run saving = epochs * per-epoch
-    saving.
+    Equation: time saved = epochs × (slow decode time − fast decode time).
 
-    Assumptions: Each epoch decodes the full corpus at a fixed supplied codec rate.
+    Assumptions: Each epoch decodes the full corpus at a constant supplied codec rate.
 
-    Excludes: Storage overlap, compression-ratio differences, and codec warm-up or
-    parallel scaling.
+    Excludes: Storage overlap, compression-ratio differences, and codec warm-up or parallel scaling.
 
     References
     ----------
-    Derivation: decode duration = epoch bytes / codec rate;
-    run saving = epochs * per-epoch saving. The individual properties state units and
-    intermediate accounting; this class introduces no fitted coefficient.
+    Derivation: Divide the same output byte count by each decoder's output rate.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.GzipVersusSnappyEpochs
     >>> round(float(case.decode_time('gzip').to('min').magnitude), 3)
-    13.889"""
+    13.889
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     epoch_bytes: Quantity
     epochs: int
-    decode_rates: Dict[str, Quantity]
+    decode_rates: Dict[str, Quantity]  # decoded bytes per second by codec
 
     def decode_time(self, codec: str) -> Quantity:
-        """CPU decompression time for one epoch in minutes at the selected codec's fixed
-        rate.
+        """CPU decompression time for one epoch in minutes at the selected codec's constant rate.
 
-        Equation: ``return (epoch_bytes / decode_rates[codec]).to('minute')``."""
+        Equation: epoch bytes / decoder throughput.
+        """
         return (self.epoch_bytes / self.decode_rates[codec]).to("minute")
 
     def time_saved(self, slow: str, fast: str) -> Quantity:
         """Per-epoch minutes saved by the fast codec relative to the slow one.
 
-        Equation: ``return decode_time(slow) - decode_time(fast)``."""
+        Equation: slow decode time − fast decode time.
+        """
         return self.decode_time(slow) - self.decode_time(fast)
 
     def run_time_saved(self, slow: str, fast: str) -> Quantity:
         """Total decompression hours saved across all epochs.
 
-        Equation: ``return (epochs * time_saved(slow, fast)).to('hour')``."""
+        Equation: epochs × saving per epoch.
+        """
         return (self.epochs * self.time_saved(slow, fast)).to("hour")
 
     def rate_ratio(self, fast: str, slow: str) -> float:
         """Fast codec throughput divided by slow codec throughput, a dimensionless ratio.
 
-        Equation: ``return (decode_rates[fast] / decode_rates[slow]).to('').magnitude``."""
+        Equation: fast rate / slow rate.
+        """
         return (self.decode_rates[fast] / self.decode_rates[slow]).to("").magnitude
 
 
 class CorpusRepetitionScenario(BaseScenario):
-    """A training ``run`` (``ClusterTrainingTimeScenario``) set against the unique tokens of its
-    workload's own corpus.
+    """A language model can exhaust its supply of new text before training ends.
 
-    The corpus holds ``training_dataset_size / bytes_per_token`` unique tokens. The
-    run processes ``training_ops / (flops_per_param_token x active parameters)`` tokens,
-    so it passes over the corpus that many times. A compute-optimal fit asks for
-    ``tokens_per_param`` training tokens per parameter.
+    The ``passes`` count compares tokens processed with distinct corpus tokens. Repetition adds work
+    without adding new text. For a sparsely activated model only active weights contribute to the
+    work per token.
 
     Notes
     -----
-    Equation: ``passes`` is the worked quantity; each property below states its equation and units.
+    Equation: passes = training FLOPs / (FLOPs per token × unique tokens).
 
-    Assumptions: The run uses fixed per-parameter token FLOPs, corpus bytes per token, and board power.
+    Assumptions: The run uses constant per-parameter token FLOPs, corpus bytes per token, and board
+    power.
 
-    Excludes: Data-quality effects, changing utilization, and measured energy or compute-optimal quality.
+    Excludes: Data-quality effects, changing utilization, and measured energy or compute-optimal
+    quality.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``calc_compute_optimal_allocation``. Those implementations document their derivations and sources.
+    Derivation: Infer tokens processed from active parameters but use total parameters for corpus
+    targets.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Gpt2XlWebTextCorpus
     >>> value = case.passes
     >>> round(value, 3)
-    16.667"""
+    16.667
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -1831,100 +1805,96 @@ class CorpusRepetitionScenario(BaseScenario):
     def workload(self) -> Workload:
         """Workload specification carried by the training run.
 
-        Equation:
-            return self.run.workload"""
+        Equation: use the model selected for the run.
+        """
         return self.run.workload
 
     @property
     def hardware(self) -> HardwareNode:
         """Accelerator specification carried by the training run.
 
-        Equation:
-            return self.run.hardware"""
+        Equation: use the device selected for the run.
+        """
         return self.run.hardware
 
     @property
     def accelerators(self) -> int:
         """Accelerator count used by the training run.
 
-        Equation:
-            return self.run.n_devices"""
+        Equation: count the devices assigned to the run.
+        """
         return self.run.n_devices
 
     @property
     def utilization(self) -> float:
         """Declared compute-utilization fraction of the training run.
 
-        Equation:
-            return self.run.efficiency"""
+        Equation: use the run's compute efficiency.
+        """
         return self.run.efficiency
 
     @property
     def parameters(self) -> float:
         """Total model parameters as a scalar count.
 
-        Equation:
-            return self.workload.parameters.to('param').magnitude"""
+        Equation: count all workload parameters, including inactive ones.
+        """
         return self.workload.parameters.to("param").magnitude
 
     @property
     def corpus_bytes(self) -> Quantity:
         """Registered unique-corpus storage size, retaining its byte units.
 
-        Equation:
-            return self.workload.training_dataset_size"""
+        Equation: use the workload's training dataset size.
+        """
         return self.workload.training_dataset_size
 
     @property
     def training_flops(self) -> Quantity:
         """Registered training work, retaining its FLOP units.
 
-        Equation:
-            return self.workload.training_ops"""
+        Equation: use the workload's total training operations.
+        """
         return self.workload.training_ops
 
     @property
     def unique_tokens(self) -> Quantity:
         """Unique token count inferred by dividing corpus bytes by bytes per token.
 
-        Equation:
-            return (self.corpus_bytes / self.bytes_per_token).to('count')"""
+        Equation: corpus bytes / bytes per token.
+        """
         return (self.corpus_bytes / self.bytes_per_token).to("count")
 
     @property
     def optimal_tokens(self) -> Quantity:
         """Token count requested by the supplied compute-optimal tokens-per-parameter ratio.
 
-        Training tokens the compute-optimal ratio asks for at this parameter count.
-
-        Equation:
-            return Q_(self.tokens_per_param * self.parameters, 'count')"""
+        Equation: total parameters × target tokens per parameter.
+        """
         return Q_(self.tokens_per_param * self.parameters, "count")
 
     @property
     def shortfall(self) -> float:
         """Dimensionless ratio of desired compute-optimal tokens to unique corpus tokens.
 
-        Compute-optimal tokens over the corpus's unique tokens.
-
-        Equation:
-            return (self.optimal_tokens / self.unique_tokens).to('').magnitude"""
+        Equation: target tokens / unique tokens.
+        """
         return (self.optimal_tokens / self.unique_tokens).to("").magnitude
 
     @property
     def unique_tokens_per_param(self) -> float:
         """Unique corpus tokens per parameter, as a dimensionless count ratio.
 
-        Equation:
-            return self.unique_tokens.magnitude / self.parameters"""
+        Equation: unique tokens / total parameters.
+        """
         return self.unique_tokens.magnitude / self.parameters
 
     @property
     def tokens_processed(self) -> Quantity:
         """Processed training tokens inferred from total FLOPs and per-parameter token work.
 
-        Equation: divide training FLOPs by FLOPs per active parameter per token and
-        by the number of active parameters."""
+        Equation: training FLOPs / (active parameters × FLOPs per active parameter per token).
+        """
         active = self.workload.effective_compute_parameters.m_as("param")
         return Q_(self.training_flops.m_as("flop") / (self.flops_per_param_token * active), "count")
 
@@ -1932,46 +1902,41 @@ class CorpusRepetitionScenario(BaseScenario):
     def trained_tokens_per_param(self) -> float:
         """Processed training tokens per parameter, as a dimensionless count ratio.
 
-        Equation:
-            return self.tokens_processed.magnitude / self.parameters"""
+        Equation: processed tokens / total parameters.
+        """
         return self.tokens_processed.magnitude / self.parameters
 
     @property
     def passes(self) -> float:
         """Effective complete corpus passes, processed tokens divided by unique tokens.
 
-        Times the run read its corpus.
-
-        Equation:
-            return (self.tokens_processed / self.unique_tokens).to('').magnitude"""
+        Equation: processed tokens / unique tokens.
+        """
         return (self.tokens_processed / self.unique_tokens).to("").magnitude
 
     @property
     def run_time(self) -> Quantity:
         """Modeled training-run duration in seconds.
 
-        Equation:
-            return self.run.training_time.to('second')"""
+        Equation: express the run's training duration in seconds.
+        """
         return self.run.training_time.to("second")
 
     @property
     def run_energy(self) -> Quantity:
         """Whole-fleet board-power energy in joules, accelerator count times TDP times duration.
 
-        Accelerator energy at board power for the whole run.
-
-        Equation:
-            return (self.accelerators * self.hardware.tdp * self.run_time).to('joule')"""
+        Equation: devices × board power × elapsed time.
+        """
         return (self.accelerators * self.hardware.tdp * self.run_time).to("joule")
 
     @property
     def compute_optimal(self):
-        """Compute-optimal parameter/token allocation from the shared scaling helper.
+        """Parameter and token counts that use the training budget at the target ratio.
 
-        (parameters, tokens) that spend the same compute at ``tokens_per_param``.
-
-        Equation:
-            return calc_compute_optimal_allocation(self.training_flops.to('flop').magnitude, self.tokens_per_param, self.flops_per_param_token)"""
+        Equation: solve FLOPs = work per parameter per token × parameters × tokens with tokens
+        proportional to parameters.
+        """
         from ...physics.scaling import calc_compute_optimal_allocation
 
         return calc_compute_optimal_allocation(
@@ -1980,29 +1945,32 @@ class CorpusRepetitionScenario(BaseScenario):
 
 
 class AllocationGrowthScenario(BaseScenario):
-    """A compute-optimal allocation ``X_opt ~ C^exponent`` when compute grows by ``compute_multiple``.
+    """A larger compute budget changes the preferred allocation to data or model size.
+
+    The exponent determines how much of that increase reaches the chosen quantity. With a positive
+    exponent below one, ``growth`` trails the compute increase.
 
     Notes
     -----
-    Equation: ``growth`` is the worked quantity; each property below states its equation and units.
+    Equation: allocation multiple = compute multiple raised to the allocation exponent.
 
-    Assumptions: A positive compute multiple scales an allocation by the supplied power-law exponent.
+    Assumptions: A positive compute multiple scales an allocation by the supplied power-law
+    exponent.
 
     Excludes: Fitting the exponent or predicting training quality.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``calc_allocation_growth``. Those implementations document their derivations and sources.
+    Derivation: Taking the ratio of power laws cancels the common coefficient.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ChinchillaComputeDoubling
     >>> value = case.growth
     >>> round(value, 3)
-    0.414"""
+    0.414
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2011,42 +1979,43 @@ class AllocationGrowthScenario(BaseScenario):
 
     @property
     def growth(self) -> float:
-        """Dimensionless allocation growth from the shared power-law helper.
+        """Allocation after scaling as a multiple of the original allocation.
 
-        Fractional growth of the allocation.
-
-        Equation:
-            return calc_allocation_growth(self.compute_multiple, self.exponent)"""
+        Equation: compute multiple raised to the scaling exponent.
+        """
         from ...physics.scaling import calc_allocation_growth
 
         return calc_allocation_growth(self.compute_multiple, self.exponent)
 
 
 class DuplicateRemovalScenario(BaseScenario):
-    """Near-duplicate shares removed from ``run``'s corpus: the training time and energy each
-    share returns, against one read of the corpus and the MinHash signatures of its documents.
+    """A preprocessing job screens a corpus for repeated documents before training.
+
+    Removing copies reduces work each epoch. Compare ``time_saved`` with ``read_time``. Even finding
+    duplicates requires reading the corpus, and ``all_pairs`` grows quadratically.
 
     Notes
     -----
-    Equation: ``read_time`` is the worked quantity; each property below states its equation and units.
+    Equation: hours avoided = duplicate fraction × original training hours.
 
-    Assumptions: Removed data proportionally reduces training work and signatures use fixed hashes per document.
+    Assumptions: Removed data proportionally reduces training work and signatures use constant
+    hashes per document.
 
-    Excludes: Deduplication quality, selection computation, index overhead, and nonlinear training effects.
+    Excludes: Deduplication quality, selection computation, index overhead, and nonlinear training
+    effects.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Treat the removed share as the same share of training work.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Gpt2WebTextNearDuplicates
     >>> value = case.read_time
     >>> print(f"{value:.3f~P}")
-    5.714 s"""
+    5.714 s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2060,122 +2029,120 @@ class DuplicateRemovalScenario(BaseScenario):
     def time_saved(self, corpus: str) -> Quantity:
         """Hours avoided for the named corpus, removed share times full-run duration.
 
-        Equation:
-            return (self.duplicate_shares[corpus] * self.run.run_time).to('hour')"""
+        Equation: removed fraction × run duration.
+        """
         return (self.duplicate_shares[corpus] * self.run.run_time).to("hour")
 
     def energy_saved(self, corpus: str) -> Quantity:
         """Kilowatt-hours avoided for the named corpus at the run's board-power estimate.
 
-        Equation:
-            return (self.duplicate_shares[corpus] * self.run.run_energy).to('kWh')"""
+        Equation: removed fraction × run energy.
+        """
         return (self.duplicate_shares[corpus] * self.run.run_energy).to("kWh")
 
     @property
     def signature_bytes(self) -> Quantity:
         """Raw MinHash signature storage in GB, documents times hashes times bytes per hash.
 
-        Equation:
-            return (self.documents * self.signature_hashes * self.hash_bytes).to('GB')"""
+        Equation: documents × hashes per document × bytes per hash.
+        """
         return (self.documents * self.signature_hashes * self.hash_bytes).to("GB")
 
     @property
     def read_time(self) -> Quantity:
         """One full corpus read in seconds at the specified sustained read bandwidth.
 
-        Equation:
-            return (self.run.corpus_bytes / self.read_bandwidth).to('second')"""
+        Equation: corpus bytes / read bandwidth.
+        """
         return (self.run.corpus_bytes / self.read_bandwidth).to("second")
 
     @property
     def all_pairs(self) -> float:
         """Unordered document-pair count for exhaustive comparison.
 
-        Pairwise comparisons an exhaustive search would make.
-
-        Equation:
-            return self.documents * (self.documents - 1) / 2"""
+        Equation: documents × other documents per document, divided by two to remove reversed pairs.
+        """
         return self.documents * (self.documents - 1) / 2
 
 
 class MinHashBandingScenario(BaseScenario):
-    """A MinHash signature cut into ``bands`` bands of ``rows`` hashes over ``shingle_words``-word shingles.
+    """A search index screens document pairs for near duplicates.
+
+    It groups hashes into bands and flags a pair when an entire band matches. More bands give a pair
+    more chances while more rows make a match harder. The ``threshold`` marks a gradual transition.
 
     Notes
     -----
-    Equation: ``threshold`` is the worked quantity; each property below states its equation and units.
+    Equation: at the threshold, bands × similarity raised to the row count equals one.
 
-    Assumptions: Hash matches and bands follow the independence approximation of the shared LSH helpers.
+    Assumptions: Hash matches are independent within and across bands.
 
     Excludes: Correlated hashes, exact index overhead, and empirical recall calibration.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``calc_lsh_candidate_probability``, ``calc_lsh_threshold``, ``calc_minhash_standard_error``. Those implementations document their derivations and sources.
+    Derivation: Multiply independent row match probabilities and count matching bands in
+    expectation.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.TrajectoryMinHashScreen
     >>> value = case.threshold
     >>> round(value, 3)
-    0.42"""
+    0.42
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    bands: int
-    rows: int
-    shingle_words: Optional[int] = None  # None when the features are not word shingles (added 2026-10-20)
-    probe_similarities: List[float] = []  # Jaccard similarities at which to read the candidate chance
-    # Optional (added 2026-10-20): stored width of one hash value and the records
-    # indexed, for the raw signature matrix.
+    bands: int  # groups of hashes in each signature
+    rows: int  # hashes per band
+    shingle_words: Optional[int] = None  # None when the features are not word shingles
+    probe_similarities: List[float] = []  # Jaccard similarities to test
+    # Index size needs both the width of each hash and the number of records.
     hash_bytes: Optional[Quantity] = None
     records: Optional[int] = None
 
     @property
     def max_standard_error(self) -> float:
-        """Largest Jaccard standard error, evaluated at probability one half with the full hash count.
+        """Largest standard error of the estimated Jaccard similarity, a fraction.
 
-        Largest standard error of the Jaccard estimate (at J = 0.5) from the full signature.
-
-        Equation:
-            return calc_minhash_standard_error(0.5, self.hashes)"""
+        Equation: reciprocal of twice the square root of the hash count.
+        """
         from ...physics.retrieval import calc_minhash_standard_error
 
         return calc_minhash_standard_error(0.5, self.hashes)
 
     @property
     def signature_bytes(self) -> Quantity:
-        """One record's signature storage in bytes; requires hash_bytes.
+        """One record's signature storage in bytes.
 
-        Equation:
-            return (self.hashes * self.hash_bytes).to('byte')"""
+        Equation: hash count × bytes per hash.
+        """
         return (self.hashes * self.hash_bytes).to("byte")
 
     @property
     def index_bytes(self) -> Quantity:
-        """Raw signature-index storage in bytes; requires records and hash_bytes.
+        """Raw signature-index storage in bytes.
 
-        Equation:
-            return (self.records * self.signature_bytes).to('byte')"""
+        Equation: records × signature bytes per record.
+        """
         return (self.records * self.signature_bytes).to("byte")
 
     @property
     def hashes(self) -> int:
         """Hash count in the full signature, bands times rows.
 
-        Equation:
-            return self.bands * self.rows"""
+        Equation: bands × rows per band.
+        """
         return self.bands * self.rows
 
     @property
     def threshold(self) -> float:
-        """Dimensionless approximate LSH transition threshold from the shared retrieval helper.
+        """Similarity at which a pair matches one band on average.
 
-        Equation:
-            return calc_lsh_threshold(self.bands, self.rows)"""
+        Equation: similarity raised to the row count equals the reciprocal of the band count.
+        """
         from ...physics.retrieval import calc_lsh_threshold
 
         return calc_lsh_threshold(self.bands, self.rows)
@@ -2183,38 +2150,41 @@ class MinHashBandingScenario(BaseScenario):
     def candidate_probability(self, similarity: float) -> float:
         """Candidate probability for the supplied Jaccard similarity under independent bands.
 
-        Equation:
-            return calc_lsh_candidate_probability(similarity, self.bands, self.rows)"""
+        Equation: subtract the chance of missing every band from one. Each band matches with
+        probability similarity raised to the row count.
+        """
         from ...physics.retrieval import calc_lsh_candidate_probability
 
         return calc_lsh_candidate_probability(similarity, self.bands, self.rows)
 
 
 class InformationComputeRatioScenario(BaseScenario):
-    """Accuracy gained per training FLOP for one epoch over all of ``dataset`` and over a
-    ``keep_fraction`` subset, with ``gain_full`` and ``gain_subset`` points of gain.
+    """A smaller training set can give less accuracy gain but also costs less arithmetic.
+
+    Compare gains per FLOP with ``icr_ratio``. The subset can win on efficiency even when its
+    absolute gain is lower.
 
     Notes
     -----
-    Equation: ``icr_ratio`` is the worked quantity; each property below states its equation and units.
+    Equation: efficiency ratio = subset gain / (full gain × retained fraction).
 
-    Assumptions: Accuracy gains are supplied percentage-point observations and work scales with retained sample count.
+    Assumptions: Accuracy gains are supplied percentage-point observations and work scales with
+    retained sample count.
 
     Excludes: Predicting accuracy gains, convergence, or the subset-selection computation.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Common work per example cancels when comparing gains per FLOP.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50HalfImageNetIcr
     >>> value = case.icr_ratio
     >>> round(value, 3)
-    1.8"""
+    1.8
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2223,104 +2193,102 @@ class InformationComputeRatioScenario(BaseScenario):
     gain_full: float  # percentage points
     gain_subset: float  # percentage points
     keep_fraction: float
-    training_flops_factor: float = 3.0
+    training_flops_factor: float = 3.0  # training work relative to a forward pass
 
     @property
     def examples(self) -> float:
         """Dataset training-example count as a scalar.
 
-        Equation:
-            return self.dataset.training_examples.to('count').magnitude"""
+        Equation: use the dataset's training split count.
+        """
         return self.dataset.training_examples.to("count").magnitude
 
     @property
     def training_flops_per_sample(self) -> Quantity:
         """Assumed training work per sample in GFLOP, forward work times training factor.
 
-        Equation:
-            return (self.workload.inference_flops * self.training_flops_factor).to('GFLOP')"""
+        Equation: forward work × training multiplier.
+        """
         return (self.workload.inference_flops * self.training_flops_factor).to("GFLOP")
 
     @property
     def epoch_flops(self) -> Quantity:
         """FLOPs for one full training epoch.
 
-        Equation:
-            return (self.examples * self.training_flops_per_sample).to('flop')"""
+        Equation: training examples × training work per example.
+        """
         return (self.examples * self.training_flops_per_sample).to("flop")
 
     @property
     def subset_examples(self) -> float:
         """Expected retained-example count, with no integer rounding.
 
-        Equation:
-            return self.examples * self.keep_fraction"""
+        Equation: examples × retained fraction.
+        """
         return self.examples * self.keep_fraction
 
     @property
     def subset_flops(self) -> Quantity:
         """FLOPs for one epoch over the retained subset.
 
-        Equation:
-            return (self.subset_examples * self.training_flops_per_sample).to('flop')"""
+        Equation: retained examples × training work per example.
+        """
         return (self.subset_examples * self.training_flops_per_sample).to("flop")
 
     @property
     def icr_full(self) -> float:
         """Supplied full-data accuracy gain in percentage points per training FLOP.
 
-        Equation:
-            return self.gain_full / self.epoch_flops.magnitude"""
+        Equation: full gain / full epoch FLOPs.
+        """
         return self.gain_full / self.epoch_flops.magnitude
 
     @property
     def icr_subset(self) -> float:
         """Supplied subset accuracy gain in percentage points per training FLOP.
 
-        Equation:
-            return self.gain_subset / self.subset_flops.magnitude"""
+        Equation: subset gain / subset epoch FLOPs.
+        """
         return self.gain_subset / self.subset_flops.magnitude
 
     @property
     def icr_ratio(self) -> float:
         """Dimensionless subset-to-full information/compute ratio.
 
-        Equation:
-            return self.icr_subset / self.icr_full"""
+        Equation: subset points per FLOP / full-data points per FLOP.
+        """
         return self.icr_subset / self.icr_full
 
 
 class CoresetRunScenario(BaseScenario):
-    """``workload`` trained for ``epochs`` over ``dataset`` on one ``hardware`` at ``utilization``,
-    against a ``keep_fraction`` coreset scored by one forward pass of ``workload`` or ``proxy``.
+    """A training job scores every example and keeps a smaller set for repeated use.
 
-    The selection inequality compares scoring plus subset training with full
-    training; rescoring repeats the scoring pass before every epoch. The data-path
-    fields follow one epoch through storage (the archive at the node's storage
-    bandwidth), the host (``host_rate`` decoded samples a second), and the
-    host-to-accelerator link (``decoded_sample`` bytes each).
+    The ``saving`` includes a scoring pass over even the examples that get dropped. Compare
+    ``saving_fraction`` with ``rescoring_saving_fraction``. Repeating selection each epoch can erase
+    the benefit.
 
     Notes
     -----
-    Equation: ``epoch_time`` is the worked quantity; each property below states its equation and units.
+    Equation: net time saved = full training time − subset training time − scoring time.
 
-    Assumptions: Training and scoring use fixed FLOPs per sample and a fixed sustained device rate.
+    Assumptions: Training and scoring use constant FLOPs per sample and a constant sustained device
+    rate.
 
-    Excludes: Quality preservation, memory/communication limits, overlap, and measured power; TDP prices time.
+    Excludes: Quality preservation, memory/communication limits, overlap, and measured power. TDP
+    prices time.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: A single scoring pass is spread over all training epochs.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50TenPercentCoresetH100
     >>> value = case.epoch_time
     >>> print(f"{value:.3f~P}")
-    126.303 s"""
+    126.303 s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2330,8 +2298,8 @@ class CoresetRunScenario(BaseScenario):
     utilization: float
     keep_fraction: float
     epochs: int
-    training_flops_factor: float = 3.0
-    proxy: Optional[Workload] = None
+    training_flops_factor: float = 3.0  # training work relative to a forward pass
+    proxy: Optional[Workload] = None  # optional scoring model to pass as scorer
     proxy_epochs: Optional[int] = None  # epochs a proxy trained from scratch runs before scoring
     host_rate: Optional[Quantity] = None  # samples per second the host prepares
     decoded_sample: Optional[Quantity] = None  # bytes per sample sent to the accelerator
@@ -2340,77 +2308,73 @@ class CoresetRunScenario(BaseScenario):
     def examples(self) -> float:
         """Dataset training-example count as a scalar.
 
-        Equation:
-            return self.dataset.training_examples.to('count').magnitude"""
+        Equation: use the dataset's training split count.
+        """
         return self.dataset.training_examples.to("count").magnitude
 
     @property
     def sustained_rate(self) -> Quantity:
-        """Sustained compute rate, accelerator peak FLOP rate times declared utilization.
+        """Sustained arithmetic rate in FLOPs per second.
 
-        Equation:
-            return self.hardware.compute.peak_flops * self.utilization"""
+        Equation: peak FLOPs per second × utilization.
+        """
         return self.hardware.compute.peak_flops * self.utilization
 
     @property
     def training_flops_per_sample(self) -> Quantity:
         """Assumed training FLOPs per sample, forward work times training factor.
 
-        Equation:
-            return self.training_flops_factor * self.workload.inference_flops"""
+        Equation: forward work × training multiplier.
+        """
         return self.training_flops_factor * self.workload.inference_flops
 
     @property
     def epoch_flops(self) -> Quantity:
         """FLOPs for one full-data training epoch.
 
-        Equation:
-            return (self.examples * self.training_flops_per_sample).to('flop')"""
+        Equation: examples × training work per example.
+        """
         return (self.examples * self.training_flops_per_sample).to("flop")
 
     @property
     def epoch_time(self) -> Quantity:
         """Compute-only full-epoch duration in seconds.
 
-        Equation:
-            return (self.epoch_flops / self.sustained_rate).to('second')"""
+        Equation: epoch FLOPs / sustained FLOPs per second.
+        """
         return (self.epoch_flops / self.sustained_rate).to("second")
 
     @property
     def epoch_energy(self) -> Quantity:
         """Full-epoch board-power energy in kJ, TDP times modeled compute duration.
 
-        Equation:
-            return (self.hardware.tdp * self.epoch_time).to('kJ')"""
+        Equation: board power × epoch time.
+        """
         return (self.hardware.tdp * self.epoch_time).to("kJ")
 
     @property
     def sample_rate(self) -> float:
         """Samples per second consumed by the modeled accelerator compute path.
 
-        Samples a second the accelerator consumes at the sustained rate.
-
-        Equation:
-            return self.examples / self.epoch_time.magnitude"""
+        Equation: examples / epoch seconds.
+        """
         return self.examples / self.epoch_time.magnitude
 
     @property
     def run_time(self) -> Quantity:
         """Full-training duration in hours over the specified epoch count.
 
-        ``epochs`` full epochs.
-
-        Equation:
-            return (self.epochs * self.epoch_time).to('hour')"""
+        Equation: epochs × epoch duration.
+        """
         return (self.epochs * self.epoch_time).to("hour")
 
-    # Selection inequality
+    # Charge scoring before deciding whether the smaller training set saves time.
     @property
     def full_time(self) -> Quantity:
         """Compute-only full-training duration in seconds.
 
-        Equation:
-            return (self.examples * self.epochs * self.training_flops_factor * self.workload.inference_flops / self.sustained_rate).to('second')"""
+        Equation: all example visits × training work per example / sustained rate.
+        """
         return (
             self.examples
             * self.epochs
@@ -2423,303 +2387,294 @@ class CoresetRunScenario(BaseScenario):
     def subset_time(self) -> Quantity:
         """Subset training duration, retained share times full-training duration.
 
-        Equation:
-            return self.keep_fraction * self.full_time"""
+        Equation: retained fraction × full training time.
+        """
         return self.keep_fraction * self.full_time
 
     def score_time(self, scorer: Optional[Workload] = None) -> Quantity:
-        """Seconds for one full-pool forward scoring pass; scorer defaults to the workload.
+        """Seconds to score every example once with the chosen model or, by default, the workload.
 
-        One forward pass of ``scorer`` (default: the workload) over the whole pool.
-
-        Equation:
-            model = scorer or self.workload
-            return (self.examples * model.inference_flops / self.sustained_rate).to('second')"""
+        Equation: all examples × scorer forward work / sustained rate.
+        """
         model = scorer or self.workload
         return (self.examples * model.inference_flops / self.sustained_rate).to("second")
 
     def score_energy(self, scorer: Optional[Workload] = None) -> Quantity:
         """Board-power energy in kJ for one full-pool scoring pass.
 
-        Equation:
-            return (self.hardware.tdp * self.score_time(scorer)).to('kJ')"""
+        Equation: board power × scoring time.
+        """
         return (self.hardware.tdp * self.score_time(scorer)).to("kJ")
 
     def selection_time(self, scorer: Optional[Workload] = None) -> Quantity:
         """Seconds for one scoring pass followed by subset training.
 
-        Scoring once plus training on the subset.
-
-        Equation:
-            return self.score_time(scorer) + self.subset_time"""
+        Equation: scoring time + subset training time.
+        """
         return self.score_time(scorer) + self.subset_time
 
     def saving(self, scorer: Optional[Workload] = None) -> Quantity:
-        """Seconds saved after charging scoring and subset training; negative means a loss.
+        """Seconds saved after charging scoring and subset training.
 
-        Equation:
-            return self.full_time - self.selection_time(scorer)"""
+        Equation: full training time − selection and subset training time.
+        """
         return self.full_time - self.selection_time(scorer)
 
     def saving_fraction(self, scorer: Optional[Workload] = None) -> float:
         """Dimensionless saving relative to full-data training, including scoring cost.
 
-        Equation:
-            return (self.saving(scorer) / self.full_time).to('').magnitude"""
+        Equation: net time saved / full training time.
+        """
         return (self.saving(scorer) / self.full_time).to("").magnitude
 
     @property
     def rescoring_time(self) -> Quantity:
         """Minutes spent rescoring the whole pool before every epoch.
 
-        The workload rescoring the pool before every epoch.
-
-        Equation:
-            return (self.epochs * self.score_time()).to('minute')"""
+        Equation: epochs × workload scoring time per pass.
+        """
         return (self.epochs * self.score_time()).to("minute")
 
     @property
     def rescoring_saving_fraction(self) -> float:
         """Saving fraction after charging every-epoch rescoring and subset training.
 
-        Equation:
-            return ((self.full_time - (self.rescoring_time + self.subset_time)) / self.full_time).to('').magnitude"""
+        Equation: (full time − repeated scoring time − subset time) / full time.
+        """
         return ((self.full_time - (self.rescoring_time + self.subset_time)) / self.full_time).to("").magnitude
 
     @property
     def rescoring_over_training(self) -> float:
         """Dimensionless repeated-scoring duration divided by subset-training duration.
 
-        Equation:
-            return (self.rescoring_time / self.subset_time).to('').magnitude"""
+        Equation: repeated scoring time / subset time.
+        """
         return (self.rescoring_time / self.subset_time).to("").magnitude
 
-    # One pruned epoch through the machine
+    # Reading the archive and moving decoded samples place different demands on bandwidth.
     @property
     def pruned_epoch_time(self) -> Quantity:
-        """Compute duration of one subset epoch, linear in retained share.
+        """Compute time for a subset epoch in seconds.
 
-        Equation:
-            return self.keep_fraction * self.epoch_time"""
+        Equation: retained fraction × full epoch time.
+        """
         return self.keep_fraction * self.epoch_time
 
     @property
     def pruned_epoch_energy(self) -> Quantity:
-        """Board-power energy of one subset epoch, linear in retained share.
+        """Energy for a subset epoch in kJ at rated board power.
 
-        Equation:
-            return self.keep_fraction * self.epoch_energy"""
+        Equation: retained fraction × full epoch energy.
+        """
         return self.keep_fraction * self.epoch_energy
 
     @property
     def run_saving_time(self) -> Quantity:
         """Hours avoided across the run before charging selection cost.
 
-        Equation:
-            return (self.epochs * (self.epoch_time - self.pruned_epoch_time)).to('hour')"""
+        Equation: epochs × (full epoch time − subset epoch time).
+        """
         return (self.epochs * (self.epoch_time - self.pruned_epoch_time)).to("hour")
 
     @property
     def run_saving_energy(self) -> Quantity:
         """MJ avoided across the run before charging selection cost.
 
-        Equation:
-            return (self.epochs * (self.epoch_energy - self.pruned_epoch_energy)).to('MJ')"""
+        Equation: epochs × (full epoch energy − subset epoch energy).
+        """
         return (self.epochs * (self.epoch_energy - self.pruned_epoch_energy)).to("MJ")
 
     @property
     def saving_over_score_energy(self) -> float:
         """Dimensionless gross run energy avoided divided by one scoring pass energy.
 
-        Equation:
-            return (self.run_saving_energy / self.score_energy()).to('').magnitude"""
+        Equation: gross energy saved / workload scoring energy.
+        """
         return (self.run_saving_energy / self.score_energy()).to("").magnitude
 
     def net_saving_time(self, scorer: Optional[Workload] = None) -> Quantity:
         """Hours saved across the run after deducting one full-pool scoring pass.
 
-        Equation:
-            return self.saving(scorer).to('hour')"""
+        Equation: full time − subset time − scoring time.
+        """
         return self.saving(scorer).to("hour")
 
     def net_saving_energy(self, scorer: Optional[Workload] = None) -> Quantity:
         """MJ saved across the run after deducting one full-pool scoring pass.
 
-        Equation:
-            return (self.run_saving_energy - self.score_energy(scorer)).to('MJ')"""
+        Equation: gross energy saved − scoring energy.
+        """
         return (self.run_saving_energy - self.score_energy(scorer)).to("MJ")
 
     def net_saving_over_score_energy(self, scorer: Optional[Workload] = None) -> float:
-        """Dimensionless net run energy saved (after paying the scoring pass) divided by scoring energy.
+        """Net energy saved as a multiple of the energy spent scoring.
 
-        Equation:
-            return (self.net_saving_energy(scorer) / self.score_energy(scorer)).to('').magnitude"""
+        Equation: net energy saved / scoring energy.
+        """
         return (self.net_saving_energy(scorer) / self.score_energy(scorer)).to("").magnitude
 
     @property
     def archive_bytes(self) -> Quantity:
         """Registered full training archive size in GB.
 
-        Equation:
-            return self.dataset.training_archive_size.to('GB')"""
+        Equation: express the dataset's training archive size in GB.
+        """
         return self.dataset.training_archive_size.to("GB")
 
     @property
     def storage_time(self) -> Quantity:
         """Seconds for one full archive read at registered storage bandwidth.
 
-        Equation:
-            return (self.archive_bytes / self.hardware.storage.bandwidth).to('second')"""
+        Equation: archive bytes / storage bandwidth.
+        """
         return (self.archive_bytes / self.hardware.storage.bandwidth).to("second")
 
     @property
     def materialized_bytes(self) -> Quantity:
         """GB of archive retained if the coreset is materialized in its own shards.
 
-        The coreset written out as its own shards.
-
-        Equation:
-            return (self.keep_fraction * self.archive_bytes).to('GB')"""
+        Equation: archive bytes × retained fraction.
+        """
         return (self.keep_fraction * self.archive_bytes).to("GB")
 
     @property
     def link_bytes(self) -> Quantity:
         """GB sent over the host-device link for one full epoch of decoded samples.
 
-        Equation:
-            return (self.examples * self.decoded_sample).to('GB')"""
+        Equation: all examples × decoded bytes per sample.
+        """
         return (self.examples * self.decoded_sample).to("GB")
 
     @property
     def link_time(self) -> Quantity:
         """Seconds for the full decoded epoch to traverse the host-device link.
 
-        Equation:
-            return (self.link_bytes / self.hardware.interconnect.bandwidth_per_direction).to('second')"""
+        Equation: decoded bytes / one-way bandwidth.
+        """
         return (self.link_bytes / self.hardware.interconnect.bandwidth_per_direction).to("second")
 
     @property
     def host_epoch_time(self) -> Quantity:
         """Seconds for the host to prepare one full epoch at its supplied sample rate.
 
-        Equation:
-            return Q_(self.examples / self.host_rate.to('count/second').magnitude, 'second')"""
+        Equation: examples / samples prepared per second.
+        """
         return Q_(self.examples / self.host_rate.to("count/second").magnitude, "second")
 
 
 class DataEchoingScenario(BaseScenario):
-    """A host that prepares ``host_rate`` samples a second feeding an accelerator that consumes
-    ``accelerator_rate``, over ``epochs`` of ``examples``, with each prepared sample used
-    ``echo_factor`` times.
+    """An accelerator waits while its host prepares new examples.
+
+    Reusing each prepared example fills idle slots without more host work. The ``echoed_run_time``
+    stops falling once the device is busy. Extra uses then add no throughput.
 
     Notes
     -----
-    Equation: ``echoed_run_time`` is the worked quantity; each property below states its equation and units.
+    Equation: effective rate = smaller of device rate and host rate × uses per sample.
 
-    Assumptions: The pipeline is host-limited and an echoed sample needs no repeated host preparation.
+    Assumptions: The pipeline is host-limited and an echoed sample needs no repeated host
+    preparation.
 
-    Excludes: Convergence impact, prefetch queues, and utilization clamping when host rate exceeds device rate.
+    Excludes: Convergence impact, prefetch queues, and utilization clamping when host rate exceeds
+    device rate.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Count repeated presentations toward the same total number of training steps.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50EchoingH100
     >>> value = case.echoed_run_time
     >>> print(f"{value:.3f~P}")
-    11416.340 s"""
+    11416.340 s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    accelerator_rate: Quantity
-    host_rate: Quantity
+    accelerator_rate: Quantity  # samples processed per second
+    host_rate: Quantity  # new samples prepared per second
     examples: Quantity  # count
     epochs: int
-    echo_factor: float
+    echo_factor: float  # uses per prepared sample
 
     @property
     def ratio(self) -> float:
         """Dimensionless accelerator-to-host sample-rate ratio, the ideal useful echo limit.
 
-        Accelerator rate over host rate; echoing helps up to this factor.
-
-        Equation:
-            return (self.accelerator_rate / self.host_rate).to('').magnitude"""
+        Equation: device rate / host rate.
+        """
         return (self.accelerator_rate / self.host_rate).to("").magnitude
 
     @property
     def utilization(self) -> float:
-        """Unclamped host-to-accelerator rate ratio; interpret as busy share only when host-limited.
+        """Unclamped host-to-accelerator rate ratio.
 
-        Accelerator busy share without echoing.
-
-        Equation:
-            return (self.host_rate / self.accelerator_rate).to('').magnitude"""
+        Equation: host rate / device rate.
+        """
         return (self.host_rate / self.accelerator_rate).to("").magnitude
 
     @property
     def idle_fraction(self) -> float:
         """Unclamped idle fraction in the host-limited regime.
 
-        Equation:
-            return 1 - (self.host_rate / self.accelerator_rate).to('').magnitude"""
+        Equation: (device rate − host rate) / device rate.
+        """
         return 1 - (self.host_rate / self.accelerator_rate).to("").magnitude
 
     @property
     def run_time(self) -> Quantity:
-        """Time for all epoch samples at the host preparation rate.
+        """Training duration in seconds at the host preparation rate.
 
-        Equation:
-            return self.epochs * self.examples / self.host_rate"""
+        Equation: epochs × examples / host rate.
+        """
         return self.epochs * self.examples / self.host_rate
 
     @property
     def echoed_rate(self) -> Quantity:
-        """Effective echoed sample rate, capped by accelerator consumption capacity.
+        """Sample presentations per second with reuse.
 
-        Equation:
-            return min(self.host_rate * self.echo_factor, self.accelerator_rate)"""
+        Equation: min(host rate × echo factor, device rate).
+        """
         return min(self.host_rate * self.echo_factor, self.accelerator_rate)
 
     @property
     def echoed_run_time(self) -> Quantity:
-        """Time for all epoch samples at the capped echoed rate.
+        """Training duration in seconds with sample reuse.
 
-        Equation:
-            return self.epochs * self.examples / self.echoed_rate"""
+        Equation: epochs × examples / echoed rate.
+        """
         return self.epochs * self.examples / self.echoed_rate
 
 
 class SelectionBudgetScenario(BaseScenario):
-    """Selection that takes ``selection_time`` and leaves a subset that trains in ``subset_time``,
-    against full training in ``full_time`` (the selection inequality in hours).
+    """Selecting examples costs time before training can begin.
+
+    The subset has to save more time than selection takes. Read ``breakeven_selection`` for the
+    limit. At equality ``pays`` is false.
 
     Notes
     -----
-    Equation: ``total_time`` is the worked quantity; each property below states its equation and units.
+    Equation: net saving = full training time − selection time − subset training time.
 
-    Assumptions: Selection and subset training run sequentially, with all compared durations supplied.
+    Assumptions: Selection and subset training run sequentially, with all compared durations
+    supplied.
 
     Excludes: Accuracy equivalence, overlapping stages, and any price per unit time.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Add the sequential stages before comparing elapsed times.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ExpensiveSelectionPitfall
     >>> value = case.total_time
     >>> print(f"{value:.3f~P}")
-    12.000 h"""
+    12.000 h
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2731,142 +2686,140 @@ class SelectionBudgetScenario(BaseScenario):
 
     @property
     def total_time(self) -> Quantity:
-        """Combined selection and subset-training duration.
+        """Combined selection and training time in the supplied time units.
 
-        Equation:
-            return self.selection_time + self.subset_time"""
+        Equation: selection time + subset time.
+        """
         return self.selection_time + self.subset_time
 
     @property
     def net_saving(self) -> Quantity:
-        """Time saved against full training; negative means selection costs more.
+        """Time saved in the input time units, negative for a slower run.
 
-        Equation:
-            return self.full_time - self.total_time"""
+        Equation: full time − combined time.
+        """
         return self.full_time - self.total_time
 
     @property
     def pays(self) -> bool:
         """Whether selection plus subset training is faster than full training.
 
-        Equation:
-            return self.total_time < self.full_time"""
+        Equation: combined time < full time.
+        """
         return self.total_time < self.full_time
 
     @property
     def breakeven_selection(self) -> Quantity:
-        """Selection duration at equality with full-training time; strict savings require less.
+        """Break-even selection duration in the input time units.
 
-        Longest selection that still saves time.
-
-        Equation:
-            return self.full_time - self.subset_time"""
+        Equation: full time − subset time.
+        """
         return self.full_time - self.subset_time
 
     @property
     def overhead_ratio(self) -> float:
         """Dimensionless selection duration divided by subset-training duration.
 
-        Selection time over subset training time.
-
-        Equation:
-            return (self.selection_time / self.subset_time).to('').magnitude"""
+        Equation: selection time / subset time.
+        """
         return (self.selection_time / self.subset_time).to("").magnitude
 
     @property
     def selection_share(self) -> float:
         """Dimensionless selection duration divided by full-training duration.
 
-        Selection time over full training time.
-
-        Equation:
-            return (self.selection_time / self.full_time).to('').magnitude"""
+        Equation: selection time / full time.
+        """
         return (self.selection_time / self.full_time).to("").magnitude
 
 
 class CoverageFloorScenario(BaseScenario):
-    """A ``keep_fraction`` coreset drawn without regard to class from ``pool`` examples, of which
-    ``rare_share`` belong to a rare class that needs at least ``floor`` examples.
+    """A smaller dataset must still contain enough rare examples.
+
+    Uniform sampling saves work across all classes, including the rare one. A negative ``shortfall``
+    means an expected surplus. An individual draw can still fall below the floor.
 
     Notes
     -----
-    Equation: ``rare`` is the worked quantity; each property below states its equation and units.
+    Equation: expected shortfall = required count − pool size × rare share × retained fraction.
 
     Assumptions: Selection retains each class in expectation at the same keep fraction.
 
-    Excludes: Sampling variance, a probability guarantee for minimum coverage, and class-aware selection.
+    Excludes: Sampling variance, a probability guarantee for minimum coverage, and class-aware
+    selection.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Each rare example has the same chance of surviving selection.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RareClassTenPercentCoreset
     >>> value = case.rare
     >>> round(value, 3)
-    1000.0"""
+    1000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     pool: float
     rare_share: float
     keep_fraction: float
-    floor: float
+    floor: float  # minimum rare examples required
 
     @property
     def rare(self) -> float:
         """Expected rare-class examples in the full pool.
 
-        Equation:
-            return self.pool * self.rare_share"""
+        Equation: pool size × rare share.
+        """
         return self.pool * self.rare_share
 
     @property
     def expected_kept(self) -> float:
         """Expected rare-class examples retained by class-agnostic selection.
 
-        Equation:
-            return self.rare * self.keep_fraction"""
+        Equation: rare examples × retained fraction.
+        """
         return self.rare * self.keep_fraction
 
     @property
     def shortfall(self) -> float:
-        """Signed rare-class shortfall relative to the requested floor; negative means surplus.
+        """Signed rare-class shortfall relative to the requested floor.
 
-        Equation:
-            return self.floor - self.expected_kept"""
+        Equation: required count − expected retained count.
+        """
         return self.floor - self.expected_kept
 
 
 class CurriculumScheduleScenario(BaseScenario):
-    """A curriculum that reaches target in ``curriculum_epochs`` against ``baseline_epochs``
-    shuffled, with an optional linear warmup of ``warmup_epochs`` (epoch j serves j/W of the data).
+    """Training starts with a small slice of the data and gradually adds examples.
+
+    Counting epochs alone hides the lighter early passes. The ``warmup_share`` gives the fraction of
+    full passes actually served. Even a short warmup ends with the whole dataset.
 
     Notes
     -----
-    Equation: ``epoch_reduction`` is the worked quantity; each property below states its equation and units.
+    Equation: warmup share = average of the first and last fractions served.
 
     Assumptions: Epoch counts are supplied and warmup epoch j uses j/W of a full dataset.
 
-    Excludes: Predicting curriculum convergence, fractional-epoch scheduling, and data-selection overhead.
+    Excludes: Predicting curriculum convergence, fractional-epoch scheduling, and data-selection
+    overhead.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Sum the linearly increasing fractions before dividing by warmup length.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Cifar10LinearCurriculum
     >>> value = case.epoch_reduction
     >>> round(value, 3)
-    0.233"""
+    0.233
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2878,57 +2831,54 @@ class CurriculumScheduleScenario(BaseScenario):
     def epoch_reduction(self) -> float:
         """Fractional epoch reduction relative to the shuffled baseline.
 
-        Equation:
-            return (self.baseline_epochs - self.curriculum_epochs) / self.baseline_epochs"""
+        Equation: (baseline epochs − curriculum epochs) / baseline epochs.
+        """
         return (self.baseline_epochs - self.curriculum_epochs) / self.baseline_epochs
 
     @property
     def warmup_samples(self) -> float:
-        """Equivalent full-data passes during a discrete linear warmup; requires warmup_epochs.
+        """Work during warmup in equivalent full passes over the dataset.
 
-        Dataset passes the linear warmup serves: (W + 1) / 2.
-
-        Equation:
-            return (self.warmup_epochs + 1) / 2"""
+        Equation: warmup length × average of the first and last fractions served.
+        """
         return (self.warmup_epochs + 1) / 2
 
     @property
     def warmup_share(self) -> float:
         """Dimensionless fraction of full-data warmup work actually served.
 
-        Warmup samples over W full passes.
-
-        Equation:
-            return self.warmup_samples / self.warmup_epochs"""
+        Equation: equivalent full passes / warmup epochs.
+        """
         return self.warmup_samples / self.warmup_epochs
 
 
 class ActiveLearningRoundsScenario(BaseScenario):
-    """Active learning from ``initial_labels`` adding ``labels_per_round`` for ``rounds`` rounds,
-    each round paying ``round_scoring_cost`` to score the pool, against random labeling that
-    needs ``random_labels`` at the same ``label_price``.
+    """A learner repeatedly chooses new examples to label.
+
+    Each round saves labels only if the better choices offset the cost of scoring. Read ``roi``
+    relative to active spending. A smaller label count can still produce a loss.
 
     Notes
     -----
-    Equation: ``active_labels`` is the worked quantity; each property below states its equation and units.
+    Equation: return = (random cost − active cost) / active cost.
 
-    Assumptions: Each round buys fixed labels and pays a fixed scoring bill; baseline label demand is supplied.
+    Assumptions: Each round buys the same number of labels and pays a constant scoring bill.
+    Baseline label demand is supplied.
 
     Excludes: Quality prediction, turnaround time in the returned costs, and changing unit prices.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Charge the initial labels once and add labels and scoring for each round.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ActiveLearningTenRounds
     >>> value = case.active_labels
     >>> value
-    2000"""
+    2000
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2944,60 +2894,60 @@ class ActiveLearningRoundsScenario(BaseScenario):
     def active_labels(self) -> int:
         """Total labels acquired across the initial pool and subsequent rounds.
 
-        Equation:
-            return self.initial_labels + self.rounds * self.labels_per_round"""
+        Equation: initial labels + rounds × new labels per round.
+        """
         return self.initial_labels + self.rounds * self.labels_per_round
 
     @property
     def random_cost(self) -> Quantity:
         """Random-baseline labeling cost in USD.
 
-        Equation:
-            return (self.random_labels * self.label_price).to('USD')"""
+        Equation: random labels × label price.
+        """
         return (self.random_labels * self.label_price).to("USD")
 
     @property
     def active_label_cost(self) -> Quantity:
         """Active-learning labeling cost in USD, excluding scoring.
 
-        Equation:
-            return (self.active_labels * self.label_price).to('USD')"""
+        Equation: all active labels × label price.
+        """
         return (self.active_labels * self.label_price).to("USD")
 
     @property
     def scoring_cost(self) -> Quantity:
         """Total pool-scoring cost in USD across all rounds.
 
-        Equation:
-            return (self.rounds * self.round_scoring_cost).to('USD')"""
+        Equation: rounds × scoring cost per round.
+        """
         return (self.rounds * self.round_scoring_cost).to("USD")
 
     @property
     def active_cost(self) -> Quantity:
         """Combined active-learning labeling and scoring cost in USD.
 
-        Equation:
-            return self.active_label_cost + self.scoring_cost"""
+        Equation: active labeling bill + scoring bill.
+        """
         return self.active_label_cost + self.scoring_cost
 
     @property
     def roi(self) -> float:
         """Dimensionless net saving divided by active-learning cost.
 
-        Saving over the active-learning cost.
-
-        Equation:
-            return ((self.random_cost - self.active_cost) / self.active_cost).to('').magnitude"""
+        Equation: (random bill − active bill) / active bill.
+        """
         return ((self.random_cost - self.active_cost) / self.active_cost).to("").magnitude
 
 
 class BudgetMatchedLabelingScenario(BaseScenario):
-    """A ``pool`` to label at ``label_price`` under ``budget``: random labeling spends the budget,
-    active learning reaches the same quality with ``active_labels``.
+    """A labeling project compares random and targeted labeling under the same budget.
+
+    Random sampling spends the budget at the quoted price. The ``saving`` uses the stated number of
+    targeted labels. A negative ``unspent_share`` means that target exceeds the budget.
 
     Notes
     -----
-    Equation: ``full_cost`` is the worked quantity; each property below states its equation and units.
+    Equation: saving = budget − targeted labels × label price.
 
     Assumptions: Labels have constant unit price and the active-label requirement is supplied.
 
@@ -3005,17 +2955,16 @@ class BudgetMatchedLabelingScenario(BaseScenario):
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Compare both plans at the same price per annotation.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.MedicalScanActiveLearning
     >>> value = case.full_cost
     >>> print(f"{value:.3f~P}")
-    5000000.000 USD"""
+    5000000.000 USD
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3027,68 +2976,70 @@ class BudgetMatchedLabelingScenario(BaseScenario):
 
     @property
     def full_cost(self) -> Quantity:
-        """Cost of labeling the entire pool in the supplied currency units.
+        """Cost of labeling the entire pool in the currency units.
 
-        Equation:
-            return self.pool * self.label_price"""
+        Equation: pool size × label price.
+        """
         return self.pool * self.label_price
 
     @property
     def random_labels(self) -> Quantity:
         """Label count affordable at the supplied budget and unit price.
 
-        Equation:
-            return (self.budget / self.label_price).to('count')"""
+        Equation: budget / label price.
+        """
         return (self.budget / self.label_price).to("count")
 
     @property
     def active_cost(self) -> Quantity:
-        """Cost of the supplied active-learning label count.
+        """Targeted labeling cost in USD.
 
-        Equation:
-            return self.active_labels * self.label_price"""
+        Equation: active labels × label price.
+        """
         return self.active_labels * self.label_price
 
     @property
     def unspent_share(self):
-        """Dimensionless quantity for the unspent budget share; negative means overspend.
+        """Fraction of the budget left after labeling, negative for an overrun.
 
-        Equation:
-            return (self.budget - self.active_cost) / self.budget"""
+        Equation: (budget − active cost) / budget.
+        """
         return (self.budget - self.active_cost) / self.budget
 
     @property
     def label_ratio(self) -> float:
         """Dimensionless ratio of affordable random labels to active labels.
 
-        Equation:
-            return (self.random_labels / self.active_labels).to('').magnitude"""
+        Equation: affordable random labels / active labels.
+        """
         return (self.random_labels / self.active_labels).to("").magnitude
 
     @property
     def saving(self) -> Quantity:
-        """Budget minus active-labeling cost in currency units.
+        """Budget minus active-labeling cost in USD.
 
-        Equation:
-            return self.budget - self.active_cost"""
+        Equation: budget − active cost.
+        """
         return self.budget - self.active_cost
 
     @property
     def over_budget_ratio(self) -> float:
         """Dimensionless full-pool labeling cost divided by budget.
 
-        Equation:
-            return (self.full_cost / self.budget).to('').magnitude"""
+        Equation: full labeling cost / budget.
+        """
         return (self.full_cost / self.budget).to("").magnitude
 
 
 class SemiSupervisedCostScenario(BaseScenario):
-    """A supervised baseline with ``supervised_labels`` and ``supervised_compute`` against a
-    semi-supervised run with ``ssl_labels`` and ``ssl_compute``, labels at ``label_price``.
+    """Training with unlabeled examples trades extra compute for fewer annotations.
+
+    Compare ``label_reduction`` with ``cost_reduction``. A large drop in label count can leave the
+    total bill almost unchanged when compute dominates.
 
     Notes
     -----
-    Equation: ``supervised_label_cost`` is the worked quantity; each property below states its equation and units.
+    Equation: cost reduction factor = supervised bill / semi-supervised bill.
 
     Assumptions: Both methods have supplied label counts and compute bills at a common label price.
 
@@ -3096,17 +3047,16 @@ class SemiSupervisedCostScenario(BaseScenario):
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Add compute and labeling charges separately for each plan.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.FixMatchCifar10Cost
     >>> value = case.supervised_label_cost
     >>> print(f"{value:.3f~P}")
-    4000.000 USD"""
+    4000.000 USD
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3120,84 +3070,88 @@ class SemiSupervisedCostScenario(BaseScenario):
     def supervised_label_cost(self) -> Quantity:
         """Supervised labeling cost in USD.
 
-        Equation:
-            return (self.supervised_labels * self.label_price).to('USD')"""
+        Equation: supervised labels × price per label.
+        """
         return (self.supervised_labels * self.label_price).to("USD")
 
     @property
     def supervised_total(self) -> Quantity:
-        """Supervised labeling plus compute cost in currency units.
+        """Supervised labeling plus compute cost in USD.
 
-        Equation:
-            return self.supervised_label_cost + self.supervised_compute"""
+        Equation: supervised labeling bill + supervised compute bill.
+        """
         return self.supervised_label_cost + self.supervised_compute
 
     @property
     def ssl_label_cost(self) -> Quantity:
         """Semi-supervised labeling cost in USD.
 
-        Equation:
-            return (self.ssl_labels * self.label_price).to('USD')"""
+        Equation: semi-supervised labels × price per label.
+        """
         return (self.ssl_labels * self.label_price).to("USD")
 
     @property
     def ssl_total(self) -> Quantity:
-        """Semi-supervised labeling plus compute cost in currency units.
+        """Semi-supervised labeling plus compute cost in USD.
 
-        Equation:
-            return self.ssl_label_cost + self.ssl_compute"""
+        Equation: semi-supervised labeling bill + semi-supervised compute bill.
+        """
         return self.ssl_label_cost + self.ssl_compute
 
     @property
     def compute_multiple(self) -> float:
         """Dimensionless semi-supervised-to-supervised compute-cost ratio.
 
-        Equation:
-            return (self.ssl_compute / self.supervised_compute).to('').magnitude"""
+        Equation: semi-supervised compute bill / supervised compute bill.
+        """
         return (self.ssl_compute / self.supervised_compute).to("").magnitude
 
     @property
     def cost_reduction(self) -> float:
         """Dimensionless supervised-to-semi-supervised total-cost ratio, not a fractional cut.
 
-        Equation:
-            return (self.supervised_total / self.ssl_total).to('').magnitude"""
+        Equation: supervised total / semi-supervised total.
+        """
         return (self.supervised_total / self.ssl_total).to("").magnitude
 
     @property
     def label_reduction(self) -> float:
         """Dimensionless supervised-to-semi-supervised label-count ratio.
 
-        Equation:
-            return self.supervised_labels / self.ssl_labels"""
+        Equation: supervised labels / semi-supervised labels.
+        """
         return self.supervised_labels / self.ssl_labels
 
 
 class PretrainingAmortizationScenario(BaseScenario):
-    """``tasks`` tasks trained from scratch at ``scratch_compute`` each against one pretraining run
-    of ``pretrain_compute`` plus ``finetune_compute`` per task, with the labels each path needs.
+    """Several tasks can share a pretrained model.
+
+    Fine-tuning saves compute on each task but pretraining must be paid for first. The
+    ``crossover_tasks`` count tells when those savings cover pretraining. Label savings are
+    separate.
 
     Notes
     -----
-    Equation: ``scratch_total`` is the worked quantity; each property below states its equation and units.
+    Equation: break-even tasks = pretraining time / (scratch time − fine-tuning time per task).
 
-    Assumptions: Pretraining is paid once, per-task costs are constant, and scratch compute exceeds fine-tuning compute for crossover.
+    Assumptions: Pretraining is paid once, per-task costs are constant, and scratch compute exceeds
+    fine-tuning compute for crossover.
 
-    Excludes: Quality differences, task heterogeneity, and a monetary conversion of accelerator time.
+    Excludes: Quality differences, task heterogeneity, and a monetary conversion of accelerator
+    time.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Each task contributes the same accelerator-time saving.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.FoundationModelTenTasks
     >>> value = case.scratch_total
     >>> print(f"{value:.3f~P}")
-    10000.000 h"""
+    10000.000 h
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3211,89 +3165,89 @@ class PretrainingAmortizationScenario(BaseScenario):
 
     @property
     def scratch_total(self) -> Quantity:
-        """Total accelerator time when every task trains from scratch.
+        """Accelerator-hours for training every task from scratch.
 
-        Equation:
-            return self.scratch_compute * self.tasks"""
+        Equation: tasks × scratch hours per task.
+        """
         return self.scratch_compute * self.tasks
 
     @property
     def foundation_total(self) -> Quantity:
-        """One pretraining run plus per-task fine-tuning accelerator time.
+        """Accelerator-hours for pretraining and all fine-tuning runs.
 
-        Equation:
-            return self.pretrain_compute + self.finetune_compute * self.tasks"""
+        Equation: pretraining hours + tasks × fine-tuning hours per task.
+        """
         return self.pretrain_compute + (self.finetune_compute * self.tasks)
 
     @property
     def scratch_label_cost(self) -> Quantity:
-        """Label cost for scratch training across every task.
+        """Label cost in USD for scratch training across all tasks.
 
-        Equation:
-            return self.scratch_labels * self.label_price * self.tasks"""
+        Equation: tasks × scratch labels per task × price per label.
+        """
         return self.scratch_labels * self.label_price * self.tasks
 
     @property
     def finetune_label_cost(self) -> Quantity:
-        """Label cost for fine-tuning across every task.
+        """Label cost in USD for fine-tuning across all tasks.
 
-        Equation:
-            return self.finetune_labels * self.label_price * self.tasks"""
+        Equation: tasks × fine-tuning labels per task × price per label.
+        """
         return self.finetune_labels * self.label_price * self.tasks
 
     @property
     def label_cost_reduction(self):
         """Dimensionless quantity comparing scratch-label cost with fine-tuning-label cost.
 
-        Equation:
-            return self.scratch_label_cost / self.finetune_label_cost"""
+        Equation: scratch labeling bill / fine-tuning labeling bill.
+        """
         return self.scratch_label_cost / self.finetune_label_cost
 
     @property
     def marginal_compute_reduction(self) -> float:
         """Dimensionless per-task scratch-to-fine-tuning compute ratio.
 
-        Equation:
-            return (self.scratch_compute / self.finetune_compute).to('').magnitude"""
+        Equation: scratch hours / fine-tuning hours per task.
+        """
         return (self.scratch_compute / self.finetune_compute).to("").magnitude
 
     @property
     def crossover_tasks(self) -> float:
-        """Continuous task count at compute break-even; requires scratch cost above fine-tuning cost.
+        """Task count at which both plans need equal accelerator-hours.
 
-        Tasks after which pretraining has paid for itself in compute.
-
-        Equation:
-            return (self.pretrain_compute / (self.scratch_compute - self.finetune_compute)).to('').magnitude"""
+        Equation: pretraining hours / hours saved per task.
+        """
         return (self.pretrain_compute / (self.scratch_compute - self.finetune_compute)).to("").magnitude
 
 
 class DataCostBreakdownScenario(BaseScenario):
-    """A supervised dataset's bill: ``acquisition``, ``labels`` at ``label_price``,
-    ``storage_bytes`` kept for ``storage_duration`` at ``storage_rate``, and ``runs`` training
-    runs of ``run_time`` each on ``accelerators`` at ``accelerator_rate``.
+    """A lab reuses a labeled dataset across training runs.
+
+    Acquisition and labeling are paid once while device rental repeats. The ``data_share`` can fall
+    with each added run even when the team spends just as much on data.
 
     Notes
     -----
-    Equation: ``label_cost`` is the worked quantity; each property below states its equation and units.
+    Equation: total = acquisition + labeling + storage + runs × compute cost per run.
 
-    Assumptions: Unit prices, storage occupancy, and run durations remain constant throughout the campaign.
+    Assumptions: Unit prices, storage occupancy, and run durations remain constant throughout the
+    campaign.
 
-    Excludes: Discounts, idle capacity, finance charges, and overlapping costs not listed in the scenario.
+    Excludes: Discounts, idle capacity, finance charges, and overlapping costs not listed in the
+    scenario.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Price storage for the retention period and devices for occupied hours.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ImageNetDataCostBreakdown
     >>> value = case.label_cost
     >>> print(f"{value:.3f~P}")
-    64058.350 dollar"""
+    64058.350 dollar
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3310,76 +3264,78 @@ class DataCostBreakdownScenario(BaseScenario):
 
     @property
     def label_cost(self) -> Quantity:
-        """Label-acquisition cost, label count times unit label price.
+        """Total label cost in USD.
 
-        Equation:
-            return self.labels * self.label_price"""
+        Equation: labels × unit price.
+        """
         return self.labels * self.label_price
 
     @property
     def storage_cost(self) -> Quantity:
         """Storage cost in USD, stored bytes times duration times unit storage price.
 
-        Equation:
-            return (self.storage_bytes * self.storage_rate * self.storage_duration).to('USD')"""
+        Equation: stored size × retention time × price per unit of storage per unit of time.
+        """
         return (self.storage_bytes * self.storage_rate * self.storage_duration).to("USD")
 
     @property
     def accelerator_hours_per_run(self) -> Quantity:
         """Accelerator-hours consumed by one run, device count times duration.
 
-        Equation:
-            return self.accelerators * self.run_time"""
+        Equation: devices × hours per run.
+        """
         return self.accelerators * self.run_time
 
     @property
     def accelerator_hours(self) -> Quantity:
         """Accelerator-hours consumed by the full run campaign.
 
-        Equation:
-            return self.accelerator_hours_per_run * self.runs"""
+        Equation: runs × device-hours per run.
+        """
         return self.accelerator_hours_per_run * self.runs
 
     @property
     def compute_cost(self) -> Quantity:
         """Campaign compute cost in USD at the supplied accelerator-hour price.
 
-        Equation:
-            return (self.accelerator_hours * self.accelerator_rate).to('USD')"""
+        Equation: device-hours × hourly rate.
+        """
         return (self.accelerator_hours * self.accelerator_rate).to("USD")
 
     @property
     def total(self) -> Quantity:
-        """Total acquisition, labeling, storage, and compute cost.
+        """Total campaign cost in USD.
 
-        Equation:
-            return self.acquisition + self.label_cost + self.storage_cost + self.compute_cost"""
+        Equation: acquisition + labeling + storage + compute.
+        """
         return self.acquisition + self.label_cost + self.storage_cost + self.compute_cost
 
     @property
     def data_share(self):
-        """Dimensionless quantity for the data-related share of total cost.
+        """Fraction of the bill spent acquiring, labeling and storing data.
 
-        Equation:
-            return (self.acquisition + self.label_cost + self.storage_cost) / self.total"""
+        Equation: (acquisition + labeling + storage) / total bill.
+        """
         return (self.acquisition + self.label_cost + self.storage_cost) / self.total
 
     @property
     def compute_share(self):
-        """Dimensionless quantity for the compute share of total cost.
+        """Fraction of the bill spent renting accelerators.
 
-        Equation:
-            return self.compute_cost / self.total"""
+        Equation: compute bill / total bill.
+        """
         return self.compute_cost / self.total
 
 
 class RunAmortizationScenario(BaseScenario):
-    """A one-time investment of ``build_cost`` plus ``operating_cost`` that saves ``saving_per_run``
-    on every training run that reuses its output.
+    """A lab builds a data pipeline to save money on future runs.
+
+    Each reuse recovers some of the initial ``investment``. Check ``breakeven_runs`` before counting
+    a profit. The operating charge enters the ``investment`` only once.
 
     Notes
     -----
-    Equation: ``investment`` is the worked quantity; each property below states its equation and units.
+    Equation: break-even runs = (build cost + operating cost) / saving per run.
 
     Assumptions: Investment is paid once and each reuse yields the same positive saving.
 
@@ -3387,17 +3343,16 @@ class RunAmortizationScenario(BaseScenario):
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Set cumulative savings equal to the initial investment.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.MinHashPipelineAmortization
     >>> value = case.investment
     >>> print(f"{value:.3f~P}")
-    55000.000 USD"""
+    55000.000 USD
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3408,63 +3363,62 @@ class RunAmortizationScenario(BaseScenario):
 
     @property
     def investment(self) -> Quantity:
-        """Initial investment in currency units, build plus one-time operating cost.
+        """Initial investment in USD, build plus one-time operating cost.
 
-        Equation:
-            return self.build_cost + self.operating_cost"""
+        Equation: build cost + operating cost.
+        """
         return self.build_cost + self.operating_cost
 
     def net_return(self, runs: int) -> float:
-        """Net return fraction after the supplied run count; savings minus investment over investment.
+        """Net return fraction after the supplied run count.
 
-        (runs x saving - investment) / investment.
-
-        Equation:
-            return ((runs * self.saving_per_run - self.investment) / self.investment).to('').magnitude"""
+        Equation: (runs × saving per run − investment) / investment.
+        """
         return ((runs * self.saving_per_run - self.investment) / self.investment).to("").magnitude
 
     def savings_multiple(self, runs: int) -> float:
         """Dimensionless gross savings divided by initial investment.
 
-        Total savings over the investment.
-
-        Equation:
-            return (runs * self.saving_per_run / self.investment).to('').magnitude"""
+        Equation: runs × saving per run / investment.
+        """
         return (runs * self.saving_per_run / self.investment).to("").magnitude
 
     @property
     def breakeven_runs(self) -> float:
         """Continuous number of runs needed to recover the investment.
 
-        Equation:
-            return (self.investment / self.saving_per_run).to('').magnitude"""
+        Equation: investment / saving per run.
+        """
         return (self.investment / self.saving_per_run).to("").magnitude
 
 
 class DataScalingReturnScenario(BaseScenario):
-    """Growing a dataset from ``base_examples`` to ``scaled_examples`` for ``accuracy_gain`` points.
+    """A research group collects more examples to improve accuracy.
+
+    Read ``scale`` for the increase in examples alongside the stated accuracy gain. The gain comes
+    from the case and cannot predict what another expansion would buy.
 
     Notes
     -----
-    Equation: ``scale`` is the worked quantity; each property below states its equation and units.
+    Equation: size multiple = expanded example count / starting count.
 
-    Assumptions: Dataset counts and accuracy gain are supplied observations with a positive baseline count.
+    Assumptions: Dataset counts and accuracy gain are supplied observations with a positive baseline
+    count.
 
     Excludes: A law predicting accuracy from dataset size.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: Divide counts on the same example basis.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.TenfoldDataFourPoints
     >>> value = case.scale
     >>> round(value, 3)
-    10.0"""
+    10.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3474,38 +3428,40 @@ class DataScalingReturnScenario(BaseScenario):
 
     @property
     def scale(self) -> float:
-        """Dimensionless dataset-size multiple; supplied accuracy gain is descriptive evidence.
+        """Dimensionless dataset-size multiple.
 
-        Equation:
-            return (self.scaled_examples / self.base_examples).to('').magnitude"""
+        Equation: expanded examples / original examples.
+        """
         return (self.scaled_examples / self.base_examples).to("").magnitude
 
 
 class FailureTriageScenario(BaseScenario):
-    """``runs`` trajectories a month failing at ``failure_rate``, each probe's attributed share, and a
-    fine-tuning run on every failure of ``workload`` on ``devices`` x ``hardware``.
+    """Engineers investigate failed runs before using them for training.
+
+    Repairing system faults leaves fewer sequences to learn from. Compare training costs in
+    ``result``. Rounding each probe separately could change the number of failures left.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.FailureTriageModel.solve``.
+    Equation: training work scales with remaining failures × tokens per sequence × epochs.
 
-    Assumptions: Inputs are routed to ``FailureTriageModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Probe shares cover disjoint failures.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Overlapping diagnoses and changes in sequence length.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to FailureTriageModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``FailureTriageModel`` computes failure counts and estimated training charges in
+    USD. Combine attributed shares before rounding the count.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RepairAgentFailureTriage
     >>> value = case.result.cost
     >>> print(f"{value:.3g~}")
-    58.5 dollar"""
+    58.5 dollar
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3522,9 +3478,10 @@ class FailureTriageScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated failure triage case through ``FailureTriageModel.solve``; returns its typed result and quantity units.
+        """Failure counts and estimated training charges in USD.
 
-        Calculation: ``mlsysim.solvers.FailureTriageModel.solve``."""
+        Equation: training work scales with remaining failures × tokens per sequence × epochs.
+        """
         from ..solvers import FailureTriageModel
 
         return FailureTriageModel().solve(
@@ -3542,29 +3499,32 @@ class FailureTriageScenario(BaseScenario):
 
 
 class RunSplitLeakageScenario(BaseScenario):
-    """``attempts`` runs per task, each assigned to training with probability ``train_fraction``.
+    """Repeated attempts at a task are split between training and testing.
+
+    More attempts give the task more chances to appear on both sides. Read ``result`` for the
+    overlap probability. Holding out individual attempts can still expose the task during training.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.RunSplitLeakageModel.solve``.
+    Equation: overlap probability = one − probability all train − probability all test.
 
-    Assumptions: Inputs are routed to ``RunSplitLeakageModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Each attempt draws its split independently.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Grouped splits and related tasks.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to RunSplitLeakageModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``RunSplitLeakageModel`` computes probability of task overlap and optional expected
+    task count. Only the two unanimous outcomes keep a task together.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.EightAttemptRunSplit
     >>> value = case.result.straddle
     >>> print(f"{value:.3g}")
-    0.832"""
+    0.832
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3574,121 +3534,133 @@ class RunSplitLeakageScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated run split leakage case through ``RunSplitLeakageModel.solve``; returns its typed result and quantity units.
+        """Probability of task overlap and optional expected task count.
 
-        Calculation: ``mlsysim.solvers.RunSplitLeakageModel.solve``."""
+        Equation: overlap probability = one − probability all train − probability all test.
+        """
         from ..solvers import RunSplitLeakageModel
 
         return RunSplitLeakageModel().solve(self.attempts, self.train_fraction, self.tasks)
 
 
 class AdmissionOrderScenario(BaseScenario):
-    """Independent admission checks (pass probability, slot time) run in each of ``orders``.
+    """Records must pass a series of checks before admission.
+
+    A quick check saves little if almost every record passes it. Compare times in ``result``.
+    Reordering independent checks changes the work but preserves the chance of admission.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.AdmissionOrderModel.solve``.
+    Equation: expected time = sum of each check duration × probability of reaching it.
 
-    Assumptions: Inputs are routed to ``AdmissionOrderModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Checks are independent and stop at the first rejection.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Parallel checks and retries.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to AdmissionOrderModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``AdmissionOrderModel`` computes expected service time per candidate and per
+    acceptance in seconds. A check runs only when all earlier checks pass.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.DemonstrationAdmissionOrder
     >>> value = case.result.saving_per_attempted
     >>> print(f"{value:.3g~}")
-    1.27 s"""
+    1.27 s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    checks: Dict[str, Tuple[float, Quantity]]
+    checks: Dict[str, Tuple[float, Quantity]]  # pass probability and slot time per check
     orders: List[List[str]]
     candidates: Optional[int] = None
 
     @property
     def result(self):
-        """Evaluate the stated admission order case through ``AdmissionOrderModel.solve``; returns its typed result and quantity units.
+        """Expected service time per candidate and per acceptance in seconds.
 
-        Calculation: ``mlsysim.solvers.AdmissionOrderModel.solve``."""
+        Equation: expected time = sum of each check duration × probability of reaching it.
+        """
         from ..solvers import AdmissionOrderModel
 
         return AdmissionOrderModel().solve(self.checks, self.orders, self.candidates)
 
 
 class CorpusDenominatorsScenario(BaseScenario):
-    """A retained pool of record classes (records, stored tokens per record, selected target tokens per
-    record); ``focus`` is the class whose shares are read, ``admitted`` the classes a route admits.
+    """Training records differ in how much of their text the model learns to predict.
+
+    Long prompts consume storage even when only short answers count as targets. Compare the shares
+    in ``result``. A common record type can supply very few targets.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.CorpusDenominatorsModel.solve``.
+    Equation: class target share = class target tokens / total target tokens.
 
-    Assumptions: Inputs are routed to ``CorpusDenominatorsModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Each class has constant lengths per record.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Token weighting and repeated sampling.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to CorpusDenominatorsModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``CorpusDenominatorsModel`` computes fractions of records, stored tokens and target
+    tokens. Weight record counts by the relevant length before taking each share.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RecoveryPoolDenominators
     >>> value = case.result.target_share
     >>> print(f"{value:.3g}")
-    0.391"""
+    0.391
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
+    # record count, stored tokens and target tokens per record
     classes: Dict[str, Tuple[int, Quantity, Quantity]]
-    focus: str
-    admitted: List[str]
+    focus: str  # class whose shares are compared
+    admitted: List[str]  # classes admitted to training
 
     @property
     def result(self):
-        """Evaluate the stated corpus denominators case through ``CorpusDenominatorsModel.solve``; returns its typed result and quantity units.
+        """Fractions of records, stored tokens and target tokens.
 
-        Calculation: ``mlsysim.solvers.CorpusDenominatorsModel.solve``."""
+        Equation: class target share = class target tokens / total target tokens.
+        """
         from ..solvers import CorpusDenominatorsModel
 
         return CorpusDenominatorsModel().solve(self.classes, self.focus, self.admitted)
 
 
 class AttemptGroupContrastScenario(BaseScenario):
-    """``attempts`` independent attempts per fixture at each of ``pass_rates``.
+    """A system tries the same task repeatedly to collect contrasting examples.
+
+    More attempts improve ``success_yield``. Compare ``mixed_fraction`` as well. A task that nearly
+    always passes rarely supplies a failure for comparison.
 
     Notes
     -----
-    Equation: The calculation members below define ``success_yield``, ``mixed_fraction``, ``attempts_per_success``.
+    Equation: mixed probability = one − probability all pass − probability all fail.
 
-    Assumptions: Attempts have identical independent pass probability; each fixture consumes the full attempt count.
+    Assumptions: Attempts have identical independent pass probability. Each fixture consumes the
+    full attempt count.
 
     Excludes: Correlated attempts, early stopping, and unequal attempt costs.
 
     References
     ----------
-    Derivation: ``attempts`` independent attempts per fixture at each of ``pass_rates``. Each member records the corresponding algebra or named physics function.
+    Derivation: Subtract the mutually exclusive unanimous outcomes.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.EightAttemptGroupContrast
     >>> value = case.success_yield(case.pass_rates[0])
     >>> print(f"{value:.3g}")
-    0.337"""
+    0.337
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3698,9 +3670,8 @@ class AttemptGroupContrastScenario(BaseScenario):
     def success_yield(self, pass_rate: float) -> float:
         """Dimensionless probability of at least one pass, via ``calc_independent_success``.
 
-        Chance of at least one success.
-
-        Calculation: ``mlsysim.physics.agents.calc_independent_success``."""
+        Equation: one minus the probability that every attempt fails.
+        """
         from ...physics.agents import calc_independent_success
 
         return calc_independent_success(pass_rate, self.attempts)
@@ -3708,64 +3679,65 @@ class AttemptGroupContrastScenario(BaseScenario):
     def mixed_fraction(self, pass_rate: float) -> float:
         """Dimensionless probability of both pass and failure, via ``calc_mixed_outcome_fraction``.
 
-        Chance of at least one success and one failure.
-
-        Calculation: ``mlsysim.physics.agents.calc_mixed_outcome_fraction``."""
+        Equation: one minus the probabilities of all passes and all failures.
+        """
         from ...physics.agents import calc_mixed_outcome_fraction
 
         return calc_mixed_outcome_fraction(pass_rate, self.attempts)
 
     def attempts_per_success(self, pass_rate: float) -> float:
-        """Expected attempts spent per fixture yielding any success; requires positive success yield.
+        """Expected attempts spent per fixture yielding any success.
 
-        Attempts spent per fixture that yields a success.
-
-        Equation: ``attempts / success_yield(pass_rate)``."""
+        Equation: attempts per fixture / probability of any success.
+        """
         return self.attempts / self.success_yield(pass_rate)
 
 
 class StagingBurstScenario(BaseScenario):
-    """A collector of ``rollouts`` concurrent rollouts feeding ``slots`` verifiers, whose checks
-    stall at ``timeout``, with records charged at ``record_ceiling`` against ``store``.
+    """A collector keeps producing records while verification stalls.
+
+    Longer timeouts hold slots and let the queue grow. Read ``result`` for the storage margin. The
+    collector still needs room for arrivals while it reacts.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.StagingBurstModel.solve``.
+    Equation: queue growth rate = arrivals per second − slots / timeout during a stall.
 
-    Assumptions: Inputs are routed to ``StagingBurstModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Each stalled check occupies its slot until timeout.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Variable arrival rates and early cancellation.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to StagingBurstModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``StagingBurstModel`` computes backlog growth in records per second and storage
+    demand in bytes. Multiply accumulated records by the byte ceiling per record.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.VerifierTimeoutStagingBurst
     >>> value = case.result.arrival_rate
     >>> print(f"{value:.3g~}")
-    22.8 / s"""
+    22.8 / s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    rollouts: int
+    rollouts: int  # concurrent producers
     rollout_time: Quantity
-    slots: int
+    slots: int  # parallel verifier capacity
     mean_service: Quantity
     timeout: Quantity
-    record_ceiling: Quantity
-    store: Quantity
-    reaction: Quantity
+    record_ceiling: Quantity  # maximum bytes reserved per record
+    store: Quantity  # available staging bytes
+    reaction: Quantity  # delay before producers respond
 
     @property
     def result(self):
-        """Evaluate the stated staging burst case through ``StagingBurstModel.solve``; returns its typed result and quantity units.
+        """Backlog growth in records per second and storage demand in bytes.
 
-        Calculation: ``mlsysim.solvers.StagingBurstModel.solve``."""
+        Equation: queue growth rate = arrivals per second − slots / timeout during a stall.
+        """
         from ..solvers import StagingBurstModel
 
         return StagingBurstModel().solve(
@@ -3781,35 +3753,38 @@ class StagingBurstScenario(BaseScenario):
 
 
 class CohortDispositionScenario(BaseScenario):
-    """A finite cohort of attempts by disposition at a cutoff, its total cost, and the disposition
-    that emits a learning artifact.
+    """Only some attempts produce a usable training artifact.
+
+    Every attempt still costs money. Compare ``cost_per_attempt`` with ``cost_per_artifact``. A
+    lower emission yield raises the price of each useful output even if attempts cost the same.
 
     Notes
     -----
-    Equation: The calculation members below define ``attempts``, ``emission_yield``, ``cost_per_attempt``, ``cost_per_artifact``.
+    Equation: cost per artifact = cost per attempt / emission yield.
 
-    Assumptions: Dispositions partition a nonempty cohort; artifact yield is positive for finite artifact cost.
+    Assumptions: Dispositions partition a nonempty cohort. Artifact yield is positive for finite
+    artifact cost.
 
-    Excludes: Overlapping categories, time-varying costs, and causal claims about a yield intervention.
+    Excludes: Overlapping categories, time-varying costs, and causal claims about a yield
+    intervention.
 
     References
     ----------
-    Derivation: A finite cohort of attempts by disposition at a cutoff, its total cost, and the disposition that emits a learning artifact. Each member records the corresponding algebra or named physics function.
+    Derivation: Spread the entire cohort bill over emitting attempts.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.CurationCohortDispositions
     >>> value = case.cost_per_artifact()
     >>> print(f"{value:.3g~}")
-    20 USD"""
+    20 USD
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    dispositions: Dict[str, int]
-    emitted: str
+    dispositions: Dict[str, int]  # attempt count by outcome at cutoff
+    emitted: str  # outcome that supplies training artifacts
     cohort_cost: Quantity
     yield_multiple: Optional[float] = None  # a raised emission yield to compare, as a multiple
 
@@ -3817,29 +3792,31 @@ class CohortDispositionScenario(BaseScenario):
     def attempts(self) -> int:
         """Total attempt count across all disposition categories.
 
-        Equation: ``sum(dispositions.values())``."""
+        Equation: sum the counts across all dispositions.
+        """
         return sum(self.dispositions.values())
 
     @property
     def emission_yield(self) -> float:
         """Dimensionless fraction of attempts in the artifact-emitting disposition.
 
-        Equation: ``dispositions[emitted] / attempts``."""
+        Equation: emitting attempts / total attempts.
+        """
         return self.dispositions[self.emitted] / self.attempts
 
     @property
     def cost_per_attempt(self) -> Quantity:
         """Cohort cost divided by total attempts, in USD per attempt.
 
-        Equation: ``(cohort_cost / attempts).to('USD')``."""
+        Equation: cohort bill / total attempts.
+        """
         return (self.cohort_cost / self.attempts).to("USD")
 
     def cost_per_artifact(self, emission_yield: Optional[float] = None) -> Quantity:
-        """USD per emitted artifact from ``calc_cost_per_accepted``; an override changes yield only.
+        """USD per emitted artifact from ``calc_cost_per_accepted``.
 
-        Attempt cost over emission yield; another yield prices the same attempts at that yield.
-
-        Calculation: ``mlsysim.physics.agents.calc_cost_per_accepted``."""
+        Equation: cost per attempt / chosen yield, using the cohort yield by default.
+        """
         from ...physics.agents import calc_cost_per_accepted
 
         y = self.emission_yield if emission_yield is None else emission_yield

@@ -78,7 +78,7 @@ def calc_compute_optimal_allocation(budget_flops, tokens_per_param, flops_per_pa
 
     Notes
     -----
-    Equation: N = ``sqrt(C/(k*r))``; D = ``r*N``, from C=``k*N*D``.
+    Equation: N = ``sqrt(C/(k*r))``; D = ``r*N``, from C = ``k*N*D``.
 
     Assumptions: The supplied ratio is the chosen allocation rule and work is
         parameter dominated. The function does not estimate the optimal ratio.
@@ -90,7 +90,7 @@ def calc_compute_optimal_allocation(budget_flops, tokens_per_param, flops_per_pa
     ----------
     Hoffmann et al. (2022), "Training Compute-Optimal Large Language Models."
     https://arxiv.org/abs/2203.15556 (bibliography key: hoffmann2022chinchilla).
-    Derivation: substitute the assumed D=``r*N`` into the work budget C=``k*N*D``.
+    Derivation: substitute the assumed D = ``r*N`` into the work budget C = ``k*N*D``.
 
     Examples
     --------
@@ -134,8 +134,8 @@ def calc_allocation_growth(compute_multiple, exponent):
 
     References
     ----------
-    Derivation: divide X_new=``A*C_new**exponent`` by X_old=``A*C_old**exponent``
-        and subtract one.
+    Derivation: divide X_new = ``A*C_new**exponent`` by X_old = ``A*C_old**exponent``
+    and subtract one.
 
     Examples
     --------

@@ -1,9 +1,9 @@
-"""How much of an agent's history fits in a request and how much the device reads again.
+"""How much of an agent's history fits in a request and how much needs fresh prefill.
 
-Start with ``calc_observation_budget`` and ``calc_turns_that_fit``. A cached prefix still
-occupies space in the window. ``calc_zoned_prefill_tokens`` counts only the tokens that need
-fresh computation. Use ``calc_compaction_cycle`` to find how many turns pass before the history
-needs shortening again.
+Start with ``calc_observation_budget``. A negative balance means the reservations already exceed
+the window. Otherwise pass the balance to ``calc_turns_that_fit``. A cached prefix occupies window
+space even when ``calc_zoned_prefill_tokens`` skips it for fresh prefill. Use
+``calc_compaction_cycle`` to estimate the turns between summaries.
 
 The attention functions ask a separate question. A fact can fit in the window and still receive
 little weight when many other keys compete with it.

@@ -26,7 +26,8 @@ def calc_coolant_mass_flow(heat_load, specific_heat, temperature_rise):
     specific_heat : Quantity or float
         Positive coolant specific heat; bare numbers mean joule/(kilogram kelvin).
     temperature_rise : Quantity or float
-        Positive coolant temperature difference; bare numbers mean kelvin.
+        Positive outlet temperature minus inlet temperature. Bare numbers mean
+        kelvin. For a Celsius rise, use ``Q_(rise, "delta_degC")``.
 
     Returns
     -------

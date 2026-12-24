@@ -99,8 +99,8 @@ class SingleNodeModel(ForwardModel):
         batch_size : int
             Samples per forward pass (>= 1).
         precision : str
-            Numerical precision ('fp32', 'fp16', 'int8', ...); sets bytes
-            per parameter and selects the hardware's precision FLOPS entry.
+            The format sets bytes per parameter. If the device lacks a matching rate, the lookup
+            can use a fallback peak.
         efficiency : float
             Software efficiency factor in (0, 1] applied to peak FLOPS.
         raise_errors : bool
@@ -190,6 +190,11 @@ class NetworkRooflineModel(ForwardModel):
     with the time a single port takes to send its share. More sequences per step add work
     without enlarging the gradient.
 
+    Each weight contributes a multiply and an add in the forward pass. Computing gradients
+    for inputs and weights costs about another forward pass each. In a ring, each rank keeps
+    its share of the gradient and sends the rest in chunks to form partial sums. A second
+    trip moves the same amount of data to give every rank the completed sums.
+
     **A worked case.** For Llama 3.1 8B on ``Research_256`` with the defaults, arithmetic
     takes 200 ms and exchange takes 2,560 ms. Even perfect overlap leaves the network in
     charge. Startup delays and incomplete overlap can lengthen the step.
@@ -233,7 +238,7 @@ class NetworkRooflineModel(ForwardModel):
             The cluster; supplies total accelerators, per-accelerator FLOPS,
             and fabric bandwidth / oversubscription ratio.
         precision : str
-            Numerical precision; sets bytes per parameter and the FLOPS entry.
+            The format sets bytes per parameter. The device may supply a fallback compute rate.
         efficiency : float
             Software efficiency factor in (0, 1] applied to fleet peak FLOPS.
         batch_size : int, optional
@@ -395,9 +400,9 @@ class EfficiencyModel(ForwardModel):
             Tile attention in SRAM so HBM traffic avoids ``O(S^2)`` score/softmax
             materialization (applies when ``workload_type == 'attention'``).
         precision : str, default: 'fp16'
-            Registered numerical format controlling element byte width and peak FLOP/s.
+            The format sets element width. A fallback peak does not establish hardware support.
         efficiency : float, default: 0.5
-            Compute-pipe / SM occupancy ceiling ``eta_comp`` (validated in ``[0, 1]``).
+            Fraction of peak arithmetic throughput attainable with ample bandwidth, in ``[0, 1]``.
         seq_len : int, default: 2048
             Positive sequence length ``S`` for attention and FFN kernel intensity.
         batch_size : int, default: 1
@@ -406,8 +411,9 @@ class EfficiencyModel(ForwardModel):
         Returns
         -------
         EfficiencyResult
-            Roofline-bounded MFU, achievable FLOP/s, peak FLOP/s, and an exact
-            partition of unity ``mfu + occupancy_loss + memory_stall == 1``.
+            MFU, achievable FLOP/s and peak FLOP/s. The assumed compute ceiling accounts for
+            ``occupancy_loss``. Any further shortfall goes to ``memory_stall``. Neither term
+            measures idle cycles.
 
         Notes
         -----
@@ -421,8 +427,12 @@ class EfficiencyModel(ForwardModel):
         ``16 * T * H^2 / ((8 * H^2 + 4 * T * H) * b)``;
         convolution/generic ``(B * F_sample) / (W + B * A_sample)``.
 
-        Assumptions: HBM bandwidth is evaluated at peak device rate; ``eta_comp``
-        caps compute throughput. Missing hidden width defaults to 4096.
+        Assumptions: HBM bandwidth is evaluated at peak device rate. FlashAttention transfers
+        queries, keys, values and outputs once each at a common width, so the width cancels.
+        Unfused attention writes and rereads both scores and probabilities. The FFN counts a
+        multiply and an add per weight per token in each projection. Its activation allowance
+        counts a hidden-width input and output per projection and omits traffic for the expanded
+        intermediate. ``eta_comp`` caps compute throughput. Missing hidden width defaults to 4096.
         Missing head width uses integer division of hidden width by head count.
 
         Excludes: SRAM tile-size capacity spills for huge head dimensions,
@@ -472,7 +482,7 @@ class EfficiencyModel(ForwardModel):
                 kernel_intensity = seq_len / (2.0 * bpp)
             else:
                 # Standard unfused attention materializes S x S score and softmax
-                # matrices in HBM: (4 * S * d_h + 4 * S^2) * b bytes per head.
+                # matrices in HBM: (2 * S * (d_qk + d_v) + 4 * S^2) * b bytes per head.
                 key_width = getattr(model, "qk_head_dim", None) or d_head
                 projected_width = key_width + d_head
                 flops_head = (seq_len ** 2) * projected_width
@@ -576,8 +586,8 @@ class SensitivitySolver(BaseSolver):
             baseline latency, and ``feasible``. If the baseline does not fit
             in memory, ``feasible`` is False, ``binding_constraint`` is
             ``"memory_capacity"``, and ``constraint_trace`` carries the Memory
-            Wall failure: the offload path pins latency, so the sensitivities
-            (typically all zero) do not rank hardware levers.
+            Wall failure. Capacity takes priority because the workload spills. More capacity can
+            reduce the spill, and faster memory can shorten the resident reads.
 
         See Also
         --------
@@ -833,7 +843,9 @@ class DecodeBoundModel(ForwardModel):
         DecodeBoundResult
             Compute and memory times, weight bytes, work in FLOPs, intensity
             in FLOP/byte, attainable FLOP/s, and the binding resource. No
-            residency or deployment-feasibility check is performed.
+            residency or deployment-feasibility check is performed. ``bound_ratio`` divides read
+            time by compute time. ``memory_share`` divides read time by their sum, as if the work
+            ran in sequence.
 
         See Also
         --------
@@ -946,7 +958,9 @@ class IronLawModel(ForwardModel):
         -------
         IronLawResult
             Original and upgraded times in overhead's units and the dimensionless
-            sequential-time reduction. These are bounds, with no capacity check.
+            sequential-time reduction. For comparison, ``naive_upgraded_time`` divides the entire
+            serial time by the product of both speedups. That gives each upgrade credit for
+            unrelated work, even the unchanged overhead. The solver skips capacity checks.
 
         Notes
         -----

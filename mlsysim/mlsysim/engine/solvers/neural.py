@@ -40,7 +40,9 @@ class DenseNetworkModel(ForwardModel):
 
     **A worked case.** With layer widths 2, 3 and 1, the network has 9 weights and 4 biases,
     or 13 parameters. For a batch of 2, matrix products take 36 FLOPs and elementwise work
-    takes 16, for 52 forward FLOPs.
+    takes 16, for 52 forward FLOPs. That is 18 matrix FLOPs per example or 26 including
+    elementwise work. Training takes 84 matrix FLOPs for the batch. Every layer computes a
+    weight gradient, but the backward pass stops before computing a gradient for the raw input.
 
     Training saves the input and layer outputs for the backward pass, plus gradients and
     optimizer state. Inference keeps only the largest neighboring pair of activation buffers
@@ -77,7 +79,9 @@ class DenseNetworkModel(ForwardModel):
         -------
         DenseNetworkResult
             Parameter and FLOP counts, byte footprints, FLOP/byte intensity, and
-            training/inference ratios. No hardware capacity or feasibility is tested.
+            training/inference ratios. ``flops_per_example`` counts forward matrix work.
+            ``forward_flops_per_example`` adds biases and activations. ``training_flops_ratio``
+            divides ``training_step_flops`` by forward matrix work for the batch.
 
         See Also
         --------
@@ -239,8 +243,9 @@ class EpochOverheadModel(ForwardModel):
         ``(intensity*energy_per_flop)``.
 
         Assumptions: a common intensity represents epoch work, and overhead adds
-        serially to arithmetic time. Each step has the operation count returned by
-        ``calc_training_step_ops`` for the layer count.
+        serially to arithmetic time. ``calc_training_step_ops`` counts a fused forward launch
+        and a weight gradient per layer, a gradient passed back to each hidden layer and its
+        activation derivative, plus the loss and optimizer update.
 
         Excludes: overlap of launch and work, actual kernel traces, input loading,
         clock variation, and empirical power measurements.

@@ -53,10 +53,12 @@ class StoppingBudgetModel(ForwardModel):
     Braking distance grows with its square because the brakes must remove the machine's kinetic
     energy. The crossover speed marks equal distances for constant deceleration.
 
-    **The method.** Multiply delay by the average of the entry and final delay speeds. Both
-    braking profiles start from the entry speed. Constant deceleration gives ``v^2 / (2 a)``. A
-    limit on jerk, the rate at which acceleration changes, forces braking to build up and taper
-    off. The resulting S-curve takes extra distance.
+    **The method.** Speed changes linearly during the delay, so multiply its average by
+    the delay. Braking starts at the entry speed even if the recorded speed rose during
+    the delay. In that case the model understates braking distance. Constant deceleration
+    gives ``v^2 / (2 a)``. Jerk limits how fast acceleration changes. The brakes build
+    up and taper off, adding distance. At low speed they start tapering before they
+    reach full strength.
 
     **A worked case.** At 2 m/s the machine travels 0.5 m during a 0.25 s delay. Braking at 2 m/s²
     takes 1 m if it starts at full strength. Limiting jerk to 4 m/s³ adds 0.5 m, bringing the stop
@@ -66,11 +68,12 @@ class StoppingBudgetModel(ForwardModel):
     closes distance throughout the delay and stop. ``added_delay`` reports extra travel
     separately.
 
-    With a recorded endpoint the model skips the inverse calculations. Otherwise, for a stationary
-    obstacle, subtract margins and braking distance from clearance and divide by speed to find the
-    delay ceiling. A negative result means immediate braking already needs too much room. The
-    speed ceiling assumes the stated braking force is available. Check that premise with
-    ``TractionLossModel``.
+    To find a ceiling, supply clearance and omit the recorded endpoint. For the delay
+    ceiling, omit ``approach_speed`` even for a stationary obstacle. Divide the room left
+    after margins and braking by speed. A negative result means even immediate braking
+    needs too much room. The constant-deceleration speed ceiling also requires positive
+    delay. The jerk-limited speed ceiling allows zero delay and an approaching obstacle.
+    Check the assumed braking force with ``TractionLossModel``.
     """
     requires = ("speed", "delay", "deceleration")
     produces = StoppingBudgetResult
@@ -89,7 +92,7 @@ class StoppingBudgetModel(ForwardModel):
         Parameters
         ----------
         speed : Quantity
-            Entry speed in m/s; positive for inverse budgets.
+            Positive entry speed in m/s. The travel ratios divide by distance.
         delay : Quantity
             Pre-braking latency in seconds; nonnegative.
         deceleration : Quantity
@@ -115,15 +118,17 @@ class StoppingBudgetModel(ForwardModel):
         Returns
         -------
         StoppingBudgetResult
-            Distances in meters, times in milliseconds, speed ceilings in m/s,
-            and signed clearance margins; optional fits compares required clearance.
+            Distances in meters and speed ceilings in m/s. Inputs retain their units.
+            ``braking_time`` always assumes constant deceleration. With a jerk limit,
+            ``stop_time`` gives the braking duration in milliseconds. With clearance,
+            ``fits`` says whether the required distance fits.
 
         Notes
         -----
         Equation: d_required = (v + v_end) tau / 2 + d_brake + margins + v_approach (tau + t_stop).
 
-        Assumptions: The constant-deceleration branch brakes from entry speed, even when the delay
-        endpoint differs. Optional jerk selects the S-curve branch.
+        Assumptions: Both profiles brake from entry speed even when the delay endpoint differs.
+        Optional jerk selects the S-curve branch.
 
         Excludes: Terrain changes, controller transients outside the stated delay, and safety
         certification.
@@ -312,10 +317,10 @@ class TakeoverBudgetModel(ForwardModel):
     Divide spare distance by speed to get the latest fallback time. Repeat with the delay from
     dispatch to admission, then compare both stops with and without the operator wait.
 
-    Limit the configured timeout to the available wait and round down to whole permission ticks. A
-    zero timeout cannot recover a negative margin. A manual command can also remain valid longer
-    or shorter than the reference command. The signed difference changes the remaining distance at
-    the same speed.
+    With a timeout and tick supplied, the machine waits at most the available time.
+    Only the tick counts round down. Even a zero timeout cannot recover a negative
+    margin. A longer manual lease consumes extra distance at the current speed.
+    A shorter lease gives that distance back.
 
     The response time is an input. A typical response cannot establish that slower operators will
     finish in time.
@@ -485,7 +490,7 @@ class OnsetTrialModel(ForwardModel):
         onset : Quantity
             Observed powered-braking onset in seconds after the reference event.
         speed : Quantity
-            Entry speed in m/s; positive for inverse budgets.
+            Speed in m/s, held constant from the reference event until braking starts.
         resident_stop : Quantity
             Braking travel after onset in meters; nonnegative.
         travel_bound : Quantity
@@ -566,7 +571,7 @@ class RailHoldUpModel(ForwardModel):
         flag_path : Quantity
             Loss-of-feed flag to brake-onset latency in seconds.
         speed : Quantity
-            Entry speed in m/s; positive for inverse budgets.
+            Speed in m/s when powered braking begins.
         deceleration : Quantity
             Available braking magnitude in m/s**2; positive.
         jerk : Quantity
@@ -633,6 +638,11 @@ class ShieldCoverageBillModel(ForwardModel):
     Separate trials present known hazards to the shield and require no misses. For a joint claim
     the model splits the allowed error equally between the fleet and shield tests. If the trials
     omit a class of hazards the fleet encounters, their coverage may overstate protection.
+
+    **A worked case.** Use the example below with a target of 0.00014 hazards per hour.
+    Taking coverage as given, the upper bound is 0.000125 per hour, so ``meets_target``
+    is true. The joint bound is 0.000154 per hour and misses the target. The tighter
+    shield test also needs 36 trials without a miss instead of 29.
     """
     requires = ("fleet_units", "cycle_days", "coverage", "target_rate")
     produces = ShieldCoverageBillResult
@@ -661,8 +671,9 @@ class ShieldCoverageBillModel(ForwardModel):
         Returns
         -------
         ShieldCoverageBillResult
-            Exposure in hours, rate bounds in inverse hours, campaign duration
-            in days, trial counts, and the comparison with the stated rate target.
+            Exposure in hours, rates per hour, campaign days and trial counts.
+            ``meets_target`` takes shield coverage as given. For a joint claim, compare
+            ``residual_rate_joint`` with ``target_rate``. Each test uses ``joint_confidence``.
 
         Notes
         -----
@@ -677,8 +688,12 @@ class ShieldCoverageBillModel(ForwardModel):
 
         References
         ----------
-        Derivation: For zero Poisson events, exp(-lambda T) equals the tail probability. Residual
-        proposals multiply by the uncovered fraction; the joint bounds use a union-bound allocation.
+        Derivation: Set the Poisson probability of no proposals, exp(-lambda T), equal
+        to the allowed error. Multiply the rate bound by the missed fraction and add
+        the common cause rate. At the claimed coverage, the chance of catching every
+        independent trial is coverage raised to the trial count. Take the smallest count
+        that brings this chance down to the allowed error or below. For the joint bound,
+        give each test half the error budget.
 
         Examples
         --------

@@ -87,9 +87,11 @@ class HorizonCompoundingModel(ForwardModel):
 
         References
         ----------
-        Derivation: Multiplication of independent event probabilities gives ``p**H``;
-        solving that expression for p gives the required error. The implementation
-        uses calc_unchecked_success and calc_step_error_for_target in physics.agents.
+        Derivation: Independent steps succeed together with probability ``p**H``.
+        Take the horizon root of the target and subtract it from one for the step
+        error ceiling. Divide actual error by that ceiling for ``error_ratio``.
+        For small errors, log step success is close to minus the error, so horizon
+        times allowable error approaches minus the log of the target.
 
         Examples
         --------
@@ -158,7 +160,8 @@ class AcceptedTaskCostModel(ForwardModel):
         acceptance : float
             Acceptance probability per attempt in (0, 1].
         token_price_cut : float, optional
-            Fraction of model cost removed, in [0, 1]; None omits this comparison.
+            Fraction of model cost removed, in [0, 1]. The discounted attempt must
+            still cost something. None skips the comparison.
         improved_acceptance : float, optional
             Alternative acceptance probability in (0, 1]; None omits it.
         other_cost_cut : float, optional
@@ -250,12 +253,13 @@ class AppendOnlyContextModel(ForwardModel):
     **The question.** Can a run fit in the context window and still send far more input than
     the window holds?
 
-    An early observation travels with every later request. Each prompt grows by the same
-    amount, so the last prompt grows linearly while the sum grows quadratically. Only the last
-    prompt determines the largest window needed.
+    Every call resends the full prompt. With a constant positive addition per call,
+    the final prompt grows linearly and total input grows quadratically. With no
+    additions, total input grows linearly. The window fraction counts only the final
+    prompt. Reserve space for generated tokens if they share the window.
 
-    **A worked case.** The final prompt uses 14 tokens, or 0.14 of the window. The run sends
-    36 input tokens across the run.
+    **A worked case.** In the example below, the last prompt uses 14 tokens, or 0.14 of the
+    window. Resending the earlier tokens brings total input to 36 tokens.
 
     A prefix cache can lower the bill for repeated input. The model counts tokens sent and
     never truncates a prompt.

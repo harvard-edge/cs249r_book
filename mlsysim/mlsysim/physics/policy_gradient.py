@@ -162,7 +162,7 @@ def calc_binary_mean_se_bound(samples: int) -> float:
     References
     ----------
     Derivation: Bernoulli variance ``p*(1 - p)`` is maximized at p = 1/2, then divide that
-    variance by the sample count.
+    variance by the sample count and take the square root for standard error.
 
     Examples
     --------
@@ -174,7 +174,7 @@ def calc_binary_mean_se_bound(samples: int) -> float:
 
 
 def calc_ratio_clip_room(probability: float, epsilon: float):
-    """Return the upper ratio-clip threshold and its absolute increment.
+    """Return the probability at the upper ratio clip and its increase over the old value.
 
     The ratio compares a token's new probability with its old one. The same ratio allows a
     smaller absolute increase for a rare token.
@@ -201,8 +201,8 @@ def calc_ratio_clip_room(probability: float, epsilon: float):
     Excludes: Renormalization, clipping at probability one, and a guarantee that PPO clipping
     constrains actual updates.
 
-    A clipped policy objective is not a hard probability constraint. This function computes the
-    ratio threshold only, and the threshold can exceed one.
+    Clipping changes the objective without enforcing a hard limit on the update.
+    The implied probability threshold can exceed one.
 
     References
     ----------

@@ -97,7 +97,9 @@ class ApprovalEscrowModel(ForwardModel):
         Notes
         -----
         Equation: held = repair_rate * repair_wait; retained = held * lease.
-        Mitigation time is diagnosis + remediation_wait + apply_verify.
+        A separate stream gives remediation_held = remediation_rate * remediation_wait. Only
+        waiting repairs hold leases. Mitigation time is diagnosis + remediation_wait +
+        apply_verify.
         Assumptions: stationary mean arrivals and waits, one lease per repair,
         and positive total mitigation duration.
         Excludes: bursts, batching of reviews, lease sharing, and queue transients.
@@ -269,7 +271,7 @@ class BoundedLiabilityAdmissionModel(ForwardModel):
         output_price: Quantity,
         probe: Quantity,
     ) -> BoundedLiabilityAdmissionResult:
-        """Reserve the next call's maximum token charge before admitting it.
+        """Check the maximum charge against a budget snapshot without reserving funds.
 
         Parameters
         ----------
@@ -296,7 +298,9 @@ class BoundedLiabilityAdmissionModel(ForwardModel):
         -------
         BoundedLiabilityAdmissionResult
             Dollar liabilities and headrooms as floats, admission booleans,
-            token ceilings, and dimensionless spending shares.
+            token equivalents, and dimensionless spending shares. ``max_input_tokens`` can be
+            fractional. Round down for whole tokens. A negative value means the output allowance
+            alone exceeds headroom.
 
         Notes
         -----

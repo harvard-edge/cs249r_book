@@ -2,7 +2,8 @@
 
 Start with the fiber speed and Earth radius for network delay, or the fluid properties for
 cooling. Each quantity carries its units. Check the conditions beside each value before using it
-elsewhere. Air density, for example, changes with altitude.
+elsewhere. Air density, for example, falls with altitude. At the same airflow in cubic meters per
+second, thinner air carries less heat away for the same temperature rise.
 """
 from ..core.units import ureg, second
 

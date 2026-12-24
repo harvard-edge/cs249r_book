@@ -66,9 +66,9 @@ class KvAdmissionModel(ForwardModel):
         Returns
         -------
         KvAdmissionResult
-            Weights and KV budget in GB, per-token/per-request cache storage, and
-            integer request capacity. Negative budgets are not clamped; they indicate
-            an infeasible allocation rather than a valid admission count.
+            Weights and KV budget in GB, cache per token and per request, and whole requests that
+            fit. A negative budget shows how much memory is missing before admitting any requests.
+            Capacity is zero whenever the budget falls short of a single request.
 
         See Also
         --------
@@ -144,8 +144,9 @@ class PrecisionDividendModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Transformer dimensions and weight count. The expanded KV layout uses
-            the model's head width and the supplied key/value head count.
+            Transformer dimensions and weight count. Each KV head stores a key and a value per
+            token per layer. The key uses ``qk_head_dim`` when supplied and otherwise shares the
+            value width ``head_width``.
         tp_size : int
             Positive tensor-parallel degree for even weight and KV sharding.
         hbm_per_accelerator : Quantity
@@ -168,9 +169,9 @@ class PrecisionDividendModel(ForwardModel):
         Returns
         -------
         PrecisionDividendResult
-            Weight and KV byte budgets per device, whole-request capacities, and
-            the ratio of the alternative batch capacity to the baseline. Both
-            integer capacities remain available when the baseline fits zero requests.
+            Per-device weight and cache budgets and whole-request capacities. Divide alternative
+            by baseline for each comparison. ``budget_gain`` compares cache space and ``dividend``
+            compares request counts after rounding down.
 
         See Also
         --------
@@ -183,6 +184,8 @@ class PrecisionDividendModel(ForwardModel):
         sharding this gives the same count as dividing per-device quantities.
         The dividend is batch_low / batch. If the baseline fits zero requests,
         the dividend is infinite when the alternative fits and zero otherwise.
+        For a zero or negative baseline budget, ``budget_gain`` is infinite if the
+        alternative budget is positive and zero otherwise.
 
         Assumptions: even sharding and identical devices; usable HBM is devoted only
         to weights and KV. Integer truncation is a floor only for nonnegative budgets.

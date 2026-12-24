@@ -1,8 +1,9 @@
 """How a formula gets inputs in the units it expects.
 
-Call ``_ensure_unit`` before reading a quantity's magnitude. A bare number takes the formula's
-default unit. A quantity carries its own unit, so the helper checks what it measures before
-converting it.
+Call ``_ensure_unit`` before taking a magnitude. A bare number takes the requested unit. Pint
+treats bits as dimensionless, so frequency and bandwidth can have the same dimensions. For a
+bandwidth quantity, request bytes per second to trigger the data check, then convert to the scale
+you need.
 """
 
 from __future__ import annotations

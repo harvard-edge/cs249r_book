@@ -1,4 +1,10 @@
-"""Physical-machine scenarios for realtime."""
+"""How a robot spends the time between sensing motion and acting on it.
+
+Start with ``ResponseTimeScenario`` for the deadline on a single permission check.
+``PhaseLagBudgetScenario`` translates delays into lost phase at the control loop's crossover
+frequency. The bus scenarios count the time to reach the drives over CAN FD or EtherCAT.
+``LeaseBudgetScenario`` connects the wait for a new command to the distance left for stopping.
+"""
 
 from __future__ import annotations
 from typing import Any, Optional
@@ -7,26 +13,28 @@ from ..base import BaseScenario
 
 
 class PhaseLagBudgetScenario(BaseScenario):
-    """A loop with crossover ``crossover`` sampled every ``sample_period``, with compute and transport delays.
+    """A controller samples a moving joint and holds each command until the next update.
+
+    Sampling alone consumes part of the phase allowance, even with instant computation. Read
+    ``result`` for the lag at crossover, the frequency where loop gain reaches unity.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.PhaseLagBudgetModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: ``PhaseLagBudgetModel`` computes delays in milliseconds and phase lag in degrees.
+    Multiply crossover frequency by half a sample period plus compute and transport delays, then
+    convert cycles to degrees.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by PhaseLagBudgetModel.solve; this class binds one reproducible configuration.
+    Assumptions: A hold contributes half a period of delay.
 
-    Excludes: Any behavior excluded by PhaseLagBudgetModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Timing jitter and other sources of phase lag.
 
     References
     ----------
-    Implementation reference: ``mlsysim.solvers.PhaseLagBudgetModel.solve`` documents
-    the composed equation and its sources.
+    Implementation reference: ``mlsysim.solvers.PhaseLagBudgetModel.solve`` documents the composed
+    equation and its sources.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseJointLoopThroughTick
     >>> round((scenario.result.hold_delay).to('ms').magnitude, 6)
@@ -35,7 +43,7 @@ class PhaseLagBudgetScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    crossover: Quantity
+    crossover: Quantity  # loop crossover frequency in hertz
     sample_period: Quantity
     compute_delay: Optional[Quantity] = None
     transport_delay: Optional[Quantity] = None
@@ -43,9 +51,10 @@ class PhaseLagBudgetScenario(BaseScenario):
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.PhaseLagBudgetModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Delays in milliseconds and phase lag in degrees.
 
-        Equation: mlsysim.solvers.PhaseLagBudgetModel.solve (scenario fields).
+        Equation: Multiply crossover frequency by half a sample period plus compute and transport
+        delays, then convert cycles to degrees.
         """
         from ...solvers import PhaseLagBudgetModel
 
@@ -55,28 +64,27 @@ class PhaseLagBudgetScenario(BaseScenario):
 
 
 class ResponseTimeScenario(BaseScenario):
-    """``site``'s permission check as a periodic task: R = C + B + I against its deadline.
+    """A robot must finish a permission check before its deadline.
 
-    Each term defaults to the site record's; a stated value replaces it.
+    An unloaded check can finish quickly yet miss the deadline under contention. Compare the bound
+    in ``result`` with the deadline. Each override replaces only the corresponding site value.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.ResponseTimeModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: ``ResponseTimeModel`` computes worst-case response and deadline slack in microseconds.
+    Add worst-case execution, blocking and interference times.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by ResponseTimeModel.solve; this class binds one reproducible configuration.
+    Assumptions: The supplied bounds can occur together.
 
-    Excludes: Any behavior excluded by ResponseTimeModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Deriving interference from a task schedule.
 
     References
     ----------
-    Implementation reference: ``mlsysim.solvers.ResponseTimeModel.solve`` documents
-    the composed equation and its sources.
+    Implementation reference: ``mlsysim.solvers.ResponseTimeModel.solve`` documents the composed
+    equation and its sources.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehousePermissionTickResponse
     >>> round((scenario.result.wcet).to('μs').magnitude, 6)
@@ -93,9 +101,9 @@ class ResponseTimeScenario(BaseScenario):
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.ResponseTimeModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Worst-case response and deadline slack in microseconds.
 
-        Equation: mlsysim.solvers.ResponseTimeModel.solve (scenario fields).
+        Equation: Add worst-case execution, blocking and interference times.
         """
         from ...solvers import ResponseTimeModel
 
@@ -110,26 +118,27 @@ class ResponseTimeScenario(BaseScenario):
 
 
 class CanFdBusScenario(BaseScenario):
-    """``num_axes`` servo axes on one CAN FD bus, ``frames_per_axis`` frames each per ``cycle``.
+    """Several motor axes share a CAN FD bus.
+
+    Each frame spends time winning access before sending its payload. Read ``result`` for the number
+    of axes that fit. Faster data transmission leaves the arbitration time untouched.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.CanFdBusModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: ``CanFdBusModel`` computes frame time in microseconds, bus utilization and axis
+    capacity. Divide cycle duration by frames per axis times frame duration and round down.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by CanFdBusModel.solve; this class binds one reproducible configuration.
+    Assumptions: Axes send identical frame sets each cycle.
 
-    Excludes: Any behavior excluded by CanFdBusModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Retransmissions and unrelated bus traffic.
 
     References
     ----------
-    Implementation reference: ``mlsysim.solvers.CanFdBusModel.solve`` documents
-    the composed equation and its sources.
+    Implementation reference: ``mlsysim.solvers.CanFdBusModel.solve`` documents the composed
+    equation and its sources.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseServoCanFdOneBus
     >>> round((scenario.result.frame_time).to('μs').magnitude, 6)
@@ -141,15 +150,15 @@ class CanFdBusScenario(BaseScenario):
     num_axes: int
     payload_bytes: int
     frames_per_axis: int
-    baud_arbitration: Quantity
-    baud_data: Quantity
+    baud_arbitration: Quantity  # arbitration bits per second
+    baud_data: Quantity  # payload bits per second
     cycle: Quantity
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.CanFdBusModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Frame time in microseconds, bus utilization and axis capacity.
 
-        Equation: mlsysim.solvers.CanFdBusModel.solve (scenario fields).
+        Equation: Divide cycle duration by frames per axis times frame duration and round down.
         """
         from ...solvers import CanFdBusModel
 
@@ -159,26 +168,27 @@ class CanFdBusScenario(BaseScenario):
 
 
 class EtherCatCycleScenario(BaseScenario):
-    """``num_axes`` drives on one EtherCAT chain, ``bytes_per_axis`` of process data each per ``cycle``.
+    """An EtherCAT frame visits every drive in a control cycle.
+
+    Drives share the frame header, but each adds data and forwarding delay. Read ``result`` for the
+    remaining cycle time. Increasing the line rate cannot remove the delay at each drive.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.EtherCatCycleModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: ``EtherCatCycleModel`` computes frame travel time and cycle slack in microseconds. Add
+    serialization time for the header and all axis data to the accumulated hop delay.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by EtherCatCycleModel.solve; this class binds one reproducible configuration.
+    Assumptions: Each drive adds equal payload and delay.
 
-    Excludes: Any behavior excluded by EtherCatCycleModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Retries and unrelated frames.
 
     References
     ----------
-    Implementation reference: ``mlsysim.solvers.EtherCatCycleModel.solve`` documents
-    the composed equation and its sources.
+    Implementation reference: ``mlsysim.solvers.EtherCatCycleModel.solve`` documents the composed
+    equation and its sources.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseServoEtherCat
     >>> round((scenario.result.frame_time).to('μs').magnitude, 6)
@@ -191,14 +201,15 @@ class EtherCatCycleScenario(BaseScenario):
     bytes_per_axis: int
     baud_rate: Quantity
     header_bytes: int
-    hop_delay: Quantity
+    hop_delay: Quantity  # forwarding delay per drive
     cycle: Quantity
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.EtherCatCycleModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Frame travel time and cycle slack in microseconds.
 
-        Equation: mlsysim.solvers.EtherCatCycleModel.solve (scenario fields).
+        Equation: Add serialization time for the header and all axis data to the accumulated hop
+        delay.
         """
         from ...solvers import EtherCatCycleModel
 
@@ -208,30 +219,28 @@ class EtherCatCycleScenario(BaseScenario):
 
 
 class LeaseBudgetScenario(BaseScenario):
-    """``site.machine``'s chunk lease at ``speed``: its stopping-budget cost and the lease rule's bounds.
+    """A moving robot must stop if fresh commands stop arriving.
 
-    The lease defaults to the site's; the renewal period and the chunk
-    inference latency are the machine's; ``renewal_jitter`` is the allowance
-    for variation in the interval between successful renewals.
+    A longer lease tolerates late renewals but lets the robot travel farther before braking. Read
+    ``result`` for the feasible lease range. Renewal and stopping can demand incompatible lifetimes.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.LeaseBudgetModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: ``LeaseBudgetModel`` computes lease bounds in milliseconds and travel distances in
+    millimeters. Compare the renewal gap with the delay left after reserving braking distance and
+    control delays.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by LeaseBudgetModel.solve; this class binds one reproducible configuration.
+    Assumptions: Speed stays constant until braking begins and deceleration is uniform.
 
-    Excludes: Any behavior excluded by LeaseBudgetModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Changing traction and moving obstacles.
 
     References
     ----------
-    Implementation reference: ``mlsysim.solvers.LeaseBudgetModel.solve`` documents
-    the composed equation and its sources.
+    Implementation reference: ``mlsysim.solvers.LeaseBudgetModel.solve`` documents the composed
+    equation and its sources.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseChunkLease
     >>> round((scenario.result.lease).to('ms').magnitude, 6)
@@ -241,15 +250,16 @@ class LeaseBudgetScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    speed: Quantity
-    renewal_jitter: Quantity
+    speed: Quantity  # travel speed before braking
+    renewal_jitter: Quantity  # extra time before a renewal arrives
     lease: Optional[Quantity] = None
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.LeaseBudgetModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Lease bounds in milliseconds and travel distances in millimeters.
 
-        Equation: mlsysim.solvers.LeaseBudgetModel.solve (scenario fields).
+        Equation: Compare the renewal gap with the delay left after reserving braking distance and
+        control delays.
         """
         from ...solvers import LeaseBudgetModel
 

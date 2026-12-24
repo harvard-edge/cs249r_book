@@ -113,14 +113,18 @@ class RepairBreakEvenModel(ForwardModel):
         Returns
         -------
         RepairBreakEvenResult
-            Repair and fallback costs in USD and seconds, break-even success
-            probabilities per axis, expected costs, and fractional savings.
+            Times, dollar costs, expected savings and repair-to-fallback ratios.
+            A ratio above one means even certain success cannot break even on that
+            measure. ``one_in`` rounds the reciprocal of the larger ratio down to
+            a whole number of attempts per success.
 
         Notes
         -----
         Equation: E[C]=C_repair+(1-p)C_fallback; p_star=C_repair/C_fallback.
 
-        Assumptions: A failed repair leaves the same fallback available; costs are additive.
+        Assumptions: Costs add and failed repair leaves fallback unchanged.
+        Fallback must take time and cost money. Repair must cost time or money
+        so the larger ratio has a reciprocal.
 
         Excludes: Success-rate estimation, retries after repair, and correlated failures.
 
@@ -219,7 +223,8 @@ class IrreversibleLossModel(ForwardModel):
         -----
         Equation: L=p I(1-v rho); delta_L=p I rho delta_v.
 
-        Assumptions: Consequence and recovery fidelity are fixed conditional on a defect.
+        Assumptions: Each defect has the same consequence and recovery fraction.
+        The reduction and missed share require positive expected loss after checking.
 
         Excludes: Estimated detection accuracy, correlated harms, and risk certification.
 
@@ -340,9 +345,10 @@ class UndetectedLoopModel(ForwardModel):
         ----------
         Derivation: prompt lengths form an arithmetic progression beginning
         with first_input and increasing by output_per_turn + observation_per_turn.
-        Summing that progression prices all resent input; multiplying the fixed
-        output count and fixed duration by turns gives output spend and elapsed
-        time. The stopped trajectory truncates the same progression.
+        Sum the progression for input tokens and multiply by the input price.
+        Each turn adds its output count times the output price and takes the same
+        time. Early stopping shortens the sum. The window check still includes the
+        prompt and output at the turn ceiling.
 
         Examples
         --------
@@ -419,7 +425,7 @@ class RetryAmplificationModel(ForwardModel):
 
         Notes
         -----
-        Equation: A_layered=``a**L``; A_coordinated=a.
+        Equation: ``A_layered = a**L`` and ``A_coordinated = a``.
 
         Assumptions: Every attempt fails and consumes the full downstream allowance.
 
@@ -540,7 +546,7 @@ class RetryJitterModel(ForwardModel):
         Parameters
         ----------
         retries : int
-            Nonnegative retry count.
+            Positive retry count. The spread ratio divides by the mean retry rate.
         burst_window : Quantity
             Positive observation-window duration.
         jitter_span : Quantity

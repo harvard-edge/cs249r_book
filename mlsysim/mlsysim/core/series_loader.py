@@ -16,8 +16,9 @@ A source can name a whole report. Use ``Locator`` for the exact table and
 ``Epistemic`` distinguishes measurements from modeled, assumed, or constructed
 values. ``Method`` records how the author obtained them.
 
-Compare the file digest to detect any edit. Compare the data digest to ignore
-changes to the leading comments and line endings.
+Each series keeps the digests from its first read. Load each version separately with a fresh
+``LocalSeries`` to bypass the cache. The file digest covers every byte. The data digest ignores
+leading comments and normalizes line endings.
 """
 
 from __future__ import annotations
@@ -53,8 +54,9 @@ class ColumnSpec:
 
 
 def parse_column_schema(raw_columns: str) -> tuple[tuple[ColumnSpec, ...], tuple[str, ...]]:
-    """Parse newline-delimited ``# Columns:`` entries into :class:`ColumnSpec` items.
+    """Parse column declarations into :class:`ColumnSpec` items.
 
+    Pass the ``columns`` field from ``parse_series_provenance``, with comment prefixes removed.
     Returns ``(specs, malformed_lines)`` so validators can report syntax errors on
     individual column declarations without losing parsed entries.
     """
@@ -142,7 +144,7 @@ class LocalSeries:
     """A CSV table with its source notes, string rows, and converted values.
 
     Compare ``raw_rows`` with ``entries`` to see how a cell was interpreted.
-    By default, empty cells become ``None``, Boolean strings become booleans,
+    By default, empty cells become ``None``, only ``True`` and ``False`` become booleans,
     and finite numeric strings become floats. Pass ``numeric`` to convert only
     named columns to floats and keep identifiers with leading zeros intact.
     Empty cells in those numeric columns still become ``None``.
@@ -268,13 +270,19 @@ class LocalSeries:
         return self.entries
 
     def where(self, **match):
+        """Keep rows matching every supplied value. A missing field matches ``None``."""
         return tuple(e for e in self.entries if all(e.get(k) == v for k, v in match.items()))
 
     def column(self, key: str) -> list:
+        """Read a column in file order. A missing key raises ``KeyError``."""
         return [r[key] for r in self.entries]
 
     def largest(self, key: str, date_key: str | None = None, on_or_before: str | None = None) -> dict:
-        # The cutoff compares text, so dates must sort in calendar order.
+        """Return the first row with the largest nonmissing value through the cutoff.
+
+        Supply a date column whose strings sort in calendar order. If no row qualifies,
+        ``max`` raises ``ValueError``.
+        """
         rows = [
             r for r in self.entries
             if r[key] is not None and (on_or_before is None or str(r[date_key]) <= str(on_or_before))
@@ -282,6 +290,7 @@ class LocalSeries:
         return max(rows, key=lambda r: r[key])
 
     def find(self, key: str, fragment: str) -> dict:
+        """Find the first substring match in the field as text or raise ``StopIteration``."""
         return next(r for r in self.entries if fragment in str(r[key]))
 
     def __len__(self) -> int:

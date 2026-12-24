@@ -424,8 +424,9 @@ class GridPlacementModel(ForwardModel):
 
         References
         ----------
-        Derivation: At fixed energy, carbon ordering equals intensity ordering; scale
-        both by the same fractional energy saving.
+        Derivation: Multiplying by the same positive energy preserves the grid ranking. When
+        energy use drops to zero, all grids emit equally little even though their intensities
+        differ.
 
         Examples
         --------
@@ -536,10 +537,10 @@ class ServiceLifeExtensionModel(ForwardModel):
 
     **The question.** How does keeping a device longer change its annual carbon charge?
 
-    Spread the same manufacturing emissions over each proposed lifetime. The annual charge
-    falls in proportion to the old lifetime divided by the new one. This changes how the
-    emissions are assigned. It does not undo manufacturing or account for extra electricity
-    an older device may use.
+    Spread the same manufacturing emissions over each proposed lifetime. The old lifetime
+    divided by the new gives the fraction of the annual charge that remains. Extending service
+    from 3 to 4 years cuts the annual charge by 25%. The device still cost the same carbon to
+    make, and an older device may use more electricity.
     """
 
     requires = ()
@@ -706,9 +707,10 @@ class CascadeEnergyModel(ForwardModel):
     energy?
 
     Every input runs locally. Only those sent on to the cloud pay for transmission and the
-    larger model. Add that combined cost weighted by the fraction sent on. The local step
-    pays for itself when it costs less than the cloud trips it avoids. The model cannot tell
-    whether local answers meet an accuracy target.
+    larger model. To save energy, the fraction handled entirely on the device must exceed local
+    energy divided by the cost of a cloud trip (transmission plus processing). That trip must
+    cost positive energy for relative savings to be defined. The model cannot tell whether local
+    answers meet an accuracy target.
     """
 
     requires = ()
@@ -733,8 +735,8 @@ class CascadeEnergyModel(ForwardModel):
         Returns
         -------
         CascadeEnergyResult
-            Escalated, mean, and cloud-only energies in mJ, plus dimensionless relative
-            saving.
+            Energy per input in mJ and fractional savings. ``escalated_energy`` averages
+            transmission and cloud work over all inputs, including those handled locally.
 
         Notes
         -----
@@ -792,7 +794,8 @@ class DutyCycledPowerModel(ForwardModel):
         powers : Dict[str, Quantity]
             Nonempty mapping of stage names to nonnegative power quantities.
         duty_cycles : Dict[str, float]
-            Stage-name mapping to active fractions in [0, 1]; must cover powers.
+            Active fractions in [0, 1] for every stage. At least one stage must draw power for a
+            nonzero fraction of the time or the reduction factor divides by zero.
         reference_power : Quantity
             Positive always-on comparison power in watts.
 
@@ -884,8 +887,9 @@ class DataMovementEnergyModel(ForwardModel):
         = bytes_per_param * energy_per_byte; crossover_intensity = energy_per_byte /
         energy_per_flop.
 
-        Assumptions: Each weight is transferred once per modeled use; energy per
-        operation and byte is fixed.
+        Assumptions: The batch shares a single weight read. If each example fetches its own
+        copy, batching cannot spread the transfer cost across examples. Energy per operation and
+        per byte stays constant.
         Excludes: Caches, static power, communication protocols, and precision-
         dependent kernel effects.
 
@@ -956,7 +960,8 @@ class DemandReboundModel(ForwardModel):
         -----
         Equation: net_factor = per_unit_factor * volume_factor.
 
-        Assumptions: Per-unit energy and total volume factors multiply independently.
+        Assumptions: The energy factor describes average energy per unit of work at the new
+        volume. Demand can respond to the efficiency gain.
         Excludes: Causal prediction of induced demand and changes in workload mix.
 
         References
@@ -1006,8 +1011,8 @@ class DevelopmentSweepModel(ForwardModel):
         -----
         Equation: final_run_equivalents = candidates * relative_cost.
 
-        Assumptions: Every candidate has the same supplied relative cost.
-        Excludes: Failed runs, shared preprocessing, and variable candidate budgets.
+        Assumptions: The supplied cost is the mean across the candidates counted.
+        Excludes: Shared preprocessing and failed runs omitted from that count.
 
         References
         ----------

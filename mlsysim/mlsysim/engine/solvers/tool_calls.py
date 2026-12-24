@@ -43,7 +43,7 @@ class BlindRetryModel(ForwardModel):
     The second reply has no bearing on the change.
 
     **A worked case.** With the loss rates in the example below, 100 calls yield 28 expected
-    timeouts and 16.2 expected duplicates. These are averages over many batches.
+    initial timeouts and 16.2 expected duplicates per batch.
 
     The calculation assumes independent losses and a server that executes each delivery. A server
     that recognizes repeated requests can suppress the second change.
@@ -75,8 +75,8 @@ class BlindRetryModel(ForwardModel):
         Equation: Timeout probability is request_loss + ``(1-request_loss)*reply_loss``.
         Duplicate execution probability is ``(1-request_loss)**2`` * reply_loss.
 
-        Assumptions: Request and reply losses are independent, including across
-        attempts. Every timeout triggers one retry; every delivered request executes.
+        Assumptions: Request and reply losses are independent across and within attempts. Only
+        an original timeout triggers a retry. Every delivered request executes.
 
         Excludes: Idempotency keys, deduplication, late packets, additional retries,
         and a prediction of workload-specific harm from duplicate execution.
@@ -240,8 +240,8 @@ class ModelPollingModel(ForwardModel):
         Returns
         -------
         ModelPollingResult
-            Poll and token counts, token prices in USD/token, costs in USD,
-            and an interval-valued worst detection delay.
+            Poll and token counts, cached and blended prices in the supplied input units, bills
+            in USD and the poll interval as an upper bound on detection delay.
 
         Notes
         -----

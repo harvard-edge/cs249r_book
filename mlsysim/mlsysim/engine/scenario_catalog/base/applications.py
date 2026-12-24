@@ -133,7 +133,7 @@ FrontierTraining = Scenario(
 # Training_1K.fabric uses InfiniBand_HDR. The communication budget assumes NDR.
 DenseLLMPretrainingReference = Scenario(
     name="Dense LLM Pretraining (175B, 1,024 H100)",
-    description="GPT-3-class dense transformer pretrained with mixed-precision Adam on the 1,024-GPU HDR cluster. Volume II uses NDR for its worked communication budget.",
+    description="GPT-3-class dense transformer pretrained with mixed-precision Adam on the 1,024-GPU HDR cluster. The example communication budget assumes NDR.",
     application="Dense LLM pretraining",
     workload=_Models.Language.GPT3,
     system=_Clusters.Training_1K,

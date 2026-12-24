@@ -18,9 +18,11 @@ Scalar = Union[int, float]
 
 
 class ProvenanceKind(str, Enum):
-    """How a registry value is known. Evidence-backed kinds (datasheet,
-    literature, industry_report) require a URL; estimate/derived require
-    explanatory notes (enforced in ``Provenance``)."""
+    """How a registry value is known.
+
+    Datasheets, literature and industry reports need a nonempty URL field.
+    Estimates and derived values need nonempty notes. The validator parses
+    the date but cannot verify the source or judge the explanation."""
 
     DATASHEET = "datasheet"
     LITERATURE = "literature"
@@ -47,9 +49,7 @@ class Provenance(BaseModel):
     @model_validator(mode="after")
     def _validate_kind_rules(self) -> Provenance:
         """
-        Require a verification date for every kind. Datasheets, literature,
-        and industry reports also need a URL. Estimates and derived values
-        need notes that explain how the author obtained the value.
+        Check for a date that Python can parse and the fields required by the source kind.
         """
         if not self.verified:
             raise ValueError(f"provenance requires verified date: {self.ref!r}")
@@ -152,10 +152,11 @@ class Sourced(float):
 
     def render_markdown(self) -> str:
         """
-        Renders a Markdown representation of the sourced scalar.
+        Format the value and source for Markdown inspection.
 
-        This includes the value, description, provenance kind, source reference,
-        and URL. It is used primarily by CLI commands to inspect values.
+        The heading and description can be blank. The source becomes a link when a URL is
+        available. Notes appear when supplied. The verification date stays on the provenance
+        record.
         """
         lines = [
             f"**Assumption: {self.name}** = `{float(self)}`",

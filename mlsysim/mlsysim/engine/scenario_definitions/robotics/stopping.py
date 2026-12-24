@@ -1,4 +1,10 @@
-"""Physical-machine scenarios for stopping."""
+"""How much room a moving machine needs to stop.
+
+Start with TravelDuringLatencyScenario for the distance covered before braking begins.
+StoppingBudgetScenario adds the stop itself and the space reserved for uncertainty.
+TractionLossScenario checks whether the wheels can deliver the planned deceleration.
+SpeedStepScenario isolates the extra braking travel at a higher speed.
+"""
 
 from __future__ import annotations
 from typing import Any, Optional
@@ -7,34 +13,28 @@ from ..base import BaseScenario
 
 
 class StoppingBudgetScenario(BaseScenario):
-    """A machine at ``speed`` that must stop: travel during ``delay``, then braking at
-    ``deceleration``.
+    """A moving robot must stop before it runs out of clear space.
 
-    ``clear_distance`` closes the budget when one is stated. ``speed_at_delay_end``
-    replaces constant-speed delay travel with the trapezoid between two recorded
-    speeds; braking is still from ``speed``. With a ``site`` (an embodied site
-    scenario), the deceleration and clear distance default to the site's, and
-    its localization bound and protective margin join the required distance.
-    ``added_delay`` prices one more delay step as travel at ``speed``.
-    The finished budget adds three optional terms: ``jerk`` (the resident
-    S-curve stop's jerk bound), ``tracking_bound`` (the tracking inset), and
-    ``approach_speed`` (a person closing the gap through delay and stop).
+    The robot keeps moving while the controller reacts. Read ``result`` for the distance needed
+    after adding braking travel and any site allowances. A second speed reading changes travel
+    during the delay, while braking still starts at the original speed in this calculation.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.StoppingBudgetModel``.
+    Equation: StoppingBudgetModel adds delay travel to braking distance and compares the required
+    space with available clearance.
 
-    Assumptions: The selected braking limit, clearance, and site margins are credible
-    scenario inputs; the stopping solver determines the kinematic budget.
+    Assumptions: Delay travel uses the mean of the endpoint speeds if both are given. Braking uses
+    the initial speed. Site margins add space for localization error and protection.
 
-    Excludes: The calculation is not a safety certification, and unmodeled traction or
-    control failures remain outside it.
+    Excludes: Loss of grip, control failures and safety certification.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.StoppingBudgetModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: During the delay the robot travels at its average speed. Under uniform braking it
+    then travels at half its initial speed on average. A jerk limit adds ramp travel, and tracking
+    error and a closing pedestrian consume more clearance. See
+    ``mlsysim.solvers.StoppingBudgetModel``.
 
     Examples
     --------
@@ -46,30 +46,30 @@ class StoppingBudgetScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    speed: Quantity
-    delay: Quantity
+    speed: Quantity  # travel speed in m/s
+    delay: Quantity  # time before braking
     deceleration: Optional[Quantity] = None  # default: the site's credible deceleration
     clear_distance: Optional[Quantity] = None  # default: the site's clear distance
-    speed_at_delay_end: Optional[Quantity] = None
+    speed_at_delay_end: Optional[Quantity] = None  # second speed for delay travel only
     site: Optional[Any] = None  # EmbodiedSiteScenario
-    added_delay: Optional[Quantity] = None
-    jerk: Optional[Quantity] = None  # S-curve stop jerk bound (added 2026-10-20)
-    tracking_bound: Optional[Quantity] = None  # tracking inset (added 2026-10-20)
-    approach_speed: Optional[Quantity] = None  # approaching person (added 2026-10-20)
+    added_delay: Optional[Quantity] = None  # extra time evaluated at the initial speed
+    jerk: Optional[Quantity] = None  # S-curve stop jerk bound
+    tracking_bound: Optional[Quantity] = None  # tracking inset
+    approach_speed: Optional[Quantity] = None  # approaching person
 
     @property
     def a_brake(self) -> Quantity:
-        """Explicit braking deceleration, falling back to the site's value. Equation:
-        ``deceleration`` when present, otherwise ``site.a_brake``. Units: acceleration
-        magnitude; this is a specified credible bound, not a friction measurement.
+        """Braking deceleration in m/s².
+
+        Equation: use the explicit value if supplied, otherwise the site limit.
         """
         return self.site.a_brake if self.deceleration is None else self.deceleration
 
     @property
     def d_clear(self) -> Optional[Quantity]:
-        """Explicit available clearance, otherwise the site's clearance when a site exists.
-        Equation: select ``clear_distance`` or ``site.d_clear``. Units: length, or None when no
-        clearance is specified.
+        """Available clearance in meters, or None if unknown.
+
+        Equation: use explicit clearance first, then site clearance if available.
         """
         if self.clear_distance is not None or self.site is None:
             return self.clear_distance
@@ -77,10 +77,10 @@ class StoppingBudgetScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.StoppingBudgetModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Stopping distances and clearance margins in meters.
+
+        Equation: required space = reaction travel + braking travel + site margins + tracking
+        allowance + distance the person approaches.
         """
         from ...solvers import StoppingBudgetModel
 
@@ -102,24 +102,26 @@ class StoppingBudgetScenario(BaseScenario):
 
 
 class TractionLossScenario(BaseScenario):
-    """Floor friction falls from ``mu_before`` to ``mu_after`` under a machine that assumes
-    ``deceleration``.
+    """A robot rolls onto a floor with less grip.
+
+    Only the weight on driven wheels supports the modeled braking force. Check ``result`` to see
+    whether the planned deceleration still fits. A gentler stop may remain possible even when
+    grip-limited braking distance changes.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.TractionLossModel``.
+    Equation: TractionLossModel computes available deceleration as friction coefficient × gravity ×
+    driven load fraction.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.TractionLossModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: The driven wheels carry the same fraction of the load on both level surfaces.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.TractionLossModel``.
+    Excludes: Slopes, transient wheel slip and active redistribution of load.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.TractionLossModel``. The methods below identify any
-    additional arithmetic.
+    Derivation: Friction limits braking force to the wheel load times the friction coefficient.
+    Dividing by mass leaves acceleration. At equal speeds the braking distance varies inversely with
+    this limit. See ``mlsysim.solvers.TractionLossModel``.
 
     Examples
     --------
@@ -131,17 +133,16 @@ class TractionLossScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    mu_before: float
-    mu_after: float
-    deceleration: Quantity
-    drive_load_share: float = 1.0
+    mu_before: float  # original friction coefficient
+    mu_after: float  # new friction coefficient
+    deceleration: Quantity  # planned braking magnitude in m/s²
+    drive_load_share: float = 1.0  # weight fraction on driven wheels
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TractionLossModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Available deceleration in m/s² and the ratio of grip-limited stopping distances.
+
+        Equation: grip-limited distance ratio = original friction coefficient / new coefficient.
         """
         from ...solvers import TractionLossModel
 
@@ -149,23 +150,23 @@ class TractionLossScenario(BaseScenario):
 
 
 class TravelDuringLatencyScenario(BaseScenario):
-    """Distance a vehicle at ``speed`` covers during ``latency``; optionally a remote-path
-    delay range.
+    """A vehicle keeps moving while a command is in transit.
+
+    Each extra moment of delay consumes more space at higher speed. Read ``distance`` for the travel
+    before the command arrives. The optional remote delay bounds describe alternatives and leave
+    this distance unchanged.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Travel = speed × latency.
 
     Assumptions: Speed is constant over the supplied delay interval.
 
-    Excludes: Acceleration, stopping dynamics, and trajectory uncertainty are absent.
+    Excludes: Acceleration, stopping dynamics, and trajectory uncertainty.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Integrating a constant velocity over the delay gives the distance traveled.
 
     Examples
     --------
@@ -177,38 +178,41 @@ class TravelDuringLatencyScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    speed: Quantity
-    latency: Quantity
+    speed: Quantity  # travel speed in m/s
+    latency: Quantity  # time in transit
     remote_delay_low: Optional[Quantity] = None
     remote_delay_high: Optional[Quantity] = None
 
     @property
     def distance(self) -> Quantity:
-        """Distance traveled at constant speed during the latency interval. Equation: ``speed *
-        latency``. Units: meters; acceleration is excluded.
+        """Distance traveled in meters before the command arrives.
+
+        Equation: speed × latency.
         """
         return (self.speed * self.latency).to("meter")
 
 
 class SpeedStepScenario(BaseScenario):
-    """Raising the speed setpoint from ``base`` to ``raised`` (two stopping budgets at one
-    deceleration).
+    """A robot operator raises the speed setting without changing the brakes.
+
+    The robot moves faster and takes longer to slow down. Read ``result`` for the added braking
+    distance expressed as an equivalent delay at the old speed. The comparison uses the original
+    braking limit for both speeds.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.SpeedStepModel``.
+    Equation: SpeedStepModel divides the difference of squared speeds by twice the original
+    deceleration to find extra braking travel.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.SpeedStepModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Both stops use the base deceleration throughout braking.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.SpeedStepModel``.
+    Excludes: Reaction travel, site margins and any separate deceleration in the raised case.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.SpeedStepModel``. The methods below identify any additional
-    arithmetic.
+    Derivation: Uniform braking gives distance proportional to speed squared at equal deceleration.
+    Divide the extra distance by the original speed to express it as delay. See
+    ``mlsysim.solvers.SpeedStepModel``.
 
     Examples
     --------
@@ -225,10 +229,9 @@ class SpeedStepScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.SpeedStepModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Extra braking travel in mm and equivalent delay in ms.
+
+        Equation: equivalent delay = extra braking distance / original speed.
         """
         from ...solvers import SpeedStepModel
 

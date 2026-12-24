@@ -23,8 +23,9 @@ class ExhaustiveBackend(OptimizerProtocol):
     With 4 workers the job takes 8.00 seconds, split equally between work and
     coordination.
 
-    A narrow region between points can go unseen. The caller must also assign
-    a high cost to settings that cannot run.
+    A narrow minimum can fall between samples. The solver treats every finite cost below the
+    penalty threshold as feasible. Keep valid costs below that threshold and assign invalid
+    settings at least that much.
     """
 
     def __init__(self):
@@ -97,8 +98,9 @@ class ExhaustiveBackend(OptimizerProtocol):
         the minimum over the continuous domain, and constraints must be encoded
         in the objective by the caller.
 
-        Ties select the first index. The search skips NaNs. If every cost is NaN,
-        it returns the first point with a NaN cost and marks it infeasible.
+        The first minimum wins a tie. With a finite minimum the search ignores NaNs. If costs
+        contain only NaNs and positive infinity, the selected cost can be NaN. An all-NaN grid
+        returns the first point as infeasible.
 
         Examples
         --------

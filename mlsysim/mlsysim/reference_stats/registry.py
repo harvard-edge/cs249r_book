@@ -170,7 +170,7 @@ class TrainingScaleProfiles(Registry):
         0.9,
         pc.SCALING_EFFICIENCY_TIERS,
         name="Scaling efficiency (32 GPUs)",
-        description="Book convention for small jobs; the 175B reference job needs 64 GPUs per TP8xPP8 replica, so this tier is not modeled.",
+        description="MLSysIM assumption for small jobs; the 175B reference job needs 64 GPUs per TP8xPP8 replica, so this tier is not modeled.",
     )
     Eff256Gpu = sourced(
         0.87,

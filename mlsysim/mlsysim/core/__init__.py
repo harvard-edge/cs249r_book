@@ -1,4 +1,4 @@
-"""The units and inputs that simulations share.
+"""How simulations share units and trace their inputs.
 
 Start with ``Q_`` in ``units``. It pairs a number with a unit from the shared
 registry ``ureg``. Dividing memory capacity by bandwidth then gives a time,

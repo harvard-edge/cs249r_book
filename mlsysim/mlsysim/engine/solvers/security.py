@@ -170,8 +170,9 @@ class PolicyComparisonModel(ForwardModel):
         References
         ----------
         Derivation: Divide observed outcome counts by their cohort denominators;
-        setting unresolved outcomes to none or all harmful gives bounds. Equal
-        attempt costs leave the inverse acceptance ratio as the cost multiplier.
+        setting unresolved outcomes to none or all harmful gives bounds. With equal positive
+        attempt costs, the inverse acceptance ratio gives the cost multiplier. For free attempts,
+        ``cost_rise`` describes extra attempts per accepted task as a fraction of the baseline.
 
         Examples
         --------

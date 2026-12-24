@@ -106,7 +106,9 @@ class RewardCompositionModel(ForwardModel):
 
         Notes
         -----
-        Equation: n=``tasks*group``; true=``n*p*v``; false=``n*(1-p)*f``.
+        Equation: Multiply tasks by group size for total attempts. Multiply correct attempts by
+        the valid acceptance rate and mistakes by the false acceptance rate. Their expected
+        accepts must sum to a positive count to define the false share.
 
         Assumptions: Stationary conditional acceptance rates and a nonempty accepted population.
 
@@ -227,7 +229,9 @@ class ForkValueModel(ForwardModel):
 
         Notes
         -----
-        Equation: v=passes/k; SE<=``1/(2*sqrt(k))``; threshold=``2*sqrt(2)*SE``.
+        Equation: Divide passes by continuations at each fork. The standard error of each fraction
+        is bounded by one over twice the square root of the continuation count. A change in either
+        direction is resolved at twice the difference's standard error bound.
 
         Assumptions: Independent Bernoulli continuations in the before and after samples.
 
@@ -235,9 +239,9 @@ class ForkValueModel(ForwardModel):
 
         References
         ----------
-        Derivation: A Bernoulli variance is at most one quarter; dividing by continuation count
-        bounds each mean variance. Adding the two mean variances gives the comparison standard
-        error.
+        Derivation: A binary outcome has variance at most one quarter. Divide by the continuation
+        count to bound each mean's variance. For independent samples, add the bounds and take the
+        square root to bound the standard error of the difference.
 
         Examples
         --------
@@ -292,7 +296,8 @@ class ContinuationForkCostModel(ForwardModel):
         branches : int
             Nonnegative continuation count at each selected boundary.
         boundaries : sequence, optional
-            Selected turn boundaries; None selects every internal boundary.
+            Distinct counts of completed turns at which to fork, after the start and before the
+            end. None selects every internal boundary.
 
         Returns
         -------
@@ -301,7 +306,8 @@ class ContinuationForkCostModel(ForwardModel):
 
         Notes
         -----
-        Equation: base=``H*a``; total=``base+sum(m*a*(H-b) for b in boundaries)``.
+        Equation: Start with turns times tokens per turn. At each fork add remaining turns times
+        tokens per turn times branches at that fork. The result counts branches across all forks.
 
         Assumptions: Equal token cost per turn and fixed branch count at selected boundaries.
 
@@ -348,11 +354,11 @@ class GroupCoefficientsModel(ForwardModel):
         Parameters
         ----------
         rewards : sequence of float
-            Nonempty sequence of dimensionless sampled rewards.
+            Supply at least one dimensionless reward, or at least two for sample deviation.
         stabilizer : float
-            Nonnegative dimensionless denominator stabilizer.
+            Nonnegative term added to the denominator. Equal rewards require a positive value.
         bessel : bool
-            Use sample standard deviation when True; population deviation otherwise.
+            Use sample standard deviation when True and population deviation otherwise.
 
         Returns
         -------
@@ -474,11 +480,15 @@ class RolloutStepBudgetModel(ForwardModel):
         Returns
         -------
         RolloutStepBudgetResult
-            Rollout and token counts, contrast probability, and rollouts per informative group.
+            Rollout and token counts, contrast probability and rollouts per informative group. The
+            last is infinite when a group contains one rollout or the policy always passes or
+            always fails.
 
         Notes
         -----
-        Equation: tokens=``tasks*group*turns*tokens_per_turn``; contrast=``1-p**G-(1-p)**G``.
+        Equation: Multiply tasks, group size, turns and tokens per turn for total tokens. For
+        contrast, subtract the all-pass and all-fail probabilities from one. Each is the
+        corresponding outcome probability raised to the group size.
 
         Assumptions: Independent binary outcomes with one shared pass probability.
 
@@ -547,7 +557,10 @@ class RepeatedVerificationModel(ForwardModel):
 
         Notes
         -----
-        Equation: false_accept=``q_bad**n``; true_reject=``1-q_good**n``; E[trials]=``sum(q**j)``.
+        Equation: With pass probability q per check, all n checks pass with probability ``q**n``.
+        Rejection has the complementary probability. Expected checks sum ``q**j`` for j from zero
+        through n minus one. The group result instead counts the chance that any wrong candidate
+        passes a single check.
 
         Assumptions: Independent identically distributed trials and first-failure termination.
 
@@ -584,10 +597,11 @@ class RatioClipModel(ForwardModel):
     **The question.** How far can a token's probability rise before clipping changes the
     objective?
 
-    Multiply its old probability by the upper ratio. A rare token reaches that point after a
-    smaller absolute rise than a common token. If the threshold exceeds certainty, no valid
-    probability reaches it. The optimizer can move past a reachable threshold because
-    clipping limits a term in the objective, not the update itself.
+    For a token with positive advantage, multiply its old probability by one plus epsilon. A rare
+    token needs a smaller absolute rise to reach this threshold than a common token. No
+    probability can reach a threshold above one. At zero old probability the ratio is undefined,
+    even though the formula returns zero for the threshold. Clipping limits the token's
+    contribution to the objective. The optimizer can still move past the threshold.
     """
 
     requires = ()
@@ -610,7 +624,8 @@ class RatioClipModel(ForwardModel):
 
         Notes
         -----
-        Equation: ceiling=``p*(1+epsilon)``; rise=``p*epsilon``; binds=(ceiling<1).
+        Equation: The rise is old probability times epsilon. Add it to the old probability for the
+        threshold. ``binds`` only tests whether that threshold is below one.
 
         Assumptions: A symmetric probability-ratio upper clip for one token.
 
@@ -683,7 +698,9 @@ class RolloutSlotCycleModel(ForwardModel):
 
         Notes
         -----
-        Equation: work=``D*(model+tool)+assessment``; capacity=slots/(work+reset).
+        Equation: Each decision takes model time plus tool time. Add assessment once for total
+        work and a reset for the full cycle. Divide slots by cycle time in hours for episodes per
+        hour.
 
         Assumptions: Serial fixed-duration stages and one episode per slot.
 
@@ -745,7 +762,8 @@ class GroupBarrierModel(ForwardModel):
         Returns
         -------
         GroupBarrierResult
-            Group count, time-valued extrema and mean, and dimensionless idle-slot fraction.
+            Number of rollouts in the group, shortest, mean and longest durations, and the
+            fraction of reserved slot time spent idle.
 
         Notes
         -----
@@ -819,7 +837,9 @@ class VerifierPoolModel(ForwardModel):
 
         Notes
         -----
-        Equation: busy=``arrival_rate*trials*trial_time``; slots=ceil(busy/target_utilization).
+        Equation: Arrivals per second times seconds per trial gives the mean busy workers for a
+        single trial per arrival. Multiply by trials per arrival, divide by target utilization and
+        round up for the worker count.
 
         Assumptions: Stationary arrivals, every trial executed, and identical workers.
 

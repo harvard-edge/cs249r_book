@@ -6,10 +6,10 @@ copies of the model different examples and combines their gradients before an up
 
 Use the other models to examine a particular constraint.
 
-    ZeroShardingModel           which training arrays each device keeps
-    DataParallelScaleOutModel   time and cost as copies span nodes
-    TensorParallelLayerModel    link traffic inside a split layer
-    AlignmentMemoryModel        state for training and scoring a policy
+    - ``ZeroShardingModel`` covers which training arrays each device keeps.
+    - ``DataParallelScaleOutModel`` covers time and cost as copies span nodes.
+    - ``TensorParallelLayerModel`` covers link traffic inside a split layer.
+    - ``AlignmentMemoryModel`` covers state for training and scoring a policy.
 """
 
 from __future__ import annotations
@@ -110,7 +110,8 @@ class ParallelLayoutModel(ForwardModel):
         overlap_fraction : float
             Fraction of communication eligible for hiding, between zero and one.
         gradient_precision : str or Quantity
-            Gradient precision name or bytes-per-element quantity; defaults to fp16.
+            Precision name or bytes per element for gradient traffic, defaulting to fp16. Memory
+            estimates always store gradients in FP16.
         window_resolution : Optional[Quantity]
             Optional positive time resolution for decimal rounding of compute duration.
         device_memory : Optional[Quantity]
@@ -135,8 +136,9 @@ class ParallelLayoutModel(ForwardModel):
 
         References
         ----------
-        Derivation: T = compute/(1-bubble) + communication - min(overlap_fraction communication,
-            compute); bubble=(PP-1)/(microbatches+PP-1).
+        Derivation: Useful work occupies the nonidle fraction of pipeline time. Divide its
+        duration by that fraction to recover elapsed time. Only useful work can hide a transfer
+        here, so a longer stall never hides more bytes.
 
         Examples
         --------
@@ -260,7 +262,11 @@ class ZeroShardingModel(ForwardModel):
 
         References
         ----------
-        Derivation: State is W+G+O, W+G+O/N, W+(G+O)/N, or (W+G+O)/N for DDP through ZeRO-3.
+        Derivation: Each device keeps its full copy of replicated arrays and an equal slice of
+        shared ones. ZeRO shards optimizer state first, then gradients, then weights. DDP
+        scatters reduced gradients and gathers the result. ZeRO-3 scatters gradients but gathers
+        weights for both forward and backward passes. Each phase moves the same number of bytes
+        because weights and gradients have equal size.
 
         Examples
         --------
@@ -370,8 +376,9 @@ class DataParallelScaleOutModel(ForwardModel):
 
         References
         ----------
-        Derivation: speedup = N compute/(compute + intra_ring + inter_ring); compute =
-            accumulation_steps step_time.
+        Derivation: N is the total device count. Each device processes a different batch, so a
+        single device would need N times the local compute time to do the same work. Divide that
+        time by the elapsed update time including both rings.
 
         Examples
         --------
@@ -473,8 +480,9 @@ class TensorParallelLayerModel(ForwardModel):
 
         References
         ----------
-        Derivation: Compute = 2(P/L) tokens/(TP peak efficiency); bytes = collectives tokens
-            hidden_dim FP16_bytes 2(TP-1)/TP.
+        Derivation: Each active weight contributes a multiply and an add per token. The ring has
+        a separate pair of costs. It scatters partial sums and gathers the reduced slices. In
+        each phase a device sends all but its own share of the activation array.
 
         Examples
         --------
@@ -553,8 +561,10 @@ class AlignmentMemoryModel(ForwardModel):
 
         References
         ----------
-        Derivation: PPO = policy_train + reference + reward + value_train; DPO = policy_train +
-            reference; KV is divided by TP PP.
+        Derivation: Trainable models carry gradients and optimizer state. Frozen models need
+        only weights. For each live sequence, the policy stores a key and a value for each
+        cached token in each attention layer. The policy sets their widths. Count the FP16 bytes
+        across sequences and divide evenly across tensor and pipeline partitions.
 
         Examples
         --------

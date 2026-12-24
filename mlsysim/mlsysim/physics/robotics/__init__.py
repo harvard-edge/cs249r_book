@@ -1,8 +1,8 @@
 """How sensing, computation, and motion limit what a robot can do in time.
 
 Start with ``calc_safe_stopping_distance``. While the controller waits for a command, the robot
-keeps moving. The functions collected here let you examine each part of that delay and its
-consequences.
+keeps moving. The stopping distance includes both the ground it covers during that delay
+and the distance it needs to brake once the command arrives.
 
 - Sensing, spatial perception, and state estimation describe what the robot knows and how long
   that information stays useful.

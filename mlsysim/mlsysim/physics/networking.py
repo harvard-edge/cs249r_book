@@ -1,7 +1,7 @@
 """How soon a signal can return from a distant site over fiber.
 
 If you know only the endpoints, use ``calc_great_circle_distance`` first. A cable usually takes
-a longer route. Use its actual length in ``calc_network_latency_ms`` when you know it.
+a longer route. Use its actual one-way length in ``calc_network_latency_ms`` when you know it.
 """
 
 from __future__ import annotations

@@ -58,7 +58,8 @@ class TargetMaskModel(ForwardModel):
         Parameters
         ----------
         prompt : int
-            Prompt token count, nonnegative.
+            Nonnegative prompt length. Prompt and task together must provide
+            a token from which to predict the next one.
         task : int
             Task-description token count, nonnegative.
         rationale : int
@@ -87,8 +88,9 @@ class TargetMaskModel(ForwardModel):
 
         References
         ----------
-        Derivation: Subtracting excluded responses counts targets; dividing by stored positions or
-            prediction terms gives the reported shares and dilution.
+        Derivation: Subtract excluded response tokens and add the rationale if supervised.
+            Divide targets by stored positions for their share. Divide predictable positions
+            by targets to see how much averaging over all predictions dilutes each target.
 
         Examples
         --------
@@ -189,7 +191,7 @@ class LossNormalizationModel(ForwardModel):
     within each record, then gives every record equal weight. Splitting the trajectory gives it
     more votes in the latter average.
 
-    **A worked case.** Split the focus trajectory in the example below into 3 pieces. It still
+    **A worked case.** Set ``focus_pieces=3`` in the example below. The focus trajectory still
     supplies half of the 40 targets. It now occupies 3 of 5 records, so its share under record
     averaging is 0.60.
 
@@ -261,7 +263,8 @@ class SequencePackingModel(ForwardModel):
 
     Padding gives every example a row as long as the longest example. Packing tries the longest
     examples first and puts each into the first buffer with enough space. This can fill gaps with
-    shorter examples, but a partly filled last buffer still costs its full capacity.
+    shorter examples. Each buffer costs its full capacity. If no pair fits together,
+    packing can waste more space than padding.
 
     Both context and targets occupy space. The result cannot predict speedup because attention
     must also keep unrelated examples separate.
@@ -383,9 +386,10 @@ class PreferencePairModel(ForwardModel):
 
         References
         ----------
-        Derivation: The negative log-sigmoid gives pairwise logistic loss; differentiating the
-            margin yields the saturation factor and beta-scaled coefficient. This wrapper delegates
-            the calculation to calc_preference_pair.
+        Derivation: Differentiate the negative log of the sigmoid with respect to the
+            scaled margin. The derivative is the sigmoid minus one. Its magnitude gives
+            the saturation factor. Multiplying by beta gives the gradient magnitude
+            with respect to the unscaled difference.
 
         Examples
         --------

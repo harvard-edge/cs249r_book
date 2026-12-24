@@ -147,8 +147,7 @@ class DetectionShortfallModel(ForwardModel):
 class SupervisorQueueModel(ForwardModel):
     """How long machines wait for a shared assistant to start helping.
 
-    **The question.** How much of a machine's response time goes to waiting behind other
-    requests?
+    **The question.** How long does a request wait before the assistant picks it up?
 
     **The tension.** A larger fleet keeps the assistant busy. It also leaves less time to
     clear the line after requests arrive together. Multiply the fleet request rate by the
@@ -196,8 +195,10 @@ class SupervisorQueueModel(ForwardModel):
         Notes
         -----
         Equation: lambda = machines * request_rate; rho = lambda * service_time;
-            mean_wait = rho * service_time / (1 - rho). The tail comes from
-            the Erlang-C waiting-time distribution with one server.
+            mean_wait = rho * service_time / (1 - rho). Only the fraction rho waits. Among those
+            requests, the wait is exponential with mean service_time / (1 - rho). For percentile
+            fraction p at or below the idle fraction, the wait is zero. Otherwise the wait is
+            that conditional mean times ``ln(rho / (1 - p))``.
         Assumptions: independent Poisson arrivals, exponentially distributed service,
             one always-available assistant, and stationary utilization below one.
         Excludes: shifts, priority queues, correlated incidents, abandonment,

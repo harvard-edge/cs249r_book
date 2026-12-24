@@ -68,9 +68,9 @@ class ClearanceQueryModel(ForwardModel):
         hulls : int
             Positive number of spherical hull queries sharing the allocation.
         hull_radius : Quantity
-            Nonnegative radius of each collision hull, in meters.
+            Nonnegative radius of each collision hull in meters.
         protective_clearance : Quantity
-            Nonnegative extra clearance around each hull, in meters.
+            Nonnegative margin in meters. The radius and margin must have a positive sum.
         sram_bandwidth : Quantity
             Positive sustained SRAM read bandwidth, in bytes per second.
         esdf_cell_bytes : Quantity
@@ -93,9 +93,9 @@ class ClearanceQueryModel(ForwardModel):
         Returns
         -------
         ClearanceQueryResult
-            Tick and per-query times in microseconds, read budgets as counts, and
-            pitch-indexed storage in kilobytes and spatial error in meters.
-            Budget ratios describe this accounting model, not collision safety.
+            Tick and query times in microseconds, storage in kilobytes and quantization error in
+            millimeters at each pitch. The read budget and scan counts can be fractional. Meeting
+            the budget alone cannot establish collision safety.
 
         See Also
         --------
@@ -105,16 +105,16 @@ class ClearanceQueryModel(ForwardModel):
 
         Notes
         -----
-        Equation: t_query = collision_allocation / hulls; reads_budget =
-            t_query * sram_bandwidth / esdf_cell_bytes. The read budget counts
-            esdf_cell_bytes-wide SRAM transactions (e.g., 800 8-byte bus
-            transactions / 6.4 kB raw ceiling on a 400 MHz controller), so
-            smaller occupancy_cell_bytes records still consume one transaction
-            cycle per independent lookup. Dense storage counts
-            slab_volume / ``pitch**3`` cells; octree reads multiply sphere-scan cells
-            by tree depth, while the ESDF reads trilinear_reads corners.
+        Equation: Divide the collision allocation among hulls. Multiply query time by sustained
+        SRAM bandwidth and divide by the ESDF cell size. Each independent lookup transfers that
+        many bytes even for a smaller occupancy record. Divide sphere volume by voxel volume for
+        scan reads and slab volume by voxel volume for dense storage. An octree traversal reads a
+        path per scanned cell, so multiply scan reads by tree depth. ESDF interpolation reads the
+        specified number of corners.
+
         Assumptions: one equal time allocation per hull, uniform cubic voxels,
             fully sustained SRAM bandwidth, and a fixed interpolation read count.
+
         Excludes: cache reuse, dependency stalls, tree traversal instructions,
             scene reconstruction error, and certification of a collision checker.
 

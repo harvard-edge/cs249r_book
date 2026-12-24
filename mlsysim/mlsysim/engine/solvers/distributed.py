@@ -239,9 +239,10 @@ def _fabric_links(fleet: Fleet) -> tuple[Quantity, Quantity]:
 def _gradient_sync_time(fleet: Fleet, gradient: Quantity, ranks: int, *, ranks_per_node: int) -> Quantity:
     """Return the time for ``ranks`` copies of a weight to sum their gradients.
 
-    A group inside one node uses the node's links. A group with one rank on each
-    node uses the fabric. Otherwise the sum runs in two levels, first inside each
-    node and then between nodes.
+    A ring uses local links within a node and fabric links for one rank per node.
+    Otherwise each node sums and splits the gradients. Matching ranks sum their
+    pieces across nodes, then a local gather restores the full gradient. This
+    estimate counts a partially occupied last node as full.
     """
     if ranks == 1 or not gradient.magnitude:
         return Q_("0 ms")
@@ -298,8 +299,8 @@ class DistributedModel(ForwardModel):
 
     Formula contract:
 
-    - Split total accelerators into TP * PP * EP model-parallel groups and DP
-      replicas; the split must be exact.
+    - Each replica uses ``TP * PP * EP`` accelerators. Divide the fleet size by
+      that product to get the replica count (DP). The division must be exact.
     - Local step time is one model-parallel replica's training step on the
       per-DP local batch (``_replica_profile``): step FLOPs shared across the
       replica's TP * PP * EP accelerators, with per-accelerator sharded
@@ -358,7 +359,7 @@ class DistributedModel(ForwardModel):
         precision : str
             Numerical precision (fp16, fp32, int8).
         efficiency : float
-            Achieved compute efficiency (0.0 to 1.0).
+            Fraction of peak compute throughput, from 1e-9 through 1 inclusive.
         tp_size : int
             Tensor Parallelism degree. Splits individual layers across GPUs,
             usually within a single node over high-speed NVLink.
@@ -370,7 +371,10 @@ class DistributedModel(ForwardModel):
             split evenly across EP ranks. Tokens travel over the node's own links
             when the TP x EP group fits in one node, and over the fabric otherwise.
         v_stages : int
-            Number of virtual stages for interleaved pipeline schedules.
+            Virtual stages split each physical stage into shorter pieces. Interleaving
+            requires at least as many microbatches as physical stages. The pipeline
+            spends ``pp_size - 1`` slots filling and draining for every
+            ``microbatch_count * v_stages`` useful slots.
         microbatch_count : int
             Pipeline schedule slots per replica. More slots reduce the modeled
             pipeline bubble. Each slot incurs TP and EP collective startup,
@@ -402,14 +406,14 @@ class DistributedModel(ForwardModel):
             parameter gathers at stage 3). Default 0.85 is an assumed modeling
             input, not a measured guarantee.
         congestion_factor : float
-            Multiplicative factor on communication time to account for
-            network congestion (1.0 = ideal, 1.5-2.0 = shared fabric,
-            2.0-3.0 = oversubscribed multi-tenant).
+            Multiplier of at least one on exchange time. Include only congestion
+            beyond the oversubscription already charged to fabric bandwidth.
         straggler_factor : float
             Multiplier of at least one on final step latency.
         moe_routing_imbalance_factor : float
-            Multiplier on routed MoE token traffic. A value of 1.0 is perfectly
-            balanced routing; values above 1.0 approximate hot experts.
+            Balanced routing uses 1.0. Higher factors multiply the experts reached
+            per token, up to the expert count when known. Only payload grows.
+            The trace prints the requested factor even when the cap binds.
         gradient_accumulation_steps : int
             Sequential accumulation microsteps in the supplied global batch.
             Each repeats the pipeline schedule; the optimizer update synchronizes gradients once.
@@ -436,8 +440,10 @@ class DistributedModel(ForwardModel):
         Returns
         -------
         DistributedResult
-            Metrics including DP/TP/EP latency, the Pipeline Bubble penalty,
-            and the final Scaling Efficiency.
+            Communication times include congestion before overlap. Step time includes
+            only exposed communication and applies the straggler multiplier. Scaling
+            efficiency compares throughput with the replica count times the throughput
+            of one replica running the largest local batch.
 
         See Also
         --------
@@ -626,7 +632,7 @@ class DistributedModel(ForwardModel):
                 tp_lat
             ) * launches * collectives_per_layer * n_layers
             if not hidden_dim:
-                t_comm_tp = Q_("0 ms")  # nothing to exchange, so no startup cost either
+                t_comm_tp = Q_("0 ms")  # Without a width the model skips even startup.
         else:
             t_comm_tp = Q_("0 ms")
 
@@ -953,10 +959,12 @@ class TopologyModel(ForwardModel):
         three-dimensional torus cuts ``2*N**(2/3)``, so beta is ``4*N**(-1/3)``.
         A small torus can cut more links than the fat-tree (beta above 1), but one
         node pair still gets at most the link rate.
-        Assumptions: positive node count and oversubscription, homogeneous links,
-        and an even number of nodes per side. For an odd side the torus figure is
-        low, because no flat cut splits an odd cube in half. Other topologies use
-        class-level beta and hop conventions.
+        Assumptions: Links are alike and both node count and oversubscription are
+        positive. An even ring splits exactly, as does a cubic torus with an even
+        edge length. Other sizes use a continuous approximation. A shortest path
+        travels a quarter ring on average along each dimension. For fat-tree and
+        dragonfly networks, see ``TOPOLOGY_BETA`` and ``TOPOLOGY_HOPS`` for the
+        assumed capacity fractions and path lengths.
         Excludes: routing simulation and packet contention.
 
         References
@@ -1054,10 +1062,12 @@ class ParallelismOptimizer(BaseOptimizer):
         by default (tensor parallelism needs NVLink-class bandwidth).
         A first screen requires per-device weights, gradients, and Adam state
         to fit within 90% of HBM under ZeRO stage 0. For each survivor,
-        ``DistributedModel`` checks total modeled memory, including activations
-        and communication buffers, against the full device capacity. Pipelined
-        candidates use one-sample microbatches. The search ranks feasible
-        layouts by useful model FLOPs divided by elapsed step time and aggregate
+        ``DistributedModel`` checks memory against full capacity. Split nontransformers
+        omit activations and communication buffers. Without a hidden width, tensor
+        and expert exchanges also cost no time. These omissions can favor a split
+        that would run slowly or exhaust memory. Pipelined candidates use one sample
+        per microbatch. The search ranks feasible layouts by useful model
+        FLOPs divided by elapsed step time and aggregate
         peak FLOP/s. Repeating the forward pass adds elapsed time while the useful
         FLOP count stays fixed.
 
@@ -1072,7 +1082,7 @@ class ParallelismOptimizer(BaseOptimizer):
         precision : str
             Numerical precision.
         efficiency : float
-            Single-node software efficiency in (0, 1] applied to the compute roof.
+            Fraction of peak compute throughput, from 1e-9 through 1 inclusive.
         max_tp : int, optional
             Cap on tensor-parallel degree (default: accelerators per node).
         max_pp : int, optional

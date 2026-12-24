@@ -113,9 +113,12 @@ class VlaEvaluationModel(ForwardModel):
         Equation: weights = parameters * weight_bytes_per_param. Each pass takes
             max(compute_work / effective_compute, weights / effective_bandwidth).
             Serial decode repeats its pass action_tokens - 1 times; parallel decode
-            instead extends prefill to input_tokens + action_tokens. Prefill work
-            includes the helper's attention term, while reported prefill_intensity
-            intentionally uses only parameter-linear work.
+            instead extends prefill to input_tokens + action_tokens. Each token costs a multiply
+            and an add per parameter. In each layer, scoring token pairs and mixing values each
+            cost a multiply and an add per projected coordinate per pair. Parallel prefill counts
+            the full square of token pairs. Serial prefill counts half because tokens cannot see
+            future positions. ``prefill_intensity`` divides only the parameter work by weight
+            bytes.
         Assumptions: one full weight read per pass, compute/memory overlap within
             a pass, fp16 arithmetic, and caller-provided utilization factors.
             The peak ridge uses peak rates, not efficiency-adjusted rates.
@@ -221,7 +224,8 @@ class DecoderFamiliesModel(ForwardModel):
         Parameters
         ----------
         model : TransformerWorkload
-            Backbone with parameter count in param, layer count, and hidden width.
+            Dense backbone with expanded key and value heads. Query, key and value heads must have
+            equal widths.
         processor : HardwareNode
             Device with positive FP16 compute throughput and memory bandwidth.
             The hardware registry resolves the FP16 rate, including dense 16-bit
@@ -280,7 +284,9 @@ class DecoderFamiliesModel(ForwardModel):
         ----------
         Derivation: count one key and one value at each layer/hidden coordinate for
             each prefix token; combine its byte transfer with an expert weight sweep.
-            The maximum of the computed resource times is the pass lower bound.
+            Each horizon position costs a multiply and an add per expert parameter. Even with
+            perfect overlap the pass must wait for both the arithmetic and the reads, so the
+            slower sets the lower bound.
             Decoder token counts and expert iterations are scenario inputs, not
             measured performance or equal-quality guarantees.
 
@@ -394,9 +400,9 @@ class ProposerTrafficModel(ForwardModel):
             is chunk_weights * chunk_rate. Their sum divided by sustained_bandwidth
             is proposer_share. The single-sweep chunk comparison divides reference
             weight traffic at the setpoint rate by chunk_horizon.
-        Assumptions: a full intent-model weight sweep per backbone pass and a
-            full chunk-model sweep per renewal. The machine supplies deployed weight
-            precision and latency assumptions independently of the FP16 comparison.
+        Assumptions: Each intent pass reads all intent weights at the deployed precision from the
+        machine profile. Each renewal reads all chunk weights at the reference precision, so
+        changing that precision also changes deployed traffic.
         Excludes: KV/activation traffic, vision encoding, other bus clients, cache
             reuse, compute contention, scheduling jitter, and physical safety claims.
 

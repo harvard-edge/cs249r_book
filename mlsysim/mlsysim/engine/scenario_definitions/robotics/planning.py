@@ -1,4 +1,11 @@
-"""Physical-machine scenarios for planning."""
+"""How a robot keeps moving while a new plan arrives.
+
+Start with StaleAnchorScenario. The arm keeps moving after the planner samples its pose.
+The joint, shoulder and bridge cases ask whether the motors can execute the requested motion.
+The handoff and replacement cases track time until the controller accepts the next plan.
+The deadline, braking and mobile base cases translate time spent waiting into distance
+the robot still needs to stop.
+"""
 
 from __future__ import annotations
 from typing import Any, Optional
@@ -7,42 +14,48 @@ from ..base import BaseScenario
 
 
 class TwoLinkJointRateScenario(BaseScenario):
-    """``machine``'s arm as a planar two-link chain at ``elbow_angle``: the joint rates its TCP
-    speed limit asks in the weakest direction, exact and with damped least squares at ``damping``.
+    """A robot arm tries to move its tool in the direction that takes the most joint motion.
+
+    Near full extension the joints can turn quickly yet barely move the tool outward. Compare the
+    exact and damped rates in ``result``. Damping lowers joint rates at the cost of tool speed.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.TwoLinkJointRateModel.solve``.
+    Equation: combined joint rate = requested tool speed / smallest singular value of the arm
+    Jacobian.
 
-    Assumptions: Inputs are routed to ``TwoLinkJointRateModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The bent arm moves in its weakest planar direction.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Torque limits and acceleration to the requested speed.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to TwoLinkJointRateModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``TwoLinkJointRateModel`` computes exact and damped joint rates in radians per
+    second. The Jacobian maps joint rates to tool velocity. Check the largest joint component
+    against the motor limit.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseArmRightAngleElbow
     >>> value = case.result.joint_rate_norm
     >>> print(f"{value:.3g~}")
-    4.9 rad / s"""
+    4.9 rad / s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     machine: Any  # MobileManipulator
-    elbow_angle: Quantity
-    damping: Quantity
+    elbow_angle: Quantity  # angle between links in radians
+    damping: Quantity  # length scale for damped joint motion in meters
 
     @property
     def result(self):
-        """Evaluate the stated two link joint rate case through ``TwoLinkJointRateModel.solve``; returns its typed result and quantity units.
+        """Exact and damped joint rates in radians per second.
 
-        Calculation: ``mlsysim.solvers.TwoLinkJointRateModel.solve``."""
+        Equation: combined joint rate = requested tool speed / smallest singular value of the arm
+        Jacobian.
+        """
         from ...solvers import TwoLinkJointRateModel
 
         arm = self.machine.arm
@@ -57,43 +70,47 @@ class TwoLinkJointRateScenario(BaseScenario):
 
 
 class HandoffExposureScenario(BaseScenario):
-    """A replanner at ``replan_rate`` over ``mission_time`` whose handoffs are each late with
-    ``late_probability``, held to ``mission_budget`` for the whole mission.
+    """A robot repeatedly hands control to a new plan during a mission.
+
+    More frequent updates leave less room for each handoff to arrive late. The mission probability
+    in ``result`` assumes independent misses. The per-handoff budget still applies when misses
+    cluster.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.HandoffExposureModel.solve``.
+    Equation: per-handoff allowance = mission miss budget / handoff count.
 
-    Assumptions: Inputs are routed to ``HandoffExposureModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Round mission duration times update rate to the nearest handoff.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: A prediction of how misses cluster.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to HandoffExposureModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``HandoffExposureModel`` computes probability of an on-time mission and allowed miss
+    probability per handoff. The sum of individual miss probabilities bounds the chance of any miss.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.GenericReplannerMissionExposure
     >>> value = case.result.all_on_time
     >>> print(f"{value:.3g}")
-    8.05e-14"""
+    8.05e-14
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    mission_time: Quantity
-    replan_rate: Quantity
-    late_probability: float
-    mission_budget: float
+    mission_time: Quantity  # duration of exposure to handoff misses
+    replan_rate: Quantity  # handoffs per second
+    late_probability: float  # chance of a miss at each handoff
+    mission_budget: float  # allowed probability of any miss
 
     @property
     def result(self):
-        """Evaluate the stated handoff exposure case through ``HandoffExposureModel.solve``; returns its typed result and quantity units.
+        """Probability of an on-time mission and allowed miss probability per handoff.
 
-        Calculation: ``mlsysim.solvers.HandoffExposureModel.solve``."""
+        Equation: per-handoff allowance = mission miss budget / handoff count.
+        """
         from ...solvers import HandoffExposureModel
 
         return HandoffExposureModel().solve(
@@ -102,49 +119,56 @@ class HandoffExposureScenario(BaseScenario):
 
 
 class ChunkReplacementScenario(BaseScenario):
-    """Replacing ``machine``'s admitted chunk at ``site``: capture-to-admission latency against the
-    renewal period and the chunk lease, with an ``interference_tail`` on the inference pass.
+    """A controller must replace a short sequence of actions before permission to use it expires.
+
+    More frequent requests can leave several plans in flight. Compare the delay in ``result``
+    against both ``renewal_period`` and the lifetime of the old plan. Missing a renewal need not
+    exhaust that lifetime.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.ChunkReplacementModel.solve``.
+    Equation: replacement time = observation age + time from dispatch to admission.
 
-    Assumptions: Inputs are routed to ``ChunkReplacementModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Dispatch already includes inference and validation. The interference delay is
+    compared separately with inference.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Feedback from queue growth into inference time.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to ChunkReplacementModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``ChunkReplacementModel`` computes replacement latency and time beyond the old plan
+    lifetime in milliseconds. Compare elapsed time since capture with the lease and divide by the
+    renewal period to estimate concurrency.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseArmChunkReplacement
     >>> value = case.renewal_period
     >>> print(f"{value:.3g~}")
-    50 ms"""
+    50 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     machine: Any  # MobileManipulator
     site: Any  # EmbodiedSiteScenario
-    interference_tail: Quantity
+    interference_tail: Quantity  # delay compared with inference time
 
     @property
     def renewal_period(self) -> Quantity:
         """Chunk renewal interval in ms, the reciprocal of the machine's chunk rate.
 
-        Equation: ``(1 / machine.chunk_rate).to('ms')``."""
+        Equation: reciprocal of the chunk update frequency.
+        """
         return (1 / self.machine.chunk_rate).to("ms")
 
     @property
     def result(self):
-        """Evaluate the stated chunk replacement case through ``ChunkReplacementModel.solve``; returns its typed result and quantity units.
+        """Replacement latency and time beyond the old plan lifetime in milliseconds.
 
-        Calculation: ``mlsysim.solvers.ChunkReplacementModel.solve``."""
+        Equation: replacement time = observation age + time from dispatch to admission.
+        """
         from ...solvers import ChunkReplacementModel
 
         s = self.site
@@ -160,59 +184,64 @@ class ChunkReplacementScenario(BaseScenario):
 
 
 class JerkLimitedStopScenario(BaseScenario):
-    """A machine at ``speed`` that stops along an S-curve at ``deceleration`` after ``delay``.
+    """A robot brakes gradually after a delay.
 
-    The jerk bound is ``jerk`` when stated, else the peak jerk of the reference C2 polynomial stop at
-    ``jerk_reference_speed`` (the entry speed by default). With a ``site``, its localization bound and
-    protective margin join the required distance and its clear distance closes the budget unless
-    ``clear_distance`` is stated.
+    Jerk limits how quickly deceleration can rise. The stopping distance in ``result`` includes
+    travel before braking starts. A short stop may end before the brakes ever reach full force. In
+    WarehouseArmStallStop the arm travels 82 mm during the 82 ms delay and another 137.5 mm under
+    braking, for 219.5 mm in all.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.JerkLimitedStopModel.solve``.
+    Equation: distance = speed × delay + area under the braking speed curve.
 
-    Assumptions: Inputs are routed to ``JerkLimitedStopModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The robot coasts during the delay and ramps braking symmetrically. Without an
+    explicit jerk limit, the reference polynomial stop sets the peak jerk at the reference speed or,
+    by default, the entry speed. Site margins add to the required clearance.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Changing traction and steering during braking.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to JerkLimitedStopModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``JerkLimitedStopModel`` computes stopping distance in millimeters and optional
+    admissible entry speed in meters per second. Integrate the speed while deceleration rises, holds
+    if possible, and falls.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseArmStallStop
     >>> value = case.result.required_distance
     >>> print(f"{value:.3g~}")
-    220 mm"""
+    220 mm
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    speed: Quantity
-    deceleration: Quantity
-    delay: Optional[Quantity] = None
-    jerk: Optional[Quantity] = None
-    jerk_reference_speed: Optional[Quantity] = None
-    clear_distance: Optional[Quantity] = None
+    speed: Quantity  # entry speed in m/s
+    deceleration: Quantity  # positive braking limit in m/s²
+    delay: Optional[Quantity] = None  # time before braking begins
+    jerk: Optional[Quantity] = None  # maximum change in acceleration per second in m/s³
+    jerk_reference_speed: Optional[Quantity] = None  # speed used to infer the jerk bound
+    clear_distance: Optional[Quantity] = None  # override for the site's clear path length
     site: Optional[Any] = None  # EmbodiedSiteScenario
 
     @property
     def d_clear(self) -> Optional[Quantity]:
-        """Available clearance as a distance quantity: explicit override, else site clearance, else None.
+        """Clear path length in the supplied distance units, if known.
 
-        Equation: ``site.d_clear; otherwise clear_distance``."""
+        Equation: use explicit clearance first, then site clearance, otherwise None.
+        """
         if self.clear_distance is not None or self.site is None:
             return self.clear_distance
         return self.site.d_clear
 
     @property
     def result(self):
-        """Evaluate the stated jerk limited stop case through ``JerkLimitedStopModel.solve``; returns its typed result and quantity units.
+        """Stopping distance in mm and optional entry speed limit in m/s.
 
-        Calculation: ``mlsysim.solvers.JerkLimitedStopModel.solve``."""
+        Equation: distance = speed × delay + area under the braking speed curve.
+        """
         from ...solvers import JerkLimitedStopModel
 
         loc = None if self.site is None else self.site.delta_loc
@@ -223,42 +252,47 @@ class JerkLimitedStopScenario(BaseScenario):
 
 
 class SpillLimitedStopScenario(BaseScenario):
-    """The ``free_stop`` scenario's machine carrying an open container of ``inner_radius`` filled
-    ``freeboard`` below the rim: the deceleration the liquid allows, that stop, and the carry speed.
+    """A robot carries an open cup and must stop without spilling.
+
+    Braking harder tilts the surface farther up the wall. Compare ``result`` with the mechanical
+    braking constraint in free_stop. A wider cup can require a longer stop even at the same fill
+    depth.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.SpillLimitedStopModel.solve``.
+    Equation: spill limit on deceleration = gravity × gap below rim / inner radius.
 
-    Assumptions: Inputs are routed to ``SpillLimitedStopModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The surface follows steady acceleration and the original jerk limit applies.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Waves and transient sloshing.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to SpillLimitedStopModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``SpillLimitedStopModel`` computes spill limit in meters per second squared and
+    stopping distance in millimeters. Use the smaller of the mechanical and liquid limits for
+    braking.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseArmOpenMugStop
     >>> value = case.result.spill_deceleration
     >>> print(f"{value:.3g~}")
-    2.45 m / s ** 2"""
+    2.45 m / s ** 2
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    free_stop: JerkLimitedStopScenario
-    inner_radius: Quantity
-    freeboard: Quantity
+    free_stop: JerkLimitedStopScenario  # braking profile without a spill constraint
+    inner_radius: Quantity  # distance from cup center to wall
+    freeboard: Quantity  # vertical gap from liquid surface to rim
 
     @property
     def result(self):
-        """Evaluate the stated spill limited stop case through ``SpillLimitedStopModel.solve``; returns its typed result and quantity units.
+        """Spill limit in meters per second squared and stopping distance in millimeters.
 
-        Calculation: ``mlsysim.solvers.SpillLimitedStopModel.solve``."""
+        Equation: spill limit on deceleration = gravity × gap below rim / inner radius.
+        """
         from ...solvers import SpillLimitedStopModel
 
         f = self.free_stop
@@ -268,59 +302,61 @@ class SpillLimitedStopScenario(BaseScenario):
 
 
 class TrajectoryDeadlinesScenario(BaseScenario):
-    """A trajectory record for ``machine``'s arm at ``site``: a replacement requested at
-    ``request_delay`` with a ``latency_target`` and ``schedule_slack``, a ``blend`` deadline, the
-    ``commit`` instant when ``stop`` (a JerkLimitedStopScenario) must begin, and a ``late_wait``.
+    """A controller waits for a replacement trajectory as the robot approaches a stopping point.
+
+    It must leave time for a brake command to take effect. Compare the preferred and latest
+    admission times in ``result``. Even a brief extra wait consumes clear path at cruise speed.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.TrajectoryDeadlinesModel.solve``.
+    Equation: last admission = braking commitment time − controller response time.
 
-    Assumptions: Inputs are routed to ``TrajectoryDeadlinesModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The robot cruises until braking and follows the supplied stop profile.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Moving obstacles and changes to the planned stop.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to TrajectoryDeadlinesModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``TrajectoryDeadlinesModel`` computes admission deadlines in milliseconds and
+    remaining clearance in millimeters. Subtract the control tick, bus delay and brake onset time
+    from commitment.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseArmCommitmentSchedule
     >>> value = case.response
     >>> print(f"{value:.3g~}")
-    22 ms"""
+    22 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     machine: Any  # MobileManipulator
     site: Any  # EmbodiedSiteScenario
     stop: JerkLimitedStopScenario
-    request_delay: Quantity
-    latency_target: Quantity
-    schedule_slack: Quantity
-    blend: Quantity
-    commit: Quantity
-    late_wait: Quantity
+    request_delay: Quantity  # time until the replacement request
+    latency_target: Quantity  # desired request-to-admission time
+    schedule_slack: Quantity  # extra time allowed for scheduling
+    blend: Quantity  # deadline for joining trajectories
+    commit: Quantity  # instant braking must begin
+    late_wait: Quantity  # additional time spent waiting
 
     @property
     def response(self) -> Quantity:
         """Decision-to-brake-onset delay in ms, summing tick, bus, and brake-onset delays.
 
-        Decision to physical onset: one tick, one bus cycle, and the brake onset.
-
-        Equation: ``(s.t_tick + s.t_bus + s.t_brake_onset).to('ms')``."""
+        Equation: control tick + bus delay + brake onset delay.
+        """
         s = self.site
         return (s.t_tick + s.t_bus + s.t_brake_onset).to("ms")
 
     @property
     def result(self):
-        """Evaluate the stated trajectory deadlines case through ``TrajectoryDeadlinesModel.solve``; returns its typed result and quantity units.
+        """Admission deadlines in milliseconds and remaining clearance in millimeters.
 
-        Calculation: ``mlsysim.solvers.TrajectoryDeadlinesModel.solve``."""
+        Equation: last admission = braking commitment time − controller response time.
+        """
         from ...solvers import TrajectoryDeadlinesModel
 
         rm, st = self.machine, self.stop.result
@@ -343,46 +379,50 @@ class TrajectoryDeadlinesScenario(BaseScenario):
 
 
 class SeamBridgeScenario(BaseScenario):
-    """A ``velocity_gap`` at a chunk seam on ``joint``, closed in one ``tick`` or by a quintic bridge
-    over ``bridge_duration``, against ``machine``'s arm torque-rate limit. ``loaded_inertia`` (optional)
-    prices the one-tick step with the payload's inertia added.
+    """Successive plans disagree about how fast a joint should be turning.
+
+    Closing the gap in a servo tick demands a sharp change in torque. Compare that correction with
+    the smoother bridge in ``result``. A motor can have enough torque yet fail to change it quickly
+    enough.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.SeamBridgeModel.solve``.
+    Equation: mean acceleration = velocity gap / correction duration.
 
-    Assumptions: Inputs are routed to ``SeamBridgeModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The bridge uses a fifth-degree polynomial and constant inertia.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Flexibility and tracking errors.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to SeamBridgeModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``SeamBridgeModel`` computes torque in newton-meters and torque rate in
+    newton-meters per second. Multiply acceleration by inertia for torque and its time derivative by
+    inertia for torque rate.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.PandaClassJointSeamBridge
     >>> value = case.result.torque_rate
     >>> print(f"{value:.3g~}")
-    88.1 m * N / s"""
+    88.1 m * N / s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     joint: Any  # an Actuators.PandaClassJoint entry
     machine: Any  # MobileManipulator
-    velocity_gap: Quantity
-    tick: Quantity
-    bridge_duration: Quantity
-    loaded_inertia: Optional[Quantity] = None
+    velocity_gap: Quantity  # joint speed mismatch in rad/s
+    tick: Quantity  # duration of a servo update
+    bridge_duration: Quantity  # time to smooth the speed change
+    loaded_inertia: Optional[Quantity] = None  # inertia at the joint in kg m²
 
     @property
     def result(self):
-        """Evaluate the stated seam bridge case through ``SeamBridgeModel.solve``; returns its typed result and quantity units.
+        """Torque in newton-meters and torque rate in newton-meters per second.
 
-        Calculation: ``mlsysim.solvers.SeamBridgeModel.solve``."""
+        Equation: mean acceleration = velocity gap / correction duration.
+        """
         from ...solvers import SeamBridgeModel
 
         j = self.joint
@@ -400,50 +440,56 @@ class SeamBridgeScenario(BaseScenario):
 
 
 class ShoulderSwingScenario(BaseScenario):
-    """``machine``'s shoulder holding its rated payload at full planar reach, with ``joint``'s
-    reflected rotor inertia, swinging ``swing`` rest to rest inside its datasheet limits.
+    """A shoulder joint swings a load from rest to rest at full reach.
+
+    Gravity consumes part of the torque before the arm starts moving. Read ``result`` for the swing
+    time. A longer arm increases both the holding torque and the inertia of the payload.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.ShoulderSwingModel.solve``.
+    Equation: holding torque = payload mass × gravity × reach.
 
-    Assumptions: Inputs are routed to ``ShoulderSwingModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The payload acts at full horizontal reach. The speed check follows the timing
+    calculation.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Link mass, changes in leverage and a cruise phase at the speed limit.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to ShoulderSwingModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``ShoulderSwingModel`` computes holding torque in newton-meters and swing duration
+    in milliseconds. Subtract the holding load before using the remaining torque to accelerate the
+    joint.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseArmShoulderSwing
     >>> value = case.result.jerk_limited_time
     >>> print(f"{value:.3g~}")
-    529 ms"""
+    529 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     machine: Any  # MobileManipulator
     joint: Any  # an Actuators.PandaClassJoint entry
-    swing: Quantity
+    swing: Quantity  # angular travel in radians
 
     @property
     def reach(self) -> Quantity:
         """Full planar arm reach in m, adding upper-arm and forearm lengths.
 
-        Equation: ``(arm.upper_arm_length + arm.forearm_length).to('m')``."""
+        Equation: upper arm length + forearm length.
+        """
         arm = self.machine.arm
         return (arm.upper_arm_length + arm.forearm_length).to("m")
 
     @property
     def result(self):
-        """Evaluate the stated shoulder swing case through ``ShoulderSwingModel.solve``; returns its typed result and quantity units.
+        """Holding torque in newton-meters and swing duration in milliseconds.
 
-        Calculation: ``mlsysim.solvers.ShoulderSwingModel.solve``."""
+        Equation: holding torque = payload mass × gravity × reach.
+        """
         from ...solvers import ShoulderSwingModel
 
         arm = self.machine.arm
@@ -460,30 +506,33 @@ class ShoulderSwingScenario(BaseScenario):
 
 
 class DynamicWindowScenario(BaseScenario):
-    """``machine``'s base over one chunk renewal at ``site``: its dynamic window and the classical
-    admissible speed against the site's clear distance and credible deceleration.
+    """A mobile robot chooses its next speed on a path with limited clearance.
+
+    The drive can change speed only so far before the next update. Compare that change in ``result``
+    with the braking speed limit. A reachable speed can still leave too little room to stop.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.DynamicWindowModel.solve``.
+    Equation: reachable speed change = maximum acceleration × renewal period.
 
-    Assumptions: Inputs are routed to ``DynamicWindowModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: Braking starts immediately at constant deceleration.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Reaction delay and gradual brake buildup.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to DynamicWindowModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``DynamicWindowModel`` computes reachable speed change and braking speed limit in
+    meters per second. Set speed squared divided by twice the braking deceleration equal to clear
+    distance.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseBaseDynamicWindow
     >>> value = case.result.half_width
     >>> print(f"{value:.3g~}")
-    0.1 m / s"""
+    0.1 m / s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -492,9 +541,10 @@ class DynamicWindowScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate the stated dynamic window case through ``DynamicWindowModel.solve``; returns its typed result and quantity units.
+        """Reachable speed change and braking speed limit in meters per second.
 
-        Calculation: ``mlsysim.solvers.DynamicWindowModel.solve``."""
+        Equation: reachable speed change = maximum acceleration × renewal period.
+        """
         from ...solvers import DynamicWindowModel
 
         b = self.machine.base
@@ -508,42 +558,45 @@ class DynamicWindowScenario(BaseScenario):
 
 
 class StaleAnchorScenario(BaseScenario):
-    """A joint of ``machine``'s arm turning at ``joint_speed`` while a replacement takes ``delay``,
-    anchored at the pose sampled at the request; the lever arm is the planar reach.
+    """A moving arm receives a plan that starts at an old joint angle.
+
+    The joint kept turning while the planner worked. Read ``result`` for the missing angle and tool
+    travel. A longer arm magnifies the same angular error at the tool.
 
     Notes
     -----
-    Equation: Composition of ``mlsysim.solvers.StaleAnchorModel.solve``.
+    Equation: missed arc length = arm reach × angular speed × delay.
 
-    Assumptions: Inputs are routed to ``StaleAnchorModel.solve``; their documented regimes and units apply to this configuration.
+    Assumptions: The joint turns at constant speed with both links extended.
 
-    Excludes: Additional mechanisms beyond the linked solver contracts; the scenario does not collect measurements.
+    Excludes: Controller response and actual backward motion.
 
     References
     ----------
-    Derivation: This scenario binds named inputs to StaleAnchorModel. The linked solver contracts own equations, sources, and result-unit definitions.
+    Derivation: ``StaleAnchorModel`` computes pose mismatch in radians and tool arc length in
+    millimeters. Convert the missed rotation to radians before multiplying by reach.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseArmStaleAnchor
     >>> value = case.result.gap
     >>> print(f"{value:.3g~}")
-    0.04 rad"""
+    0.04 rad
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     machine: Any  # MobileManipulator
-    joint_speed: Quantity
-    delay: Quantity
+    joint_speed: Quantity  # angular velocity in rad/s
+    delay: Quantity  # time from sampling to replacement
 
     @property
     def result(self):
-        """Evaluate the stated stale anchor case through ``StaleAnchorModel.solve``; returns its typed result and quantity units.
+        """Pose mismatch in radians and tool arc length in millimeters.
 
-        Calculation: ``mlsysim.solvers.StaleAnchorModel.solve``."""
+        Equation: missed arc length = arm reach × angular speed × delay.
+        """
         from ...solvers import StaleAnchorModel
 
         arm = self.machine.arm

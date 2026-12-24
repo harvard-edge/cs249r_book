@@ -84,11 +84,11 @@ class CompressionModel(ForwardModel):
         target_bitwidth : int, default: 8
             Positive quantized bits per weight (e.g., 8 for INT8, 4 for INT4).
         sparsity : float, default: 0.0
-            Removed-weight fraction in ``[0, 1]`` for pruning.
+            Fraction of weights removed by pruning, from zero up to but excluding one.
         sparsity_type : str, default: 'unstructured'
-            Sparsity pattern: ``'unstructured'`` (storage savings only), ``'structured'``
-            (storage and compute savings), or ``'n_m'`` (Ampere+ 2:4 hardware sparsity,
-            2x speedup at 50% sparsity).
+            Unstructured pruning saves storage only. Structured pruning also removes work. For
+            ``'n_m'``, the model assumes a 2x speedup at 50% sparsity for a 2:4 pattern without
+            checking the device. Other fractions save storage only.
         baseline_precision : str, default: 'fp32'
             Uncompressed precision resolved through ``core.units.PRECISION_MAP``
             (e.g., ``'fp32'`` or ``'fp16'``).
@@ -99,10 +99,9 @@ class CompressionModel(ForwardModel):
             Positive bitwidth ``b_scale`` of each quantization group's scale metadata
             when ``group_size`` is set.
         accuracy_delta : float, default: 0.0
-            Caller-supplied empirical task quality change (e.g., ``-0.01`` for a 1%
-            drop). Task accuracy depends on model, calibration data, and evaluation
-            benchmark rather than bitwidth or sparsity alone, so no synthetic accuracy
-            curve is invented when omitted.
+            Supply the absolute change in task accuracy. A change of ``-0.01`` means a drop of
+            one percentage point. Accuracy depends on the model, calibration data and benchmark.
+            Without a curve or a change, the solver reports zero by default.
         accuracy_curve : AccuracyCurve, optional
             A measured accuracy curve for this model and method. When given,
             ``estimated_accuracy_delta`` is read from the curve at
@@ -290,7 +289,8 @@ class CompressionModel(ForwardModel):
         target_bitwidth : int, optional
             Positive target bits per weight for quantization; default eight.
         sparsity : float, optional
-            Removed-weight fraction in [0, 1] for pruning; default zero.
+            Fraction of weights removed by pruning, from zero up to but excluding one. The
+            default is zero.
         sparsity_type : str, optional
             Pruning pattern: unstructured, structured, or N:M; common 2:4 spellings
             normalize to ``n_m``. Default unstructured.
@@ -301,7 +301,10 @@ class CompressionModel(ForwardModel):
         min_speedup : float, optional
             Minimum dimensionless modeled speed ratio relative to baseline precision.
         require_hardware_support : bool, optional
-            Require the registry's precision/sparsity support heuristic; default False.
+            Require a support check based on device metadata. The default is False. For sparse
+            patterns the check ignores the fraction removed. For widths between eight and
+            sixteen bits, labels and explicit support lists use integer formats while timing
+            uses floating point.
         baseline_precision : str, optional
             Uncompressed precision key; default fp32. All ratios use this baseline.
         group_size : int, optional
@@ -500,8 +503,8 @@ class CompressionModel(ForwardModel):
         Dominance is evaluated across all candidates, including infeasible ones;
         feasibility is applied afterward when choosing the returned best label.
 
-        Excludes: global optimization outside the supplied candidate list, measured
-        accuracy/performance, uncertainty intervals, and runtime memory feasibility.
+        Excludes: Search beyond the supplied candidates, new measurements, uncertainty intervals
+        and runtime memory checks. The sweep can use accuracy measurements you supply.
 
         References
         ----------

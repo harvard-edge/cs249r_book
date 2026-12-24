@@ -121,7 +121,9 @@ class SpeedStepModel(ForwardModel):
 
         References
         ----------
-        Derivation: Integrating constant deceleration gives stopping time v/a and mean speed v/2. Their product is the stopping distance; divide the difference of two distances by the original speed to express it as delay.
+        Derivation: Integrating constant deceleration gives stopping time v/a and mean speed v/2.
+        Their product is the stopping distance; divide the difference of two distances by the
+        original speed to express it as delay.
 
         Examples
         --------
@@ -190,7 +192,9 @@ class FreshnessProfileModel(ForwardModel):
 
         References
         ----------
-        Derivation: A constant-speed target consumes position allowance linearly with age. Stage-quantile sums are a declared budget construction, while tail_age is a separate end-to-end input; summing marginal quantiles does not derive a joint quantile.
+        Derivation: A constant-speed target consumes position allowance linearly with age. Stage-
+        quantile sums are a declared budget construction, while tail_age is a separate end-to-end
+        input; summing marginal quantiles does not derive a joint quantile.
 
         Examples
         --------
@@ -226,8 +230,10 @@ class BrakingCeilingsModel(ForwardModel):
     extra effective mass. Compare this limit with tire grip and, given the geometry, the
     point where the braking moment balances the restoring moment of gravity.
 
-    ``passes`` covers the dry mechanical checks. Check voltage separately at speed. The
-    inspected floor comparison puts all weight on driven wheels, which can overstate grip.
+    A pass requires enough torque at the current limit, enough dry grip and stability against
+    tipping. Supply both ``cg_height`` and ``tip_arm``. Without them, ``passes`` is false.
+    Supplying only one raises an error. Check rated torque and voltage separately. The inspected floor
+    comparison assumes all weight rests on driven wheels, which can overstate grip.
     """
     requires = ()
     produces = BrakingCeilingsResult
@@ -285,7 +291,10 @@ class BrakingCeilingsModel(ForwardModel):
 
         References
         ----------
-        Derivation: Wheel torque divided by radius gives longitudinal force; dividing by effective mass gives deceleration. Friction bounds that force by normal load times friction coefficient. See mlsysim.physics.drivetrain.calc_braking_limits for the tipping constraint and mlsysim.physics.drivetrain.calc_drive_voltage_headroom for the electrical convention.
+        Derivation: Wheel torque divided by radius gives longitudinal force; dividing by effective
+        mass gives deceleration. Friction bounds that force by normal load times friction
+        coefficient. See mlsysim.physics.drivetrain.calc_braking_limits for the tipping constraint
+        and mlsysim.physics.drivetrain.calc_drive_voltage_headroom for the electrical convention.
 
         Examples
         --------
@@ -370,7 +379,9 @@ class HubDriveElectricalModel(ForwardModel):
 
         References
         ----------
-        Derivation: The series RL circuit equation at zero back-EMF gives the initial current slope V/L and steady current V/R. The short-braking speed estimate equates winding reactance and resistance; it assumes the linear sinusoidal electrical model.
+        Derivation: The series RL circuit equation at zero back-EMF gives the initial current slope
+        V/L and steady current V/R. The short-braking speed estimate equates winding reactance and
+        resistance; it assumes the linear sinusoidal electrical model.
 
         Examples
         --------
@@ -444,7 +455,10 @@ class GearedRotorModel(ForwardModel):
 
         References
         ----------
-        Derivation: Conservation of rotational kinetic energy reflects inertia through the square of the speed ratio. The disk equivalent uses J = ``m*r^2/2``. Maximizing acceleration at fixed motor torque over reduction ratio gives the inertia match; see mlsysim.physics.motors.calc_inertia_matched_ratio.
+        Derivation: Conservation of rotational kinetic energy reflects inertia through the square of
+        the speed ratio. The disk equivalent uses J = ``m*r^2/2``. Maximizing acceleration at fixed
+        motor torque over reduction ratio gives the inertia match; see
+        mlsysim.physics.motors.calc_inertia_matched_ratio.
 
         Examples
         --------
@@ -512,7 +526,10 @@ class GearRatioCostModel(ForwardModel):
 
         References
         ----------
-        Derivation: Combining torque = ``Kt*current`` with Joule loss ``current^2*R`` gives the torque-squared loss expression. Reflection increases inertia quadratically while required motor torque decreases inversely with reduction; their loss-inertia product therefore cancels N under fixed efficiency.
+        Derivation: Combining torque = ``Kt*current`` with Joule loss ``current^2*R`` gives the
+        torque-squared loss expression. Reflection increases inertia quadratically while required
+        motor torque decreases inversely with reduction; their loss-inertia product therefore
+        cancels N under fixed efficiency.
 
         Examples
         --------
@@ -591,11 +608,13 @@ class ThermalBurstModel(ForwardModel):
 
         Notes
         -----
-        Equation: Thermal time constant is ``thermal_resistance*thermal_capacitance``. Burst loss
-        is ``(burst_factor*rated_current)^2*loss_resistance``; asymptotic temperature is
-        ``ambient+burst_loss*thermal_resistance``. Duty =
-        ``(ceiling-ambient)/(thermal_resistance*burst_loss)``; off-time is
-        ``burst_on*(1-duty)/duty``, rounded upward to tenths of a second for the periodic check.
+        Equation: Thermal time constant is ``thermal_resistance*thermal_capacitance``. Burst
+        loss is ``(burst_factor*rated_current)^2*loss_resistance``; asymptotic temperature is
+        ``ambient+burst_loss*thermal_resistance``. Duty is
+        ``(ceiling-ambient)/(thermal_resistance*burst_loss)``. Below unit duty, rest lasts
+        ``burst_on*(1-duty)/duty``,
+        rounded upward to tenths of a second for the periodic check. At duty of one or more the
+        solver reports the ratio unchanged and schedules no rest.
 
         Assumptions: Single thermal pole and fixed resistance; choose limits below the burst
         asymptote for finite heating horizons.
@@ -605,7 +624,11 @@ class ThermalBurstModel(ForwardModel):
 
         References
         ----------
-        Derivation: The lumped thermal energy balance gives exponential heating toward ``ambient+power*thermal_resistance``. Inverting this exponential yields cold and hot horizons. See mlsysim.physics.motors.calc_first_order_time_to_temperature and calc_periodic_burst_peak_rise; average-power screening alone does not bound the periodic peak.
+        Derivation: The lumped thermal energy balance gives exponential heating toward
+        ``ambient+power*thermal_resistance``. Inverting this exponential yields cold and hot
+        horizons. See mlsysim.physics.motors.calc_first_order_time_to_temperature and
+        calc_periodic_burst_peak_rise; average-power screening alone does not bound the periodic
+        peak.
 
         Examples
         --------
@@ -707,12 +730,15 @@ class StallDeratingModel(ForwardModel):
         Assumptions: Linear copper resistance feedback; finite stable equilibrium requires
         feedback_gain < 1.
 
-        Excludes: Nonlinear heat transfer and runaway transient dynamics; algebraic output above
-        unit gain is not a stable equilibrium.
+        Excludes: Nonlinear heat transfer and the course of thermal runaway. At or above unit
+        gain the solver returns infinity for both temperature rise and winding temperature.
 
         References
         ----------
-        Derivation: Substitute the linear copper resistance-temperature relation into steady Joule heating and collect terms in temperature rise. The resulting denominator exposes the unit-gain instability. See mlsysim.physics.motors.calc_copper_resistance_factor for the reference-temperature convention.
+        Derivation: Substitute the linear copper resistance-temperature relation into steady Joule
+        heating and collect terms in temperature rise. The resulting denominator exposes the unit-
+        gain instability. See mlsysim.physics.motors.calc_copper_resistance_factor for the
+        reference-temperature convention.
 
         Examples
         --------
@@ -792,7 +818,9 @@ class ContinuousDeratingModel(ForwardModel):
 
         References
         ----------
-        Derivation: At equilibrium, allowable copper power is temperature headroom divided by thermal resistance. Fixed resistance makes allowable current proportional to the square root of this power, and fixed torque constant makes torque proportional to current.
+        Derivation: At equilibrium, allowable copper power is temperature headroom divided by
+        thermal resistance. Fixed resistance makes allowable current proportional to the square root
+        of this power, and fixed torque constant makes torque proportional to current.
 
         Examples
         --------
@@ -836,7 +864,7 @@ class DriveBusModel(ForwardModel):
         deceleration : Quantity
             Positive constant deceleration (m/s^2).
         step_current : Quantity
-            Positive coincident current increase (A).
+            Total current increase from the drives and computer together (A).
         bus_resistance : Quantity
             Positive supply-path resistance (ohm).
         full : Quantity
@@ -879,7 +907,10 @@ class DriveBusModel(ForwardModel):
 
         References
         ----------
-        Derivation: Ohm's law gives sustained sag. Equating recovered kinetic energy to the increase in capacitor energy gives the endpoint voltage. Constant deceleration makes recovery power triangular in time, so its peak is twice its mean. This treats the capacitor-only case separately from battery absorption.
+        Derivation: Ohm's law gives sustained sag. Equating recovered kinetic energy to the increase
+        in capacitor energy gives the endpoint voltage. Constant deceleration makes recovery power
+        triangular in time, so its peak is twice its mean. This treats the capacitor-only case
+        separately from battery absorption.
 
         Examples
         --------
@@ -948,7 +979,9 @@ class ZeroFailureModel(ForwardModel):
         -----
         Equation: For n trials and confidence C, approximate upper failure probability is
         -ln(1-C)/n; exact upper probability is 1-(1-C)^(1/n). A target p requires
-        ceil(ln(1-C)/ln(1-p)) failure-free trials.
+        ceil(ln(1-C)/ln(1-p)) failure-free trials. With few trials the approximation can exceed
+        one. Use ``rate_upper_exact`` for a probability. The field ``one_in`` uses the
+        approximation.
 
         Assumptions: Independent identically distributed Bernoulli trials; approximate rate uses
         the zero-event Poisson bound.
@@ -957,7 +990,10 @@ class ZeroFailureModel(ForwardModel):
 
         References
         ----------
-        Derivation: For independent Bernoulli trials, the probability of zero failures is (1-p)^n. Invert this probability at tail mass 1-C to obtain the exact one-sided bound. Replacing ln(1-p) by -p yields the Poisson approximation; see mlsysim.physics.robotics.assurance.calc_zero_failure_sample_size.
+        Derivation: For independent Bernoulli trials, the probability of zero failures is (1-p)^n.
+        Invert this probability at tail mass 1-C to obtain the exact one-sided bound. Replacing
+        ln(1-p) by -p yields the Poisson approximation; see
+        mlsysim.physics.robotics.assurance.calc_zero_failure_sample_size.
 
         Examples
         --------
@@ -984,9 +1020,11 @@ class ExponentialRareEventModel(ForwardModel):
     **The question.** How can a test estimate the chance of crossing a threshold it seldom
     reaches?
 
-    Ordinary sampling spends most draws below the threshold. Cross-entropy sampling uses the
-    highest draws to choose a distribution with a larger mean. Each crossing counts according
-    to how likely that draw was under ordinary conditions relative to the new distribution.
+    Ordinary sampling spends most draws below the threshold. The solver computes the mean above
+    each cutoff without drawing samples. An exponential wait has the same mean time left however
+    long it has lasted, so the final proposal mean is the threshold plus the original mean. Each
+    crossing receives its likelihood under ordinary conditions divided by its likelihood under
+    the proposal.
 
     The solver compares draw counts at equal relative error and separately counts successful
     trials for a confidence bound. The speedup excludes the cost of learning a distribution
@@ -1023,7 +1061,8 @@ class ExponentialRareEventModel(ForwardModel):
         Equation: Failure probability p = exp(-threshold/mean). Plain Monte Carlo requires
         ``(1-p)/(p*relative_error^2)`` draws; importance sampling requires
         relative_variance/relative_error^2. Proposal means and variances come from the analytic
-        exponential cross-entropy and importance-sampling helpers.
+        exponential cross-entropy and importance-sampling helpers. Round each draw budget up for
+        a run. Only ``zero_failure_runs`` already counts whole trials.
 
         Assumptions: Exponential operational and proposal families with analytic importance weights.
         The cross-entropy levels must reach the threshold at the specified elite share.
@@ -1033,7 +1072,11 @@ class ExponentialRareEventModel(ForwardModel):
 
         References
         ----------
-        Derivation: The exponential survival function gives p. Bernoulli variance divided by squared target absolute error gives the ordinary sample budget. Applying the same variance-to-error calculation to likelihood-weighted draws yields the importance budget; see mlsysim.physics.statistics.calc_importance_sampling_exponential and calc_cross_entropy_exponential_proposal.
+        Derivation: The exponential survival function gives p. Bernoulli variance divided by squared
+        target absolute error gives the ordinary sample budget. Applying the same variance-to-error
+        calculation to likelihood-weighted draws yields the importance budget; see
+        mlsysim.physics.statistics.calc_importance_sampling_exponential and
+        calc_cross_entropy_exponential_proposal.
 
         Examples
         --------
@@ -1099,6 +1142,8 @@ class DiagnosticCoverageModel(ForwardModel):
         Equation: Raw rate is sum(strata.values()); required coverage = 1-target/raw_rate. The
         exact real-valued trial threshold is ln(1-confidence)/ln(coverage), rounded upward for
         injections. Stratum share = stratum_rate/raw_rate; allocation = ``injections*share``.
+        The rule of three divides three by the allowed miss fraction. It approximates the trial
+        count at about ninety-five percent confidence regardless of the requested confidence.
 
         Assumptions: Independent representative injection trials and proportional stratum
         allocation.
@@ -1108,7 +1153,10 @@ class DiagnosticCoverageModel(ForwardModel):
 
         References
         ----------
-        Derivation: Residual faults are the raw rate times the missed fraction. For independent representative injections, observing no misses has probability coverage^n. Inverting that probability gives the trial threshold. Proportional allocations are expected counts, not a rounded stratified test design.
+        Derivation: Residual faults are the raw rate times the missed fraction. For independent
+        representative injections, observing no misses has probability coverage^n. Inverting that
+        probability gives the trial threshold. Proportional allocations are expected counts, not a
+        rounded stratified test design.
 
         Examples
         --------
@@ -1169,7 +1217,9 @@ class ThrottledStageModel(ForwardModel):
 
         References
         ----------
-        Derivation: Fixed instruction work takes inversely proportional time as clock frequency changes when every relevant cycle scales with that clock. Constant-speed kinematics then converts the additional time into distance.
+        Derivation: Fixed instruction work takes inversely proportional time as clock frequency
+        changes when every relevant cycle scales with that clock. Constant-speed kinematics then
+        converts the additional time into distance.
 
         Examples
         --------

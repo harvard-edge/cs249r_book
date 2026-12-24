@@ -1,4 +1,7 @@
-"""Physical-machine scenarios for site limits."""
+"""Start with ``PackagingCellScenario`` to divide the space before a stop line between reaction,
+braking and reserve. The other cases size a fleet trial, choose a spring for latch contact and
+count the time lost to an aisle speed restriction.
+"""
 
 from __future__ import annotations
 from typing import Any, Optional
@@ -8,33 +11,27 @@ from ..base import BaseScenario
 
 
 class PackagingCellScenario(BaseScenario):
-    """A packaging cell's carriage that must stop before a fixed stop line.
+    """A packaging carriage must brake before a stop line.
 
-    The pre-brake delay is a chain of four allocations (event to usable frame,
-    transfer through admission, command delivery, brake onset); the stop is the
-    elementary constant-deceleration budget (``StoppingBudgetModel``) with the
-    allocated reserve held back from the clearance, so the speed ceiling is the
-    positive root of ``v tau + v^2/(2a) = clearance - reserve``. The supervisory
-    settings (force limiter, thermistor trip, stall timeout, bus overvoltage trip,
-    kinematic-check rate) are selected thresholds, not measured limits.
+    The carriage keeps moving while the camera, processor, bus and brake respond. The speed
+    ceiling reserves clearance beyond the stop, so a positive ``remaining`` alone does not prove
+    the reserve fits. Check ``result.spare`` after all allowances.
 
     Notes
     -----
-    Equation: Stopping uses ``v*delay+v**2/(2*deceleration)`` with reserved clearance; energy
-    uses ``mass*speed**2/2``.
+    Equation: speed times delay plus speed squared divided by twice the deceleration must fit
+    within clearance less reserve.
 
     Assumptions: Delay components add serially and braking deceleration is constant and
     positive.
 
-    Excludes: Measured actuator dynamics, traction variation, threshold validation, and a
-    safety certification.
+    Excludes: Measured actuator dynamics, traction variation, threshold validation, and a safety
+    certification.
 
     References
     ----------
-    Derivation: the scenario composes
-    ``mlsysim.physics.robotics.actuation.calc_kinetic_energy``,
-    ``mlsysim.solvers.StoppingBudgetModel``. Their contracts supply the underlying
-    equations; property equations show the remaining unit conversions and accounting.
+    Derivation: ``StoppingBudgetModel`` computes stopping distance in meters and speed ceiling
+    in m/s.
 
     Examples
     --------
@@ -48,26 +45,26 @@ class PackagingCellScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     mass: Quantity  # total moving mass, including the load
-    speed: Quantity
-    clearance: Quantity  # to the fixed stop line
+    speed: Quantity  # approach speed in m/s
+    clearance: Quantity  # distance to the stop line
     reserve: Quantity  # allocated uncertainty and clearance reserve
     deceleration: Quantity  # braking lower bound after the delay
     exposure: Quantity  # event to usable frame
     processing: Quantity  # transfer, inference, scheduling, and admission
     bus: Quantity  # admitted command to brake-driver delivery
     onset: Quantity  # delivery to full assumed deceleration
-    check_rate: Optional[Quantity] = None
-    force_limit: Optional[Quantity] = None
-    temperature_trip: Optional[Quantity] = None
-    stall_timeout: Optional[Quantity] = None
-    bus_trip: Optional[Quantity] = None
+    check_rate: Optional[Quantity] = None  # checks per second
+    force_limit: Optional[Quantity] = None  # force threshold (N)
+    temperature_trip: Optional[Quantity] = None  # temperature cutoff (degrees Celsius)
+    stall_timeout: Optional[Quantity] = None  # allowed stall duration (ms)
+    bus_trip: Optional[Quantity] = None  # overvoltage threshold (V)
 
     @property
     def delay(self) -> Quantity:
         """Total allocated pre-brake latency in milliseconds, summing exposure, processing, bus,
         and onset.
 
-        Equation: ``(exposure + processing + bus + onset).to('ms')``.
+        Equation: exposure plus processing, bus and brake onset times.
         """
         return (self.exposure + self.processing + self.bus + self.onset).to("ms")
 
@@ -75,17 +72,16 @@ class PackagingCellScenario(BaseScenario):
     def stop_budget(self) -> Quantity:
         """Usable stopping clearance after physical reserve, in millimeters.
 
-        Equation: ``(clearance - reserve).to('mm')``.
+        Equation: clearance minus reserve.
         """
         return (self.clearance - self.reserve).to("mm")
 
     @property
     def result(self):
-        """Return the typed accounting result from ``StoppingBudgetModel`` using this scenario's
-        declared inputs; units and exclusions follow that solver contract.
+        """Stopping distance in meters and speed ceiling in m/s.
 
-        Equation: ``StoppingBudgetModel().solve(speed, delay, deceleration, clearance,
-        physical_margin=reserve)``.
+        Equation: speed times delay plus speed squared divided by twice the deceleration must
+        fit within clearance less reserve.
         """
         from ...solvers import StoppingBudgetModel
 
@@ -95,27 +91,25 @@ class PackagingCellScenario(BaseScenario):
 
     @property
     def remaining(self) -> Quantity:
-        """Millimeters between the modeled stopping position and stop line, including the reserved
-        margin.
+        """Distance to the line in mm before deducting the reserve.
 
-        Equation: ``(clearance - result.stop_distance).to('mm')``.
+        Equation: clearance minus delay and braking travel.
         """
         return (self.clearance - self.result.stop_distance).to("mm")
 
     @property
     def deficit(self) -> Quantity:
-        """Modeled stopping distance minus clearance in millimeters; negative values mean spare
-        clearance.
+        """Travel beyond the line in mm, negative for a stop short of the line.
 
-        Equation: ``(result.stop_distance - clearance).to('mm')``.
+        Equation: delay and braking travel minus clearance.
         """
         return (self.result.stop_distance - self.clearance).to("mm")
 
     @property
     def kinetic_energy(self) -> Quantity:
-        """Carriage kinetic energy in joules via the shared mass-and-speed equation.
+        """Kinetic energy of the loaded carriage in joules.
 
-        Equation: ``calc_kinetic_energy(mass, speed).to('J')``.
+        Equation: half the moving mass times speed squared.
         """
         from ....physics.robotics.actuation import calc_kinetic_energy
 
@@ -123,10 +117,10 @@ class PackagingCellScenario(BaseScenario):
 
     @property
     def root_terms(self):
-        """Speed-root operands ``a*tau``, ``2*a*d``, and their combined square root in consistent
-        SI units.
+        """Speed ceiling terms in m/s, m²/s² and m/s, respectively.
 
-        Equation: ``(a_tau, two_a_d, ((a_tau ** 2 + two_a_d) ** 0.5).to('m/s'))``.
+        Equation: for deceleration a, delay t and usable distance d, return a t, twice a d and
+        the square root of their sum after squaring a t.
         """
         a_tau = (self.deceleration * self.delay).to("m/s")
         two_a_d = (2 * self.deceleration * self.stop_budget).to("m**2/s**2")
@@ -134,24 +128,26 @@ class PackagingCellScenario(BaseScenario):
 
 
 class ShieldCoverageBillScenario(BaseScenario):
-    """A fleet's zero-event proposal log and a shield's tested coverage against a hazard target.
+    """A fleet logs no hazardous proposals during a trial.
+
+    Longer operation tightens the upper bound on how often a dangerous action is proposed.
+    Better screening reduces the fraction that gets through. Neither helps when a common fault
+    defeats both systems. ``result`` gives the exposure and shield tests needed for the target
+    rate.
 
     Notes
     -----
-    Equation: The result property delegates to the named solver documented below; it
-    converts declared scenario units before passing the inputs.
+    Equation: residual rate equals proposal rate times missed fraction plus common-cause rate.
 
-    Assumptions: Zero-event exposure and tested shield coverage use the declared statistical
-    model and common-cause rate.
+    Assumptions: Hazardous proposals arrive at a constant Poisson rate. Common failures
+    bypass the shield.
 
-    Excludes: Certification of a hazard target or evidence that the optional
-    hazardous_proposals field was incorporated into solve.
+    Excludes: Trials with hazardous proposals. The solver ignores ``hazardous_proposals``.
 
     References
     ----------
-    Derivation: the scenario composes ``mlsysim.solvers.ShieldCoverageBillModel``. Their
-    contracts supply the underlying equations; property equations show the remaining unit
-    conversions and accounting.
+    Derivation: ``ShieldCoverageBillModel`` computes fleet exposure in hours and required shield
+    trials.
 
     Examples
     --------
@@ -164,22 +160,21 @@ class ShieldCoverageBillScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    fleet_units: int
-    cycle_days: Quantity
+    fleet_units: int  # machines under observation
+    cycle_days: Quantity  # observation period in days
     hours_per_day: Quantity  # operating hours per unit per calendar day
     coverage: float  # class-specific interception coverage
     common_cause_rate: Quantity  # hardware and common-cause residual, per hour
     target_rate: Quantity  # system hazard target, per hour
-    confidence: float
-    hazardous_proposals: int = 0
+    confidence: float  # confidence level as a fraction
+    hazardous_proposals: int = 0  # metadata only, the calculation assumes no events
 
     @property
     def result(self):
-        """Return the typed accounting result from ``ShieldCoverageBillModel`` using this
-        scenario's declared inputs; units and exclusions follow that solver contract.
+        """Fleet exposure in hours and required shield trials.
 
-        Equation: ``ShieldCoverageBillModel().solve(fleet_units, cycle_days, hours_per_day,
-        coverage, common_cause_rate, target_rate, confidence)``.
+        Equation: residual rate equals proposal rate times missed fraction plus common-cause
+        rate.
         """
         from ...solvers import ShieldCoverageBillModel
 
@@ -195,36 +190,28 @@ class ShieldCoverageBillScenario(BaseScenario):
 
 
 class LatchSeriesSpringScenario(BaseScenario):
-    """A series spring sized so ``machine``'s arm stays under ``site``'s declared latch floor.
+    """An arm presses a latch through a spring.
 
-    The arm's stop is held to what the guarded approach on the rigid plate needs
-    (``calc_latch_contact_stopping_profile``); at the fast approach the series
-    stiffness must keep tripwire force plus driven stroke under the floor
-    (``calc_passive_compliance_stiffness_bound``), and the spring element is the
-    stiffness that gives it in series with the plate. Coasting peaks price the
-    case where the response cuts torque at the tripwire instead
-    (``calc_coasting_contact_peak_force``).
+    A softer spring lets the arm travel farther before force reaches the limit. The spring needs
+    room to compress, and a driven arm can keep adding energy after a coasting arm would have
+    stopped. Read ``spring_stiffness_max`` for the stiffest added spring that fits the force
+    budget.
 
     Notes
     -----
-    Equation: The stopping and compliance helpers bound driven stroke and effective
-    stiffness; complementary series stiffness determines the added spring.
+    Equation: the reciprocal of combined stiffness is the sum of the reciprocal latch and spring
+    stiffnesses.
 
-    Assumptions: The declared latch force budget, tripwire force, response delay, and
-    effective arm mass describe one contact model.
+    Assumptions: The declared latch force budget, tripwire force, response delay, and effective
+    arm mass describe one contact model.
 
-    Excludes: Nonlinear material response, damping uncertainty, contact geometry variation,
-    and certified human-contact safety.
+    Excludes: Nonlinear material response, damping uncertainty, contact geometry variation, and
+    certified human-contact safety.
 
     References
     ----------
-    Derivation: the scenario composes
-    ``mlsysim.physics.robotics.actuation.calc_coasting_contact_peak_force``,
-    ``mlsysim.physics.robotics.actuation.calc_passive_compliance_stiffness_bound``,
-    ``mlsysim.physics.robotics.learning.calc_complementary_series_stiffness``,
-    ``mlsysim.physics.robotics.stopping.calc_latch_contact_stopping_profile``. Their
-    contracts supply the underlying equations; property equations show the remaining unit
-    conversions and accounting.
+    Derivation: ``spring_stiffness_max`` follows from adding spring deflections under a common
+    force.
 
     Examples
     --------
@@ -239,7 +226,7 @@ class LatchSeriesSpringScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario (latch stiffness, floor, tripwire, speeds)
     machine: Any  # EmbodiedMobileManipulator (arm effective contact mass)
-    preload: Quantity = Q_(0.0, "N")
+    preload: Quantity = Q_(0.0, "N")  # initial spring force (N)
 
     def _profile(self, speed: Quantity, stiffness: Optional[Quantity] = None):
         from ....physics.robotics.stopping import calc_latch_contact_stopping_profile
@@ -252,7 +239,7 @@ class LatchSeriesSpringScenario(BaseScenario):
     def arm_deceleration(self) -> Quantity:
         """Required arm deceleration in m/s² for the guarded rigid-plate latch approach.
 
-        Equation: ``_profile(site.v_latch_approach)['a_arm_needed'].to('m/s**2')``.
+        Equation: guarded speed squared divided by twice the stroke left after response.
         """
         return self._profile(self.site.v_latch_approach)["a_arm_needed"].to("m/s**2")
 
@@ -260,7 +247,7 @@ class LatchSeriesSpringScenario(BaseScenario):
     def arm_deceleration_rigid_fast(self) -> Quantity:
         """Required arm deceleration in m/s² for the faster rigid-plate approach.
 
-        Equation: ``_profile(site.v_latch_high)['a_arm_needed'].to('m/s**2')``.
+        Equation: fast speed squared divided by twice the stroke left after response.
         """
         return self._profile(self.site.v_latch_high)["a_arm_needed"].to("m/s**2")
 
@@ -276,7 +263,8 @@ class LatchSeriesSpringScenario(BaseScenario):
     def driven_stroke(self) -> Quantity:
         """Post-tripwire driven stroke in millimeters from the passive-compliance bound.
 
-        Equation: ``_bound()[1].to('mm')``.
+        Equation: fast speed times response delay plus fast speed squared divided by twice the
+        guarded deceleration.
         """
         return self._bound()[1].to("mm")
 
@@ -284,7 +272,7 @@ class LatchSeriesSpringScenario(BaseScenario):
     def series_stiffness_max(self) -> Quantity:
         """Maximum effective series stiffness in N/m under the declared force budget.
 
-        Equation: ``_bound()[0].to('N/m')``.
+        Equation: force limit minus trip force, divided by driven stroke.
         """
         return self._bound()[0].to("N/m")
 
@@ -293,8 +281,8 @@ class LatchSeriesSpringScenario(BaseScenario):
         """Maximum added spring stiffness in N/m that realizes the effective series bound with the
         latch plate.
 
-        Equation: ``calc_complementary_series_stiffness(series_stiffness_max,
-        site.k_latch).to('N/m')``.
+        Equation: invert the difference between maximum combined compliance and latch
+        compliance.
         """
         from ....physics.robotics.learning import calc_complementary_series_stiffness
 
@@ -305,7 +293,7 @@ class LatchSeriesSpringScenario(BaseScenario):
         """Spring deflection in millimeters at the declared force ceiling after subtracting
         preload.
 
-        Equation: ``((site.f_latch_limit - preload) / spring_stiffness_max).to('mm')``.
+        Equation: force limit minus preload, divided by spring stiffness.
         """
         return ((self.site.f_latch_limit - self.preload) / self.spring_stiffness_max).to("mm")
 
@@ -313,8 +301,8 @@ class LatchSeriesSpringScenario(BaseScenario):
         """Peak coasting contact force in newtons from speed, effective arm mass, stiffness, and
         tripwire force.
 
-        Equation: ``calc_coasting_contact_peak_force(speed, machine.arm_effective_contact_mass,
-        stiffness, site.f_latch_tripwire).to('N')``.
+        Equation: take the square root of trip force squared plus effective mass times stiffness
+        times speed squared.
         """
         from ....physics.robotics.actuation import calc_coasting_contact_peak_force
 
@@ -326,7 +314,7 @@ class LatchSeriesSpringScenario(BaseScenario):
     def coasting_rigid_guarded(self) -> Quantity:
         """Peak coasting force in newtons for the guarded approach against the rigid plate.
 
-        Equation: ``coasting_peak(site.k_latch, site.v_latch_approach)``.
+        Equation: use guarded speed and latch stiffness in the coasting force relation.
         """
         return self.coasting_peak(self.site.k_latch, self.site.v_latch_approach)
 
@@ -334,7 +322,7 @@ class LatchSeriesSpringScenario(BaseScenario):
     def coasting_rigid_fast(self) -> Quantity:
         """Peak coasting force in newtons for the fast approach against the rigid plate.
 
-        Equation: ``coasting_peak(site.k_latch, site.v_latch_high)``.
+        Equation: use fast speed and latch stiffness in the coasting force relation.
         """
         return self.coasting_peak(self.site.k_latch, self.site.v_latch_high)
 
@@ -343,26 +331,32 @@ class LatchSeriesSpringScenario(BaseScenario):
         """Peak coasting force in newtons for the fast approach with the bounded effective
         stiffness.
 
-        Equation: ``coasting_peak(series_stiffness_max, site.v_latch_high)``.
+        Equation: use fast speed and the combined stiffness limit in the coasting force
+        relation.
         """
         return self.coasting_peak(self.series_stiffness_max, self.site.v_latch_high)
 
     @property
     def spring_fast_profile(self):
-        """Stopping profile at fast approach using the bounded effective series stiffness.
+        """Fast approach with the spring, including required deceleration in m/s².
 
-        Equation: ``_profile(site.v_latch_high, series_stiffness_max)``.
+        Equation: compute the fast stop with the combined stiffness limit in place of latch
+        stiffness.
         """
         return self._profile(self.site.v_latch_high, self.series_stiffness_max)
 
 
 class RestrictedTransitScenario(BaseScenario):
-    """``site``'s aisle leg at ``restricted_speed`` against its normal aisle speed.
+    """A robot crosses the same aisle under a lower speed limit.
+
+    The time cost depends on the reciprocal of speed. The fractional increase in travel time
+    therefore exceeds the fractional speed cut. ``leg_time_added`` gives the extra time per
+    trip.
 
     Notes
     -----
-    Equation: Traversal time is aisle_length/speed; differences compare restricted and
-    normal constant-speed traversal.
+    Equation: multiply aisle length by the difference between the reciprocals of the restricted
+    and normal speeds.
 
     Assumptions: Both speeds are positive and the same aisle length is used for both cases.
 
@@ -370,9 +364,7 @@ class RestrictedTransitScenario(BaseScenario):
 
     References
     ----------
-    Derivation: Traversal time is aisle_length/speed; differences compare restricted and
-    normal constant-speed traversal. This is declared scenario accounting rather than a
-    fitted empirical law.
+    Derivation: ``leg_time_added`` follows from constant-speed travel over equal distances.
 
     Examples
     --------
@@ -386,13 +378,13 @@ class RestrictedTransitScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario (aisle speed, aisle length)
-    restricted_speed: Quantity
+    restricted_speed: Quantity  # reduced travel speed (m/s)
 
     @property
     def speed_cut(self) -> float:
         """Fractional speed reduction relative to normal aisle speed.
 
-        Equation: ``float((1 - restricted_speed / site.v_aisle).to('').magnitude)``.
+        Equation: speed reduction / normal speed.
         """
         return float((1 - self.restricted_speed / self.site.v_aisle).to("").magnitude)
 
@@ -400,7 +392,7 @@ class RestrictedTransitScenario(BaseScenario):
     def leg_time_nominal(self) -> Quantity:
         """Constant-speed aisle traversal duration in seconds at the normal speed.
 
-        Equation: ``(site.aisle_length / site.v_aisle).to('s')``.
+        Equation: aisle length / normal speed.
         """
         return (self.site.aisle_length / self.site.v_aisle).to("s")
 
@@ -408,7 +400,7 @@ class RestrictedTransitScenario(BaseScenario):
     def leg_time_restricted(self) -> Quantity:
         """Constant-speed aisle traversal duration in seconds at the restricted speed.
 
-        Equation: ``(site.aisle_length / restricted_speed).to('s')``.
+        Equation: aisle length / restricted speed.
         """
         return (self.site.aisle_length / self.restricted_speed).to("s")
 
@@ -416,7 +408,7 @@ class RestrictedTransitScenario(BaseScenario):
     def leg_time_added(self) -> Quantity:
         """Restricted minus normal traversal duration, in seconds.
 
-        Equation: ``(leg_time_restricted - leg_time_nominal).to('s')``.
+        Equation: restricted time minus normal time.
         """
         return (self.leg_time_restricted - self.leg_time_nominal).to("s")
 
@@ -424,6 +416,6 @@ class RestrictedTransitScenario(BaseScenario):
     def time_increase(self) -> float:
         """Additional traversal duration divided by nominal duration, dimensionless.
 
-        Equation: ``float((leg_time_added / leg_time_nominal).to('').magnitude)``.
+        Equation: added time / normal time.
         """
         return float((self.leg_time_added / self.leg_time_nominal).to("").magnitude)

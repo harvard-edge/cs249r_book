@@ -1,4 +1,11 @@
-"""Network topology, transfer costs, and collective communication.
+"""How data movement limits training and remote inference.
+
+Start with ``TransferScenario`` for the time to move a payload. ``AlphaBetaScenario`` adds the wait
+before the first byte moves. The network scenarios follow packets through switches, shared ports
+and congested buffers.
+
+Training scenarios compare ways to combine gradients, route tokens and hide transfers behind
+computation. The last scenarios test whether a remote link can meet a deadline or carry raw video.
 
 Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 """
@@ -14,29 +21,25 @@ from .base import BaseScenario
 
 
 class TransferScenario(BaseScenario):
-    """``copies`` of one ``payload`` moved at once over each named link tier.
+    """A job must move the same data over a choice of links.
 
-    Optional (added 2026-10-20): ``egress_rate`` prices the bytes leaving a
-    provider's network, ``compute_price`` converts that fee into accelerator
-    hours, and ``job_time`` is the computation the move would serve, so a
-    transfer can be set against the job it feeds (data gravity).
+    Read ``result`` to compare transfer times. A faster link frees the job sooner, but the egress
+    bill stays the same because the provider charges by the byte.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.transfer_time``,
-    ``mlsysim.solvers.TransferLadderModel``.
+    Equation: ``TransferLadderModel`` computes transfer times in milliseconds by link. Divide the
+    bytes in all copies by each link's bandwidth.
 
-    Assumptions: Payload copies are identical; each named link is priced at its supplied
-    constant bandwidth. Optional prices must be populated before cost properties are used.
+    Assumptions: Payload copies are identical. Each named link sustains its rated bandwidth.
+    Optional prices must be populated before cost properties are used.
 
-    Excludes: Protocol framing, connection setup, contention, and volume discounts are
-    absent.
+    Excludes: Protocol framing, connection setup, contention, and volume discounts.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.transfer_time``, ``mlsysim.solvers.TransferLadderModel``.
-    The methods below identify any additional arithmetic.
+    Implementation reference: ``mlsysim.physics.transfer_time``,
+    ``mlsysim.solvers.TransferLadderModel``.
 
     Examples
     --------
@@ -49,23 +52,24 @@ class TransferScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     payload: Quantity
-    links: Dict[str, Quantity]
+    links: Dict[str, Quantity]  # bandwidth by link
     copies: int = 1
     egress_rate: Optional[Quantity] = None  # USD per byte moved out
     compute_price: Optional[Quantity] = None  # USD per accelerator-hour
-    job_time: Optional[Quantity] = None
+    job_time: Optional[Quantity] = None  # compute duration for comparison with the transfer
 
     @property
     def total_bytes(self) -> Quantity:
-        """Total payload counted across every copy. Equation: ``copies * payload``. Units: the
-        payload's byte unit; protocol headers are excluded.
+        """Total payload counted across every copy (the payload's byte unit).
+
+        Equation: ``copies * payload``.
         """
         return self.copies * self.payload
 
     def transfer_time(self, link: str) -> Quantity:
-        """Bandwidth-only duration for the named link. Equation: ``transfer_time(total_bytes,
-        links[link])`` in ``mlsysim.physics.quantities``. Units: time; startup and contention
-        are excluded.
+        """Transfer time in seconds on the selected link.
+
+        Equation: Total bytes divided by link bandwidth.
         """
         from ...physics import transfer_time
 
@@ -73,24 +77,25 @@ class TransferScenario(BaseScenario):
 
     @property
     def egress_cost(self) -> Quantity:
-        """Fee for moving every counted byte out of the provider. Equation: ``total_bytes *
-        egress_rate``. Units: USD; the optional rate must be supplied.
+        """Fee for moving every counted byte out of the provider (USD).
+
+        Equation: ``total_bytes * egress_rate``.
         """
         return (self.total_bytes * self.egress_rate).to("dollar")
 
     @property
     def egress_compute_hours(self) -> Quantity:
-        """Compute time purchasable for the same egress fee. Equation: ``egress_cost /
-        compute_price``. Units: accelerator-hours, requiring a positive hourly price.
+        """Accelerator-hours that the transfer fee could buy.
+
+        Equation: ``egress_cost / compute_price``.
         """
         return (self.egress_cost / self.compute_price).to("hour")
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TransferLadderModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Transfer times in milliseconds by link.
+
+        Equation: Divide the bytes in all copies by each link's bandwidth.
         """
         from ..solvers import TransferLadderModel
 
@@ -98,24 +103,24 @@ class TransferScenario(BaseScenario):
 
 
 class TensorParallelScenario(BaseScenario):
-    """The activation AllReduces of one tensor-parallel step of ``workload``.
+    """Several devices split the arithmetic inside each layer.
+
+    Workers have to combine partial answers before continuing. Read ``result`` for the time these
+    exchanges add. Longer sequences enlarge every exchange even when the weights stay the same.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.TensorParallelCommModel``.
+    Equation: ``TensorParallelCommModel`` computes bytes per device and communication time in
+    milliseconds per step. Multiply activation bytes by the ring traffic factor and exchanges per
+    step, then divide by bandwidth.
 
-    Assumptions: The stated fields are inputs to
-    ``mlsysim.solvers.TensorParallelCommModel``; its documented validity regime, units, and
-    modeling choices apply unchanged.
+    Assumptions: Half-precision activations and equal exchanges across layers.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.TensorParallelCommModel``.
+    Excludes: Overlap and startup delays.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.TensorParallelCommModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.TensorParallelCommModel``.
 
     Examples
     --------
@@ -128,11 +133,11 @@ class TensorParallelScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    tp_size: int
-    microbatch: int
+    tp_size: int  # devices sharing a layer
+    microbatch: int  # sequences per microbatch
     link_bandwidth: Quantity
     compute_time: Quantity  # stated compute per step, not derived
-    # Optional (added 2026-10-20): tokens per sequence (default: the model's
+    # Tokens per sequence (default: the model's
     # context length) and AllReduces per layer per step (default: two forward,
     # two backward, as in Shoeybi et al. 2019).
     seq_len: Optional[int] = None
@@ -140,10 +145,10 @@ class TensorParallelScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.TensorParallelCommModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Bytes per device and communication time in milliseconds per step.
+
+        Equation: Multiply activation bytes by the ring traffic factor and exchanges per step, then
+        divide by bandwidth.
         """
         from ..solvers import TensorParallelCommModel
 
@@ -159,23 +164,23 @@ class TensorParallelScenario(BaseScenario):
 
 
 class GradientSyncScenario(BaseScenario):
-    """A data-parallel step of ``workload``: compute, then a ring AllReduce over each link.
+    """Training workers combine gradients after each local step.
+
+    Faster arithmetic shortens only the local part. Compare step times in ``result`` across links.
+    Sending the same bits faster need not save energy when each bit costs the same.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.GradientSyncModel``.
+    Equation: ``GradientSyncModel`` computes step times in seconds by link and optional energy in
+    joules. Add gradient transfer time to local compute time after speedup.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.GradientSyncModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Ring traffic scales with the full gradient size.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.GradientSyncModel``.
+    Excludes: Overlap and link idle power.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.GradientSyncModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.GradientSyncModel``.
 
     Examples
     --------
@@ -189,7 +194,7 @@ class GradientSyncScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
     precision: str = "fp16"
-    links: Dict[str, Quantity]
+    links: Dict[str, Quantity]  # bandwidth by link
     compute_time: Quantity  # stated local compute per step, not derived
     energy_per_bit: Optional[Quantity] = None
     steps: int = 1
@@ -197,10 +202,9 @@ class GradientSyncScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.GradientSyncModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Step times in seconds by link and optional energy in joules.
+
+        Equation: Add gradient transfer time to local compute time after speedup.
         """
         from ..solvers import GradientSyncModel
 
@@ -216,24 +220,23 @@ class GradientSyncScenario(BaseScenario):
 
 
 class DataParallelIntensityScenario(BaseScenario):
-    """Communication intensity of one data-parallel worker of ``workload``.
+    """A worker processes local sequences before sharing gradients.
+
+    More local tokens buy more arithmetic per byte sent. Read ``result`` for the network demand per
+    operation at peak speed. A faster processor can put more pressure on the same link.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.CommunicationIntensityModel``.
+    Equation: ``CommunicationIntensityModel`` computes demand and capacity in bytes per operation.
+    Compare gradient bytes / training operations with link rate / peak compute rate.
 
-    Assumptions: The stated fields are inputs to
-    ``mlsysim.solvers.CommunicationIntensityModel``; its documented validity regime, units,
-    and modeling choices apply unchanged.
+    Assumptions: Each sequence fills the context window.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.CommunicationIntensityModel``.
+    Excludes: Startup and reductions in sustained compute rate.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.CommunicationIntensityModel``. The methods below identify
-    any additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.CommunicationIntensityModel``.
 
     Examples
     --------
@@ -252,10 +255,9 @@ class DataParallelIntensityScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.CommunicationIntensityModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Demand and capacity in bytes per operation.
+
+        Equation: Compare gradient bytes / training operations with link rate / peak compute rate.
         """
         from ..solvers import CommunicationIntensityModel
 
@@ -265,23 +267,23 @@ class DataParallelIntensityScenario(BaseScenario):
 
 
 class AlphaBetaScenario(BaseScenario):
-    """Named messages on named paths, each path an ``alpha`` startup and a ``beta`` bandwidth.
+    """A sender chooses a path for short messages and long transfers.
+
+    A link with a high data rate can still start slowly. Read ``result`` for the size where time on
+    the wire matches startup on each path. Below it, reducing startup helps most.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.AlphaBetaModel``.
+    Equation: ``AlphaBetaModel`` computes message durations in seconds and crossover sizes in bytes.
+    Add startup delay to message bytes divided by path bandwidth.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.AlphaBetaModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Each message pays one startup.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.AlphaBetaModel``.
+    Excludes: Queueing and concurrent sends.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.AlphaBetaModel``. The methods below identify any additional
-    arithmetic.
+    Implementation reference: ``mlsysim.solvers.AlphaBetaModel``.
 
     Examples
     --------
@@ -293,16 +295,15 @@ class AlphaBetaScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    alphas: Dict[str, Quantity]
+    alphas: Dict[str, Quantity]  # startup delay by path
     bandwidths: Dict[str, Quantity]
-    messages: Dict[str, Quantity]
+    messages: Dict[str, Quantity]  # payload size by message
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.AlphaBetaModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Message durations in seconds and crossover sizes in bytes.
+
+        Equation: Add startup delay to message bytes divided by path bandwidth.
         """
         from ..solvers import AlphaBetaModel
 
@@ -310,24 +311,24 @@ class AlphaBetaScenario(BaseScenario):
 
 
 class LinkBuildoutScenario(BaseScenario):
-    """``links_per_device`` links per accelerator of ``fleet``, each with a price and a module
-    power.
+    """A cluster needs link modules for every accelerator.
+
+    More ports per device increase both the purchase bill and the power draw. Read ``total_power``
+    for the ongoing load. An idle fleet still has the same installed module count.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Multiply links per device by fleet size, then by watts or price per link.
 
     Assumptions: Every counted link receives the same unit cost and module-power value;
     links-per-device already handles any shared ownership convention.
 
-    Excludes: Switch chassis, cooling, installation, and network utilization are absent.
+    Excludes: Switch chassis, cooling, installation, and network utilization.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Count installed modules across all devices before adding their individual prices and
+    power ratings.
 
     Examples
     --------
@@ -346,45 +347,46 @@ class LinkBuildoutScenario(BaseScenario):
 
     @property
     def n_links(self) -> int:
-        """Total link count across the fleet. Equation: ``links_per_device *
-        fleet.total_accelerators``. Units: links; shared-link accounting must already be
-        reflected in the per-device input.
+        """Total link count across the fleet (links).
+
+        Equation: ``links_per_device * fleet.total_accelerators``.
         """
         return self.links_per_device * self.fleet.total_accelerators
 
     @property
     def total_cost(self) -> Quantity:
-        """Purchase cost of all counted link modules. Equation: ``n_links * cost_per_link``. Units:
-        the input currency; switches and installation are excluded unless priced into each link.
+        """Purchase cost of all counted link modules (the input currency).
+
+        Equation: ``n_links * cost_per_link``.
         """
         return self.n_links * self.cost_per_link
 
     @property
     def total_power(self) -> Quantity:
-        """Rated power of all counted link modules. Equation: ``n_links * power_per_link``. Units:
-        kW; switching equipment power is excluded.
+        """Rated power of all counted link modules (kW).
+
+        Equation: ``n_links * power_per_link``.
         """
         return (self.n_links * self.power_per_link).to("kW")
 
 
 class BandwidthDelayScenario(BaseScenario):
-    """Data a link carries during ``delay``: line rate times delay (for example, a Go-Back-N
-    resend window).
+    """A sender keeps transmitting while it waits for feedback.
+
+    The data already on the wire occupies part of its sending window. Read ``product`` for the bytes
+    in flight. A faster link needs a larger window at the same delay.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Bytes in flight = link rate times delay.
 
-    Assumptions: A link transmits continuously at the stated line rate during a fixed delay.
+    Assumptions: A link transmits continuously at the stated line rate during a constant delay.
 
-    Excludes: Actual buffer occupancy, packet headers, and loss behavior are absent.
+    Excludes: Actual buffer occupancy, packet headers, and loss behavior.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Each second of delay keeps another second of transmitted data in flight.
 
     Examples
     --------
@@ -397,36 +399,35 @@ class BandwidthDelayScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     link_bandwidth: Quantity
-    delay: Quantity
+    delay: Quantity  # time over which data stays in flight
 
     @property
     def product(self) -> Quantity:
-        """Bytes transmitted at line rate during the stated delay. Equation: ``link_bandwidth *
-        delay``. Units: decimal KB; this is a bandwidth-delay product, not a measured queue
-        occupancy.
+        """Bytes transmitted at line rate during the stated delay (decimal KB).
+
+        Equation: ``link_bandwidth * delay``.
         """
         return (self.link_bandwidth * self.delay).to("KB")
 
 
 class OversubscriptionScenario(BaseScenario):
-    """A ring AllReduce whose edges all cross the bisection of ``fleet``, at 1:1 and at
-    ``oversubscription_ratio``.
+    """A cluster has fewer links between its halves than its edge ports could feed.
+
+    The narrower cut stretches the communication part of training. Read ``result`` for the
+    throughput penalty. The penalty depends on how much of the original step used the network.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.BisectionModel``.
+    Equation: ``BisectionModel`` computes crossing times in seconds and fractional throughput loss.
+    Divide crossing bytes by cut bandwidth and stretch only the communication share of the step.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.BisectionModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Half the fleet sends across the cut at the modeled rate.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.BisectionModel``.
+    Excludes: Traffic placement and overlap with arithmetic.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.BisectionModel``. The methods below identify any additional
-    arithmetic.
+    Implementation reference: ``mlsysim.solvers.BisectionModel``.
 
     Examples
     --------
@@ -442,15 +443,15 @@ class OversubscriptionScenario(BaseScenario):
     link_bandwidth: Quantity
     oversubscription_ratio: float
     payload_per_device: Quantity
-    communication_fraction: float
+    communication_fraction: float  # share of original step time spent communicating
     cluster_cost: Quantity
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.BisectionModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Crossing times in seconds and fractional throughput loss.
+
+        Equation: Divide crossing bytes by cut bandwidth and stretch only the communication share of
+        the step.
         """
         from ..solvers import BisectionModel
 
@@ -465,25 +466,27 @@ class OversubscriptionScenario(BaseScenario):
 
 
 class FatTreeScenario(BaseScenario):
-    """A non-blocking fat-tree of radix-``radix`` switches (Al-Fares et al. 2008).
+    """A cluster connects hosts through tiers of switches.
+
+    Ports used to reach the next tier cannot also attach hosts. Compare ``hosts`` with ``switches``.
+    Adding a tier multiplies host capacity but also requires switches far from the hosts.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.communication.calc_fat_tree_hosts``,
-    ``mlsysim.physics.communication.calc_fat_tree_switches``.
+    Equation: With h equal to half the port count, host capacity is twice h raised to the tier
+    count.
 
-    Assumptions: The topology is a fully populated nonblocking fat-tree with an even radix,
-    as specified by the communication helpers.
+    Assumptions: The topology is a fully populated nonblocking fat-tree with an even radix, with
+    equal numbers of uplinks and downlinks below the top tier.
 
-    Excludes: Partial population, oversubscription, faults, and routing imbalance are
-    absent.
+    Excludes: Partial population, oversubscription, faults, and routing imbalance.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.communication.calc_fat_tree_hosts``,
-    ``mlsysim.physics.communication.calc_fat_tree_switches``. The methods below identify any
-    additional arithmetic.
+    A non-blocking fat-tree of radix-``radix`` switches (Al-Fares et al. 2008).
+
+    Implementation reference: ``mlsysim.physics.communication.calc_fat_tree_hosts``,
+    ``mlsysim.physics.communication.calc_fat_tree_switches``.
 
     Examples
     --------
@@ -495,21 +498,22 @@ class FatTreeScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    radix: int
+    radix: int  # ports per switch
 
     def hosts(self, tiers: int) -> int:
-        """Host count supported by a full nonblocking fat-tree at a chosen tier count. Equation:
-        ``mlsysim.physics.communication.calc_fat_tree_hosts(radix, tiers)``. Units: hosts;
-        topology restrictions come from the helper.
+        """Host count supported by a full nonblocking fat-tree at a chosen tier count (hosts).
+
+        Equation: With h ports per half switch and L tiers, capacity is twice h^L.
         """
         from ...physics.communication import calc_fat_tree_hosts
 
         return calc_fat_tree_hosts(self.radix, tiers)
 
     def switches(self, tiers: int) -> int:
-        """Switch count for the chosen full fat-tree. Equation:
-        ``mlsysim.physics.communication.calc_fat_tree_switches(radix, tiers)``. Units: switches;
-        partial population is excluded.
+        """Switch count for the chosen full fat-tree (switches).
+
+        Equation: With h ports per half switch and L tiers, multiply h^L by twice L minus one,
+        then divide by h.
         """
         from ...physics.communication import calc_fat_tree_switches
 
@@ -517,56 +521,58 @@ class FatTreeScenario(BaseScenario):
 
     @property
     def two_tier_hosts(self) -> int:
-        """Host count for the two-tier specialization. Equation: ``hosts(2)``. Units: hosts; uses
-        the same radix and nonblocking port allocation.
+        """Host count for the two-tier specialization (hosts).
+
+        Equation: ``hosts(2)``.
         """
         return self.hosts(2)
 
     @property
     def three_tier_hosts(self) -> int:
-        """Host count for the three-tier specialization. Equation: ``hosts(3)``. Units: hosts; uses
-        the same radix and nonblocking port allocation.
+        """Host count for the three-tier specialization (hosts).
+
+        Equation: ``hosts(3)``.
         """
         return self.hosts(3)
 
     @property
     def three_tier_switches(self) -> int:
-        """Switch count for the three-tier specialization. Equation: ``switches(3)``. Units:
-        switches; all topology levels are populated.
+        """Switch count for the three-tier specialization (switches).
+
+        Equation: ``switches(3)``.
         """
         return self.switches(3)
 
     @property
     def pod_hosts(self) -> int:
-        """Hosts in one standard fat-tree pod. Equation: ``(radix // 2) ** 2``. Units: hosts; an
-        even switch radix is assumed.
+        """Hosts in one standard fat-tree pod.
+
+        Equation: ``(radix // 2) ** 2``.
         """
         return (self.radix // 2) ** 2
 
 
 class TorusScenario(BaseScenario):
-    """``n_endpoints`` as a cubic torus against a non-blocking fat-tree, at equal per-link
-    bandwidth.
+    """A cluster connects neighbors in a grid that wraps around at the edges.
+
+    Compare ``torus_bisection`` with ``fat_tree_bisection`` for traffic crossing the middle. The
+    torus cut grows like a face of the grid, while its population grows like the entire grid.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.communication.calc_torus_bisection_links``,
-    ``mlsysim.physics.communication.calc_torus_diameter``,
-    ``mlsysim.physics.communication.calc_fat_tree_path_switches``.
+    Equation: Cut bandwidth = links across the split times bandwidth per link.
 
-    Assumptions: Endpoints form a regular cubic torus and links have equal bandwidth; side
-    length is rounded for non-perfect powers.
+    Assumptions: Endpoints form a regular cubic torus and links have equal bandwidth. Side length is
+    rounded for non-perfect powers.
 
-    Excludes: The rounded geometry need not preserve endpoint count exactly; failures and
-    adaptive-routing congestion are absent.
+    Excludes: The rounded geometry need not preserve endpoint count exactly. Failures and
+    adaptive-routing congestion.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.communication.calc_torus_bisection_links``,
+    Implementation reference: ``mlsysim.physics.communication.calc_torus_bisection_links``,
     ``mlsysim.physics.communication.calc_torus_diameter``,
-    ``mlsysim.physics.communication.calc_fat_tree_path_switches``. The methods below
-    identify any additional arithmetic.
+    ``mlsysim.physics.communication.calc_fat_tree_path_switches``.
 
     Examples
     --------
@@ -585,17 +591,17 @@ class TorusScenario(BaseScenario):
 
     @property
     def side(self) -> int:
-        """Integer side length used for the cubic-torus approximation. Equation: round the
-        ``dims``-th root of ``n_endpoints``. Units: endpoints per side; non-perfect powers are
-        rounded rather than rejected.
+        """Integer side length used for the cubic-torus approximation (endpoints per side).
+
+        Equation: Round the ``dims``-th root of ``n_endpoints``.
         """
         return round(self.n_endpoints ** (1 / self.dims))
 
     @property
     def torus_cut_links(self) -> int:
-        """Link count crossing a minimum torus bisection. Equation:
-        ``mlsysim.physics.communication.calc_torus_bisection_links(side, dims)``. Units: links
-        under the regular-torus geometry.
+        """Link count crossing a minimum torus bisection (links under the regular-torus geometry).
+
+        Equation: Twice the number of endpoints on a face of the grid.
         """
         from ...physics.communication import calc_torus_bisection_links
 
@@ -603,30 +609,33 @@ class TorusScenario(BaseScenario):
 
     @property
     def fat_tree_cut_links(self) -> int:
-        """Links in the comparison's full-bandwidth half-fleet cut. Equation: ``n_endpoints // 2``.
-        Units: links; the comparison assumes one equal-rate endpoint link per endpoint.
+        """Links in the comparison's full-bandwidth half-fleet cut.
+
+        Equation: ``n_endpoints // 2``.
         """
         return self.n_endpoints // 2
 
     @property
     def torus_bisection(self) -> Quantity:
-        """Aggregate bandwidth of the torus cut. Equation: ``torus_cut_links * link_bandwidth``.
-        Units: bandwidth; contention and routing imbalance are excluded.
+        """Rate across the torus cut in link bandwidth units.
+
+        Equation: ``torus_cut_links * link_bandwidth``.
         """
         return self.torus_cut_links * self.link_bandwidth
 
     @property
     def fat_tree_bisection(self) -> Quantity:
-        """Aggregate bandwidth of the fat-tree comparison cut. Equation: ``fat_tree_cut_links *
-        link_bandwidth``. Units: bandwidth under the nonblocking assumption.
+        """Rate across the full fat-tree cut in link bandwidth units.
+
+        Equation: ``fat_tree_cut_links * link_bandwidth``.
         """
         return self.fat_tree_cut_links * self.link_bandwidth
 
     @property
     def torus_diameter(self) -> int:
-        """Longest minimum-hop path in the modeled regular torus. Equation:
-        ``mlsysim.physics.communication.calc_torus_diameter(side, dims)``. Units: hops; failed
-        links and adaptive detours are excluded.
+        """Longest minimum-hop path in the modeled regular torus (hops).
+
+        Equation: Multiply dimension count by half the side length rounded down.
         """
         from ...physics.communication import calc_torus_diameter
 
@@ -634,9 +643,9 @@ class TorusScenario(BaseScenario):
 
     @property
     def fat_tree_path_switches(self) -> int:
-        """Switch traversals on the comparison's full-height fat-tree path. Equation:
-        ``mlsysim.physics.communication.calc_fat_tree_path_switches(fat_tree_tiers)``. Units:
-        switches; not a latency measurement.
+        """Switch traversals on the comparison's full-height fat-tree path (switches).
+
+        Equation: Count each tier on both paths and count the shared top switch only once.
         """
         from ...physics.communication import calc_fat_tree_path_switches
 
@@ -644,22 +653,23 @@ class TorusScenario(BaseScenario):
 
 
 class HopPathScenario(BaseScenario):
-    """Named paths through ``hops`` identical switch traversals of ``hop_latency`` each.
+    """Packets follow routes through different numbers of switches.
+
+    Each extra switch adds delay even when the packet is tiny. Compare ``latencies`` for the
+    switching part alone. Equal hop counts tie here even if cable lengths differ.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.communication.calc_hop_latency``.
+    Equation: Route delay = switch count times delay per switch.
 
-    Assumptions: Every switch traversal contributes the same supplied latency, which adds
-    along the named path.
+    Assumptions: Every switch traversal contributes the same supplied latency, which adds along the
+    named path.
 
-    Excludes: Serialization, propagation, and queueing delay are absent.
+    Excludes: Serialization, propagation, and queueing delay.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.communication.calc_hop_latency``. The methods below
-    identify any additional arithmetic.
+    Implementation reference: ``mlsysim.physics.communication.calc_hop_latency``.
 
     Examples
     --------
@@ -676,9 +686,9 @@ class HopPathScenario(BaseScenario):
 
     @property
     def latencies(self) -> Dict[str, Quantity]:
-        """Switch-delay contribution of each named path. Equation:
-        ``mlsysim.physics.communication.calc_hop_latency(hop_count, hop_latency)``. Units: time;
-        serialization and queueing are excluded.
+        """Switch-delay contribution of each named path.
+
+        Equation: Multiply each path length in hops by the delay per hop.
         """
         from ...physics.communication import calc_hop_latency
 
@@ -686,23 +696,23 @@ class HopPathScenario(BaseScenario):
 
 
 class IncastScenario(BaseScenario):
-    """``n_senders`` at ``sender_bandwidth`` into one egress port with a ``buffer``.
+    """Many senders converge on a single output port.
+
+    The switch drains data even as the burst arrives. Compare the fill time in ``result`` with the
+    feedback delay. If the buffer fills first, senders cannot slow down in time.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.IncastModel``.
+    Equation: ``IncastModel`` computes buffer fill and drain times in microseconds. Divide buffer
+    bytes by excess input rate for filling and by output rate for draining.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.IncastModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: An initially empty buffer sees steady simultaneous sends.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.IncastModel``.
+    Excludes: Competing traffic and gradual rate changes.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.IncastModel``. The methods below identify any additional
-    arithmetic.
+    Implementation reference: ``mlsysim.solvers.IncastModel``.
 
     Examples
     --------
@@ -717,15 +727,15 @@ class IncastScenario(BaseScenario):
     n_senders: int
     sender_bandwidth: Quantity
     egress_bandwidth: Quantity
-    buffer: Quantity
+    buffer: Quantity  # available queue space in bytes
     feedback_rtt: Quantity
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.IncastModel.solve``. Equation: pass the
-        stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Buffer fill and drain times in microseconds.
+
+        Equation: Divide buffer bytes by excess input rate for filling and by output rate for
+        draining.
         """
         from ..solvers import IncastModel
 
@@ -735,27 +745,24 @@ class IncastScenario(BaseScenario):
 
 
 class ComponentExposureScenario(BaseScenario):
-    """Independent components, each affected with ``probability`` (per day, or at one instant).
+    """A fleet contains many copies of a part that rarely fails.
 
-    ``counts`` lists the factors whose product is the component count, so the
-    breakdown (devices, links per device, modules per link) stays visible.
+    Read ``p_any`` for the chance that at least one is affected. The expected count can keep growing
+    long after that probability approaches certainty.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.reliability.calc_all_up_availability``.
+    Equation: Multiply the chances that each part escapes, then take the complement.
 
-    Assumptions: The multiplicity hierarchy determines total component count; event
-    probability has one shared interpretation and interval. Probability-of-any calculations
+    Assumptions: The multiplicity hierarchy determines total component count. Event probability has
+    one shared interpretation and interval. Probability-of-any calculations require independence.
+
+    Excludes: Correlated events are absent, even though expected-count arithmetic itself does not
     require independence.
-
-    Excludes: Correlated events are absent, even though expected-count arithmetic itself
-    does not require independence.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.reliability.calc_all_up_availability``. The methods below
-    identify any additional arithmetic.
+    Implementation reference: ``mlsysim.physics.reliability.calc_all_up_availability``.
 
     Examples
     --------
@@ -767,13 +774,14 @@ class ComponentExposureScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    counts: Dict[str, int]
-    probability: float
+    counts: Dict[str, int]  # multiplicities at successive levels of the fleet
+    probability: float  # event probability per part over the interval
 
     @property
     def n_components(self) -> int:
-        """Total components in the hierarchy. Equation: product of every multiplicity in
-        ``counts``. Units: components; nested dimensions are assumed independent counts.
+        """Total components in the hierarchy.
+
+        Equation: Product of every multiplicity in ``counts``.
         """
         n = 1
         for c in self.counts.values():
@@ -782,17 +790,17 @@ class ComponentExposureScenario(BaseScenario):
 
     @property
     def expected_events(self) -> float:
-        """Expected affected-component count in the input probability's interval. Equation:
-        ``n_components * probability``. Units: events; expectation alone does not require
-        independence.
+        """Expected affected-component count in the input probability's interval (events).
+
+        Equation: ``n_components * probability``.
         """
         return self.n_components * self.probability
 
     @property
     def p_none(self) -> float:
-        """Probability that none of the components is affected. Equation:
-        ``calc_all_up_availability(1 - probability, n_components)``. Units: probability;
-        independent equal-probability component events are assumed.
+        """Probability that none of the components is affected.
+
+        Equation: Raise the unaffected probability to the component count.
         """
         from ...physics.reliability import calc_all_up_availability
 
@@ -800,34 +808,33 @@ class ComponentExposureScenario(BaseScenario):
 
     @property
     def p_any(self) -> float:
-        """Probability that at least one component is affected. Equation: ``1 - p_none``. Units:
-        probability under the same independence assumption.
+        """Probability that at least one component is affected.
+
+        Equation: ``1 - p_none``.
         """
         return 1 - self.p_none
 
 
 class SilentSlowdownScenario(BaseScenario):
-    """A run on ``fleet`` slowed a few percent by a degraded link, with no alarm.
+    """A job keeps running after its network slows down.
 
-    ``slowdowns`` are stated per-step slowdowns; ``bandwidth_loss`` and
-    ``communication_fraction`` give the no-overlap upper bound, where only the
-    communicating share of the step stretches by ``1 / (1 - loss)``.
+    Read ``lost_cost`` for the rental value of lost device time. Compare with
+    ``no_overlap_slowdown`` when only transfers stretch. Losing a fraction of bandwidth adds a
+    larger fraction to transfer time.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Multiply billed device-hours by the lost fraction and hourly price.
 
-    Assumptions: Lost fractions allocate the fixed run's billed device-time; the no-overlap
-    example keeps computation fixed and stretches only communication.
+    Assumptions: Lost fractions allocate the rental bill for the run. The no-overlap
+    example keeps computation constant and stretches only communication.
 
-    Excludes: Root-cause inference and recovery dynamics are absent.
+    Excludes: Root-cause inference and recovery dynamics.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: An idle accelerator still incurs its hourly rental charge for the duration of the
+    stall.
 
     Examples
     --------
@@ -841,63 +848,66 @@ class SilentSlowdownScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     fleet: Fleet
     run_duration: Quantity
-    slowdowns: Dict[str, float]
-    device_hour_rate: Quantity
-    bandwidth_loss: float
-    communication_fraction: float
+    slowdowns: Dict[str, float]  # lost shares of billed time by case
+    device_hour_rate: Quantity  # USD per device-hour
+    bandwidth_loss: float  # fraction of link rate lost
+    communication_fraction: float  # share of original step time spent communicating
 
     @property
     def device_hours(self) -> float:
-        """Aggregate billed accelerator-time over the run. Equation: fleet accelerator count times
-        run duration. Units: accelerator-hours returned as a scalar.
+        """Aggregate billed accelerator-time over the run (accelerator-hours returned as a scalar).
+
+        Equation: Fleet accelerator count times run duration.
         """
         return (self.fleet.total_accelerators * self.run_duration).to("hour").magnitude
 
     @property
     def lost_device_hours(self) -> Dict[str, float]:
-        """Allocated accelerator-time lost to each stated slowdown fraction. Equation:
-        ``device_hours * fraction`` for each named case. Units: scalar accelerator-hours; this
-        is fractional allocation, not a replayed schedule.
+        """Accelerator-hours lost in each slowdown case.
+
+        Equation: ``device_hours * fraction`` for each named case.
         """
         return {k: self.device_hours * f for k, f in self.slowdowns.items()}
 
     @property
     def lost_cost(self) -> Dict[str, Quantity]:
-        """Rental value of each allocated device-time loss. Equation: lost accelerator-hours times
-        the hourly price. Units: USD per named case; the tariff is constant.
+        """Rental value of each allocated device-time loss (USD per named case).
+
+        Equation: Lost accelerator-hours times the hourly price.
         """
         rate = self.device_hour_rate.to("USD/hour").magnitude
         return {k: Q_(h * rate, "USD") for k, h in self.lost_device_hours.items()}
 
     @property
     def no_overlap_slowdown(self) -> float:
-        """Relative step-time increase when the communication share sees reduced bandwidth.
-        Equation: ``1 - f + f / (1 - bandwidth_loss) - 1``, with ``f=communication_fraction``.
-        Units: dimensionless; compute and communication are sequential.
+        """Fractional increase in step time if transfers cannot overlap arithmetic.
+
+        Equation: Multiply the communication share by bandwidth lost / bandwidth remaining.
         """
         f = self.communication_fraction
         return (1 - f) + f / (1 - self.bandwidth_loss) - 1
 
 
 class NicSharingScenario(BaseScenario):
-    """One NIC split into ``n_virtual_functions`` rate-capped slices, and a burst at full line
-    rate.
+    """Several virtual interfaces share one network card.
+
+    Read ``slice_rate`` for a fair share under contention. The separate ``burst_time`` assumes a
+    sender can use the whole card, so it can be much shorter than a capped transfer.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Divide card bandwidth among interfaces for the cap, or burst bytes by full bandwidth
+    for the burst.
 
-    Assumptions: Virtual functions share equal line-rate caps; the separate burst example
-    can temporarily use the whole NIC.
+    Assumptions: Virtual functions share equal line-rate caps. The separate burst example can
+    temporarily use the whole NIC.
 
-    Excludes: Fair-queueing dynamics, protocol overhead, and burst-credit rules are absent.
+    Excludes: Fair-queueing dynamics, protocol overhead, and burst-credit rules.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Equal shares sum to the card rate. An isolated burst can instead consume that entire
+    rate.
 
     Examples
     --------
@@ -915,39 +925,41 @@ class NicSharingScenario(BaseScenario):
 
     @property
     def slice_rate(self) -> Quantity:
-        """Equal rate cap per virtual function. Equation: ``nic_bandwidth / n_virtual_functions``.
-        Units: bandwidth; arbitration and protocol efficiency are excluded.
+        """Equal rate cap per virtual function (bandwidth).
+
+        Equation: ``nic_bandwidth / n_virtual_functions``.
         """
         return self.nic_bandwidth / self.n_virtual_functions
 
     @property
     def burst_time(self) -> Quantity:
-        """Serialization duration of a burst using the full NIC line rate. Equation: ``burst_size /
-        nic_bandwidth``. Units: seconds; this is not the rate-capped slice duration.
+        """Serialization duration of a burst using the full NIC line rate (seconds).
+
+        Equation: ``burst_size / nic_bandwidth``.
         """
         return (self.burst_size / self.nic_bandwidth).to("second")
 
 
 class SlowdownDiagnosisScenario(BaseScenario):
-    """A training step that slowed, and a pairwise link test that finds one link at a fraction
-    of its rate.
+    """Training steps take longer after a network link degrades.
+
+    Compare ``slowdown`` with the gap between expected and observed bandwidth. A healthy link
+    already delivers less payload than its port rating when protocol traffic uses part of the wire.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Step increase = extra step time / original time. Delivered rate = healthy payload rate
+    times measured fraction.
 
-    Assumptions: Before/after steps contain the same work, and expected and measured
-    bandwidth fractions refer to the same path.
+    Assumptions: Before/after steps contain the same work, and expected and measured bandwidth
+    fractions refer to the same path.
 
-    Excludes: The arithmetic does not identify the cause of a slowdown or collect
-    measurements.
+    Excludes: The arithmetic does not identify the cause of a slowdown or collect measurements.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Apply the healthy payload fraction first because the test reports a fraction of
+    healthy throughput.
 
     Examples
     --------
@@ -970,46 +982,49 @@ class SlowdownDiagnosisScenario(BaseScenario):
 
     @property
     def slowdown(self) -> float:
-        """Relative increase from the healthy step duration. Equation: ``step_after / step_before -
-        1``. Units: dimensionless; the compared steps must perform equal work.
+        """Relative increase from the healthy step duration.
+
+        Equation: ``step_after / step_before - 1``.
         """
         return (self.step_after / self.step_before - 1).to("").magnitude
 
     @property
     def expected_bandwidth(self) -> Quantity:
-        """Expected delivered link rate under the stated efficiency. Equation:
-        ``delivered_efficiency * port_bandwidth``. Units: bandwidth; efficiency is an input, not
-        inferred by this property.
+        """Expected delivered link rate under the stated efficiency (bandwidth).
+
+        Equation: ``delivered_efficiency * port_bandwidth``.
         """
         return self.delivered_efficiency * self.port_bandwidth
 
     @property
     def measured_bandwidth(self) -> Quantity:
-        """Rate represented by the stated fraction of expected delivered rate. Equation:
-        ``expected_bandwidth * measured_fraction``. Units: bandwidth; the measurement fraction
-        must come from outside the model.
+        """Rate represented by the stated fraction of expected delivered rate (bandwidth).
+
+        Equation: ``expected_bandwidth * measured_fraction``.
         """
         return self.expected_bandwidth * self.measured_fraction
 
 
 class RingAttentionScenario(BaseScenario):
-    """Ring attention on ``accelerator``: the smallest chunk that hides each K/V tile, per
-    link.
+    """Attention workers pass keys and values around a ring.
+
+    Larger chunks give a worker more arithmetic to do while the next block arrives. Read
+    ``min_chunk_tokens`` for the overlap threshold. Faster arithmetic raises that threshold because
+    the transfer has less time to finish.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.communication.calc_ring_attention_min_chunk``.
+    Equation: Multiply bytes per element by sustained operations per second and divide by twice the
+    link bandwidth.
 
-    Assumptions: The selected arithmetic peak is multiplied by a supplied local efficiency,
-    and overlap follows the ring-attention helper's tile model.
+    Assumptions: The selected arithmetic peak is multiplied by a supplied local efficiency, and the
+    next block travels while the current block is processed.
 
-    Excludes: Kernel scheduling, nonideal overlap, and link contention are absent.
+    Excludes: Kernel scheduling, nonideal overlap, and link contention.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.communication.calc_ring_attention_min_chunk``. The methods
-    below identify any additional arithmetic.
+    Implementation reference: ``mlsysim.physics.communication.calc_ring_attention_min_chunk``.
 
     Examples
     --------
@@ -1023,16 +1038,15 @@ class RingAttentionScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     accelerator: HardwareNode
     precision: str = "fp16_dense"
-    local_efficiency: float
+    local_efficiency: float  # fraction of peak compute rate sustained
     element_bytes: Quantity
-    links: Dict[str, Quantity]
+    links: Dict[str, Quantity]  # bandwidth by link
 
     @property
     def min_chunk_tokens(self) -> Dict[str, float]:
-        """Smallest chunk whose compute can hide K/V tile transfer on each link. Equation:
-        ``mlsysim.physics.communication.calc_ring_attention_min_chunk`` with effective peak
-        rate, element bytes, and link bandwidth. Units: tokens per link; the helper's overlap
-        assumptions apply.
+        """Chunk threshold in tokens for hiding key and value transfers on each link.
+
+        Equation: Divide element bytes times sustained compute rate by twice the link rate.
         """
         from ...physics.communication import calc_ring_attention_min_chunk
 
@@ -1042,28 +1056,27 @@ class RingAttentionScenario(BaseScenario):
 
 
 class SyncStrategyScenario(BaseScenario):
-    """Data-parallel training to a fixed target under one synchronization strategy.
+    """Workers train together toward the same target accuracy.
 
-    Iterations to the target and the communication share are stated inputs:
-    each iteration costs the one-worker iteration time times ``1 + overhead``,
-    so speedup over one worker is ``base / (iterations x (1 + overhead))``.
+    A larger global batch can reduce iteration count, but each iteration may take longer. Compare
+    ``speedup`` with ``cost``. Finishing sooner can still cost more when every worker bills for the
+    whole run.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Divide baseline training time by actual iterations times the longer iteration
+    duration.
 
-    Assumptions: Iterations to target are supplied for each strategy, not predicted;
-    communication stretches a fixed base iteration duration.
+    Assumptions: Iterations to target are supplied for each strategy. Communication stretches a
+    constant base iteration duration.
 
-    Excludes: The inverse-square-root staleness learning-rate factor is an illustrative
-    policy, not a convergence theorem.
+    Excludes: The inverse-square-root staleness learning-rate factor is an illustrative policy, not
+    a convergence theorem.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Both runs stop at the same target. Multiply the steps each needs by the duration of
+    its own step.
 
     Examples
     --------
@@ -1078,90 +1091,88 @@ class SyncStrategyScenario(BaseScenario):
     workers: int
     per_worker_batch: int
     iterations: int
-    communication_overhead: float
+    communication_overhead: float  # extra time relative to local computation
     base_iterations: int  # one worker, same target
     base_iteration_time: Quantity
-    device_hour_rate: Quantity
+    device_hour_rate: Quantity  # USD per device-hour
     staleness: int = 0  # SSP bound; 0 is BSP
 
     @property
     def global_batch(self) -> int:
-        """Samples processed in one global iteration. Equation: ``workers * per_worker_batch``.
-        Units: samples; every worker contributes a full local batch.
+        """Samples processed in one global iteration.
+
+        Equation: ``workers * per_worker_batch``.
         """
         return self.workers * self.per_worker_batch
 
     @property
     def ideal_iterations(self) -> float:
-        """Iteration count under perfect sample-efficiency scaling. Equation: ``base_iterations /
-        workers``. Units: iterations; no quality degradation is assumed for this reference.
+        """Iteration count under perfect sample-efficiency scaling (iterations).
+
+        Equation: ``base_iterations / workers``.
         """
         return self.base_iterations / self.workers
 
     @property
     def iteration_time(self) -> Quantity:
-        """Per-iteration time after the stated communication overhead. Equation:
-        ``base_iteration_time * (1 + communication_overhead)``. Units: time; overhead is
-        relative to base iteration time.
+        """Time per iteration in the base iteration time unit.
+
+        Equation: ``base_iteration_time * (1 + communication_overhead)``.
         """
         return self.base_iteration_time * (1 + self.communication_overhead)
 
     @property
     def speedup(self) -> float:
-        """Time-to-target speedup against the single-worker baseline. Equation: ``base_iterations /
-        (iterations * (1 + communication_overhead))``. Units: dimensionless; both runs use the
-        same base iteration duration.
+        """Time-to-target speedup against the single-worker baseline.
+
+        Equation: ``base_iterations / (iterations * (1 + communication_overhead))``.
         """
         return self.base_iterations / (self.iterations * (1 + self.communication_overhead))
 
     @property
     def sample_efficiency(self) -> float:
-        """Ideal iteration count divided by actual target-reaching iteration count. Equation:
-        ``ideal_iterations / iterations``. Units: dimensionless; target-reaching iterations are
-        supplied, not predicted.
+        """Ideal iteration count divided by actual target-reaching iteration count.
+
+        Equation: ``ideal_iterations / iterations``.
         """
         return self.ideal_iterations / self.iterations
 
     @property
     def cost(self) -> float:
-        """Rental bill for the modeled run. Equation: iterations times iteration duration times
-        worker count times device-hour price. Units: USD returned as a scalar; workers are
-        billed throughout the run.
+        """Rental bill for the modeled run (USD returned as a scalar).
+
+        Equation: Iterations times iteration duration times worker count times device-hour price.
         """
         hours = (self.iterations * self.iteration_time * self.workers).to("hour")
         return (hours * self.device_hour_rate).to("USD").magnitude
 
     @property
     def stale_lr_factor(self) -> float:
-        """Illustrative learning-rate reduction for stale gradients. Equation: ``1 / sqrt(1 +
-        staleness)``. Units: dimensionless; this prescribed heuristic is not a convergence
-        guarantee.
+        """Illustrative learning-rate reduction for stale gradients.
+
+        Equation: ``1 / sqrt(1 + staleness)``.
         """
         return 1 / (1 + self.staleness) ** 0.5
 
 
 class AllReduceScheduleScenario(BaseScenario):
-    """One buffer reduced by ring, simple tree, and parameter server at each of
-    ``group_sizes``.
+    """Workers combine the same vector over a ring or a tree.
 
-    ``run_steps`` and ``time_saved_fraction`` price a what-if: removing that
-    share of the ring time on every step of a run.
+    A ring sends small chunks but starts many rounds. Compare the times in ``result`` as the group
+    grows. A small saving per step can return many device-hours across a run.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.AllReduceAlgorithmModel``.
+    Equation: ``AllReduceAlgorithmModel`` computes ring and tree times in seconds and crossover
+    sizes in bytes. Add startup per round to transmitted bytes divided by bandwidth.
 
-    Assumptions: Named algorithm times come from AllReduceAlgorithmModel; saved-time
-    fractions are hypothetical and apply on every step.
+    Assumptions: Each round pays the same startup cost. The assumed saving applies to every step.
 
-    Excludes: Application compute overlap and measurement-based validation of the assumed
-    savings are absent.
+    Excludes: Application compute overlap and measurement-based validation of the assumed savings.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.AllReduceAlgorithmModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.AllReduceAlgorithmModel``.
 
     Examples
     --------
@@ -1174,61 +1185,56 @@ class AllReduceScheduleScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     message: Quantity
-    group_sizes: List[int]
-    alpha: Quantity
+    group_sizes: List[int]  # participating workers per comparison
+    alpha: Quantity  # startup delay per message
     bandwidth: Quantity
     run_steps: int = 1
-    time_saved_fraction: float = 0.0
+    time_saved_fraction: float = 0.0  # share of ring time removed per step
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.AllReduceAlgorithmModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Ring and tree times in seconds and crossover sizes in bytes.
+
+        Equation: Add startup per round to transmitted bytes divided by bandwidth.
         """
         from ..solvers import AllReduceAlgorithmModel
 
         return AllReduceAlgorithmModel().solve(self.message, self.group_sizes, self.alpha, self.bandwidth)
 
     def saved_time(self, n: int) -> Quantity:
-        """Per-step ring time saved at a stated fractional improvement. Equation:
-        ``result.ring_time[n] * time_saved_fraction``. Units: seconds; the improvement fraction
-        is assumed.
+        """Per-step ring time saved at a stated fractional improvement (seconds).
+
+        Equation: ``result.ring_time[n] * time_saved_fraction``.
         """
         return (self.result.ring_time[n] * self.time_saved_fraction).to("second")
 
     def saved_device_hours(self, n: int) -> float:
-        """Aggregate device-time saved across the run. Equation: ``saved_time(n) * run_steps * n``.
-        Units: scalar device-hours; every participating device is credited the same saved
-        duration.
+        """Aggregate device-time saved across the run (scalar device-hours).
+
+        Equation: ``saved_time(n) * run_steps * n``.
         """
         return (self.saved_time(n) * self.run_steps * n).to("hour").magnitude
 
 
 class MessageFusionScenario(BaseScenario):
-    """``count`` small messages sent one by one against one fused message on the same path.
+    """A sender bundles small messages into a single transfer.
 
-    Each small message is far below ``n* = alpha beta``, so separately each
-    costs its startup alone (the byte term is dropped); fused, the batch pays
-    one startup plus its bytes.
+    Fusion pays startup once but still sends every byte. Read ``speedup`` with care. The separate
+    baseline counts only startups, so it understates separate time for larger messages.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Divide separate startup time by one startup plus transmission of the full bundle.
 
     Assumptions: The separate-message baseline is startup-dominated and neglects its payload
     serialization, while the fused path includes serialization once.
 
-    Excludes: Packing overhead and queueing are absent; the comparison becomes inaccurate
-    when individual transfer time is not small relative to startup.
+    Excludes: Packing overhead and queueing. The comparison becomes inaccurate when individual
+    transfer time is not small relative to startup.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: Bundling removes all but the first startup and preserves the combined payload.
 
     Examples
     --------
@@ -1240,83 +1246,87 @@ class MessageFusionScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    alpha: Quantity
+    alpha: Quantity  # startup delay per message
     bandwidth: Quantity
     message: Quantity
     count: int
 
     @property
     def crossover(self) -> Quantity:
-        """Message size at which serialization equals one startup delay. Equation: ``alpha *
-        bandwidth``. Units: bytes; bandwidth and startup are constant.
+        """Message size at which serialization equals one startup delay (bytes).
+
+        Equation: ``alpha * bandwidth``.
         """
         return self.alpha * self.bandwidth
 
     @property
     def fused_message(self) -> Quantity:
-        """Combined payload from all small messages. Equation: ``count * message``. Units: bytes;
-        fusion metadata is excluded.
+        """Combined payload from all small messages (bytes).
+
+        Equation: ``count * message``.
         """
         return self.count * self.message
 
     @property
     def separate_time(self) -> Quantity:
-        """Startup-only cost of sending the small messages separately. Equation: ``count * alpha``.
-        Units: time; per-message serialization is intentionally omitted in this small-message
-        approximation.
+        """Combined startup delay in the startup time unit.
+
+        Equation: ``count * alpha``.
         """
         return self.count * self.alpha
 
     @property
     def fused_time(self) -> Quantity:
-        """One fused startup plus combined payload serialization. Equation: ``alpha + fused_message
-        / bandwidth``. Units: time; packing overhead is excluded.
+        """Time for a single bundled send in the startup time unit.
+
+        Equation: ``alpha + fused_message / bandwidth``.
         """
         return self.alpha + self.fused_message / self.bandwidth
 
     @property
     def speedup(self) -> float:
-        """Startup-dominated separate-send duration relative to fused duration. Equation:
-        ``separate_time / fused_time``. Units: dimensionless; it inherits the asymmetric
-        serialization approximation.
+        """Startup-dominated separate-send duration relative to fused duration.
+
+        Equation: ``separate_time / fused_time``.
         """
         return (self.separate_time / self.fused_time).to_base_units().magnitude
 
     @property
     def transfer_time(self) -> Quantity:
-        """Serialization duration of one unfused message. Equation: ``message / bandwidth``. Units:
-        nanoseconds; startup is excluded.
+        """Serialization duration of one unfused message (nanoseconds).
+
+        Equation: ``message / bandwidth``.
         """
         return (self.message / self.bandwidth).to("nanosecond")
 
     @property
     def startup_to_transfer(self) -> float:
-        """Startup delay measured in one-message serialization durations. Equation: ``alpha /
-        transfer_time``. Units: dimensionless; larger values justify the startup-dominated
-        approximation.
+        """Startup delay measured in one-message serialization durations.
+
+        Equation: ``alpha / transfer_time``.
         """
         return (self.alpha / self.transfer_time).to("").magnitude
 
 
 class HierarchicalAllReduceScenario(BaseScenario):
-    """A buffer AllReduced over ``n_nodes`` nodes of ``gpus_per_node`` GPUs, in three phases or
-    one flat ring.
+    """Devices on a node combine gradients before talking to other nodes.
+
+    Each device then exchanges a smaller shard over the slower link. Compare the times in
+    ``result``. Local splitting and reassembly must cost less than the network time saved.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.HierarchicalAllReduceModel``.
+    Equation: ``HierarchicalAllReduceModel`` computes flat and hierarchical reduction times in
+    seconds. Add local reduction and scatter, cross-node shard exchange and local gathering.
 
-    Assumptions: Every node has the same GPU count and the hierarchy's bandwidth/startup
-    values are fixed.
+    Assumptions: Every node has the same GPU count and the hierarchy's bandwidth/startup values are
+    constant.
 
-    Excludes: Topology placement and dynamic routing beyond the solver's three-phase
-    comparison are absent.
+    Excludes: Topology placement and dynamic routing beyond the solver's three-phase comparison.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.HierarchicalAllReduceModel``. The methods below identify
-    any additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.HierarchicalAllReduceModel``.
 
     Examples
     --------
@@ -1333,21 +1343,21 @@ class HierarchicalAllReduceScenario(BaseScenario):
     gpus_per_node: int
     intra_bandwidth: Quantity  # per direction, inside the node
     inter_bandwidth: Quantity  # one port per GPU, across nodes
-    inter_alpha: Quantity
+    inter_alpha: Quantity  # startup delay per cross-node round
 
     @property
     def n_devices(self) -> int:
-        """Accelerator count across all nodes. Equation: ``n_nodes * gpus_per_node``. Units:
-        devices; node populations are identical.
+        """Accelerator count across all nodes (devices).
+
+        Equation: ``n_nodes * gpus_per_node``.
         """
         return self.n_nodes * self.gpus_per_node
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.HierarchicalAllReduceModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Flat and hierarchical reduction times in seconds.
+
+        Equation: Add local reduction and scatter, cross-node shard exchange and local gathering.
         """
         from ..solvers import HierarchicalAllReduceModel
 
@@ -1357,24 +1367,24 @@ class HierarchicalAllReduceScenario(BaseScenario):
 
 
 class AllToAllDispatchScenario(BaseScenario):
-    """One expert-parallel dispatch: ``total_tokens`` of ``hidden_dim`` values over
-    ``n_devices`` holding ``n_experts``.
+    """A mixture of experts sends tokens to the devices that process them.
+
+    Each remote token carries its hidden vector. Read ``result`` for dispatch time. Even with the
+    same total bytes, an uneven split can leave everyone waiting for the busiest receiver.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.AllToAllDispatchModel``.
+    Equation: ``AllToAllDispatchModel`` computes dispatch bytes and receive times in microseconds.
+    Add one startup to remote bytes / bandwidth. Compare uniform and busy receivers by bytes /
+    bandwidth.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.AllToAllDispatchModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: The baseline distributes tokens evenly across devices.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.AllToAllDispatchModel``.
+    Excludes: Expert computation and the return trip.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.AllToAllDispatchModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.AllToAllDispatchModel``.
 
     Examples
     --------
@@ -1391,16 +1401,16 @@ class AllToAllDispatchScenario(BaseScenario):
     n_experts: int
     hidden_dim: int
     bytes_per_element: Quantity
-    alpha: Quantity
+    alpha: Quantity  # startup delay per message
     bandwidth: Quantity
     receive_skew: float = 1.0  # remote tokens at the hottest receiver over the uniform load
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.AllToAllDispatchModel.solve``.
-        Equation: pass the stated fields to that implementation; its contract defines the
-        calculation and feasibility tests. Units: each returned field follows the referenced
-        result schema; no independent equation is evaluated by this wrapper.
+        """Dispatch bytes and receive times in microseconds.
+
+        Equation: Add one startup to remote bytes / bandwidth. Compare uniform and busy receivers by
+        bytes / bandwidth.
         """
         from ..solvers import AllToAllDispatchModel
 
@@ -1417,23 +1427,24 @@ class AllToAllDispatchScenario(BaseScenario):
 
 
 class RingTraceScenario(BaseScenario):
-    """A ring AllReduce traced step by step on one short integer vector per GPU.
+    """Each worker holds a vector and needs the sum of all vectors.
+
+    Neighbors first add chunks as they circulate, then forward completed sums. Follow ``result``
+    round by round. Each worker finishes a different chunk before any worker has the whole answer.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.RingTraceModel``.
+    Equation: ``RingTraceModel`` computes chunk values and owners by round. Add incoming chunks
+    during reduction and copy completed chunks during gathering.
 
-    Assumptions: One equal-shaped integer vector is supplied per participant and the trace
-    follows the solver's ring schedule.
+    Assumptions: One equal-shaped integer vector is supplied per participant and each worker sends
+    only to its next neighbor.
 
-    Excludes: The trace illustrates data movement; it does not predict kernel or network
-    duration.
+    Excludes: Kernel execution and network timing.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.RingTraceModel``. The methods below identify any additional
-    arithmetic.
+    Implementation reference: ``mlsysim.solvers.RingTraceModel``.
 
     Examples
     --------
@@ -1445,21 +1456,21 @@ class RingTraceScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    vectors: List[List[int]]
+    vectors: List[List[int]]  # one row per device, one column per chunk
 
     @property
     def n_devices(self) -> int:
-        """Participants represented by the supplied vectors. Equation: ``len(vectors)``. Units:
-        devices; one vector is supplied per participant.
+        """Participants represented by the supplied vectors (devices).
+
+        Equation: ``len(vectors)``.
         """
         return len(self.vectors)
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.RingTraceModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Chunk values and owners by round.
+
+        Equation: Add incoming chunks during reduction and copy completed chunks during gathering.
         """
         from ..solvers import RingTraceModel
 
@@ -1467,23 +1478,23 @@ class RingTraceScenario(BaseScenario):
 
 
 class ErrorFeedbackScenario(BaseScenario):
-    """A rounding compressor applied to a gradient sequence, with and without error feedback.
+    """A worker rounds gradients before sending them.
+
+    A small update can disappear when rounded alone. Follow the residual in ``result``. Saving the
+    unsent part lets later updates carry it across the rounding threshold.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ErrorFeedbackModel``.
+    Equation: ``ErrorFeedbackModel`` computes sent updates and residuals in gradient units. Round
+    the gradient plus prior error and save the difference from the sent value.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.ErrorFeedbackModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: A scalar stream starts with zero error.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.ErrorFeedbackModel``.
+    Excludes: Packet loss and optimizer dynamics.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ErrorFeedbackModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.ErrorFeedbackModel``.
 
     Examples
     --------
@@ -1495,14 +1506,13 @@ class ErrorFeedbackScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    gradients: List[float]
+    gradients: List[float]  # successive scalar updates before rounding
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ErrorFeedbackModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Sent updates and residuals in gradient units.
+
+        Equation: Round the gradient plus prior error and save the difference from the sent value.
         """
         from ..solvers import ErrorFeedbackModel
 
@@ -1510,28 +1520,23 @@ class ErrorFeedbackScenario(BaseScenario):
 
 
 class CompressionPaybackScenario(BaseScenario):
-    """One synchronization compressed by ``compression_ratio`` at a codec cost of
-    ``codec_time``.
+    """A sender compresses a message before transmission.
 
-    Compression pays when the codec costs less than the transfer it removes,
-    ``codec_time < T_comm (1 - 1/r)``; ``fast_communication_time`` is the same
-    reduction on a fast link, where it does not.
+    The codec consumes some of the time saved on the wire. Read ``pays`` for the decision. A faster
+    link leaves less time for the same codec to pay for itself.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Compression wins when encoding and decoding take less time than the transfer saves.
 
-    Assumptions: Compression divides communicated bytes by a positive ratio, leaves
-    bandwidth fixed, and incurs a sequential codec cost.
+    Assumptions: Compression divides communicated bytes by a positive ratio, leaves bandwidth
+    constant, and incurs a sequential codec cost.
 
-    Excludes: Gradient-quality effects and codec/communication overlap are absent.
+    Excludes: Gradient-quality effects and codec/communication overlap.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: The time saved on the wire is the entire budget available to the codec.
 
     Examples
     --------
@@ -1544,66 +1549,70 @@ class CompressionPaybackScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     communication_time: Quantity
-    compression_ratio: float
+    compression_ratio: float  # original bytes divided by compressed bytes
     codec_time: Quantity
     fast_communication_time: Quantity
 
     @property
     def compressed_time(self) -> Quantity:
-        """Communication duration after ideal payload compression. Equation: ``communication_time /
-        compression_ratio``. Units: time; compression ratio divides communicated bytes and
-        leaves bandwidth fixed.
+        """Time on the wire in the original transfer time unit.
+
+        Equation: ``communication_time / compression_ratio``.
         """
         return self.communication_time / self.compression_ratio
 
     @property
     def total_time(self) -> Quantity:
-        """Sequential codec plus compressed communication duration. Equation: ``compressed_time +
-        codec_time``. Units: time; codec/communication overlap is excluded.
+        """Time for coding and transfer in the original transfer time unit.
+
+        Equation: ``compressed_time + codec_time``.
         """
         return self.compressed_time + self.codec_time
 
     @property
     def speedup(self) -> float:
-        """Uncompressed communication duration relative to codec-plus-transfer time. Equation:
-        ``communication_time / total_time``. Units: dimensionless; compute outside the
-        collective is excluded.
+        """Uncompressed communication duration relative to codec-plus-transfer time.
+
+        Equation: ``communication_time / total_time``.
         """
         return (self.communication_time / self.total_time).to_base_units().magnitude
 
     @property
     def saved_time(self) -> Quantity:
-        """Communication-only duration removed by compression. Equation: ``communication_time -
-        compressed_time``. Units: time; codec cost has not yet been deducted.
+        """Time saved on the wire in the original transfer time unit.
+
+        Equation: ``communication_time - compressed_time``.
         """
         return self.communication_time - self.compressed_time
 
     def pays(self, communication_time: Quantity) -> bool:
         """Whether codec overhead is less than transfer time saved for a proposed communication
-        duration. Equation: ``codec_time < communication_time * (1 - 1 / compression_ratio)``.
-        Units: boolean; equality is not counted as a gain.
+        duration.
+
+        Equation: The codec must finish in less than the original duration minus the compressed
+        duration.
         """
         return self.codec_time < communication_time * (1 - 1 / self.compression_ratio)
 
 
 class CompressionRunScenario(BaseScenario):
-    """A run to a quality target with and without gradient compression on several networks.
+    """Training sends smaller gradients but may need more steps to converge.
+
+    Compare run times in ``result`` on each link. Extra steps repeat the arithmetic too, so a faster
+    transfer can still mean a longer run.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.CompressionRunModel``.
+    Equation: ``CompressionRunModel`` computes baseline and compressed run durations in seconds.
+    Multiply adjusted step count by compute time plus transfer time divided by compression ratio.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.CompressionRunModel``;
-    its documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: The extra step fraction applies across links.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.CompressionRunModel``.
+    Excludes: Codec time and communication overlap.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.CompressionRunModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.CompressionRunModel``.
 
     Examples
     --------
@@ -1618,15 +1627,15 @@ class CompressionRunScenario(BaseScenario):
     steps: int
     compute_time: Quantity
     communication_times: Dict[str, Quantity]
-    compression_ratio: float
+    compression_ratio: float  # original bytes divided by compressed bytes
     step_penalty: float  # extra steps compression noise costs, as a fraction
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.CompressionRunModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Baseline and compressed run durations in seconds.
+
+        Equation: Multiply adjusted step count by compute time plus transfer time divided by
+        compression ratio.
         """
         from ..solvers import CompressionRunModel
 
@@ -1636,24 +1645,24 @@ class CompressionRunScenario(BaseScenario):
 
 
 class OverlapBudgetScenario(BaseScenario):
-    """Layer-by-layer gradient AllReduce of ``workload``: sequential against overlapped with
-    backward.
+    """A worker sends gradients while computing earlier layers.
+
+    Buckets let the network start before the backward pass ends. Read ``result`` for the time still
+    exposed. Even a fast link must finish the last layer's transfer after computation ends.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.OverlapBudgetModel``.
+    Equation: ``OverlapBudgetModel`` computes sequential and overlapped backward times in the input
+    time unit. Add the final transfer and any excess transfer time per earlier overlap window to
+    backward time.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.OverlapBudgetModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Layers produce equal gradient volumes and take equal time.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.OverlapBudgetModel``.
+    Excludes: Bucket sharing across layers and variable link rates.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.OverlapBudgetModel``. The methods below identify any
-    additional arithmetic.
+    Implementation reference: ``mlsysim.solvers.OverlapBudgetModel``.
 
     Examples
     --------
@@ -1674,10 +1683,10 @@ class OverlapBudgetScenario(BaseScenario):
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.OverlapBudgetModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Sequential and overlapped backward times in the input time unit.
+
+        Equation: Add the final transfer and any excess transfer time per earlier overlap window to
+        backward time.
         """
         from ..solvers import OverlapBudgetModel
 
@@ -1687,27 +1696,23 @@ class OverlapBudgetScenario(BaseScenario):
 
 
 class ResidualShareScenario(BaseScenario):
-    """A residual equal to ``residual`` of the one-device step, on ``devices`` devices.
+    """A job splits most of a step across devices.
 
-    Compute divides by N and the residual does not, so the residual's share of
-    the distributed step, ``r / ((1 - r)/N + r)``, is far larger than ``r``:
-    an observed share must not be read as the serial fraction.
+    The remaining work takes just as long as before. Read ``residual_share`` as the fleet grows. A
+    small serial part can dominate the shorter step and limit ``speedup``.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.performance.calc_strong_scaling_speedup``.
+    Equation: Add the serial fraction to the parallel fraction divided by device count.
 
-    Assumptions: The residual is a fixed fraction of the one-device step; all remaining work
+    Assumptions: The residual is a constant fraction of the one-device step. All remaining work
     scales inversely with device count.
 
-    Excludes: Communication or synchronization overhead that grows with fleet size is
-    absent.
+    Excludes: Communication or synchronization overhead that grows with fleet size.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.performance.calc_strong_scaling_speedup``. The methods
-    below identify any additional arithmetic.
+    Implementation reference: ``mlsysim.physics.performance.calc_strong_scaling_speedup``.
 
     Examples
     --------
@@ -1719,30 +1724,30 @@ class ResidualShareScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    residual: float
+    residual: float  # serial share of the single-device step
     devices: int
 
     @property
     def step_fraction(self) -> float:
-        """Scaled step duration relative to one device. Equation: ``(1 - residual) / devices +
-        residual``. Units: dimensionless; the residual is fixed while remaining work scales
-        ideally.
+        """Scaled step duration relative to one device.
+
+        Equation: ``(1 - residual) / devices + residual``.
         """
         return (1 - self.residual) / self.devices + self.residual
 
     @property
     def residual_share(self) -> float:
-        """Residual's fraction of the shortened distributed step. Equation: ``residual /
-        step_fraction``. Units: dimensionless; the original residual fraction is not the scaled
-        fraction.
+        """Residual's fraction of the shortened distributed step.
+
+        Equation: ``residual / step_fraction``.
         """
         return self.residual / self.step_fraction
 
     @property
     def speedup(self) -> float:
-        """Strong-scaling speedup with a fixed serial residual. Equation:
-        ``mlsysim.physics.performance.calc_strong_scaling_speedup(devices, residual)``. Units:
-        dimensionless; communication growth is excluded.
+        """Strong-scaling speedup with a constant serial residual.
+
+        Equation: Take the reciprocal of the distributed step fraction.
         """
         from ...physics.performance import calc_strong_scaling_speedup
 
@@ -1750,24 +1755,24 @@ class ResidualShareScenario(BaseScenario):
 
 
 class PropagationScenario(BaseScenario):
-    """A request sent ``distance`` over fiber and answered; optionally a budget and a measured
-    round trip.
+    """A request travels to a remote site and back through fiber.
+
+    Compare ``round_trip`` with the deadline before budgeting compute time. A positive ``overrun``
+    rules out the route even with instant processing.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.networking.calc_network_latency_ms``.
+    Equation: Propagation time = round-trip fiber length / propagation speed.
 
-    Assumptions: Distance is one-way fiber distance and the helper supplies its propagation
-    convention; measured latency is an external optional input.
+    Assumptions: Distance is one-way fiber distance and the return path has equal length. Measured
+    latency is an external optional input.
 
     Excludes: Routing stretch, queueing, switching, and retransmission are not part of the
     propagation floor.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.networking.calc_network_latency_ms``. The methods below
-    identify any additional arithmetic.
+    Implementation reference: ``mlsysim.physics.networking.calc_network_latency_ms``.
 
     Examples
     --------
@@ -1779,15 +1784,15 @@ class PropagationScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    distance: Quantity
+    distance: Quantity  # one-way route length
     budget: Optional[Quantity] = None
     measured_round_trip: Optional[Quantity] = None
 
     @property
     def round_trip(self) -> Quantity:
-        """Fiber propagation lower bound for the stated one-way distance. Equation:
-        ``mlsysim.physics.networking.calc_network_latency_ms(distance)``. Units: milliseconds;
-        routing stretch, switching, and queueing are excluded.
+        """Fiber propagation lower bound for the stated one-way distance (milliseconds).
+
+        Equation: Divide twice the one-way distance by the speed of light in fiber.
         """
         from ...physics.networking import calc_network_latency_ms
 
@@ -1795,41 +1800,42 @@ class PropagationScenario(BaseScenario):
 
     @property
     def overrun(self) -> Quantity:
-        """Amount by which propagation alone exceeds the latency budget. Equation: ``round_trip -
-        budget``. Units: milliseconds; a negative value means remaining budget, not negative
-        latency.
+        """Propagation time minus the deadline in milliseconds. Negative values leave time.
+
+        Equation: ``round_trip - budget``.
         """
         return (self.round_trip - self.budget).to("millisecond")
 
     @property
     def measured_over_floor(self) -> float:
-        """Observed round-trip latency relative to the modeled propagation floor. Equation:
-        ``measured_round_trip / round_trip``. Units: dimensionless; the observed value is an
-        external input.
+        """Observed round-trip latency relative to the modeled propagation floor.
+
+        Equation: ``measured_round_trip / round_trip``.
         """
         return (self.measured_round_trip / self.round_trip).to("").magnitude
 
 
 class SensorUplinkScenario(BaseScenario):
-    """``streams`` raw video streams against a shared link, and the event records that replace
-    them.
+    """Cameras share an uplink to a remote processor.
+
+    Read ``link_shortfall`` to see how much capacity raw video needs. Sending only local detections
+    cuts traffic when events are sparse, but the receiver loses the original frames.
+    ``event_reduction`` compares the rates.
 
     Notes
     -----
-    Equation: Use the dimensional products, ratios, or selection rules documented on the
-    calculated properties below.
+    Equation: Divide total pixels per second times bytes per pixel by event bytes per second.
 
-    Assumptions: Raw video streams have equal shape and frame rate; event payload size and
-    rate are supplied separately.
+    Assumptions: Raw video streams have equal shape and frame rate. Event payload size and rate are
+    supplied separately.
 
-    Excludes: The model does not claim that event-only data preserve all raw-video
-    information or detection quality.
+    Excludes: The model does not claim that event-only data preserve all raw-video information or
+    detection quality.
 
     References
     ----------
-    Derivation: the calculated properties below state their defining arithmetic and units.
-    They are scenario accounting or input-selection rules, not independently measured
-    relationships.
+    Derivation: A frame contains a rectangular array of pixels. An event incurs a charge in bytes
+    only when a detection occurs.
 
     Examples
     --------
@@ -1848,41 +1854,44 @@ class SensorUplinkScenario(BaseScenario):
     streams: int
     link_bandwidth: Quantity
     event_size: Quantity
-    event_rate: Quantity
+    event_rate: Quantity  # events per second across all streams
 
     @property
     def stream_rate(self) -> Quantity:
-        """Raw byte rate of one uncompressed video stream. Equation: width times height times bytes
-        per pixel times frame rate. Units: bytes/s; protocol framing and compression are
-        excluded.
+        """Raw byte rate of one uncompressed video stream (bytes/s).
+
+        Equation: Width times height times bytes per pixel times frame rate.
         """
         return (self.frame_width * self.frame_height * self.bytes_per_pixel * self.frame_rate).to("byte/second")
 
     @property
     def total_rate(self) -> Quantity:
-        """Aggregate raw video uplink rate. Equation: ``streams * stream_rate``. Units: bytes/s;
-        all streams operate continuously at the stated frame rate.
+        """Aggregate raw video uplink rate (bytes/s).
+
+        Equation: ``streams * stream_rate``.
         """
         return (self.streams * self.stream_rate).to("byte/second")
 
     @property
     def link_shortfall(self) -> float:
-        """Required raw-stream bandwidth relative to link capacity. Equation: ``total_rate /
-        link_bandwidth``. Units: dimensionless; values above one exceed the line-rate budget.
+        """Required raw-stream bandwidth relative to link capacity.
+
+        Equation: ``total_rate / link_bandwidth``.
         """
         return (self.total_rate / self.link_bandwidth).to("").magnitude
 
     @property
     def event_bandwidth(self) -> Quantity:
-        """Uplink rate when sending only the stated event records. Equation: ``event_size *
-        event_rate``. Units: bytes/s; event detection quality and additional metadata are
-        excluded.
+        """Uplink rate when sending only the stated event records (bytes/s).
+
+        Equation: ``event_size * event_rate``.
         """
         return (self.event_size * self.event_rate).to("byte/second")
 
     @property
     def event_reduction(self) -> float:
-        """Raw video rate divided by event-record rate. Equation: ``total_rate / event_bandwidth``.
-        Units: dimensionless; the two representations need not preserve equal information.
+        """Raw video rate divided by event-record rate.
+
+        Equation: ``total_rate / event_bandwidth``.
         """
         return (self.total_rate / self.event_bandwidth).to("").magnitude

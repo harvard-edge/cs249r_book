@@ -20,12 +20,16 @@ class Registry:
     @classmethod
     def list(cls, sort_by: Optional[str] = None, reverse: bool = False) -> List[Any]:
         """
-        Collect public entries and optionally sort by a dotted attribute path.
+        Collect public entries from nested registries and optionally sort by a dotted path.
+
+        Skip callables and excluded names. Aliases contribute one entry, while
+        distinct objects with equal values remain separate.
 
         For example, ``memory.bandwidth`` selects the bandwidth inside each memory
         record. Quantities are compared in base units when conversion succeeds.
-        Missing attributes and ``None`` sort as zero, so check for missing data
-        before treating the first device as the slowest.
+        Missing attributes and ``None`` use numeric zero. Check for gaps before
+        ranking devices. Sorting text with missing values can raise ``TypeError``
+        because Python cannot order strings and numbers.
         """
         items: List[Any] = []
         for attr_name in dir(cls):

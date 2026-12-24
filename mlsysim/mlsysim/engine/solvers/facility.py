@@ -97,8 +97,8 @@ class PowerTransientModel(ForwardModel):
         References
         ----------
         Derivation: Power P = VI gives the current change at fixed rail voltage; the ideal
-        inductor relation V = L dI/dt gives droop magnitude. Summing identical load steps gives
-        the fleet ramp.
+        inductor relation V = L dI/dt gives droop magnitude. Divide the combined power
+        step by the fleet ramp window to get the rate of change of power.
 
         Examples
         --------

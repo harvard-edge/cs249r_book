@@ -364,7 +364,8 @@ class LidarSweepAgeModel(ForwardModel):
         Parameters
         ----------
         scan_rate : Quantity
-            Positive rotational scan frequency, convertible to hertz.
+            Positive scan rate in hertz. Convert revolutions per minute to scans per second
+            before calling the solver.
         data_latency : Quantity
             Nonnegative sensor delivery latency, in time units.
         sync_accuracy : Quantity
@@ -546,8 +547,8 @@ class DelayPhaseMarginModel(ForwardModel):
 
     At crossover the loop gain has unit magnitude. Each second of delay costs the angular
     frequency in radians of phase. Divide the available phase in radians by that rate to get the
-    delay ceiling. Use angular frequency here, since cycles per second would give a different
-    ceiling.
+    delay ceiling. Convert cycles per second to radians per second first. Each cycle sweeps a
+    full turn of phase.
 
     This calculation holds crossover constant. Recompute it if a change to the controller also
     changes the gain.
@@ -621,6 +622,8 @@ class ConformalInsetModel(ForwardModel):
     desired coverage and round up. If the rank falls beyond the sample, no observed error
     reaches it.
 
+    At miscoverage 0.1 with 8 errors, the requested rank is 9. No observed error qualifies.
+
     The result tells you where to look. You still need the sorted errors. Coverage relies on the
     new case being exchangeable with the calibration cases, which can fail when driving
     conditions change.
@@ -636,15 +639,15 @@ class ConformalInsetModel(ForwardModel):
         alpha : float
             Desired miscoverage fraction in the open interval (0, 1).
         calibration_count : int
-            Positive number of held-out calibration residuals; large enough for
-            the requested order statistic to exist.
+            Positive number of held-out calibration residuals.
 
         Returns
         -------
         ConformalInsetResult
             Dimensionless miscoverage, calibration count, minimum count, one-based
             ascending rank, and one-based rank counted down from the largest residual.
-            No residual values are inspected and no physical inset is calculated.
+            If ``rank`` exceeds the sample size, ``rank_from_top`` is zero. Do not index the
+            sample in that case. The solver never inspects the residuals.
 
         See Also
         --------
@@ -816,13 +819,14 @@ class VisibilityRangeModel(ForwardModel):
 
 
 class ThermalExpansionModel(ForwardModel):
-    """The change in a member's length as its temperature rises.
+    """The change in a member's length as its temperature changes.
 
-    **The question.** How much can heating change the distance between sensor mounts?
+    **The question.** How far apart do sensor mounts move as a bar heats or cools?
 
-    Each section of a freely expanding bar stretches by the same fraction under uniform heating.
-    Multiply the expansion coefficient by the temperature rise for that fraction, then by the
-    original length. A constrained mount can develop stress instead, and uneven heating can bend
+    Under uniform heating or cooling, each section of a free bar changes length by the same
+    fraction. Multiply the expansion coefficient by the signed temperature change and the
+    original length to get the change in length. Cooling reverses the sign.
+    A constrained mount can develop stress instead, and uneven heating can bend
     the bar.
     """
     requires = ("coefficient", "length", "temperature_rise")

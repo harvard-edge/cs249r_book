@@ -2,10 +2,10 @@
 
 Start with ``validate_count`` for discrete choices such as the number of devices.
 For continuous inputs, ``_finite_magnitude`` rejects infinities and NaNs before
-the bounds checks. A NaN can pass both a lower and an upper bound comparison.
-Use ``validate_positive`` for a bandwidth that divides a transfer size and
-``validate_nonnegative`` for a delay that can vanish. Supply bounds in the
-input units unless ``validate_range`` is comparing a percentage to fractions.
+the bounds checks. Neither a less-than nor a greater-than comparison catches NaN. Continuous
+validators check the magnitude of a quantity and raise ``ValueError`` for nonfinite or
+out-of-range values. Supply bounds in the input units. Only when both bounds lie within the unit
+interval does ``validate_range`` convert percentages to fractions.
 """
 
 import math

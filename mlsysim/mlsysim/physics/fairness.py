@@ -1,9 +1,9 @@
-"""How large a gap between groups can be and how precisely a test can resolve it.
+"""How a gap between groups grows and how precisely we can estimate it.
 
 Equal precision can hide different false positive rates. Read ``calc_fpr_from_ppv`` first. Then
 ``calc_feedback_disparity`` projects a gap through retraining and ``calc_cycles_to_gate``
-locates a threshold crossing. ``calc_gap_samples_per_group`` sizes a test for the difference
-between observed rates.
+locates a threshold crossing. Use ``calc_gap_samples_per_group`` to plan a confidence interval
+for the difference between rates.
 """
 
 from __future__ import annotations
@@ -18,7 +18,8 @@ def calc_fpr_from_ppv(base_rate, ppv, fnr):
 
     Prevalence and the missed fraction tell us how many true positives remain. Precision tells
     us how many false positives accompany them. Divide those false positives by the number of
-    actual negatives to get the rate.
+    actual negatives to get the rate. If every positive is missed, the formula gives zero false
+    positives. No positive predictions remain, so precision is undefined.
 
     Parameters
     ----------
@@ -152,7 +153,8 @@ def calc_gap_samples_per_group(rate, half_width, z_critical):
     """Plan equal group sizes for a normal-approximation rate-gap interval.
 
     Both estimated rates fluctuate. For independent groups their variances add, even though the
-    test subtracts the rates.
+    gap subtracts the rates. At either endpoint the assumed variance vanishes and the formula
+    returns zero. A pilot with no events does not establish a zero event rate.
 
     Parameters
     ----------
@@ -166,7 +168,7 @@ def calc_gap_samples_per_group(rate, half_width, z_critical):
     Returns
     -------
     int
-        Rounded-up number of independent observations required in each group.
+        Rounded-up estimate per group for rates away from the endpoints.
 
     Notes
     -----

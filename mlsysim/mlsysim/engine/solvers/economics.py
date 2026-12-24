@@ -294,8 +294,8 @@ class EconomicsModel(ForwardModel):
             period is charged ``total_capex / amortization_years *
             duration_days / 365``.
         infrastructure_multiplier : float, optional
-            CapEx multiplier for networking/cooling/facility/staff (default
-            1.0 = hardware only; 2.0-2.5 approximates full datacenter TCO).
+            Multiplier on accelerator purchases to include other capital costs. It raises both
+            depreciation and maintenance. Budget recurring payroll separately.
 
         Returns
         -------
@@ -427,7 +427,8 @@ class ResponsibleEngineeringModel(ForwardModel):
             Positive differential-privacy budget ``epsilon``; smaller values require a
             larger Gaussian noise multiplier ``sigma``.
         delta : float, default: 1e-5
-            Differential-privacy failure probability in ``(0, 1)``.
+            Additive allowance in the differential privacy probability bound, strictly between
+            zero and one.
         min_subgroup_prevalence : float, default: 0.01
             Population prevalence ``p`` in ``(0, 1]`` of the rarest subgroup.
         sample_rate : float, default: 0.001
@@ -454,9 +455,9 @@ class ResponsibleEngineeringModel(ForwardModel):
         ``effective_training_time = base_training_time * dp_slowdown_factor``;
         ``additional_data_requirement = 1 / min_subgroup_prevalence``.
 
-        Assumptions: Subsampled Gaussian mechanism under moments-accountant / Gaussian
-        composition scaling with subsampling ratio ``q`` and ``T`` steps; independent
-        random sampling from a population where the target subgroup has prevalence ``p``.
+        Assumptions: The estimate scales Gaussian noise by the sampling fraction and the square
+        root of the step count. Use a privacy accountant to check a proposed run. The separate
+        sampling estimate assumes independent draws at the given subgroup prevalence.
 
         Excludes: Tight numerical Renyi-DP / PRV accountant constants, convergence-step
         increases needed to recover utility at high ``sigma``, and measured kernel traces.
@@ -560,8 +561,7 @@ class PlacementOptimizer(BaseOptimizer):
             Candidate grid names looked up on ``Infrastructure.Grids``; an
             unknown name raises ValueError. ``None`` tries every registered grid.
         carbon_tax_per_ton : float
-            Carbon price in USD per metric ton CO2e (default 100, a common
-            mid-range social-cost-of-carbon teaching value).
+            Assumed price in USD per metric ton of CO2e. Set this to the price you want to test.
         mfu : float
             Model FLOPs Utilization in [0, 1]; passed through to the
             energy model.

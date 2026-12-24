@@ -49,7 +49,9 @@ class ScipyBackend(OptimizerProtocol):
         bounds : tuple of float
             Ordered lower and upper bounds in the variable's units.
         constraints : list, optional
-            SciPy constraint dictionaries; None means no constraints.
+            SciPy constraint dictionaries, or None for no constraints. In scalar mode, capture
+            extra parameters in a closure because the wrapper cannot forward ``args``. The
+            constraint function receives a scalar, but its Jacobian still receives an array.
         is_scalar : bool, optional
             Select bounded scalar minimization when unconstrained; default False.
 
@@ -96,7 +98,10 @@ class ScipyBackend(OptimizerProtocol):
         Notes
         -----
         Unconstrained scalar mode uses bounded minimization. Other calls use
-        SLSQP when constraints are present or L-BFGS-B otherwise.
+        SLSQP when constraints are present or L-BFGS-B otherwise. SLSQP chooses a step
+        by fitting a local quadratic cost and approximating the constraints with lines.
+        L-BFGS-B uses recent changes in slope to estimate curvature and keeps the search
+        within the bounds.
 
         Compile the backend before solving. Array-based modes start at the
         lower bound. The ``feasible`` flag requires both

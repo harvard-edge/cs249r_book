@@ -1,4 +1,17 @@
-"""Inference work, request scheduling, and token-cache capacity.
+"""How a request uses compute time, memory and a place in line.
+
+Start with ``ServingScenario``. The server reads a prompt in a pass called prefill, then
+generates tokens one at a time during decode. Each request keeps the keys and values from
+earlier tokens in a KV cache. Requests can share the weights even when their histories differ.
+
+Follow ``TransformerBlockScenario`` for the arithmetic and ``KvDecodeBatchScenario`` for the
+bytes read at each step. The cache cases explore admission, shared openings and pauses for
+tools. The embedding and image cases show how batching changes traffic and energy.
+
+For a service, start with ``BatchingKneeScenario``, then follow requests through batch
+formation, queues, routing and replica startup. The fleet cases separate time lost to
+scheduling, interruptions and slow execution. ``SingleAcceleratorLlmServiceScenario`` puts
+prompt admission, memory and cost together for a chat service.
 
 Public compatibility imports remain in ``mlsysim.engine.scenario_types``.
 """
@@ -17,23 +30,23 @@ from mlsysim.core._rounding import at_most, ceil_count, floor_count
 
 
 class DecodeScenario(BaseScenario):
-    """One decode step of ``workload`` on ``hardware`` (weight-streaming bound).
+    """A batch of requests generates its next tokens together.
+
+    Each request adds arithmetic, but the batch shares a read of the weights. Look at ``result`` to
+    see which takes longer. Splitting the weights across devices shortens both times.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.DecodeBoundModel``.
+    Equation: DecodeBoundModel compares shard bytes divided by bandwidth with work divided by peak
+    rate.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.DecodeBoundModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Devices split the work evenly.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.DecodeBoundModel``.
+    Excludes: Cache reads and communication.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.DecodeBoundModel``. The methods below identify any
-    additional arithmetic.
+    Implementation references: ``mlsysim.solvers.DecodeBoundModel``.
 
     Examples
     --------
@@ -49,20 +62,18 @@ class DecodeScenario(BaseScenario):
     hardware: HardwareNode
     precision: str = "fp16"
     batch_size: int = 1
-    # Optional (added 2026-10-20): the precision whose peak rate prices the
-    # compute side, when it differs from the weight precision (8-bit weights
-    # on an FP8 tensor-core peak). None selects the device rate for precision.
+    # The chip can multiply in a different format from the one used to store weights.
+    # None selects the rate for the stored format.
     peak_precision: Optional[str] = None
-    # Optional (added 2026-10-20): tensor-parallel width; each device streams
+    # With tensor parallelism each device streams
     # and multiplies only its 1/tp_size shard of the weights.
-    tp_size: int = 1
+    tp_size: int = 1  # devices sharing the weights
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.DecodeBoundModel.solve``. Equation:
-        pass the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """Step times for arithmetic and weight reads in ms.
+
+        Equation: compare work / peak rate with weight bytes / bandwidth per device.
         """
         from ..solvers import DecodeBoundModel
 
@@ -73,23 +84,24 @@ class DecodeScenario(BaseScenario):
 
 
 class ServingScenario(BaseScenario):
-    """Serving ``workload`` on ``hardware`` at a stated context and batch (``ServingModel``).
+    """One accelerator reads a prompt and then generates the answer.
+
+    The prompt gives the chip many tokens to process together. During generation it may spend most
+    of each step reading weights. Compare the first-token time and the gap between tokens in
+    ``result``.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.solvers.ServingModel``.
+    Equation: ServingModel takes the longer of arithmetic and memory time in each phase before
+    overhead.
 
-    Assumptions: The stated fields are inputs to ``mlsysim.solvers.ServingModel``; its
-    documented validity regime, units, and modeling choices apply unchanged.
+    Assumptions: Requests have equal context lengths.
 
-    Excludes: This scenario adds no measurement, empirical calibration, or mechanisms beyond
-    ``mlsysim.solvers.ServingModel``.
+    Excludes: Waiting in line and network delays.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.solvers.ServingModel``. The methods below identify any additional
-    arithmetic.
+    Implementation references: ``mlsysim.solvers.ServingModel``.
 
     Examples
     --------
@@ -103,15 +115,14 @@ class ServingScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
     hardware: HardwareNode
-    seq_len: int
+    seq_len: int  # context tokens per request
     batch_size: int = 1
 
     @property
     def result(self):
-        """Evaluate this scenario through ``mlsysim.solvers.ServingModel.solve``. Equation: pass
-        the stated fields to that implementation; its contract defines the calculation and
-        feasibility tests. Units: each returned field follows the referenced result schema; no
-        independent equation is evaluated by this wrapper.
+        """First-token time and token interval in ms, plus memory in GB.
+
+        Equation: compare compute and transfer times separately for prefill and decode.
         """
         from ..solvers import ServingModel
 
@@ -119,28 +130,22 @@ class ServingScenario(BaseScenario):
 
 
 class QueueWaitScenario(BaseScenario):
-    """A fleet modeled as one M/G/1 server at offered load ``utilization``.
+    """Requests wait in a single line for a busy server.
 
-    The mean queue wait, as a multiple of the mean job, is a load factor
-    ``rho/(1-rho)`` times a variability factor ``(1 + C_s^2)/2``. The model
-    ignores gang packing and parallel admission; it isolates the effect of
-    load and of spread in job durations.
+    Even at the same average load, long jobs can make many short jobs wait. Read ``wait_ratio`` in
+    units of mean service time. Variability costs most when the server has little idle time.
 
     Notes
     -----
-    Equation: Compose ``mlsysim.physics.serving.calc_mg1_wait_ratio``.
+    Equation: Mean wait divided by mean service time equals load factor times variability factor.
 
-    Assumptions: A stable FCFS M/G/1 queue has Poisson arrivals and a supplied service-time
-    coefficient of variation.
+    Assumptions: Poisson arrivals and independent service times below saturation.
 
-    Excludes: Multiple-server scheduling, non-Poisson arrivals, and transient overload are
-    absent.
+    Excludes: Priority scheduling and parallel servers.
 
     References
     ----------
-    Derivation: this scenario binds its input fields to the referenced implementation
-    contracts: ``mlsysim.physics.serving.calc_mg1_wait_ratio``. The methods below identify
-    any additional arithmetic.
+    Implementation references: ``mlsysim.physics.serving.calc_mg1_wait_ratio``.
 
     Examples
     --------
@@ -157,23 +162,25 @@ class QueueWaitScenario(BaseScenario):
 
     @property
     def load_factor(self) -> float:
-        """Utilization contribution to the M/G/1 waiting-time ratio. Equation: ``utilization / (1 -
-        utilization)``. Units: dimensionless; requires utilization below one for a stable queue.
+        """Load multiplier for mean wait.
+
+        Equation: busy fraction / idle fraction.
         """
         return self.utilization / (1 - self.utilization)
 
     @property
     def variability_factor(self) -> float:
-        """Service-time variability contribution to M/G/1 mean waiting. Equation: ``(1 + service_cv
-        ** 2) / 2``. Units: dimensionless; arrivals are Poisson in this model.
+        """Multiplier due to variation in service duration.
+
+        Equation: average of unity and squared service coefficient of variation.
         """
         return (1 + self.service_cv**2) / 2
 
     @property
     def wait_ratio(self) -> float:
-        """Mean queue wait divided by mean service duration. Equation:
-        ``mlsysim.physics.serving.calc_mg1_wait_ratio(utilization, service_cv)``. Units:
-        dimensionless; FCFS single-server assumptions apply.
+        """Mean wait in units of mean service time.
+
+        Equation: load factor × variability factor.
         """
         from ...physics.serving import calc_mg1_wait_ratio
 
@@ -181,132 +188,121 @@ class QueueWaitScenario(BaseScenario):
 
 
 class SchedulingSnapshotScenario(BaseScenario):
-    """One snapshot of a shared pool's in-service capacity, read at the scheduling boundary.
+    """A scheduler has assigned devices to jobs that need to start together.
 
-    Capacity assigned to jobs includes gangs still waiting for members; only
-    complete allocations can run a synchronous step, so scheduling goodput is
-    the assigned share less the incomplete-gang share. Capacity in complete
-    allocations waiting for input crosses this boundary and is a runtime loss.
+    A job missing a device cannot run a synchronous step. Only complete groups count toward
+    ``scheduling_goodput``. Even those devices can sit idle waiting for input.
 
     Notes
     -----
-    Equation: scheduling goodput = assigned share - incomplete-gang share; executing share
-    subtracts input waits.
+    Equation: Subtract the incomplete groups from the assigned share.
 
-    Assumptions: Shares use offered capacity as the same denominator and incomplete gangs
-    cannot perform a synchronous step.
+    Assumptions: All shares use the same offered capacity.
 
-    Excludes: A time-integrated scheduler trace, queueing predictions, and removal of
-    runtime loss by a scheduling-only change.
+    Excludes: Changes over time and job priorities.
 
     References
     ----------
-    Derivation: scheduling goodput = assigned share -
-    incomplete-gang share; executing share subtracts input waits. The individual
-    properties state units and intermediate accounting; this class introduces no fitted
-    coefficient.
+    Derivation: A device belongs to a complete group, an incomplete group or no group. Only the
+    first category can advance a step.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.SharedPoolSchedulingSnapshot
     >>> round(float(case.scheduling_goodput), 3)
-    0.65"""
+    0.65
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    assigned_share: float
-    incomplete_gang_share: float
-    input_wait_share: float
+    assigned_share: float  # fraction of offered devices held by jobs
+    incomplete_gang_share: float  # fraction held by groups missing devices
+    input_wait_share: float  # fraction stalled on input in complete groups
 
     @property
     def scheduling_goodput(self) -> float:
-        """Fraction of offered devices in complete allocations, assigned share minus
-        incomplete gangs.
+        """Fraction of devices in complete groups.
 
-        Equation: ``return assigned_share - incomplete_gang_share``."""
+        Equation: assigned share minus incomplete share.
+        """
         return self.assigned_share - self.incomplete_gang_share
 
     @property
     def scheduling_loss(self) -> float:
-        """Fraction of offered capacity outside complete allocations.
+        """Fraction outside complete groups.
 
-        Equation: ``return 1 - scheduling_goodput``."""
+        Equation: one minus scheduling goodput.
+        """
         return 1 - self.scheduling_goodput
 
     @property
     def unassigned_share(self) -> float:
-        """Fraction of offered devices assigned to no job.
+        """Fraction without an assignment.
 
-        Equation: ``return 1 - assigned_share``."""
+        Equation: one minus assigned share.
+        """
         return 1 - self.assigned_share
 
     @property
     def executing_share(self) -> float:
-        """Fraction of offered capacity executing after removing input waits from complete
-        allocations.
+        """Fraction running after input stalls.
 
-        Equation: ``return scheduling_goodput - input_wait_share``."""
+        Equation: complete share minus input wait share.
+        """
         return self.scheduling_goodput - self.input_wait_share
 
     @property
     def input_wait_of_held(self) -> float:
-        """Input-wait fraction normalized by complete-allocation held capacity.
+        """Fraction of devices in complete groups waiting for input.
 
-        Equation: ``return input_wait_share / scheduling_goodput``."""
+        Equation: input wait share / complete share.
+        """
         return self.input_wait_share / self.scheduling_goodput
 
     @property
     def partial_hold_ceiling(self) -> float:
-        """Scheduling-goodput ceiling if incomplete gangs become complete allocations without
-        other changes.
+        """Best complete share if every partial group fills.
 
-        Equation: ``return scheduling_goodput + incomplete_gang_share``."""
+        Equation: complete share plus incomplete share.
+        """
         return self.scheduling_goodput + self.incomplete_gang_share
 
 
 class RuntimeGoodputScenario(BaseScenario):
-    """Runtime goodput of a job on ``failures.n_devices`` devices over a held ``window``.
+    """A training job loses time to interruptions and slow input.
 
-    ``failures`` is the job's series failure model (SeriesFailureScenario);
-    the checkpoint is ``workload`` at ``bytes_per_param``; ``recovery`` is the
-    four-term budget profile (Systems.Reliability.Recovery).
+    Larger jobs expose more devices to failure, while the input wait stays the same in the sweep.
+    Read ``result`` for the fraction of held time that produces lasting work. Use ``crossover`` to
+    find where interruptions cost more than input stalls.
 
     Notes
     -----
-    Equation: runtime result = RuntimeGoodputModel.solve(fleet MTBF, checkpoint bytes,
-    recovery profile, waits, and preemption inputs).
+    Equation: RuntimeGoodputModel accounts for checkpoint writes, lost work and recovery within the
+    allocation.
 
-    Assumptions: Checkpoint bytes use the supplied per-parameter convention. Device-count
-    sweeps hold all other inputs fixed. Crossover search needs a positive step and a
-    reachable crossing.
+    Assumptions: The checkpoint scales with parameter count.
 
-    Excludes: Searching arbitrary layouts, convergence changes, and a termination
-    guarantee when no crossover exists.
+    Excludes: Time waiting for an allocation.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.RuntimeGoodputModel.solve``. The solver contract records the
-    equations and their provenance.
+    Implementation references: ``mlsysim.solvers.RuntimeGoodputModel.solve``.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Llama2_70BRuntimeGoodput128
     >>> round(float(case.checkpoint_bytes.to('B').magnitude), 3)
-    980000000000.0"""
+    980000000000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     failures: Any  # SeriesFailureScenario
     workload: Workload
     bytes_per_param: Quantity
-    recovery: Any
+    recovery: Any  # startup and recovery costs
     input_wait: float  # share of held time
     window: Quantity  # held time per launch
     lost_work: Quantity  # work since the last save, per forced preemption
@@ -314,23 +310,21 @@ class RuntimeGoodputScenario(BaseScenario):
 
     @property
     def checkpoint_bytes(self) -> Quantity:
-        """Checkpoint bytes from ``physics.quantities.memory_from_params`` under the declared
-        storage convention.
+        """Checkpoint size in bytes.
 
-        Equation: ``return memory_from_params(workload.parameters,
-        bytes_per_param).to('byte')``."""
+        Equation: parameter count × bytes per parameter.
+        """
         from ...physics.quantities import memory_from_params
 
         return memory_from_params(self.workload.parameters, self.bytes_per_param).to("byte")
 
     @property
     def result(self):
-        """Modeled result from ``mlsysim.solvers.RuntimeGoodputModel.solve`` using this
-        scenario's declared inputs; see that method for units, limits, and feasibility.
+        """Fraction of held time spent on work the job keeps.
 
-        Equation: Delegates the declared fields to
-        ``mlsysim.solvers.RuntimeGoodputModel.solve``; returned quantities and feasibility
-        follow that contract."""
+        Equation: deduct input stalls and interruption costs from held time as in
+        RuntimeGoodputModel.
+        """
         from ..solvers import RuntimeGoodputModel
 
         return RuntimeGoodputModel().solve(
@@ -344,24 +338,24 @@ class RuntimeGoodputScenario(BaseScenario):
         )
 
     def at(self, n_devices: int) -> "RuntimeGoodputScenario":
-        """Copy the scenario for a new device count while preserving all other job and
-        recovery inputs.
+        """Scenario at another device count.
 
-        Equation: ``return variant(failures=failures.variant(n_devices=n_devices))``."""
+        Equation: replace only the device count in the failure model.
+        """
         return self.variant(failures=self.failures.variant(n_devices=n_devices))
 
     def sweep(self, sizes: List[int]) -> Dict[int, Any]:
-        """Map each requested device count to its ``RuntimeGoodputModel.solve`` result.
+        """Runtime results by device count.
 
-        Equation: ``return {n: at(n).result for n in sizes}``."""
+        Equation: evaluate the same job at each requested size.
+        """
         return {n: self.at(n).result for n in sizes}
 
     def crossover(self, step: int) -> int:
-        """First device count, in positive ``step`` increments, where failure-side waste
-        exceeds input waits. Raise ValueError unless the step is a positive integer.
+        """First sampled device count where interruption costs exceed input wait.
 
-        Equation: Follow the crossover calculation below; branch conditions and rounding
-        are part of its definition."""
+        Equation: advance by the given step while failure cost stays at or below input wait.
+        """
         if isinstance(step, bool) or not isinstance(step, Integral) or step <= 0:
             raise ValueError("step must be a positive integer number of devices")
         n = self.failures.n_devices
@@ -371,97 +365,85 @@ class RuntimeGoodputScenario(BaseScenario):
 
 
 class GoodputScenario(BaseScenario):
-    """ML productivity goodput of a job on a pool: scheduling, runtime, and program goodput.
+    """A fleet loses useful work at several stages.
 
-    ``ceilings`` gives, per factor ("S", "R", "P"), the value its owner's lever
-    can reach; ``device_hour_rate`` is the price of one offered device-hour.
+    A job must acquire devices, keep the work it runs and use the hardware efficiently. Read
+    ``result.mpg`` for the fraction that survives all stages. Improving one stage leaves losses at
+    the others in place.
 
     Notes
     -----
-    Equation: useful fraction = scheduling * runtime * program; trade ratio divides the
-    two products.
+    Equation: GoodputModel multiplies scheduling, runtime and program goodput.
 
-    Assumptions: The factors describe successive boundaries with compatible denominators,
-    as defined by GoodputModel.
+    Assumptions: Each fraction applies to time left by the preceding stage.
 
-    Excludes: A universal performance metric independent of workload or a new measurement
-    of the factors.
+    Excludes: Interactions that would change the supplied fractions.
 
     References
     ----------
-    Derivation: This configuration forwards its stored inputs to
-    ``mlsysim.solvers.GoodputModel.solve``. The solver contract records the equations and
-    their provenance.
+    Implementation references: ``mlsysim.solvers.GoodputModel.solve``.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Llama2_70BSharedPoolGoodput128
     >>> round(float(case.result.mpg), 3)
-    0.282"""
+    0.282
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    scheduling: float
-    runtime: float
-    program: float
-    ceilings: Dict[str, float] = {}
-    device_hour_rate: Optional[Quantity] = None
+    scheduling: float  # fraction of offered time allocated
+    runtime: float  # fraction of held time spent on retained work
+    program: float  # fraction of ideal performance on retained steps
+    ceilings: Dict[str, float] = {}  # upper bounds by goodput component
+    device_hour_rate: Optional[Quantity] = None  # cost per device hour
 
     @property
     def result(self):
-        """Modeled result from ``mlsysim.solvers.GoodputModel.solve`` using this scenario's
-        declared inputs; see that method for units, limits, and feasibility.
+        """Fraction of ideal fleet work delivered.
 
-        Equation: Delegates the declared fields to ``mlsysim.solvers.GoodputModel.solve``;
-        returned quantities and feasibility follow that contract."""
+        Equation: scheduling × runtime × program goodput.
+        """
         from ..solvers import GoodputModel
 
         return GoodputModel().solve(self.scheduling, self.runtime, self.program, self.ceilings, self.device_hour_rate)
 
     def trade_ratio(self, other: "GoodputScenario") -> float:
-        """Other scenario's modeled useful-work fraction divided by this scenario's fraction.
+        """Useful work relative to this configuration.
 
-        Equation: ``return other.result.mpg / result.mpg``."""
+        Equation: other goodput / current goodput.
+        """
         return other.result.mpg / self.result.mpg
 
 
 class FleetMfuScenario(BaseScenario):
-    """Program goodput (MFU) of a training step on one node and on a fleet of ``fleet_devices``.
+    """A training step grows from one node to a fleet.
 
-    Useful work per step is the model's training arithmetic for the tokens in
-    the step (6 x active parameters x tokens); MFU divides it by every device's peak
-    over the measured step time. Their ratio is the scaling efficiency measured
-    from the node.
+    More devices raise peak arithmetic capacity, but a longer step can consume that gain. Compare
+    ``scaling_efficiency`` with unity to see how well each device keeps up. A longer step can still
+    be efficient if it handles more tokens.
 
     Notes
     -----
-    Equation: MFU = useful training FLOPs / (device count * peak FLOP/s * step time);
-    scaling ratio = fleet MFU / node MFU.
+    Equation: Divide fleet model FLOP utilization by node utilization.
 
-    Assumptions: Supplied step times are comparable and training work follows the
-    parameter-dominated helper without full recomputation.
+    Assumptions: Both runs use the same device peak and work estimate.
 
-    Excludes: Predicting step latency, identifying causes of scaling loss, and correcting
-    measurement uncertainty.
+    Excludes: Attributing extra time to any particular bottleneck.
 
     References
     ----------
-    Derivation: mFU = useful training FLOPs / (device count
-    * peak FLOP/s * step time); scaling ratio = fleet MFU / node MFU. The individual
-    properties state units and intermediate accounting; this class introduces no fitted
-    coefficient.
+    Derivation: Peak work is the product of device count, peak rate and elapsed time. Compare useful
+    work with that product separately for each run.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Llama2_70BFleetMfu128
     >>> round(float(case.node_useful_work.to('flop').magnitude), 3)
-    930720000000000.0"""
+    930720000000000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -481,213 +463,211 @@ class FleetMfuScenario(BaseScenario):
 
     @property
     def node_useful_work(self) -> Quantity:
-        """Useful training FLOPs in one node step from the parameter-token training-work
-        helper.
+        """Useful training FLOPs per node step.
 
-        Equation: ``return _useful(node_tokens)``."""
+        Equation: training FLOPs per token × node tokens.
+        """
         return self._useful(self.node_tokens)
 
     @property
     def fleet_useful_work(self) -> Quantity:
-        """Useful training FLOPs in one fleet step from the parameter-token training-work
-        helper.
+        """Useful training FLOPs per fleet step.
 
-        Equation: ``return _useful(fleet_tokens)``."""
+        Equation: training FLOPs per token × fleet tokens.
+        """
         return self._useful(self.fleet_tokens)
 
     @property
     def fleet_peak_work(self) -> Quantity:
-        """Fleet peak FLOPs over the supplied fleet step duration, the MFU denominator.
+        """FLOPs available at peak during a fleet step.
 
-        Equation: ``return fleet_devices * hardware.compute.peak_flops *
-        fleet_step_time``."""
+        Equation: device count × peak FLOPs per second × step duration.
+        """
         return self.fleet_devices * self.hardware.compute.peak_flops * self.fleet_step_time
 
     @property
     def node_mfu(self) -> float:
-        """Useful node-step FLOPs divided by all node devices' peak work over the observed
-        step time.
+        """Fraction of node peak used for model work.
 
-        Equation: ``peak = node_devices * hardware.compute.peak_flops * node_step_time;
-        return (node_useful_work / peak).to('').magnitude``."""
+        Equation: node work / peak node work over the step.
+        """
         peak = self.node_devices * self.hardware.compute.peak_flops * self.node_step_time
         return (self.node_useful_work / peak).to("").magnitude
 
     @property
     def fleet_mfu(self) -> float:
-        """Useful fleet-step FLOPs divided by the fleet peak-work envelope.
+        """Fraction of fleet peak used for model work.
 
-        Equation: ``return (fleet_useful_work / fleet_peak_work).to('').magnitude``."""
+        Equation: fleet work / peak fleet work over the step.
+        """
         return (self.fleet_useful_work / self.fleet_peak_work).to("").magnitude
 
     @property
     def scaling_efficiency(self) -> float:
-        """Fleet MFU divided by node MFU, a dimensionless per-device scaling ratio.
+        """Fraction of node utilization retained at scale.
 
-        Equation: ``return fleet_mfu / node_mfu``."""
+        Equation: fleet utilization / node utilization.
+        """
         return self.fleet_mfu / self.node_mfu
 
     @property
     def extra_step_time(self) -> Quantity:
-        """Fleet step duration minus node step duration, in milliseconds.
+        """Additional milliseconds per fleet step.
 
-        Equation: ``return (fleet_step_time - node_step_time).to('ms')``."""
+        Equation: fleet time minus node time.
+        """
         return (self.fleet_step_time - self.node_step_time).to("ms")
 
     @property
     def extra_share(self) -> float:
-        """Extra step duration divided by fleet step duration, a signed fractional
-        difference.
+        """Signed fraction of fleet time beyond the node step.
 
-        Equation: ``return (extra_step_time / fleet_step_time).to('').magnitude``."""
+        Equation: extra time / fleet time.
+        """
         return (self.extra_step_time / self.fleet_step_time).to("").magnitude
 
 
 class CompilationPaybackScenario(BaseScenario):
-    """A compiled decode step and the executions that repay its build.
+    """A server spends time compiling a faster token generator.
 
-    The eager step splits into ``shares`` (matrix multiplies, element-wise
-    kernels, launch overhead); compilation removes ``removed[k]`` of each
-    share. A build is repaid after ``build / saved_per_token`` tokens; shared
-    by ``replicas`` it is repaid in a fraction of that time, and rebuilt by
-    each it costs ``replicas x gpus_per_replica x build``.
+    Each token saves a little time until the savings cover the build. Use ``time_to_repay`` for a
+    single copy. Sharing the build spreads that cost across replicas, while rebuilding everywhere
+    consumes device hours on each replica.
 
     Notes
     -----
-    Equation: remaining step = eager step * sum(component share * retained fraction);
-    repayment tokens = build time / time saved per token.
+    Equation: Divide build time by savings per token and then by the compiled token rate.
 
-    Assumptions: Component fractions describe the same eager workload, and build repayment
-    requires a positive saving per token.
+    Assumptions: Step components add and compilation saves time.
 
-    Excludes: Compiler-specific prediction, overlap between removed components, and build-
-    cache invalidation.
+    Excludes: Idle gaps and changes in request mix.
 
     References
     ----------
-    Derivation: remaining step = eager step * sum(component
-    share * retained fraction); repayment tokens = build time / time saved per token. The
-    individual properties state units and intermediate accounting; this class introduces
-    no fitted coefficient.
+    Derivation: Each generated token earns back the difference between the original and compiled
+    step durations. At break-even those differences sum to the build time.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.Decode13BCompilationPayback
     >>> round(float(case.step_fraction), 3)
-    0.635"""
+    0.635
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     token_rate: Quantity  # eager tokens per second
     step_time: Quantity  # eager time per token, as the example carries it
-    shares: Dict[str, float]
-    removed: Dict[str, float]
-    builds: Dict[str, Quantity]
+    shares: Dict[str, float]  # fraction of step time by component
+    removed: Dict[str, float]  # fraction eliminated within each component
+    builds: Dict[str, Quantity]  # compile duration by build name
     replicas: int
     gpus_per_replica: int = 1
     replica_life: Optional[Quantity] = None  # held time of a short-lived replica
 
     @property
     def step_fraction(self) -> float:
-        """Fraction of eager-step time remaining after removing each declared component's
-        saving share.
+        """Fraction of the original step left after compilation.
 
-        Equation: ``return sum((v * (1 - removed.get(k, 0)) for k, v in
-        shares.items()))``."""
+        Equation: sum each time share times its remaining fraction.
+        """
         return sum(v * (1 - self.removed.get(k, 0)) for k, v in self.shares.items())
 
     @property
     def compiled_step(self) -> Quantity:
-        """Compiled token-step duration in milliseconds under the component-removal
-        approximation.
+        """Compiled step duration in ms.
 
-        Equation: ``return (step_time * step_fraction).to('ms')``."""
+        Equation: original duration × remaining fraction.
+        """
         return (self.step_time * self.step_fraction).to("ms")
 
     @property
     def saved_per_token(self) -> Quantity:
-        """Milliseconds saved per token relative to the eager step.
+        """Milliseconds saved per token.
 
-        Equation: ``return (step_time - compiled_step).to('ms')``."""
+        Equation: original time minus compiled time.
+        """
         return (self.step_time - self.compiled_step).to("ms")
 
     @property
     def compiled_rate(self) -> Quantity:
-        """Tokens per second implied by the reciprocal compiled step time.
+        """Compiled tokens per second.
 
-        Equation: ``return (1 / compiled_step).to('1/second')``."""
+        Equation: reciprocal of compiled step time.
+        """
         return (1 / self.compiled_step).to("1/second")
 
     @property
     def speedup(self) -> float:
-        """Compiled token rate divided by the supplied eager rate; these inputs must describe
-        the same workload.
+        """Token rate relative to the supplied baseline.
 
-        Equation: ``return (compiled_rate / token_rate).to('').magnitude``."""
+        Equation: compiled rate / baseline rate.
+        """
         return (self.compiled_rate / self.token_rate).to("").magnitude
 
     def tokens_to_repay(self, build: str) -> float:
-        """Token count whose cumulative saved time equals the selected build duration.
+        """Tokens needed to recover the build time.
 
-        Equation: ``return (builds[build] / saved_per_token).to('').magnitude``."""
+        Equation: build duration / time saved per token.
+        """
         return (self.builds[build] / self.saved_per_token).to("").magnitude
 
     def time_to_repay(self, build: str) -> Quantity:
-        """Minutes of compiled generation needed to produce the repayment token count.
+        """Minutes of generation to recover the build cost.
 
-        Equation: ``return (tokens_to_repay(build) / compiled_rate).to('minute')``."""
+        Equation: repayment tokens / compiled rate.
+        """
         return (self.tokens_to_repay(build) / self.compiled_rate).to("minute")
 
     def shared_repay(self, build: str) -> Quantity:
-        """Per-replica repayment seconds when the pool shares a single build cost.
+        """Seconds to repay a build shared across busy replicas.
 
-        Equation: ``return (time_to_repay(build) / replicas).to('second')``."""
+        Equation: single replica repayment time / replicas.
+        """
         return (self.time_to_repay(build) / self.replicas).to("second")
 
     def rollout_cost(self, build: str) -> Quantity:
-        """Total build device-hours when each replica builds independently on its allocated
-        devices.
+        """Device hours spent building separately on every replica.
 
-        Equation: ``return (builds[build] * gpus_per_replica * replicas).to('hour')``."""
+        Equation: build time × devices per replica × replicas.
+        """
         return (self.builds[build] * self.gpus_per_replica * self.replicas).to("hour")
 
     def build_share(self, build: str) -> float:
-        """Selected build duration divided by replica lifetime, a dimensionless startup
-        fraction.
+        """Fraction of replica lifetime spent building.
 
-        Equation: ``return (builds[build] / replica_life).to('').magnitude``."""
+        Equation: build time / replica lifetime.
+        """
         return (self.builds[build] / self.replica_life).to("").magnitude
 
 
 class TraceVolumeScenario(BaseScenario):
-    """A profiler trace of ``window`` on every one of ``devices`` devices.
+    """Every device records a trace during the same interval.
+
+    A short capture on one device can still fill the storage system when the fleet records together.
+    Read ``total`` for the space needed. The per-device volume already covers the window.
 
     Notes
     -----
-    Equation: aggregate trace bytes = device count * per-device trace bytes.
+    Equation: Multiply bytes collected per device by the device count.
 
-    Assumptions: Each device emits the supplied volume for the same observation window.
+    Assumptions: Devices write equal amounts.
 
-    Excludes: Trace compression, sampling changes, collection overhead, and retention
-    beyond the stated window.
+    Excludes: Compression and transfer time.
 
     References
     ----------
-    Derivation: aggregate trace bytes = device count * per-
-    device trace bytes. The individual properties state units and intermediate accounting;
-    this class introduces no fitted coefficient.
+    Derivation: Concatenating device traces adds their sizes without multiplying by elapsed time
+    again.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.NsightTraceVolume1K
     >>> round(float(case.total.to('GB').magnitude), 3)
-    512.0"""
+    512.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -697,41 +677,40 @@ class TraceVolumeScenario(BaseScenario):
 
     @property
     def total(self) -> Quantity:
-        """Aggregate trace storage in GB, per-device volume times device count.
+        """Fleet trace size in GB.
 
-        Equation: ``return (per_device * devices).to('GB')``."""
+        Equation: per-device volume × devices.
+        """
         return (self.per_device * self.devices).to("GB")
 
 
 class ServingTaxScenario(BaseScenario):
-    """A request's latency target split between model execution and everything outside it.
+    """A request crosses service boundaries on its way to the model.
+
+    Model execution leaves only ``outside_model`` for everything else. Compare that remainder with
+    the time for all exchanges. Even a small delay per exchange adds up when the calls run in
+    sequence.
 
     Notes
     -----
-    Equation: outside-model budget = latency target - model time; network time =
-    sequential exchange count * exchange latency.
+    Equation: Subtract model time from the latency target.
 
-    Assumptions: Network exchanges are sequential and low/high exchange latencies are
-    supplied bounds.
+    Assumptions: Exchanges run in series.
 
-    Excludes: Queueing tails, overlap, serialization work, and enforcement of an end-to-
-    end SLA.
+    Excludes: Overlap and retries.
 
     References
     ----------
-    Derivation: outside-model budget = latency target -
-    model time; network time = sequential exchange count * exchange latency. The
-    individual properties state units and intermediate accounting; this class introduces
-    no fitted coefficient.
+    Derivation: Execution and external work share one deadline. A negative remainder means execution
+    alone misses it.
 
     Examples
     --------
-    The named scenario supplies illustrative inputs; the output is calculated.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.InteractiveRequestServingTax
     >>> round(float(case.outside_model.to('ms').magnitude), 3)
-    30.0"""
+    30.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -743,50 +722,50 @@ class ServingTaxScenario(BaseScenario):
 
     @property
     def outside_model(self) -> Quantity:
-        """Latency budget remaining outside model execution in milliseconds; negative means
-        no feasible remainder.
+        """Milliseconds left for work outside the model.
 
-        Equation: ``return (latency_target - model_time).to('ms')``."""
+        Equation: target minus model time.
+        """
         return (self.latency_target - self.model_time).to("ms")
 
     @property
     def exchanges_low(self) -> Quantity:
-        """Milliseconds consumed by all sequential exchanges at the low per-exchange latency.
+        """Total exchange time in ms at the low estimate.
 
-        Equation: ``return (exchanges * exchange_low).to('ms')``."""
+        Equation: exchanges × low delay.
+        """
         return (self.exchanges * self.exchange_low).to("ms")
 
     @property
     def exchanges_high(self) -> Quantity:
-        """Milliseconds consumed by all sequential exchanges at the high per-exchange
-        latency.
+        """Total exchange time in ms at the high estimate.
 
-        Equation: ``return (exchanges * exchange_high).to('ms')``."""
+        Equation: exchanges × high delay.
+        """
         return (self.exchanges * self.exchange_high).to("ms")
 
 
 class BatchingKneeScenario(BaseScenario):
-    """Batch service time S(B) = t_0 + B t_req: where throughput turns over.
+    """A server pays a startup cost each time it runs a batch.
+
+    Larger batches spread startup over more requests but keep each member waiting longer. At
+    ``knee`` the requests together cost as much as startup. In the vision example that happens at 2
+    requests, where throughput reaches half its limiting rate.
 
     Notes
     -----
-    Equation: S(B)=``fixed_time+B*per_request_time``; throughput=B/S(B).
+    Equation: Divide startup time by the extra time per request.
 
-    Assumptions: Positive affine service costs and back-to-back full batches.
+    Assumptions: Each additional request costs the same time.
 
-    Excludes: Queueing, batch formation, and batch-dependent efficiency changes.
+    Excludes: Waiting for the batch to fill.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.serving.calc_batch_knee``, ``mlsysim.physics.serving.calc_batch_throughput_share``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.VisionBatchingKnee
     >>> round(scenario.knee, 6)
@@ -797,79 +776,77 @@ class BatchingKneeScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     fixed_time: Quantity  # paid once per batch
     per_request_time: Quantity  # added per request
-    batch_sizes: List[int] = []  # batch sizes at which the service is reported (added 2026-10-20)
+    batch_sizes: List[int] = []  # batch sizes at which the service is reported
 
     @property
     def knee(self) -> float:
-        """Batch size where fixed and request-dependent service costs are equal; dimensionless ``fixed_time / per_request_time`` via ``calc_batch_knee``.
+        """Batch size where startup and request work take equal time.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: startup time / time per request.
         """
         from ...physics.serving import calc_batch_knee
 
         return calc_batch_knee(self.fixed_time, self.per_request_time)
 
     def throughput_share(self, batch_size) -> float:
-        """Fraction of asymptotic throughput at positive ``batch_size``; ``B / (B + knee)`` via ``calc_batch_throughput_share``.
+        """Fraction of limiting throughput reached.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: batch size / (batch size + knee).
         """
         from ...physics.serving import calc_batch_throughput_share
 
         return calc_batch_throughput_share(batch_size, self.fixed_time, self.per_request_time)
 
-    # The affine service model as a function of batch size (added 2026-10-20).
+    # Startup is paid once, even when several requests share a batch.
     def service_time(self, batch_size) -> Quantity:
-        """Time for one batch in ms: fixed overhead plus ``batch_size * per_request_time``.
+        """Milliseconds to serve a batch.
 
-        Equation: (self.fixed_time + batch_size * self.per_request_time).to('ms')
+        Equation: startup time + batch size × incremental time.
         """
         return (self.fixed_time + batch_size * self.per_request_time).to("ms")
 
     def throughput(self, batch_size) -> Quantity:
-        """Saturated request rate in 1/s: ``batch_size / service_time(batch_size)``; excludes queueing and batch formation.
+        """Requests per second with batches always ready.
 
-        Equation: (batch_size / self.service_time(batch_size)).to('1/second')
+        Equation: batch size / batch duration.
         """
         return (batch_size / self.service_time(batch_size)).to("1/second")
 
     def time_per_request(self, batch_size) -> Quantity:
-        """Amortized service cost in ms per request: batch service time divided by positive batch size.
+        """Amortized milliseconds per request.
 
-        Equation: (self.service_time(batch_size) / batch_size).to('ms')
+        Equation: batch duration / batch size.
         """
         return (self.service_time(batch_size) / batch_size).to("ms")
 
     def fixed_share(self, batch_size) -> float:
-        """Dimensionless fixed-overhead share: ``fixed_time / service_time(batch_size)``.
+        """Fraction of service time spent on startup.
 
-        Equation: (self.fixed_time / self.service_time(batch_size)).to('').magnitude
+        Equation: startup time / batch duration.
         """
         return (self.fixed_time / self.service_time(batch_size)).to("").magnitude
 
 
 class LittlesLawScenario(BaseScenario):
-    """Requests in flight at ``arrival_rate``, and replicas sized from a batch service time.
+    """A service must keep up with arrivals while leaving room for bursts.
+
+    Use ``replicas_needed`` to size the fleet at the target utilization. Requests waiting in line
+    count toward ``in_flight`` even when they occupy no execution slot.
 
     Notes
     -----
-    Equation: N=``lambda*T``; replica capacity=B/S; provisioned replicas=``ceil(lambda/(u*capacity))``.
+    Equation: Round up arrival rate divided by target throughput per replica.
 
-    Assumptions: Stationary mean rates and identical replica service times; replica properties require all optional sizing fields.
+    Assumptions: Steady traffic and full batches.
 
-    Excludes: Burst distributions and tail-latency guarantees.
+    Excludes: A guarantee on individual wait times.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.serving.calc_littles_law_occupancy``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.VisionServingLittlesLaw
     >>> round(scenario.in_flight, 6)
@@ -882,13 +859,13 @@ class LittlesLawScenario(BaseScenario):
     time_in_system: Quantity
     batch_size: Optional[int] = None
     batch_service_time: Optional[Quantity] = None
-    utilization_target: Optional[float] = None
+    utilization_target: Optional[float] = None  # target busy fraction per replica
 
     @property
     def in_flight(self) -> float:
-        """Mean outstanding request count from Little's law, ``arrival_rate * time_in_system``; delegates to ``calc_littles_law_occupancy``.
+        """Mean requests waiting or running.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: arrival rate × time in system.
         """
         from ...physics.serving import calc_littles_law_occupancy
 
@@ -896,73 +873,75 @@ class LittlesLawScenario(BaseScenario):
 
     @property
     def replica_throughput(self) -> Quantity:
-        """Saturated capacity of one replica in 1/s: ``batch_size / batch_service_time``; requires both optional fields.
+        """Requests per second per busy replica.
 
-        Equation: (self.batch_size / self.batch_service_time).to('1/second')
+        Equation: batch size / batch service time.
         """
         return (self.batch_size / self.batch_service_time).to("1/second")
 
     @property
     def throughput_floor(self) -> int:
-        """Integer replica count at full utilization, rounding ``arrival_rate / replica_throughput`` upward.
+        """Minimum replica count at saturation.
 
-        Equation: _math.ceil((self.arrival_rate / self.replica_throughput).to('').magnitude)
+        Equation: round up arrival rate / replica throughput.
         """
         return ceil_count((self.arrival_rate / self.replica_throughput).to("").magnitude)
 
     @property
     def replicas_needed(self) -> int:
-        """Integer replica count allowing the declared utilization headroom; ceiling of demand divided by target-utilization capacity.
+        """Replica count at the target load.
 
-        Equation: _math.ceil((self.arrival_rate / (self.utilization_target * self.replica_throughput)).to('').magnitude)
+        Equation: round up arrival rate / (replica throughput × target utilization).
         """
         return ceil_count((self.arrival_rate / (self.utilization_target * self.replica_throughput)).to("").magnitude)
 
     @property
     def executing_positions(self) -> int:
-        """Total batch slots in the provisioned replicas: ``replicas_needed * batch_size``; a count, not mean occupancy.
+        """Available execution slots.
 
-        Equation: self.replicas_needed * self.batch_size
+        Equation: replicas needed × batch size.
         """
         return self.replicas_needed * self.batch_size
 
     @property
     def mean_executing(self) -> float:
-        """Mean busy batch positions under the fixed service-time approximation: ``arrival_rate * batch_service_time``, dimensionless.
+        """Mean occupied execution slots.
 
-        Equation: (self.arrival_rate * self.batch_service_time).to('').magnitude
+        Equation: arrival rate × batch service time.
         """
         return (self.arrival_rate * self.batch_service_time).to("").magnitude
 
     @property
     def service_utilization(self) -> float:
-        """Offered load divided by provisioned saturated capacity; dimensionless and distinct from the input utilization target.
+        """Fraction of provisioned capacity in use.
 
-        Equation: (self.arrival_rate / (self.replicas_needed * self.replica_throughput)).to('').magnitude
+        Equation: arrival rate / total replica throughput.
         """
         return (self.arrival_rate / (self.replicas_needed * self.replica_throughput)).to("").magnitude
 
 
 class RequestZonesScenario(BaseScenario):
-    """One serialized request laid out in zones, the leading ones an invariant shared prefix.
+    """Several requests begin with the same sections of text.
+
+    A cache can reuse the opening until the first differing token. Read ``shared_share`` for the
+    fraction eligible for reuse. An identical section later in the prompt can still depend on
+    different earlier text.
 
     Notes
     -----
-    Equation: Total tokens=sum(zones); prefix tokens=sum(first shared_zones entries).
+    Equation: Divide tokens in the leading shared zones by all prompt tokens.
 
-    Assumptions: Dictionary insertion order is serialization order and the leading prefix is identical across requests.
+    Assumptions: Zone order matches prompt order.
 
-    Excludes: Tokenizer execution and checking that prefix contents actually match.
+    Excludes: Actual cache hits and eviction.
 
     References
     ----------
-    Derivation: A serialized sequence is a concatenation of zones. Summing all zone lengths gives the request length; summing the leading subset gives the shareable prefix. The prefix fraction divides those two counts.
+    Derivation: A prefix ends at a zone boundary. Summing only zones before that boundary excludes
+    all private text.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.RepairRequestZones
     >>> scenario.shared_tokens
@@ -976,39 +955,44 @@ class RequestZonesScenario(BaseScenario):
 
     @property
     def total_tokens(self) -> int:
-        """Serialized request token count, summing every zone in insertion order.
+        """Tokens in the entire request.
 
-        Equation: sum(self.zones.values())
+        Equation: sum all zone lengths.
         """
         return sum(self.zones.values())
 
     @property
     def shared_tokens(self) -> int:
-        """Token count in the first ``shared_zones`` entries; only that contiguous leading prefix is shareable.
+        """Tokens in the reusable opening.
 
-        Equation: sum(list(self.zones.values())[:self.shared_zones])
+        Equation: sum the first shared zones in insertion order.
         """
         return sum(list(self.zones.values())[: self.shared_zones])
 
     @property
     def shared_share(self) -> float:
-        """Dimensionless fraction of request tokens in the invariant prefix: ``shared_tokens / total_tokens``; needs a nonempty request.
+        """Reusable fraction of the prompt.
 
-        Equation: self.shared_tokens / self.total_tokens
+        Equation: opening tokens / total tokens.
         """
         return self.shared_tokens / self.total_tokens
 
 
 class KvAdmissionScenario(BaseScenario):
-    """A replica's KV budget against one context length (``KvAdmissionModel``).
+    """A replica must fit both the model and its active conversations in memory.
+
+    Each additional conversation needs its own keys and values. Read ``result`` for how many fit at
+    the chosen length. With a given request count, ``context_fit`` turns the same budget into tokens
+    per request.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.KvAdmissionModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: KvAdmissionModel divides memory left after weights and reserve by cache bytes per
+    request.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by KvAdmissionModel.solve; this class binds one reproducible configuration.
+    Assumptions: Devices pool memory and contexts have equal length.
 
-    Excludes: Any behavior excluded by KvAdmissionModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Block rounding and prefix reuse.
 
     References
     ----------
@@ -1017,9 +1001,6 @@ class KvAdmissionScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Llama3_70BLongContextAdmissionDgxH100
     >>> scenario.result.head_dim
@@ -1032,17 +1013,17 @@ class KvAdmissionScenario(BaseScenario):
     accelerators: int
     hbm_per_accelerator: Quantity
     weight_bytes_per_param: Quantity
-    reserve: Quantity
+    reserve: Quantity  # memory withheld for the runtime
     context_tokens: int
     kv_bytes_per_elem: Quantity
-    # Optional (added 2026-10-20): a concurrent request count for ``context_fit``.
+    # Default concurrency for context_fit when the caller omits the count.
     requests: Optional[int] = None
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.KvAdmissionModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Cache budget in GB and number of complete requests that fit.
 
-        Equation: mlsysim.solvers.KvAdmissionModel.solve (scenario fields).
+        Equation: round down available cache bytes / bytes per request.
         """
         from ..solvers import KvAdmissionModel
 
@@ -1057,9 +1038,9 @@ class KvAdmissionScenario(BaseScenario):
         )
 
     def context_fit(self, requests: Optional[int] = None) -> float:
-        """Unrounded per-request context capacity in tokens: remaining KV bytes divided by positive request count and bytes per token. Uses the admission model's ``kv_budget`` and ``kv_per_token``; supply ``requests`` or the scenario default.
+        """Unrounded tokens per request. Supply a count here if the case has none.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: cache budget / (requests × cache bytes per token).
         """
         r = self.result
         n = self.requests if requests is None else requests
@@ -1067,27 +1048,26 @@ class KvAdmissionScenario(BaseScenario):
 
 
 class PrefixSharingScenario(BaseScenario):
-    """KV cache for users who share one prompt prefix, stored per user or once.
+    """Users share an opening prompt and then write different endings.
+
+    Keeping the opening once saves both memory and repeated prompt work. Read ``reduction`` for the
+    fraction of cache bytes saved. Each new user still needs space for a private ending.
 
     Notes
     -----
-    Equation: Independent storage=``users*(prefix+unique)*KV_bytes_per_token``; shared storage=``(prefix+users*unique)*KV_bytes_per_token``.
+    Equation: Count the prefix once and add all private tokens before multiplying by bytes per
+    token.
 
-    Assumptions: Uniform KV width and token storage, one physically shared prefix, positive user count.
+    Assumptions: The opening stays cached for every user.
 
-    Excludes: Allocator fragmentation, copy-on-write suffix blocks, and prefix cache misses.
+    Excludes: Block boundaries and eviction.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.memory.calc_kv_cache_size``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ChatbotSharedSystemPrompt
     >>> round(scenario.capacity_ratio, 6)
@@ -1105,25 +1085,25 @@ class PrefixSharingScenario(BaseScenario):
 
     @property
     def tokens_per_user(self) -> int:
-        """Context tokens for one user: shared prefix plus that user's unique suffix.
+        """Tokens per conversation.
 
-        Equation: self.prefix_tokens + self.unique_tokens_per_user
+        Equation: prefix length + private length.
         """
         return self.prefix_tokens + self.unique_tokens_per_user
 
     @property
     def tokens_unshared(self) -> int:
-        """Total stored token positions without sharing: ``users * tokens_per_user``.
+        """Stored positions without sharing.
 
-        Equation: self.tokens_per_user * self.users
+        Equation: users × tokens per conversation.
         """
         return self.tokens_per_user * self.users
 
     @property
     def tokens_shared(self) -> int:
-        """Total stored token positions with one prefix copy and one unique suffix per user.
+        """Stored positions with sharing.
 
-        Equation: self.prefix_tokens + self.unique_tokens_per_user * self.users
+        Equation: prefix length + users × private length.
         """
         return self.prefix_tokens + self.unique_tokens_per_user * self.users
 
@@ -1134,55 +1114,60 @@ class PrefixSharingScenario(BaseScenario):
 
     @property
     def kv_unshared(self) -> Quantity:
-        """KV storage in bytes for all independent contexts; ``_kv`` delegates to ``calc_kv_cache_size`` with the declared cache width.
+        """Cache bytes with independent copies.
 
-        Equation: self._kv(self.tokens_unshared)
+        Equation: unshared positions × key and value bytes across layers per position.
         """
         return self._kv(self.tokens_unshared)
 
     @property
     def kv_shared(self) -> Quantity:
-        """KV storage in bytes for one prefix and all suffixes; uses the same ``calc_kv_cache_size`` accounting as ``kv_unshared``.
+        """Cache bytes with one common opening.
 
-        Equation: self._kv(self.tokens_shared)
+        Equation: shared layout positions × cache bytes per position.
         """
         return self._kv(self.tokens_shared)
 
     @property
     def reduction(self) -> float:
-        """Fraction of KV storage removed by prefix sharing: ``1 - kv_shared / kv_unshared``.
+        """Fraction of memory saved.
 
-        Equation: 1 - (self.kv_shared / self.kv_unshared).to('').magnitude
+        Equation: one minus shared bytes / unshared bytes.
         """
         return 1 - (self.kv_shared / self.kv_unshared).to("").magnitude
 
     @property
     def capacity_ratio(self) -> float:
-        """Dimensionless storage ratio ``kv_unshared / kv_shared``; a capacity gain under identical requests, not measured throughput.
+        """Storage multiple without sharing.
 
-        Equation: (self.kv_unshared / self.kv_shared).to('').magnitude
+        Equation: unshared bytes / shared bytes.
         """
         return (self.kv_unshared / self.kv_shared).to("").magnitude
 
     @property
     def prefill_tokens_skipped(self) -> int:
-        """Prefix tokens avoided after the first user has populated the cache: ``(users - 1) * prefix_tokens``.
+        """Prompt tokens that later users skip.
 
-        Equation: (self.users - 1) * self.prefix_tokens
+        Equation: prefix length × users after the first.
         """
         return (self.users - 1) * self.prefix_tokens
 
 
 class PrecisionDividendScenario(BaseScenario):
-    """Maximum batch before and after lower-precision weights and KV (``PrecisionDividendModel``).
+    """A server stores weights and cached tokens in fewer bytes.
+
+    Smaller weights free memory once, but smaller keys and values save space for every request.
+    Compare the batch limits in ``result``. A small saving can leave the batch unchanged if another
+    complete request still cannot fit.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.PrecisionDividendModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: PrecisionDividendModel divides the remaining memory by each format's cache size per
+    request.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by PrecisionDividendModel.solve; this class binds one reproducible configuration.
+    Assumptions: The context length stays the same across formats.
 
-    Excludes: Any behavior excluded by PrecisionDividendModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Accuracy changes and conversion time.
 
     References
     ----------
@@ -1191,9 +1176,6 @@ class PrecisionDividendScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Llama2_70BPrecisionDividendGqaTp8
     >>> round((scenario.result.weights_per_device).to('B').magnitude, 6)
@@ -1203,20 +1185,20 @@ class PrecisionDividendScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    tp_size: int
+    tp_size: int  # devices sharing the weights
     hbm_per_accelerator: Quantity
     context_tokens: int
     kv_heads: int
-    weight_bytes: Quantity
-    weight_bytes_low: Quantity
-    kv_bytes: Quantity
-    kv_bytes_low: Quantity
+    weight_bytes: Quantity  # bytes per original weight
+    weight_bytes_low: Quantity  # bytes per reduced-precision weight
+    kv_bytes: Quantity  # bytes per original cache value
+    kv_bytes_low: Quantity  # bytes per reduced-precision cache value
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.PrecisionDividendModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Whole requests that fit at each precision.
 
-        Equation: mlsysim.solvers.PrecisionDividendModel.solve (scenario fields).
+        Equation: round down memory left by weights / cache bytes per request.
         """
         from ..solvers import PrecisionDividendModel
 
@@ -1234,15 +1216,20 @@ class PrecisionDividendScenario(BaseScenario):
 
 
 class KvAttentionDesignScenario(BaseScenario):
-    """Bytes per token across registry models, with one MHA, one GQA, and one MLA reference.
+    """Different attention designs save different amounts of history.
+
+    Some heads keep separate keys and values, others share them, and a latent representation stores
+    a compressed state. Compare session sizes in ``result``. Similar weight counts can hide very
+    different memory needs.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.KvAttentionDesignModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: KvAttentionDesignModel multiplies saved values per token across layers by value size
+    and session length.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by KvAttentionDesignModel.solve; this class binds one reproducible configuration.
+    Assumptions: All sessions use the same token count.
 
-    Excludes: Any behavior excluded by KvAttentionDesignModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: The work to reconstruct compressed state.
 
     References
     ----------
@@ -1251,9 +1238,6 @@ class KvAttentionDesignScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.KvBytesPerTokenByAttentionDesign
     >>> round(scenario.result.mha_over_mla, 6)
@@ -1263,17 +1247,17 @@ class KvAttentionDesignScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     models: List[Workload]  # display order
-    mha: Workload
-    gqa: Workload
-    mla: Workload
+    mha: Workload  # multi-head attention
+    gqa: Workload  # grouped-query attention
+    mla: Workload  # multi-head latent attention
     precision: str = "fp16"
     session_tokens: int  # one long session, for the GQA and MLA references
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.KvAttentionDesignModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Cache bytes per token and per session.
 
-        Equation: mlsysim.solvers.KvAttentionDesignModel.solve (scenario fields).
+        Equation: saved values across layers × bytes per value, multiplied by length for a session.
         """
         from ..solvers import KvAttentionDesignModel
 
@@ -1283,15 +1267,19 @@ class KvAttentionDesignScenario(BaseScenario):
 
 
 class PagedAllocationScenario(BaseScenario):
-    """Requests under a length cap in ``pool``'s KV pool: full-cap reservation against paged blocks.
+    """A server can reserve the longest reply up front or allocate memory as it grows.
+
+    Short replies leave much of a reservation empty. Compare request counts in ``result``. Smaller
+    blocks reduce the space stranded in each last block.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.PagedAllocationModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: PagedAllocationModel compares the cache budget divided by reserved bytes with capacity
+    under block allocation.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by PagedAllocationModel.solve; this class binds one reproducible configuration.
+    Assumptions: The mean final length represents demand.
 
-    Excludes: Any behavior excluded by PagedAllocationModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Allocator latency and a distribution of reply lengths.
 
     References
     ----------
@@ -1300,9 +1288,6 @@ class PagedAllocationScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.CappedRequestsPagedAllocation
     >>> round((scenario.result.reservation).to('B').magnitude, 6)
@@ -1315,13 +1300,13 @@ class PagedAllocationScenario(BaseScenario):
     cap: int  # admission cap, tokens
     mean_final: int  # mean final length, tokens
     small_block: int  # tokens per block
-    large_block: int
+    large_block: int  # tokens per block
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.PagedAllocationModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Request capacity under reservations and paging.
 
-        Equation: mlsysim.solvers.PagedAllocationModel.solve (scenario fields).
+        Equation: divide the pool by the bytes held per request under each policy.
         """
         from ..solvers import PagedAllocationModel
 
@@ -1332,25 +1317,26 @@ class PagedAllocationScenario(BaseScenario):
 
 
 class KvForkCopyScenario(BaseScenario):
-    """Candidates forked from one prefix, each copying the prefix's KV state without block sharing.
+    """A search splits a common prompt into independent continuations.
+
+    Copying the opening lets each branch own its state. Read ``copied`` for the resulting traffic in
+    bytes. Even a branch that adds very little text receives the entire prefix.
 
     Notes
     -----
-    Equation: Copied bytes=``branches*prefix_tokens*pool.result.kv_per_token``.
+    Equation: Multiply branch count by prefix length and cache bytes per token.
 
-    Assumptions: Every candidate receives a separate full prefix copy.
+    Assumptions: Every branch receives a full copy.
 
-    Excludes: Copy-on-write blocks, transfer time, and generated suffix storage.
+    Excludes: Shared blocks and copy latency.
 
     References
     ----------
-    Derivation: Each independent branch stores prefix_tokens positions at the admission model's bytes per position. Multiplying by the number of branches counts the copied state without any sharing.
+    Derivation: Each branch receives the same number of cached positions and each position carries
+    the same number of bytes.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ForkedCandidatesPrefixCopy
     >>> round((scenario.copied).to('B').magnitude, 6)
@@ -1365,23 +1351,27 @@ class KvForkCopyScenario(BaseScenario):
 
     @property
     def copied(self) -> Quantity:
-        """KV bytes copied when each branch receives the complete prefix: ``branches * prefix_tokens * pool.result.kv_per_token``; excludes block sharing.
+        """Prefix bytes copied across branches.
 
-        Equation: self.branches * self.prefix_tokens * self.pool.result.kv_per_token
+        Equation: branches × prefix tokens × bytes per token.
         """
         return self.branches * self.prefix_tokens * self.pool.result.kv_per_token
 
 
 class PrefixRebuildScenario(BaseScenario):
-    """A cached prefix on ``node``: the prefill a miss rebuilds against one short suffix pass on a hit.
+    """A server has lost the cached opening of a prompt.
+
+    Rebuilding the opening takes arithmetic across the entire prefix. Compare that time with the
+    cost of processing only the suffix in ``result``. On a hit, reading the weights can take longer
+    than the suffix arithmetic.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.PrefixRebuildModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: PrefixRebuildModel divides prompt arithmetic by the node's sustained arithmetic rate.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by PrefixRebuildModel.solve; this class binds one reproducible configuration.
+    Assumptions: The node sustains the specified fraction of peak.
 
-    Excludes: Any behavior excluded by PrefixRebuildModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Cache lookup and queueing delays.
 
     References
     ----------
@@ -1390,9 +1380,6 @@ class PrefixRebuildScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.InvariantPrefixRebuildDgxH100
     >>> round(scenario.result.n_params, 6)
@@ -1410,9 +1397,9 @@ class PrefixRebuildScenario(BaseScenario):
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.PrefixRebuildModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Rebuild and suffix times in ms.
 
-        Equation: mlsysim.solvers.PrefixRebuildModel.solve (scenario fields).
+        Equation: compare rebuild time with the longer of suffix compute and weight read time.
         """
         from ..solvers import PrefixRebuildModel
 
@@ -1422,15 +1409,21 @@ class PrefixRebuildScenario(BaseScenario):
 
 
 class ChunkedPrefillScenario(BaseScenario):
-    """A long prompt advanced ``chunk_tokens`` per iteration beside decode.
+    """A long prompt arrives while other users are reading generated text.
+
+    Processing the whole prompt delays their next token. In ``result``, compare that gap with the
+    gap when the server alternates chunks and decode steps. Smaller chunks give readers more turns
+    but can require more weight reads.
 
     Notes
     -----
-    Equation: Iterations=ceil(prompt_tokens/chunk_tokens); the optional result composes PrefixRebuildModel with ChunkedPrefillModel.
+    Equation: ChunkedPrefillModel compares separate prompt and decode steps with one step
+    that processes a chunk alongside the active decodes.
 
-    Assumptions: Positive chunk size; prefill and decodes must be supplied to request the solver result.
+    Assumptions: Only lengths are needed for ``iterations``. Timing requires both ``prefill``
+    and ``decodes``.
 
-    Excludes: A runtime scheduler or a measured gap distribution.
+    Excludes: Other arrivals and scheduling delays.
 
     References
     ----------
@@ -1439,9 +1432,6 @@ class ChunkedPrefillScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.LongPromptChunkedPrefill
     >>> scenario.iterations
@@ -1450,8 +1440,7 @@ class ChunkedPrefillScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    # Same name and first fields as the v2-10 inference branch's type (prompt_tokens,
-    # chunk_tokens, iterations); the decode-gap inputs below are optional additions.
+    # Counting chunks needs only lengths. Timing also needs prefill and decode inputs.
     prompt_tokens: int
     chunk_tokens: int
     prefill: Optional[PrefixRebuildScenario] = None  # model, node, and sustained rate
@@ -1459,17 +1448,17 @@ class ChunkedPrefillScenario(BaseScenario):
 
     @property
     def iterations(self) -> int:
-        """Integer iterations required to consume the prompt: ceiling of ``prompt_tokens / chunk_tokens``; chunk size must be positive.
+        """Prompt chunks including a partial last chunk.
 
-        Equation: _math.ceil(self.prompt_tokens / self.chunk_tokens)
+        Equation: round up prompt length / chunk length.
         """
         return _math.ceil(self.prompt_tokens / self.chunk_tokens)
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.ChunkedPrefillModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Token gaps in ms when prefill and decodes are supplied.
 
-        Equation: mlsysim.solvers.ChunkedPrefillModel.solve (scenario fields).
+        Equation: compare separate steps with a joint step for decodes and the largest chunk.
         """
         from ..solvers import ChunkedPrefillModel
 
@@ -1485,25 +1474,27 @@ class ChunkedPrefillScenario(BaseScenario):
 
 
 class TensorParallelSpeedupScenario(BaseScenario):
-    """Stated per-layer compute split ``tp_size`` ways, plus the AllReduces each layer adds.
+    """Devices split the matrix work of a layer and then exchange partial results.
+
+    More devices shorten the arithmetic but leave the exchange time in each layer. Read ``speedup``
+    to see when communication consumes the savings. A parallel layer can take longer than a serial
+    one.
 
     Notes
     -----
-    Equation: T_parallel_layer=``sum(T_serial_phase)/tp_size+collectives_per_layer*T_allreduce``.
+    Equation: Divide serial time by the sum of split compute time and collective delays.
 
-    Assumptions: Ideal equal compute partition and identical layers; all collective costs serialize with compute.
+    Assumptions: Phases split evenly and exchanges run in series.
 
-    Excludes: Communication overlap, load imbalance, and capacity checks.
+    Excludes: Link contention and overlap.
 
     References
     ----------
-    Derivation: The ideal partition assumption divides each serial compute phase by the tensor-parallel degree. Collectives add serial delays, so their count times per-collective time is added to the compute sum.
+    Derivation: Every device finishes its share before the layer completes. Each collective then
+    adds its full delay to the critical path.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Llama2_70BPrefillTensorParallel8
     >>> round(scenario.speedup, 6)
@@ -1513,39 +1504,39 @@ class TensorParallelSpeedupScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     serial_layer_times: Dict[str, Quantity]  # compute per layer on one device, by phase
-    tp_size: int
+    tp_size: int  # devices sharing the weights
     allreduce_time: Quantity  # per collective
     collectives_per_layer: int = 2
     layers: int
 
     def sharded(self, phase: str) -> Quantity:
-        """Compute time in ms for a named phase after ideal division by positive ``tp_size``; excludes that phase's communication.
+        """Milliseconds per device for one phase.
 
-        Equation: (self.serial_layer_times[phase] / self.tp_size).to('ms')
+        Equation: serial phase time / devices.
         """
         return (self.serial_layer_times[phase] / self.tp_size).to("ms")
 
     @property
     def serial_layer_time(self) -> Quantity:
-        """Total compute time in ms across the declared serial phases of one layer.
+        """Serial milliseconds per layer.
 
-        Equation: sum(self.serial_layer_times.values(), Q_(0, 'ms')).to('ms')
+        Equation: sum the phase durations.
         """
         return sum(self.serial_layer_times.values(), Q_(0, "ms")).to("ms")
 
     @property
     def sharded_compute_time(self) -> Quantity:
-        """Ideal layer compute time in ms: serial phase sum divided by ``tp_size``.
+        """Parallel compute time per layer in ms.
 
-        Equation: (self.serial_layer_time / self.tp_size).to('ms')
+        Equation: serial time / devices.
         """
         return (self.serial_layer_time / self.tp_size).to("ms")
 
     @property
     def parallel_layer_time(self) -> Quantity:
-        """Time in ms per parallel layer: ideally sharded compute plus every declared AllReduce, with no overlap.
+        """Milliseconds per layer including communication.
 
-        Equation: (sum((self.sharded(p) for p in self.serial_layer_times), Q_(0, 'ms')) + self.collectives_per_layer * self.allreduce_time).to('ms')
+        Equation: split compute time + exchanges × time per exchange.
         """
         return (
             sum((self.sharded(p) for p in self.serial_layer_times), Q_(0, "ms"))
@@ -1554,49 +1545,51 @@ class TensorParallelSpeedupScenario(BaseScenario):
 
     @property
     def speedup(self) -> float:
-        """Dimensionless layer speedup: ``serial_layer_time / parallel_layer_time``; communication can make it less than one.
+        """Layer speedup factor.
 
-        Equation: (self.serial_layer_time / self.parallel_layer_time).to('').magnitude
+        Equation: serial time / parallel time.
         """
         return (self.serial_layer_time / self.parallel_layer_time).to("").magnitude
 
     @property
     def serial_total(self) -> Quantity:
-        """Compute time in ms across ``layers`` identical serial layers.
+        """Serial milliseconds for the stack.
 
-        Equation: (self.serial_layer_time * self.layers).to('ms')
+        Equation: layers × serial layer time.
         """
         return (self.serial_layer_time * self.layers).to("ms")
 
     @property
     def parallel_total(self) -> Quantity:
-        """Total modeled time in ms across ``layers`` identical compute-plus-collective layers.
+        """Parallel milliseconds for the stack.
 
-        Equation: (self.parallel_layer_time * self.layers).to('ms')
+        Equation: layers × parallel layer time.
         """
         return (self.parallel_layer_time * self.layers).to("ms")
 
 
 class DecodeBudgetScenario(BaseScenario):
-    """A constructed decode-step budget, cut interval by interval, against a TPOT target.
+    """A team budgets the time between output tokens.
+
+    Lower precision shortens matrix products, while fusion changes several other intervals. Compare
+    ``totals`` with the target and with ``floor``. A budget can meet the target on paper yet leave
+    too little time to read the weights.
 
     Notes
     -----
-    Equation: Baseline intervals=``baseline_step*shares``; precision and fusion replace declared portions; weight floor=weight_shard/HBM_bandwidth.
+    Equation: Sum the revised intervals and compare with shard bytes divided by bandwidth.
 
-    Assumptions: Constructed ordered intervals: GEMM, attention, elementwise, AllReduce, launch; supplied cuts are scenario assumptions.
+    Assumptions: The proposed cuts apply to separate intervals.
 
-    Excludes: Predicting the cuts from kernels, allocator/workspace costs, and calibrated execution time.
+    Excludes: Evidence that the proposed cuts are attainable.
 
     References
     ----------
-    Derivation: This is a constructed interval budget: supplied fractional cuts remove portions of named baseline intervals, while supplied absolute costs replace other intervals. The independent weight-read floor follows bytes divided by peak bandwidth; it does not validate those cuts.
+    Derivation: A fractional cut scales an existing interval. An absolute replacement discards the
+    old duration entirely.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Llama3_70B_ReplicaDecodeBudget
     >>> round((scenario.floor).to('ms').magnitude, 6)
@@ -1606,13 +1599,13 @@ class DecodeBudgetScenario(BaseScenario):
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
-    tp_size: int
+    tp_size: int  # devices sharing the weights
     accelerator: HardwareNode
     weight_bytes_per_param: Quantity
-    tpot_target: Quantity
+    tpot_target: Quantity  # target time between output tokens
     baseline_step: Quantity
     intervals: List[str]  # GEMM, attention, element-wise, AllReduce, launch
-    baseline_shares: List[float]
+    baseline_shares: List[float]  # share of step duration in each interval
     gemm_cut: float  # after precision: share of GEMM time removed
     attention_cut: float  # after fusion: share of attention time removed
     fused_elementwise: Quantity
@@ -1622,18 +1615,18 @@ class DecodeBudgetScenario(BaseScenario):
 
     @property
     def baseline(self) -> List[float]:
-        """Constructed per-interval times in ms, multiplying ``baseline_step`` by each declared share; these are supplied budget allocations, not measurements.
+        """Milliseconds per original interval.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: step duration × each interval share.
         """
         total = self.baseline_step.to("ms").magnitude
         return [total * s for s in self.baseline_shares]
 
     @property
     def after_precision(self) -> List[float]:
-        """Per-interval times in ms after removing ``gemm_cut`` of the first baseline interval; other intervals remain unchanged.
+        """Milliseconds per interval after changing precision.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: scale only matrix multiplication by the remaining fraction.
         """
         r = self.baseline.copy()
         r[0] *= 1 - self.gemm_cut
@@ -1641,9 +1634,10 @@ class DecodeBudgetScenario(BaseScenario):
 
     @property
     def after_fusion(self) -> List[float]:
-        """Per-interval times in ms after the precision change, attention reduction, and replacement elementwise/replay costs; follows the fixed interval ordering.
+        """Milliseconds per interval after fusion.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: reduce attention time and replace elementwise and launch times with the supplied
+        costs.
         """
         r = self.after_precision.copy()
         r[1] *= 1 - self.attention_cut
@@ -1653,49 +1647,50 @@ class DecodeBudgetScenario(BaseScenario):
 
     @property
     def totals(self) -> List[float]:
-        """Total step times in ms for baseline, precision, and fusion budgets, respectively, by summing their intervals.
+        """Step durations in ms before and after each change.
 
-        Equation: [sum(self.baseline), sum(self.after_precision), sum(self.after_fusion)]
+        Equation: sum the intervals in each configuration.
         """
         return [sum(self.baseline), sum(self.after_precision), sum(self.after_fusion)]
 
     @property
     def weight_shard(self) -> Quantity:
-        """Per-accelerator weight storage in decimal GB: checkpoint size divided evenly by ``tp_size``.
+        """Weight storage per device in GB.
 
-        Equation: (self.workload.size_in_bytes(self.weight_bytes_per_param) / self.tp_size).to('GB')
+        Equation: weight bytes / devices.
         """
         return (self.workload.size_in_bytes(self.weight_bytes_per_param) / self.tp_size).to("GB")
 
     @property
     def floor(self) -> Quantity:
-        """Weight-streaming lower bound in ms: one weight shard divided by peak HBM bandwidth; excludes KV reads, compute, and collectives.
+        """Minimum milliseconds to read a shard.
 
-        Equation: (self.weight_shard / self.accelerator.memory.bandwidth).to('ms')
+        Equation: shard bytes / bandwidth.
         """
         return (self.weight_shard / self.accelerator.memory.bandwidth).to("ms")
 
     @property
     def allreduces_per_step(self) -> int:
-        """Number of AllReduce calls per token step: ``allreduces_per_layer * workload.layers``.
+        """Collective calls per step.
 
-        Equation: self.allreduces_per_layer * self.workload.layers
+        Equation: calls per layer × layers.
         """
         return self.allreduces_per_layer * self.workload.layers
 
     @property
     def allreduce_per_collective(self) -> Quantity:
-        """Average constructed collective time in microseconds: baseline collective interval divided by calls per step.
+        """Mean microseconds per collective in the baseline.
 
-        Equation: Q_(self.baseline[3] / self.allreduces_per_step, 'ms').to('microsecond')
+        Equation: collective interval / calls per step.
         """
         return Q_(self.baseline[3] / self.allreduces_per_step, "ms").to("microsecond")
 
     @property
     def collective_estimate(self) -> Quantity:
-        """Launch-plus-transfer estimate in microseconds for two FP16 hidden-width vectors on NVLink; uses peak one-direction bandwidth and excludes topology contention.
+        """Estimated microseconds per collective.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: launch delay + bytes for a pair of half-precision hidden vectors / one-way
+        bandwidth.
         """
         from ...core.units import BYTES_FP16
 
@@ -1704,27 +1699,27 @@ class DecodeBudgetScenario(BaseScenario):
 
 
 class SpeculativeRoundScenario(BaseScenario):
-    """A draft proposes ``draft_length`` tokens; the target verifies them in one step.
+    """A small model drafts tokens for a larger model to check together.
+
+    A guess helps only if the verifier accepts every guess before it. The verifier supplies a
+    replacement at the first rejection or a bonus after a perfect draft. In the example, drafting 5
+    tokens yields 3.52 emitted tokens on average. The round takes 53.6 ms, so ``per_token_time`` is
+    15.22 ms.
 
     Notes
     -----
-    Equation: Time per token=(draft_cost+verify_time)/expected_tokens; expected_tokens is the geometric acceptance sum including a bonus token.
+    Equation: Divide draft plus verification time by expected tokens emitted per round.
 
-    Assumptions: Constant independent acceptance probability and nonoverlapping draft/verify phases; provide total draft time or per-step draft time.
+    Assumptions: Acceptance probability stays constant and the phases run in series.
 
-    Excludes: Changing context lengths, model residency, and measuring acceptance quality.
+    Excludes: Changes in acceptance with position.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.serving.calc_speculative_expected_tokens``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Llama3_70B_ReplicaSpeculation
     >>> round(scenario.expected_tokens, 6)
@@ -1733,19 +1728,18 @@ class SpeculativeRoundScenario(BaseScenario):
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    acceptance: float
+    acceptance: float  # probability of accepting the next guess
     draft_length: int
     draft_time: Optional[Quantity] = None  # all draft steps of one round
     verify_time: Quantity
-    # Optional (added 2026-10-20): one draft step; with no ``draft_time`` the
-    # round's draft cost is ``draft_length`` such steps.
+    # Without a total draft time, each proposed token costs one draft step.
     draft_step: Optional[Quantity] = None
 
     @property
     def draft_cost(self) -> Quantity:
-        """Total draft time in ms; use explicit ``draft_time`` when supplied, otherwise ``draft_length * draft_step``.
+        """Milliseconds spent drafting.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: use the supplied total or draft length × time per guess.
         """
         if self.draft_time is not None:
             return self.draft_time.to("ms")
@@ -1753,9 +1747,10 @@ class SpeculativeRoundScenario(BaseScenario):
 
     @property
     def expected_tokens(self) -> float:
-        """Expected emitted token count per round, including the bonus token, via ``calc_speculative_expected_tokens`` and its constant-acceptance assumption.
+        """Mean tokens emitted per round.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: start with one guaranteed token and add the probability that each successive draft
+        prefix is accepted.
         """
         from ...physics.serving import calc_speculative_expected_tokens
 
@@ -1763,49 +1758,50 @@ class SpeculativeRoundScenario(BaseScenario):
 
     @property
     def round_time(self) -> Quantity:
-        """Serial draft-plus-verification time in ms; assumes the two phases do not overlap.
+        """Milliseconds per round.
 
-        Equation: (self.draft_cost + self.verify_time).to('ms')
+        Equation: draft time + verification time.
         """
         return (self.draft_cost + self.verify_time).to("ms")
 
     @property
     def per_token_time(self) -> Quantity:
-        """Amortized ms per emitted token: ``round_time / expected_tokens``.
+        """Mean milliseconds per emitted token.
 
-        Equation: (self.round_time / self.expected_tokens).to('ms')
+        Equation: round duration / expected tokens.
         """
         return (self.round_time / self.expected_tokens).to("ms")
 
     @property
     def tpot_gain(self) -> float:
-        """Dimensionless ratio of the declared verification time to amortized speculative token time; depends on interpreting that verification input as the baseline step cost.
+        """Speedup using verification time as the single-token baseline.
 
-        Equation: (self.verify_time / self.per_token_time).to('').magnitude
+        Equation: verification time / mean token time.
         """
         return (self.verify_time / self.per_token_time).to("").magnitude
 
 
 class WeightedRoutingScenario(BaseScenario):
-    """Traffic split over server pools in proportion to each pool's per-server capacity.
+    """A router sends traffic to servers of different speeds.
+
+    Equal request counts can overload slow servers while faster ones sit idle. Read ``utilization``
+    for the load under capacity weighting. Each server then uses the same fraction of its capacity.
 
     Notes
     -----
-    Equation: Fleet capacity=``sum(servers*per_server_capacity)``; per-server route weight=capacity/fleet_capacity.
+    Equation: Assign each server its capacity divided by total fleet capacity as its traffic share.
 
-    Assumptions: Offered requests split proportionally to constant per-server capacities.
+    Assumptions: Requests cost the same on average within a pool.
 
-    Excludes: Queueing, routing overhead, and heterogeneous request costs.
+    Excludes: Bursts and routing based on queue length.
 
     References
     ----------
-    Derivation: A pool contributes server count times per-server capacity. Dividing one server's capacity by the fleet sum assigns a per-server routing probability; offered rate times that probability gives its mean load.
+    Derivation: Dividing a server's assigned traffic by its capacity cancels that capacity in the
+    routing weight. Only total demand and fleet capacity remain.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.HeterogeneousH100A100Routing
     >>> round(scenario.total_capacity, 6)
@@ -1820,62 +1816,63 @@ class WeightedRoutingScenario(BaseScenario):
 
     @property
     def total_capacity(self) -> float:
-        """Fleet request capacity in requests/s, summing each pool's server count times per-server capacity.
+        """Fleet capacity in requests per second.
 
-        Equation: sum((self.servers[k] * self.capacity[k] for k in self.servers))
+        Equation: sum server count × per-server capacity across pools.
         """
         return sum(self.servers[k] * self.capacity[k] for k in self.servers)
 
     def weight(self, pool: str) -> float:
-        """Dimensionless traffic fraction for one server in ``pool``: its capacity divided by fleet capacity; multiply by pool size for a pool-wide share.
+        """Traffic fraction for one server.
 
-        Equation: self.capacity[pool] / self.total_capacity
+        Equation: server capacity / fleet capacity.
         """
         return self.capacity[pool] / self.total_capacity
 
     def utilization(self, pool: str) -> float:
-        """Dimensionless per-server load under capacity-weighted routing: offered rate times per-server weight divided by that server's capacity.
+        """Busy fraction under weighted routing.
 
-        Equation: self.offered * self.weight(pool) / self.capacity[pool]
+        Equation: offered rate × server weight / server capacity.
         """
         return self.offered * self.weight(pool) / self.capacity[pool]
 
     @property
     def equal_split_load(self) -> float:
-        """Requests/s sent to each server under a uniform split, independent of its capacity.
+        """Requests per second per server under uniform routing.
 
-        Equation: self.offered / sum(self.servers.values())
+        Equation: offered rate / server count.
         """
         return self.offered / sum(self.servers.values())
 
     def equal_split_utilization(self, pool: str) -> float:
-        """Dimensionless utilization of a server in ``pool`` under equal traffic per server.
+        """Busy fraction under uniform routing.
 
-        Equation: self.equal_split_load / self.capacity[pool]
+        Equation: equal load / server capacity.
         """
         return self.equal_split_load / self.capacity[pool]
 
 
 class TailEventRateScenario(BaseScenario):
-    """How often an event of probability ``event_probability`` per request occurs at ``request_rate``.
+    """A rare delay affects a fraction of requests.
+
+    As traffic rises, the same probability produces more incidents per second. Read
+    ``events_per_second`` for the mean frequency. That average tells little about whether incidents
+    arrive together.
 
     Notes
     -----
-    Equation: Expected events per second=``request_rate*event_probability``.
+    Equation: Multiply requests per second by event probability.
 
-    Assumptions: A constant mean request rate and a probability applicable to each request.
+    Assumptions: The probability applies to the incoming request mix.
 
-    Excludes: Event clustering, confidence intervals, and severity of an event.
+    Excludes: Clustering and event duration.
 
     References
     ----------
-    Derivation: Linearity of expectation gives the mean number of qualifying requests as request count times the per-request event probability. Applying the same product to the request rate gives events per second without assuming independent event timing.
+    Derivation: Expected counts add across requests even if delays occur in clusters.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.RecommenderTailEvents
     >>> round(scenario.events_per_second, 6)
@@ -1889,33 +1886,34 @@ class TailEventRateScenario(BaseScenario):
 
     @property
     def events_per_second(self) -> float:
-        """Expected event frequency in 1/s: request arrival rate times event probability; this is a mean, not a tail-latency bound.
+        """Expected events per second.
 
-        Equation: (self.request_rate * self.event_probability).to('1/second').magnitude
+        Equation: request rate × event probability.
         """
         return (self.request_rate * self.event_probability).to("1/second").magnitude
 
 
 class ColdStartScenario(BaseScenario):
-    """A new replica: provision, fetch the weight artifact, load and warm up.
+    """A new replica must fetch its weights before it serves traffic.
+
+    Starting early can hide the delay but ties up devices sooner. Compare ``cold_start_time`` with
+    the prewarm lead. The peak replica counts come from the caller.
 
     Notes
     -----
-    Equation: Start time=provisioning_time+artifact_bytes/fetch_bandwidth+load_warmup_time.
+    Equation: Add provisioning, transfer and warmup times.
 
-    Assumptions: Sequential startup phases and constant available transfer bandwidth; peak replica counts are supplied.
+    Assumptions: The transfer sustains the specified bandwidth.
 
-    Excludes: Overlap, network contention, and forecasting the predictive fleet size.
+    Excludes: Overlapping phases and forecasting replica demand.
 
     References
     ----------
-    Derivation: Nonoverlapping startup phases add in elapsed time. The fetch phase is artifact bytes divided by available bandwidth. Replica saving is an arithmetic comparison of two supplied peak counts, not a predictive scaling model.
+    Derivation: Fetching ends when bandwidth times elapsed time equals the artifact size.
+    Provisioning comes before that transfer and warmup follows it.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.Llama70BReplicaColdStart
     >>> round((scenario.cold_start_time).to('s').magnitude, 6)
@@ -1935,57 +1933,59 @@ class ColdStartScenario(BaseScenario):
 
     @property
     def artifact(self) -> Quantity:
-        """Model weight artifact size in decimal GB via ``workload.size_in_bytes`` at the declared storage width.
+        """Weight download size in GB.
 
-        Equation: self.workload.size_in_bytes(self.weight_bytes_per_param).to('GB')
+        Equation: parameters × bytes per weight.
         """
         return self.workload.size_in_bytes(self.weight_bytes_per_param).to("GB")
 
     @property
     def fetch_time(self) -> Quantity:
-        """Ideal transfer time in seconds: artifact bytes divided by available fetch bandwidth.
+        """Seconds to fetch the model.
 
-        Equation: (self.artifact / self.fetch_bandwidth).to('second')
+        Equation: artifact size / bandwidth.
         """
         return (self.artifact / self.fetch_bandwidth).to("second")
 
     @property
     def cold_start_time(self) -> Quantity:
-        """Serial start delay in seconds: provisioning plus artifact fetch plus load/warmup; no overlap is modeled.
+        """Seconds until the replica is ready.
 
-        Equation: (self.provisioning_time + self.fetch_time + self.load_warmup_time).to('second')
+        Equation: provisioning + fetch + load and warmup.
         """
         return (self.provisioning_time + self.fetch_time + self.load_warmup_time).to("second")
 
     @property
     def peak_saving(self) -> float:
-        """Fraction of reactive peak replicas avoided by the supplied predictive peak count; the counts are inputs, not forecasts made here.
+        """Fraction of peak replicas avoided.
 
-        Equation: 1 - self.predictive_peak_replicas / self.reactive_peak_replicas
+        Equation: one minus predictive count / reactive count.
         """
         return 1 - self.predictive_peak_replicas / self.reactive_peak_replicas
 
 
 class NoisyNeighborScenario(BaseScenario):
-    """Tenants sharing a KV pool and a replica, one of them bursting, with and without quotas.
+    """Tenants share a pool of cached tokens and one tenant bursts.
+
+    The tenant with the burst takes a larger slice of memory. In the example, 3 tenants start with
+    room for 200 sequences each. After the burst, each other tenant has room for only 75. Read
+    ``other_sequences`` for that whole-sequence limit.
 
     Notes
     -----
-    Equation: Other tenant share=(pool-swollen_share)/(tenants-1); sequences=truncate(other_share/baseline_bytes_per_sequence).
+    Equation: Divide the remaining pool equally and round each tenant's sequence capacity down.
 
-    Assumptions: Equal allocation among nonbursting tenants and a fixed per-sequence KV footprint.
+    Assumptions: Each sequence costs the same as at baseline.
 
-    Excludes: Computing p99 from arrival distributions; the scenario carries p99 values as inputs.
+    Excludes: Predicting tail latency or deriving allocation from traffic.
 
     References
     ----------
-    Derivation: After one tenant takes its supplied allocation, the remaining pool is divided equally among the other tenants. Dividing each remaining allocation by baseline bytes per sequence gives its whole-sequence capacity.
+    Derivation: The initial equal allocation divided by its sequence count gives the memory that
+    each remaining slot requires.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.SharedPoolNoisyNeighbor
     >>> round(scenario.batch_reduction, 6)
@@ -1999,75 +1999,76 @@ class NoisyNeighborScenario(BaseScenario):
     swollen_share: Quantity  # long-context tenant's allocation without limits
     base_sequences: int  # sequences per equal share
     base_rate: float  # requests per second per tenant
-    burst_rate: float
+    burst_rate: float  # requests per second during the burst
     slo: Quantity  # p99 target
     unprotected_p99_low: Quantity
     unprotected_p99_high: Quantity
-    quota_rate: float
+    quota_rate: float  # requests per second allowed per tenant
     protected_p99: Quantity
 
     @property
     def base_share(self) -> Quantity:
-        """Equal-share KV allocation per tenant, preserving the pool's byte units.
+        """Baseline cache allocation per tenant in bytes.
 
-        Equation: self.kv_pool / self.pool_tenants
+        Equation: pool / tenants.
         """
         return self.kv_pool / self.pool_tenants
 
     @property
     def other_share(self) -> Quantity:
-        """KV bytes per remaining tenant after the bursting tenant takes ``swollen_share``; requires more than one tenant.
+        """Bytes per tenant outside the burst.
 
-        Equation: (self.kv_pool - self.swollen_share) / (self.pool_tenants - 1)
+        Equation: remaining pool / remaining tenants.
         """
         return (self.kv_pool - self.swollen_share) / (self.pool_tenants - 1)
 
     @property
     def other_sequences(self) -> int:
-        """Whole sequences each remaining tenant can retain, truncating its allocation divided by the baseline bytes per sequence.
+        """Whole sequences per remaining tenant.
 
-        Equation: The calculation follows the stated accounting rule; the method body shows each intermediate term.
+        Equation: round down remaining share / baseline bytes per sequence.
         """
         per_seq = self.base_share / self.base_sequences
         return floor_count((self.other_share / per_seq).to("").magnitude)
 
     @property
     def batch_reduction(self) -> float:
-        """Fractional loss of sequence capacity relative to ``base_sequences``.
+        """Fraction of sequence slots lost.
 
-        Equation: 1 - self.other_sequences / self.base_sequences
+        Equation: one minus remaining slots / baseline slots.
         """
         return 1 - self.other_sequences / self.base_sequences
 
     @property
     def burst_multiple(self) -> float:
-        """Dimensionless offered-load multiplier ``burst_rate / base_rate``; base rate must be positive.
+        """Traffic multiplier for the burst.
 
-        Equation: self.burst_rate / self.base_rate
+        Equation: burst rate / baseline rate.
         """
         return self.burst_rate / self.base_rate
 
 
 class ReasoningLatencyScenario(BaseScenario):
-    """Serial reasoning tokens before the answer, at a fixed time per token.
+    """A model generates hidden reasoning tokens before showing an answer.
+
+    More reasoning delays the visible response even if its length stays the same. Read
+    ``reasoning_time`` for the added delay. The steps run in sequence because each token depends on
+    the preceding ones.
 
     Notes
     -----
-    Equation: Reasoning duration=``reasoning_tokens*per_token_time``.
+    Equation: Multiply reasoning length by time per token.
 
-    Assumptions: Serial decoding at a constant supplied token time.
+    Assumptions: The token interval stays constant.
 
-    Excludes: Prefill, final answer tokens, and any prediction of reasoning quality.
+    Excludes: Prompt processing and visible output.
 
     References
     ----------
-    Derivation: A serial sequence of identical-duration token steps takes token count times duration per token. The expansion value uses one token as its reference unit.
+    Derivation: Each hidden token extends the serial path by another token interval.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ReasoningTokenLatency
     >>> round((scenario.reasoning_time).to('s').magnitude, 6)
@@ -2081,43 +2082,42 @@ class ReasoningLatencyScenario(BaseScenario):
 
     @property
     def reasoning_time(self) -> Quantity:
-        """Serial reasoning latency in seconds: fixed time per token times token count; excludes prefill and answer generation.
+        """Seconds spent reasoning.
 
-        Equation: (self.per_token_time * self.reasoning_tokens).to('second')
+        Equation: reasoning tokens × token interval.
         """
         return (self.per_token_time * self.reasoning_tokens).to("second")
 
     @property
     def expansion(self) -> int:
-        """Reasoning token count, interpreted as expansion relative to a one-token reference; dimensionless.
+        """Delay in units of a single token interval.
 
-        Equation: self.reasoning_tokens
+        Equation: count the serial reasoning tokens.
         """
         return self.reasoning_tokens
 
 
 class FixedBatchScheduleScenario(BaseScenario):
-    """Requests in one batch of fixed membership, one token per iteration.
+    """A batch contains replies of unequal lengths.
+
+    A server that waits for the longest reply leaves finished slots empty. Read ``idle_share`` for
+    that loss. Compare the completion times when waiting requests start together or take the next
+    free slot.
 
     Notes
     -----
-    Equation: Slot work=``batch_width*max(output_lengths)``; continuous scheduling assigns each waiting request to the earliest free slot.
+    Equation: Divide unused slot iterations by batch width times the longest output length.
 
-    Assumptions: One token per iteration, fixed initial slot count, and arrival-ordered waiting requests; input lists are aligned and nonempty.
+    Assumptions: Waiting requests are ready at the start and the second group fits together.
 
-    Excludes: Prefill costs and variable token times; the request-level comparison starts the entire waiting wave together without a second-wave width check.
+    Excludes: Prompt work and changes in step duration.
 
     References
     ----------
     Implementation references: ``mlsysim.physics.serving.calc_padding_waste_fraction``.
-    These helper contracts state the source assumptions; the scenario binds
-    their inputs and derives the displayed ratios and budgets.
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.FourRequestDecodeBatch
     >>> round(scenario.idle_share, 6)
@@ -2129,55 +2129,54 @@ class FixedBatchScheduleScenario(BaseScenario):
     output_lengths: List[int]
     prompt_lengths: Optional[List[int]] = None
     iteration_time: Optional[Quantity] = None
-    # Optional (added 2026-10-20): requests waiting from the start, admitted in
-    # order, for the request-level against continuous schedules below.
+    # Both schedules admit these waiting replies in order, starting from the same queue.
     waiting_lengths: Optional[List[int]] = None
 
     @property
     def total_tokens(self) -> List[int]:
-        """Prompt-plus-output token count for each paired request; ``zip`` requires aligned input lists to retain every request.
+        """Tokens per paired request.
 
-        Equation: [p + o for p, o in zip(self.prompt_lengths, self.output_lengths)]
+        Equation: add each prompt to its corresponding output.
         """
         return [p + o for p, o in zip(self.prompt_lengths, self.output_lengths)]
 
     @property
     def max_output(self) -> int:
-        """Longest initial output in tokens, which sets the fixed batch's completion iteration.
+        """Iterations until the initial batch finishes.
 
-        Equation: max(self.output_lengths)
+        Equation: longest output length.
         """
         return max(self.output_lengths)
 
     @property
     def mean_output(self) -> float:
-        """Mean initial output length in tokens; requires a nonempty batch.
+        """Mean initial output length in tokens.
 
-        Equation: sum(self.output_lengths) / len(self.output_lengths)
+        Equation: total output tokens / initial requests.
         """
         return sum(self.output_lengths) / len(self.output_lengths)
 
     @property
     def slot_iterations(self) -> int:
-        """Available decode slot-iterations until the longest initial request ends: batch width times longest output.
+        """Available slot iterations in the initial batch.
 
-        Equation: len(self.output_lengths) * self.max_output
+        Equation: batch width × longest output.
         """
         return len(self.output_lengths) * self.max_output
 
     @property
     def useful_iterations(self) -> int:
-        """Useful initial token iterations, summing actual output lengths.
+        """Useful initial slot iterations.
 
-        Equation: sum(self.output_lengths)
+        Equation: sum initial output lengths.
         """
         return sum(self.output_lengths)
 
     @property
     def idle_share(self) -> float:
-        """Fraction of fixed-batch slot-iterations spent after a request completes; delegates to ``calc_padding_waste_fraction``.
+        """Idle fraction of initial slot iterations.
 
-        Equation: The calculation follows the stated schedule construction rule; the method body shows each intermediate term.
+        Equation: one minus useful / available iterations.
         """
         from ...physics.serving import calc_padding_waste_fraction
 
@@ -2185,40 +2184,41 @@ class FixedBatchScheduleScenario(BaseScenario):
 
     @property
     def requests_advanced(self) -> int:
-        """Initial request count plus one replacement opportunity for each slot ending before the longest initial output; not a complete queue simulation.
+        """Requests counted with one possible refill per early finish.
 
-        Equation: len(self.output_lengths) + sum((1 for x in self.output_lengths if x < self.max_output))
+        Equation: initial count + count finishing before the longest output.
         """
         return len(self.output_lengths) + sum(1 for x in self.output_lengths if x < self.max_output)
 
     @property
     def all_lengths(self) -> List[int]:
-        """Initial and waiting output lengths concatenated in arrival order, in token iterations.
+        """Output lengths in tokens for the whole queue.
 
-        Equation: list(self.output_lengths) + list(self.waiting_lengths or [])
+        Equation: append waiting lengths to initial lengths.
         """
         return list(self.output_lengths) + list(self.waiting_lengths or [])
 
     @property
     def all_useful_iterations(self) -> int:
-        """Useful token iterations across both initial and waiting requests.
+        """Useful slot iterations across both groups.
 
-        Equation: sum(self.all_lengths)
+        Equation: sum all output lengths.
         """
         return sum(self.all_lengths)
 
     def request_level_spans(self) -> List[tuple]:
-        """Start/end iteration pairs with all waiting requests starting after the initial batch; this illustrative trace does not enforce a second-wave slot limit.
+        """Start and end iterations when groups run together.
 
-        Equation: The calculation follows the stated schedule construction rule; the method body shows each intermediate term.
+        Equation: start the waiting group at the longest initial output and add each reply length to
+        its start.
         """
         first = [(0, n) for n in self.output_lengths]
         return first + [(self.max_output, self.max_output + n) for n in (self.waiting_lengths or [])]
 
     def continuous_spans(self) -> List[tuple]:
-        """Start/end iteration pairs from greedy slot reuse: each waiting request enters the next free initial-batch slot.
+        """Start and end iterations with immediate slot reuse.
 
-        Equation: The calculation follows the stated schedule construction rule; the method body shows each intermediate term.
+        Equation: start each waiting request at the earliest free slot and add its length.
         """
         import heapq
 
@@ -2233,48 +2233,51 @@ class FixedBatchScheduleScenario(BaseScenario):
 
     @property
     def request_level_iterations(self) -> int:
-        """Completion iteration of the illustrated request-level schedule, taking the latest span endpoint.
+        """Iterations to finish both groups.
 
-        Equation: max((end for _, end in self.request_level_spans()))
+        Equation: latest end in the group schedule.
         """
         return max(end for _, end in self.request_level_spans())
 
     @property
     def continuous_iterations(self) -> int:
-        """Completion iteration of the greedy continuous-batching schedule, taking its latest endpoint.
+        """Iterations to finish with immediate refill.
 
-        Equation: max((end for _, end in self.continuous_spans()))
+        Equation: latest end in the slot schedule.
         """
         return max(end for _, end in self.continuous_spans())
 
     @property
     def request_level_utilization(self) -> float:
-        """Useful token work divided by initial batch width times the illustrated request-level horizon; the trace's second-wave assumption can exceed that capacity.
+        """Busy fraction when groups run together.
 
-        Equation: self.all_useful_iterations / (len(self.output_lengths) * self.request_level_iterations)
+        Equation: useful iterations / (initial width × group schedule duration).
         """
         return self.all_useful_iterations / (len(self.output_lengths) * self.request_level_iterations)
 
     @property
     def continuous_utilization(self) -> float:
-        """Fraction of available slot-iterations occupied by useful work under greedy slot reuse.
+        """Busy fraction with immediate refill.
 
-        Equation: self.all_useful_iterations / (len(self.output_lengths) * self.continuous_iterations)
+        Equation: useful iterations / (initial width × refill schedule duration).
         """
         return self.all_useful_iterations / (len(self.output_lengths) * self.continuous_iterations)
 
 
 class PausedKvStateScenario(BaseScenario):
-    """A request paused on a tool: keep, move over the host links, or drop and recompute its KV state.
+    """A conversation pauses while a tool runs.
+
+    Keeping its cache saves work on return but occupies memory throughout the wait. Compare the
+    alternatives in ``result``. Moving state out and back can take longer than the tool call.
 
     Notes
     -----
-    Equation: Host-link bandwidth equals the number of accelerators times the
-    one-way rate per link. Pause choices delegate to PausedKvStateModel.
+    Equation: PausedKvStateModel compares transfer time at usable link bandwidth with the wait and
+    the time to rebuild state.
 
-    Assumptions: Independent host links and the cache geometry inherited from pool/prefill scenarios.
+    Assumptions: Device links can transfer in parallel.
 
-    Excludes: PCIe contention beyond the supplied link fraction and measured reload behavior.
+    Excludes: Competing transfers beyond the supplied bandwidth allowance.
 
     References
     ----------
@@ -2283,9 +2286,6 @@ class PausedKvStateScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.RepairToolWaitPausedState
     >>> round((scenario.link).to('GB/s').magnitude, 6)
@@ -2304,18 +2304,19 @@ class PausedKvStateScenario(BaseScenario):
 
     @property
     def link(self) -> Quantity:
-        """Aggregate one-way bandwidth of independent host links before contention.
+        """Aggregate one-way link rate in GB per second.
 
-        Equation: ``node.accelerators_per_node * node.accelerator.interconnect.bandwidth_per_direction``.
+        Equation: devices × bandwidth per link.
         """
         node = self.prefill.node
         return node.accelerators_per_node * node.accelerator.interconnect.bandwidth_per_direction
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.PausedKvStateModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """State in bytes, copy times in ms and rebuild time in seconds.
 
-        Equation: mlsysim.solvers.PausedKvStateModel.solve (scenario fields).
+        Equation: compare copying bytes at usable bandwidth with recomputing prompt work at
+        sustained speed.
         """
         from ..solvers import PausedKvStateModel
 
@@ -2333,15 +2334,20 @@ class PausedKvStateScenario(BaseScenario):
 
 
 class KvBlockSharingScenario(BaseScenario):
-    """Requests with an output allowance in whole blocks, with and without a shared prefix, as a turn rate.
+    """A server stores a common opening in whole cache blocks.
+
+    Sharing frees room for more conversations, but private replies still need space. Read ``result``
+    for capacity and turns per second. An incomplete block at the end of the opening earns no
+    sharing credit.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.KvBlockSharingModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: KvBlockSharingModel subtracts shared blocks once and divides the remaining usable pool
+    by private blocks per request.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by KvBlockSharingModel.solve; this class binds one reproducible configuration.
+    Assumptions: Only complete common blocks can be shared.
 
-    Excludes: Any behavior excluded by KvBlockSharingModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Eviction and variation in reply lengths.
 
     References
     ----------
@@ -2350,9 +2356,6 @@ class KvBlockSharingScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.RepairBlockSharingResidency
     >>> round((scenario.result.block_bytes).to('B').magnitude, 6)
@@ -2372,9 +2375,10 @@ class KvBlockSharingScenario(BaseScenario):
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.KvBlockSharingModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Resident requests and turns per second.
 
-        Equation: mlsysim.solvers.KvBlockSharingModel.solve (scenario fields).
+        Equation: divide remaining blocks by private blocks per request, then divide capacity by
+        residence time.
         """
         from ..solvers import KvBlockSharingModel
 
@@ -2393,15 +2397,20 @@ class KvBlockSharingScenario(BaseScenario):
 
 
 class KvResidencyArchetypeScenario(BaseScenario):
-    """One agent workload's sharing gain, residency tax, and reload against recompute.
+    """A service handles conversations that share text and pause for tools.
+
+    Sharing the opening increases capacity, while keeping idle conversations resident slows
+    turnover. Read ``result`` to compare turn rates. Releasing memory during a wait can add work
+    when the user returns.
 
     Notes
     -----
-    Equation: Result = mlsysim.solvers.KvResidencyArchetypeModel.solve with the named scenario fields; no extra fitting or postprocessing is applied.
+    Equation: KvResidencyArchetypeModel divides resident capacity by generation time or by the full
+    turn duration.
 
-    Assumptions: The supplied inputs use the units and validity regime documented by KvResidencyArchetypeModel.solve; this class binds one reproducible configuration.
+    Assumptions: Conversations have equal lengths and waits.
 
-    Excludes: Any behavior excluded by KvResidencyArchetypeModel.solve, and measurement or calibration of the supplied inputs.
+    Excludes: Block fragmentation and queueing.
 
     References
     ----------
@@ -2410,9 +2419,6 @@ class KvResidencyArchetypeScenario(BaseScenario):
 
     Examples
     --------
-    The named registry scenario supplies the stated inputs; this is a modeled
-    calculation, not a new measurement.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.RepairAgentResidency
     >>> round(scenario.result.shared_fraction, 6)
@@ -2423,15 +2429,15 @@ class KvResidencyArchetypeScenario(BaseScenario):
     __module__ = "mlsysim.engine.scenario_types"
     paused: PausedKvStateScenario  # pool, link, and sustained prefill rate
     context_tokens: int
-    shared_prefix: int
+    shared_prefix: int  # tokens common to all requests
     generation: Quantity
     wait: Quantity
 
     @property
     def result(self):
-        """Return ``mlsysim.solvers.KvResidencyArchetypeModel.solve`` for this scenario; output fields retain the units and feasibility semantics specified by that solver.
+        """Resident requests and turns per second across waiting policies.
 
-        Equation: mlsysim.solvers.KvResidencyArchetypeModel.solve (scenario fields).
+        Equation: divide capacity after prefix sharing by time held per turn.
         """
         from ..solvers import KvResidencyArchetypeModel
 
@@ -2451,35 +2457,35 @@ class KvResidencyArchetypeScenario(BaseScenario):
 
 
 def _labeled_capacity(hardware: HardwareNode) -> Quantity:
-    """The capacity a vendor label prints: binary gigabytes read as "GB" (an
-    "80 GB" A100 holds 80 GiB). Shares of a labeled device divide decimal bytes
-    by this figure, as the chapters do."""
+    """Return the labeled capacity for comparisons with advertised storage."""
     return hardware.memory.labeled_capacity
 
 
 class PackedQkvProjectionScenario(BaseScenario):
-    """``tokens`` rows through ``workload``'s packed query-key-value projection, one d x 3d matrix.
+    """A layer forms queries, keys and values in a single matrix product.
+
+    Packing puts the output columns side by side. Read ``macs`` for the multiply-accumulate count.
+    Packing can avoid separate launches while leaving the arithmetic unchanged.
 
     Notes
     -----
-    Equation: Packed width is ``projections*d``; projection MACs are ``tokens*d*packed_width``.
+    Equation: Multiply token count by input width and combined output width.
 
-    Assumptions: Equal-width dense projections, usually query/key/value, with no bias counting.
+    Assumptions: Each projection spans the hidden width.
 
-    Excludes: Grouped-query asymmetry, attention products, and output projection.
+    Excludes: Launch time and data movement.
 
     References
     ----------
-    Derivation: Concatenating equally wide projections produces a ``d-by-(projections*d)``
-    matrix. Every token row performs one MAC for every matrix entry, giving
-    ``tokens*d*packed_width``. Grouped-query projections require a different geometry.
+    Derivation: Each output feature requires a dot product over all input features for every token.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.Gpt2SmallSixTokenQkvProjection
     >>> s.macs == s.tokens*s.width*s.packed_width
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2489,53 +2495,56 @@ class PackedQkvProjectionScenario(BaseScenario):
 
     @property
     def width(self) -> int:
-        """Model hidden width used as the projection input dimension.
+        """Input features per token.
 
-        Equation: ``workload.hidden_dim``."""
+        Equation: model hidden width.
+        """
         return self.workload.hidden_dim
 
     @property
     def packed_width(self) -> int:
-        """Combined output width of the configured query/key/value projections.
+        """Output features per token.
 
-        Equation: ``projections * width``."""
+        Equation: projection count × input width.
+        """
         return self.projections * self.width
 
     @property
     def macs(self) -> int:
-        """Multiply-accumulate count for all token rows through the packed projection.
+        """Multiply-accumulates for the packed projection.
 
-        Equation: ``tokens * width * packed_width``."""
+        Equation: tokens × input width × packed width.
+        """
         return self.tokens * self.width * self.packed_width
 
 
 class TransformerBlockScenario(BaseScenario):
-    """``workload``'s decoder blocks at a context of ``context_tokens``: the classic block's weights
-    (4 d^2 attention projections, 2 x ``ffn_multiple`` d^2 MLP), its dense and attention multiply-adds,
-    and, with ``hardware``, the attention arithmetic of one prompt at peak.
+    """A transformer processes a prompt through repeated layers.
+
+    Each dense matrix acts once per token, while attention compares every pair of positions. Read
+    ``crossover`` for the length where those costs match. A training estimate based on parameter
+    count alone misses the growing cost of token pairs.
 
     Notes
     -----
-    Equation: Shared transformer helpers count dense block parameters and full attention products; two FLOPs are counted per MAC.
+    Equation: Add dense weights times token count to the work of forming scores and mixing values.
 
-    Assumptions: Classic dense blocks at the declared FFN multiplier; exact_parameters specifically describes the GPT-2 bias-enabled layout.
+    Assumptions: Dense projections and full attention cover the entire sequence.
 
-    Excludes: Gated FFNs, grouped-query geometry, kernel fusion, and vocabulary-output work from prompt_flops.
+    Excludes: Kernel timing and sparse attention.
 
     References
     ----------
-    Derivation: Uses mlsysim.physics.transformer.calc_transformer_block_weights,
-    calc_attention_score_macs, and calc_attention_crossover for the classic block
-    geometry. Matrix MAC counts become FLOPs by counting a multiply and add separately.
-    The exact_parameters property adds GPT-2-specific biases, normalization parameters,
-    and position embeddings rather than treating the coarse block rule as exact.
+    Derivation: Every dense weight participates once per token. Both attention products instead span
+    every pair of positions.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.Gpt2XlBlockFullWindow
     >>> s.block_macs == s.dense_macs+s.attention_macs
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2544,7 +2553,7 @@ class TransformerBlockScenario(BaseScenario):
     ffn_multiple: int = 4  # feed-forward width over model width
     attention_projections: int = 4  # query, key, value, output
     hardware: Optional[HardwareNode] = None
-    # Optional (added 2026-10-20): sequences of ``context_tokens`` in one training step.
+    # Each sequence in a training step contains context_tokens positions.
     batch_size: int = 1
 
     def _w(self):
@@ -2554,89 +2563,99 @@ class TransformerBlockScenario(BaseScenario):
 
     @property
     def width(self) -> int:
-        """Model hidden width shared by the classic decoder-block formulas.
+        """Hidden features per position.
 
-        Equation: ``workload.hidden_dim``."""
+        Equation: model hidden width.
+        """
         return self.workload.hidden_dim
 
     @property
     def attention_weights_per_block(self) -> int:
-        """Attention projection parameter count returned by calc_transformer_block_weights.
+        """Attention projection weights per layer.
 
-        Equation: ``_w()[0]``."""
+        Equation: projection count × squared width.
+        """
         return self._w()[0]
 
     @property
     def mlp_weights_per_block(self) -> int:
-        """Feed-forward projection parameter count returned by calc_transformer_block_weights.
+        """Feed-forward weights per layer.
 
-        Equation: ``_w()[1]``."""
+        Equation: count both directions between hidden and expanded widths.
+        """
         return self._w()[1]
 
     @property
     def weights_per_block(self) -> int:
-        """Combined attention and feed-forward matrix parameter count for one decoder block.
+        """Matrix weights per layer.
 
-        Equation: ``_w()[2]``."""
+        Equation: attention weights + feed-forward weights.
+        """
         return self._w()[2]
 
     @property
     def block_coefficient(self) -> int:
-        """Weights per block in units of d^2 (12 for the classic block).
+        """Weights per squared width.
 
-        Equation: ``weights_per_block // width ** 2``."""
+        Equation: whole quotient of layer weights by squared width.
+        """
         return self.weights_per_block // self.width**2
 
     @property
     def mlp_share(self) -> float:
-        """Dimensionless feed-forward matrix share of one block's counted parameters.
+        """Fraction of matrix weights in the feed-forward network.
 
-        Equation: ``mlp_weights_per_block / weights_per_block``."""
+        Equation: feed-forward weights / layer weights.
+        """
         return self.mlp_weights_per_block / self.weights_per_block
 
     @property
     def block_weights(self) -> int:
-        """All blocks' weights.
+        """Matrix weights in the stack.
 
-        Equation: ``weights_per_block * workload.layers``."""
+        Equation: layers × weights per layer.
+        """
         return self.weights_per_block * self.workload.layers
 
     @property
     def attention_weights(self) -> int:
-        """Attention projection parameter count across all decoder blocks.
+        """Attention projection weights in the stack.
 
-        Equation: ``attention_weights_per_block * workload.layers``."""
+        Equation: layers × attention weights per layer.
+        """
         return self.attention_weights_per_block * self.workload.layers
 
     @property
     def mlp_weights(self) -> int:
-        """Feed-forward projection parameter count across all decoder blocks.
+        """Feed-forward weights in the stack.
 
-        Equation: ``mlp_weights_per_block * workload.layers``."""
+        Equation: layers × feed-forward weights per layer.
+        """
         return self.mlp_weights_per_block * self.workload.layers
 
     @property
     def token_table(self) -> int:
-        """Token-embedding weights: one row of width d per vocabulary entry.
+        """Token embedding parameters.
 
-        Equation: ``workload.vocab_size * width``."""
+        Equation: vocabulary size × width.
+        """
         return self.workload.vocab_size * self.width
 
     @property
     def block_rule_parameters(self) -> int:
-        """Block matrix parameters plus one token embedding table; biases and position table omitted.
+        """Approximate model parameter count.
 
-        Equation: ``block_weights + token_table``."""
+        Equation: stack weights + token table.
+        """
         return self.block_weights + self.token_table
 
     @property
     def exact_parameters(self) -> int:
-        """GPT-2 layout counted in full: projection and MLP biases, two LayerNorms per block,
-        the final LayerNorm, and a position table of ``context_length`` rows (nanoGPT, bias=True).
+        """Parameter count for the classic decoder layout.
 
-        Equation: ``d, f = (width, ffn_multiple); per_block = d * 3 * d + 3 * d + (d * d +
-        d) + (d * f * d + f * d) + (f * d * d + d) + 2 * (2 * d); workload.layers *
-        per_block + workload.vocab_size * d + workload.context_length * d + 2 * d``."""
+        Equation: count query, key, value and output maps, both feed-forward maps, biases and
+        normalizations, then add token and position tables and final normalization.
+        """
         d, f = self.width, self.ffn_multiple
         per_block = (d * 3 * d + 3 * d) + (d * d + d) + (d * f * d + f * d) + (f * d * d + d) + 2 * (2 * d)
         return (
@@ -2645,112 +2664,126 @@ class TransformerBlockScenario(BaseScenario):
 
     @property
     def flops_per_token(self) -> Quantity:
-        """Two FLOPs (a multiply and an add) per block weight per token.
+        """Dense stack FLOPs per token.
 
-        Equation: ``Q_(2 * block_weights, 'flop')``."""
+        Equation: count a multiply and an add per matrix weight.
+        """
         return Q_(2 * self.block_weights, "flop")
 
     @property
     def output_layer_flops(self) -> Quantity:
-        """The output projection onto the vocabulary, per token.
+        """Vocabulary projection FLOPs per token.
 
-        Equation: ``Q_(2 * token_table, 'flop')``."""
+        Equation: count a multiply and an add per token table entry.
+        """
         return Q_(2 * self.token_table, "flop")
 
     @property
     def dense_macs(self) -> int:
-        """One block's projection and MLP multiply-adds over the context.
+        """Dense multiply-accumulates per layer.
 
-        Equation: ``weights_per_block * context_tokens``."""
+        Equation: matrix weights × tokens.
+        """
         return self.weights_per_block * self.context_tokens
 
     @property
     def attention_macs(self) -> int:
-        """One block's two attention products over the context.
+        """Attention multiply-accumulates per layer.
 
-        Equation: ``calc_attention_score_macs(context_tokens, width)``."""
+        Equation: count a width-long product per token pair for both scores and value mixing.
+        """
         from ...physics.transformer import calc_attention_score_macs
 
         return calc_attention_score_macs(self.context_tokens, self.width)
 
     @property
     def block_macs(self) -> int:
-        """Dense projection plus attention multiply-accumulates for one block over the prompt.
+        """Total multiply-accumulates per layer.
 
-        Equation: ``dense_macs + attention_macs``."""
+        Equation: dense work + attention products.
+        """
         return self.dense_macs + self.attention_macs
 
     @property
     def attention_share(self) -> float:
-        """Dimensionless attention-product fraction of one block's prompt MACs.
+        """Fraction of work in attention products.
 
-        Equation: ``attention_macs / block_macs``."""
+        Equation: attention work / total work.
+        """
         return self.attention_macs / self.block_macs
 
     @property
     def dense_to_attention(self) -> float:
-        """Dimensionless projection-and-MLP MAC count divided by attention-product MACs.
+        """Dense work per unit of attention work.
 
-        Equation: ``dense_macs / attention_macs``."""
+        Equation: dense work / attention work.
+        """
         return self.dense_macs / self.attention_macs
 
     @property
     def attention_to_dense(self) -> float:
-        """Dimensionless attention-product MAC count divided by projection-and-MLP MACs.
+        """Attention work per unit of dense work.
 
-        Equation: ``attention_macs / dense_macs``."""
+        Equation: attention work / dense work.
+        """
         return self.attention_macs / self.dense_macs
 
     @property
     def crossover(self) -> float:
-        """Context length at which the attention products equal the dense products (6 d).
+        """Tokens where attention and dense work match.
 
-        Equation: ``calc_attention_crossover(width, ffn_multiple, attention_projections)``."""
+        Equation: divide weights per layer by twice the hidden width.
+        """
         from ...physics.transformer import calc_attention_crossover
 
         return calc_attention_crossover(self.width, self.ffn_multiple, self.attention_projections)
 
     @property
     def crossover_multiple(self) -> float:
-        """The crossover in units of the width (six for the classic block).
+        """Crossover length in units of model width.
 
-        Equation: ``crossover / width``."""
+        Equation: crossover tokens / hidden width.
+        """
         return self.crossover / self.width
 
     @property
     def prompt_dense_flops(self) -> Quantity:
-        """Dense block work in FLOPs over all prompt tokens and layers.
+        """Dense stack FLOPs for the prompt.
 
-        Equation: ``(flops_per_token * context_tokens).to('flop')``."""
+        Equation: per-token dense work × prompt length.
+        """
         return (self.flops_per_token * self.context_tokens).to("flop")
 
     @property
     def prompt_attention_flops(self) -> Quantity:
-        """Every block's attention products over the prompt, two FLOPs per multiply-add.
+        """Attention FLOPs for the prompt.
 
-        Equation: ``Q_(2 * attention_macs * workload.layers, 'flop')``."""
+        Equation: count a multiply and an add per attention multiply-accumulate across layers.
+        """
         return Q_(2 * self.attention_macs * self.workload.layers, "flop")
 
     @property
     def prompt_flops(self) -> Quantity:
-        """Prompt FLOPs combining dense block work and attention products, excluding vocabulary output work.
+        """Prompt FLOPs excluding the vocabulary projection.
 
-        Equation: ``prompt_dense_flops + prompt_attention_flops``."""
+        Equation: dense FLOPs + attention FLOPs.
+        """
         return self.prompt_dense_flops + self.prompt_attention_flops
 
     @property
     def attention_time_at_peak(self) -> Quantity:
-        """Ideal attention-only time in minutes at the selected device's peak compute rate.
+        """Minutes for attention with a device specified.
 
-        Equation: ``(prompt_attention_flops / hardware.compute.peak_flops).to('minute')``."""
+        Equation: attention FLOPs / peak FLOPs per minute.
+        """
         return (self.prompt_attention_flops / self.hardware.compute.peak_flops).to("minute")
 
     @property
     def training_to_forward(self) -> float:
-        """A training step in forward passes: 6P over 2P per token.
+        """Training work in units of forward passes.
 
-        Equation: ``p = workload.effective_compute_parameters; (calc_transformer_training_flops(p, 1) /
-        calc_transformer_decode_flops(p, 1)).to('').magnitude``."""
+        Equation: per-token training work / per-token decode work.
+        """
         from ...physics.transformer import calc_transformer_training_flops, calc_transformer_decode_flops
 
         p = self.workload.effective_compute_parameters
@@ -2758,25 +2791,26 @@ class TransformerBlockScenario(BaseScenario):
 
     @property
     def layer_forward_flops(self) -> Quantity:
-        """One block's forward FLOPs for the whole batch: dense and attention products, two FLOPs each.
+        """Forward GFLOPs per layer for the batch.
 
-        Equation: ``Q_(2 * block_macs * batch_size, 'flop').to('GFLOP')``."""
+        Equation: count a multiply and an add per layer multiply-accumulate for every sequence.
+        """
         return Q_(2 * self.block_macs * self.batch_size, "flop").to("GFLOP")
 
     @property
     def training_step_flops(self) -> Quantity:
-        """One training step counted layer by layer, attention products included.
+        """Training TFLOPs including attention.
 
-        Equation: ``(layer_forward_flops * workload.layers *
-        training_to_forward).to('TFLOP')``."""
+        Equation: layer forward work × layers × training multiplier.
+        """
         return (self.layer_forward_flops * self.workload.layers * self.training_to_forward).to("TFLOP")
 
     @property
     def six_p_step_flops(self) -> Quantity:
-        """The same step by the 6P-per-token rule, which omits the attention products.
+        """Training TFLOPs from the parameter rule.
 
-        Equation: ``calc_transformer_training_flops(workload.effective_compute_parameters, batch_size *
-        context_tokens).to('TFLOP')``."""
+        Equation: training work per token × batch size × context length.
+        """
         from ...physics.transformer import calc_transformer_training_flops
 
         tokens = self.batch_size * self.context_tokens
@@ -2784,43 +2818,46 @@ class TransformerBlockScenario(BaseScenario):
 
     @property
     def attention_step_flops(self) -> Quantity:
-        """The attention products' share of a training step, all layers.
+        """Training TFLOPs for attention products.
 
-        Equation: ``Q_(2 * attention_macs * batch_size * workload.layers *
-        training_to_forward, 'flop').to('TFLOP')``."""
+        Equation: prompt attention work × batch size × training multiplier.
+        """
         return Q_(
             2 * self.attention_macs * self.batch_size * self.workload.layers * self.training_to_forward, "flop"
         ).to("TFLOP")
 
 
 class MaterializedScoresScenario(BaseScenario):
-    """Attention scores stored in full: ``seq_len``^2 per head, ``heads`` per layer, ``layers`` layers.
+    """A layer writes every attention score to memory.
+
+    Each head stores a square grid with a row and column for every position. Check
+    ``layer_device_multiple`` before adding up the layers. A single grid per head can already
+    exhaust the device.
 
     Notes
     -----
-    Equation: A full score tensor has ``seq_len**2*heads`` values per layer and multiplies by layers for total storage.
+    Equation: Multiply squared sequence length by heads and bytes per score.
 
-    Assumptions: Every head materializes every query-key score at the declared width.
+    Assumptions: Every head stores the full grid.
 
-    Excludes: FlashAttention-style streaming, sparsity, gradients, and other activation storage.
+    Excludes: Tiled attention that consumes scores as it computes them.
 
     References
     ----------
-    Derivation: Every query token has a score for every key token, forming seq_len
-    squared entries per head. Multiplication by heads, layers, and bytes_per_score
-    counts the fully materialized storage without assuming an attention implementation
-    streams or discards those entries.
+    Derivation: Each query row contains a score for every key position. Every head produces its own
+    rows.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.TwelveHeadScoresAt100kTokens
     >>> s.total_bytes == s.layer_bytes*s.layers
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    seq_len: int
+    seq_len: int  # context tokens per request
     heads: int
     layers: int
     bytes_per_score: Quantity
@@ -2828,57 +2865,63 @@ class MaterializedScoresScenario(BaseScenario):
 
     @property
     def scores_per_layer(self) -> int:
-        """Stored attention-score count for one layer, retaining the complete square matrix for each head.
+        """Scores stored per layer.
 
-        Equation: ``seq_len ** 2 * heads``."""
+        Equation: heads × squared length.
+        """
         return self.seq_len**2 * self.heads
 
     @property
     def layer_bytes(self) -> Quantity:
-        """One layer's full attention-score storage in decimal GB.
+        """GB of scores per layer.
 
-        Equation: ``(scores_per_layer * bytes_per_score).to('GB')``."""
+        Equation: scores × bytes per score.
+        """
         return (self.scores_per_layer * self.bytes_per_score).to("GB")
 
     @property
     def total_bytes(self) -> Quantity:
-        """All layers' full attention-score storage in decimal GB.
+        """GB of scores across layers.
 
-        Equation: ``(layer_bytes * layers).to('GB')``."""
+        Equation: layers × GB per layer.
+        """
         return (self.layer_bytes * self.layers).to("GB")
 
     @property
     def layer_device_multiple(self) -> float:
-        """One layer's scores in units of ``hardware``'s labeled capacity.
+        """One layer's storage in units of labeled capacity.
 
-        Equation: ``(layer_bytes / _labeled_capacity(hardware)).to('').magnitude``."""
+        Equation: layer bytes / labeled bytes.
+        """
         return (self.layer_bytes / _labeled_capacity(self.hardware)).to("").magnitude
 
 
 class ContextGrowthScenario(BaseScenario):
-    """A context window grown from ``base_tokens`` to ``tokens``: a kept cache grows with the ratio,
-    attention's score work and stored scores with its square.
+    """A request grows beyond its original context length.
+
+    Saving another token adds one entry to the cache but a row and a column to the score grid.
+    Compare ``score_ratio`` with ``ratio``. The gap widens as the context grows.
 
     Notes
     -----
-    Equation: Linear cache growth is tokens/base_tokens; full score growth is its square.
+    Equation: The score count grows as the square of the length ratio.
 
-    Assumptions: Model geometry and storage precision remain fixed; base_tokens is positive.
+    Assumptions: Head count and width stay constant.
 
-    Excludes: Windowed/sparse attention, cache eviction, and measured latency scaling.
+    Excludes: Changes in precision or attention pattern.
 
     References
     ----------
-    Derivation: Retained KV state adds a fixed amount per token, so its ratio follows
-    the context-length ratio. A full query-key matrix has two context axes, so its
-    work/storage ratio is the square of that growth factor.
+    Derivation: Both dimensions of the score grid grow by the context ratio. Their product gives the
+    storage ratio.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.BertWindowToFourK
     >>> s.score_ratio == s.ratio**2
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2887,45 +2930,48 @@ class ContextGrowthScenario(BaseScenario):
 
     @property
     def ratio(self) -> float:
-        """Dimensionless context-length growth factor; also the linear cache-growth factor.
+        """Factor by which cache length grows.
 
-        Equation: ``tokens / base_tokens``."""
+        Equation: new length / original length.
+        """
         return self.tokens / self.base_tokens
 
     @property
     def score_ratio(self) -> float:
-        """Dimensionless full attention-score growth factor, the square of context growth.
+        """Factor by which score count grows.
 
-        Equation: ``ratio ** 2``."""
+        Equation: square the length ratio.
+        """
         return self.ratio**2
 
 
 class KvFootprintScenario(BaseScenario):
-    """``workload``'s KV cache for ``tokens`` kept tokens; with ``hardware`` and ``kv_share``, how many
-    such requests the cache's share of the labeled device memory holds. ``kv_width_factor`` scales the
-    key-value width (one half: half the key-value heads).
+    """A device sets aside part of memory for conversation history.
+
+    Longer conversations need more cache even when the weights stay the same. Supply ``hardware``
+    and ``kv_share`` to read the unrounded capacity in ``requests``. The reserve comes from labeled
+    memory, so check separately that the weights also fit.
 
     Notes
     -----
-    Equation: The workload cache-size contract gives bytes per token; token count and KV-width factor scale the footprint.
+    Equation: Divide the cache budget by tokens per request times bytes per token.
 
-    Assumptions: One request per cache estimate, fixed precision, and an explicit fractional reservation when using capacity methods.
+    Assumptions: The width factor scales all cached positions equally.
 
-    Excludes: Runtime reserve, batch scheduler limits, and automatic reconciliation of the reservation with weight residency.
+    Excludes: Whole block allocation and checking that weights also fit.
 
     References
     ----------
-    Derivation: The workload method get_kv_cache_size supplies the cache geometry and
-    storage convention. The wrapper scales its one-token result by retained tokens and
-    an explicit width multiplier; dividing the reserved device-memory budget by this
-    footprint gives continuous token or request capacity.
+    Derivation: The reserved share determines the available bytes independently of the model size. A
+    full request consumes one position's storage for each token.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.Gpt2XlKvFullWindow
     >>> s.total.to("GB").magnitude > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -2933,78 +2979,84 @@ class KvFootprintScenario(BaseScenario):
     tokens: int
     bytes_per_value: Quantity
     hardware: Optional[HardwareNode] = None
-    kv_share: Optional[float] = None
-    kv_width_factor: float = 1.0
+    kv_share: Optional[float] = None  # fraction of labeled capacity available to the cache
+    kv_width_factor: float = 1.0  # multiplier on cache bytes per position
 
     @property
     def per_token(self) -> Quantity:
-        """Per-request cache bytes per kept token, with the explicit KV-width multiplier applied.
+        """Cache bytes per token.
 
-        Equation: ``(workload.get_kv_cache_size(1, 1, bytes_per_value) *
-        kv_width_factor).to('byte')``."""
+        Equation: workload storage for a single position × width factor.
+        """
         return (self.workload.get_kv_cache_size(1, 1, self.bytes_per_value) * self.kv_width_factor).to("byte")
 
     @property
     def total(self) -> Quantity:
-        """Per-request KV cache in decimal GB for the configured retained token count.
+        """Cache GB per request.
 
-        Equation: ``(per_token * tokens).to('GB')``."""
+        Equation: tokens × bytes per token.
+        """
         return (self.per_token * self.tokens).to("GB")
 
     @property
     def weights(self) -> Quantity:
-        """Model weight footprint in decimal GB at the chosen storage width.
+        """Weight size in GB.
 
-        Equation: ``workload.size_in_bytes(bytes_per_value).to('GB')``."""
+        Equation: parameters × bytes per value.
+        """
         return self.workload.size_in_bytes(self.bytes_per_value).to("GB")
 
     @property
     def kv_budget(self) -> Quantity:
-        """Decimal GB reserved for KV cache as the configured share of labeled device capacity.
+        """Cache reserve in GB with a device and reserve fraction specified.
 
-        Equation: ``(_labeled_capacity(hardware) * kv_share).to('GB')``."""
+        Equation: labeled capacity × reserved fraction.
+        """
         return (_labeled_capacity(self.hardware) * self.kv_share).to("GB")
 
     @property
     def tokens_in_budget(self) -> float:
-        """Continuous cache-token capacity in the reserved budget.
+        """Token capacity before rounding.
 
-        Equation: ``(kv_budget / per_token).to('').magnitude``."""
+        Equation: reserve / bytes per token.
+        """
         return (self.kv_budget / self.per_token).to("").magnitude
 
     @property
     def requests(self) -> float:
-        """Continuous number of full-context requests fitting the reserved KV budget.
+        """Request capacity before rounding.
 
-        Equation: ``(kv_budget / total).to('').magnitude``."""
+        Equation: reserve / bytes per request.
+        """
         return (self.kv_budget / self.total).to("").magnitude
 
 
 class ContextMemoryCrossingScenario(BaseScenario):
-    """Three memories of ``workload`` as context grows on ``hardware``: fixed weights, a KV cache linear
-    in tokens, and one layer's stored scores (all heads) quadratic in tokens.
+    """A long prompt fills memory with both saved tokens and attention scores.
+
+    The cache grows with length while a full score grid grows with its square. Read ``kv_crossing``
+    for when the cache matches the weights. The score grid can fill a device even in a single layer.
 
     Notes
     -----
-    Equation: Weights are fixed, full-request KV is linear in context, and one layer of scores grows quadratically.
+    Equation: Equate cache bytes per token times length with weight bytes.
 
-    Assumptions: All query heads materialize scores and the workload supplies its KV geometry.
+    Assumptions: Scores and cache values use the same storage width.
 
-    Excludes: Other layers of scores in score_crossing, workspaces, and a combined residency feasibility test.
+    Excludes: Simultaneous allocation of weights, cache and scores.
 
     References
     ----------
-    Derivation: Equate the constant weight footprint with linear KV storage to find
-    their crossing. Equate device capacity with the quadratic score footprint for a
-    score-only capacity crossing. Equating linear KV with quadratic scores and canceling
-    one positive context factor gives the KV-score crossing.
+    Derivation: The score grid grows with squared length. Dividing its size by length leaves a
+    linear expression to compare with cache bytes per token.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.Gpt2XlContextMemoryOnH100
     >>> s.kv_crossing > 0
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3014,72 +3066,80 @@ class ContextMemoryCrossingScenario(BaseScenario):
 
     @property
     def weights(self) -> Quantity:
-        """Model weight footprint in decimal GB at the chosen storage width.
+        """Weight size in GB.
 
-        Equation: ``workload.size_in_bytes(bytes_per_value).to('GB')``."""
+        Equation: parameters × bytes per value.
+        """
         return self.workload.size_in_bytes(self.bytes_per_value).to("GB")
 
     @property
     def kv_per_token(self) -> Quantity:
-        """Per-request KV-cache bytes added by one retained token.
+        """Cache bytes per token.
 
-        Equation: ``workload.get_kv_cache_size(1, 1, bytes_per_value).to('byte')``."""
+        Equation: sum key and value bytes across layers for one position.
+        """
         return self.workload.get_kv_cache_size(1, 1, self.bytes_per_value).to("byte")
 
     @property
     def score_bytes_per_pair(self) -> Quantity:
-        """One layer's stored scores for one token pair, all heads.
+        """Score bytes per token pair in one layer.
 
-        Equation: ``(workload.heads * bytes_per_value).to('byte')``."""
+        Equation: heads × bytes per score.
+        """
         return (self.workload.heads * self.bytes_per_value).to("byte")
 
     @property
     def kv_crossing(self) -> float:
-        """Tokens at which the KV cache equals the weights.
+        """Tokens where cache and weights occupy equal space.
 
-        Equation: ``(weights / kv_per_token).to('').magnitude``."""
+        Equation: weight bytes / cache bytes per token.
+        """
         return (self.weights / self.kv_per_token).to("").magnitude
 
     @property
     def score_crossing(self) -> float:
-        """Tokens at which one layer's stored scores fill the device.
+        """Tokens where one layer's scores fill memory.
 
-        Equation: ``_math.sqrt((hardware.memory.capacity /
-        score_bytes_per_pair).to('').magnitude)``."""
+        Equation: square root of device bytes / bytes per pair, with the quotient under the root.
+        """
         return _math.sqrt((self.hardware.memory.capacity / self.score_bytes_per_pair).to("").magnitude)
 
     @property
     def kv_score_crossing(self) -> float:
-        """Tokens at which the KV cache and one layer's scores are equal.
+        """Tokens where cache and one layer's scores occupy equal space.
 
-        Equation: ``(kv_per_token / score_bytes_per_pair).to('').magnitude``."""
+        Equation: cache bytes per token / score bytes per pair.
+        """
         return (self.kv_per_token / self.score_bytes_per_pair).to("").magnitude
 
 
 class EmbeddingTableScenario(BaseScenario):
-    """``tables`` embedding tables of ``rows`` rows, each ``width`` values wide, against ``hardware``.
+    """A device holds tables of learned vectors.
+
+    More rows cover more items, while wider rows cost more bytes per item. Check ``fits`` against
+    the device capacity. The fraction of labeled memory can differ from the fraction of modeled
+    memory.
 
     Notes
     -----
-    Equation: Row bytes are ``width*value_width``; total storage multiplies by rows and table count.
+    Equation: Compare tables times rows times bytes per row with device memory.
 
-    Assumptions: Fully allocated equal-shaped tables and the device memory capacity in bytes.
+    Assumptions: Tables are dense and equally sized.
 
-    Excludes: Index metadata, replicas, allocator reserve, and cached or compressed tables.
+    Excludes: Runtime reservations and indexing overhead.
 
     References
     ----------
-    Derivation: A dense embedding table contains ``rows*width`` values. Multiplying by
-    bytes_per_value and table count gives allocated storage. Comparing that storage with
-    the modeled byte budget tests table residency alone. The separate labeled share
-    compares the same storage with the device nameplate for catalog comparisons.
+    Derivation: Each table adds the same number of rows. Multiplying their combined row count by
+    vector size gives the required capacity.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.HundredMillionItemTableOnA100
     >>> s.total_bytes == s.table_bytes*s.tables
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3091,74 +3151,79 @@ class EmbeddingTableScenario(BaseScenario):
 
     @property
     def row_bytes(self) -> Quantity:
-        """Bytes in one embedding vector.
+        """Bytes per vector.
 
-        Equation: ``(width * bytes_per_value).to('byte')``."""
+        Equation: width × bytes per value.
+        """
         return (self.width * self.bytes_per_value).to("byte")
 
     @property
     def table_bytes(self) -> Quantity:
-        """Decimal GB in one fully allocated embedding table.
+        """GB per table.
 
-        Equation: ``(rows * row_bytes).to('GB')``."""
+        Equation: rows × row size.
+        """
         return (self.rows * self.row_bytes).to("GB")
 
     @property
     def total_bytes(self) -> Quantity:
-        """Decimal GB across all identically shaped tables.
+        """GB across tables.
 
-        Equation: ``(table_bytes * tables).to('GB')``."""
+        Equation: tables × size per table.
+        """
         return (self.table_bytes * self.tables).to("GB")
 
     @property
     def labeled_share(self) -> float:
-        """All tables over the device's labeled capacity.
+        """Fraction of labeled capacity used.
 
-        Equation: ``(total_bytes / _labeled_capacity(hardware)).to('').magnitude``."""
+        Equation: table total / labeled capacity.
+        """
         return (self.total_bytes / _labeled_capacity(self.hardware)).to("").magnitude
 
     @property
     def capacity_share(self) -> float:
-        """Fraction of modeled memory required by the tables.
+        """Fraction of modeled capacity used.
 
-        Equation: Divide the total table bytes by the device capacity in bytes.
+        Equation: table total / device capacity.
         """
         return (self.total_bytes / self.hardware.memory.capacity).to("").magnitude
 
     @property
     def fits(self) -> bool:
-        """Whether the tables fit before reserving memory for the runtime.
+        """Whether the tables fit.
 
-        Equation: The required capacity share is at most one.
+        Equation: total storage must be at most the device capacity.
         """
         return at_most(self.total_bytes, self.hardware.memory.capacity)
 
 
 class EmbeddingGatherScenario(BaseScenario):
-    """One recommender request on ``hardware``: one row of ``width`` values per categorical feature of
-    ``dataset`` is gathered, then the rows and the bottom MLP's output interact by pairwise dot products.
+    """A recommendation request looks up a vector for each categorical feature.
+
+    Local rows use device bandwidth, while remote rows cross the host link. Compare ``device_rate``
+    with ``host_rate``. The dense network adds a vector to the interactions without adding a lookup.
 
     Notes
     -----
-    Equation: One embedding row is gathered per categorical feature; ``vectors*(vectors-1)/2`` dot products model interactions.
+    Equation: Divide each path's bandwidth by bytes gathered per request.
 
-    Assumptions: One lookup per feature, equal embedding widths, and one bottom-MLP vector.
+    Assumptions: Each feature fetches a complete row.
 
-    Excludes: Caching, random-access efficiency, MLP execution, and overlap between host and device transfers.
+    Excludes: Cache hits and random access latency.
 
     References
     ----------
-    Derivation: The declared categorical-feature count determines gathered rows. Adding
-    the bottom-MLP output gives the interacting vector count; choosing every unordered
-    pair gives ``n*(n-1)/2`` dot products. Dividing a bandwidth by gathered bytes/request
-    yields an ideal request-rate ceiling.
+    Derivation: A feature contributes one row of traffic. Its vector then pairs with every other
+    vector, with each unordered pair counted once.
 
     Examples
     --------
     >>> from mlsysim import Scenarios
     >>> s = Scenarios.CriteoShapedRequestOnH100
     >>> s.pairs == s.vectors*(s.vectors-1)//2
-    True"""
+    True
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3169,99 +3234,111 @@ class EmbeddingGatherScenario(BaseScenario):
 
     @property
     def features(self) -> int:
-        """Categorical-feature count that determines rows gathered per request.
+        """Rows fetched per request.
 
-        Equation: ``dataset.categorical_features``."""
+        Equation: count categorical features.
+        """
         return self.dataset.categorical_features
 
     @property
     def row_bytes(self) -> Quantity:
-        """Bytes fetched for one embedding row.
+        """Bytes per row.
 
-        Equation: ``(width * bytes_per_value).to('byte')``."""
+        Equation: width × bytes per value.
+        """
         return (self.width * self.bytes_per_value).to("byte")
 
     @property
     def request_bytes(self) -> Quantity:
-        """Bytes gathered across all categorical features in one request.
+        """Bytes gathered per request.
 
-        Equation: ``(features * row_bytes).to('byte')``."""
+        Equation: rows fetched × row size.
+        """
         return (self.features * self.row_bytes).to("byte")
 
     @property
     def vectors(self) -> int:
-        """The gathered rows and the bottom MLP's output.
+        """Vectors entering the interaction layer.
 
-        Equation: ``features + 1``."""
+        Equation: gathered rows + one dense network output.
+        """
         return self.features + 1
 
     @property
     def pairs(self) -> int:
-        """Unordered pair count among gathered embeddings and the bottom-MLP vector.
+        """Distinct vector pairs.
 
-        Equation: ``vectors * (vectors - 1) // 2``."""
+        Equation: halve the product of vector count and the count of other vectors.
+        """
         return self.vectors * (self.vectors - 1) // 2
 
     @property
     def interaction_macs(self) -> int:
-        """Multiply-accumulate count for all pairwise dot products.
+        """Multiply-accumulates for interactions.
 
-        Equation: ``pairs * width``."""
+        Equation: pairs × width.
+        """
         return self.pairs * self.width
 
     @property
     def intensity(self) -> Quantity:
-        """Interaction FLOPs (two per multiply-add) per gathered byte.
+        """Interaction FLOPs per byte.
 
-        Equation: ``(Q_(2 * interaction_macs, 'flop') / request_bytes).to('flop/byte')``."""
+        Equation: count a multiply and an add per interaction term and divide by gathered bytes.
+        """
         return (Q_(2 * self.interaction_macs, "flop") / self.request_bytes).to("flop/byte")
 
     @property
     def device_rate(self) -> Quantity:
-        """Requests a second if every row streamed at device-memory bandwidth (an upper bound).
+        """Requests per second from local memory.
 
-        Equation: ``(hardware.memory.bandwidth / request_bytes).to('1/s')``."""
+        Equation: device bandwidth / bytes per request.
+        """
         return (self.hardware.memory.bandwidth / self.request_bytes).to("1/s")
 
     @property
     def host_rate(self) -> Quantity:
-        """Requests a second if every row crossed the host link (an upper bound).
+        """Requests per second across the host link.
 
-        Equation: ``(hardware.interconnect.bandwidth_per_direction / request_bytes).to('1/s')``."""
+        Equation: one-way bandwidth / bytes per request.
+        """
         return (self.hardware.interconnect.bandwidth_per_direction / self.request_bytes).to("1/s")
 
     @property
     def bandwidth_ratio(self) -> float:
-        """Dimensionless ideal device-memory request rate divided by ideal host-link rate.
+        """Local rate relative to host rate.
 
-        Equation: ``(device_rate / host_rate).to('').magnitude``."""
+        Equation: device rate / host rate.
+        """
         return (self.device_rate / self.host_rate).to("").magnitude
 
 
 class PrecomputeVersusOnDemandScenario(BaseScenario):
-    """``items`` inputs answered one at a time on demand, or precomputed at a large-batch ``offline_rate``.
+    """A service can prepare answers offline or compute them as requests arrive.
+
+    Offline batches may finish the whole collection sooner. Read ``ratio`` to compare elapsed times.
+    A faster offline pass can still waste work on items nobody requests.
 
     Notes
     -----
-    Equation: The calculation members below define ``on_demand_total``, ``offline_total``, ``ratio``.
+    Equation: Divide serial time for all items by items divided by offline throughput.
 
-    Assumptions: Every item is processed once; on-demand work is serial while offline throughput already includes batching.
+    Assumptions: Both paths cover the same collection.
 
-    Excludes: Storage, refresh, and unused precomputed answers.
+    Excludes: Storage, freshness and lookup cost.
 
     References
     ----------
-    Derivation: ``items`` inputs answered one at a time on demand, or precomputed at a large-batch ``offline_rate``. Each member records the corresponding algebra or named physics function.
+    Derivation: The item count cancels in the ratio because both paths process the same set.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.PhotoLibraryPrecomputeH100
     >>> value = case.ratio
     >>> print(f"{value:.3g}")
-    316"""
+    316
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3272,56 +3349,58 @@ class PrecomputeVersusOnDemandScenario(BaseScenario):
 
     @property
     def on_demand_total(self) -> Quantity:
-        """Seconds to answer every item serially at the on-demand per-item time.
+        """Seconds to answer all items serially.
 
-        Equation: ``(items * on_demand_time).to('second')``."""
+        Equation: items × time per item.
+        """
         return (self.items * self.on_demand_time).to("second")
 
     @property
     def offline_total(self) -> Quantity:
-        """Seconds to precompute every item at the stated offline throughput.
+        """Seconds to prepare all answers offline.
 
-        Equation: ``(items / offline_rate).to('second')``."""
+        Equation: items / offline rate.
+        """
         return (self.items / self.offline_rate).to("second")
 
     @property
     def ratio(self) -> float:
-        """Dimensionless serial on-demand time divided by offline batch time.
+        """Serial time relative to offline time.
 
-        Equation: ``(on_demand_total / offline_total).to('').magnitude``."""
+        Equation: serial duration / offline duration.
+        """
         return (self.on_demand_total / self.offline_total).to("").magnitude
 
 
 class MM1CapacityPlanScenario(BaseScenario):
-    """Accelerators for ``peak_rate`` when each is an M/M/1 server whose tail must meet ``tail_budget``.
+    """A fleet must serve peak traffic without making slow requests miss a deadline.
 
-    The tail is ``tail_factor`` times the mean time in system S/(1 - rho), so
-    the highest safe utilization is 1 - k S / T. The plan divides the peak by
-    that utilization, rounds up to whole accelerators, then adds ``headroom``.
-    Optional: ``batched_rate`` re-plans with batched service at the same
-    utilization; ``accelerator_price`` prices a plan per million requests.
+    Busy devices leave little time to drain their queues. Read ``accelerators_planned`` for the
+    fleet after adding headroom. The plan uses the supplied tail multiplier even when the exact
+    quantile gives another value.
 
     Notes
     -----
-    Equation: The calculation members below define ``service_rate``, ``time_in_system``, ``tail_time``, ``exact_tail_factor``, ``max_utilization``, ``required_rate``, ``accelerators_exact``, ``accelerators``, ``accelerators_planned``, ``utilization_after_failure``, ``saturated_accelerators_exact``, ``batched_accelerators``, ``batched_accelerators_planned``, ``cost_per_million``.
+    Equation: Limit utilization so mean response time times the tail multiplier stays within budget.
 
-    Assumptions: Each replica has exponential service and Poisson arrivals; load balances evenly; the configured tail factor approximates the target quantile.
+    Assumptions: Each device has its own equally loaded queue with Poisson arrivals and exponential
+    service.
 
-    Excludes: Correlated bursts, heterogeneous replicas, batching-induced distribution changes, and startup delays.
+    Excludes: Pooling and changes in the latency model under batching.
 
     References
     ----------
-    Derivation: Accelerators for ``peak_rate`` when each is an M/M/1 server whose tail must meet ``tail_budget``. Each member records the corresponding algebra or named physics function.
+    Derivation: The idle fraction must cover the ratio of unloaded tail latency to the deadline. Its
+    complement bounds utilization.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50FleetPlanH100
     >>> value = case.accelerators_planned
     >>> print(value)
-    36"""
+    36
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3329,147 +3408,156 @@ class MM1CapacityPlanScenario(BaseScenario):
     tail_factor: float  # tail as a multiple of the mean
     tail_quantile: float = 0.99  # the tail the factor stands for
     tail_budget: Quantity  # queue-plus-service tail target
-    peak_rate: Quantity
+    peak_rate: Quantity  # requests per second across the fleet
     headroom: float  # multiplier on the rounded-up count
     utilization_points: List[float] = []  # loads at which to report time in system
     example_utilization: Optional[float] = None
-    batched_rate: Optional[Quantity] = None
+    batched_rate: Optional[Quantity] = None  # requests per second per accelerator
     accelerator_price: Optional[Quantity] = None  # USD per accelerator-hour
 
     @property
     def service_rate(self) -> Quantity:
-        """Per-accelerator service capacity in requests per second, reciprocal service time.
+        """Requests per second per accelerator.
 
-        Equation: ``(1 / service_time).to('1/second')``."""
+        Equation: reciprocal of service time.
+        """
         return (1 / self.service_time).to("1/second")
 
     def time_in_system(self, utilization) -> Quantity:
-        """Mean request latency in ms via ``calc_mm1_time_in_system`` at the supplied utilization.
+        """Mean response time in ms.
 
-        Calculation: ``mlsysim.physics.serving.calc_mm1_time_in_system``."""
+        Equation: service time / idle fraction.
+        """
         from ...physics.serving import calc_mm1_time_in_system
 
         return calc_mm1_time_in_system(self.service_time, utilization).to("ms")
 
     def tail_time(self, utilization) -> Quantity:
-        """Tail latency estimate in ms, configured tail factor times M/M/1 mean latency.
+        """Tail response time in ms.
 
-        Equation: ``(tail_factor * time_in_system(utilization)).to('ms')``."""
+        Equation: mean response time × supplied multiplier.
+        """
         return (self.tail_factor * self.time_in_system(utilization)).to("ms")
 
     @property
     def exact_tail_factor(self) -> float:
-        """Exponential quantile multiplier via ``calc_exponential_quantile_factor``.
+        """Exponential quantile as a multiple of the mean.
 
-        The factor ``tail_factor`` rounds: ln(1/(1 - q)) for an exponential time in system.
-
-        Calculation: ``mlsysim.physics.serving.calc_exponential_quantile_factor``."""
+        Equation: negative natural log of the probability above the quantile.
+        """
         from ...physics.serving import calc_exponential_quantile_factor
 
         return calc_exponential_quantile_factor(self.tail_quantile)
 
     @property
     def max_utilization(self) -> float:
-        """Largest utilization meeting the tail target via ``calc_mm1_max_utilization``; negative means even idle service misses it.
+        """Largest busy fraction meeting the budget.
 
-        Calculation: ``mlsysim.physics.serving.calc_mm1_max_utilization``."""
+        Equation: one minus service time × tail multiplier / budget.
+        """
         from ...physics.serving import calc_mm1_max_utilization
 
         return calc_mm1_max_utilization(self.service_time, self.tail_budget, self.tail_factor)
 
     @property
     def required_rate(self) -> Quantity:
-        """Aggregate service rate in requests per second after utilization headroom.
+        """Fleet capacity needed in requests per second.
 
-        Equation: ``(peak_rate / max_utilization).to('1/second')``."""
+        Equation: peak traffic / maximum utilization.
+        """
         return (self.peak_rate / self.max_utilization).to("1/second")
 
     @property
     def accelerators_exact(self) -> float:
-        """Fractional accelerator count before rounding, required rate divided by device capacity.
+        """Devices needed before rounding.
 
-        Equation: ``(required_rate / service_rate).to('').magnitude``."""
+        Equation: required rate / service rate.
+        """
         return (self.required_rate / self.service_rate).to("").magnitude
 
     @property
     def accelerators(self) -> int:
-        """Integer accelerator count rounded up from the capacity requirement.
+        """Whole devices needed.
 
-        Equation: ``_math.ceil(accelerators_exact)``."""
+        Equation: round up the fractional count.
+        """
         return ceil_count(self.accelerators_exact)
 
     @property
     def accelerators_planned(self) -> int:
-        """Integer planned fleet after applying the multiplicative headroom factor and rounding up.
+        """Devices including headroom.
 
-        Equation: ``_math.ceil(accelerators * headroom)``."""
+        Equation: round up the whole count times the headroom multiplier.
+        """
         return ceil_count(self.accelerators * self.headroom)
 
     @property
     def utilization_after_failure(self) -> float:
-        """Dimensionless utilization after losing one planned accelerator; assumes equal load balancing.
+        """Busy fraction after losing a device.
 
-        Utilization of the planned fleet with one accelerator lost.
-
-        Equation: ``(peak_rate / (service_rate * (accelerators_planned - 1))).to('').magnitude``."""
+        Equation: peak rate / remaining fleet capacity.
+        """
         return (self.peak_rate / (self.service_rate * (self.accelerators_planned - 1))).to("").magnitude
 
     @property
     def saturated_accelerators_exact(self) -> float:
-        """Fractional fleet size at full utilization, ignoring queueing headroom.
+        """Device count before rounding at saturation.
 
-        Accelerators if each ran 100 percent busy (no queueing headroom).
-
-        Equation: ``(peak_rate / service_rate).to('').magnitude``."""
+        Equation: peak rate / service rate.
+        """
         return (self.peak_rate / self.service_rate).to("").magnitude
 
     @property
     def batched_accelerators(self) -> int:
-        """Integer fleet count using batched throughput and the same utilization ceiling.
+        """Devices at the supplied batch rate.
 
-        Equation: ``_math.ceil((peak_rate / (max_utilization * batched_rate)).to('').magnitude)``."""
+        Equation: round up peak rate / (batch rate × maximum utilization).
+        """
         return ceil_count((self.peak_rate / (self.max_utilization * self.batched_rate)).to("").magnitude)
 
     @property
     def batched_accelerators_planned(self) -> int:
-        """Batched fleet count with multiplicative headroom and upward rounding.
+        """Batched devices including headroom.
 
-        Equation: ``_math.ceil(batched_accelerators * headroom)``."""
+        Equation: round up batched count times headroom.
+        """
         return ceil_count(self.batched_accelerators * self.headroom)
 
     def cost_per_million(self, accelerators) -> Quantity:
-        """USD per million requests at peak load for the supplied accelerator count.
+        """Dollars per million requests before extra headroom.
 
-        Fleet cost per million requests served at ``peak_rate``.
-
-        Equation: ``(accelerators * accelerator_price / peak_rate * 1000000.0).to('dollar')``."""
+        Equation: charge the whole required fleet for the time to serve a million requests at peak.
+        """
         return (accelerators * self.accelerator_price / self.peak_rate * 1e6).to("dollar")
 
 
 class MM1ServiceSpeedupScenario(BaseScenario):
-    """The same traffic on an M/M/1 server before and after its service time falls.
+    """A server gets faster while traffic stays the same.
+
+    Each request finishes sooner and leaves a shorter line behind it. Compare ``time_gain`` with
+    ``service_gain``. Near saturation the drop in waiting time can dominate the improvement.
 
     Notes
     -----
-    Equation: The calculation members below define ``arrival_rate``, ``fast_utilization``, ``slow_time``, ``fast_time``, ``slow_wait``, ``fast_wait``, ``service_gain``, ``time_gain``, ``wait_gain``.
+    Equation: Mean response time equals service time divided by the idle fraction.
 
-    Assumptions: Arrival rate stays fixed while service time changes; stable M/M/1 queues require utilization below one.
+    Assumptions: Poisson arrivals and exponential service at a stable single server.
 
-    Excludes: Burstiness, heavy-tailed service, and finite-queue rejection.
+    Excludes: Changes in demand after the speedup.
 
     References
     ----------
-    Derivation: The same traffic on an M/M/1 server before and after its service time falls. Each member records the corresponding algebra or named physics function.
+    Derivation: At unchanged traffic, the busy fraction falls in proportion to service time. A
+    larger idle fraction then reduces queueing as well.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50FasterModelAt80PctH100
     >>> value = case.time_gain
     >>> print(f"{value:.3g}")
-    5.87"""
+    5.87
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3479,192 +3567,211 @@ class MM1ServiceSpeedupScenario(BaseScenario):
 
     @property
     def arrival_rate(self) -> Quantity:
-        """Fixed offered request rate per second inferred from slow-service utilization.
+        """Requests per second in both runs.
 
-        Equation: ``(utilization / slow_service).to('1/second')``."""
+        Equation: original utilization / slow service time.
+        """
         return (self.utilization / self.slow_service).to("1/second")
 
     @property
     def fast_utilization(self) -> float:
-        """Dimensionless fast-server utilization at the same offered request rate.
+        """Busy fraction after speedup.
 
-        Equation: ``utilization * (fast_service / slow_service).to('').magnitude``."""
+        Equation: arrival rate × fast service time.
+        """
         return self.utilization * (self.fast_service / self.slow_service).to("").magnitude
 
     @property
     def slow_time(self) -> Quantity:
-        """Slow-server mean time in system in ms via ``calc_mm1_time_in_system``.
+        """Original mean latency in ms.
 
-        Calculation: ``mlsysim.physics.serving.calc_mm1_time_in_system``."""
+        Equation: slow service time / original idle fraction.
+        """
         from ...physics.serving import calc_mm1_time_in_system
 
         return calc_mm1_time_in_system(self.slow_service, self.utilization).to("ms")
 
     @property
     def fast_time(self) -> Quantity:
-        """Fast-server mean time in system in ms at its reduced utilization.
+        """New mean latency in ms.
 
-        Calculation: ``mlsysim.physics.serving.calc_mm1_time_in_system``."""
+        Equation: fast service time / new idle fraction.
+        """
         from ...physics.serving import calc_mm1_time_in_system
 
         return calc_mm1_time_in_system(self.fast_service, self.fast_utilization).to("ms")
 
     @property
     def slow_wait(self) -> Quantity:
-        """Slow-server queueing wait in ms, mean time in system minus service time.
+        """Original mean queue wait in ms.
 
-        Equation: ``(slow_time - slow_service).to('ms')``."""
+        Equation: original latency minus slow service time.
+        """
         return (self.slow_time - self.slow_service).to("ms")
 
     @property
     def fast_wait(self) -> Quantity:
-        """Fast-server queueing wait in ms, mean time in system minus service time.
+        """New mean queue wait in ms.
 
-        Equation: ``(fast_time - fast_service).to('ms')``."""
+        Equation: new latency minus fast service time.
+        """
         return (self.fast_time - self.fast_service).to("ms")
 
     @property
     def service_gain(self) -> float:
-        """Dimensionless slow-to-fast service-time ratio.
+        """Service speedup factor.
 
-        Equation: ``(slow_service / fast_service).to('').magnitude``."""
+        Equation: slow service time / fast service time.
+        """
         return (self.slow_service / self.fast_service).to("").magnitude
 
     @property
     def time_gain(self) -> float:
-        """Dimensionless slow-to-fast total-latency ratio, including queueing.
+        """Response speedup factor.
 
-        Equation: ``(slow_time / fast_time).to('').magnitude``."""
+        Equation: original latency / new latency.
+        """
         return (self.slow_time / self.fast_time).to("").magnitude
 
     @property
     def wait_gain(self) -> float:
-        """Dimensionless slow-to-fast queueing-wait ratio.
+        """Waiting time reduction factor.
 
-        Equation: ``(slow_wait / fast_wait).to('').magnitude``."""
+        Equation: original wait / new wait.
+        """
         return (self.slow_wait / self.fast_wait).to("").magnitude
 
 
 class BatchWindowScenario(BaseScenario):
-    """Requests arriving as a Poisson stream into a batching window of length ``window``.
+    """A server collects arrivals in windows of equal duration.
 
-    The window collects lambda W arrivals on average; a request waits half the
-    window on average; the batch a request finds itself in is size-biased,
-    1 + lambda W on average, and its ``tail_quantile`` is 1 plus that
-    quantile of the Poisson count.
+    Longer windows fill larger batches but make requests wait longer. Compare ``seen_batch_mean``
+    with ``mean_arrivals``. A window chosen by following a request always contains that request,
+    even when most windows are empty.
 
     Notes
     -----
-    Equation: The calculation members below define ``mean_arrivals``, ``arrival_spread``, ``empty_share``, ``count_at_least``, ``mean_wait``, ``budget_share``, ``seen_batch_mean``, ``seen_batch_tail``.
+    Equation: Multiply arrival rate by window length and add the tagged request for the mean it
+    sees.
 
-    Assumptions: Arrivals follow a homogeneous Poisson process and positions in a fixed window are uniform.
+    Assumptions: Poisson arrivals and periodic windows.
 
-    Excludes: Worker backlog, service time, and arrival correlations.
+    Excludes: Batch caps and worker backlog.
 
     References
     ----------
-    Derivation: Requests arriving as a Poisson stream into a batching window of length ``window``. Each member records the corresponding algebra or named physics function.
+    Derivation: A random arrival sees the other arrivals in its window plus itself. A randomly
+    chosen window has no such guaranteed member.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.BatchWindow10ms
     >>> value = case.mean_wait
     >>> print(f"{value:.3g~}")
-    5 ms"""
+    5 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     window: Quantity
-    arrival_rates: List[Quantity] = []
+    arrival_rates: List[Quantity] = []  # requests per second
     latency_budget: Optional[Quantity] = None
     tail_quantile: float = 0.99
 
     def mean_arrivals(self, arrival_rate) -> float:
-        """Expected arrivals in the window, arrival rate times duration, dimensionless count.
+        """Mean requests per window.
 
-        Equation: ``(arrival_rate * window).to('').magnitude``."""
+        Equation: arrival rate × duration.
+        """
         return (arrival_rate * self.window).to("").magnitude
 
     def arrival_spread(self, arrival_rate) -> float:
-        """Poisson arrival-count standard deviation, square root of the mean count.
+        """Standard deviation in requests.
 
-        Standard deviation of the count, sqrt(lambda W).
-
-        Equation: ``_math.sqrt(mean_arrivals(arrival_rate))``."""
+        Equation: square root of mean count.
+        """
         return _math.sqrt(self.mean_arrivals(arrival_rate))
 
     def empty_share(self, arrival_rate) -> float:
-        """Probability of no arrivals, exponential of minus the mean count.
+        """Probability a window is empty.
 
-        Equation: ``_math.exp(-mean_arrivals(arrival_rate))``."""
+        Equation: exponential of the negative mean count.
+        """
         return _math.exp(-self.mean_arrivals(arrival_rate))
 
     def count_at_least(self, arrival_rate, at_least: int) -> float:
-        """Poisson probability of at least the supplied count, via ``calc_poisson_tail``.
+        """Probability of reaching the chosen count.
 
-        Calculation: ``mlsysim.physics.statistics.calc_poisson_tail``."""
+        Equation: sum Poisson probabilities from that count upward.
+        """
         from ...physics.statistics import calc_poisson_tail
 
         return calc_poisson_tail(self.mean_arrivals(arrival_rate), at_least)
 
     @property
     def mean_wait(self) -> Quantity:
-        """Mean window-formation wait in ms under uniform arrival position, half the window.
+        """Mean wait in ms until the window closes.
 
-        Equation: ``(window / 2).to('ms')``."""
+        Equation: half the window duration.
+        """
         return (self.window / 2).to("ms")
 
     @property
     def budget_share(self) -> float:
-        """Dimensionless share of latency budget consumed by mean formation wait.
+        """Fraction spent on formation when a latency budget is supplied.
 
-        Equation: ``(mean_wait / latency_budget).to('').magnitude``."""
+        Equation: mean wait / budget.
+        """
         return (self.mean_wait / self.latency_budget).to("").magnitude
 
     def seen_batch_mean(self, arrival_rate) -> float:
-        """Expected tagged-request batch size, the request itself plus expected additional arrivals.
+        """Mean batch size seen by a request.
 
-        Equation: ``1 + mean_arrivals(arrival_rate)``."""
+        Equation: one plus mean arrivals.
+        """
         return 1 + self.mean_arrivals(arrival_rate)
 
     def seen_batch_tail(self, arrival_rate) -> int:
-        """Tagged-request batch count threshold via ``calc_poisson_reserve`` under the stated tail quantile.
+        """Batch threshold in requests seen by a tagged arrival.
 
-        1 plus the ``tail_quantile`` of the Poisson count: the smallest s with P(N >= s) below 1 - q.
-
-        Calculation: ``mlsysim.physics.statistics.calc_poisson_reserve``."""
+        Equation: find the smallest count for which the probability of at least that many other
+        arrivals falls below the allowed tail.
+        """
         from ...physics.statistics import calc_poisson_reserve
 
         return calc_poisson_reserve(self.mean_arrivals(arrival_rate), 1 - self.tail_quantile)
 
 
 class BatchDispatchScenario(BaseScenario):
-    """A dual-trigger batch: it may leave at ``timeout`` after its oldest arrival, then waits for a worker.
+    """A batch timer expires while the worker may still be busy.
+
+    The oldest request waits for both the timer and the worker, then for service and delivery. In
+    the example, counting only timeout and service gives 15.63 ms. The oldest request actually takes
+    25.63 ms in the model. Use ``slack`` to check the deadline.
 
     Notes
     -----
-    Equation: The calculation members below define ``formation_end``, ``dispatch``, ``backlog_wait``, ``batch_time``, ``oldest_latency``, ``slack``, ``timer_only_latency``.
+    Equation: Start at the later of timer expiry and worker release, then add service and response
+    time.
 
-    Assumptions: Arrivals are chronologically ordered; the timer expires after the oldest arrival and dispatch waits for the worker.
+    Assumptions: The first arrival is oldest and batch membership is supplied.
 
-    Excludes: An independently simulated queue, size-trigger timing, and inter-request scheduling.
+    Excludes: Early dispatch at a size cap.
 
     References
     ----------
-    Derivation: A dual-trigger batch: it may leave at ``timeout`` after its oldest arrival, then waits for a worker. Each member records the corresponding algebra or named physics function.
+    Derivation: The worker cannot start before either constraint clears. Only the part of the worker
+    delay after timer expiry adds to formation time.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.DualTriggerBatchFourRequests
     >>> value = case.oldest_latency
     >>> print(f"{value:.3g~}")
-    25.6 ms"""
+    25.6 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3677,80 +3784,88 @@ class BatchDispatchScenario(BaseScenario):
 
     @property
     def formation_end(self) -> Quantity:
-        """Timer-trigger time in ms, oldest arrival plus timeout.
+        """Timer expiry in ms.
 
-        Equation: ``(arrivals[0] + timeout).to('ms')``."""
+        Equation: oldest arrival + timeout.
+        """
         return (self.arrivals[0] + self.timeout).to("ms")
 
     @property
     def dispatch(self) -> Quantity:
-        """Actual dispatch time in ms, later of timer trigger and worker availability.
+        """Batch start in ms.
 
-        Equation: ``max(formation_end, worker_free.to('ms'))``."""
+        Equation: later of timer expiry and worker release.
+        """
         return max(self.formation_end, self.worker_free.to("ms"))
 
     @property
     def backlog_wait(self) -> Quantity:
-        """Worker-availability delay after the timer trigger, in ms.
+        """Extra wait for the worker in ms.
 
-        Equation: ``(dispatch - formation_end).to('ms')``."""
+        Equation: dispatch minus timer expiry.
+        """
         return (self.dispatch - self.formation_end).to("ms")
 
     @property
     def batch_time(self) -> Quantity:
-        """Service duration for the observed arrival-count batch from the service profile.
+        """Batch service duration in ms.
 
-        Equation: ``service.service_time(len(arrivals))``."""
+        Equation: startup + arrival count × incremental service time.
+        """
         return self.service.service_time(len(self.arrivals))
 
     @property
     def oldest_latency(self) -> Quantity:
-        """Oldest request's response latency in ms including formation, backlog, service, and response path.
+        """Oldest request's latency in ms.
 
-        Equation: ``(dispatch + batch_time + response_path - arrivals[0]).to('ms')``."""
+        Equation: dispatch + service + response path minus oldest arrival.
+        """
         return (self.dispatch + self.batch_time + self.response_path - self.arrivals[0]).to("ms")
 
     @property
     def slack(self) -> Quantity:
-        """Deadline minus oldest-request latency in ms; negative means missed deadline.
+        """Milliseconds left before the deadline.
 
-        Equation: ``(deadline - oldest_latency).to('ms')``."""
+        Equation: deadline minus oldest latency.
+        """
         return (self.deadline - self.oldest_latency).to("ms")
 
     @property
     def timer_only_latency(self) -> Quantity:
-        """Timeout plus batch service in ms, deliberately excluding worker backlog and response path.
+        """Latency in ms ignoring backlog and response delivery.
 
-        The answer that ignores the busy worker and the response path.
-
-        Equation: ``(timeout + batch_time).to('ms')``."""
+        Equation: timeout + batch service.
+        """
         return (self.timeout + self.batch_time).to("ms")
 
 
 class BatchCapChoiceScenario(BaseScenario):
-    """Two batch caps at one arrival rate, batches waiting until full: throughput against formation wait.
+    """A server waits for a full batch before starting work.
+
+    A larger cap spreads startup time over more requests but delays the earliest arrivals. Compare
+    ``throughput_gain`` with the change in ``formation_wait``. The smaller cap may already keep up.
 
     Notes
     -----
-    Equation: The calculation members below define ``formation_wait``, ``throughput_gain``, ``capacity_over_load``.
+    Equation: Compare full batch rates and average the remaining arrivals needed by each position.
 
-    Assumptions: Batches wait until full under the supplied arrival rate; service throughput comes from the same profile.
+    Assumptions: Arrivals have a steady mean rate.
 
-    Excludes: Timeout-triggered partial batches and worker backlog.
+    Excludes: Timeouts and a backlog of ready batches.
 
     References
     ----------
-    Derivation: Two batch caps at one arrival rate, batches waiting until full: throughput against formation wait. Each member records the corresponding algebra or named physics function.
+    Derivation: The first member waits for all remaining arrivals and the last waits for none.
+    Averaging over positions gives half the fill time.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.BatchCap16Or32At500Qps
     >>> value = case.throughput_gain
     >>> print(f"{value:.3g}")
-    0.769"""
+    0.769
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3760,52 +3875,57 @@ class BatchCapChoiceScenario(BaseScenario):
     large_cap: int
 
     def formation_wait(self, cap) -> Quantity:
-        """Mean full-batch formation wait in ms via ``calc_batch_formation_wait`` for the supplied cap.
+        """Mean wait in ms for a full batch.
 
-        Calculation: ``mlsysim.physics.serving.calc_batch_formation_wait``."""
+        Equation: half the number of other slots divided by arrival rate.
+        """
         from ...physics.serving import calc_batch_formation_wait
 
         return calc_batch_formation_wait(cap, self.arrival_rate).to("ms")
 
     @property
     def throughput_gain(self) -> float:
-        """Fractional throughput increase from small to large batch cap.
+        """Fractional throughput improvement.
 
-        Equation: ``(service.throughput(large_cap) / service.throughput(small_cap)).to('').magnitude - 1``."""
+        Equation: large batch rate / small batch rate minus one.
+        """
         return (self.service.throughput(self.large_cap) / self.service.throughput(self.small_cap)).to("").magnitude - 1
 
     @property
     def capacity_over_load(self) -> float:
-        """Small-cap saturated throughput divided by arrival rate, dimensionless.
+        """Small batch capacity relative to demand.
 
-        Equation: ``(service.throughput(small_cap) / arrival_rate).to('').magnitude``."""
+        Equation: small batch rate / arrival rate.
+        """
         return (self.service.throughput(self.small_cap) / self.arrival_rate).to("").magnitude
 
 
 class ReplicaStartupScenario(BaseScenario):
-    """A serving replica's startup phases; ``warm_path`` and ``cold_path`` name the phases each start pays.
+    """A replica starts with some resources ready or with everything to load.
+
+    A warm start can skip entire phases. Compare ``warm_total`` with ``cold_total``. A long phase
+    common to both paths limits the savings.
 
     Notes
     -----
-    Equation: The calculation members below define ``warm_total``, ``cold_total``.
+    Equation: Sum durations along each named startup path.
 
-    Assumptions: Selected startup phases execute sequentially and each named phase is charged once per listed occurrence.
+    Assumptions: Phases run in sequence.
 
-    Excludes: Parallel phase overlap and contention-dependent startup durations.
+    Excludes: Overlap and sampling from phase ranges.
 
     References
     ----------
-    Derivation: A serving replica's startup phases; ``warm_path`` and ``cold_path`` name the phases each start pays. Each member records the corresponding algebra or named physics function.
+    Derivation: Each path selects its own sequence of phases from the same duration table.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50ReplicaStartup
     >>> value = case.warm_total
     >>> print(f"{value:.3g~}")
-    1.5 s"""
+    1.5 s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3816,43 +3936,48 @@ class ReplicaStartupScenario(BaseScenario):
 
     @property
     def warm_total(self) -> Quantity:
-        """Sum of named warm-path phase durations in seconds, with sequential execution assumed.
+        """Warm startup seconds.
 
-        Equation: ``sum((phases[p] for p in warm_path), Q_(0, 'second')).to('second')``."""
+        Equation: sum durations on the warm path.
+        """
         return sum((self.phases[p] for p in self.warm_path), Q_(0, "second")).to("second")
 
     @property
     def cold_total(self) -> Quantity:
-        """Sum of named cold-path phase durations in seconds, with sequential execution assumed.
+        """Cold startup seconds.
 
-        Equation: ``sum((phases[p] for p in cold_path), Q_(0, 'second')).to('second')``."""
+        Equation: sum durations on the cold path.
+        """
         return sum((self.phases[p] for p in self.cold_path), Q_(0, "second")).to("second")
 
 
 class TrafficSurgeScenario(BaseScenario):
-    """A service sized for ``normal_rate`` that receives ``surge_rate``; latency in each regime.
+    """A service faces a sudden rise in arrivals.
+
+    Higher load leaves less spare capacity to absorb a burst. Read ``surge_factor`` for the traffic
+    multiplier. Both latency values are inputs, so their change need not follow the same ratio.
 
     Notes
     -----
-    Equation: The calculation members below define ``surge_factor``.
+    Equation: Divide surge arrival rate by normal arrival rate.
 
-    Assumptions: normal_rate is positive and both rates count comparable requests.
+    Assumptions: Both rates describe the same service.
 
-    Excludes: A latency prediction from the surge ratio alone.
+    Excludes: Predicting latency from the load.
 
     References
     ----------
-    Derivation: A service sized for ``normal_rate`` that receives ``surge_rate``; latency in each regime. Each member records the corresponding algebra or named physics function.
+    Derivation: Expressing both rates in requests per second cancels the time unit and leaves a
+    traffic multiple.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.RecommenderTrafficSurge
     >>> value = case.surge_factor
     >>> print(f"{value:.3g}")
-    10"""
+    10
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -3863,98 +3988,108 @@ class TrafficSurgeScenario(BaseScenario):
 
     @property
     def surge_factor(self) -> float:
-        """Surge arrival rate divided by normal arrival rate, dimensionless.
+        """Traffic multiplier.
 
-        Equation: ``(surge_rate / normal_rate).to('').magnitude``."""
+        Equation: surge rate / normal rate.
+        """
         return (self.surge_rate / self.normal_rate).to("").magnitude
 
 
 class BatchEnergyPerImageScenario(BaseScenario):
-    """Bytes, arithmetic intensity, and energy per image when a batch shares one weight read.
+    """A batch of images shares a read of the model weights.
 
-    Each image moves the weights divided by the batch plus its own
-    activations ``activation_passes`` times (written once, read once), at
-    ``byte_energy``; its arithmetic costs ``flop_energy`` per FLOP.
+    A larger batch lowers the cost of moving weights per image. Read ``energy`` for the combined
+    cost of movement and arithmetic. Even a very large batch still pays for each image's
+    activations.
 
     Notes
     -----
-    Equation: The calculation members below define ``weights``, ``weight_per_image``, ``bytes_per_image``, ``intensity``, ``movement_energy``, ``compute_energy``, ``energy``, ``movement_share``.
+    Equation: Add bytes per image times energy per byte to operations per image times energy per
+    operation.
 
-    Assumptions: One weight read is shared by the batch; each image pays the stated activation passes and arithmetic work.
+    Assumptions: Each batch reads the weights once.
 
-    Excludes: Cache retention across batches, leakage, and utilization-dependent device power.
+    Excludes: Idle power and cooling.
 
     References
     ----------
-    Derivation: Bytes, arithmetic intensity, and energy per image when a batch shares one weight read. Each member records the corresponding algebra or named physics function.
+    Derivation: Dividing batch traffic by image count reduces the weight term alone because
+    activation traffic grows with the batch.
 
     Examples
     --------
-    Evaluate the named configuration and display a modeled result.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ResNet50BatchEnergyPerImage
     >>> value = case.energy(1)
     >>> print(f"{value:.3g~}")
-    39.2 mJ"""
+    39.2 mJ
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     workload: Workload
     weight_bytes_per_param: Quantity
     activation_bytes: Quantity  # one image's activation footprint
-    activation_passes: int
+    activation_passes: int  # transfers of each image’s activations
     byte_energy: Quantity
     flop_energy: Quantity
 
     @property
     def weights(self) -> Quantity:
-        """Weight footprint quantity from the workload and configured parameter precision.
+        """Model storage in bytes.
 
-        Equation: ``workload.size_in_bytes(weight_bytes_per_param)``."""
+        Equation: parameters × bytes per parameter.
+        """
         return self.workload.size_in_bytes(self.weight_bytes_per_param)
 
     def weight_per_image(self, batch_size) -> Quantity:
-        """Weight bytes charged per image when a batch shares one full weight read.
+        """Weight bytes per image.
 
-        Equation: ``weights / batch_size``."""
+        Equation: weight size / batch size.
+        """
         return self.weights / batch_size
 
     def bytes_per_image(self, batch_size) -> Quantity:
-        """Per-image traffic: amortized weight read plus stated activation passes.
+        """Bytes moved per image.
 
-        Equation: ``weight_per_image(batch_size) + activation_passes * activation_bytes``."""
+        Equation: weight share + passes × activation bytes.
+        """
         return self.weight_per_image(batch_size) + self.activation_passes * self.activation_bytes
 
     def intensity(self, batch_size) -> Quantity:
-        """Per-image FLOP/byte under the weight-sharing and activation-traffic assumptions.
+        """FLOPs per byte.
 
-        Equation: ``(workload.inference_flops / bytes_per_image(batch_size)).to('flop/byte')``."""
+        Equation: inference work / bytes per image.
+        """
         return (self.workload.inference_flops / self.bytes_per_image(batch_size)).to("flop/byte")
 
     def movement_energy(self, batch_size) -> Quantity:
-        """Estimated data-movement energy per image in mJ from byte traffic times byte energy.
+        """Movement energy per image in mJ.
 
-        Equation: ``(bytes_per_image(batch_size) * byte_energy).to('mJ')``."""
+        Equation: bytes moved × energy per byte.
+        """
         return (self.bytes_per_image(batch_size) * self.byte_energy).to("mJ")
 
     @property
     def compute_energy(self) -> Quantity:
-        """Estimated arithmetic energy per image in mJ from workload FLOPs times FLOP energy.
+        """Arithmetic energy per image in mJ.
 
-        Equation: ``(workload.inference_flops * flop_energy).to('mJ')``."""
+        Equation: inference work × energy per FLOP.
+        """
         return (self.workload.inference_flops * self.flop_energy).to("mJ")
 
     def energy(self, batch_size) -> Quantity:
-        """Total modeled per-image energy in mJ, movement plus arithmetic.
+        """Total energy per image in mJ.
 
-        Equation: ``movement_energy(batch_size) + compute_energy``."""
+        Equation: movement energy + arithmetic energy.
+        """
         return self.movement_energy(batch_size) + self.compute_energy
 
     def movement_share(self, batch_size) -> float:
-        """Fraction of modeled per-image energy due to data movement.
+        """Fraction of energy spent moving data.
 
-        Equation: ``(movement_energy(batch_size) / energy(batch_size)).to('').magnitude``."""
+        Equation: movement energy / total energy.
+        """
         return (self.movement_energy(batch_size) / self.energy(batch_size)).to("").magnitude
 
 
@@ -3973,32 +4108,23 @@ def _batch_floor(estimate: float, budget: Quantity, required: Callable[[int], Qu
 
 
 class KvDecodeBatchScenario(BaseScenario):
-    """Batched decode on one accelerator when every sequence also reads its own KV cache.
+    """A decoder reads the weights and each conversation's history at every step.
 
-    Each step reads the weights once and each sequence's cache of
-    ``context_tokens``: bytes ``W + B m_seq``, time ``(W + B m_seq) / B_mem``
-    (a bandwidth floor), aggregate rate ``B / step``. The rate approaches
-    ``B_mem / m_seq`` as caches dominate. A TPOT target caps the batch at
-    ``floor((t B_mem - W) / m_seq)``; memory caps it at
-    ``floor((M - W) / m_seq)``. Prefill of ``prompt_tokens`` runs at
-    ``prefill_efficiency`` of the ``peak_precision`` peak.
+    Adding requests spreads the weight read but adds a cache read for each new request. Read
+    ``rate_ceiling`` for the limiting token rate. Memory capacity or a token deadline can stop
+    batching much earlier.
 
     Notes
     -----
-    Equation: Each memory step reads ``W+B*KV_sequence`` bytes; rate is B/step_time; capacity
-    and latency ceilings solve those inequalities for B.
+    Equation: Divide batch size times bandwidth by weights plus all cache bytes.
 
-    Assumptions: Every sequence reads a fixed full-length cache, weights are read once per
-    batch, and memory transfers use peak bandwidth.
+    Assumptions: Every sequence advances one token at peak bandwidth.
 
-    Excludes: Decode compute, collectives, launch overhead, workspaces, and evolving
-    sequence lengths; prefill uses only the registered per-token forward count.
+    Excludes: Decode arithmetic and queueing.
 
     References
     ----------
-    Derivation: the scenario composes ``mlsysim.physics.transfer_time``. Their contracts
-    supply the underlying equations; property equations show the remaining unit conversions
-    and accounting.
+    Implementation references: ``mlsysim.physics.transfer_time``.
 
     Examples
     --------
@@ -4018,96 +4144,93 @@ class KvDecodeBatchScenario(BaseScenario):
     context_tokens: int
     batch_sizes: List[int]
     prompt_tokens: int
-    prefill_efficiency: float
+    prefill_efficiency: float  # fraction of peak arithmetic rate
     peak_precision: str = "fp16_dense"
 
     @property
     def weights(self) -> Quantity:
-        """Resident model weights in decimal GB at the selected bytes per parameter.
+        """Weight storage in GB.
 
-        Equation: ``workload.size_in_bytes(weight_bytes_per_param).to('GB')``.
+        Equation: parameters × bytes per parameter.
         """
         return self.workload.size_in_bytes(self.weight_bytes_per_param).to("GB")
 
     @property
     def kv_per_token(self) -> Quantity:
-        """Single-request KV-cache bytes per context token from the workload's cache geometry.
+        """Cache bytes per position.
 
-        Equation: ``workload.get_kv_cache_size(1, 1, kv_bytes_per_value).to('byte')``.
+        Equation: sum key and value bytes across layers.
         """
         return self.workload.get_kv_cache_size(1, 1, self.kv_bytes_per_value).to("byte")
 
     @property
     def kv_per_sequence(self) -> Quantity:
-        """Single-request cache in decimal MB at the fixed full context length.
+        """Cache MB per sequence.
 
-        Equation: ``(kv_per_token * context_tokens).to('MB')``.
+        Equation: context tokens × cache bytes per token.
         """
         return (self.kv_per_token * self.context_tokens).to("MB")
 
     @property
     def bandwidth(self) -> Quantity:
-        """Registered device memory bandwidth, without a sustained-efficiency adjustment.
+        """Peak memory bandwidth in TB per second.
 
-        Equation: ``hardware.memory.bandwidth``.
+        Equation: use the device memory rating.
         """
         return self.hardware.memory.bandwidth
 
     def step_bytes(self, batch_size: int) -> Quantity:
-        """Decimal GB read per decode step: weights once plus a full cache per active sequence.
+        """GB read per step.
 
-        Equation: ``(weights + batch_size * kv_per_sequence).to('GB')``.
+        Equation: weights + batch size × cache per sequence.
         """
         return (self.weights + batch_size * self.kv_per_sequence).to("GB")
 
     def step_time(self, batch_size: int) -> Quantity:
-        """Memory-transfer floor in milliseconds via ``transfer_time``; compute and launch costs
-        are excluded.
+        """Minimum milliseconds per step.
 
-        Equation: ``transfer_time(step_bytes(batch_size), bandwidth).to('ms')``.
+        Equation: step bytes / bandwidth.
         """
         from ...physics import transfer_time
 
         return transfer_time(self.step_bytes(batch_size), self.bandwidth).to("ms")
 
     def token_rate(self, batch_size: int) -> Quantity:
-        """Aggregate tokens per second from one output token per sequence per modeled memory step.
+        """Aggregate tokens per second.
 
-        Equation: ``(batch_size / step_time(batch_size)).to('1/second')``.
+        Equation: batch size / step duration.
         """
         return (batch_size / self.step_time(batch_size)).to("1/second")
 
     def cache_share(self, batch_size: int) -> float:
-        """Fraction of modeled step bytes attributable to KV reads rather than weights.
+        """Fraction of reads spent on history.
 
-        Equation: ``(batch_size * kv_per_sequence / step_bytes(batch_size)).to('').magnitude``.
+        Equation: all cache bytes / step bytes.
         """
         return (batch_size * self.kv_per_sequence / self.step_bytes(batch_size)).to("").magnitude
 
     @property
     def rate_ceiling(self) -> Quantity:
-        """Aggregate tokens per second approached when cache traffic dominates the memory step.
+        """Limiting tokens per second.
 
-        Equation: ``(bandwidth / kv_per_sequence).to('1/second')``.
+        Equation: bandwidth / cache bytes per sequence.
         """
         return (self.bandwidth / self.kv_per_sequence).to("1/second")
 
     def max_batch_within(self, tpot: Quantity) -> int:
-        """Integer batch ceiling from the TPOT memory budget; negative values indicate no feasible
-        positive batch.
+        """Whole batch limit under the token deadline.
 
-        Equation: ``_math.floor(((tpot * bandwidth - weights) /
-        kv_per_sequence).to('').magnitude)``.
+        Equation: round down (deadline × bandwidth minus weights) / cache per sequence, checking
+        exact fits.
         """
         estimate = ((tpot * self.bandwidth - self.weights) / self.kv_per_sequence).m_as("")
         return _batch_floor(estimate, tpot, self.step_time)
 
     @property
     def max_batch_in_memory(self) -> int:
-        """Integer weight-plus-cache capacity ceiling; negative values indicate weights already
-        exceed capacity.
+        """Whole batch limit in memory.
 
-        Equation: ``floor((hardware.memory.capacity - weights) / kv_per_sequence)``.
+        Equation: round down (capacity minus weights) / cache per sequence, checking exact fits.
         """
         capacity = self.hardware.memory.capacity
         estimate = ((capacity - self.weights) / self.kv_per_sequence).m_as("")
@@ -4115,67 +4238,58 @@ class KvDecodeBatchScenario(BaseScenario):
 
     @property
     def peak_rate(self) -> Quantity:
-        """Registered FLOP/s at the requested precision key, with no efficiency adjustment.
+        """Peak arithmetic rate in TFLOPs per second.
 
-        Equation: ``hardware.registered_rate(peak_precision)``.
+        Equation: look up the device rate for the selected format.
         """
         return self.hardware.registered_rate(self.peak_precision)
 
     @property
     def ridge(self) -> Quantity:
-        """Peak compute divided by memory bandwidth in FLOP/byte.
+        """Arithmetic intensity at the compute limit in FLOPs per byte.
 
-        Equation: ``(peak_rate / bandwidth).to('flop/byte')``.
+        Equation: peak rate / bandwidth.
         """
         return (self.peak_rate / self.bandwidth).to("flop/byte")
 
     @property
     def prefill_ops(self) -> Quantity:
-        """Prompt FLOPs from the workload's per-token forward count, without context-dependent
-        attention work.
+        """Prompt work in FLOPs.
 
-        Equation: ``(workload.inference_flops * prompt_tokens).to('flop')``.
+        Equation: forward work per token × prompt length.
         """
         return (self.workload.inference_flops * self.prompt_tokens).to("flop")
 
     @property
     def prefill_time(self) -> Quantity:
-        """Compute-only prompt milliseconds at the declared fraction of registered peak FLOP/s.
+        """Compute time for the prompt in ms.
 
-        Equation: ``(prefill_ops / (peak_rate * prefill_efficiency)).to('ms')``.
+        Equation: prompt work / (peak rate × efficiency).
         """
         return (self.prefill_ops / (self.peak_rate * self.prefill_efficiency)).to("ms")
 
 
 class SingleAcceleratorLlmServiceScenario(BaseScenario):
-    """An LLM chat service on one accelerator: latency, KV residency, request rate, and token cost.
+    """A chat service runs on one accelerator.
 
-    ``ServingModel`` gives TTFT and the weight footprint. TPOT combines the
-    weight and request-cache transfer time with the solver's ITL residual
-    beyond its memory floor; that residual includes compute dominance as well
-    as framework overhead. The KV reserve over cache bytes per token sets
-    resident requests. Request rate is the smaller of prefill admission and
-    residency turnover (Little's law at the batch-one request time). The
-    request-time calculation uses prompt-only TTFT and one interval between
-    each pair of generated tokens. Token billing counts prompt and output tokens.
+    Processing prompts limits how fast requests enter, while cache space limits how many can stay.
+    In the example, the cache could turn over 1,304.88 requests per second, but prefill admits only
+    10 per second. The lower rate sets ``request_rate``. The first output arrives with prefill, so
+    only the gaps between outputs add decode time.
 
     Notes
     -----
-    Equation: ServingModel supplies prompt TTFT and fixed-context ITL. Request rate is
-    min(prefill_rate/prompt_tokens, resident_requests/request_time).
+    Equation: Take the smaller of prompt throughput divided by prompt length and resident requests
+    divided by request duration.
 
-    Assumptions: Full-context cache size remains fixed throughout modeled decode; cache
-    reserve and external admission rate are supplied assumptions.
+    Assumptions: Decode uses the final context size throughout and the cache reserve is supplied.
 
-    Excludes: Queueing and dynamic batching. The ITL-minus-memory-floor residual may include
-    compute cost.
+    Excludes: Queueing and changes in speed with batch size.
 
     References
     ----------
-    Derivation: the scenario composes ``mlsysim.physics.serving.calc_littles_law_rate``,
-    ``mlsysim.physics.transfer_time``, ``mlsysim.solvers.ServingModel``. Their contracts
-    supply the underlying equations; property equations show the remaining unit conversions
-    and accounting.
+    Implementation references: ``mlsysim.physics.serving.calc_littles_law_rate``,
+    ``mlsysim.physics.transfer_time``, ``mlsysim.solvers.ServingModel``.
 
     Examples
     --------
@@ -4194,19 +4308,20 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
     kv_bytes_per_value: Quantity
     prompt_tokens: int
     decode_tokens: int
-    prefill_efficiency: float
-    kv_reserve: Quantity
+    prefill_efficiency: float  # fraction of peak arithmetic rate
+    kv_reserve: Quantity  # memory available for cached tokens
     prefill_rate: Quantity  # prompt tokens per second
     price: Quantity  # USD per accelerator-hour
-    ttft_target: Optional[Quantity] = None
-    tpot_target: Optional[Quantity] = None
-    rate_substitution: Optional[str] = None  # format whose registered rate stands in for `precision`; see HardwareNode.substituted_rate
+    ttft_target: Optional[Quantity] = None  # target time to first output
+    tpot_target: Optional[Quantity] = None  # target time between output tokens
+    # HardwareNode.substituted_rate uses this format for the compute rate only.
+    rate_substitution: Optional[str] = None
 
     @property
     def total_tokens(self) -> int:
-        """Prompt plus generated token count used to size the full resident request cache.
+        """Tokens in the complete conversation.
 
-        Equation: ``prompt_tokens + decode_tokens``.
+        Equation: prompt length + output length.
         """
         return self.prompt_tokens + self.decode_tokens
 
@@ -4225,43 +4340,41 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def ttft(self) -> Quantity:
-        """Prompt-only model-side first-token milliseconds from ``ServingModel.solve``.
+        """Milliseconds to first output.
 
-        Equation: ``_serve(prompt_tokens).ttft.to('ms')``.
+        Equation: use ServingModel on the prompt alone.
         """
         return self._serve(self.prompt_tokens).ttft.to("ms")
 
     @property
     def weights(self) -> Quantity:
-        """Resident weight bytes reported by the serving solver at the full request context.
+        """Resident weights in GB.
 
-        Equation: ``_serve(total_tokens).model_weights_size``.
+        Equation: use the weight footprint from ServingModel at full length.
         """
         return self._serve(self.total_tokens).model_weights_size
 
     @property
     def bandwidth(self) -> Quantity:
-        """Registered memory bandwidth, treated as peak rather than measured sustained throughput.
+        """Peak bandwidth in TB per second.
 
-        Equation: ``hardware.memory.bandwidth``.
+        Equation: use the device memory rating.
         """
         return self.hardware.memory.bandwidth
 
     @property
     def kv_per_token(self) -> Quantity:
-        """Single-request KV bytes for one context token at the chosen cache precision.
+        """Cache bytes per token.
 
-        Equation: ``workload.get_kv_cache_size(seq_len=1, batch_size=1,
-        precision=kv_bytes_per_value)``.
+        Equation: sum key and value storage across layers.
         """
         return self.workload.get_kv_cache_size(seq_len=1, batch_size=1, precision=self.kv_bytes_per_value)
 
     @property
     def kv_per_request(self) -> Quantity:
-        """Single-request KV bytes at prompt plus generated length.
+        """Cache bytes per request.
 
-        Equation: ``workload.get_kv_cache_size(seq_len=total_tokens, batch_size=1,
-        precision=kv_bytes_per_value)``.
+        Equation: full length × bytes per token.
         """
         return self.workload.get_kv_cache_size(
             seq_len=self.total_tokens, batch_size=1, precision=self.kv_bytes_per_value
@@ -4269,9 +4382,9 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def weight_floor(self) -> Quantity:
-        """Seconds to read the weights once at registered bandwidth via ``transfer_time``.
+        """Seconds to read the weights.
 
-        Equation: ``transfer_time(weights, bandwidth)``.
+        Equation: weight bytes / bandwidth.
         """
         from ...physics import transfer_time
 
@@ -4279,10 +4392,9 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def dispatch_cost(self) -> Quantity:
-        """Serving ITL minus its memory floor; this residual includes compute dominance, not solely
-        dispatch overhead.
+        """Milliseconds beyond the solver's memory floor, including any excess compute time.
 
-        Equation: ``res.itl - transfer_time(res.total_memory_required, bandwidth)``.
+        Equation: solver token interval minus solver memory bytes / bandwidth.
         """
         from ...physics import transfer_time
 
@@ -4291,9 +4403,9 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def tpot(self) -> Quantity:
-        """One-request weight-plus-cache transfer time plus the serving residual, in time units.
+        """Seconds between outputs.
 
-        Equation: ``transfer_time(weights + kv_per_request, bandwidth) + dispatch_cost``.
+        Equation: (weights + request cache) / bandwidth + solver residual.
         """
         from ...physics import transfer_time
 
@@ -4301,17 +4413,17 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def decode_time(self) -> Quantity:
-        """Time from the first output to the last at fixed-context TPOT.
+        """Seconds from first to last output.
 
-        Equation: ``(max(0, decode_tokens - 1) * tpot).to('second')``.
+        Equation: token interval × number of outputs after the first.
         """
         return (max(0, self.decode_tokens - 1) * self.tpot).to("second")
 
     @property
     def kv_capacity_tokens(self) -> int:
-        """Whole cache-token slots within the declared KV reserve.
+        """Whole token slots in the reserve.
 
-        Equation: ``floor(kv_reserve / kv_per_token)``.
+        Equation: round down reserve / bytes per token.
         """
         from ...physics.memory import calc_kv_resident_fit
 
@@ -4319,33 +4431,33 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def resident_requests(self) -> int:
-        """Whole full-context requests fitting the KV-token budget.
+        """Whole requests that fit.
 
-        Equation: ``kv_capacity_tokens // total_tokens``.
+        Equation: round down token slots / total tokens per request.
         """
         return self.kv_capacity_tokens // self.total_tokens
 
     @property
     def request_time(self) -> Quantity:
-        """Seconds through prompt prefill and delivery of the last generated token.
+        """Seconds through the last output.
 
-        Equation: ``(ttft + decode_time).to('second')``.
+        Equation: first-token time + decode duration.
         """
         return (self.ttft + self.decode_time).to("second")
 
     @property
     def prefill_request_rate(self) -> Quantity:
-        """Requests per second supported by the supplied prompt-token admission rate.
+        """Requests admitted per second by prefill.
 
-        Equation: ``(prefill_rate / prompt_tokens).to('1/second')``.
+        Equation: prompt token rate / prompt length.
         """
         return (self.prefill_rate / self.prompt_tokens).to("1/second")
 
     @property
     def residency_request_rate(self) -> Quantity:
-        """Requests per second from resident population over request time via Little's law.
+        """Requests per second from cache turnover.
 
-        Equation: ``calc_littles_law_rate(resident_requests, request_time).to('1/second')``.
+        Equation: resident requests / request time.
         """
         from ...physics.serving import calc_littles_law_rate
 
@@ -4353,33 +4465,32 @@ class SingleAcceleratorLlmServiceScenario(BaseScenario):
 
     @property
     def request_rate(self) -> Quantity:
-        """Smaller of prompt admission and residency turnover limits, in requests per second.
+        """Requests per second the service can sustain.
 
-        Equation: ``min(prefill_request_rate, residency_request_rate)``.
+        Equation: lower of prefill and turnover rates.
         """
         return min(self.prefill_request_rate, self.residency_request_rate)
 
     @property
     def tokens_per_hour(self) -> float:
-        """Prompt and output tokens served in an hour at the modeled request rate.
+        """Prompt and output tokens per hour.
 
-        Equation: ``(request_rate * Q_(1, 'hour')).to('').magnitude * total_tokens``.
+        Equation: requests per hour × total tokens per request.
         """
         return (self.request_rate * Q_(1, "hour")).to("").magnitude * self.total_tokens
 
     @property
     def cost_per_million_tokens(self) -> Quantity:
-        """Hourly device cost divided by hourly token volume, expressed as USD per million total
-        tokens.
+        """Dollars per million tokens.
 
-        Equation: ``(price * Q_(1, 'hour') / (tokens_per_hour / 1000000.0)).to('dollar')``.
+        Equation: hourly price / millions of tokens per hour.
         """
         return (self.price * Q_(1, "hour") / (self.tokens_per_hour / 1e6)).to("dollar")
 
     @property
     def remaining_memory(self) -> Quantity:
-        """Decimal GB left after weights alone; excludes KV reserve and runtime workspace.
+        """GB left before reserving the cache.
 
-        Equation: ``(hardware.memory.capacity - weights).to('GB')``.
+        Equation: device capacity minus weights.
         """
         return (self.hardware.memory.capacity - self.weights).to("GB")

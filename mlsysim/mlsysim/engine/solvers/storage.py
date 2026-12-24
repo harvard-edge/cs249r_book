@@ -186,8 +186,9 @@ class TieredCheckpointModel(ForwardModel):
         Returns
         -------
         TieredCheckpointResult
-            Shard size, local write and durable drain times in seconds,
-            per-node durable bandwidth, and local pause fraction.
+            Shard size, local write and durable drain times in seconds, durable bandwidth
+            per node and local pause divided by save interval. A ratio above one means
+            the next save comes due before the local write finishes.
 
         Notes
         -----

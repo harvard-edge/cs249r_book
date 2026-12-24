@@ -2,7 +2,7 @@
 
 Start with SpanCriticalPathModel to read a timing trace. TraceRetentionModel estimates the
 space needed to keep traces for diagnosis. SequentialCanaryModel uses task outcomes to
-estimate how long a trial release exposes users to a regression.
+estimate how many tasks a trial release exposes to a regression.
 """
 
 from __future__ import annotations
@@ -165,9 +165,9 @@ class TraceRetentionModel(ForwardModel):
         cohort_period : Quantity
             Positive duration of one cohort.
         trace_size : Quantity
-            Nonnegative bytes per retained trace body.
+            Bytes per trace body. Use a positive size when the tail policy retains traces.
         window : Quantity
-            Nonnegative retention-window duration.
+            Retention duration. Use a positive window when the tail policy retains traces.
         head_probability : float
             Probability in [0, 1] of keeping a trial independently of verdict.
         control_probability : float
@@ -229,8 +229,8 @@ class SequentialCanaryModel(ForwardModel):
     """
     Expected decision time and excess failures for a trial release.
 
-    **The question.** How long will it take to detect a drop in acceptance, and how many users
-    will see it?
+    **The question.** How long will a drop in acceptance take to detect, and how many extra task
+    failures should we expect by then?
 
     Each verdict shifts the evidence toward the release that better predicts it. A failure
     favors degradation and a success favors the baseline. Wald's sequential test stops when
@@ -263,7 +263,7 @@ class SequentialCanaryModel(ForwardModel):
             False-hold probability target in the open interval (0, 1).
         beta : float
             Missed-degradation probability target in the open interval (0, 1); alpha + beta
-            should be below one.
+            must be below one.
         arrival_rate : Quantity
             Positive eligible-task arrival rate in inverse time.
         fraction : float
@@ -298,9 +298,11 @@ class SequentialCanaryModel(ForwardModel):
 
         References
         ----------
-        Derivation: The Bernoulli likelihood ratio adds one log increment per observed verdict.
-        Dividing approximate terminal log evidence by expected drift estimates sample count;
-        arrivals during label delay add exposure.
+        Derivation: Each verdict adds log evidence for degradation. Ignoring overshoot, a hold is
+        about ``(1-beta)/alpha`` times as likely under degradation as under the baseline. For
+        release the ratio is ``beta/(1-alpha)``. Their logs give the stopping boundaries. Divide
+        mean terminal evidence by mean evidence per verdict for the label count. Add pending tasks
+        to the label count. Multiply that total by the drop in acceptance for extra failures.
 
         Examples
         --------

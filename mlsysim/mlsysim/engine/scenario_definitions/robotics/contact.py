@@ -1,4 +1,10 @@
-"""Physical-machine scenarios for contact."""
+"""How a robot drifts across an aisle and how hard it presses on a latch.
+
+Start with ``HeadingDriftScenario`` to see how a steering error turns into a
+deadline for correcting course. For contact, ``StiffContactScenario`` relates
+position error to force. ``ForceTailScenario`` looks across repeated attempts
+to see whether unusually hard pushes exceed the latch limit.
+"""
 
 from __future__ import annotations
 import math as _math
@@ -9,202 +15,216 @@ from ..base import BaseScenario
 
 
 class HeadingDriftScenario(BaseScenario):
-    """A persistent ``heading_offset`` at ``machine``'s drive limit in ``site``'s aisle: the
-    angular error an open-loop replay scores, and where the closed loop spends the side
-    clearance
-    (``y = v sin(eps) t``).
+    """A robot heads slightly toward the wall as it drives down a straight aisle.
+
+    The squared angle error stays small even as the robot drifts closer to the wall.
+    ``time_to_clearance`` gives the time available to steer back. In the example,
+    a 1-degree error uses up the side clearance in 5.73 s after 8.59 m of travel.
+    Slowing down buys time, but the robot travels the same distance before it
+    reaches the wall.
 
     Notes
     -----
-    Equation: Lateral velocity equals speed times sin(heading); clearance divided by lateral
-    velocity gives the deadline.
+    Equation: At speed v and heading error θ, the robot drifts sideways by
+    ``v t sin(θ)`` in time t. Set this drift equal to the side clearance.
 
-    Assumptions: A constant nonzero heading error and constant drive speed on a straight
-    aisle.
+    Assumptions: The robot holds its maximum speed and a constant heading.
+    The angle gives a positive sideways speed toward the wall in question.
 
-    Excludes: Feedback correction, acceleration, and varying terrain.
+    Excludes: Steering corrections, acceleration, and changes in aisle width.
 
     References
     ----------
-    Derivation: Lateral velocity equals speed times sin(heading); clearance divided by
-    lateral velocity gives the deadline. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: The path forms the hypotenuse of a right triangle. The side
+    opposite the heading angle is the sideways drift.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
 
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.AisleHeadingDrift
     >>> round(float(scenario.speed.magnitude), 4)
-    1.5"""
+    1.5
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    machine: Any
-    site: Any
-    heading_offset: Quantity
+    machine: Any  # Drive base with a maximum speed in m/s.
+    site: Any  # Side clearance and aisle length (m).
+    heading_offset: Quantity  # Angle from the aisle axis toward the wall.
 
     @property
     def speed(self) -> Quantity:
-        """Machine's maximum drive speed from its registered base specification.
+        """The drive base sets the travel speed in meters per second.
 
-        Equation: ``machine.base.max_velocity``."""
+        Equation: Travel speed = maximum base speed.
+        """
         return self.machine.base.max_velocity
 
     @property
     def heading(self) -> float:
-        """Persistent heading error as a dimensionless angle in radians.
+        """The heading error in radians sets the direction of travel.
 
-        The offset in radians.
-
-        Equation: ``_math.radians(heading_offset.to('degree').magnitude)``."""
+        Equation: Convert the supplied angle from degrees to radians.
+        """
         return _math.radians(self.heading_offset.to("degree").magnitude)
 
     @property
     def angular_mse(self) -> Quantity:
-        """Squared persistent heading error in radians squared.
+        """Mean squared heading error over the drive, in radians squared.
 
-        Equation: ``(Q_(heading, 'radian') ** 2).to('radian**2')``."""
+        Equation: The error stays constant, so its mean square is the angle squared.
+        """
         return (Q_(self.heading, "radian") ** 2).to("radian**2")
 
     @property
     def time_to_clearance(self) -> Quantity:
-        """Seconds until constant lateral velocity ``speed*sin(heading)`` spends the available side
-        clearance.
+        """Time in seconds until the robot uses up its side clearance.
 
-        Equation: ``(site.side_clearance / (speed * _math.sin(heading))).to('s')``."""
+        Equation: Time = side clearance / (speed × sin(heading error)).
+        """
         return (self.site.side_clearance / (self.speed * _math.sin(self.heading))).to("s")
 
     @property
     def distance_to_clearance(self) -> Quantity:
-        """Forward path length in meters traveled before the lateral clearance is spent.
+        """Distance in meters along the slanted path when the robot reaches the wall.
 
-        Equation: ``(speed * time_to_clearance).to('m')``."""
+        Equation: Path length = speed × time to clearance.
+        """
         return (self.speed * self.time_to_clearance).to("m")
 
     @property
     def aisle_fraction(self) -> float:
-        """Dimensionless path-to-clearance length divided by aisle length.
+        """Path length to the wall as a unitless fraction of the aisle length.
 
-        Equation: ``(distance_to_clearance / site.aisle_length).to('').magnitude``."""
+        Equation: Fraction = path length to the wall / aisle length.
+        """
         return (self.distance_to_clearance / self.site.aisle_length).to("").magnitude
 
 
 class StiffContactScenario(BaseScenario):
-    """A stiff contact of ``stiffness`` (a linear spring, ``F = k x``): the force a
-    ``residual``
-    penetration commands, and the penetrations at ``site``'s latch tripwire and limit.
+    """A robot tries to push a latch farther than the surface allows.
+
+    Treat the contact like a spring. The stiffer the spring, the less position
+    error the robot can tolerate. In the example, a 2 mm error commands 1000 N
+    of force (``residual_force``). The latch reaches its force limit at just
+    0.2 mm of compression (``limit_penetration``).
 
     Notes
     -----
-    Equation: Hooke's law gives force=``k*penetration`` and its inverse gives penetration at a
-    force limit.
+    Equation: Hooke's law gives ``F = k x`` for stiffness k and compression x.
 
-    Assumptions: A linear spring of positive stiffness with the supplied penetration.
+    Assumptions: Stiffness stays positive and constant. The entire position
+    error compresses the spring.
 
-    Excludes: Impact dynamics, damping, controller saturation, and nonlinear compliance.
+    Excludes: Impact, damping, and limits on the force the motor can deliver.
 
     References
     ----------
-    Derivation: Hooke's law gives force=``k*penetration`` and its inverse gives penetration at a
-    force limit. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: Divide the force threshold by the spring stiffness to find
+    how far the robot can press before it reaches that threshold.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
 
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.StiffSurfaceResidual
     >>> round(float(scenario.residual_force.magnitude), 4)
-    1000.0"""
+    1000.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    site: Any
-    stiffness: Quantity
-    residual: Quantity
+    site: Any  # Latch tripwire and structural force limit (N).
+    stiffness: Quantity  # Contact force per unit of compression (N/m).
+    residual: Quantity  # Position error into the surface (mm).
 
     @property
     def residual_force(self) -> Quantity:
-        """Newtons commanded by the residual penetration under the linear spring law F=k*x.
+        """Force in newtons that the position error commands.
 
-        Equation: ``(stiffness * residual).to('N')``."""
+        Equation: Force = stiffness × residual compression.
+        """
         return (self.stiffness * self.residual).to("N")
 
     def penetration_at(self, force: Quantity) -> Quantity:
-        """Millimeters of linear-spring penetration corresponding to supplied force ``force``.
+        """Compression in millimeters needed to produce the given force.
 
-        Equation: ``(force / stiffness).to('mm')``."""
+        Equation: Compression = force / stiffness.
+        """
         return (force / self.stiffness).to("mm")
 
     @property
     def tripwire_penetration(self) -> Quantity:
-        """Millimeters at which the spring force reaches the site's latch tripwire.
+        """Compression in millimeters that triggers the latch warning.
 
-        Equation: ``penetration_at(site.f_latch_tripwire)``."""
+        Equation: Compression = tripwire force / stiffness.
+        """
         return self.penetration_at(self.site.f_latch_tripwire)
 
     @property
     def limit_penetration(self) -> Quantity:
-        """Millimeters at which the spring force reaches the site's latch-force limit.
+        """Compression in millimeters that brings the latch to its force limit.
 
-        Equation: ``penetration_at(site.f_latch_limit)``."""
+        Equation: Compression = latch force limit / stiffness.
+        """
         return self.penetration_at(self.site.f_latch_limit)
 
 
 class ForceTailScenario(BaseScenario):
-    """A contact force over ``trials`` trials with a benign ``mean_force`` and a ``p99_force``
-    tail,
-    against ``site``'s tripwire and structural limit.
+    """A robot presses the same latch repeatedly, sometimes much harder than usual.
+
+    The mean tells us how hard the robot pushes on average. To check a
+    hard push, ``tail_over_limit`` compares the supplied p99 force with the latch
+    limit. Few pushes exceed p99. In the example, the mean is only 12 N, yet
+    the p99 force of 115 N exceeds the 100 N limit by 15 N.
 
     Notes
     -----
-    Equation: Subtract the structural limit from the tail force and divide the tail by the
-    mean for scale comparisons.
+    Equation: The signed excess is the p99 force minus the latch limit.
+    The ratio of p99 force to mean force shows how large a hard push is
+    relative to the average.
 
-    Assumptions: The caller supplies both mean and p99 force for the stated trials.
+    Assumptions: Both forces summarize the same trials. The ratio assumes
+    a positive mean.
 
-    Excludes: Estimating quantiles, uncertainty intervals, and a complete force
-    distribution.
+    Excludes: Estimating the percentile from samples, counting overloads,
+    and comparing forces with the warning tripwire.
 
     References
     ----------
-    Derivation: Subtract the structural limit from the tail force and divide the tail by the
-    mean for scale comparisons. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Derivation: Subtracting forces preserves the units of the latch rating.
+    Dividing them cancels the units, so the ratio alone cannot tell whether
+    the latch exceeds its rating.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
 
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.LatchForceTail
     >>> round(float(scenario.tail_over_limit.magnitude), 4)
-    15.0"""
+    15.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    site: Any
-    trials: int
-    mean_force: Quantity
-    p99_force: Quantity
+    site: Any  # Structural force limit of the latch (N).
+    trials: int  # Number of attempts summarized by both forces.
+    mean_force: Quantity  # Average push across attempts (N).
+    p99_force: Quantity  # Upper percentile of push force (N).
 
     @property
     def tail_over_limit(self) -> Quantity:
-        """Newtons by which the supplied p99 force exceeds the site's latch limit; negative values
-        remain below it.
+        """Excess force in newtons. A negative value means the force stays below the limit.
 
-        Equation: ``(p99_force - site.f_latch_limit).to('N')``."""
+        Equation: Excess = p99 force − latch force limit.
+        """
         return (self.p99_force - self.site.f_latch_limit).to("N")
 
     @property
     def tail_over_mean(self) -> float:
-        """Dimensionless ratio of the supplied p99 force to the supplied mean force.
+        """The p99 force as a unitless multiple of the average force.
 
-        Equation: ``(p99_force / mean_force).to('').magnitude``."""
+        Equation: Multiple = p99 force / mean force.
+        """
         return (self.p99_force / self.mean_force).to("").magnitude

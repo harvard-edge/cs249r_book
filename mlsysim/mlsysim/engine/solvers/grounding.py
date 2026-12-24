@@ -53,7 +53,7 @@ class IntentCadenceModel(ForwardModel):
     in 9000 ms. The assumed tracking error reaches it in 4242.64 ms. Both windows cover the 1010
     ms from capture through inference and one renewal period.
 
-    **During a stall.** The solver also projects error over a supplied pause. After expiry, a
+    **During a stall.** Error grows over the full age of the observation. After expiry, a
     control tick, bus transfer, and brake response delay the start of braking. The arm still moves
     while slowing down.
     """
@@ -83,7 +83,7 @@ class IntentCadenceModel(ForwardModel):
         inference_latency : Quantity
             Nonnegative proposal computation time.
         stall : Quantity
-            Nonnegative proposal outage duration, time.
+            Nonnegative time since capture, including the frame’s age when the outage began.
         tick : Quantity
             Nonnegative stop-dispatch tick delay, time.
         bus : Quantity
@@ -110,7 +110,7 @@ class IntentCadenceModel(ForwardModel):
         A proposer that renews the target from its own inference computes it from
         a frame captured one inference earlier and holds it one period, so the
         oldest evidence behind a model-only target is ``period + inference``, and
-        the drift it can follow is the margin over that age. A stall of ``T``
+        the drift it can follow is the margin over that age. An observation age of ``T``
         leaves the target ``e_0 + v T`` (untracked) or ``e_0 + a_slip T^2 / 2``
         (tracked) off; a stop begins one tick, one bus cycle, and one brake onset
         after expiry.
@@ -123,9 +123,10 @@ class IntentCadenceModel(ForwardModel):
 
         References
         ----------
-        Derivation: Solve margin=``v*t`` and margin=``a*t*t/2`` for evidence horizons;
-        renewal age adds proposal period and inference latency. Stop
-        onset adds tick, bus, and brake-onset delays.
+        Derivation: Solve ``margin = v*t`` without tracking. With tracking, velocity error
+        starts at zero and grows at constant acceleration, so solve ``margin = a*t*t/2``.
+        Renewal age adds the proposal period and inference latency. A control tick, bus transfer
+        and brake response delay braking.
 
         Examples
         --------
@@ -325,7 +326,7 @@ class IntentLeaseExpiryModel(ForwardModel):
     stop?
 
     **Reserve the stopping distance first.** The arm coasts until braking starts. Estimate
-    deceleration from the velocity limit and the worst stop time, then add the distance traveled
+    deceleration from the velocity limit and the braking duration, then add the distance traveled
     while slowing down. Divide the remaining clearance by travel speed. A negative deadline means
     even an immediate stop request comes too late under these assumptions.
 
@@ -346,7 +347,7 @@ class IntentLeaseExpiryModel(ForwardModel):
     def solve(self, untracked_horizon: Quantity, tracked_horizon: Quantity, administrative_lease: Quantity,
               stop_onset: Quantity, speed_ceiling: Quantity, velocity_limit: Quantity,
               worst_stop_time: Quantity, clearance: Quantity) -> IntentLeaseExpiryResult:
-        """Find the earliest deadline for ending motion.
+        """Find the latest time to request a stop.
 
         Parameters
         ----------
@@ -363,7 +364,8 @@ class IntentLeaseExpiryModel(ForwardModel):
         velocity_limit : Quantity
             Positive speed at which the stop-time bound was obtained, length/time.
         worst_stop_time : Quantity
-            Positive worst-case stopping duration, time.
+            Positive time from brake onset to rest at the velocity limit. Exclude the onset
+            delay.
         clearance : Quantity
             Nonnegative available separation, length.
 
@@ -380,14 +382,14 @@ class IntentLeaseExpiryModel(ForwardModel):
 
         Notes
         -----
-        Equation: Divide the velocity limit by the worst stop time to estimate deceleration.
+        Equation: Divide the velocity limit by the braking duration to estimate deceleration.
         At the admitted speed ceiling the arm travels
         ``v t_onset + v^2 / (2 a)``, and the stopping deadline is the time the
         remaining clearance allows at that speed. With all three countdowns started
         together, the lease expires at the minimum.
 
-        Assumptions: Countdowns share an origin; averaged worst-stop deceleration
-        applies at the admitted speed. Negative deadlines remain visible.
+        Assumptions: Countdowns share an origin; braking deceleration stays constant
+        from brake onset to rest. Negative deadlines remain visible.
 
         Excludes: Stop variability beyond the supplied bound, jerk-dependent
         transients, and certification of the resulting lease as safe.
@@ -440,9 +442,10 @@ class ReferentSetModel(ForwardModel):
     disagreement with the proposed match. Keep every box at or below the disagreement threshold,
     including ties. Both an empty set and an ambiguous set lead to refusal.
 
-    The calibration count and error rate give the rank to look up. The caller supplies the score
-    at that rank. Dropping boxes changes the denominator, so changing the detector can invalidate
-    the calibration.
+    The solver reports a rank but selects boxes using only the cutoff you supply. If the rank
+    exceeds the sample count, no observed score supplies it. Use the maximum possible
+    nonconformity score to admit every box. Dropping boxes changes the denominator and can
+    invalidate calibration.
     """
     requires = ("scores", "calibration_count", "alpha", "threshold_score")
     produces = ReferentSetResult
@@ -476,7 +479,7 @@ class ReferentSetModel(ForwardModel):
         -----
         Equation: Raw per-box scores are normalized over the retained candidates; the set
         keeps every candidate whose normalized score is at least ``1 - qhat``,
-        where ``qhat`` is the calibration score at rank ``ceil((n + 1)(1 - alpha))``.
+        where you supply ``qhat`` for rank ``ceil((n + 1)(1 - alpha))``.
         A set of any size other than one is refused.
 
         Assumptions: Nonnegative retained scores have positive total; the supplied

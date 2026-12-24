@@ -61,8 +61,9 @@ class DataModel(ForwardModel):
         -------
         DataResult
             Demand, supply, and margin in GB/s; utilization is demand/supply.
-            ``is_stalled`` indicates demand above supply, not an empirical probability.
-            Missing positive paths yield zero supply and infinite utilization.
+            With known supply, ``is_stalled`` means demand exceeds supply. With no positive path,
+            the bottleneck is ``Unknown``, supply is zero and utilization is infinite. The flag is
+            then true even at zero demand.
 
         Notes
         -----

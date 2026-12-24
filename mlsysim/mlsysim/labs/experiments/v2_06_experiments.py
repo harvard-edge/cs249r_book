@@ -695,7 +695,7 @@ def compression_residual_trace(
         "retained_residual": residual, "discarded_total": discarded,
         "accounting_error": true_total - transmitted - residual - discarded,
         "untransmitted_total": true_total - transmitted,
-        "provenance": "Exact chapter scalar rounding example; dimensionless synthetic gradients.",
+        "provenance": "Exact scalar rounding example; dimensionless synthetic gradients.",
         "limitation": "Conservation of gradient information is not a model-quality or optimizer-convergence guarantee.",
     }
 

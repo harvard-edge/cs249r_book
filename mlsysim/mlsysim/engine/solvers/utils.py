@@ -36,7 +36,7 @@ def _intra_node_latency(node: Node):
     Parameters
     ----------
     node : Node
-        The node whose accelerator interconnect is being priced.
+        The node whose accelerator links supply the startup time.
 
     Returns
     -------
@@ -55,12 +55,12 @@ def _inter_node_latency(fabric: NetworkFabric):
 
     Each dependent hop pays startup before the next hop can begin. Use the fabric's latency
     when supplied. Otherwise the estimate assumes the reference InfiniBand NDR fabric, which
-    can misprice short messages on a different network.
+    can overstate or understate the time for short messages on another network.
 
     Parameters
     ----------
     fabric : NetworkFabric
-        The fabric whose latency is being priced.
+        The fabric that connects the nodes.
 
     Returns
     -------

@@ -157,8 +157,8 @@ def calc_preference_pair(
     """Evaluate the DPO loss and coefficients for one preference pair.
 
     Direct preference optimization compares the policy's preference for the winning reply with
-    the reference model's preference. Once the policy favors the winner much more strongly, the
-    pair contributes little to the gradient.
+    the reference model's preference. The gradient fades when the advantage
+    in log odds multiplied by ``beta`` becomes large and positive.
 
     Parameters
     ----------

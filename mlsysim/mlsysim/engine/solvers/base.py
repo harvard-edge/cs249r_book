@@ -19,15 +19,16 @@ class BaseResolver(ABC):
 
     The class supplies ``requires`` and ``produces``. Its parent class identifies its role.
     The schema looks up the resource limits it addresses by class name in ``engine/walls.py``.
-    The declarations can omit optional settings. Read the concrete ``solve`` signature for the
-    full argument list and defaults.
+    The schema describes the calculation without validating calls. Even required inputs can be
+    missing or named differently. Read the subclass’s ``solve`` signature for arguments and
+    defaults.
     """
     requires: tuple = ()
     produces: Optional[Type[SolverResult]] = None
 
     @abstractmethod
     def solve(self, *args, **kwargs) -> Any:
-        """Run the calculation defined by the subclass."""
+        """Run the subclass calculation. The subclass defines the arguments and result type."""
         pass
 
     @classmethod
@@ -70,9 +71,8 @@ class BaseResolver(ABC):
     def fallacies(cls) -> Dict[str, str]:
         """Return common fallacies and pitfalls for this solver.
 
-        Following the Hennessy & Patterson tradition, each solver declares
-        the misconceptions students most commonly hold about its domain.
-        Call ``solver.fallacies()`` in notebooks for pedagogical discussion.
+        Subclasses can pair common misconceptions with explanations. By default the dictionary is
+        empty.
         """
         return cls._fallacies
 

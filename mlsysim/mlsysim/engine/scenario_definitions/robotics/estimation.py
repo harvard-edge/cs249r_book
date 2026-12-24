@@ -1,4 +1,12 @@
-"""Physical-machine scenarios for estimation."""
+"""How a robot estimates where things are and decides when that estimate expires.
+
+Start with ``EpochGapScenario`` to turn a timestamp difference into travel. The fusion, replay and
+drift cases follow uncertainty between observations. The expiry cases compare that uncertainty and
+motion with the space left for a task.
+
+The mapping cases ask how much memory, bandwidth and arithmetic it takes to keep the robot’s view
+current.
+"""
 
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
@@ -7,55 +15,49 @@ from ..base import BaseScenario
 
 
 class RangeFusionScenario(BaseScenario):
-    """The range to ``site``'s rack-end upright, predicted over one lidar sweep and updated by
-    the lidar, then ``stereo``; the stereo update misdated by ``age``'s arrival stamp at
-    ``speed``.
+    """A robot estimates the distance to a rack using lidar and stereo cameras.
+
+    The camera can narrow the reported uncertainty while pulling the estimate away from the rack’s
+    true position. In ``result``, compare the shift from dating the image at arrival with the
+    uncertainty after fusion. In the example, the reported standard deviation is 3.7 mm but the
+    timing error shifts the estimate by 38.0 mm.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.RangeFusionModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: ``RangeFusionModel`` computes fused uncertainty and timing shift in mm. Shift = stereo
+    update gain × travel during the observation delay.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.RangeFusionModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The sensor errors are independent and the range update is linear.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Common calibration errors.
 
     References
     ----------
-    Derivation: The ``result`` property composes ``mlsysim.solvers.RangeFusionModel.solve``
-    with the stored fields and any derived properties described below. Individual property
-    contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Implementation reference: ``mlsysim.solvers.RangeFusionModel.solve``.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseRackEndRangeFusion
     >>> round(float(scenario.result.process_sigma.magnitude), 4)
-    5.0"""
+    5.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
     stereo: Any  # StereoDepthErrorScenario
     age: Any  # ObservationAgeScenario
-    prior_sigma: Quantity
-    speed_sigma: Quantity
-    comparison_scale: float = 2.0
+    prior_sigma: Quantity  # mm
+    speed_sigma: Quantity  # m/s
+    comparison_scale: float = 2.0  # multiplier for the comparison sensor uncertainty
 
     @property
     def result(self):
-        """Return the modeled RangeFusion result from ``mlsysim.solvers.RangeFusionModel.solve``.
+        """Fused uncertainty and timing shift in mm.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: shift = stereo update gain × travel during the observation delay.
+        """
         from ...solvers import RangeFusionModel
 
         lidar = self.site.machine.lidar
@@ -71,55 +73,49 @@ class RangeFusionScenario(BaseScenario):
 
 
 class EstimatorConsistencyScenario(BaseScenario):
-    """A qualification campaign of ``runs`` scalar estimates, and single-update gates against
-    ``fusion``'s misdated update.
+    """A robot tests whether its range estimates are as precise as it claims.
+
+    Averaging squared errors relative to their predicted variance tests consistency across runs. The
+    detection probabilities in ``result`` show why a threshold that rarely rejects good readings can
+    miss a single late image.
 
     Notes
     -----
-    Equation: The ``result`` property composes
-    ``mlsysim.solvers.EstimatorConsistencyModel.solve`` with the stored fields and any
-    derived properties described below.
+    Equation: ``EstimatorConsistencyModel`` computes dimensionless consistency limits and detection
+    probabilities. The gate compares squared residuals normalized by their variance with a threshold
+    from the chi-square distribution.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.EstimatorConsistencyModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Independent Gaussian errors justify the reference distribution.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Correlated trials and varying timing bias.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.EstimatorConsistencyModel.solve`` with the stored fields and any
-    derived properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Implementation reference: ``mlsysim.solvers.EstimatorConsistencyModel.solve``.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.RackEndMisdatedUpdateConsistency
     >>> round(float(scenario.result.band_low), 4)
-    0.6471"""
+    0.6471
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     fusion: Any  # RangeFusionScenario
-    runs: int
-    dimension: int = 1
-    confidence: float = 0.95
-    gate_confidences: List[float] = [0.95, 0.99]
+    runs: int  # batch runs by device name
+    dimension: int = 1  # number of components in each residual
+    confidence: float = 0.95  # confidence level as a fraction
+    gate_confidences: List[float] = [0.95, 0.99]  # probabilities of accepting an unbiased update
 
     @property
     def result(self):
-        """Return the modeled EstimatorConsistency result from
-        ``mlsysim.solvers.EstimatorConsistencyModel.solve``.
+        """Dimensionless consistency limits and detection probabilities.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: the gate compares squared residuals normalized by their variance with a threshold
+        from the chi-square distribution.
+        """
         from ...solvers import EstimatorConsistencyModel
 
         return EstimatorConsistencyModel().solve(
@@ -128,36 +124,31 @@ class EstimatorConsistencyScenario(BaseScenario):
 
 
 class ReplayBufferScenario(BaseScenario):
-    """A rewind buffer at ``site.machine``'s IMU rate reaching back one observation age.
+    """A late image makes a robot rewind its motion estimate.
+
+    Faster inertial sampling gives finer steps but fills the history sooner. The slot count in
+    ``result`` rounds up because a partial interval still needs storage.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.ReplayBufferModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: ``ReplayBufferModel`` computes buffer slots and sample period in ms. Slots =
+    observation age × sample rate rounded up.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.ReplayBufferModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Inertial samples arrive regularly.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Bytes per sample and replay time.
 
     References
     ----------
-    Derivation: The ``result`` property composes ``mlsysim.solvers.ReplayBufferModel.solve``
-    with the stored fields and any derived properties described below. Individual property
-    contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Implementation reference: ``mlsysim.solvers.ReplayBufferModel.solve``.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseObservationReplayBuffer
     >>> round(float(scenario.result.sample_period.magnitude), 4)
-    1.0"""
+    1.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -165,62 +156,54 @@ class ReplayBufferScenario(BaseScenario):
 
     @property
     def result(self):
-        """Return the modeled ReplayBuffer result from ``mlsysim.solvers.ReplayBufferModel.solve``.
+        """Buffer slots and sample period in ms.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: slots = observation age × sample rate rounded up.
+        """
         from ...solvers import ReplayBufferModel
 
         return ReplayBufferModel().solve(self.site.perception_age, self.site.machine.imu.sample_rate)
 
 
 class InertialCoastScenario(BaseScenario):
-    """``site.machine``'s IMU coasting ``duration`` without a fix, seen at the rack-end
-    distance.
+    """A robot loses external position fixes and relies on its inertial sensors.
+
+    Random noise accumulates, but a persistent acceleration offset pushes in the same direction
+    throughout the gap. Compare the position terms in ``result`` and check how a heading error moves
+    a distant rack sideways in the estimate.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.InertialCoastModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: ``InertialCoastModel`` computes position drift and lateral error in mm. Position bias
+    = half the acceleration bias × elapsed time squared.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.InertialCoastModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Sensor offsets persist and noise is white.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: External corrections and changing bias.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.InertialCoastModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Implementation reference: ``mlsysim.solvers.InertialCoastModel.solve``.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseImuOneSecondCoast
     >>> round(float(scenario.result.heading_noise.magnitude), 4)
-    0.014"""
+    0.014
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    duration: Quantity
+    duration: Quantity  # s
 
     @property
     def result(self):
-        """Return the modeled InertialCoast result from
-        ``mlsysim.solvers.InertialCoastModel.solve``.
+        """Position drift and lateral error in mm.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: position bias = half the acceleration bias × elapsed time squared.
+        """
         from ...solvers import InertialCoastModel
 
         imu, s = self.site.machine.imu, self.site
@@ -236,63 +219,56 @@ class InertialCoastScenario(BaseScenario):
 
 
 class OdometryDriftScenario(BaseScenario):
-    """A square-path odometry benchmark's return errors, priced against ``site``'s localization
-    bound at its aisle speed and length.
+    """A robot returns from a square drive and finds its wheels reported the wrong position.
+
+    Calibration reduces that return error. Use the distances in ``result`` to see how far the robot
+    could travel down an aisle before exhausting its position allowance at the same error per meter.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.OdometryDriftModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: ``OdometryDriftModel`` computes travel in meters and seconds before the error limit.
+    Distance to limit = allowable error × test path length / return error.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.OdometryDriftModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: Return error scales linearly with distance.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Cancellation around corners and differences in floor surface.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.OdometryDriftModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Implementation reference: ``mlsysim.solvers.OdometryDriftModel.solve``.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.WarehouseUmbmarkOdometryDrift
     >>> round(float(scenario.path_length.magnitude), 4)
-    16.0"""
+    16.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    square_side: Quantity
+    square_side: Quantity  # m
     legs: int
-    return_error_uncalibrated: Quantity
-    return_error_calibrated: Quantity
-    run_sigma: Quantity
-    test_speed: Quantity
+    return_error_uncalibrated: Quantity  # mm
+    return_error_calibrated: Quantity  # mm
+    run_sigma: Quantity  # mm, for comparison only
+    test_speed: Quantity  # m/s
 
     @property
     def path_length(self) -> Quantity:
-        """Total driven path length, retaining the square-side units and counting every leg.
+        """Test distance in meters.
 
-        Equation: ``legs * square_side``."""
+        Equation: leg count × side length.
+        """
         return self.legs * self.square_side
 
     @property
     def result(self):
-        """Return the modeled OdometryDrift result from
-        ``mlsysim.solvers.OdometryDriftModel.solve``.
+        """Travel in meters and seconds before the error limit.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: distance to limit = allowable error × test path length / return error.
+        """
         from ...solvers import OdometryDriftModel
 
         s = self.site
@@ -308,54 +284,48 @@ class OdometryDriftScenario(BaseScenario):
 
 
 class BeliefExpiryScenario(BaseScenario):
-    """A belief with initial error, growth law, and task tolerance; optionally admitted at
-    ``use_age`` under ``age_bound``.
+    """A robot must decide how long it can trust an old position estimate.
+
+    Initial error already consumes some tolerance. The horizon in ``result`` shrinks further if the
+    object can accelerate, even when its initial speed is unchanged.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.BeliefExpiryModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: ``BeliefExpiryModel`` computes useful lifetime in ms. Expiry occurs when initial error
+    + speed × age + half the acceleration × age squared reaches tolerance.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.BeliefExpiryModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The error terms act in the same direction.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: New measurements during the interval.
 
     References
     ----------
-    Derivation: The ``result`` property composes ``mlsysim.solvers.BeliefExpiryModel.solve``
-    with the stored fields and any derived properties described below. Individual property
-    contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Implementation reference: ``mlsysim.solvers.BeliefExpiryModel.solve``.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.ConveyorMugHandleBelief
     >>> round(float(scenario.result.initial_error.magnitude), 4)
-    3.0"""
+    3.0
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    initial_error: Quantity
-    growth_rate: Quantity
-    tolerance: Quantity
-    growth_acceleration: Optional[Quantity] = None
-    use_age: Optional[Quantity] = None
-    age_bound: Optional[Quantity] = None
+    initial_error: Quantity  # mm
+    growth_rate: Quantity  # initial speed of error growth, m/s
+    tolerance: Quantity  # mm
+    growth_acceleration: Optional[Quantity] = None  # change in error growth rate per second
+    use_age: Optional[Quantity] = None  # ms
+    age_bound: Optional[Quantity] = None  # ms
 
     @property
     def result(self):
-        """Return the modeled BeliefExpiry result from ``mlsysim.solvers.BeliefExpiryModel.solve``.
+        """Useful lifetime in ms.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: expiry occurs when initial error + speed × age + half the acceleration × age
+        squared reaches tolerance.
+        """
         from ...solvers import BeliefExpiryModel
 
         return BeliefExpiryModel().solve(
@@ -364,53 +334,46 @@ class BeliefExpiryScenario(BaseScenario):
 
 
 class StaleTransformScenario(BaseScenario):
-    """``belief``'s cached camera edge composed with the current wrist pose, one
-    ``site.machine`` wrist-camera frame old.
+    """A moving wrist uses a camera pose from the preceding frame.
+
+    Rotation sweeps the camera along an arc, so moving it farther from the joint magnifies the
+    mismatch. Compare the lever and drift terms in ``result`` before blaming the position estimator.
 
     Notes
     -----
-    Equation: The ``result`` property composes ``mlsysim.solvers.StaleTransformModel.solve``
-    with the stored fields and any derived properties described below.
+    Equation: ``StaleTransformModel`` computes combined position error in mm. Total error = initial
+    error + drift over a frame + displacement from rotation.
 
-    Assumptions: Inputs use the units and validity ranges of
-    ``mlsysim.solvers.StaleTransformModel.solve``. The named scenario supplies a fixed
-    configuration rather than observations of a new run.
+    Assumptions: The wrist rotates at a steady rate.
 
-    Excludes: Additional runtime effects or statistical guarantees beyond the cited solver
-    contracts; no measurement is performed by this wrapper.
+    Excludes: Pose interpolation and cancellation between errors.
 
     References
     ----------
-    Derivation: The ``result`` property composes
-    ``mlsysim.solvers.StaleTransformModel.solve`` with the stored fields and any derived
-    properties described below. Individual property contracts identify the exact
-    accounting expression or reusable calculation. Registry entries supply the
-    scenario inputs; this class does not turn them into measured outcomes.
+    Implementation reference: ``mlsysim.solvers.StaleTransformModel.solve``.
 
     Examples
     --------
-    Evaluate a named scenario using its declared inputs.
-
     >>> from mlsysim import Scenarios
     >>> scenario = Scenarios.LatchSlotStaleWristTransform
     >>> round(float(scenario.result.interval.magnitude), 4)
-    16.6667"""
+    16.6667
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
     belief: Any  # BeliefExpiryScenario
-    lever: Quantity
-    angular_rate: Quantity
+    lever: Quantity  # m
+    angular_rate: Quantity  # rad/s
 
     @property
     def result(self):
-        """Return the modeled StaleTransform result from
-        ``mlsysim.solvers.StaleTransformModel.solve``.
+        """Combined position error in mm.
 
-        Equation: the scenario supplies its named fields to that solver. Returned
-        quantity units, validity conditions, and omissions follow its calculation
-        contract; this property adds no empirical calibration."""
+        Equation: total error = initial error + drift over a frame + lever length × angle turned in
+        radians.
+        """
         from ...solvers import StaleTransformModel
 
         return StaleTransformModel().solve(
@@ -419,42 +382,44 @@ class StaleTransformScenario(BaseScenario):
 
 
 class FreeSpaceExpiryScenario(BaseScenario):
-    """``site``'s rack end: free space ahead (clear distance) and abreast (side clearance) eroding at the walking speed.
+    """A robot sees an empty aisle as it approaches a corner.
+
+    A person can enter the narrow gap beside the robot before crossing the longer clear space ahead.
+    The separate horizons in ``result`` show why a single timeout can leave the side check stale.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``FreeSpaceExpiryModel`` computes time in ms until each clear region expires. Lifetime
+    = clear distance after margins / approach speed.
 
-    Assumptions: Free-space evidence shrinks at constant human approach speed with fixed localization and margin allowances.
+    Assumptions: A person can approach immediately at walking speed.
 
-    Excludes: Occlusion changes, human acceleration, and a certified collision-avoidance controller.
+    Excludes: Fresh observations and barriers to entry.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``FreeSpaceExpiryModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.FreeSpaceExpiryModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseRackEndFreeSpace
     >>> value = case.result
     >>> print(f"{value.horizon_ahead:.3f~P}")
-    593.750 ms"""
+    593.750 ms
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    uniform_timeout: Optional[Quantity] = None
+    uniform_timeout: Optional[Quantity] = None  # ms
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.FreeSpaceExpiryModel.solve``.
+        """Time in ms until each clear region expires.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = FreeSpaceExpiryModel().solve(...)`` using the fields shown below."""
+        Equation: lifetime = clear distance after margins / approach speed.
+        """
         from ...solvers import FreeSpaceExpiryModel
 
         s, rm = self.site, self.site.machine
@@ -474,43 +439,45 @@ class FreeSpaceExpiryScenario(BaseScenario):
 
 
 class EpochGapScenario(BaseScenario):
-    """Named acquisition ``epochs`` in one cycle; the ``pair`` to fuse is projected across its gap at ``speed``.
+    """A robot combines readings captured at different instants in a control cycle.
+
+    Delivery in the same cycle can hide motion between exposures. The travel in ``result`` grows
+    with acquisition gap even if processing finishes simultaneously.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``EpochGapModel`` computes capture gap in ms and travel in mm. Travel = speed ×
+    absolute difference in acquisition times.
 
-    Assumptions: Sensor epochs use a common clock and displacement across their gap is speed times elapsed time.
+    Assumptions: Speed stays constant between samples.
 
-    Excludes: Clock-conversion error, acceleration, and fusion uncertainty.
+    Excludes: Motion compensation.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``EpochGapModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.EpochGapModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ArmSensorEpochGap
     >>> value = case.result
     >>> print(f"{value.travel:.3f~P}")
-    4.250 mm"""
+    4.250 mm
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    epochs: Dict[str, Quantity]
-    pair: List[str]
-    speed: Quantity
+    epochs: Dict[str, Quantity]  # capture time by sensor
+    pair: List[str]  # sensor names to compare
+    speed: Quantity  # m/s
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.EpochGapModel.solve``.
+        """Capture gap in ms and travel in mm.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = EpochGapModel().solve(...)`` using the fields shown below."""
+        Equation: travel = speed × absolute difference in acquisition times.
+        """
         from ...solvers import EpochGapModel
 
         a, b = self.pair
@@ -518,51 +485,54 @@ class EpochGapScenario(BaseScenario):
 
 
 class SkewedRecordsScenario(BaseScenario):
-    """Two records ``skew`` apart, compared at ``site``: the base at its drive limit and a person at the walking speed close on each other.
+    """A robot and a pedestrian move toward each other between observations.
+
+    After reserving room for localization error and the site margin, the robot has ``result.slack``
+    left for motion. Compare it with ``result.travel``, the distance the pair closes during the gap.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``EpochGapModel`` computes travel and available clearance in mm. Slack = separation −
+    position allowance − margin. Travel = closing speed × absolute skew.
 
-    Assumptions: The base and person close at their declared constant speed limits; spatial margins add.
+    Assumptions: The base travels at its drive limit and the pedestrian walks directly toward it.
 
-    Excludes: Acceleration, directional geometry, and probabilistic occupancy.
+    Excludes: Braking during the gap.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``EpochGapModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.EpochGapModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseSkewedRecordPair
     >>> value = case.result
     >>> print(f"{value.travel:.3f~P}")
-    62.000 mm"""
+    62.000 mm
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    skew: Quantity
-    separation: Quantity
+    skew: Quantity  # ms
+    separation: Quantity  # mm
 
     @property
     def closing_speed(self) -> Quantity:
-        """Closing speed in length/time, adding base and human approach speeds.
+        """Approach rate in m/s.
 
-        Equation:
-            return self.site.machine.base.max_velocity + self.site.v_human_approach"""
+        Equation: maximum base speed + walking speed.
+        """
         return self.site.machine.base.max_velocity + self.site.v_human_approach
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.EpochGapModel.solve``.
+        """Travel and available clearance in mm.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = EpochGapModel().solve(...)`` using the fields shown below."""
+        Equation: slack = separation − position allowance − margin. Travel = closing speed ×
+        absolute skew.
+        """
         from ...solvers import EpochGapModel
 
         s = self.site
@@ -572,90 +542,95 @@ class SkewedRecordsScenario(BaseScenario):
 
 
 class SensorBiasDriftScenario(BaseScenario):
-    """A steady ``reading`` whose sensor bias drifts at ``drift_rate`` for ``span``, while the estimator reports ``reported_sigma``.
+    """A wrist sensor reports a steady force as its bias drifts.
+
+    A rising offset can conceal a falling contact force. The inferred force in ``result`` depends on
+    accumulated bias even if the estimator reports very little uncertainty.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``SensorBiasDriftModel`` computes bias shift and inferred force in newtons for this
+    force sensor. Inferred value = reading − drift rate × elapsed time.
 
-    Assumptions: Bias drifts at a constant supplied rate for the specified span.
+    Assumptions: The sensor starts calibrated and drift is linear.
 
-    Excludes: A full estimator update; reported_sigma and excitation do not enter result.
+    Excludes: Random noise and corrections from breaking contact.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``SensorBiasDriftModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.SensorBiasDriftModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WristForceBiasDrift
     >>> value = case.result
     >>> print(f"{value.shift:.3f~P}")
-    3.000 N"""
+    3.000 N
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    reading: Quantity
-    reported_sigma: Quantity
-    drift_rate: Quantity
-    span: Quantity
+    reading: Quantity  # N
+    reported_sigma: Quantity  # N, for comparison only
+    drift_rate: Quantity  # N/min
+    span: Quantity  # min
     excitation: Optional[Quantity] = None  # a deliberate contact break that would expose the bias
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.SensorBiasDriftModel.solve``.
+        """Bias shift and inferred force in newtons for this force sensor.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = SensorBiasDriftModel().solve(...)`` using the fields shown below."""
+        Equation: inferred value = reading − drift rate × elapsed time.
+        """
         from ...solvers import SensorBiasDriftModel
 
         return SensorBiasDriftModel().solve(self.reading, self.drift_rate, self.span)
 
 
 class FrozenTransformScenario(BaseScenario):
-    """``site``'s conveyor object tracked by a camera lost at ``loss_time``; its last transform republished every ``republish_period``.
+    """A camera loses a moving object but keeps publishing its last position.
+
+    Faster publication can satisfy a timestamp check while the conveyor carries the object away.
+    Compare the freshness and tolerance flags in ``result`` because the position error grows
+    throughout the observation window.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``FrozenTransformModel`` computes position error in mm and publication rate in Hz.
+    Error = conveyor speed × time without a new pose.
 
-    Assumptions: Conveyor speed is constant and republishing changes timestamp freshness without adding observations.
+    Assumptions: Each publication renews the timestamp on the same pose.
 
-    Excludes: Prediction correction, transport jitter, and loss_time as a computational offset.
+    Excludes: Motion prediction and reacquisition.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``FrozenTransformModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.FrozenTransformModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.ConveyorMugFrozenTransform
     >>> value = case.result
     >>> print(f"{value.error:.3f~P}")
-    20.000 mm"""
+    20.000 mm
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    republish_period: Quantity
-    freshness_threshold: Quantity
-    loss_time: Quantity
-    window: Quantity
+    republish_period: Quantity  # ms
+    freshness_threshold: Quantity  # ms
+    loss_time: Quantity  # ms, for comparison only
+    window: Quantity  # ms
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.FrozenTransformModel.solve``.
+        """Position error in mm and publication rate in Hz.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = FrozenTransformModel().solve(...)`` using the fields shown below."""
+        Equation: error = conveyor speed × time without a new pose.
+        """
         from ...solvers import FrozenTransformModel
 
         s = self.site
@@ -665,58 +640,61 @@ class FrozenTransformScenario(BaseScenario):
 
 
 class ClearanceQueryScenario(BaseScenario):
-    """Sphere-hull clearance queries on ``site.machine``'s permission controller, and a snapshot of the stopping corridor.
+    """A controller checks the space around a robot before allowing motion.
+
+    More spheres describe the robot more closely but leave less time to check each one. Compare the
+    read budget in ``result`` with the reads each map needs as its cells get smaller.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``ClearanceQueryModel`` computes time per sphere in microseconds and map reads per
+    query. Time per query = collision time allowance / sphere count.
 
-    Assumptions: The corridor is a rectangular slab and declared hull/grid parameters define the query workload.
+    Assumptions: Each sphere receives an equal share of the controller budget.
 
-    Excludes: Measured cache locality, worst-case bus arbitration, and safety certification.
+    Excludes: Contention for memory and instruction timing.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``ClearanceQueryModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.ClearanceQueryModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehousePermissionClearanceQuery
     >>> value = case.result
     >>> print(f"{value.query_time.m_as('microsecond'):.3f} microsecond")
-    2.000 microsecond"""
+    2.000 microsecond
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    collision_allocation: Quantity
+    collision_allocation: Quantity  # μs
     hulls: int
-    fewest_hulls: int
-    hull_radius: Quantity
-    esdf_cell_bytes: Quantity
-    occupancy_cell_bytes: Quantity
-    map_edge: Quantity
-    slab_height: Quantity
-    pitches: List[Quantity]
-    trilinear_reads: int
+    fewest_hulls: int  # comparison count only
+    hull_radius: Quantity  # m
+    esdf_cell_bytes: Quantity  # B
+    occupancy_cell_bytes: Quantity  # B
+    map_edge: Quantity  # m
+    slab_height: Quantity  # m
+    pitches: List[Quantity]  # candidate cell widths
+    trilinear_reads: int  # neighboring cells read per interpolation
 
     @property
     def slab_volume(self) -> Quantity:
-        """Rectangular stopping-corridor volume in cubic meters.
+        """Stopping corridor volume in cubic meters.
 
-        Equation: ``return (self.site.aisle_width * self.site.d_clear * self.slab_height).to('m**3')``."""
+        Equation: aisle width × clear distance × slab height.
+        """
         return (self.site.aisle_width * self.site.d_clear * self.slab_height).to("m**3")
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.ClearanceQueryModel.solve``.
+        """Time per sphere in microseconds and map reads per query.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = ClearanceQueryModel().solve(...)`` using the fields shown below."""
+        Equation: time per query = collision time allowance / sphere count.
+        """
         from ...solvers import ClearanceQueryModel
 
         s, rm = self.site, self.site.machine
@@ -738,46 +716,50 @@ class ClearanceQueryScenario(BaseScenario):
 
 
 class HostMapSizingScenario(BaseScenario):
-    """A workcell of ``extent`` mapped at ``pitch``: dense grid against a hashed band of ``band_half_width`` around ``surface_area``.
+    """A robot builds a map of a workcell.
+
+    A dense grid reserves memory even for empty air. The sparse map in ``result`` stores blocks near
+    surfaces, so its size depends on surface area and band thickness as well as cell size.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``HostMapSizingModel`` computes dense storage in GB and sparse storage in MB. Dense
+    cells scale with workspace volume / cell volume, while band volume is surface area × full band
+    thickness.
 
-    Assumptions: Extent, grid pitch, voxel size, and hashed surface band are supplied geometry.
+    Assumptions: The band fills blocks according to its estimated volume.
 
-    Excludes: Compression, hash-table metadata beyond the solver accounting, and surface reconstruction quality.
+    Excludes: Hash metadata and irregular block occupancy.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``HostMapSizingModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.HostMapSizingModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WorkcellHostMapSizing
     >>> value = case.result
     >>> print(f"{value.hashed_bytes:.3f~P}")
-    76.800 MB"""
+    76.800 MB
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    extent: List[Quantity]
-    pitch: Quantity
-    voxel_bytes: Quantity
-    surface_area: Quantity
-    band_half_width: Quantity
-    block_edge: int
+    extent: List[Quantity]  # workcell side lengths
+    pitch: Quantity  # m
+    voxel_bytes: Quantity  # B
+    surface_area: Quantity  # m²
+    band_half_width: Quantity  # m
+    block_edge: int  # voxels along each block edge
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.HostMapSizingModel.solve``.
+        """Dense storage in GB and sparse storage in MB.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = HostMapSizingModel().solve(...)`` using the fields shown below."""
+        Equation: dense cells scale with workspace volume / cell volume, while band volume is
+        surface area × full band thickness.
+        """
         from ...solvers import HostMapSizingModel
 
         return HostMapSizingModel().solve(
@@ -786,47 +768,49 @@ class HostMapSizingScenario(BaseScenario):
 
 
 class RaymarchTrafficScenario(BaseScenario):
-    """One depth stream ray-marched into a map on ``site.machine``'s host SoC.
+    """A depth camera updates a map along every pixel’s line of sight.
+
+    Finer cells mean more steps per ray even when the camera sends the same images. The bandwidth
+    share in ``result`` counts these repeated accesses on the host.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``RaymarchTrafficModel`` computes map traffic in GB/s and fraction of host bandwidth.
+    Traffic = frames per second × pixels per frame × steps per ray × bytes per step.
 
-    Assumptions: Every depth pixel follows the same ray length and step pitch at a fixed frame rate.
+    Assumptions: All rays traverse the same distance.
 
-    Excludes: Early termination, sparsity, cache reuse, and competing host traffic.
+    Excludes: Cache reuse and early termination.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``RaymarchTrafficModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.RaymarchTrafficModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseDepthRaymarchTraffic
     >>> value = case.result
     >>> print(f"{value.traffic:.3f~P}")
-    7.373 GB/s"""
+    7.373 GB/s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
     width_px: int
     height_px: int
-    frame_rate: Quantity
-    ray_length: Quantity
-    pitch: Quantity
-    bytes_per_step: Quantity
+    frame_rate: Quantity  # Hz
+    ray_length: Quantity  # m
+    pitch: Quantity  # m
+    bytes_per_step: Quantity  # B
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.RaymarchTrafficModel.solve``.
+        """Map traffic in GB/s and fraction of host bandwidth.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = RaymarchTrafficModel().solve(...)`` using the fields shown below."""
+        Equation: traffic = frames per second × pixels per frame × steps per ray × bytes per step.
+        """
         from ...solvers import RaymarchTrafficModel
 
         return RaymarchTrafficModel().solve(
@@ -841,44 +825,46 @@ class RaymarchTrafficScenario(BaseScenario):
 
 
 class EncoderRateScenario(BaseScenario):
-    """An encoder of ``flop_per_frame`` on every ``site.machine`` navigation frame, against the host SoC's dense FP16 peak.
+    """A robot encodes every navigation image on its onboard processor.
+
+    A larger encoder leaves less room for other work at the same frame rate. The ratio in ``result``
+    can rule out full-rate operation even before accounting for memory stalls.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: ``EncoderRateModel`` computes required arithmetic rate in FLOPs per second and ratio
+    to peak. Required rate = operations per frame × frames per second.
 
-    Assumptions: Every camera frame incurs the supplied encoder FLOPs at the registered dense FP16 peak.
+    Assumptions: The comparison uses dense half-precision peak throughput.
 
-    Excludes: Memory limits, effective kernel efficiency, and keyframe-rate fields in this result.
+    Excludes: Skipping frames and memory traffic.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``EncoderRateModel``. Those implementations document their derivations and sources.
+    Implementation reference: ``mlsysim.solvers.EncoderRateModel``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseFoundationEncoderAtCameraRate
     >>> value = case.result
     >>> print(f"{value.required:.3f~P}")
-    180.000 TFLOPs/s"""
+    180.000 TFLOPs/s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    flop_per_frame: Quantity
-    keyframe_rate_low: Optional[Quantity] = None
-    keyframe_rate_high: Optional[Quantity] = None
+    flop_per_frame: Quantity  # TFLOP
+    keyframe_rate_low: Optional[Quantity] = None  # Hz, for comparison only
+    keyframe_rate_high: Optional[Quantity] = None  # Hz, for comparison only
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.EncoderRateModel.solve``.
+        """Required arithmetic rate in FLOPs per second and ratio to peak.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = EncoderRateModel().solve(...)`` using the fields shown below."""
+        Equation: required rate = operations per frame × frames per second.
+        """
         from ...solvers import EncoderRateModel
 
         rm = self.site.machine

@@ -34,8 +34,8 @@ class GroupCommitModel(ForwardModel):
     flush work. Every writer still waits for the flush to finish. The first writer also waits
     while the group fills.
 
-    **A worked case.** With a 1 ms collection timer and a 2 ms flush, the device spends 0.5 ms
-    per record on average. The first writer waits 3 ms and the last waits 2 ms.
+    **A worked case.** Four records share a 2 ms flush after a 1 ms collection timer.
+    The device spends 0.5 ms per record. The first writer waits 3 ms and the last waits 2 ms.
 
     A busy device can queue a group behind earlier writes. Neither wait includes that delay.
     """
@@ -70,8 +70,9 @@ class GroupCommitModel(ForwardModel):
         Equation: Work per record = flush_time/batch_size; first wait = timer + flush;
         last wait = flush_time.
 
-        Assumptions: The first record arrives when collection starts and the last
-        arrives when the flush begins; one flush acknowledges the whole batch.
+        Assumptions: One flush acknowledges the group. The waits describe arrivals
+        at the start and end of collection. For a single record, use the wait that
+        matches its arrival.
 
         Excludes: Queueing between groups, variable flush duration, and partial
         acknowledgments.
@@ -224,6 +225,8 @@ class CheckpointTraceModel(ForwardModel):
         earlier crash c, lost turns for stride k = c mod k. Total time equals
         ``checkpoint_count*pause`` + ``crash_count*restore`` + ``lost_turns*rebuild``.
         Continuous balance stride = ``sqrt(2*pause/(crash_rate*turn_cost))``.
+        The factor of two comes from assuming a crash falls halfway between saves
+        on average, so only half an interval of work needs rebuilding.
 
         Assumptions: Every candidate sees the same trace; capture occurs at stride
         multiples and at the final turn. The balance uses crashes/turns as a rate.

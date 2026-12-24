@@ -92,7 +92,6 @@ each change that can alter a number.
   ceiling separately from the storage format.
 - `Engine.solve` checks an execute-in-place MCU's training state against SRAM;
   LoRA keeps the frozen base weights in flash.
-
 - `record_solve` runs a solver and saves the result with its inputs, their
   sources, and any warnings; `replay_record` runs the saved inputs again.
 - `ParallelismOptimizer.solve(accept=...)` searches only layouts that meet a limit.
@@ -136,62 +135,65 @@ each change that can alter a number.
 
 ### Bug Fixes
 
-These corrections change results:
+These corrections change results.
 
-- `calc_zero_failure_mission_count` counts missions from their total exposure
-  under a constant hazard rate. Its rare-event approximation asked for one
-  mission too few in some plans: 299 instead of 300 at 0.01 failures per hour.
-- `calc_accumulator_headroom` stops at the largest signed sum. It counted one
-  product too many when the products filled the register exactly.
+**Serving**
+
 - `ServingCapacityModel` reports a deployment infeasible when one request at
   `max_seq_len` does not fit on a replica, and rejects an `output_tokens`
   longer than the request.
 - `BatchingOptimizer` uses the queue convention of `ServingCapacityModel`, so
   both report one P99. An infeasible search returns an infinite P99, not 0 ms.
+- `ServingCapacityModel` charges prefill for the prompt only. It used to include
+  the reply, which does not exist yet, and could ask for one replica too many.
+- `BatchingOptimizer` prices decode and memory with the KV cache of the finished
+  request, prompt and reply. It used to stop at the prompt and overstate the batch.
+- `ServingModel` reads the KV cache of earlier tokens during prefill, which slows
+  short follow-ups to a long cached prefix and chunked prefill of long prompts. It
+  warns when a request is longer than the model's context.
+- `ChunkedPrefillModel` charges no decode step when nothing is decoding.
+- `ServingCapacityModel` sets the P99 by a request at the 99th percentile of length
+  when `mean_request_tokens` says that lengths vary. It used the mean length, which
+  understated the P99. `tail_request_latency` reports that request's run time.
+- `ServingCapacityModel` counts the memory pages of a fixed-length reply in full when
+  prompts vary. It could admit slightly more requests than memory holds.
+- `calc_expected_paged_kv_tokens` rejects a mean longer than the context,
+  `calc_passive_compliance_stiffness_bound` rejects a negative delay, and
+  `calc_octree_depth` no longer returns a negative depth.
+- `ServingCapacityModel` checks that the longest request fits in whole memory pages, and
+  the batching trace describes a fixed-length reply.
+- `NoisyNeighborScenario` no longer loses a sequence when the memory divides exactly.
+- Scenarios find a device's rate under any name the registry uses for the format, so
+  `KvDecodeBatchScenario` works on H200, L4 and V100.
+
+**Training and memory**
+
 - `CompressionModel` reports quantization speedup as the ratio of the two
   Roofline times. It ignored the baseline format's compute rate.
 - Diffusion inference reads the weights once per denoising step in `Engine`,
   `EfficiencyModel`, and `CompressionModel`.
+- `TrainingMemoryModel` divides the pipeline buffer over the tensor-parallel
+  ranks under sequence parallelism (0.2 to 0.6% of memory in typical layouts).
+- `ReliabilityModel` uses a fleet's declared `mtbf_hours`.
+- `TrainingRunModel` defaults to FP16, like the other solvers (was FP8).
+- `CheckpointModel` caps the stall at the whole interval.
+- `SeriesFailureModel` warns when a job leaves much of a node unused, because it then
+  understates the risk from parts that a node shares.
+- `CompressionModel` rejects pruning every weight. It reported 100x at sparsity 1 and
+  1000x at 0.999.
+- `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
+  sweep labels name the quantization group size.
+- H100 PCIe has FP8 and INT8 rates; both used to return the FP16 rate.
+
+**Networks and distributed training**
+
 - `MoERoutingModel` sends one rank's share of the payload, matching
   `DistributedModel`, which now caps routing imbalance at the expert count.
 - `TensorParallelCommModel` counts four AllReduces per layer in a training
   step (two forward, two backward) by default; it counted two.
 - `NetworkRooflineModel` compares a whole batch with its gradient exchange.
   It compared one token, so every fleet came out network-bound.
-- `TrainingMemoryModel` divides the pipeline buffer over the tensor-parallel
-  ranks under sequence parallelism (0.2 to 0.6% of memory in typical layouts).
-- `ReliabilityModel` uses a fleet's declared `mtbf_hours`.
-- `TrainingRunModel` defaults to FP16, like the other solvers (was FP8).
-- `DSE` converts each metric to one unit before ranking.
-- `CheckpointModel` caps the stall at the whole interval.
-- `ThermalBurstModel` reports a zero horizon when the soaked start is already
-  over the limit, and lidar timing rejects rates in rpm or rad/s.
-- Counts that divide exactly no longer round one short or one over. This
-  affects thermal off-times, replay-buffer slots, conformal ranks and minimum
-  counts, top-p nucleus sizes, break-even counts, and requests in flight.
-- `calc_wilson_clean_runs` returns the smallest count that meets its bound.
-- `ServingCapacityModel` charges prefill for the prompt only. It used to include
-  the reply, which does not exist yet, and could ask for one replica too many.
-- `BatchingOptimizer` prices decode and memory with the KV cache of the finished
-  request, prompt and reply. It used to stop at the prompt and overstate the batch.
 - `TopologyModel` raises on an unknown topology instead of using fat-tree values.
-- YAML files reject integers such as `01024`, which YAML reads as octal.
-- `calc_periodic_burst_peak_rise` stays correct when switching is much faster
-  than the thermal time constant.
-- `calc_clopper_pearson_interval` rejects fractional counts, and
-  `calc_injection_exposure` rejects shares outside 0 to 1.
-- `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
-  probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
-  `calc_pass_pow_k_unbiased` reject impossible counts.
-- `ReplayBufferModel` rejects rates in rpm or rad/s, and
-  `calc_belief_error_bound` rejects negative allowances.
-- `EconomicsModel` and `CheckpointModel` warn when a price or a storage rate
-  is missing from the registry. Unknown regions, compression methods, and
-  sparsity types raise.
-- `calc_canfd_frame_bits` charges the CRC delimiter, and a stuff bit that
-  follows BRS, at the data rate, where ISO 11898-1:2015 sends them. An 8-byte
-  frame is 32 nominal plus 115 data bits (was 34 plus 113), 55.0 us at 1/5 Mbps.
-
 - `DistributedModel` with expert parallelism synchronizes the weights that every
   expert rank copies (attention, embeddings, LoRA adapters). It used to skip them,
   which made a single-replica run look free of gradient traffic.
@@ -199,53 +201,66 @@ These corrections change results:
   links when the group fits in one node. They always used the fabric.
 - `NetworkRooflineModel` reports throughput in sequences per second; it reported
   steps per second.
-- `ServingModel` reads the KV cache of earlier tokens during prefill, which slows
-  short follow-ups to a long cached prefix and chunked prefill of long prompts. It
-  warns when a request is longer than the model's context.
 - `DistributedModel` charges the per-layer launch cost of an uneven pipeline once per
   layer. Twelve layers on eight stages used to be billed as sixteen.
-- `SeriesFailureModel` warns when a job leaves much of a node unused, because it then
-  understates the risk from parts that a node shares.
-- `ChunkedPrefillModel` charges no decode step when nothing is decoding.
-- `ServingCapacityModel` sets the P99 by a request at the 99th percentile of length
-  when `mean_request_tokens` says that lengths vary. It used the mean length, which
-  understated the P99. `tail_request_latency` reports that request's run time.
 - `TopologyModel` counts the links that an even split of a ring or 3D torus cuts. Both
   bisection figures double: beta is `4/N` for a ring and `4*N**(-1/3)` for a torus. The
   bandwidth between two nodes never exceeds the link rate.
+
+**Robotics and real time**
+
+- `calc_zero_failure_mission_count` counts missions from their total exposure
+  under a constant hazard rate. Its rare-event approximation asked for one
+  mission too few in some plans: 299 instead of 300 at 0.01 failures per hour.
+- `calc_accumulator_headroom` stops at the largest signed sum. It counted one
+  product too many when the products filled the register exactly.
+- `ThermalBurstModel` reports a zero horizon when the soaked start is already
+  over the limit, and lidar timing rejects rates in rpm or rad/s.
+- `calc_periodic_burst_peak_rise` stays correct when switching is much faster
+  than the thermal time constant.
+- `ReplayBufferModel` rejects rates in rpm or rad/s, and
+  `calc_belief_error_bound` rejects negative allowances.
+- `calc_canfd_frame_bits` charges the CRC delimiter, and a stuff bit that
+  follows BRS, at the data rate, where ISO 11898-1:2015 sends them. An 8-byte
+  frame is 32 nominal plus 115 data bits (was 34 plus 113), 55.0 us at 1/5 Mbps.
 - A task that uses its whole deadline, distance, or memory now fits in every unit.
   0.1 ms + 0.2 ms against 0.3 ms used to miss the deadline, and the same case in
   microseconds met it.
-- `ServingCapacityModel` counts the memory pages of a fixed-length reply in full when
-  prompts vary. It could admit slightly more requests than memory holds.
 - `StoppingBudgetModel` reports the right ramp delay when the robot stops before it
   reaches full deceleration.
-- `calc_first_horizon_below` no longer returns the step that only equals the threshold.
-- `calc_expected_paged_kv_tokens` rejects a mean longer than the context,
-  `calc_passive_compliance_stiffness_bound` rejects a negative delay, and
-  `calc_octree_depth` no longer returns a negative depth.
-- `ServingCapacityModel` checks that the longest request fits in whole memory pages, and
-  the batching trace describes a fixed-length reply.
-- `NoisyNeighborScenario` no longer loses a sequence when the memory divides exactly.
 - Robot stopping, lease, spill and jerk checks, McNemar limits, and other yes/no results
   give the same answer at an exact tie in any unit.
-- Scenarios find a device's rate under any name the registry uses for the format, so
-  `KvDecodeBatchScenario` works on H200, L4 and V100.
-- `CompressionModel` rejects pruning every weight. It reported 100x at sparsity 1 and
-  1000x at 0.999.
 - `StoppingBudgetModel.ceiling_lead_time` uses the braking curve at the speed ceiling.
-- Zero tokens, a zero token price, and voxel sizes that share a result key now raise a
-  clear error in the solvers that divide by them or index by them.
+
+**Statistics and evaluation**
+
+- Counts that divide exactly no longer round one short or one over. This
+  affects thermal off-times, replay-buffer slots, conformal ranks and minimum
+  counts, top-p nucleus sizes, break-even counts, and requests in flight.
+- `calc_wilson_clean_runs` returns the smallest count that meets its bound.
+- `calc_clopper_pearson_interval` rejects fractional counts, and
+  `calc_injection_exposure` rejects shares outside 0 to 1.
+- `calc_injection_exposure` and `calc_pass_at_k_unbiased` keep very small
+  probabilities, and exposure accepts arrays. `calc_pass_at_k_unbiased` and
+  `calc_pass_pow_k_unbiased` reject impossible counts.
+- `calc_first_horizon_below` no longer returns the step that only equals the threshold.
 - `KingmanQueueModel` accepts a queue without variability, `PrunedSearchTreeModel`
   rejects a depth of zero with a clear message, `calc_membership_tpr_ceiling` accepts
   any privacy budget, and a design-space search raises when a metric has a unit for
   only some candidates.
 - `calc_earliest_schedule` handles long dependency chains given in any order.
-- `CompressionModel` gives 2:4 pruning its speedup at exactly 50% sparsity only, and
-  sweep labels name the quantization group size.
 - `SequentialCanaryModel` no longer asks for one failure too many when the evidence
   reaches the boundary exactly.
-- H100 PCIe has FP8 and INT8 rates; both used to return the FP16 rate.
+
+**Inputs, units, and errors**
+
+- `DSE` converts each metric to one unit before ranking.
+- YAML files reject integers such as `01024`, which YAML reads as octal.
+- `EconomicsModel` and `CheckpointModel` warn when a price or a storage rate
+  is missing from the registry. Unknown regions, compression methods, and
+  sparsity types raise.
+- Zero tokens, a zero token price, and voxel sizes that share a result key now raise a
+  clear error in the solvers that divide by them or index by them.
 - `EfficiencyModel` rejects an unknown `workload_type`, `SimulationConfig` rejects
   unknown fields and impossible values, and undefined statistics say why.
 
@@ -253,8 +268,12 @@ These corrections change results:
 
 - The input-pipeline tutorial uses ImageNet's average image size (115 KB, was
   500 KB) and times a training step instead of a forward pass.
-- New guide, *Size a serving deployment*, with controls for the load. It and
-  `ServingCapacityModel` say that the plan assumes continuous batching.
+- The site opens with a *Find your task* page. New guides cover serving
+  deployments, cost per token, training layouts, and your own hardware or model,
+  each with controls that rerun the numbers.
+- New pages list the assumptions behind each estimate and what changed between
+  releases. The accuracy page compares estimates with published measurements.
+- `ServingCapacityModel` says that its plan assumes continuous batching.
 - The site build fails when a page publishes a warning, a crash, or a raw object, and
   the tests run every Python block and command that the documentation prints.
 - `examples/03_heterogeneous_cluster` is now `03_multi_node_cluster`, which is what it models.

@@ -108,9 +108,10 @@ class FailureTriageModel(ForwardModel):
 
         References
         ----------
-        Derivation: corpus token counts feed the parameter-dominated training
-        accounting in calc_transformer_training_flops; divide work by aggregate
-        sustained rate and multiply device-hours by the caller-supplied price.
+        Derivation: Each dense weight contributes a multiply and an add per token on the forward
+        pass. The gradients for weights and inputs each cost about as much again. Divide total
+        work across passes by aggregate sustained rate and multiply device-hours by the supplied
+        price.
 
         Examples
         --------
@@ -244,7 +245,9 @@ class AdmissionOrderModel(ForwardModel):
 
     **The tradeoff.** A quick check saves little if almost everything passes it. Weight each
     check's time by the chance that all earlier checks pass. Divide the sum by the chance of
-    admission to charge rejected records to the ones kept.
+    admission to charge rejected records to the ones kept. To minimize expected time, put the
+    lowest cost per rejection first. A check earns its time back by sparing rejected records the
+    cost of later checks. The solver compares only supplied orders.
 
     **A worked case.** In the example below, either order admits 25% of records. Running the fast
     check first cuts the mean time per submission from 4.5 s to 3 s and the time per admission
@@ -292,7 +295,8 @@ class AdmissionOrderModel(ForwardModel):
         record = E[T]/yield.
 
         Assumptions: Check outcomes are independent and unchanged by order. Each route contains
-        exactly the same checks; the implementation uses the first route yield for every order.
+        exactly the same checks, so their yields agree. The first yield sets expected admissions.
+        Each order uses its own yield for time per admission.
 
         Excludes: Parallel checks, dependent rejection causes, and checking whether input orders are
         valid permutations.
@@ -364,8 +368,8 @@ class CorpusDenominatorsModel(ForwardModel):
         Returns
         -------
         CorpusDenominatorsResult
-            Record counts and token quantities, dimensionless shares, and context tokens per target
-            token.
+            Record and token counts and their shares. ``context_per_target`` divides all stored
+            tokens, including any stored targets, by target tokens for classes with targets.
 
         Notes
         -----
@@ -417,7 +421,8 @@ class StagingBurstModel(ForwardModel):
 
     When must the controller stop launching runs? Each verifier holds its slot until timeout.
     Subtract completions per second from arriving records per second and multiply by the largest
-    record size. If the queue cannot grow at that rate, the fill time is infinite.
+    record size. Fill time assumes an empty store. For a partly full store, supply the free space.
+    If completions keep up with arrivals, fill time is infinite.
 
     Stopping dispatch still leaves runs in flight. Reserve space for their results plus any growth
     while the controller reacts. A negative stopping threshold means even an empty store cannot

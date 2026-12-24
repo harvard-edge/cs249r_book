@@ -83,7 +83,8 @@ class ORToolsDiscreteBackend(OptimizerProtocol):
         Returns
         -------
         OptimizationResult
-            Integer assignments, cost in caller units, status, and elapsed milliseconds.
+            Integer assignments, status, elapsed milliseconds and objective value in caller units.
+            With no objective, a feasible assignment can return zero regardless of resource use.
 
         Notes
         -----
@@ -97,7 +98,8 @@ class ORToolsDiscreteBackend(OptimizerProtocol):
         FEASIBLE status does not prove optimality. The backend does not
         independently validate the physical meaning of the constraints.
 
-        The original solver status is retained in result metrics.
+        The backend keeps the CP-SAT status in ``self.status``. The result stores its name in
+        ``metrics["ortools_status"]``.
 
         Examples
         --------

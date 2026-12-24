@@ -27,10 +27,11 @@ class OrchestrationModel(ForwardModel):
     submissions. Every job holds the fleet for the same time. A job arriving during a run
     waits for the rest of that run and for every job ahead of it.
 
-    **The method.** Multiply the submission rate by the run time to get utilization. For
-    random Poisson arrivals, the mean wait is half a run times the ratio of busy time to
-    idle time. Little's law gives the mean number waiting as the arrival rate times that
-    wait.
+    **The method.** Multiply the submission rate by the run time to get the offered load.
+    Poisson arrivals find a running job half finished on average when the fleet is busy. Jobs
+    already waiting add a full run each. By Little's law the mean number waiting equals the
+    arrival rate times the mean wait. Solving for that wait gives half a run times the ratio of
+    busy time to idle time.
 
     **A worked case.** At 0.8 jobs per day with 1 day per run, the fleet is 80% busy. A job
     waits 2 days on average before its run begins. The line averages 1.6 jobs, excluding the
@@ -64,9 +65,9 @@ class OrchestrationModel(ForwardModel):
         Returns
         -------
         OrchestrationResult
-            Dimensionless utilization, mean waiting time in days, queue length in jobs, and
-            is_stable. Waiting time and queue length are infinite when utilization is at least
-            one.
+            Offered load (arrival rate divided by service rate), mean wait in days, mean number
+            waiting and a stability flag. Load can exceed one. At or above one the mean wait and
+            queue length are infinite.
 
         Notes
         -----

@@ -147,7 +147,7 @@ def _curve(*values: tuple[int, float]) -> QualityCurve:
         evidence_kind="illustrative",
         metric="matched-task validation quality",
         observations=tuple(QualityObservation(*value) for value in values),
-        source="Chapter 6 matched-task scenario assumption; not a benchmark measurement",
+        source="Matched-task scenario assumption; not a benchmark measurement",
     )
 
 

@@ -133,7 +133,8 @@ class TensorParallelCommModel(ForwardModel):
         link_bandwidth : Quantity
             Positive link bandwidth in byte/s.
         compute_time : Quantity
-            Nonnegative local compute time, convertible to seconds.
+            Nonnegative local compute time, convertible to seconds. If communication
+            takes no time, compute time must be positive to define the step fractions.
         seq_len : int
             Positive tokens per sequence. None uses model context length.
         collectives_per_layer : int
@@ -319,6 +320,8 @@ class CommunicationIntensityModel(ForwardModel):
         -----
         Equation: tokens = sequences_per_worker × context_length. Intensity = ring_factor ×
         model_bytes / training_FLOPs. Balance = bandwidth / peak_FLOPs.
+        The denominator counts forward and backward work on local tokens using
+        active parameters. More local tokens spread the same transfer over more work.
 
         Assumptions: Parameter-dominated training and the registry ring factor. Sparse workloads
         execute their active parameters and synchronize the full gradient replica.
@@ -462,7 +465,8 @@ class BisectionModel(ForwardModel):
         link_bandwidth : Quantity
             Positive link bandwidth in byte/s.
         oversubscription_ratio : float
-            Positive full-cut to available-cut bandwidth ratio.
+            Full-cut bandwidth divided by available bandwidth. Use one for a full
+            cut and larger ratios for slower cuts. Faster cuts give negative idle costs.
         payload_per_device : Quantity
             Positive collective payload per device in bytes.
         communication_fraction : float

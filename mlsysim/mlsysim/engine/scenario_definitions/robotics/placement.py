@@ -1,4 +1,7 @@
-"""Physical-machine scenarios for placement."""
+"""Start with ``SharedDramReadScenario`` to follow a control task waiting for memory on a busy
+processor. Compare delays from contention, supply voltage loss and heat. The trace case
+separates time spent observing the processor from time spent executing each check.
+"""
 
 from __future__ import annotations
 from typing import Any, Dict, Optional
@@ -7,35 +10,35 @@ from ..base import BaseScenario
 
 
 class SharedDramReadScenario(BaseScenario):
-    """``site``'s permission tick placed on the machine's application SoC, its snapshot read
-    queued behind backlogs on the shared DRAM controller.
+    """A control task waits behind camera and model reads in shared memory.
 
-    Bandwidth is the SoC memory's peak; the row-conflict time is ``memory_tech``'s
-    t_RP + t_RCD. Addresses interleave across every channel unless
-    ``one_channel`` confines the backlog and the read to one, which divides the
-    bandwidth by the channel count (bus width over channel width).
+    The sensor snapshot may be small, yet it must wait for bytes already queued. Restricting the
+    read to a channel stretches transfer time even if the snapshot stays the same size. Compare
+    ``result.loaded_read`` with the time reserved for sensing.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: each transfer costs bytes divided by bandwidth plus row switches times switch
+    delay.
 
-    Assumptions: The selected channel bandwidth and row-switch penalty price fixed competing backlogs.
+    Assumptions: The selected channel bandwidth and row-switch penalty apply to known competing
+    backlogs.
 
-    Excludes: A detailed memory-controller schedule, cache hits, and a measured WCET guarantee.
+    Excludes: Controller scheduling details, cache hits and worst-case timing guarantees.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``SharedDramReadModel``. Those implementations document their derivations and sources.
+    Derivation: ``SharedDramReadModel`` computes loaded read time in microseconds and deadline
+    comparison.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseSharedDieLoadedRead
     >>> value = case.result
     >>> print(f"{value.loaded_read.m_as('microsecond'):.3f} microsecond")
-    1.899 microsecond"""
+    1.899 microsecond
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
@@ -48,50 +51,49 @@ class SharedDramReadScenario(BaseScenario):
     telemetry_bytes: int
     snapshot_bytes: int
     transaction_bytes: int
-    bank_switches: int
-    one_channel: bool = False
+    bank_switches: int  # row changes charged to memory traffic
+    one_channel: bool = False  # restrict bandwidth to a single channel
 
     @property
     def memory(self):
-        """Application SoC memory specification used for the shared-read estimate.
+        """Memory configuration of the application processor, including bandwidth in bytes/s.
 
-        Equation:
-            return self.site.machine.brain_soc.memory"""
+        Equation: use the memory attached to the machine's application processor.
+        """
         return self.site.machine.brain_soc.memory
 
     @property
     def channels(self) -> int:
         """Rounded channel count from memory bus width divided by channel width.
 
-        Equation:
-            return int(round((self.memory.bus_width / self.memory_tech.channel_width).to('').magnitude))"""
+        Equation: round bus width / channel width to the nearest integer.
+        """
         return int(round((self.memory.bus_width / self.memory_tech.channel_width).to("").magnitude))
 
     @property
     def bank_switch_time(self) -> Quantity:
         """Row-switch penalty in ns, precharge plus activation time.
 
-        Equation:
-            return (self.memory_tech.t_rp + self.memory_tech.t_rcd).to('ns')"""
+        Equation: precharge time plus row activation time.
+        """
         return (self.memory_tech.t_rp + self.memory_tech.t_rcd).to("ns")
 
     @property
     def bandwidth(self) -> Quantity:
-        """Memory bandwidth available to the modeled read, optionally restricted to one channel.
+        """Available transfer rate in bytes per second.
 
-        Equation:
-            bw = self.memory.bandwidth
-            return bw / self.channels if self.one_channel else bw"""
+        Equation: use total bandwidth or divide it by channel count for a single channel.
+        """
         bw = self.memory.bandwidth
         return bw / self.channels if self.one_channel else bw
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.SharedDramReadModel.solve``.
+        """Loaded read time in microseconds and deadline comparison.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = SharedDramReadModel().solve(...)`` using the fields shown below."""
+        Equation: each transfer costs bytes divided by bandwidth plus row switches times switch
+        delay.
+        """
         from ...solvers import SharedDramReadModel
 
         s = self.site
@@ -112,62 +114,66 @@ class SharedDramReadScenario(BaseScenario):
 
 
 class StallShareScenario(BaseScenario):
-    """``site``'s unloaded permission tick with a share of it slowed ``slowdown`` times.
+    """Part of a control check slows down under contention.
 
-    The tick may stretch to ``bound`` (default the declared WCET); the
-    break-even share is ``(bound / unloaded - 1) / (slowdown - 1)``
-    (``calc_stall_share_breakeven``).
+    The rest of the check still runs at its usual speed. A large slowdown can fit the deadline
+    if it affects a sufficiently short part of the original run. Use ``breakeven_share`` to find
+    the largest fraction that can slow down.
 
     Notes
     -----
-    Equation: ``breakeven_share`` is the worked quantity; each property below states its equation and units.
+    Equation: divide the allowed fractional time increase by the slow path's fractional increase
+    and cap the answer at the whole task.
 
-    Assumptions: Only one fraction of the unloaded tick incurs the supplied slowdown greater than one.
+    Assumptions: Only the affected part of the check stretches. Its duration multiplier is at
+    least one.
 
-    Excludes: Interactions between stalls, deadline interference, and measuring the slow-path fraction.
+    Excludes: Interactions between stalls, deadline interference, and measuring the slow-path
+    fraction.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``calc_stall_share_breakeven``. Those implementations document their derivations and sources.
+    Derivation: ``breakeven_share`` follows from splitting execution into slow and unaffected
+    portions in ``calc_stall_share_breakeven``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseTickMshrStallShare
     >>> value = case.breakeven_share
     >>> round(value, 3)
-    0.043"""
+    0.043
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    slowdown: float
-    bound: Optional[Quantity] = None
+    slowdown: float  # duration multiplier on the affected path
+    bound: Optional[Quantity] = None  # execution allowance (microseconds)
 
     @property
     def budget(self) -> Quantity:
-        """Allowed tick duration in microseconds; defaults to declared WCET.
+        """Time allowed for a check in microseconds.
 
-        Equation:
-            return (self.site.enforcer_wcet if self.bound is None else self.bound).to('us')"""
+        Equation: use the supplied bound or the site's worst-case execution time.
+        """
         return (self.site.enforcer_wcet if self.bound is None else self.bound).to("us")
 
     @property
     def allowed_stretch(self) -> float:
         """Dimensionless allowed duration divided by unloaded execution time.
 
-        Equation:
-            return float((self.budget / self.site.enforcer_unloaded).to('').magnitude)"""
+        Equation: budget / unloaded duration.
+        """
         return float((self.budget / self.site.enforcer_unloaded).to("").magnitude)
 
     @property
     def breakeven_share(self) -> float:
-        """Break-even slow-path fraction from the shared partial-slowdown identity.
+        """Largest fraction of unloaded execution that can slow down and still fit.
 
-        Equation:
-            return calc_stall_share_breakeven(self.allowed_stretch, self.slowdown)"""
+        Equation: divide the allowed fractional increase by the fractional slowdown.
+        The whole task fits if the slowdown is zero or the ratio reaches unity.
+        """
         from ....physics import calc_stall_share_breakeven
 
         return calc_stall_share_breakeven(self.allowed_stretch, self.slowdown)
@@ -176,55 +182,59 @@ class StallShareScenario(BaseScenario):
     def breakeven_stall(self) -> Quantity:
         """Microseconds of unloaded execution that can incur the specified slowdown.
 
-        The break-even share as time of the unloaded tick.
-
-        Equation:
-            return (self.breakeven_share * self.site.enforcer_unloaded).to('us')"""
+        Equation: unloaded time × allowable affected fraction.
+        """
         return (self.breakeven_share * self.site.enforcer_unloaded).to("us")
 
 
 class RailDroopScenario(BaseScenario):
-    """A current step ``delta_i`` in ``rise_time`` through a package's inductance and resistance,
-    and the alpha-power gate-delay stretch at the drooped rail.
+    """A processor draws a sudden surge of current.
+
+    Resistance costs voltage throughout the step. Inductance adds a loss during the rise, so the
+    same current change can slow the gates more if it arrives faster. Check
+    ``delay_expansion_percent`` for the relative timing penalty.
 
     Notes
     -----
-    Equation: ``droop`` is the worked quantity; each property below states its equation and units.
+    Equation: voltage loss equals resistance times current change plus inductance times current
+    change divided by rise time.
 
-    Assumptions: Current slew is linear and lumped package resistance/inductance determine the voltage loss.
+    Assumptions: Current slew is linear and lumped package resistance/inductance determine the
+    voltage loss.
 
-    Excludes: Regulator dynamics, decoupling-network resonance, and transistor-level timing simulation.
+    Excludes: Regulator dynamics, decoupling-network resonance, and transistor-level timing
+    simulation.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``calc_alpha_power_gate_delay_stretch``, ``calc_inductive_voltage_droop``, ``calc_voltage_droop``. Those implementations document their derivations and sources.
+    Derivation: ``delay_expansion_percent`` follows from comparing gate delays at both voltages
+    in ``calc_alpha_power_gate_delay_stretch``.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.PackageRailDroop
     >>> value = case.droop
     >>> print(f"{value:.3f~P}")
-    138.000 mV"""
+    138.000 mV
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
-    rail_voltage: Quantity
-    inductance: Quantity
-    resistance: Quantity
-    delta_i: Quantity
-    rise_time: Quantity
-    threshold_voltage: Quantity
-    alpha: float
+    rail_voltage: Quantity  # nominal supply (V)
+    inductance: Quantity  # package inductance (H)
+    resistance: Quantity  # series resistance (ohms)
+    delta_i: Quantity  # current increase (A)
+    rise_time: Quantity  # duration of current ramp (s)
+    threshold_voltage: Quantity  # transistor threshold (V)
+    alpha: float  # gate delay exponent
 
     @property
     def inductive_droop(self) -> Quantity:
         """Inductive voltage loss in mV from inductance times current slew.
 
-        Equation:
-            return calc_inductive_voltage_droop(self.inductance, self.delta_i / self.rise_time).to('mV')"""
+        Equation: inductance × current change / rise time.
+        """
         from ....physics.robotics import calc_inductive_voltage_droop
 
         return calc_inductive_voltage_droop(self.inductance, self.delta_i / self.rise_time).to("mV")
@@ -233,8 +243,8 @@ class RailDroopScenario(BaseScenario):
     def resistive_droop(self) -> Quantity:
         """Resistive voltage loss in mV from current step times resistance.
 
-        Equation:
-            return calc_voltage_droop(self.delta_i, self.resistance).to('mV')"""
+        Equation: resistance × current change.
+        """
         from ....physics.robotics import calc_voltage_droop
 
         return calc_voltage_droop(self.delta_i, self.resistance).to("mV")
@@ -243,24 +253,25 @@ class RailDroopScenario(BaseScenario):
     def droop(self) -> Quantity:
         """Combined inductive and resistive voltage loss in mV.
 
-        Equation:
-            return (self.inductive_droop + self.resistive_droop).to('mV')"""
+        Equation: inductive loss plus resistive loss.
+        """
         return (self.inductive_droop + self.resistive_droop).to("mV")
 
     @property
     def drooped_voltage(self) -> Quantity:
         """Supply voltage after the modeled drop, in V.
 
-        Equation:
-            return (self.rail_voltage - self.droop).to('V')"""
+        Equation: nominal supply minus total loss.
+        """
         return (self.rail_voltage - self.droop).to("V")
 
     @property
     def delay_expansion_percent(self) -> float:
-        """Percent delay expansion under the shared alpha-power gate model.
+        """Increase in gate delay as a percentage of nominal delay.
 
-        Equation:
-            return calc_alpha_power_gate_delay_stretch(nominal_voltage=self.rail_voltage, drooped_voltage=self.drooped_voltage, threshold_voltage=self.threshold_voltage, alpha=self.alpha)['delay_expansion_percent']"""
+        Equation: compare delay before and after the drop using delay proportional to voltage
+        divided by (voltage minus threshold) raised to alpha.
+        """
         from ....physics.robotics import calc_alpha_power_gate_delay_stretch
 
         return calc_alpha_power_gate_delay_stretch(
@@ -272,54 +283,57 @@ class RailDroopScenario(BaseScenario):
 
 
 class ThermalThrottleScenario(BaseScenario):
-    """``site``'s permission tick on a cluster whose clock a thermal governor halves.
+    """A hot processor slows its clock during a control check.
 
-    The tick is sized to the declared WCET at ``nominal_clock``; the junction
-    follows a first-order model from ``quiet_power`` to ``loaded_power`` through
-    ``theta``; the clock throttles at ``trip`` and returns at ``clear``.
+    The same work takes longer at the lower frequency. Blocking time stays unchanged, and
+    cooling to the restart threshold can take longer than the task itself. Check
+    ``result.response_throttled`` against the deadline.
 
     Notes
     -----
-    Equation: ``result`` evaluates the configured solver; its contract owns the governing equations.
+    Equation: divide nominal execution cycles by the throttled frequency and add blocking and
+    interference.
 
-    Assumptions: The thermal solver uses a first-order temperature response and supplied clock/governor thresholds.
+    Assumptions: The thermal solver uses a first-order temperature response and supplied
+    clock/governor thresholds.
 
-    Excludes: Measured governor scheduling, spatial temperature gradients, and universal real-time guarantees.
+    Excludes: Measured governor scheduling, spatial temperature gradients, and universal
+    real-time guarantees.
 
     References
     ----------
-    Derivation: The scenario binds declared inputs to ``ThermalThrottleModel``. Those implementations document their derivations and sources.
+    Derivation: ``ThermalThrottleModel`` computes throttled response in microseconds and thermal
+    recovery time.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseSharedDieThermalThrottle
     >>> value = case.result
     >>> print(f"{value.response_throttled.m_as('microsecond'):.3f} microsecond")
-    590.000 microsecond"""
+    590.000 microsecond
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario: WCET, deadline, B + I, tick
-    nominal_clock: Quantity
-    throttled_clock: Quantity
-    time_constant: Quantity
+    nominal_clock: Quantity  # cycles per second before throttling
+    throttled_clock: Quantity  # cycles per second while hot
+    time_constant: Quantity  # thermal response time (s)
     ambient: Quantity  # degC
     theta: Quantity  # junction-to-ambient, K/W
-    quiet_power: Quantity
-    loaded_power: Quantity
+    quiet_power: Quantity  # low-load dissipation (W)
+    loaded_power: Quantity  # active dissipation (W)
     trip: Quantity  # degC
     clear: Quantity  # degC
 
     @property
     def result(self):
-        """Evaluate the configured inputs with ``mlsysim.solvers.ThermalThrottleModel.solve``.
+        """Throttled response in microseconds and thermal recovery time.
 
-        The returned typed result retains the solver's documented units, assumptions,
-        and feasibility semantics; this property adds no measurement or safety claim.
-        Equation: ``result = ThermalThrottleModel().solve(...)`` using the fields shown below."""
+        Equation: divide nominal execution cycles by the throttled frequency and add blocking
+        and interference.
+        """
         from ...solvers import ThermalThrottleModel
 
         s = self.site
@@ -341,55 +355,57 @@ class ThermalThrottleScenario(BaseScenario):
 
 
 class TickTraceScenario(BaseScenario):
-    """Percentiles of a permission tick's execution time over a trace of ``ticks`` periods,
-    cold and warm, against ``site``'s declared WCET and deadline.
+    """A robot records control times before and after the processor warms up.
+
+    A longer trace gives more chances to see a slow check. The cold and warm percentiles are
+    supplied observations, so trace duration alone cannot establish a worst case. ``duration``
+    gives the observation span.
 
     Notes
     -----
-    Equation: ``duration`` is the worked quantity; each property below states its equation and units.
+    Equation: multiply the tick count by the scheduled period.
 
-    Assumptions: Every counted trace tick has the configured period; percentile maps are supplied observations.
+    Assumptions: Every counted trace tick has the configured period. Percentile maps are
+    supplied observations.
 
-    Excludes: Estimating unseen tail probabilities or proving that observed maxima are WCET bounds.
+    Excludes: Estimating unseen tail probabilities or proving that observed maxima are worst-case
+    bounds.
 
     References
     ----------
-    Derivation: The equations below follow the stated counts, geometric relations, or accounting definitions; scenario inputs are supplied assumptions or observations, not fitted predictions.
+    Derivation: ``duration`` follows from counting scheduled periods.
 
     Examples
     --------
-    Execute the registered worked inputs; this is a modeled calculation.
-
     >>> from mlsysim import Scenarios
     >>> case = Scenarios.WarehouseRejectedPlacementTrace
     >>> value = case.duration
     >>> print(f"{value:.3f~P}")
-    10000.000 s"""
+    10000.000 s
+    """
 
     # Retain the public class identity used by Pydantic schemas and pickle.
     __module__ = "mlsysim.engine.scenario_types"
     site: Any  # EmbodiedSiteScenario
-    ticks: int
+    ticks: int  # observed control periods
     cold: Dict[str, Quantity]  # percentile label -> execution time
-    warm: Dict[str, Quantity]
+    warm: Dict[str, Quantity]  # percentile label to execution time after warming
 
     @property
     def duration(self) -> Quantity:
         """Trace duration in seconds, tick count times configured tick period.
 
-        Equation:
-            return (self.ticks * self.site.t_tick).to('s')"""
+        Equation: tick count × tick period.
+        """
         return (self.ticks * self.site.t_tick).to("s")
 
     @property
     def hours_minutes_seconds(self):
         """Rounded total duration split into integer hours, minutes, and seconds.
 
-        Equation:
-            total = int(round(self.duration.to('s').magnitude))
-            h, rem = divmod(total, 3600)
-            m, sec = divmod(rem, 60)
-            return (h, m, sec)"""
+        Equation: round to whole seconds, extract whole hours, then whole minutes and leftover
+        seconds.
+        """
         total = int(round(self.duration.to("s").magnitude))
         h, rem = divmod(total, 3600)
         m, sec = divmod(rem, 60)
