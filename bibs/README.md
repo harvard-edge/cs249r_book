@@ -79,7 +79,21 @@ The gateway's output is rarely house style: titles need sentence case and braced
 
 `reseal` never edits `references.bib`. It rewrites the manifest record only if every field the source reports (title, author surnames in order, year, DOI, and pages) agrees with the edited entry, and it refuses otherwise. Publisher pages are checked through their `citation_*` meta tags.
 
-### 4. Verify ledger integrity (Pre-commit gate)
+### 4. Confirm by hand what a program cannot read
+
+Some sources defeat `reseal`: a scanned report, a page that refuses programs, a DOI record that leaves out an author. Open the page yourself, compare every field, and record what it says:
+
+```bash
+./binder/binder bib confirm --key KEY --url https://... \
+  --quote "Title, authors, and date as the page shows them" --note "why reseal could not check it"
+
+# List every entry confirmed this way, with its quotation
+./binder/binder bib confirm
+```
+
+The command refuses a quotation that does not contain the entry's title. Try `reseal` first.
+
+### 5. Verify ledger integrity (Pre-commit gate)
 
 ```bash
 # Fast offline SHA-256 verification (<350ms)
