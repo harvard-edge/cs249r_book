@@ -1,0 +1,147 @@
+name: '🌐 Landing Site · 🔎 Find Courses'
+
+# =============================================================================
+# Once a week, search the web for new courses that use the book
+# =============================================================================
+#
+# site/scripts/course_search.py asks Claude to search the web, checks each page
+# it reports, and adds the courses that hold up to site/community/adopters.yml.
+# A draft pull request into dev then waits for a person. Nothing is merged or
+# published here, and no pull request is opened when nothing new is found.
+#
+# The search reads pages written by strangers, so the work is split in two:
+#   search   has the API key and can only read the repository
+#   propose  can open the pull request and never sees the key
+#
+# While an earlier pull request from this workflow is open, the search is
+# skipped, so they do not pile up and no money is spent.
+#
+# Secrets: ANTHROPIC_API_KEY (the search is skipped without it), GITHUB_TOKEN
+# =============================================================================
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'   # Mondays, 06:17 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-find-courses
+  cancel-in-progress: false
+
+env:
+  TITLE: Add courses that use the book
+
+jobs:
+  search:
+    name: '🔎 Search the web'
+    if: github.repository == 'harvard-edge/cs249r_book'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60  # new job; the script also stops itself on cost
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      found: ${{ steps.search.outputs.found }}
+      commit: ${{ steps.search.outputs.commit }}
+
+    steps:
+      - name: 📥 Checkout dev
+        uses: actions/checkout@v6
+        with:
+          ref: dev
+          persist-credentials: false
+
+      - name: 🚦 Decide whether to search
+        id: ready
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::notice::ANTHROPIC_API_KEY is not set, so there was no search."
+            exit 0
+          fi
+          gh pr list --state all --limit 200 --search "\"$TITLE\" in:title author:app/github-actions" \
+            --json state,title,body > "$RUNNER_TEMP/prs.json"
+          open=$(jq --arg t "$TITLE" '[.[] | select(.state == "OPEN" and (.title | startswith($t)))] | length' "$RUNNER_TEMP/prs.json")
+          if [ "$open" != "0" ]; then
+            echo "::notice::An earlier pull request with new courses is still open, so there was no search."
+            exit 0
+          fi
+          jq -r '.[].body' "$RUNNER_TEMP/prs.json" > "$RUNNER_TEMP/earlier.md"
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      - name: 🐍 Setup Python
+        if: steps.ready.outputs.go == 'true'
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ vars.PYTHON_VERSION || '3.12' }}
+
+      - name: 📦 Install dependencies
+        if: steps.ready.outputs.go == 'true'
+        run: pip install 'anthropic==2.25.0' 'pyyaml>=6.0'
+
+      - name: 🔎 Search and check
+        id: search
+        if: steps.ready.outputs.go == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          mkdir out
+          python3 site/scripts/course_search.py --earlier "$RUNNER_TEMP/earlier.md" --body out/body.md
+          cat out/body.md >> "$GITHUB_STEP_SUMMARY"
+          if ! git diff --quiet -- site/community/adopters.yml; then
+            cp site/community/adopters.yml out/adopters.yml
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 📤 Hand the result to the next job
+        if: steps.search.outputs.found == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: new-courses
+          path: out/
+          retention-days: 7
+          if-no-files-found: error
+
+  propose:
+    name: '📬 Open a draft pull request'
+    needs: search
+    if: needs.search.outputs.found == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: 📥 Checkout the commit that was searched
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.search.outputs.commit }}
+
+      - name: 📥 Get the result
+        uses: actions/download-artifact@v8
+        with:
+          name: new-courses
+          path: ${{ runner.temp }}/new
+
+      - name: 📬 Open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          day=$(date -u +%F)
+          branch="automation/new-courses-$day-$GITHUB_RUN_ID"
+          cp "$RUNNER_TEMP/new/adopters.yml" site/community/adopters.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add site/community/adopters.yml
+          git commit -m "site: add courses that use the book ($day)"
+          git push origin "$branch"
+          gh pr create --draft --base dev --head "$branch" \
+            --title "$TITLE ($day)" --body-file "$RUNNER_TEMP/new/body.md"
