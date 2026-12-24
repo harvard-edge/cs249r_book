@@ -221,7 +221,7 @@ class Node(BaseModel):
     intra_node_bw: Quantity
     nics_per_node: int = 1
     psus_per_node: int = 2
-    # PSU redundancy (added 2026-09-29). psu_redundancy is M in an N+M supply: the
+    # PSU redundancy. psu_redundancy is M in an N+M supply: the
     # PSUs that may fail with the node still at full performance. The default 0 makes
     # every PSU a single point of failure (the series model's historical behavior).
     psu_redundancy: int = 0
@@ -232,7 +232,7 @@ class Node(BaseModel):
     host_cpu_cores: Optional[int] = None
     host_memory_bw: Optional[Quantity] = None
     host_storage: Optional[Any] = None
-    # Physical composition (added 2026-09-28; optional because only some node
+    # Physical composition (optional because only some node
     # datasheets publish them): NVSwitch chips on the baseboard, NVLink links
     # per accelerator, chassis mass, and height in rack units.
     nvswitch_count: Optional[int] = None
@@ -327,7 +327,7 @@ class RackProfile(BaseModel):
     node: Node
     nodes_per_rack: int
     non_accelerator_power: Optional[Quantity] = None
-    # Optional breakdown of non_accelerator_power (added 2026-09-28). When all
+    # Optional breakdown of non_accelerator_power. When all
     # five are set, their sum must equal non_accelerator_power, so a table that
     # explains the aggregate cannot drift from it.
     host_power: Optional[Quantity] = None

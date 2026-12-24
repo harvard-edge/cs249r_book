@@ -63,7 +63,7 @@ class KaplanScalingLaws:
     )
     list = entries  # parity with the Registry `.list` convention
 
-    # -- Added 2026-10-15: the joint fits and the compute-efficient frontier, so
+    # -- the joint fits and the compute-efficient frontier, so
     # learning-curve and allocation figures regenerate from the published laws.
     # Values verified against arXiv:2001.08361v1. ``entries`` above keep the
     # constants printed on Figure 1 (C_min scale 2.3e8 PF-days); Table 5 states

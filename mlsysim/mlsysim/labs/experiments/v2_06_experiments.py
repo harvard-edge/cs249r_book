@@ -1,4 +1,4 @@
-"""Chapter 6 collective-communication experiments.
+"""Collective-communication experiments.
 
 The functions in this module compose MLSysIM's unit-aware communication
 physics into small, deterministic experiments.  Track constants are explicitly
@@ -641,7 +641,7 @@ def overlap_timeline(
 
 
 
-# Exact scalar teaching sequence from the chapter's error-feedback trace.
+# Exact scalar teaching sequence from the error-feedback trace.
 # This is a dimensionless worked example, not an observed gradient distribution.
 _RESIDUAL_GRADIENTS = (0.4, 0.3, 0.2, 0.4, 0.3)
 
@@ -651,7 +651,7 @@ def compression_residual_trace(
 ) -> dict[str, Any]:
     """Evolve rounding-compressor state and account for every omitted update.
 
-    The chapter recurrence is e_next = g + e - round(g + e). Ties use
+    The recurrence is e_next = g + e - round(g + e). Ties use
     Python's nearest-even rule. The finite sequence repeats for longer horizons.
     Resetting residual state is a deliberate failure intervention, not a claim
     about optimizer convergence. Discarded state remains visible in accounting.

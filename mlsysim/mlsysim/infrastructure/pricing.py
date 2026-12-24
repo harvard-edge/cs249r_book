@@ -50,7 +50,7 @@ class Cloud(Registry):
         rate=0.50 * USD / hour,
         metadata=_CLOUD,
     )
-    # Model serving on one machine (added 2026-10-20): the CPU and T4 instances
+    # Model serving on one machine: the CPU and T4 instances
     # of a cost-per-image comparison against an H100 at GpuTrainingPerHour.
     CpuInstanceC5XlargePerHour = PricePoint(
         name="c5.xlarge CPU instance",
@@ -72,7 +72,7 @@ class Cloud(Registry):
         rate=4.0 * USD / hour,
         metadata=_CLOUD,
     )
-    # --- Added 2026-09-28: discount fractions off on-demand (dimensionless) ---
+    # --- Discount fractions off on-demand (dimensionless) ---
     SpotDiscountLow = PricePoint(name="Spot/preemptible discount (low)", rate=0.60, metadata=_DISCOUNTS)
     SpotDiscountHigh = PricePoint(name="Spot/preemptible discount (high)", rate=0.90, metadata=_DISCOUNTS)
     ReservedDiscountLow = PricePoint(name="Reserved/committed-use discount (low)", rate=0.40, metadata=_DISCOUNTS)
@@ -126,7 +126,6 @@ class Storage(Registry):
         rate=15 * USD / GB,
         metadata=_STORAGE,
     )
-    # --- Added 2026-09-28 ---
     HbmLowPerGb = PricePoint(
         name="HBM capital cost per GB (low reference)",
         rate=10 * USD / GB,
@@ -189,14 +188,14 @@ class Fleet(Registry):
 
 
 class Network(Registry):
-    """Network link-media unit prices (added 2026-09-28)."""
+    """Network link-media unit prices."""
     DacCableUsd = PricePoint(name="Direct-attach copper cable (per cable)", rate=50 * USD, metadata=_NETWORK)
     AocCableUsd = PricePoint(name="Active optical cable (per cable)", rate=500 * USD, metadata=_NETWORK)
     OpticsPerLinkUsd = PricePoint(name="Optical link (per link)", rate=500 * USD, metadata=_NETWORK)
 
 
 class Labor(Registry):
-    """Engineering labor rates (added 2026-09-28)."""
+    """Engineering labor rates."""
     MlEngineerLoadedHourly = PricePoint(name="ML engineer (fully loaded, per hour)", rate=150 * USD / hour, metadata=_LABOR)
 
 
@@ -237,7 +236,7 @@ class Capital(Registry):
         rate=30_000 * USD,
         metadata=_H100_PRICES,
     )
-    # --- Added 2026-09-28: amortization lifetimes (years, dimensionless) ---
+    # --- Amortization lifetimes (years, dimensionless) ---
     AcceleratorServiceLifeYears = PricePoint(
         name="Accelerator service life for amortization (years)",
         rate=3,

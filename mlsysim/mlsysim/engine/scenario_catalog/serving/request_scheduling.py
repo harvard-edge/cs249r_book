@@ -13,7 +13,7 @@ from ... import scenario_types as _st
 from ...serving_profile import resnet50_h100_profile as _resnet50_h100_profile
 
 
-# --- Model serving on one machine (added 2026-10-20) ----------------------
+# --- Model serving on one machine ---
 # The reference service is ResNet-50 in eager FP16 on one H100, from the
 # shared profile (engine.serving_profile): a fixed cost per pass plus device
 # work per image. Host phases, traffic, budgets, and prices are stated.

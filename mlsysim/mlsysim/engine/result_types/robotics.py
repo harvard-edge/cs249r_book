@@ -115,7 +115,7 @@ class StoppingBudgetResult(SolverResult):
     added_delay_travel: Optional[Quantity] = None  # travel at ``speed`` during a stated delay step
     delay_ceiling: Optional[Quantity] = None  # longest constant-speed delay whose stop, with the overhead, fits
     delay_spare: Optional[Quantity] = None  # delay_ceiling - delay
-    # The finished budget (added 2026-10-20): S-curve stop, tracking inset, approaching person
+    # The finished budget: S-curve stop, tracking inset, approaching person
     jerk: Optional[Quantity] = None  # jerk bound of the resident S-curve stop
     jerk_ramp_travel: Optional[Quantity] = None  # S-curve stop travel beyond v^2 / 2a
     stop_time: Optional[Quantity] = None  # duration of the S-curve stop
@@ -123,13 +123,13 @@ class StoppingBudgetResult(SolverResult):
     ramp_delay: Optional[Quantity] = None  # a / (2 j): the ramps as added delay above a^2 / j
     tracking_inset: Optional[Quantity] = None  # tracking bound subtracted from the clearance
     approach_travel: Optional[Quantity] = None  # v_h (tau + T_stop): a person closing the gap
-    # The ceiling solved by hand (added 2026-10-20): the S-curve stop alone and
+    # The ceiling solved by hand: the S-curve stop alone and
     # the terms of the quadratic root, set with a jerk bound and a clear distance.
     scurve_travel: Optional[Quantity] = None  # braking + jerk-ramp travel: the resident stop alone
     rigid_speed_ceiling: Optional[Quantity] = None  # (D_clear - overhead - inset) / delay: instantaneous braking
     ceiling_lead_time: Optional[Quantity] = None  # b = delay + a / (2 j), on the quadratic branch only
     ceiling_root: Optional[Quantity] = None  # sqrt(b^2 + 2 (D_clear - overhead - inset) / a), same branch
-    # The deceleration premise (added 2026-10-20): with a jerk bound and a clear distance,
+    # The deceleration premise: with a jerk bound and a clear distance,
     # the weakest deceleration whose S-curve stop still fits, on the trapezoidal branch.
     braking_room: Optional[Quantity] = None  # D_clear - overhead - inset - delay travel
     min_deceleration: Optional[Quantity] = None  # deceleration at which the stop fills braking_room exactly
@@ -179,8 +179,7 @@ class StoppingBudgetResult(SolverResult):
 
 
 class ShieldCoverageBillResult(SolverResult):
-    """Result from ShieldCoverageBillModel: what a shield's tested coverage buys against a hazard target
-    (added 2026-10-20). Rates are per operating hour."""
+    """Result from ShieldCoverageBillModel: what a shield's tested coverage buys against a hazard target. Rates are per operating hour."""
 
     __module__ = "mlsysim.engine.results"
 
@@ -383,7 +382,7 @@ class DriveBusResult(SolverResult):
     peak_power: Quantity
     resistor_max: Quantity
     crossing_resistance: Optional[Quantity] = (
-        None  # source resistance at which the step reaches lockout (added 2026-10-20)
+        None  # source resistance at which the step reaches lockout
     )
 
 
@@ -395,7 +394,7 @@ class ZeroFailureResult(SolverResult):
     coefficient: float  # -ln(1 - C)
     rate_upper: float
     one_in: float
-    # Exact binomial bound and the campaign a target needs (added 2026-10-20).
+    # Exact binomial bound and the campaign a target needs.
     rate_upper_exact: Optional[float] = None  # 1 - (1 - C)^(1/n)
     trials_for_target: Optional[int] = None  # ceil(ln(1 - C) / ln(1 - target))
     trials_for_target_approx: Optional[float] = None  # -ln(1 - C) / target (rule of three)
@@ -548,7 +547,7 @@ class ResponseTimeResult(SolverResult):
     blocking_limit: Quantity  # largest blocking that still meets the deadline
     wcet_claim: Optional[Quantity] = None  # declared WCET above the observed unloaded run
     execution_ceiling: Optional[Quantity] = (
-        None  # deadline - B - I: the longest execution that still meets the deadline (added 2026-10-20)
+        None  # deadline - B - I: the longest execution that still meets the deadline
     )
 
 
@@ -608,12 +607,12 @@ class LeaseBudgetResult(SolverResult):
     stall_lease_expiry: Quantity
     stall_brake_onset: Quantity
     renewal_lateness_limit: Optional[Quantity] = (
-        None  # lease - renewal period: a renewal this late lapses the lease (added 2026-10-20)
+        None  # lease - renewal period: a renewal this late lapses the lease
     )
 
 
 class SharedDramReadResult(SolverResult):
-    """Result from SharedDramReadModel: a permission tick's snapshot read behind FIFO backlogs on a shared DRAM controller (added 2026-10-20)."""
+    """Result from SharedDramReadModel: a permission tick's snapshot read behind FIFO backlogs on a shared DRAM controller."""
 
     __module__ = "mlsysim.engine.results"
 
@@ -637,7 +636,7 @@ class SharedDramReadResult(SolverResult):
 
 
 class ThermalThrottleResult(SolverResult):
-    """Result from ThermalThrottleModel: a governed clock halving a tick, and the hysteresis that holds it (added 2026-10-20)."""
+    """Result from ThermalThrottleModel: a governed clock halving a tick, and the hysteresis that holds it."""
 
     __module__ = "mlsysim.engine.results"
 

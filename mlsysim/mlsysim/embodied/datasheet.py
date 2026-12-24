@@ -1,12 +1,11 @@
-"""Machine data sheet: every input the Volume IV calculations take from the running machine.
+"""Machine data sheet: inputs for the warehouse mobile manipulator.
 
-The book's running machine is the warehouse mobile manipulator
+The reference machine is the warehouse mobile manipulator
 (``Embodied.MobileManipulator.WarehouseMobileManipulator``) at its aisle site
 (``Embodied.Scenario.WarehouseAisle``). This module aggregates the registry
-values those chapters use into one ordered sheet, each row carrying its
-evidence category in the vocabulary of the book's Reader Guide (Measured,
+values into one ordered sheet. Each row lists an evidence category (Measured,
 Derived, Datasheet, Illustrative, Chosen), the MLSysIM field that holds it, and
-a note. A small subset forms the machine card that Chapter 1 prints.
+a note. Selected rows form the machine card.
 
 This is an aggregation helper: it adds no value of its own. Every number is
 read from the registry, or computed from registry values by an existing
@@ -17,8 +16,8 @@ registry's unsourced design values restate the registry comments.
 ``tests/registry/test_machine_datasheet.py`` checks both, and checks that every scalar
 field of the machine and its site scenario appears in the sheet.
 
-Source: category vocabulary from the Volume IV Reader Guide
-(``books/vol4/frontmatter/prerequisites.qmd``, #sec-reader-numbers); values
+Source: Evidence categories (``books/vol4/frontmatter/prerequisites.qmd``,
+    #sec-reader-numbers). Registry values
 from ``embodied/registry.py``, ``actuators/registry.py``, ``sensors`` and
 ``hardware`` registries.
 """
@@ -340,7 +339,7 @@ SPECS: tuple[DataSheetSpec, ...] = (
        "Out-of-loop takeover rounded up"),
 )
 
-#: Keys of the Chapter 1 machine card, in the order the card prints them.
+#: Machine card keys in display order.
 CARD_KEYS: tuple[str, ...] = (
     "m_loaded", "v_drive", "v_aisle", "a_brake", "j_brake", "d_clear", "tau_delay",
     "t_tick", "t_lease", "t_step", "t_period", "t_intent", "f_intent",
@@ -448,11 +447,11 @@ def machine_data_sheet(scenario=None) -> list[DataSheetRow]:
 
 
 def machine_card(scenario=None) -> list[DataSheetRow]:
-    """The Chapter 1 machine card: the sheet rows students use most, in card order."""
+    """Return the selected rows in machine card order."""
     by_key = {row.key: row for row in machine_data_sheet(scenario)}
     return [by_key[k] for k in CARD_KEYS]
 
 
 def data_sheet_lookup(scenario=None) -> dict[str, DataSheetRow]:
-    """The sheet keyed by row key, for LEGO cells that print it."""
+    """Return the sheet indexed by row key."""
     return {row.key: row for row in machine_data_sheet(scenario)}

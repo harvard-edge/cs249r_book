@@ -8,7 +8,7 @@ from ....agents.registry import Agents as _Agents
 from ... import scenario_types as _st
 
 
-# --- Coordinating several agents (added 2026-10-20) -------------------------
+# --- Coordinating several agents ---
 RepairPartitionScreen = _st.PartitionScreenScenario(
     name="A repair partition with 80 percent divisible work and 0.02 overhead per added worker",
     description="Elapsed time over the serial reference for one to sixteen workers.",

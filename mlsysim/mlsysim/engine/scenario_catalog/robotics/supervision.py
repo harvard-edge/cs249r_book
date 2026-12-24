@@ -8,7 +8,7 @@ from ....embodied.registry import Embodied as _Embodied
 from ... import scenario_types as _st
 
 
-# --- Supervisory intervention on the warehouse base (added 2026-10-20) ---
+# --- Supervisory intervention on the warehouse base ---
 # Site record Embodied.Scenario.WarehouseAisle: the finished stopping budget
 # (S-curve jerk bound, tracking inset), the sourced takeover terms, the
 # dispatch-to-admission allocation, the permission tick, and the chunk lease.

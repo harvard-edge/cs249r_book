@@ -15,7 +15,7 @@ from ....core.units import DAYS_PER_MONTH as _DAYS_PER_MONTH
 from ..base.applications import DenseLLMPretrainingReference
 
 
-# --- Security and privacy of a fleet (added 2026-10-20) -----------------
+# --- Security and privacy of a fleet ---
 ResNet50ApiExtractionBudget = _st.QueryExtractionBudgetScenario(
     name="Copying a ResNet-50 image API to 90 percent fidelity under three billing regimes",
     description="5 million answers against a $5K training cost: $0.001 per query, a $50-a-month tier "

@@ -274,8 +274,7 @@ HOROWITZ_ENERGY = _lit(
 )
 # The 640 pJ 32-bit DRAM read is from the energy table of Horowitz's ISSCC 2014
 # keynote (45 nm), reproduced as Table 1 of Han et al. (2015); the ISSCC paper
-# text itself gives 1.3-2.6 nJ per 64-bit access. Split out 2026-12-17 (SSOT
-# audit L4-103/104) so the DRAM entry cites where its numbers are printed.
+# text itself gives 1.3-2.6 nJ per 64-bit access.
 HOROWITZ_ENERGY_TABLE_DRAM = _lit(
     "prov:horowitz-2014-energy-table-dram",
     "Horowitz (2014) ISSCC keynote 45 nm energy table, 32-bit DRAM read 640 pJ, as reproduced in Han et al. (2015), Learning both Weights and Connections, Table 1",
@@ -516,7 +515,7 @@ HEAVY_AMR = _est(
     verified="2026-09-18",
 )
 
-# OpenVLA on the Jetson AGX Orin (added 2026-09-28, vol4 M2 intent-model latency).
+# OpenVLA intent-model latency on the Jetson AGX Orin.
 JETSON_AI_LAB_OPENVLA_ORIN = _lit(
     "prov:jetson-ai-lab-openvla-orin",
     "Franklin, D., NVIDIA Jetson AI Lab, 'OpenVLA' tutorial (2024): OpenVLA-7B "
@@ -533,7 +532,7 @@ JETSON_AI_LAB_OPENVLA_ORIN = _lit(
     ),
 )
 
-# Volume IV running machine (added 2026-09-21, vol4 flow canon section 3.3).
+# Warehouse mobile manipulator.
 WAREHOUSE_MOBILE_MANIPULATOR = _est(
     "prov:warehouse-mobile-manipulator",
     "Representative warehouse mobile manipulator: WarehouseAMR base, Panda arm, "
@@ -639,7 +638,7 @@ ISO_TS_15066_HAND_BODY_MODEL = _ds(
     ),
 )
 
-# --- Human takeover response times (2026-09-28, M4) ---
+# --- Human takeover response times ---
 CARD_MORAN_NEWELL_MHP = _lit(
     "prov:card-moran-newell-1983-mhp",
     "Card, S. K., Moran, T. P., and Newell, A., The Psychology of Human-Computer "
@@ -1231,16 +1230,14 @@ CHINCHILLA = _lit(
     url="https://arxiv.org/abs/2203.15556",
 )
 
-# Added 2026-12-20 (pins-to-LEGO audit): Gopher's specification, read by more
-# than one chapter, moves from a plot CSV lookup into Models.Language.
+# Gopher specifications.
 RAE_GOPHER_2021 = _lit(
     "prov:rae-gopher-2021",
     "Rae et al. (2021), Scaling Language Models: Methods, Analysis & Insights from Training Gopher (Table 1: 280B parameters, 80 layers, 128 heads, key/value size 128, d_model 16,384; 300B training tokens)",
     url="https://arxiv.org/abs/2112.11446",
     verified="2026-12-20",
 )
-# Added 2026-12-20: the two-year transistor doubling cadence that several
-# chapters compare against, and the 3.4-month training-compute doubling.
+# Transistor counts double every two years and training compute every 3.4 months.
 MOORE_1975 = _lit(
     "prov:moore-1975",
     "Moore (1975), Progress in Digital Integrated Electronics, IEDM Technical Digest: revised the component-count doubling from yearly to about every two years",
@@ -1786,10 +1783,10 @@ THERMAL_CONSTANTS_ELECTROMECHANICAL = _est(
 
 
 # ---------------------------------------------------------------------------
-# Drivetrain, drive bus, and arm-joint sources (added 2026-09-28, vol4 M6).
+# Drivetrain, drive bus, and arm-joint sources.
 # ---------------------------------------------------------------------------
 
-# Pilz PNOZ s4 safety relay (added 2026-10-20).
+# Pilz PNOZ s4 safety relay.
 PILZ_PNOZ_S4 = _ds(
     "prov:pilz-pnoz-s4",
     "Pilz GmbH & Co. KG, PNOZ s4 safety relay operating manual 1001742-EN-05, Technical details, Times",
@@ -1906,8 +1903,6 @@ FRANKA_CLASS_STRAIN_WAVE_JOINT = _est(
 
 
 # ---------------------------------------------------------------------------
-# 2026-09-28 additions (vol2 registry integration). Add-only: every record
-# below is new; no existing record above was changed.
 # ---------------------------------------------------------------------------
 _V = "2026-09-28"
 
@@ -1961,7 +1956,7 @@ DUBEY_LLAMA3_2024 = _lit(
         "required only three times."
     ),
 )
-# Added 2026-10-20: model-training lecture sources (LoRA memory, the Llama 3.1
+# Model-training lecture sources (LoRA memory, the Llama 3.1
 # model card's compute table, the OPT-175B logbook).
 DOSOVITSKIY_VIT_2021 = _lit(
     "prov:dosovitskiy-vit-2021",
@@ -2287,7 +2282,7 @@ MIDSCALE_TRAINING_CARBON_SCENARIO = _est(
 
 
 # ---------------------------------------------------------------------------
-# 2026-09-29 additions (scaling-efficiency tiers, registry-items-2). Add-only.
+# Scaling-efficiency tiers.
 # ---------------------------------------------------------------------------
 SCALING_EFFICIENCY_REFERENCE_JOB_MODELED = Provenance(
     id="prov:scaling-efficiency-reference-job-modeled",
@@ -2306,7 +2301,7 @@ SCALING_EFFICIENCY_REFERENCE_JOB_MODELED = Provenance(
     verified="2026-12-10",
 )
 
-# --- Accelerator life cycle (2026-10-13) ---
+# --- Accelerator life cycle ---
 GOOGLE_SEARCH_VOLUME_2025 = _lit(
     "prov:google-search-volume-2025",
     "Srinivasan (2025), AI, personalization and the future of shopping (Google, The Keyword, 3 March 2025)",
@@ -2315,7 +2310,7 @@ GOOGLE_SEARCH_VOLUME_2025 = _lit(
     notes="'We already see more than 5 trillion searches on Google annually.' Daily figure = 5e12 / 365, a lower bound.",
 )
 
-# --- Fleet scheduling scenarios (2026-10-15) ---
+# --- Fleet scheduling scenarios ---
 # Shared scenario anchors for the orchestration and performance-engineering
 # examples, registered so every reader computes from one source instead of
 # copying the values by hand.
@@ -2375,9 +2370,9 @@ FLEET_UTILIZATION_SNAPSHOT_SCENARIO = _est(
     verified="2026-10-15",
 )
 
-# --- Incident investigation reports (added 2026-10-20) ----------------------
+# --- Incident investigation reports ---
 
-# --- Agent task horizon (added 2026-10-20) -----------------------------------
+# --- Agent task horizon ---
 METR_TIME_HORIZON_V1_1 = _lit(
     "prov:metr-time-horizon-v1-1",
     "METR, Time Horizon v1.1 benchmark results; Kwa et al. (2025), Measuring AI Ability to "
@@ -2390,17 +2385,17 @@ METR_TIME_HORIZON_V1_1 = _lit(
     ),
 )
 
-# --- Model calls and agent trajectories (added 2026-10-20) -------------------
+# --- Model calls and agent trajectories ---
 
-# --- Collective communication (added 2026-10-20) ------------------------------
+# --- Collective communication ---
 
-# --- Silent degradation evidence (added 2026-10-20) --------------------------
+# --- Silent degradation evidence ---
 
-# --- Deployment-tier field figures (added 2026-10-20) ------------------------
-# --- Spaceflight anomaly inquiries (added 2026-10-20) -----------------------
-# --- Workload-aware cluster schedulers (added 2026-10-20) --------------------
+# --- Deployment-tier field figures ---
+# --- Spaceflight anomaly inquiries ---
+# --- Workload-aware cluster schedulers ---
 
-# --- Diabetic retinopathy screening and distribution shift (added 2026-10-20) ---
+# --- Diabetic retinopathy screening and distribution shift ---
 TORCHVISION_0_28_PARAMETER_COUNTS = Provenance(
     id="prov:torchvision-0-28-parameter-counts",
     kind=ProvenanceKind.DERIVED,
@@ -2412,14 +2407,14 @@ TORCHVISION_0_28_PARAMETER_COUNTS = Provenance(
            "1000-class ImageNet heads."),
 )
 
-# --- Test-time compute results (added 2026-10-20) -----------------------------
+# --- Test-time compute results ---
 
 
-# --- Context engineering: long-context use, summaries, prefix caching (added 2026-10-20) ---
+# --- Context engineering: long-context use, summaries, prefix caching ---
 
-# --- Published vision-language-action systems (added 2026-10-20) ------------
+# --- Published vision-language-action systems ---
 
-# --- Data engineering: wake-word benchmarks, annotation times, Speech Commands (added 2026-10-20) ---
+# --- Data engineering: wake-word benchmarks, annotation times, Speech Commands ---
 SPEECH_COMMANDS_V2_CARD = _report(
     "prov:speech-commands-v002-hf-card",
     "Hugging Face dataset card google/speech_commands, config v0.02 (rev. 57ba463); Warden (2018), "
@@ -2429,7 +2424,7 @@ SPEECH_COMMANDS_V2_CARD = _report(
 )
 
 
-# --- Data delivery and drift: measured pipelines, files, and releases (added 2026-10-20) ---
+# --- Data delivery and drift: measured pipelines, files, and releases ---
 EVIDENTLY_DEFAULT_STATTESTS = Provenance(
     id="prov:evidently-default-stattests-v0-7-23",
     kind=ProvenanceKind.INDUSTRY_REPORT,
@@ -2441,7 +2436,7 @@ EVIDENTLY_DEFAULT_STATTESTS = Provenance(
           "Wasserstein distance above (drift when distance / reference sd >= 0.1).",
 )
 
-# Fleet efficiency (added 2026-10-20)
+# Fleet efficiency
 NSIGHT_TRACE_VOLUME_SCENARIO = _est(
     "prov:nsight-trace-volume-scenario",
     "Reference Nsight Systems trace volume per GPU for a short profiling window",
@@ -2450,21 +2445,21 @@ NSIGHT_TRACE_VOLUME_SCENARIO = _est(
     verified="2026-10-20",
 )
 
-# --- Retrieval from long-term memory: agents, poisoning, a tribunal record (added 2026-10-20) ---
+# --- Retrieval from long-term memory: agents, poisoning, a tribunal record ---
 
-# --- Robot demonstration data: dated systems, interventions, recorders (added 2026-10-20) ---
+# --- Robot demonstration data: dated systems, interventions, recorders ---
 
-# Agent sandboxes (added 2026-10-20)
-
-
-# --- On-device and federated learning results (added 2026-10-20) ---
-
-# --- Robot policy training: sim-to-real, parallel simulation, on-robot RL (added 2026-10-20) ---
-
-# --- Network architectures lecture and chapter (added 2026-10-20) ---
+# Agent sandboxes
 
 
-# --- ML operations at scale: platforms, data validation, outages, SLO alerting (added 2026-10-20) ---
+# --- On-device and federated learning results ---
+
+# --- Robot policy training: sim-to-real, parallel simulation, on-robot RL ---
+
+# --- Network architectures ---
+
+
+# --- ML operations at scale: platforms, data validation, outages, SLO alerting ---
 GOOGLE_SRE_SLO_ALERTING = Provenance(
     id="prov:google-sre-workbook-slo-alerting",
     kind=ProvenanceKind.INDUSTRY_REPORT,
@@ -2475,7 +2470,7 @@ GOOGLE_SRE_SLO_ALERTING = Provenance(
            "or 6 over 6 hours (5 percent); open a ticket on burn rate 1 over 3 days (10 percent)."),
 )
 
-# --- Network architectures, part 2: attention, decode, recommenders (added 2026-10-20) ---
+# --- Network architectures, part 2: attention, decode, recommenders ---
 CRITEO_KAGGLE_DATASET = _lit(
     "prov:criteo-kaggle-2014",
     "Criteo Display Advertising Challenge dataset (Kaggle, 2014), as used by Naumov et al. (2019), DLRM",
@@ -2484,17 +2479,17 @@ CRITEO_KAGGLE_DATASET = _lit(
     notes="Each example has 13 integer (dense) features and 26 categorical features.",
 )
 
-# ML compilers and fused kernels (added 2026-10-20)
+# ML compilers and fused kernels
 
-# Attacks on and defenses of learned systems (added 2026-10-20).
+# Attacks on and defenses of learned systems.
 
-# --- Robustness studies: physical attacks, FGSM, calibration, jailbreaks, backdoors (added 2026-10-20) ---
+# --- Robustness studies: physical attacks, FGSM, calibration, jailbreaks, backdoors ---
 # Values transcribed from the cited tables as the Robust AI lecture quotes them.
 
 
-# --- Closed-loop evaluation sources (added 2026-10-20) ---
+# --- Closed-loop evaluation sources ---
 
-# --- Sensor perception sources (added 2026-10-20) ---------------------------
+# --- Sensor perception sources ---
 KITTI_GEIGER_2013 = _lit(
     "prov:kitti-geiger-2013",
     "Geiger, Lenz, Stiller, and Urtasun, Vision meets Robotics: The KITTI Dataset, "
@@ -2506,7 +2501,7 @@ KITTI_GEIGER_2013 = _lit(
 )
 
 
-# --- Responsible AI sources (added 2026-10-20) -------------------------------
+# --- Responsible AI sources ---
 
 
 
@@ -2519,26 +2514,26 @@ KITTI_GEIGER_2013 = _lit(
 
 
 
-# --- Failure-recovery sources (added 2026-10-20) ----------------------------
+# --- Failure-recovery sources ---
 
 
 
 
 
 
-# --- Coordinating several agents (added 2026-10-20) ---
+# --- Coordinating several agents ---
 
 
 
-# --- Robot odometry, mapping, and tracking results (added 2026-10-20) ---
+# --- Robot odometry, mapping, and tracking results ---
 
 
 
-# --- Grounded intent sources (added 2026-10-20) ------------------------------
+# --- Grounded intent sources ---
 
-# --- Data selection: pruning, deduplication, echoing, and labels (added 2026-10-20) ---
+# --- Data selection: pruning, deduplication, echoing, and labels ---
 
-# --- Training footprints and lifecycle carbon (added 2026-10-20) -------------
+# --- Training footprints and lifecycle carbon ---
 LLAMA31_MODEL_CARD_EMISSIONS = _ds(
     "prov:llama31-model-card-emissions",
     "Meta, Llama 3.1 model card (meta-llama/llama-models, models/llama3_1/MODEL_CARD.md), "
@@ -2550,7 +2545,7 @@ LLAMA31_MODEL_CARD_EMISSIONS = _ds(
 )
 
 
-# --- Safety enforcement sources (added 2026-10-20) ---
+# --- Safety enforcement sources ---
 SICK_NANOSCAN3_CORE = _ds(
     "prov:sick-nanoscan3-nans3-caaz30aa1",
     "SICK nanoScan3 Core safety laser scanner, NANS3-CAAZ30AA1, product data sheet (2024-12-17)",
@@ -2564,12 +2559,12 @@ SICK_NANOSCAN3_CORE = _ds(
     ),
 )
 
-# --- Agent evaluation results (added 2026-10-20) --------------------------------
+# --- Agent evaluation results ---
 
 
 
 
-# Fitting a training step on one accelerator (added 2026-10-20)
+# Fitting a training step on one accelerator
 ACCELERATOR_ONCHIP_SRAM_RANGE = _est(
     "prov:accelerator-onchip-sram-range",
     "Modern datacenter GPU on-chip SRAM capacity and bandwidth envelope (NVIDIA H100 Architecture Whitepaper; Dao et al., 2022)",
@@ -2579,9 +2574,9 @@ ACCELERATOR_ONCHIP_SRAM_RANGE = _est(
     verified="2026-10-20",
 )
 
-# --- Model compression results (Literature.CompressionResults, added 2026-10-20) ---
+# --- Model compression results (Literature.CompressionResults) ---
 
-# --- Hardware acceleration: TPU energy update and H100 latency measurements (added 2026-10-20) ---
+# --- Hardware acceleration: TPU energy update and H100 latency measurements ---
 JOUPPI_TPUV4I_ISCA_2021 = _lit(
     "prov:jouppi-tpuv4i-isca-2021",
     "Jouppi et al. (2021), Ten Lessons From Three Generations Shaped Google's TPUv4i, ISCA 2021",
@@ -2591,33 +2586,33 @@ JOUPPI_TPUV4I_ISCA_2021 = _lit(
            "memory per 64-bit access, DDR3/4 DRAM (I/O only) 1,300 pJ at both nodes."),
 )
 
-# --- Shared-hardware interference and placement evidence (added 2026-10-20) --
+# --- Shared-hardware interference and placement evidence ---
 # Values as read from each source at the location named in the notes; the
 # section and figure locations follow the citations already carried by the
 # course material that quotes them.
 
-# --- Mapping a computation onto an accelerator (added 2026-10-20) ---
+# --- Mapping a computation onto an accelerator ---
 
-# --- Quantization (added 2026-10-20) ---
+# --- Quantization ---
 
-# --- Supervisory intervention: takeover studies, regulations, embedded crypto (added 2026-10-20) ---
+# --- Supervisory intervention: takeover studies, regulations, embedded crypto ---
 
-# --- Fault injection and attacks on robot proposers (added 2026-10-20) ---
+# --- Fault injection and attacks on robot proposers ---
 
-# --- Model serving on one machine (added 2026-10-20) --------------------------
+# --- Model serving on one machine ---
 
-# --- Reinforcement learning from verifiable rewards (added 2026-10-20) ---
+# --- Reinforcement learning from verifiable rewards ---
 
 
-# --- Responsible physical AI: penalties, per-group detection (added 2026-10-20) ---
+# --- Responsible physical AI: penalties, per-group detection ---
 
-# --- ML operations, part 1: Zillow Offers, ML outages, change-driven outages (added 2026-10-20) ---
+# --- ML operations, part 1: Zillow Offers, ML outages, change-driven outages ---
 
-# --- Benchmarking, deciding from measurements (added 2026-10-20) ---
+# --- Benchmarking, deciding from measurements ---
 
-# --- Serving a stream of tokens (added 2026-10-20) ----------------------------
+# --- Serving a stream of tokens ---
 
-# --- Engineering Physical AI: premises no sensor reports (added 2026-10-20) ---
+# --- Engineering Physical AI: premises no sensor reports ---
 SICK_DETEC4_SET_30_450 = _ds(
     "prov:sick-detec4-set-30-450",
     "SICK AG, deTec4 Set 30/450 safety light curtain, product data sheet (part no. 1103376, 2024-11-26)",
@@ -2632,17 +2627,17 @@ SICK_DETEC4_SET_30_450 = _ds(
 
 
 
-# --- ML operations, part 2: monitoring, alerting, retraining (added 2026-10-20) ---
+# --- ML operations, part 2: monitoring, alerting, retraining ---
 
-# --- Responsible engineering: carbon accounting and duties (added 2026-10-20) ---
+# --- Responsible engineering: carbon accounting and duties ---
 
-# --- Course-overview anchors: BLOOM's published run files, Alps, ChatGPT traffic (added 2026-10-20) ---
+# --- Course-overview anchors: BLOOM's published run files, Alps, ChatGPT traffic ---
 
-# --- SWE-bench Verified: task count and the public leaderboard (added 2026-10-20) ---
+# --- SWE-bench Verified: task count and the public leaderboard ---
 
-# --- Course-overview anchors: robot fleets and one mobile manipulator's datasheets (added 2026-10-20) ---
+# --- Course-overview anchors: robot fleets and one mobile manipulator's datasheets ---
 
-# --- Course-overview anchors: chat traffic, tokens per word, a restarted reactor (added 2026-10-20) ---
+# --- Course-overview anchors: chat traffic, tokens per word, a restarted reactor ---
 CHATGPT_DAILY_PROMPTS_2025 = _report(
     "prov:openai-axios-chatgpt-prompts-2025",
     "OpenAI to Axios (2025), ChatGPT users send 2.5 billion prompts a day, reported by TechCrunch, 21 July 2025",

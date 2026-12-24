@@ -12,7 +12,7 @@ from ... import scenario_types as _st
 from ....core.units import COLOR_DEPTH_8BIT as _COLOR_DEPTH_8BIT
 
 
-# --- Single-machine iron law, Amdahl, and silent degradation (added 2026-10-20) ---
+# --- Single-machine iron law, Amdahl, and silent degradation ---
 ImageNetInputSpace = _st.InputSpaceScenario(
     name="Every possible ImageNet-sized input",
     description="224 x 224 RGB images at 8 bits per channel, against the 50,000 validation images.",

@@ -1,4 +1,4 @@
-"""Chapter 6 architecture experiments grounded in operation and state counts.
+"""Architecture experiments grounded in operation and state counts.
 
 The fixtures in this module compare architecture families on a matched task within
 each teaching track.  Physical results are analytical scenario calculations.
@@ -1106,7 +1106,7 @@ def embedding_lookup_reference(*, vocabulary_size: int = 1024, vector_width: int
 __all__ += ["attention_state_comparison", "language_phase_reference", "embedding_lookup_reference"]
 
 
-# Exact reference cases for the chapter's distinction between invariance and
+# Exact reference cases for the distinction between invariance and
 # retaining position. They are constructed logical counterexamples, not samples
 # from a training distribution or observations of trained architectures.
 STRUCTURE_CASES = (

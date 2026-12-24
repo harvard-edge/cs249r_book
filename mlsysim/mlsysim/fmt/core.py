@@ -130,8 +130,7 @@ def _check_fmt_precision(val, precision, result):
         return
 
     # Mode 1 — vanishing value: the rounded display is exactly zero while the
-    # input is not. This is the original MarkdownStr-era bug class (0.001
-    # rendered as "0"), and it fires at ANY precision.
+    # input is not. At any precision, a nonzero input such as 0.001 can round to "0".
     if numeric_result == 0.0 and abs(val) > 1e-12:
         raise ValueError(
             f"Formatting Precision Error: Value {val} was formatted as '{result}' "
@@ -386,11 +385,10 @@ _UNIT_LABEL_NORMALIZATION = {
 
 
 def _normalize_unit_label(label: str) -> str:
-    """Map a pint compact unit label onto the book's canonical display label.
+    """Map a pint compact unit label onto the canonical display label.
 
     Single source of truth shared by ``fmt_unit`` and ``fmt_qty``'s suffix
-    builder (2026-06: fmt_unit previously carried a divergent local map that
-    missed EFLOPs/s, KFLOPs/s, and bare work units such as TFLOPs).
+    builder, including EFLOPs/s, KFLOPs/s, and work units such as TFLOPs.
     """
     return _UNIT_LABEL_NORMALIZATION.get(label, label.replace("µs", "μs"))
 
@@ -554,8 +552,7 @@ def fmt(
     Format a Pint Quantity (or plain number) for narrative text.
     Returns a MarkdownStr so Quarto inserts the value verbatim (no escape).
 
-    The prefix and suffix arguments collapse the old MarkdownStr(f"...")
-    escape-hatch idiom into a single canonical helper. Common uses:
+    The prefix and suffix arguments surround the formatted value. Common uses:
 
         fmt(value, precision=0, approx=True)       # "~1,000"
         fmt(value, precision=0, lower_bound=True)  # "> 1,000"
@@ -682,13 +679,10 @@ def fmt_word(value, *, capitalize=False, ordinal=False):
     """
     Spell a small whole number as a word for narrative text ("five months").
 
-    House style spells counts under ten, so prose that states a computed count
-    in words reads it from here instead of a per-chapter lookup table (added
-    2026-12-20, when prose pins became LEGO values). Covers zero to twenty.
+    Spell counts from zero through twenty. House style spells counts under ten.
 
     ``ordinal=True`` spells the ordinal ("eighth"), for ranks and for the
-    denominator of a spelled fraction ("one-eighth"). Added 2026-12-20 so
-    chapters stop splicing letters onto the cardinal or keeping lookup tables.
+    denominator of a spelled fraction ("one-eighth").
 
     Safety: the value must already be whole (within 1e-9); a fractional value
     raises instead of rounding, so the caller rounds on purpose and says so.
@@ -729,8 +723,7 @@ def fmt_usd(
     ``fmt_usd(...)`` and the escaping, the optional ``~`` approximation marker,
     and integer rounding are all handled here.
 
-    The literal string ``USD`` is never emitted; the currency code is defined
-    once in ``vol1/frontmatter/_notation_body.qmd``.
+    The literal string ``USD`` is never emitted.
 
         fmt_usd(15000)                       # "\\$15,000"
         fmt_usd(c_total, approx=True,
@@ -764,7 +757,7 @@ def fmt_usd(
             Currently only ``"*"`` is allowlisted; this is for data-source
             markers, not units or scale glyphs.
         suffix: Legacy escape hatch while the corpus is being migrated. New
-            QMD code should use ``scale=`` and/or ``per=`` instead.
+            Callers should use ``scale=`` and/or ``per=`` instead.
     """
     amount = _numeric_magnitude(_usd_amount_magnitude(amount, per))
 

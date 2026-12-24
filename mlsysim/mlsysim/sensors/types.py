@@ -74,7 +74,7 @@ class LiDARSensor(Sensor):
     time_sync_accuracy: Optional[Quantity] = None    # PTP / gPTP / PPS error bound
     internal_clock_drift: Optional[Quantity] = None  # free-running clock drift (ppm)
     laser_wavelength: Optional[Quantity] = None      # emitter wavelength (nm)
-    # Added 2026-10-20: bias on retroreflective targets, which datasheets state
+    # Bias on retroreflective targets, which datasheets state
     # separately, and the vertical field of view.
     range_accuracy_retroreflective: Optional[Quantity] = None  # mean range bias, retroreflectors
     vertical_fov: Optional[Quantity] = None          # full vertical field of view
@@ -195,7 +195,7 @@ class SafetyLaserScanner(Sensor):
     iec61496_type: str                 # e.g. "Type 3"
     performance_level: str             # ISO 13849-1, e.g. "PL d, Category 3"
     configuration: str                 # mode and object size the stored values describe
-    # Added 2026-10-20: the slower standard-mode response at the same scan count,
+    # The slower standard-mode response at the same scan count,
     # for scanners whose datasheet states two modes (None where it states one).
     response_time_standard_mode: Optional[Quantity] = None
 
@@ -221,7 +221,7 @@ class SafetyLaserScanner(Sensor):
 
 
 class SafetyLightCurtain(Sensor):
-    """Certified safety light curtain (an AOPD type-tested under IEC 61496-2), added 2026-10-20.
+    """Certified safety light curtain (an AOPD type-tested under IEC 61496-2).
 
     Like a safety scanner, its output reports only that a beam is interrupted.
     The response time is its contribution to the certified stopping chain, and

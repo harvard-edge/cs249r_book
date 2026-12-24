@@ -15,7 +15,7 @@ from ... import scenario_types as _st
 from ..base.applications import DenseLLMPretrainingReference
 
 
-# --- Collective communication (added 2026-10-20) ------------------------
+# --- Collective communication ---
 CriticalSizeByInterconnect = _st.AlphaBetaScenario(
     name="Critical message size n* = alpha beta on five interconnects",
     description="Effective collective-launch alpha at the midpoint of each registered range (NDR at its "

@@ -137,7 +137,7 @@ class EmbodiedPlatform(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Composite machine and site scenario (added 2026-09-21, add-only).
+# Composite machine and site scenario.
 # A mobile manipulator is two platforms, so EmbodiedPlatform is not extended.
 # ---------------------------------------------------------------------------
 
@@ -201,7 +201,7 @@ class MobileManipulatorPlatform(BaseModel):
     permission_rail_load: Quantity          # W, total load on the permission-path rail
     spring_brake_engage_min: Quantity       # ms, spring-brake engage time after coil decay (fast end)
     spring_brake_engage_max: Quantity       # ms, spring-brake engage time after coil decay (slow end)
-    # Braking drivetrain (2026-09-28, M6). The two driven wheels are direct-drive
+    # Braking drivetrain. The two driven wheels are direct-drive
     # hub motors; casters carry the rest of the weight. Geometry fields that no
     # source supplies stay None ("needs source") rather than being estimated.
     drive_unit: Optional[WheelHubMotor] = None
@@ -210,7 +210,7 @@ class MobileManipulatorPlatform(BaseModel):
     drive_wheel_load_share: Optional[float] = None      # needs source: weight fraction on driven wheels
     cg_height: Optional[Quantity] = None                # needs source: loaded CoG height
     tip_arm_stowed: Optional[Quantity] = None           # needs source: CoG to leading support, arm stowed
-    # 48 V drive bus (2026-09-28, M6): battery pack, source path, the 48-to-24 V
+    # 48 V drive bus: battery pack, source path, the 48-to-24 V
     # converter's undervoltage lockout, and the regenerative clamp and switch rating.
     drive_bus_full_charge: Optional[Quantity] = None    # V
     drive_bus_nominal: Optional[Quantity] = None        # V
@@ -268,7 +268,7 @@ class MobileManipulatorPlatform(BaseModel):
 
     @model_validator(mode="after")
     def _drive_bus_ordering(self):
-        # 2026-09-28 (M6): the clamp must sit above full charge (or it fires while
+        # The clamp must sit above full charge (or it fires while
         # charging), below the converter's continuous input maximum, and the
         # switches need at least 1.5x derating over the clamp.
         vals = (self.drive_bus_battery_low, self.drive_bus_nominal, self.drive_bus_full_charge,
@@ -375,7 +375,7 @@ class MobileManipulatorPlatform(BaseModel):
 
     @model_validator(mode="after")
     def _intent_rate_fits_latency(self):
-        # 2026-09-28 (M2): the stated intent rate must be achievable. One
+        # The stated intent rate must be achievable. One
         # evaluation per period, not pipelined, so the period must cover the
         # computed latency; a 5 Hz / 160 ms stipulation had priced only the
         # decode weight sweep.
@@ -389,7 +389,7 @@ class MobileManipulatorPlatform(BaseModel):
 
     @model_validator(mode="after")
     def _chunk_renewal_on_setpoint_grid(self):
-        # 2026-09-28 (M5): the chunk policy renews on a whole number of setpoint
+        # The chunk policy renews on a whole number of setpoint
         # steps, finishes within its renewal period, and supplies enough
         # setpoints to bridge one renewal (calc_chunk_renewal_schedule raises
         # otherwise). A 50 ms renewal over 20 ms steps (2.5 steps) broke the
@@ -824,7 +824,7 @@ class EmbodiedSiteScenario(BaseModel):
     t_isp: Quantity
     t_backbone: Quantity
     t_ipc: Quantity
-    # Added 2026-10-20: the base's yaw rate turning into the aisle, and the bound
+    # The base's yaw rate turning into the aisle, and the bound
     # on converting a capture time into the safety MCU's clock.
     yaw_rate_turn: Quantity
     clock_conversion_bound: Quantity
@@ -868,9 +868,9 @@ class EmbodiedSiteScenario(BaseModel):
     k_contact_human: Quantity             # ISO/TS 15066 Annex A hand effective spring constant
     m_contact_human: Quantity             # ISO/TS 15066 Annex A hand effective mass
     f_contact_criterion: Quantity
-    # coworker handover and remote takeover (shared by more than one chapter)
+    # coworker handover and remote takeover
     v_handover: Quantity
-    # Remote-takeover response terms (2026-09-28, M4). Human terms are sourced;
+    # Remote-takeover response terms. Human terms are sourced;
     # the totals t_takeover_in_loop / t_takeover_out_of_loop are properties.
     t_human_perceptual: Quantity          # Model Human Processor, nominal
     t_human_perceptual_slow: Quantity     # Model Human Processor, slow bound
@@ -1444,7 +1444,7 @@ class EmbodiedSiteScenario(BaseModel):
                 + self.t_chunk_deserialize + self.t_plan_validate + self.t_plan_activate
                 + self.t_tick).to(ureg.millisecond)
 
-    # ── The capture-to-brake-onset event ledger (2026-09-29) ─────────────────
+    # ── The capture-to-brake-onset event ledger ─────────────────
     # Four events (capture, dispatch, admission, brake onset) bound three
     # intervals. One interval, one owner: perception_age (capture to dispatch),
     # t_dispatch_to_admission (dispatch to admission), and

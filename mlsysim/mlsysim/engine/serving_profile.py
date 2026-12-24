@@ -1,9 +1,8 @@
 """Forward-pass time of a CNN served by different engines, from the iron law's additive terms.
 
 One function, ``resnet50_h100_profile``, is the single source for the ResNet-50
-serving profile on the reference H100. Every chapter that quotes a ResNet-50
-H100 inference latency, throughput, or engine/precision comparison calls it, so
-the numbers cannot drift between chapters.
+serving profile on the reference H100, including inference latency, throughput,
+and engine and precision comparisons.
 
 Model (per forward pass of ``batch`` images):
 
@@ -14,8 +13,7 @@ Model (per forward pass of ``batch`` images):
 
 Per-image FP16/TF32 device time uses the sustained fraction of peak implied by
 the registry's ResNet-50 training rate on an A100
-(``Benchmarks.ResNet50A100TrainThroughput``, the anchor the data engineering and
-training chapters share). Per-image INT8 time is the MLPerf Inference v5.0
+(``Benchmarks.ResNet50A100TrainThroughput``). Per-image INT8 time is the MLPerf Inference v5.0
 measured Offline rate per H100. Kernel counts and the per-kernel floor are
 stated scenario assumptions.
 """
@@ -32,8 +30,7 @@ millisecond = ureg.millisecond
 microsecond = ureg.microsecond
 flop = ureg.flop
 
-# Shared anchor (2026-10-13: was a hand-typed 3000 that disagreed with the
-# registry's 3,200 (NVIDIA-measured); the chapters now all read the registry).
+# The registry supplies NVIDIA's measured throughput of 3,200.
 A100_SUSTAINED_TRAIN_IMG_S = float(Benchmarks.ResNet50A100TrainThroughput)
 
 # Scenario assumptions (stated, not measured)

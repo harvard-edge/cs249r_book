@@ -89,7 +89,7 @@ class Workload(BaseModel):
     to project its architectural definition down into a `ComputationGraph`.
 
     ``inference_flops`` semantics — the unit of work DIFFERS BY MODEL FAMILY
-    (documented 2026-06-06; the field is dimensioned only as ``flop``, so the
+    (the field is dimensioned only as ``flop``, so the
     family convention is the contract):
 
     - Autoregressive LMs (``TransformerWorkload`` decoder-only,
@@ -124,8 +124,7 @@ class Workload(BaseModel):
     training_dataset_size: Optional[Quantity] = None
     parameter_range_min: Optional[Quantity] = None
     parameter_range_max: Optional[Quantity] = None
-    # Calendar year of first publication or release (added 2026-10-12 for
-    # growth-trend figures that plot a model against time).
+    # Calendar year of first publication or release for growth trends.
     release_year: Optional[int] = None
 
     @field_validator("parameters", "embedding_entries", "parameter_range_min", "parameter_range_max", mode="after")
@@ -431,7 +430,7 @@ class TransformerWorkload(Workload):
     hidden_dim: Optional[int] = Field(default=None, ge=1)
     heads: Optional[int] = Field(default=None, ge=1)
     kv_heads: Optional[int] = Field(default=None, ge=1)
-    # Attention head width when it is not hidden_dim // heads (added 2026-10-20):
+    # Attention head width when it is not hidden_dim // heads:
     # PaLM uses heads of 256 with d_model 18,432 and 48 heads (Chowdhery et al.
     # 2022, Table 1). None keeps the hidden_dim // heads convention.
     head_dim: Optional[int] = Field(default=None, ge=1)
@@ -453,7 +452,7 @@ class TransformerWorkload(Workload):
     # Number of tokens represented by inference_flops: 1 for a decoder token,
     # a reference length for a sequence, or None for an unspecified sequence.
     inference_flops_tokens: Optional[int] = Field(default=1, ge=1)
-    # Architecture facts from the model card / paper (added 2026-09-28).
+    # Architecture facts from the model card / paper.
     # ``context_length`` is the pre-training / supported context window in
     # tokens; ``vocab_size`` is the tokenizer vocabulary. Both are optional
     # because not every source states them.
@@ -503,9 +502,7 @@ class TransformerWorkload(Workload):
 
         When an entry states a reference accelerator count, a reference
         duration, and an accelerator-day total, the product of the first two
-        must match the third within 1%. Added 2026-09-29 after GPT-4 stored
-        25,000 accelerators x 90 days beside a 2.5M accelerator-day anchor,
-        a 10% self-contradiction.
+        must match the third within 1%.
         """
         gpu_days = self.training_gpu_days
         accel = self.training_accelerators_ref
@@ -1354,7 +1351,7 @@ class CNNWorkload(Workload):
     parameters: Quantity
     inference_flops: Quantity
     layers: Optional[int] = None
-    # Optional (added 2026-10-20): the channel-width multiplier of a scalable
+    # Optional: the channel-width multiplier of a scalable
     # family (MobileNet's alpha), relative to the family's base network.
     width_multiplier: Optional[float] = None
     # Sum of input and per-layer output feature-map tensor elements at the

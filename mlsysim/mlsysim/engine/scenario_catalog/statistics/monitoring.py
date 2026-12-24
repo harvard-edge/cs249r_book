@@ -9,7 +9,7 @@ from ... import scenario_types as _st
 from ..reliability.release import DlrmReleaseFootprintH100, RankingServiceAccuracyDrift
 
 
-# --- ML operations, part 2: watching and acting (added 2026-10-20) -------
+# --- ML operations, part 2: watching and acting ---
 # Monitoring, alerting, and retraining on the same ranking service.
 LabeledOutcomeDriftConfirmation = _st.DriftConfirmationScenario(
     name="Confirming a 5-point drop from 95 percent accuracy with 1,000 labeled outcomes",

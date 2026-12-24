@@ -9,7 +9,7 @@ from ... import scenario_types as _st
 from ..agents.deliberation import OutputCeilingThreeAllocations, ProbeVsGeneratedExplanation
 
 
-# --- Failure recovery (added 2026-10-20) ---------------------------------
+# --- Failure recovery ---
 # The repair agent's temporary test environment and the remediation agent's
 # fleet change. Durations, token counts, and prices are teaching
 # assumptions at the hypothetical $3 and $15 per million tokens used across

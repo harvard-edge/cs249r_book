@@ -12,7 +12,7 @@ from ... import scenario_types as _st
 from ..optimization.framework import Gpt2XlFp16DecodeOnH100
 
 
-# --- Serving a stream of tokens on one machine (added 2026-10-20) ---------
+# --- Serving a stream of tokens on one machine ---
 # GPT-2 XL is the bandwidth-bound chat decoder, Llama 3 8B the case-study
 # service, and a 70B-class model (Llama 3 70B geometry) the larger model.
 Gpt2XlChatDecodeBatchesH100 = _st.KvDecodeBatchScenario(
@@ -73,7 +73,7 @@ Llama3_8BInt4ChatServiceH100 = _st.SingleAcceleratorLlmServiceScenario(
     hardware=_Hardware.Cloud.H100,
     precision="int4",
     # AWQ stores 4-bit weights and computes in FP16; the H100 has no INT4
-    # rate, so matmuls run at its FP16 rate (2026-12-20, made explicit).
+    # rate, so matmuls run at its FP16 rate.
     rate_substitution="fp16",
     kv_bytes_per_value=_BYTES_FP16,
     prompt_tokens=1000,  # scenario assumption
@@ -81,7 +81,7 @@ Llama3_8BInt4ChatServiceH100 = _st.SingleAcceleratorLlmServiceScenario(
     prefill_efficiency=0.4,  # scenario assumption: share of peak in prefill
     kv_reserve=Q_(72, "GiB"),  # scenario assumption: memory set aside for the cache
     prefill_rate=Q_(10_000, "1/second"),  # scenario assumption: isolated prefill rate, prompt tokens
-    price=Q_(4.00, "dollar/hour"),  # scenario assumption: H100 SXM5 rental, the chapter's one H100 price (was $3; 2026-11-20)
+    price=Q_(4.00, "dollar/hour"),  # scenario assumption: H100 SXM5 rental
     ttft_target=Q_(200, "ms"),  # scenario assumption
     tpot_target=Q_(20, "ms"),  # scenario assumption
 )

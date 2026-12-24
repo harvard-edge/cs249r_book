@@ -10,7 +10,7 @@ from ....core.units import COLOR_DEPTH_8BIT as _COLOR_DEPTH_8BIT
 from ....physics.statistics import calc_ks_coefficient as _calc_ks_coefficient
 
 
-# --- Robust AI: silent faults, drift tests, per-request answering, attacks (added 2026-10-20) ---
+# --- Robust AI: silent faults, drift tests, per-request answering, attacks ---
 FeatureMeanShiftTest = _st.MeanShiftTestScenario(
     name="One feature's mean moves from 0.50 to 0.55 over the last 1,000 requests",
     description="Spread 0.3; is the move noise? Standard error, z, and the two-sided p-value.",

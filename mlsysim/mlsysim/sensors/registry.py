@@ -50,7 +50,7 @@ class Cameras(Registry):
         resolution_width=1920,
         resolution_height=1080,
         frame_rate=30.0 * ureg.Hz,
-        # 2026-09-29: the color sensor (OV2740) is rolling shutter; only the
+        # The color sensor (OV2740) is rolling shutter; only the
         # stereo depth imagers (OV9282, D430 wide module) are global shutter.
         # D400 Series Datasheet rev 023 (Mar 2026), Tables 3-18 and 3-49.
         shutter_type="rolling",
@@ -73,8 +73,7 @@ class LiDARs(Registry):
         channels=64,
         scan_rate=20.0 * ureg.Hz,
         max_range=90.0 * ureg.meter,  # Rev7 datasheet, 10% reflective target (170 m at 80%)
-        # 2026-09-29: the Rev7 datasheet gives data latency < 10 ms (was 25 ms,
-        # unsupported); nominal_latency stores that upper bound.
+        # The Rev7 datasheet gives data latency < 10 ms. nominal_latency stores that upper bound.
         nominal_latency=10.0 * ureg.millisecond,
         range_precision_min=5.0 * ureg.millimeter,
         range_precision_max=30.0 * ureg.millimeter,
@@ -93,7 +92,7 @@ class LiDARs(Registry):
     )
 
 
-    # Added 2026-10-20: the lidar of the KITTI recording platform, as that
+    # The lidar of the KITTI recording platform, as that
     # platform's paper states it (KITTI ran it at 10 Hz).
     Velodyne_HDL_64E = LiDARSensor(
         name="Velodyne HDL-64E",
@@ -143,7 +142,7 @@ class SafetyScanners(Registry):
         iec61496_type="Type 3",
         performance_level="PL d, Category 3",
         configuration="High-speed mode, 70/150 mm objects, 2 scans",
-        response_time_standard_mode=160.0 * ureg.millisecond,  # standard mode, 2 scans (added 2026-10-20)
+        response_time_standard_mode=160.0 * ureg.millisecond,  # standard mode, 2 scans
         metadata=Metadata(
             provenance=pc.KEYENCE_SZ_V32,
             description="Keyence SZ-V32 Type 3 / PL d optical safety laser scanner (5.7 m protection zone).",
@@ -166,7 +165,7 @@ class SafetyScanners(Registry):
 
 
 class SafetyLightCurtains(Registry):
-    """Certified safety light curtains (IEC 61496-2 AOPD), added 2026-10-20."""
+    """Certified safety light curtains (IEC 61496-2 AOPD)."""
 
     SICK_deTec4_Set_30_450 = SafetyLightCurtain(
         name="SICK deTec4 Set 30/450",

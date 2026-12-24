@@ -9,7 +9,7 @@ from ... import scenario_types as _st
 from ..robotics.demonstrations import LatchDemonstrationCampaign, LatchScenarioTable
 
 
-# --- Closed-loop evaluation: the latch campaign, sequential tests, exposure (added 2026-10-20) ---
+# --- Closed-loop evaluation: the latch campaign, sequential tests, exposure ---
 LatchEvaluationCampaign = _st.ClosedLoopCampaignScenario(
     name="Twenty clean closed-loop runs of the latch policy at the cage door, an illustrative campaign",
     description="The nominal-plate cell at the guarded approach, base stopped; the zero-failure bound, "

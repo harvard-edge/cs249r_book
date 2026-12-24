@@ -9,7 +9,7 @@ from ... import scenario_types as _st
 from ..robotics.policy_training import LatchContactDeadlines
 
 
-# --- Grounded intent: the intent lease and its gates (added 2026-10-20) ---
+# --- Grounded intent: the intent lease and its gates ---
 ConveyorMugIntentCadence = _st.IntentCadenceScenario(
     name="The conveyor mug proposed by the warehouse machine's intent model",
     description="Untracked and tracked evidence horizons against the intent model's inference and "

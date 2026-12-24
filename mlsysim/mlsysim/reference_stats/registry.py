@@ -47,13 +47,13 @@ class Workloads(Registry):
     GmailEmailsPerDay = sourced(
         121e9, pc.REFERENCE_WORKLOAD_SCALE,
         name="Gmail emails per day", description="Approximate daily Gmail volume.")
-    # 2026-10-13: was 8.5e9, a third-party web-counter estimate; now Google's own
+    # Google's own
     # disclosure of more than 5 trillion searches a year, divided by 365.
     GoogleSearchesPerDay = sourced(
         13.7e9, pc.GOOGLE_SEARCH_VOLUME_2025,  # 5e12 / 365, rounded
         name="Google searches per day",
         description="Lower bound from Google's disclosure of more than 5 trillion searches a year (2025).")
-    ChatGptPromptsPerDay = sourced(  # added 2026-10-20
+    ChatGptPromptsPerDay = sourced(
         2.5e9, pc.CHATGPT_DAILY_PROMPTS_2025,
         name="ChatGPT prompts per day",
         description="Prompts ChatGPT receives from users worldwide each day, July 2025 (OpenAI to Axios).")
@@ -66,7 +66,7 @@ class Workloads(Registry):
 
 
 class TextTokenization(Registry):
-    """Rules of thumb that convert tokens to words of English text (added 2026-10-20)."""
+    """Rules of thumb that convert tokens to words of English text."""
 
     WordsPerToken = sourced(
         0.75, pc.OPENAI_TOKENIZER_GUIDE,
@@ -142,8 +142,7 @@ class EnergyAnchors(Registry):
         name="Smartphone full charge", description="Approximate energy to fully charge a smartphone battery.")
     BoilingWater = sourced_qty(
         # 4.186 J/g·K x 80 K x ~250 g ≈ 84 kJ; ~100 kJ with kettle losses. A full
-        # LITER takes ~335 kJ — the anchor is cup-sized, and the name now says so
-        # (audit fix 2026-06-06: value was right for a cup, name claimed 1 L).
+        # liter takes ~335 kJ. This estimate covers one cup.
         100_000 * _joule, pc.ENERGY_SCALE_ANCHORS,
         name="Boiling a cup (~250 mL) of water",
         description="Approximate energy to bring one cup (~250 mL) of water to a boil.")
@@ -191,7 +190,6 @@ class TrainingScaleProfiles(Registry):
         name="Scaling efficiency (8192 GPUs)",
         description="Modeled for the 175B reference job at a fixed GPT-3 batch; pipeline fill and drain account for the largest loss. Production runs with larger batches and interleaved pipelines retain more (MegaScale).",
     )
-    # Added 2026-09-28.
     LocalComputeEfficiency = sourced(
         0.45,
         pc.LOCAL_COMPUTE_EFFICIENCY_ASSUMPTION,
@@ -200,8 +198,7 @@ class TrainingScaleProfiles(Registry):
     )
 
 
-# --- Added 2026-10-15: shared fleet-scheduling scenarios. Each was hand-typed in
-# one LEGO cell and copied by hand into others; every reader now loads it here.
+# --- Shared fleet-scheduling scenarios ---
 class ForcedPreemptionProfile(Registry):
     """Forced-preemption scenario for a low-priority job on a shared fleet.
 
@@ -299,7 +296,7 @@ class FleetUtilizationSnapshot(Registry):
 
 
 class ProfilerTraceProfile(Registry):
-    """Trace volume of a short GPU profiling window (added 2026-10-20)."""
+    """Trace volume of a short GPU profiling window."""
 
     NsightTracePerGpu = sourced_qty(
         500 * ureg.MB, pc.NSIGHT_TRACE_VOLUME_SCENARIO,
@@ -324,7 +321,6 @@ class TrainingCostAnchors(Registry):
         name="GPT-4 training cost (estimate)",
         description="Commonly cited nine-figure estimate for GPT-4-class training runs.",
     )
-    # Added 2026-09-28.
     Gpt3CostEstimate = sourced_qty(
         4.6 * MILLION * USD,
         pc.GPT3_TRAINING_COST_EST,
@@ -357,7 +353,7 @@ class FleetEvolution(Registry):
 
 
 class StorageTrainingCorpus(Registry):
-    """Reusable storage-chapter running example for a 175B-model training corpus."""
+    """Reusable running example for a 175B-model training corpus."""
 
     TrainingTokens = sourced_qty(
         1.5 * TRILLION * count,
@@ -401,7 +397,6 @@ class StorageTrainingCorpus(Registry):
         name="Storage running-example checkpoint bytes per parameter",
         description="Resumable mixed-precision Adam checkpoint footprint: FP16 weights, FP32 master weights, and two FP32 moments; gradients excluded.",
     )
-    # Added 2026-09-28.
     StepTime = sourced_qty(
         200 * ureg.ms,
         pc.STORAGE_TRAINING_CORPUS_REFERENCE,
@@ -573,7 +568,7 @@ class ServingProfiles(Registry):
 class CheckpointArchetypes(Registry):
     """Reusable checkpoint-size scenario anchors for fault-tolerance examples."""
 
-    # NOTE (2026-09-28): despite its name and description, this 12 B/param value
+    # NOTE: despite its name and description, this 12 B/param value
     # is the OPTIMIZER STATE only (ZeRO's K = FP32 master + Adam m, v). A
     # resumable checkpoint is 14 B/param and full training state 16 B/param;
     # see ReferenceStats.MixedPrecisionAdam. Value and name intentionally
@@ -602,7 +597,6 @@ class CheckpointArchetypes(Registry):
         name="Medium vision-transformer checkpoint size",
         description="Representative checkpoint footprint for a medium vision transformer.",
     )
-    # Added 2026-09-28.
     TrillionParameterReference = sourced_qty(
         1 * TRILLION * param,
         pc.CHECKPOINT_ARCHETYPE_SCENARIO_ASSUMPTIONS,
@@ -647,8 +641,8 @@ assert abs(
 
 
 class RecommenderAtScaleProfile(Registry):
-    """Reference industrial recommender serving profile (DLRM-class; the book's
-    Archetype B). Workload architecture: Models.Recommendation.DLRM."""
+    """Reference industrial recommender serving profile (DLRM-class).
+    Workload architecture: Models.Recommendation.DLRM."""
 
     P99LatencySlo = sourced_qty(
         100 * ureg.ms,
@@ -816,7 +810,7 @@ class EdgeDeviceSpectrum(Registry):
         name="Flagship smartphone RAM endpoint",
         description="Upper mobile memory endpoint used for edge device-spectrum examples.",
     )
-    # Added 2026-10-20: the IoT rung of the device-class memory ladder.
+    # The IoT rung of the device-class memory ladder.
     IotDeviceRamHigh = sourced_qty(
         1 * GiB,
         pc.EDGE_DEVICE_SPECTRUM_ANCHORS,
@@ -1181,7 +1175,7 @@ class PhysicalAICompute(Registry):
 
 
 class PhysicalAINumbers(Registry):
-    """Authoritative physical AI reference numbers and operational anchors (Volume IV)."""
+    """Authoritative physical AI reference numbers and operational anchors."""
 
     Rates = PhysicalAIRates
     Kinematics = PhysicalAIKinematics
@@ -1192,7 +1186,7 @@ class PhysicalAINumbers(Registry):
 
 
 class TorchvisionParameterCounts(Registry):
-    """Exact parameter counts of three torchvision model constructors (a counted run, added 2026-10-20).
+    """Exact parameter counts of three torchvision model constructors (a counted run).
 
     ``Models.Vision`` holds these exact counts for ResNet-50, VGG-16, and MobileNetV2
     (provenance prov:torchvision-0-28-parameter-counts); the aliases below keep the run's
@@ -1211,11 +1205,11 @@ class ReferenceStats(Registry):
     """Registry namespace for non-executable real-world scenario statistics."""
 
     Workloads = Workloads
-    TextTokenization = TextTokenization  # added 2026-10-20
+    TextTokenization = TextTokenization
     AnomalyModel = AnomalyModel
     OuraSleepStudy = OuraSleepStudy
     ClinicalImaging = ClinicalImaging
-    TorchvisionParameterCounts = TorchvisionParameterCounts  # added 2026-10-20
+    TorchvisionParameterCounts = TorchvisionParameterCounts
     EnergyAnchors = EnergyAnchors
     EmissionsAnchors = EmissionsAnchors
     TrainingScaleProfiles = TrainingScaleProfiles
@@ -1224,7 +1218,7 @@ class ReferenceStats(Registry):
     ElasticResizeProfile = ElasticResizeProfile
     UtilizationTierProfile = UtilizationTierProfile
     FleetUtilizationSnapshot = FleetUtilizationSnapshot
-    ProfilerTraceProfile = ProfilerTraceProfile  # added 2026-10-20
+    ProfilerTraceProfile = ProfilerTraceProfile
     TrainingCostAnchors = TrainingCostAnchors
     FleetEvolution = FleetEvolution
     StorageTrainingCorpus = StorageTrainingCorpus

@@ -10,7 +10,7 @@ from ... import scenario_types as _st
 from ..optimization.acceleration import ResNet50Stage2ConvBatch32Int8
 
 
-# --- Mapping a computation onto an accelerator (added 2026-10-20) ---
+# --- Mapping a computation onto an accelerator ---
 Matmul4096Fp16Tile128 = _st.MatmulTileScenario(
     name="A 4,096-square FP16 matrix multiply in 128 x 128 x 128 tiles, single buffered",
     description="FP16 operands, FP32 accumulator; 1,024 output tiles, each summing 32 tile products.",

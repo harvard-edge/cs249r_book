@@ -12,7 +12,7 @@ from ..agents.harness import RepairTrajectoryBudgetMeter
 from ..agents.model_calls import CodingAgentResend30Turns
 
 
-# --- Agent cost accounting (added 2026-10-20) ------------------------------
+# --- Agent cost accounting ---
 # Types in scenario_types.py, solvers in engine/solvers/cost_accounting.py.
 # Prices are hypothetical tariffs, not a provider schedule, unless a source
 # is named; every other input is a stated teaching assumption.

@@ -10,8 +10,6 @@ from ..core.types import Quantity, Metadata, require_dimensionality, require_uni
 
 # Compute-rate formats a device can quote. One key set, shared by the
 # ComputeCore validator, HardwareNode.peak_for_precision and the registry tests
-# (2026-12-18, Codex final audit finding 9: the validator accepted spellings
-# the strict resolver could not find).
 COMPUTE_FORMATS = frozenset(
     {"fp32", "tf32", "bf16", "fp16", "fp8", "fp4", "int16", "int8", "int4", "mxint8", "mxint4"}
 )
@@ -33,7 +31,7 @@ def normalize_compute_key(name: str) -> str:
     base, suffix = _split_compute_key(name)
     if base not in COMPUTE_FORMATS:
         # Unknown or compound ("fp16_sparse_dense"): leave it unmatched rather
-        # than strip a suffix into a valid key (2026-12-18, Codex re-audit N10).
+        # than strip a suffix into a valid key.
         return name.lower()
     return base + suffix
 
@@ -62,7 +60,7 @@ def compute_format_of(key: str) -> str:
     """The format a normalized key runs in, without its sparsity suffix.
 
     The ComputeCore validator and the resolver both test supported_precisions
-    with this predicate (2026-12-18, Codex re-audit N9).
+    with this predicate.
 
     Examples
     --------
@@ -73,7 +71,7 @@ def compute_format_of(key: str) -> str:
 
 
 def _require_positive_rate(q, label: str):
-    """Reject a zero, negative or nonfinite compute rate (Codex re-audit N11)."""
+    """Reject a zero, negative or nonfinite compute rate."""
     magnitude = q.magnitude
     if not (math.isfinite(magnitude) and magnitude > 0):
         raise ValueError(f"{label} must be a finite positive rate; got {q:~P}")
@@ -107,8 +105,7 @@ class ComputeCore(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     peak_flops: Quantity
     precision_flops: Dict[str, Quantity] = Field(default_factory=dict)
-    # Numeric format the headline peak_flops is quoted in (added 2026-12-17,
-    # SSOT audit decision D2): "fp16", "bf16", "fp8", "int8", "fp32", ... and a
+    # Numeric format of peak_flops: "fp16", "bf16", "fp8", "int8", "fp32", ... and a
     # "_sparse" suffix when the vendor publishes only a sparse rate
     # (Cerebras CS-3, whose datasheet does not name the sparsity pattern). Dense unless suffixed. Before this field, consumers had
     # to guess, and sparse or INT8 TOPS headlines were taught as dense FP16.
@@ -116,10 +113,10 @@ class ComputeCore(BaseModel):
     peak_precision: Optional[str] = None
     # True when the vendor quotes the headline rate without naming its format,
     # so peak_precision is an MLSysIM assumption (Apple's "35 TOPS" for the
-    # A17 Pro). Tables mark such rows (added 2026-12-17, SSOT audit B05).
+    # A17 Pro). Tables mark such rows.
     peak_precision_assumed: bool = False
     # Numeric formats the silicon can execute, set only where the source states
-    # them (added 2026-12-10). When present, asking for any other precision
+    # them. When present, asking for any other precision
     # raises instead of treating peak_flops as that precision's rate: TPU v1 has
     # 8-bit integer MACs only, and FP16 used to run silently at its 92 TOPS.
     supported_precisions: Optional[List[str]] = None
@@ -136,17 +133,17 @@ class ComputeCore(BaseModel):
     # (e.g. a wafer-scale engine's processing elements). Absent (None) where the
     # vendor does not state a core count or where sm_count is the unit.
     core_count: Optional[int] = None
-    # Per-SM execution units of a GPU (added 2026-10-15): FP32 (CUDA) cores and
+    # Per-SM execution units of a GPU: FP32 (CUDA) cores and
     # Tensor Cores per streaming multiprocessor. Absent (None) for device classes
     # without SMs. Chip totals are derived (fp32_core_count, tensor_core_count),
     # so a total can never disagree with sm_count.
     fp32_cores_per_sm: Optional[int] = None
     tensor_cores_per_sm: Optional[int] = None
-    # Matrix unit built as a square systolic array (added 2026-10-20): the
+    # Matrix unit built as a square systolic array: the
     # array is systolic_array_dim x systolic_array_dim multiply-accumulate
     # cells. None for devices whose matrix unit is not a published square array.
     systolic_array_dim: Optional[int] = None
-    # Per-SM thread limits of a GPU (added 2026-10-20): resident threads per SM,
+    # Per-SM thread limits of a GPU: resident threads per SM,
     # registers per thread, and threads per warp. Together with
     # register_file_per_sm they set how many threads a kernel's register use
     # leaves resident (occupancy). None for device classes without SMs.
@@ -263,9 +260,9 @@ class ComputeCore(BaseModel):
     @classmethod
     def _validate_peak_precision(cls, v):
         # A typo here would silently mislabel every table and lookup that names
-        # the headline format (2026-12-17, Codex WP3 audit partial 12). Stored
+        # the headline format. Stored
         # in its canonical spelling, so "fp16_dense" is the "fp16" that the
-        # strict resolver looks up (2026-12-18, Codex final audit finding 9).
+        # strict resolver looks up.
         if v is None:
             return None
         try:
@@ -286,7 +283,7 @@ class ComputeCore(BaseModel):
 
     @model_validator(mode="after")
     def _validate_rates_agree(self):
-        # Cross-field checks (2026-12-18, Codex final audit finding 9): each
+        # Cross-field checks: each
         # precision_flops key is a known format named once, the headline rate
         # agrees with any entry for its own format, and declared formats lie
         # inside supported_precisions when the device lists them.
@@ -344,7 +341,7 @@ class MemoryHierarchy(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid", frozen=True)
     # Model-holding memory: HBM/DRAM for accelerators and SoCs, on-chip flash
     # for MCUs (weights execute in place). An MCU's working SRAM is
-    # sram_capacity (clarified 2026-12-17; STM32F4 had stored SRAM here).
+    # sram_capacity.
     capacity: Quantity
     bandwidth: Quantity          # Primary memory bandwidth
     latency: Optional[Quantity] = None
@@ -454,7 +451,7 @@ class IOInterconnect(BaseModel):
     Used to model PCIe links (host to device) or NVLink/ICI connections
     (device to device within a node).
 
-    Direction convention (2026-06-10 audit). ``bandwidth`` stores the figure
+    Direction convention. ``bandwidth`` stores the figure
     exactly as the vendor datasheet quotes it, and ``direction`` declares
     which convention that figure uses:
 
@@ -543,7 +540,7 @@ class _SilencedFallback(contextlib.AbstractContextManager):
     """Silence one rate-fallback warning inside a block; ``as`` gives the declared rate.
 
     A plain class rather than a generator: numpydoc requires a Yields section
-    for a generator and quartodoc cannot render one (2026-12-20).
+    for a generator and quartodoc cannot render one.
     """
 
     def __init__(self, message: str, rate: Quantity):
@@ -581,9 +578,9 @@ class HardwareNode(BaseModel):
     tdp_min: Optional[Quantity] = None
     tdp_max: Optional[Quantity] = None
     die_area: Optional[Quantity] = None
-    # Transistors on the die, as the vendor states it (added 2026-10-20).
+    # Transistors on the die, as the vendor states it.
     transistor_count: Optional[float] = None
-    # Compute dies in the package (added 2026-12-22); None where not recorded.
+    # Compute dies in the package; None where not recorded.
     compute_die_count: Optional[int] = None
     # Package-internal link joining the compute dies of a multi-die (chiplet)
     # accelerator, stored as the vendor quotes it. None for monolithic dies.
@@ -774,8 +771,7 @@ class HardwareNode(BaseModel):
             Return only a rate registered for the requested format (its own key,
             its ``_dense`` alias, or the headline rate when quoted in that
             format); otherwise return None, including for a format the device
-            does not execute. No proxy, fallback, or exception (added 2026-12-17,
-            WP1 audit; semantics tightened after the WP3 audit), so a caller can
+            does not execute. There is no proxy, fallback, or exception, so a caller can
             report the rate as unavailable rather than substitute.
 
         Returns
@@ -816,9 +812,9 @@ class HardwareNode(BaseModel):
             return self.compute.peak_flops
         # "<fmt>_dense" names the same rate as "<fmt>" (vendors quote dense
         # unless they say sparse), so it must not warn when only "<fmt>" is
-        # registered (2026-12-17, WP1 audit finding 11). Requests, registered
+        # registered. Requests, registered
         # keys and the headline all pass through the one normalization the
-        # ComputeCore validator uses (2026-12-18, Codex final audit finding 9).
+        # ComputeCore validator uses.
         base = normalize_compute_key(precision)
         supported = self.compute.supported_precisions
         if supported is not None and compute_format_of(base) not in {normalize_compute_key(s) for s in supported}:
@@ -831,14 +827,14 @@ class HardwareNode(BaseModel):
         headline = normalize_compute_key(self.compute.peak_precision or "")
         # 1. The requested format itself, under its own key or its dense alias.
         #    This runs before any proxy, so bf16_dense finds a registered bf16
-        #    rate rather than the fp16 one (2026-12-17, Codex WP3 audit B01).
+        #    rate rather than the fp16 one.
         if base in rates:
             return rates[base]
         if headline == base:
             return self.compute.peak_flops
         # 2. strict=True answers only with a rate registered for the requested
         #    format: no 16-bit proxy, no headline fallback, no exception for an
-        #    unsupported format (2026-12-17, Codex WP3 audit B02).
+        #    unsupported format.
         if strict:
             return None
         # 3. Documented proxy: the other 16-bit format's dense rate stands in
@@ -900,8 +896,7 @@ class HardwareNode(BaseModel):
         Assumptions: only the fallback warning for this device and ``precision``
         is silenced, so any other substitution inside the block still warns.
         Excludes: thread safety (``warnings.catch_warnings`` is process-global).
-        Added 2026-12-20: the always-on fallback warning printed into rendered
-        book pages where a chapter makes the substitution on purpose.
+        Use this when the caller intentionally substitutes a rate.
 
         References
         ----------

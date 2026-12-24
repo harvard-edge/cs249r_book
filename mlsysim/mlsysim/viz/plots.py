@@ -295,7 +295,7 @@ def plot_roofline(
     ax.set_xlabel("Arithmetic Intensity (FLOP/Byte)")
     ax.set_ylabel("Performance (TFLOP/s)")
     # The document caption owns the figure title; pass `title` only for
-    # standalone use outside the book.
+    # standalone use.
     if title:
         ax.set_title(title)
     ax.legend(loc="lower right", fontsize=MIN_FONT_PT, framealpha=0.9)

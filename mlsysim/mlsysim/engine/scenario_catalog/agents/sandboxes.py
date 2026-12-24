@@ -9,7 +9,7 @@ from ....agents.registry import Agents as _Agents
 from ... import scenario_types as _st
 
 
-# --- Agent sandboxes (added 2026-10-20) ---
+# --- Agent sandboxes ---
 SyscallTaxPerMillionCalls = _st.SyscallTaxScenario(
     name="Added time of a million ordinary system calls in a container, microVM, and user-space kernel",
     description="Illustrative per-call terms: a 0.1 us trap, 0.05 us in-kernel filter, 1.5 us "
